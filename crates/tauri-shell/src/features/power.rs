@@ -453,9 +453,9 @@ fn renew_signal_after_wake(app: &AppHandle) {
         .spawn(move || {
             let online = wait_until_online(WAKE_ONLINE_POLL, WAKE_ONLINE_MAX, || CoreRoutines(app.clone()).online());
             let Some(bridge) = crate::team_webrtc::bridge(&app) else { return };
-            tracing::info!(online, "The computer woke: the host opens its Signal socket again.");
+            tracing::info!(online, "The computer woke: its Signal sockets open again.");
             tauri::async_runtime::spawn(async move {
-                if let Err(error) = bridge.renew_host_signal().await {
+                if let Err(error) = bridge.renew_signals().await {
                     tracing::debug!(%error, "the Signal socket was not renewed after the wake");
                 }
             });

@@ -19,7 +19,7 @@ import { createVerticalDragPreview } from "../../components/createVerticalDragPr
 import { useText } from "../../text";
 import { type ServerActionCallbacks, ServerActionItems, serverMuteDescription } from "./ServerActionItems";
 import { type ServerLayoutChoice, ServerLayoutSubmenu } from "./ServerLayoutSubmenu";
-import { createServerUnreachable } from "./server-reachability";
+import { createServerUnreachable, createUnreachableRetry, unreachableStateKey } from "./server-reachability";
 
 const SERVER_RAIL_TOOLTIP_OPEN_DELAY = 150;
 
@@ -32,14 +32,14 @@ const SERVER_STATE_LABELS = {
 } as const satisfies Record<ServerConnectionState, AppTextKey>;
 
 export function serverStatusLabels(
-  server: Pick<ServerSummary, "notificationsMuted" | "state">,
+  server: Pick<ServerSummary, "kind" | "notificationsMuted" | "state" | "issue">,
   t: AppTranslate,
   unreachable = false,
 ): string[] {
   return [
     ...(server.notificationsMuted ? [t("server.rail.notificationsMuted")] : []),
     ...(unreachable
-      ? [t("server.state.unreachable")]
+      ? [t(unreachableStateKey(server))]
       : server.state === "online"
         ? []
         : [t(SERVER_STATE_LABELS[server.state])]),
@@ -48,13 +48,13 @@ export function serverStatusLabels(
 
 /** Where the server runs and, for another computer, whether it is reachable: "This computer", "Another computer · offline". */
 export function serverPlaceLabel(
-  server: Pick<ServerSummary, "kind" | "state" | "thisComputer">,
+  server: Pick<ServerSummary, "kind" | "state" | "thisComputer" | "issue">,
   t: AppTranslate,
   unreachable = false,
 ): string {
   if (server.kind === "local" || server.thisComputer) return t("server.place.thisComputer");
   return t("server.place.otherComputer", {
-    state: t(unreachable ? "server.state.unreachable" : SERVER_STATE_LABELS[server.state]),
+    state: t(unreachable ? unreachableStateKey(server) : SERVER_STATE_LABELS[server.state]),
   });
 }
 
@@ -205,6 +205,7 @@ export function ServerRail(props: ServerRailProps) {
   let autoScrollVelocity = 0;
   let autoScrollFrame: number | null = null;
   const dragPreview = createVerticalDragPreview();
+  const retryUnreachable = createUnreachableRetry(() => props.onRetryUnreachable);
   const localServers = () => props.servers.filter((server) => server.kind === "local");
   const remoteServers = () => props.servers.filter((server) => server.kind === "remote");
 
@@ -480,6 +481,7 @@ export function ServerRail(props: ServerRailProps) {
                     onOpenNotificationSettings={props.onOpenNotificationSettings}
                     stacked={props.stacked}
                     onMove={(direction) => moveServer(server().id, direction)}
+                    onRetryUnreachable={retryUnreachable}
                   />
                 </li>
               )}
@@ -606,6 +608,9 @@ function ServerRailButton(
       ...serverStatusLabels(props.server, t, unreachable()),
     ].join(", ");
   const muteDescription = () => serverMuteDescription(props.server, t, format);
+  const retryUnreachable = () => {
+    if (unreachable()) props.onRetryUnreachable?.(props.server.id);
+  };
   return (
     <Tooltip.Root
       open={overlay.tooltipOpen && !overlay.menuOpen}
@@ -638,7 +643,11 @@ function ServerRailButton(
             data-unreachable={unreachable() ? "" : undefined}
             aria-keyshortcuts={props.onMove ? "Shift+F10 Alt+ArrowUp Alt+ArrowDown" : "Shift+F10"}
             data-cuelume-navigate=""
-            onClick={() => props.onSelect(props.server.id)}
+            onPointerEnter={retryUnreachable}
+            onClick={() => {
+              retryUnreachable();
+              props.onSelect(props.server.id);
+            }}
             onContextMenu={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
               trigger = event.currentTarget;
             }}

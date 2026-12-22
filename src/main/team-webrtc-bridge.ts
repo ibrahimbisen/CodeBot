@@ -114,7 +114,7 @@ type BridgeCommand =
         | "disconnect"
         | "disconnect-peer"
         | "restart-ice"
-        | "renew-host-signal"
+        | "renew-signals"
         | "close"
         | "open-egress"
         | "close-egress"
@@ -238,7 +238,7 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
   }).bind(this);
 
   readonly renewHostSignal = Effect.fn("TeamWebRtcBridge.renewHostSignal")(function* (this: TeamWebRtcBridge) {
-    if (this.#port) yield* this.#command({ type: "renew-host-signal", peerId: "all" });
+    if (this.#port) yield* this.#command({ type: "renew-signals", peerId: "all" });
   }).bind(this);
 
   getIceServers(peerId: string): RemoteDesktopIceServer[] {

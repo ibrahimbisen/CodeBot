@@ -1189,7 +1189,7 @@
   "The header {name} needs a value.",
   "The history summary is invalid. Resume to try again.",
   "The host already has an active remote session.",
-  "The host already has four active sessions.",
+  "Four remote screens are already open on this computer. Close one of them, then try again.",
   "The host cannot take the test event now. Make sure it is signed in, then try again.",
   "The host connection is offline.",
   "The host could not complete the request.",

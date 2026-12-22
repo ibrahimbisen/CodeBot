@@ -196,7 +196,7 @@
  "error.remote.serverNotLoaded": "CodeBot could not load the server. Try again.",
  "error.remote.serverRequestFailed": "The server request failed.",
  "error.remote.serviceRequestFailed": "The CodeBot service request failed.",
- "error.remote.sessionCapacity": "The host already has four active sessions.",
+ "error.remote.sessionCapacity": "Four remote screens are already open on this computer. Close one of them, then try again.",
  "error.remote.sessionEnded": "The remote session ended.",
  "error.remote.sessionInvalid": "The remote session is invalid.",
  "error.remote.sessionNotActive": "The remote session is not active.",
