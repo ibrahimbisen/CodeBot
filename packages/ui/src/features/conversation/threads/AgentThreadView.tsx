@@ -487,17 +487,8 @@ export function AgentThreadView(props: AgentThreadViewProps) {
     if (draftEmpty() || sending() || voiceBusy()) return;
     const command = (props.draftAttachments ?? []).length === 0 ? hostChatCommand(text) : null;
     const newChat = props.onNewChat;
-    if (command === "clear" && props.task && props.hostClearsContext) {
-      props.onDraftChange("");
-      setSending(true);
-      try {
-        if (!(await props.onSend(text))) props.onDraftChange(text);
-      } finally {
-        setSending(false);
-      }
-      return;
-    }
-    if (newChat && command === "clear") {
+    const hostClears = props.task && props.hostClearsContext;
+    if (newChat && command === "clear" && !hostClears) {
       props.onDraftChange("");
       newChat();
       return;
