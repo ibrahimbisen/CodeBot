@@ -1,14 +1,11 @@
 name: Windows remote host
 
+# Started by hand only. It makes no release and keeps no installer.
 on:
-  push:
-    branches:
-      - feature/windows-remote-host
-      - feature/windows-lock-screen
   workflow_dispatch:
     inputs:
       installer:
-        description: Build the Windows installer as an artifact (no release)
+        description: Also build the Windows installer, install it and uninstall it
         type: boolean
         default: false
 
@@ -124,7 +121,6 @@ jobs:
 
   app:
     name: Check the Windows app
-    if: ${{ inputs.installer || contains(github.event.head_commit.message, '[windows-check]') || contains(github.event.head_commit.message, '[windows-installer]') }}
     runs-on: windows-latest
     timeout-minutes: 90
     permissions:
@@ -164,7 +160,7 @@ jobs:
 
   velm:
     name: Build Velm for the installer
-    if: ${{ inputs.installer || contains(github.event.head_commit.message, '[windows-installer]') }}
+    if: ${{ inputs.installer }}
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -222,9 +218,9 @@ jobs:
           retention-days: 1
 
   installer:
-    name: Build the test installer
+    name: Check the installer
     needs: [host, lock-screen, app, velm]
-    if: ${{ inputs.installer || contains(github.event.head_commit.message, '[windows-installer]') }}
+    if: ${{ inputs.installer }}
     runs-on: windows-latest
     timeout-minutes: 120
     permissions:
@@ -262,11 +258,6 @@ jobs:
         run: |
           bun install --cwd tools/tauri-cli --frozen-lockfile --ignore-scripts
           test "$(node tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js --version)" = "tauri-cli 2.13.0"
-
-      - name: Set the test version
-        env:
-          RUN_NUMBER: ${{ github.run_number }}
-        run: bun scripts/codebot/ci-version.ts "$((9000 + RUN_NUMBER))" --write
 
       - name: Prepare the voice runtime
         run: |
@@ -319,11 +310,3 @@ jobs:
       - name: Install the app, turn the lock screen part on and uninstall
         shell: pwsh
         run: ./scripts/windows-lock-screen-uninstall-e2e.ps1 -Installer (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
-
-      - name: Keep the installer
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: codebot-windows-test-installer
-          path: target/release/bundle/nsis/*-setup.exe
-          if-no-files-found: error
-          retention-days: 14
