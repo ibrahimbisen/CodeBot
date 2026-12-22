@@ -9,3 +9,5 @@
 
 - Keep the app shortcuts and the window commands of the main window in operation while a live page is
   open.
+- Save the last edits of an open live page when you quit the app. Before, an edit that you made just
+  before the quit could be lost, and the quit took 6 seconds longer.

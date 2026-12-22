@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Map, Value, json};
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
 
 use crate::core::Core;
 use crate::features::window_state::{self, Rect, Size};
@@ -101,10 +101,24 @@ fn state_file(app: &AppHandle) -> PathBuf {
 fn save(app: &AppHandle, label: &str) {
     let path = windows().pages.iter().find(|(known, _)| known == label).map(|(_, path)| path.clone());
     if let (Some(path), Some(window)) = (path, app.get_webview_window(label))
-        && let Some(bounds) = window_state::window_bounds(&window)
+        && let Some(bounds) = place_of(&window)
     {
         store_bounds(&state_file(app), &path, bounds);
     }
+}
+
+fn place_of(window: &WebviewWindow) -> Option<Rect> {
+    let bounds = window_state::window_bounds(window)?;
+    if !cfg!(target_os = "macos") {
+        return Some(bounds);
+    }
+    let (outer, inner) = (window.outer_size().ok()?, window.inner_size().ok()?);
+    Some(without_title_bar(bounds, outer.height.saturating_sub(inner.height), window.scale_factor().ok()?))
+}
+
+fn without_title_bar(bounds: Rect, title_bar: u32, scale: f64) -> Rect {
+    let title_bar = window_state::js_round(f64::from(title_bar) / scale) as i32;
+    Rect { height: bounds.height - title_bar, ..bounds }
 }
 
 pub fn save_all(app: &AppHandle) {
@@ -151,7 +165,7 @@ fn build(app: &AppHandle, path: &str, name: &str) -> tauri::Result<()> {
         .min_inner_size(f64::from(MINIMUM_SIZE.width), f64::from(MINIMUM_SIZE.height))
         .decorations(true);
     #[cfg(target_os = "macos")]
-    let builder = builder.title_bar_style(tauri::TitleBarStyle::Visible).hidden_title(false);
+    let builder = builder.title_bar_style(tauri::TitleBarStyle::Transparent).hidden_title(false);
     let window = match builder.build() {
         Ok(window) => window,
         Err(error) => {
@@ -225,6 +239,12 @@ mod tests {
             assert!(input(&bad).is_err(), "{bad}");
         }
         assert_eq!(encode("/a b&x=1#é"), "%2Fa+b%26x%3D1%23%C3%A9");
+    }
+
+    #[test]
+    fn a_saved_height_does_not_count_the_title_bar() {
+        assert_eq!(without_title_bar(Rect::new(10, 20, 900, 732), 64, 2.0), Rect::new(10, 20, 900, 700));
+        assert_eq!(without_title_bar(Rect::new(10, 20, 900, 700), 0, 1.0), Rect::new(10, 20, 900, 700));
     }
 
     #[test]

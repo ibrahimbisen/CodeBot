@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager};
 
 use crate::core::Core;
-use crate::{features, shell, velm, web_data};
+use crate::{features, live_pages, shell, velm, web_data};
 
 /// What happens to a quit request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +43,10 @@ pub enum Answer {
 /// True while the steps after a quit request run.
 static STEPS_RUN: AtomicBool = AtomicBool::new(false);
 
+static PAGES_STOPPED: AtomicBool = AtomicBool::new(false);
+
+const PAGES_STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The steps of a quit request. `code` is the exit code of Tauri's request (`None`: the last window closed).
 pub fn requested(handle: &AppHandle, code: Option<i32>, resume: impl FnOnce(AppHandle) + Send + 'static) -> Answer {
     if STEPS_RUN.load(Ordering::SeqCst) {
@@ -57,7 +61,12 @@ pub fn requested(handle: &AppHandle, code: Option<i32>, resume: impl FnOnce(AppH
     };
     // Never for a restart: Tauri does not hold it, and the next run keeps the data.
     let drop_web_data = code != Some(tauri::RESTART_EXIT_CODE) && web_data::begin_drop(handle);
-    if velm.is_none() && !drop_web_data {
+    let pages = handle
+        .try_state::<Arc<Core>>()
+        .filter(|_| code != Some(tauri::RESTART_EXIT_CODE) && live_pages::has_open_pages())
+        .filter(|_| !PAGES_STOPPED.swap(true, Ordering::SeqCst))
+        .map(|core| Arc::clone(core.inner()));
+    if velm.is_none() && !drop_web_data && pages.is_none() {
         return Answer::Now;
     }
     STEPS_RUN.store(true, Ordering::SeqCst);
@@ -65,6 +74,12 @@ pub fn requested(handle: &AppHandle, code: Option<i32>, resume: impl FnOnce(AppH
     // The Velm page answers the flush while its window is there (the quit hides the window; it stays open).
     let flush = handle.get_webview_window(shell::MAIN_LABEL).is_some();
     tauri::async_runtime::spawn(async move {
+        if let Some(core) = pages {
+            let stop = core.request(codebot_core::channels::live_pages::STOP, serde_json::Value::Null);
+            if !matches!(tokio::time::timeout(PAGES_STOP_LIMIT, stop).await, Ok(Ok(_))) {
+                tracing::warn!("the open live pages were not saved before the quit");
+            }
+        }
         if let Some(core) = velm {
             core.stop_velm(flush).await;
         }

@@ -38,6 +38,7 @@ pub const GROUP: Group = Group {
 };
 
 pub const RELEASE: &str = "live-pages:window.release";
+pub const STOP: &str = "live-pages:stop";
 const CHANGED: &str = "live-pages:changed";
 
 fn surface_of(params: &Value) -> Option<Surface> {
@@ -101,6 +102,14 @@ fn register(registry: &mut Registry, context: &Context) {
             app.ready().await;
             let pages = opening(&app, &call.params, &events).ok_or_else(|| failure("The live page cannot be opened."))?;
             Ok(pages.open(&path).await.json())
+        }
+    });
+    let stop = Arc::clone(&app);
+    registry.register(STOP, move |_call| {
+        let app = Arc::clone(&stop);
+        async move {
+            app.stop_live_pages().await;
+            Ok(Value::Null)
         }
     });
     let release = Arc::clone(&app);

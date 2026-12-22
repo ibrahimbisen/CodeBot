@@ -19,6 +19,9 @@ all = { level = "warn", priority = -1 }
 # tauri-runtime-wry 2.13.0 with one change (`takes_drag` in `vendor/tauri-runtime-wry/src/lib.rs`): only drags that
 # carry file paths go to Tauri's drag-drop handler; in-page HTML5 drag and drop reaches the web view (macOS). Re-apply
 # it, or drop it, when Tauri is updated (the test `drops::tests::the_wry_runtime_is_the_patched_copy` fails then).
+# tauri 2.13.0 with one change: a window stays a webview window while it has child web views (`is_webview_window` in
+# `vendor/tauri/src/window/mod.rs`; callers in `lib.rs` and `webview_window.rs` check the label). Re-apply it, or drop
+# it, when Tauri is updated (the test `live_pages::tests::the_tauri_crate_is_the_patched_copy` fails then).
 [patch.crates-io]
 tauri = { path = "vendor/tauri" }
 tauri-runtime-wry = { path = "vendor/tauri-runtime-wry" }

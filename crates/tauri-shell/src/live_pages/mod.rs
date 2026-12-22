@@ -62,6 +62,10 @@ pub fn enabled() -> bool {
     matches!(std::env::var("CODEBOT_TAURI_LIVE_PAGES").ok().as_deref().map(str::trim), Some("1" | "true" | "on"))
 }
 
+pub fn has_open_pages() -> bool {
+    !registry().pages.is_empty()
+}
+
 /// A page or preview web view: untrusted content.
 pub fn is_live_page(label: &str) -> bool {
     label.starts_with(LABEL_PREFIX)
