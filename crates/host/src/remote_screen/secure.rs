@@ -68,6 +68,9 @@ enum SecureEnd {
 }
 
 pub(super) async fn locked_loop(gateway: &Arc<RemoteScreenGateway>, port: &Arc<dyn ScreenPort>, out: &mut FrameOut, notice: &mut LockedNotice) -> bool {
+    // Since when the lock screen part gives no picture. It ends a try without a reason when Windows says "locked"
+    // but does not show the secure desktop, and the viewer must not wait without a text.
+    let mut blank_since = None;
     while port.screen_locked() {
         if !out.sender.is_open() {
             return false;
@@ -77,9 +80,15 @@ pub(super) async fn locked_loop(gateway: &Arc<RemoteScreenGateway>, port: &Arc<d
             tokio::time::sleep(POLL).await;
             continue;
         }
-        match secure_loop(gateway, port, out, notice).await {
+        match secure_loop(gateway, port, out, notice, &mut blank_since).await {
             SecureEnd::Closed => return false,
-            SecureEnd::Changed => tokio::time::sleep(POLL).await,
+            SecureEnd::Changed => {
+                let since = *blank_since.get_or_insert_with(tokio::time::Instant::now);
+                if port.screen_locked() && since.elapsed() >= FIRST_PICTURE_PATIENCE {
+                    notice.tell(port, out, Some(&text("status.remote.windowsLockScreenNoPicture")));
+                }
+                tokio::time::sleep(POLL).await;
+            }
             SecureEnd::Failed(reason) => {
                 if port.screen_locked() {
                     notice.tell(port, out, Some(&reason));
@@ -94,7 +103,13 @@ pub(super) async fn locked_loop(gateway: &Arc<RemoteScreenGateway>, port: &Arc<d
     out.sender.is_open()
 }
 
-async fn secure_loop(gateway: &Arc<RemoteScreenGateway>, port: &Arc<dyn ScreenPort>, out: &mut FrameOut, notice: &mut LockedNotice) -> SecureEnd {
+async fn secure_loop(
+    gateway: &Arc<RemoteScreenGateway>,
+    port: &Arc<dyn ScreenPort>,
+    out: &mut FrameOut,
+    notice: &mut LockedNotice,
+    blank_since: &mut Option<tokio::time::Instant>,
+) -> SecureEnd {
     let display = gateway.display_id().await;
     let (sink, mut frames) = tokio::sync::watch::channel(None);
     let guard = match port.secure_frames(display.clone(), sink).await {
@@ -117,6 +132,7 @@ async fn secure_loop(gateway: &Arc<RemoteScreenGateway>, port: &Arc<dyn ScreenPo
                 let frame = frames.borrow_and_update().clone();
                 if let Some(frame) = frame {
                     got = true;
+                    *blank_since = None;
                     notice.clear(out);
                     if !out.send(&frame).await {
                         break SecureEnd::Closed;

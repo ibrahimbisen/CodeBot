@@ -21,6 +21,8 @@ struct Pc {
     secure: AtomicBool,
     installed: AtomicBool,
     no_monitor: AtomicBool,
+    /// The lock screen part ends each try without a picture.
+    gone: AtomicBool,
     normal_input: Mutex<Vec<Value>>,
     secure_input: Mutex<Vec<Value>>,
     attention: AtomicBool,
@@ -70,7 +72,8 @@ impl ScreenPort for PcPort {
         self.0.secure.load(Ordering::SeqCst) && self.0.installed.load(Ordering::SeqCst)
     }
     fn secure_frames(&self, _display_id: Option<String>, sink: FrameSink) -> BoxFuture<'_, Result<StreamGuard, String>> {
-        Box::pin(async move { Ok(repeated(SECURE, sink)) })
+        let gone = self.0.gone.load(Ordering::SeqCst);
+        Box::pin(async move { Ok(if gone { Box::new(()) as StreamGuard } else { repeated(SECURE, sink) }) })
     }
     fn secure_input(&self, input: Value) -> BoxFuture<'_, Result<(), String>> {
         self.0.secure_input.lock().unwrap().push(input);
@@ -322,4 +325,17 @@ async fn the_stop_button_ends_the_pictures_of_the_lock_screen() {
         }
     };
     assert!(tokio::time::timeout(Duration::from_secs(5), closed).await.unwrap_or(false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lock_screen_without_a_picture_gets_a_reason() {
+    let (pc, gateway) = pc();
+    pc.secure.store(true, Ordering::SeqCst);
+    pc.gone.store(true, Ordering::SeqCst);
+    let mut viewer = Viewer::connect(&gateway, Some(TeamRole::Owner)).await;
+    let told = tokio::time::timeout(Duration::from_secs(15), viewer.next()).await.expect("a text in time");
+    assert!(matches!(told, Seen::Locked(true, message) if message.contains("no picture of the lock screen")));
+    pc.gone.store(false, Ordering::SeqCst);
+    assert!(matches!(viewer.next().await, Seen::Locked(false, _)));
+    assert!(viewer.picture_of(SECURE).await);
 }
