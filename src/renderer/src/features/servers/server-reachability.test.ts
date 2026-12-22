@@ -1,9 +1,11 @@
 import {
+  createUnreachableRetry,
   isServerUnreachable,
   isServerWaitingForGrace,
   type ServerReachabilityInput,
+  unreachableStateKey,
 } from "@codebot/ui/features/servers/server-reachability";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const remote: ServerReachabilityInput = { kind: "remote", state: "online", issue: null };
 const failedTry = { code: "network_unavailable", message: "x", retryable: true } as const;
@@ -37,5 +39,26 @@ describe("when a server icon turns gray", () => {
     const offline = { state: "offline", issue: failedTry } as const;
     expect(isServerUnreachable({ ...offline, kind: "local" }, true)).toBe(false);
     expect(isServerUnreachable({ ...offline, kind: "remote", thisComputer: true }, true)).toBe(false);
+  });
+
+  it("says that the computer cannot be reached only after a failed check of that computer", () => {
+    const serviceAway = { ...failedTry, reference: "service/unreachable" };
+    expect(unreachableStateKey({ ...remote, state: "offline", issue: failedTry })).toBe("server.state.unreachable");
+    expect(unreachableStateKey({ ...remote, state: "offline", issue: serviceAway })).toBe("server.state.reconnecting");
+    expect(unreachableStateKey({ ...remote, state: "connecting", issue: failedTry })).toBe("server.state.reconnecting");
+    expect(unreachableStateKey({ ...remote, state: "offline" })).toBe("server.state.reconnecting");
+  });
+
+  it("asks for a retry at most one time in five seconds for each server", () => {
+    vi.useFakeTimers();
+    const ask = vi.fn();
+    const retry = createUnreachableRetry(() => ask);
+    retry("a");
+    retry("a");
+    retry("b");
+    vi.advanceTimersByTime(5_000);
+    retry("a");
+    expect(ask.mock.calls).toEqual([["a"], ["b"], ["a"]]);
+    vi.useRealTimers();
   });
 });

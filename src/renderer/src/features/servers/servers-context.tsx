@@ -262,6 +262,12 @@ const Servers = createSimpleContext({
       }
     }
 
+    function retryUnreachableServer(serverId: string): void {
+      void serversPort()
+        .servers.retryConnection(serverId)
+        .catch(() => undefined);
+    }
+
     async function setServerMuted(serverId: string, muted: boolean, durationMs?: number): Promise<void> {
       try {
         applyServerSummaries(
@@ -342,6 +348,7 @@ const Servers = createSimpleContext({
       setServerMuted,
       setServerNotificationLevel,
       retryServerConnection,
+      retryUnreachableServer,
       serverLoadRequest,
       initialServersReady,
       beginServerSelection,

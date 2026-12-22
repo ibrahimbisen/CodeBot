@@ -208,6 +208,18 @@ impl Connections {
         self.apply(server_id, outcome, None)
     }
 
+    pub fn report_service_away(&mut self, server_id: &str, failure: &Failure) -> Applied {
+        let blocked = self.issue_for(server_id).is_some_and(|issue| issue.code != "network_unavailable");
+        if blocked {
+            return Applied::default();
+        }
+        self.apply(server_id, status::host_unreachable(failure.reference().as_deref(), Some(failure.message())), None)
+    }
+
+    pub fn waits_for_service(&self, server_id: &str) -> bool {
+        self.issue_for(server_id).is_some_and(|issue| crate::webrtc::is_service_reference(issue.reference.as_deref()))
+    }
+
     /// `reportUnreachable(serverId, reference)` (no `changed`).
     pub fn report_unreachable(&mut self, server_id: &str, reference: Option<&str>) -> Applied {
         self.apply(server_id, status::host_unreachable(reference, None), None)

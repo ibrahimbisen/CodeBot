@@ -452,6 +452,7 @@
     "test:notifications": "bun scripts/notifications-e2e.ts",
     "test:server-connection": "bun scripts/server-connection-e2e.ts",
     "test:server-connection:long": "bun scripts/server-connection-e2e.ts --long",
+    "test:host-reconnect": "bun scripts/host-reconnect-e2e.ts",
     "test:server-connection:20": "bun scripts/server-connection-repeat.ts",
     "test:server-mode-ui": "bun scripts/fake-codex-app-run.ts scripts/server-mode-ui-e2e.ts",
     "test:server-install": "bun scripts/server-install-check.ts",

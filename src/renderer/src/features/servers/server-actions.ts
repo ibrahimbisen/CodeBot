@@ -24,6 +24,7 @@ export function useServerActions() {
     setLocalServerHidden,
     setServerHidden,
     reorderServers,
+    retryUnreachableServer,
   } = useServers();
   const { selectServer } = useServerSelection();
   const { openServerSettings, requestLeaveServer, requestRestartServer } = useServerSettings();
@@ -157,6 +158,7 @@ export function useServerActions() {
   }
 
   const callbacks = {
+    onRetryUnreachable: retryUnreachableServer,
     onSetMuted: (serverId, muted, durationMs) => void setServerMuted(serverId, muted, durationMs),
     onOpenNotificationSettings: openNotificationLevels,
     onOpenSettings: openServerSettings,

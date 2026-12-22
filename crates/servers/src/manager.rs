@@ -703,7 +703,8 @@ impl RemoteServerManager {
         .await;
         match attempt {
             Err(failure) => {
-                inner.report_error(server_id, &failure, Some(blocked_state));
+                let reported = server.is_webrtc() && lock(&inner.connections).state_for(server_id) != Some("connecting");
+                inner.report_error(server_id, &failure, (!reported).then_some(blocked_state));
                 if !inner.is_reconnect_suspended(server_id) {
                     inner.restart(server_id, false);
                 }
