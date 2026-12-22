@@ -6,6 +6,8 @@ import {
   IconButton,
   LabelTooltip,
   LabelTooltipTrigger,
+  Maximize2,
+  Minimize2,
   Monitor,
   SlidersHorizontal,
   SlidingTabs,
@@ -18,11 +20,13 @@ import { type JSX, Portal } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { z } from "zod";
 import { RemoteStreamMenuItems, type RemoteViewerCommand, type RemoteViewerInputMenu } from "./RemoteStreamMenu";
+import { createRemoteFullscreen, type RemoteFullscreenPort } from "./remote-fullscreen";
 import { type RemoteStreamSettings, remoteStreamOverrides, remoteViewerSource } from "./remote-stream-settings";
 
 interface RemoteDesktopWorkspaceProps {
   mount?: HTMLElement | undefined;
   testControls?: JSX.Element;
+  fullscreen?: RemoteFullscreenPort | undefined;
   viewOnly?: boolean;
   onViewerState?: (state: ViewerState) => void;
   visible: boolean;
@@ -176,6 +180,24 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
       return () => clearTimeout(timer);
     },
   );
+
+  let headerElement: HTMLElement | undefined;
+  const fullscreen = createRemoteFullscreen({
+    get port() {
+      return props.fullscreen;
+    },
+    alive: () =>
+      props.visible &&
+      !props.testControls &&
+      (Boolean(props.reconnecting) ||
+        (props.server.state === "online" &&
+          effectiveState() !== "error" &&
+          !props.session?.errorCode &&
+          (Boolean(props.session) || props.connecting))),
+    barBottom: () => headerElement?.getBoundingClientRect().bottom ?? 0,
+    focusViewer: () =>
+      requestAnimationFrame(() => (viewerFrame?.isConnected ? viewerFrame : workspaceElement)?.focus()),
+  });
 
   const sendSoundState = () => {
     const session = props.session;
@@ -349,12 +371,22 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
           "remote-desktop-workspace",
           `remote-desktop-workspace-${props.platform}`,
           { "remote-desktop-workspace-visible": props.visible },
+          { "remote-desktop-workspace-fullscreen": fullscreen.on() },
         ]}
         aria-hidden={props.visible ? undefined : "true"}
         aria-label={t("remoteDesktop.workspaceLabel")}
         tabindex={-1}
       >
-        <header class="window-drag remote-desktop-header">
+        <header
+          ref={(element) => (headerElement = element)}
+          class={[
+            "remote-desktop-header",
+            {
+              "window-drag": !fullscreen.on(),
+              "remote-desktop-header-revealed": fullscreen.on() && fullscreen.barShown(),
+            },
+          ]}
+        >
           <Show when={!props.testControls}>
             <Show when={displays().length > 1}>
               <div
@@ -396,7 +428,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
             <div class="no-drag remote-desktop-actions">
               <Show when={props.streamSettings && props.onStreamSettingsChange ? props.streamSettings : undefined}>
                 {(settings) => (
-                  <DropdownMenu.Root placement="bottom-end" gutter={4}>
+                  <DropdownMenu.Root placement="bottom-end" gutter={4} onOpenChange={fullscreen.menuOpenChange}>
                     <DropdownMenu.Trigger
                       as={IconButton}
                       type="button"
@@ -420,6 +452,17 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                   </DropdownMenu.Root>
                 )}
               </Show>
+              <Show when={fullscreen.available() && !fullscreen.on()}>
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  class="remote-desktop-fullscreen-button"
+                  label={t("remoteDesktop.fullscreen.enter")}
+                  onClick={fullscreen.toggle}
+                >
+                  <Maximize2 size={14} aria-hidden="true" />
+                </IconButton>
+              </Show>
               <Show when={soundAvailable()}>
                 <IconButton
                   type="button"
@@ -431,6 +474,18 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                 >
                   {soundMuted() ? <VolumeX size={14} aria-hidden="true" /> : <Volume2 size={14} aria-hidden="true" />}
                 </IconButton>
+              </Show>
+              <Show when={fullscreen.on()}>
+                <Button
+                  type="button"
+                  class="remote-desktop-exit-fullscreen"
+                  size="sm"
+                  variant="ghost"
+                  onClick={fullscreen.exit}
+                >
+                  <Minimize2 size={14} aria-hidden="true" />
+                  {t("remoteDesktop.fullscreen.exit")}
+                </Button>
               </Show>
               <Button
                 type="button"
@@ -461,6 +516,11 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
           </Show>
         </header>
         <div class="remote-desktop-stage">
+          <Show when={fullscreen.hintShown()}>
+            <div class="remote-desktop-fullscreen-hint" role="status">
+              {t("remoteDesktop.fullscreen.hint", { shortcut: fullscreen.shortcut })}
+            </div>
+          </Show>
           <Show when={viewerSource()}>
             {(source) => (
               <iframe

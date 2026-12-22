@@ -41,6 +41,8 @@ pub struct HostData {
     /// The windows that let the pointer through (`setIgnoreMouseEvents(true)`).
     through: HashSet<String>,
     topmost_checking: bool,
+    cloak: Option<Rect>,
+    cloaked: HashSet<String>,
 }
 
 impl HostData {
@@ -58,6 +60,7 @@ impl HostData {
         self.surfaces.remove(label);
         self.followed.remove(label);
         self.through.remove(label);
+        self.cloaked.remove(label);
         self.gate.forget(label);
     }
 }
@@ -100,6 +103,37 @@ impl TauriHost<'_> {
 
     fn window(&self, label: &str) -> Option<WebviewWindow> {
         self.app.get_webview_window(label)
+    }
+
+    pub fn cloak(&self, window: Option<&str>) {
+        let display = window.and_then(|label| {
+            let bounds = self.bounds(label)?;
+            self.displays().into_iter().find(|display| covers(display.bounds, bounds)).map(|display| display.bounds)
+        });
+        self.data.borrow_mut().cloak = display;
+        let labels: Vec<String> = self.data.borrow().surfaces.keys().cloned().collect();
+        for label in labels {
+            self.apply_cloak(&label);
+        }
+    }
+
+    fn under_cloak(&self, label: &str) -> bool {
+        let Some(cloak) = self.data.borrow().cloak else { return false };
+        self.surface(label).is_some() && self.bounds(label).is_some_and(|bounds| covers(cloak, bounds))
+    }
+
+    fn apply_cloak(&self, label: &str) {
+        let cloaked = self.data.borrow().cloaked.contains(label);
+        let under = self.under_cloak(label);
+        if under && !cloaked && self.window(label).is_some_and(|window| window.is_visible().unwrap_or(false)) {
+            self.data.borrow_mut().cloaked.insert(label.to_owned());
+            if let Some(window) = self.window(label) {
+                let _ = window.hide();
+            }
+        } else if !under && cloaked {
+            self.data.borrow_mut().cloaked.remove(label);
+            self.show_inactive(label);
+        }
     }
 
     fn surface(&self, label: &str) -> Option<Surface> {
@@ -331,6 +365,11 @@ fn follow_appearance(app: &AppHandle, window: &WebviewWindow, label: &str) {
     });
 }
 
+fn covers(display: Rect, window: Rect) -> bool {
+    let (x, y) = (window.x + window.width / 2, window.y + window.height / 2);
+    x >= display.x && x < display.x + display.width && y >= display.y && y < display.y + display.height
+}
+
 fn display_json(display: &Display) -> Value {
     json!({
         "id": display.id,
@@ -519,6 +558,7 @@ impl Host for TauriHost<'_> {
             let _ = window.set_position(PhysicalPosition::new(device.x, device.y));
             let _ = window.set_size(PhysicalSize::new(device.width.max(1) as u32, device.height.max(1) as u32));
         }
+        self.apply_cloak(label);
     }
 
     fn show_inactive(&self, label: &str) {
@@ -531,6 +571,10 @@ impl Host for TauriHost<'_> {
             return;
         }
         let Some(window) = self.window(label) else { return };
+        if self.under_cloak(label) {
+            self.data.borrow_mut().cloaked.insert(label.to_owned());
+            return;
+        }
         #[cfg(target_os = "macos")]
         if let Ok(ns_window) = window.ns_window() {
             super::macos::order_front(ns_window);
@@ -555,7 +599,7 @@ impl Host for TauriHost<'_> {
     }
 
     fn move_top(&self, label: &str) {
-        if !may_show() {
+        if !may_show() || self.data.borrow().cloaked.contains(label) {
             return;
         }
         let Some(window) = self.window(label) else { return };
@@ -574,13 +618,14 @@ impl Host for TauriHost<'_> {
     }
 
     fn hide(&self, label: &str) {
+        self.data.borrow_mut().cloaked.remove(label);
         if let Some(window) = self.window(label) {
             let _ = window.hide();
         }
     }
 
     fn is_visible(&self, label: &str) -> bool {
-        self.window(label).is_some_and(|window| window.is_visible().unwrap_or(false))
+        self.data.borrow().cloaked.contains(label) || self.window(label).is_some_and(|window| window.is_visible().unwrap_or(false))
     }
 
     fn is_minimized(&self, label: &str) -> bool {

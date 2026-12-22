@@ -48,6 +48,7 @@ pub mod keys {
     pub const ZOOM_IN: &str = "CmdOrCtrl+=";
     pub const ZOOM_OUT: &str = "CmdOrCtrl+-";
     pub const FULLSCREEN: &str = "F11";
+    pub const FULLSCREEN_MACOS: &str = "Ctrl+Cmd+F";
     pub const MINIMIZE: &str = "Ctrl+M";
     pub const CLOSE: &str = "Alt+F4";
 }
@@ -174,23 +175,14 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let zoom_in = item(ZOOM_IN_ID, text::ZOOM_IN, Some(keys::ZOOM_IN))?;
     let zoom_out = item(ZOOM_OUT_ID, text::ZOOM_OUT, Some(keys::ZOOM_OUT))?;
     let view_separators = (separator()?, separator()?);
-    let view_menu = if macos {
-        let fullscreen = PredefinedMenuItem::fullscreen(app, Some(roles::TOGGLE_FULLSCREEN))?;
-        Submenu::with_items(
-            app,
-            roles::VIEW,
-            true,
-            &[&reload, &force_reload, &devtools, &view_separators.0, &actual, &zoom_in, &zoom_out, &view_separators.1, &fullscreen],
-        )?
-    } else {
-        let fullscreen = item(FULLSCREEN_ID, roles::TOGGLE_FULLSCREEN, Some(keys::FULLSCREEN))?;
-        Submenu::with_items(
-            app,
-            roles::VIEW,
-            true,
-            &[&reload, &force_reload, &devtools, &view_separators.0, &actual, &zoom_in, &zoom_out, &view_separators.1, &fullscreen],
-        )?
-    };
+    let fullscreen_key = if macos { keys::FULLSCREEN_MACOS } else { keys::FULLSCREEN };
+    let fullscreen = item(FULLSCREEN_ID, roles::TOGGLE_FULLSCREEN, Some(fullscreen_key))?;
+    let view_menu = Submenu::with_items(
+        app,
+        roles::VIEW,
+        true,
+        &[&reload, &force_reload, &devtools, &view_separators.0, &actual, &zoom_in, &zoom_out, &view_separators.1, &fullscreen],
+    )?;
 
     let window_menu = if macos {
         let menu = Submenu::with_items(
@@ -220,6 +212,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 
 /// Installs the menu: the menu bar on macOS. The menu events go to [`handle`].
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    objc2_foundation::NSUserDefaults::standardUserDefaults()
+        .setBool_forKey(false, objc2_foundation::ns_string!("NSFullScreenMenuItemEverywhere"));
     if cfg!(target_os = "macos") {
         app.set_menu(build(app)?)?;
     }
@@ -318,6 +313,9 @@ fn window_role(window: &WebviewWindow, id: &str) {
             }
         }
         FULLSCREEN_ID => {
+            if super::remote_fullscreen::request_toggle(window) {
+                return;
+            }
             let fullscreen = window.is_fullscreen().unwrap_or(false);
             let _ = window.set_fullscreen(!fullscreen);
         }
