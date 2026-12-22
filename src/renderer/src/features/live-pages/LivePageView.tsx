@@ -1,14 +1,22 @@
-import type { LivePage, LivePageBounds, LivePageState } from "@codebot/contracts/ipc";
-import { Button, dialogShown, ErrorReference, RefreshCw, Spinner, TriangleAlert, UserRoundPlus } from "@codebot/ui";
+import type { LivePage, LivePageBounds, LivePageState, LivePageSurface } from "@codebot/contracts/ipc";
+import {
+  ArrowLeft,
+  Button,
+  dialogShown,
+  ErrorReference,
+  RefreshCw,
+  Spinner,
+  SquareArrowOutUpRight,
+  TriangleAlert,
+  UserRoundPlus,
+} from "@codebot/ui";
 import { PageHeader } from "@codebot/ui/features/window/PageHeader";
 import { useText } from "@codebot/ui/text";
 import { errorReference } from "@codebot/user-errors";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createStore, onSettled, Show, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
-import { useNavigation } from "../../navigation";
 import { quitShortcutHintShown } from "../../quit-shortcut-hint";
-import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
 import { LivePageShare } from "./LivePageShare";
 import { type LivePagePlacementTracker, trackLivePagePlacement } from "./live-page-placement";
 import { livePagesPort } from "./live-pages-port";
@@ -27,14 +35,18 @@ interface LivePageViewState {
 }
 
 export function LivePageView(props: {
-  page: LivePage;
-  onBack: () => void;
-  onSignIn: (button: HTMLElement) => void;
+  page: { path: string; name: string };
+  surface?: LivePageSurface | undefined;
+  suspended?: boolean | undefined;
+  sharePage?: LivePage | undefined;
+  onBack?: (() => void) | undefined;
+  onSignIn?: ((button: HTMLElement) => void) | undefined;
+  onName?: ((name: string) => void) | undefined;
 }): JSX.Element {
   const { t, errorMessage } = useText();
-  const { globalSearchOpen } = useNavigation();
-  const { remoteDesktopWorkspaceVisible } = useRemoteDesktop();
   const path = untrack(() => props.page.path);
+  const surfaceName = untrack(() => props.surface);
+  const target = surfaceName === undefined ? undefined : { surface: surfaceName };
   const port = livePagesPort().livePages;
   const [state, setState] = createStore<LivePageViewState>({ page: null, failed: false, error: null, drawn: false });
   const [sharing, setSharing] = createSignal(false);
@@ -53,13 +65,7 @@ export function LivePageView(props: {
     return block === "always" || (block === "empty" && !state.drawn);
   });
   const uncovered = createMemo(
-    () =>
-      !blocked() &&
-      !sharing() &&
-      !dialogShown() &&
-      !globalSearchOpen() &&
-      !quitShortcutHintShown() &&
-      !remoteDesktopWorkspaceVisible(),
+    () => !blocked() && !sharing() && !dialogShown() && !quitShortcutHintShown() && !props.suspended,
   );
 
   function show(next: LivePageState): void {
@@ -82,7 +88,7 @@ export function LivePageView(props: {
       draft.drawn = false;
     });
     try {
-      const opened = await port.open({ path });
+      const opened = await port.open({ path, ...target });
       if (disposed || current !== attempt) return;
       if (changes === seen) show(opened);
       tracker?.resend();
@@ -102,7 +108,7 @@ export function LivePageView(props: {
     }
     setReloading(true);
     try {
-      await port.reload();
+      await port.reload(target);
       tracker?.resend();
     } catch (error) {
       if (!disposed) actionToast.error(errorMessage(error, t("livePages.reloadFailed")));
@@ -112,53 +118,101 @@ export function LivePageView(props: {
 
   onSettled(() => {
     const stopChanges = port.onChanged((next) => {
-      if (next.path !== path) return;
+      if (next.path !== path || next.surface !== surfaceName) return;
       changes += 1;
       show(next);
     });
     const place = (bounds: LivePageBounds | null) => {
-      port.place({ bounds }).catch(() => undefined);
+      port.place({ bounds, ...target }).catch(() => undefined);
     };
-    if (surface) tracker = trackLivePagePlacement(surface, place);
+    if (surface) tracker = trackLivePagePlacement(surface, place, { inPanel: surfaceName === "panel" });
     tracker?.setShown(untrack(uncovered));
     void open();
     return () => {
       disposed = true;
       stopChanges();
       tracker?.stop();
-      port.close().catch(() => undefined);
+      port.close(target).catch(() => undefined);
     };
   });
 
   createEffect(uncovered, (shown) => tracker?.setShown(shown));
 
+  const openWindow = () => {
+    port
+      .openWindow({ path, name: name() })
+      .catch((error) => actionToast.error(errorMessage(error, t("livePages.openWindowFailed"))));
+  };
+
+  createEffect(name, (shown) => {
+    props.onName?.(shown);
+  });
+
+  const tools = () => (
+    <div class="live-page-tools">
+      <span class="live-page-status" role="status" data-tone={state.failed ? "danger" : LIVE_PAGE_PHASE_TONE[phase()]}>
+        {t(LIVE_PAGE_PHASE_LABEL[state.failed ? "failed" : phase()])}
+      </span>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        title={t("livePages.reload")}
+        aria-label={t("livePages.reload")}
+        loading={reloading()}
+        onClick={() => void reload()}
+      >
+        <RefreshCw aria-hidden="true" />
+      </Button>
+      <Show when={surfaceName !== "window"}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title={t("livePages.openWindow")}
+          aria-label={t("livePages.openWindow")}
+          onClick={openWindow}
+        >
+          <SquareArrowOutUpRight aria-hidden="true" />
+        </Button>
+      </Show>
+      <Show when={props.sharePage}>
+        <Button variant="ghost" size="sm" onClick={() => setSharing(true)}>
+          <UserRoundPlus aria-hidden="true" />
+          {t("livePages.share.action")}
+        </Button>
+      </Show>
+    </div>
+  );
+
   return (
-    <section class="live-pages" aria-label={name()}>
-      <PageHeader title={name()} onBack={props.onBack}>
-        <div class="live-page-tools">
-          <span
-            class="live-page-status"
-            role="status"
-            data-tone={state.failed ? "danger" : LIVE_PAGE_PHASE_TONE[phase()]}
-          >
-            {t(LIVE_PAGE_PHASE_LABEL[state.failed ? "failed" : phase()])}
-          </span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title={t("livePages.reload")}
-            aria-label={t("livePages.reload")}
-            loading={reloading()}
-            onClick={() => void reload()}
-          >
-            <RefreshCw aria-hidden="true" />
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => setSharing(true)}>
-            <UserRoundPlus aria-hidden="true" />
-            {t("livePages.share.action")}
-          </Button>
+    <section class="live-pages" data-surface={surfaceName} aria-label={name()}>
+      <Show
+        when={surfaceName}
+        fallback={
+          <PageHeader title={name()} onBack={props.onBack}>
+            {tools()}
+          </PageHeader>
+        }
+      >
+        <div class="live-page-bar">
+          <Show when={props.onBack}>
+            {(back) => (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title={t("livePages.backToList")}
+                aria-label={t("livePages.backToList")}
+                onClick={() => back()()}
+              >
+                <ArrowLeft aria-hidden="true" />
+              </Button>
+            )}
+          </Show>
+          <h2 class="live-page-name" title={name()} dir="auto">
+            {name()}
+          </h2>
+          {tools()}
         </div>
-      </PageHeader>
+      </Show>
       <div class="live-page-surface" ref={(element) => (surface = element)}>
         <Show when={phase() === "loading" && !state.failed}>
           <Spinner label={t("livePages.phase.loading")} />
@@ -172,22 +226,22 @@ export function LivePageView(props: {
               <ErrorReference reference={errorReference(state.error)} />
             </Show>
             <Show
-              when={phase() === "signed-out" && !state.failed}
+              when={phase() === "signed-out" && !state.failed && props.onSignIn}
               fallback={
                 <Button size="sm" variant="secondary" loading={reloading()} onClick={() => void reload()}>
                   {t("common.tryAgain")}
                 </Button>
               }
             >
-              <Button size="sm" onClick={(event) => props.onSignIn(event.currentTarget)}>
+              <Button size="sm" onClick={(event) => props.onSignIn?.(event.currentTarget)}>
                 {t("livePages.openSettings")}
               </Button>
             </Show>
           </div>
         </Show>
       </div>
-      <Show when={sharing()}>
-        <LivePageShare page={props.page} open onOpenChange={setSharing} />
+      <Show when={sharing() && props.sharePage}>
+        {(page) => <LivePageShare page={page()} open onOpenChange={setSharing} />}
       </Show>
     </section>
   );

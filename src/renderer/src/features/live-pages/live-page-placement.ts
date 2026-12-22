@@ -36,12 +36,18 @@ function overlaps(a: DOMRect, b: DOMRect): boolean {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 }
 
-function freeBounds(surface: HTMLElement): LivePageBounds | null {
+function coveredByAnother(surface: HTMLElement, area: DOMRect): boolean {
+  const top = document.elementFromPoint?.(area.left + area.width / 2, area.top + area.height / 2);
+  return Boolean(top) && !surface.contains(top ?? null) && !top?.closest(`${TOOLTIPS}, ${TOASTS}`);
+}
+
+function freeBounds(surface: HTMLElement, inPanel: boolean): LivePageBounds | null {
   const area = surface.getBoundingClientRect();
   if (area.width < 1 || area.height < 1) return null;
+  if (inPanel && (!isDrawn(surface) || coveredByAnother(surface, area))) return null;
   for (const overlay of document.querySelectorAll(OVERLAYS)) {
     if (overlay.matches(TOOLTIPS) || !overlaps(overlay.getBoundingClientRect(), area)) continue;
-    if (!overlay.closest(COVERED_PANES) && isDrawn(overlay)) return null;
+    if ((inPanel || !overlay.closest(COVERED_PANES)) && isDrawn(overlay)) return null;
   }
   let top = area.top;
   for (const toast of document.querySelectorAll(TOASTS)) {
@@ -61,6 +67,7 @@ function sameBounds(a: LivePageBounds | null | undefined, b: LivePageBounds | nu
 export function trackLivePagePlacement(
   surface: HTMLElement,
   place: (bounds: LivePageBounds | null) => void,
+  { inPanel = false }: { inPanel?: boolean } = {},
 ): LivePagePlacementTracker {
   let shown = false;
   let sent: LivePageBounds | null | undefined;
@@ -79,7 +86,7 @@ export function trackLivePagePlacement(
   const check = () => {
     frame = undefined;
     const now = performance.now();
-    const free = shown && surface.isConnected ? freeBounds(surface) : null;
+    const free = shown && surface.isConnected ? freeBounds(surface, inPanel) : null;
     if (shown && free === null) coveredAt = now;
     const settling = free !== null && now - coveredAt < UNCOVER_DELAY_MS;
     send(settling ? null : free);
@@ -96,7 +103,7 @@ export function trackLivePagePlacement(
   };
 
   const mutations = new MutationObserver((records) => {
-    if (records.some(({ target }) => !(target instanceof Element && target.closest(COVERED_PANES)))) watch();
+    if (inPanel || records.some(({ target }) => !(target instanceof Element && target.closest(COVERED_PANES)))) watch();
   });
   mutations.observe(document.body, {
     childList: true,

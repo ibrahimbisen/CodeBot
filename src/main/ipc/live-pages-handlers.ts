@@ -5,6 +5,8 @@ import {
   type LivePageOpenInput,
   type LivePagePlacement,
   type LivePagePreviewInput,
+  type LivePageSurfaceInput,
+  type LivePageWindowInput,
 } from "@codebot/contracts/ipc";
 import { isNumber, isString } from "@codebot/contracts/runtime-values";
 import { Effect } from "effect";
@@ -27,6 +29,18 @@ export interface LivePagesIpcDependencies {
 }
 
 const decodeNothing = () => undefined;
+
+function decodeSurface(value: unknown): LivePageSurfaceInput | undefined {
+  return isObject(value) && value.surface === "panel" ? { surface: "panel" } : undefined;
+}
+
+function decodeWindowInput(value: unknown): LivePageWindowInput {
+  if (!isObject(value)) throw new Error("Invalid live page input.");
+  return {
+    path: requireString(value.path, "path", MAX_PATH_LENGTH),
+    name: requireString(value.name, "name", MAX_PATH_LENGTH),
+  };
+}
 
 function decodeOpenInput(value: unknown): LivePageOpenInput {
   if (!isObject(value)) throw new Error("Invalid live page input.");
@@ -89,9 +103,12 @@ export function livePagesIpcHandlers({
       open: authorizedHandler(requireMainRenderer, decodeOpenInput, (_event, { path }) =>
         Effect.runPromise(livePages.open(path)),
       ),
-      close: authorizedHandler(requireMainRenderer, decodeNothing, () => Effect.runPromise(livePages.close())),
-      reload: authorizedHandler(requireMainRenderer, decodeNothing, () => Effect.runPromise(livePages.reload())),
+      close: authorizedHandler(requireMainRenderer, decodeSurface, () => Effect.runPromise(livePages.close())),
+      reload: authorizedHandler(requireMainRenderer, decodeSurface, () => Effect.runPromise(livePages.reload())),
       place: authorizedHandler(requireMainRenderer, decodePlacement, (_event, { bounds }) => livePages.place(bounds)),
+      openWindow: authorizedHandler(requireMainRenderer, decodeWindowInput, () =>
+        Promise.reject(new Error("Live page windows are not available.")),
+      ),
       folders: authorizedHandler(requireMainRenderer, decodeNothing, () => runCauseEffect(livePages.folders())),
       saveFolders: authorizedHandler(requireMainRenderer, decodeFoldersSave, (_event, input) =>
         runCauseEffect(livePages.saveFolders(input)),

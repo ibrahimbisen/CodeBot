@@ -97,6 +97,10 @@ pub trait NativeViews: Send + Sync {
     fn encode_jpeg(&self, picture: &Picture, quality: u8) -> Option<Vec<u8>>;
     fn cancel_preview(&self);
     fn downloads_folder(&self) -> Option<PathBuf>;
+    fn for_window(&self, _label: &str) -> Option<Arc<dyn NativeViews>> {
+        None
+    }
+    fn close_window(&self, _label: &str) {}
 }
 
 pub struct NoViews;

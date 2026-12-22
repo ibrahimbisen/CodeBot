@@ -9,7 +9,10 @@
 use super::cloud_sync::{app, failure};
 use super::{Context, Group};
 use codebot_bridge::server::Registry;
+use codebot_cloud_sync::app::App;
 use codebot_cloud_sync::inputs;
+use codebot_cloud_sync::live::service::{LivePagesService, PageState};
+use codebot_cloud_sync::live::surfaces::{MAIN_WINDOW, Surface};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -34,6 +37,39 @@ pub const GROUP: Group = Group {
     register,
 };
 
+pub const RELEASE: &str = "live-pages:window.release";
+const CHANGED: &str = "live-pages:changed";
+
+fn surface_of(params: &Value) -> Option<Surface> {
+    let window = params.get("window").and_then(Value::as_str).unwrap_or(MAIN_WINDOW);
+    Surface::of(window, params.get("surface").and_then(Value::as_str) == Some("panel"))
+}
+
+fn surface_event(state: &PageState, surface: &Surface) -> Value {
+    let mut value = state.json();
+    if let Some(map) = value.as_object_mut() {
+        map.insert("surface".to_owned(), surface.name().into());
+        map.insert("subscriber".to_owned(), surface.window().into());
+    }
+    value
+}
+
+fn existing(app: &App, params: &Value) -> Option<Arc<LivePagesService>> {
+    match surface_of(params) {
+        Some(surface) => app.surfaces.existing(&surface),
+        None => Some(Arc::clone(&app.live_pages)),
+    }
+}
+
+fn opening(app: &App, params: &Value, context: &Context) -> Option<Arc<LivePagesService>> {
+    let Some(surface) = surface_of(params) else { return Some(Arc::clone(&app.live_pages)) };
+    let events = context.clone();
+    let target = surface.clone();
+    app.surfaces.service(&surface, move |service| {
+        service.on_changed(Arc::new(move |state: &PageState| events.emit(CHANGED, surface_event(state, &target))));
+    })
+}
+
 fn register(registry: &mut Registry, context: &Context) {
     let app = app(context);
     let list = Arc::clone(&app);
@@ -56,29 +92,45 @@ fn register(registry: &mut Registry, context: &Context) {
         }
     });
     let open = Arc::clone(&app);
+    let events = context.clone();
     registry.register("live-pages:open", move |call| {
         let app = Arc::clone(&open);
+        let events = events.clone();
         async move {
             let path = inputs::live_page_open_input(&call.params).map_err(failure)?;
             app.ready().await;
-            Ok(app.live_pages.open(&path).await.json())
+            let pages = opening(&app, &call.params, &events).ok_or_else(|| failure("The live page cannot be opened."))?;
+            Ok(pages.open(&path).await.json())
+        }
+    });
+    let release = Arc::clone(&app);
+    registry.register(RELEASE, move |call| {
+        let app = Arc::clone(&release);
+        async move {
+            let window = call.params.get("window").and_then(Value::as_str).unwrap_or_default();
+            app.release_window(window, call.params.get("closed") == Some(&Value::Bool(true))).await;
+            Ok(Value::Null)
         }
     });
     let close = Arc::clone(&app);
-    registry.register("live-pages:close", move |_call| {
+    registry.register("live-pages:close", move |call| {
         let app = Arc::clone(&close);
         async move {
             app.ready().await;
-            app.live_pages.close().await;
+            if let Some(pages) = existing(&app, &call.params) {
+                pages.close().await;
+            }
             Ok(Value::Null)
         }
     });
     let reload = Arc::clone(&app);
-    registry.register("live-pages:reload", move |_call| {
+    registry.register("live-pages:reload", move |call| {
         let app = Arc::clone(&reload);
         async move {
             app.ready().await;
-            app.live_pages.reload().await;
+            if let Some(pages) = existing(&app, &call.params) {
+                pages.reload().await;
+            }
             Ok(Value::Null)
         }
     });
@@ -108,7 +160,9 @@ fn register(registry: &mut Registry, context: &Context) {
         let app = Arc::clone(&app);
         async move {
             let bounds = inputs::live_page_placement(&call.params).map_err(failure)?;
-            app.live_pages.place(bounds);
+            if let Some(pages) = existing(&app, &call.params) {
+                pages.place(bounds);
+            }
             Ok(Value::Null)
         }
     });

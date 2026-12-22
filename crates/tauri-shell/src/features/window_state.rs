@@ -302,14 +302,18 @@ fn cursor(app: &tauri::AppHandle, screens: &[Screen]) -> Option<(f64, f64)> {
 
 /// `createWindow`'s bounds: the saved (or last) bounds back on their display, else centred on the pointer's display.
 pub fn initial_bounds(app: &tauri::AppHandle, stored: Option<Rect>) -> Rect {
+    bounds_for(app, stored, DEFAULT_SIZE, MINIMUM_SIZE)
+}
+
+pub fn bounds_for(app: &tauri::AppHandle, stored: Option<Rect>, default: Size, minimum: Size) -> Rect {
     let screens = screens(app);
     let areas: Vec<Rect> = screens.iter().map(|screen| screen.work_area).collect();
     let pointer = cursor(app, &screens);
     let current = pointer
         .and_then(|(x, y)| nearest_screen(&screens, x, y))
         .or_else(|| screens.first())
-        .map_or(Rect::new(0, 0, DEFAULT_SIZE.width, DEFAULT_SIZE.height), |screen| screen.work_area);
-    resolve_bounds(stored, &areas, current, DEFAULT_SIZE, MINIMUM_SIZE)
+        .map_or(Rect::new(0, 0, default.width, default.height), |screen| screen.work_area);
+    resolve_bounds(stored, &areas, current, default, minimum)
 }
 
 /// `window.getNormalBounds()` as far as Tauri can tell: the frame of a normal window in logical points; none while it

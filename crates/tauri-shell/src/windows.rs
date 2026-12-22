@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use codebot_app_services::MAIN_WINDOW_FOCUS;
-use codebot_core::channels::local_model_servers;
+use codebot_core::channels::{live_pages, local_model_servers};
 use serde_json::{Value, json};
 use tauri::webview::{PageLoadEvent, PageLoadPayload};
 use tauri::{AppHandle, Manager, Webview, Window, WindowEvent};
@@ -34,9 +34,15 @@ use crate::shell;
 
 /// The field of the window in the explorer's watch calls and `explorer:changed` (`crates/workspace`).
 const SUBSCRIBER: &str = "subscriber";
+const PAGE_CALLER: &str = "window";
+const PAGE_EVENT: &str = "live-pages:changed";
 
 /// For each core channel that keeps state for each window: the field of its params that names the calling window.
-pub const CALLER_FIELDS: [(&str, &str); 5] = [
+pub const CALLER_FIELDS: [(&str, &str); 9] = [
+    ("live-pages:open", PAGE_CALLER),
+    ("live-pages:close", PAGE_CALLER),
+    ("live-pages:reload", PAGE_CALLER),
+    ("live-pages:place", PAGE_CALLER),
     ("explorer:watch", SUBSCRIBER),
     ("explorer:unwatch", SUBSCRIBER),
     ("voice:start-live", codebot_voice::live::SENDER_FIELD),
@@ -59,6 +65,9 @@ pub const EXPLORER_RELEASE: &str = "workspace:explorer.release";
 /// they are.
 pub fn stamp(channel: &str, label: &str, mut params: Value) -> Value {
     let field = CALLER_FIELDS.iter().find(|(name, _)| *name == channel).map(|(_, field)| *field);
+    if field == Some(PAGE_CALLER) && params.is_null() {
+        params = json!({});
+    }
     if let (Some(field), Some(map)) = (field, params.as_object_mut()) {
         map.insert(field.to_owned(), Value::String(label.to_owned()));
     }
@@ -74,7 +83,7 @@ pub fn addressed(channel: &str, value: &mut Value) -> Option<String> {
         *value = map.remove("payload").unwrap_or(Value::Null);
         return Some(label);
     }
-    if channel != WINDOW_EVENT {
+    if channel != WINDOW_EVENT && channel != PAGE_EVENT {
         return None;
     }
     match value.as_object_mut()?.remove(SUBSCRIBER)? {
@@ -87,7 +96,11 @@ pub fn addressed(channel: &str, value: &mut Value) -> Option<String> {
 /// too); else it loads another document or lost its web content process.
 pub fn release_calls(label: &str, closed: bool) -> Vec<(&'static str, Value)> {
     let voice = if closed { codebot_voice::rpc::LIVE_DESTROYED } else { codebot_voice::rpc::LIVE_RELEASE };
-    let mut calls = vec![(EXPLORER_RELEASE, json!({ SUBSCRIBER: label })), (voice, json!({ "owner": label }))];
+    let mut calls = vec![
+        (EXPLORER_RELEASE, json!({ SUBSCRIBER: label })),
+        (voice, json!({ "owner": label })),
+        (live_pages::RELEASE, json!({ PAGE_CALLER: label, "closed": closed })),
+    ];
     if closed {
         let field = local_model_servers::SUBSCRIBER;
         calls.push((local_model_servers::RELEASE, json!({ field: label })));
@@ -175,6 +188,14 @@ mod tests {
             stamp("voice:stop-live", "chat-1", json!({ "sessionId": "s" })),
             json!({ "sessionId": "s", "sender": "chat-1" })
         );
+        assert_eq!(stamp("live-pages:close", "main", Value::Null), json!({ "window": "main" }));
+        assert_eq!(
+            stamp("live-pages:open", "page-window-1", json!({ "path": "/a", "window": "main" })),
+            json!({ "path": "/a", "window": "page-window-1" })
+        );
+        let mut page = json!({ "path": "/a", "surface": "panel", "subscriber": "main" });
+        assert_eq!(addressed("live-pages:changed", &mut page).as_deref(), Some("main"));
+        assert_eq!(page, json!({ "path": "/a", "surface": "panel" }));
         // Other channels keep the page's fields; params that are no object stay as they are.
         assert_eq!(stamp("explorer:list", "main", json!({ "subscriber": "x" })), json!({ "subscriber": "x" }));
         assert_eq!(stamp("voice:speak", "main", json!({ "sender": "x" })), json!({ "sender": "x" }));
@@ -208,6 +229,7 @@ mod tests {
             [
                 ("workspace:explorer.release", json!({ "subscriber": "chat-1" })),
                 ("voice:live.destroyed", json!({ "owner": "chat-1" })),
+                ("live-pages:window.release", json!({ "window": "chat-1", "closed": true })),
                 ("local-model-servers:watch.release", json!({ "subscriber": "chat-1" })),
             ]
         );
@@ -217,6 +239,7 @@ mod tests {
             [
                 ("workspace:explorer.release", json!({ "subscriber": "main" })),
                 ("voice:live.release", json!({ "owner": "main" })),
+                ("live-pages:window.release", json!({ "window": "main", "closed": false })),
             ]
         );
     }

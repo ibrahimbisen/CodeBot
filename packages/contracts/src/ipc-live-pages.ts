@@ -37,7 +37,15 @@ export const LIVE_PAGE_PHASES = [
 ] as const;
 export type LivePagePhase = (typeof LIVE_PAGE_PHASES)[number];
 
+export const LIVE_PAGE_SURFACES = ["panel", "window"] as const;
+export type LivePageSurface = (typeof LIVE_PAGE_SURFACES)[number];
+
+export interface LivePageSurfaceInput {
+  surface?: LivePageSurface | undefined;
+}
+
 export interface LivePageState {
+  surface?: LivePageSurface | undefined;
   path: string;
   name: string;
   kind: "app" | "doc" | null;
@@ -45,7 +53,12 @@ export interface LivePageState {
   canEdit: boolean;
 }
 
-export interface LivePageOpenInput {
+export interface LivePageWindowInput {
+  path: string;
+  name: string;
+}
+
+export interface LivePageOpenInput extends LivePageSurfaceInput {
   path: string;
 }
 
@@ -86,7 +99,7 @@ export interface LivePageBounds {
   height: number;
 }
 
-export interface LivePagePlacement {
+export interface LivePagePlacement extends LivePageSurfaceInput {
   bounds: LivePageBounds | null;
 }
 
@@ -157,7 +170,9 @@ export function parseLivePageState(value: unknown): LivePageState | null {
   const kind = value.kind;
   const phase = LIVE_PAGE_PHASES.find((known) => known === value.phase);
   if ((kind !== "app" && kind !== "doc" && kind !== null) || phase === undefined) return null;
-  return { path: value.path, name: value.name, kind, phase, canEdit: value.canEdit };
+  const state: LivePageState = { path: value.path, name: value.name, kind, phase, canEdit: value.canEdit };
+  const surface = LIVE_PAGE_SURFACES.find((known) => known === value.surface);
+  return surface ? { ...state, surface } : state;
 }
 
 function parseLivePagePreviewLine(value: unknown): LivePagePreviewLine | null {
