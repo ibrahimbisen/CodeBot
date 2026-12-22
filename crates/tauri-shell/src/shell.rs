@@ -16,6 +16,7 @@ use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime, WebviewUrl, Webvi
 pub const MAIN_LABEL: &str = "main";
 /// The start of every chat window's label ([`chat_label`]).
 pub const CHAT_PREFIX: &str = "chat-";
+pub const PAGE_WINDOW_PREFIX: &str = codebot_core::channels::live_pages::api::surfaces::PAGE_WINDOW_PREFIX;
 /// The Tauri event that carries the app's IPC events (`{channel, value}`; `ipcRenderer.on` in `web/src/electron-shim.ts`).
 pub const IPC_EVENT: &str = "codebot://ipc";
 
@@ -108,7 +109,7 @@ pub fn render_mode() -> String {
     std::env::var("SPIKE_MODE").unwrap_or_else(|_| "mock".into())
 }
 
-fn builder<'a>(app: &'a AppHandle, label: &str, query: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+pub(crate) fn builder<'a>(app: &'a AppHandle, label: &str, query: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
     let caption = crate::title_bar::caption_query();
     let url = WebviewUrl::App(format!("index.html?mode={}{query}{caption}", render_mode()).into());
     let builder = crate::title_bar::frame_builder(WebviewWindowBuilder::new(app, label, url));
@@ -249,6 +250,10 @@ pub fn is_app_window(label: &str) -> bool {
     label == MAIN_LABEL || label.starts_with(CHAT_PREFIX)
 }
 
+pub fn zooms(label: &str) -> bool {
+    is_app_window(label) || label.starts_with(PAGE_WINDOW_PREFIX)
+}
+
 /// The zoom of an interface size (`interfaceSize.zoomFactor`: the percent of an `app:interface-size-preference` value
 /// over 100), or `None` for another value.
 pub fn interface_zoom(preference: &Value) -> Option<f64> {
@@ -260,7 +265,7 @@ pub fn interface_zoom(preference: &Value) -> Option<f64> {
 pub fn apply_interface_size(app: &AppHandle, preference: &Value) {
     let Some(zoom) = interface_zoom(preference) else { return };
     for (label, window) in app.webview_windows() {
-        if is_app_window(&label)
+        if zooms(&label)
             && let Err(error) = window.set_zoom(zoom)
         {
             tracing::warn!(%error, label, "the interface size was not applied");
@@ -269,7 +274,7 @@ pub fn apply_interface_size(app: &AppHandle, preference: &Value) {
 }
 
 /// The zoom of the saved interface size for a new app window (Electron sets it when the window loads its page).
-fn apply_saved_interface_size(app: &AppHandle, window: &WebviewWindow) {
+pub(crate) fn apply_saved_interface_size(app: &AppHandle, window: &WebviewWindow) {
     let Some(preferences) =
         app.try_state::<std::sync::Arc<crate::core::Core>>().and_then(|core| core.app_preferences())
     else {

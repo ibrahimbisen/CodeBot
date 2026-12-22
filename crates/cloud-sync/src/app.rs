@@ -5,6 +5,7 @@ use crate::live::host::{LivePageHost, PageHost};
 use crate::live::preview_cache::PreviewCache;
 use crate::live::previews::Previews;
 use crate::live::service::{LivePagesOptions, LivePagesService};
+use crate::live::surfaces::{MAIN_WINDOW, SurfaceParts, Surfaces};
 use crate::live::types::LiveDav;
 use crate::live::view::{self, ViewSlot};
 use crate::live_keys::LocalKeys;
@@ -52,6 +53,7 @@ pub struct App {
     pub dav: Arc<dyn LiveDav>,
     pub live_pages: Arc<LivePagesService>,
     pub previews: Arc<Previews>,
+    pub surfaces: Arc<Surfaces>,
     ready: tokio::sync::OnceCell<()>,
 }
 
@@ -65,8 +67,18 @@ impl App {
         let keys = LocalKeys::new(config.user_data.join(LIVE_PAGE_KEYS_FILE));
         let dav: Arc<dyn LiveDav> = config.dav.unwrap_or_else(|| Arc::new(Dav::new(Arc::clone(&cloud_sync))));
         let views = config.views.unwrap_or_else(view::views);
+        let editor = config.editor;
+        let page_editor = editor.clone();
         let host: Arc<dyn PageHost> = config.host.unwrap_or_else(|| {
-            LivePageHost::new(views.clone(), config.editor, Arc::clone(&keys), config.effects.clone())
+            LivePageHost::new(views.clone(), page_editor, Arc::clone(&keys), config.effects.clone())
+        });
+        let surfaces = Surfaces::new(SurfaceParts {
+            dav: Arc::clone(&dav),
+            views: views.clone(),
+            editor,
+            keys: Arc::clone(&keys),
+            effects: config.effects.clone(),
+            cloud_sync: Arc::clone(&cloud_sync),
         });
         let live_pages = LivePagesService::new(LivePagesOptions {
             dav: Arc::clone(&dav),
@@ -87,6 +99,7 @@ impl App {
             dav,
             live_pages,
             previews,
+            surfaces,
             ready: tokio::sync::OnceCell::new(),
         })
     }
@@ -104,8 +117,16 @@ impl App {
 
     /// The live pages and their previews (`TEARDOWN_ORDER.livePages`).
     pub async fn stop_live_pages(&self) {
+        self.surfaces.dispose().await;
         self.live_pages.dispose().await;
         self.previews.dispose();
+    }
+
+    pub async fn release_window(&self, window: &str, closed: bool) {
+        if !closed && window == MAIN_WINDOW {
+            self.live_pages.close().await;
+        }
+        self.surfaces.release(window, closed).await;
     }
 
     /// Cloud Sync (`TEARDOWN_ORDER.cloudSync`).

@@ -256,6 +256,12 @@ jobs:
           bun x vite build --config crates/tauri-shell/web/vite.config.ts
           if [ "$VELM_ON" = true ]; then test -f crates/tauri-shell/web/dist/velm/boards.html; fi
 
+      # The Windows installer has the lock screen service. An older release tag does not have it.
+      - name: Build the lock screen service
+        if: matrix.platform == 'windows'
+        run: |
+          if [ -f scripts/stage-lock-screen-service.sh ]; then bash scripts/stage-lock-screen-service.sh; fi
+
       - name: Build the app
         working-directory: crates/tauri-shell
         env:
@@ -267,7 +273,12 @@ jobs:
           configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$RUNNER_TEMP/updater-key.json")
           if [ "$VELM_ON" = true ]; then configs+=(--config tauri.velm.conf.json); fi
           if [ -d ../../resources/project-template ]; then configs+=(--config tauri.template.conf.json); fi
-          if [ "$PLATFORM" = windows ]; then bundles=nsis; else bundles=appimage,deb; fi
+          if [ "$PLATFORM" = windows ]; then
+            bundles=nsis
+            if [ -f tauri.lock-screen.windows.conf.json ]; then configs+=(--config tauri.lock-screen.windows.conf.json); fi
+          else
+            bundles=appimage,deb
+          fi
           node ../../tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js build "${configs[@]}" --features updater --bundles "$bundles"
 
       - name: Check that the app opens no terminal window

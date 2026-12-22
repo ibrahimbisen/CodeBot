@@ -1,0 +1,65 @@
+[package]
+name = "codebot-lock-screen"
+description = "The lock screen, the sign-in screen and the admin prompts of a Windows host for the owner's remote session (docs/codebot/windows-lock-screen.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "codebot-lock-screen-service"
+path = "src/main.rs"
+
+[[example]]
+name = "lock_screen_host"
+required-features = ["host"]
+
+[features]
+host = ["dep:codebot-host", "dep:tokio", "dep:tracing"]
+
+[lints]
+workspace = true
+
+[dependencies]
+codebot-screen-windows = { path = "../screen-windows" }
+serde_json = "1"
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+codebot-host = { path = "../host", optional = true }
+tokio = { version = "1", features = ["rt"], optional = true }
+tracing = { version = "0.1", optional = true }
+windows = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_Security_Cryptography_Catalog",
+  "Win32_Security_Cryptography_Sip",
+  "Win32_Security_WinTrust",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Console",
+  "Win32_System_EventLog",
+  "Win32_System_IO",
+  "Win32_System_JobObjects",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
+  "Win32_System_Power",
+  "Win32_System_Registry",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_Services",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+codebot-team = { path = "../team" }
+futures-util = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+tokio-tungstenite = "0.30"

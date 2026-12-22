@@ -1454,5 +1454,13 @@
  "status.remote.stagePreferences": "Loading local chat preferences: {reason}",
  "status.remote.stageReads": "Loading read status: {reason}",
  "status.remote.suspendedDetail": "Update CodeBot Mobile or the desktop app before connecting.\n{detail}",
- "status.remote.switchingMonitor": "Switching the shared monitor…"
+ "status.remote.switchingMonitor": "Switching the shared monitor…",
+ "status.remote.windowsLockScreenFailed": "The lock screen part on {name} did not answer. CodeBot tries again every few seconds. If this stays, turn the part off and on at that PC.",
+ "status.remote.windowsLockScreenNoPicture": "Windows gives no picture of the lock screen now. CodeBot tries again every few seconds.",
+ "status.remote.windowsLockScreenOff": "{name} shows its lock screen or an admin prompt. To control it from here, go to that PC once: CodeBot > Server Settings > Remote desktop > turn on “Allow access when this computer is locked”.",
+ "status.remote.windowsLockScreenOtherUser": "Another Windows user is signed in at {name}, so CodeBot does not show that screen. Sign in there with your own Windows user.",
+ "status.remote.windowsLockScreenOwnerOnly": "{name} shows its lock screen or an admin prompt. Only the owner of this server can control it. The picture comes back after that.",
+ "status.remote.windowsLockScreenUpdate": "{name} shows its lock screen or an admin prompt. Its lock screen part needs an update at that PC: CodeBot > Server Settings > Remote desktop > Update.",
+ "status.remote.windowsNoMonitor": "{name} has no monitor. Connect a monitor or an HDMI dummy plug to its graphics card, or install a virtual display.",
+ "status.remote.windowsSessionDisconnected": "The Windows session on {name} is disconnected. Sign in at that PC, or connect its console session again."
 }

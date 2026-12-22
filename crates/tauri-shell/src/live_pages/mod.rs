@@ -37,6 +37,7 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Webview, WebviewBu
 
 #[cfg(target_os = "macos")]
 mod macos;
+pub mod page_windows;
 
 /// The labels of the page and preview web views. [`guard`] refuses their calls.
 pub const LABEL_PREFIX: &str = "live-page-";
@@ -59,6 +60,10 @@ const PREVIEW_HEIGHT: f64 = 640.0;
 /// `CODEBOT_TAURI_LIVE_PAGES=1` turns the page views and previews on (off by default while they are checked).
 pub fn enabled() -> bool {
     matches!(std::env::var("CODEBOT_TAURI_LIVE_PAGES").ok().as_deref().map(str::trim), Some("1" | "true" | "on"))
+}
+
+pub fn has_open_pages() -> bool {
+    !registry().pages.is_empty()
 }
 
 /// A page or preview web view: untrusted content.
@@ -107,7 +112,7 @@ pub fn register(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
 /// Installs the views (one `main.rs` line after the core starts, CORE3).
 pub fn start(app: &AppHandle) {
     if enabled() {
-        live::install(Arc::new(TauriViews { app: app.clone(), preview: Mutex::new(None) }));
+        live::install(Arc::new(TauriViews::new(app.clone(), MAIN_LABEL)));
     }
 }
 
@@ -249,14 +254,19 @@ fn with_seed(body: &[u8], seed: &Value) -> Option<Vec<u8>> {
 
 struct TauriViews {
     app: AppHandle,
+    label: String,
     preview: Mutex<Option<WebviewWindow>>,
 }
 
 impl TauriViews {
+    fn new(app: AppHandle, label: &str) -> Self {
+        Self { app, label: label.to_owned(), preview: Mutex::new(None) }
+    }
+
     /// The main window as a `Window`: `get_webview_window` answers `None` once the window has a second web view (a live
     /// page), which left the page hidden for good.
     fn main(&self) -> Option<tauri::Window> {
-        self.app.get_window(MAIN_LABEL)
+        self.app.get_window(&self.label)
     }
 }
 
@@ -269,11 +279,12 @@ impl NativeViews for TauriViews {
         // The rendering test mode keeps the main window hidden but in the window list; there a page counts as placeable.
         let shown = window.is_visible().unwrap_or(false) || crate::test_render::render_mode();
         let visible = shown && !window.is_minimized().unwrap_or(false);
-        Some(WindowFacts { zoom: 1.0, content_width: size.width, content_height: size.height, visible })
+        let zoom = crate::browser::window_zoom(&self.app, &self.label);
+        Some(WindowFacts { zoom, content_width: size.width, content_height: size.height, visible })
     }
 
     fn create_view(&self, origin: &str, kind: PageKind, events: Arc<dyn ViewEvents>) -> Option<Arc<dyn NativeView>> {
-        let window = self.app.get_window(MAIN_LABEL)?;
+        let window = self.main()?;
         let host = host_of(origin)?;
         let label = format!("{LABEL_PREFIX}{host}");
         let started = Arc::new(AtomicBool::new(false));
@@ -382,6 +393,18 @@ impl NativeViews for TauriViews {
 
     fn downloads_folder(&self) -> Option<std::path::PathBuf> {
         self.app.path().download_dir().ok()
+    }
+
+    fn for_window(&self, label: &str) -> Option<Arc<dyn NativeViews>> {
+        Some(Arc::new(Self::new(self.app.clone(), label)))
+    }
+
+    fn close_window(&self, label: &str) {
+        if label.starts_with(crate::shell::PAGE_WINDOW_PREFIX)
+            && let Some(window) = self.app.get_window(label)
+        {
+            let _ = window.destroy();
+        }
     }
 }
 
@@ -519,6 +542,16 @@ impl NativeView for TauriView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tauri_crate_is_the_patched_copy() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
+        let entry = lock.split("[[package]]").find(|entry| entry.contains("name = \"tauri\"\n")).unwrap();
+        assert!(!entry.contains("source ="), "tauri comes from crates.io, not from vendor/:{entry}");
+        let source = std::fs::read_to_string(root.join("vendor/tauri/src/window/mod.rs")).unwrap();
+        assert!(source.contains(".any(|w| w.label() == self.label() && w.window_ref().label() == self.label())"));
+    }
 
     #[test]
     fn live_page_labels_are_recognized() {

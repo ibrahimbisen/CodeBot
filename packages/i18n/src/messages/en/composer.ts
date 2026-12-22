@@ -186,6 +186,8 @@ export const messages = defineMessages("composer", {
   "composer.context.lastCompaction": "Last compaction: {before} → {after} tokens",
   "composer.compaction.elapsed": "{minutes}:{seconds}",
   "composer.newChat.action": "New chat",
+  "composer.clearScreen.action": "Clear screen",
+  "composer.clearScreen.hint": "Moves the chat up. Nothing is deleted.",
   "composer.context.compact": "Compact",
   "composer.context.compacting": "Compacting…",
   "composer.context.compactWaitTurn": "Wait for the active turn to finish.",

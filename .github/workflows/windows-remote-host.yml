@@ -1,0 +1,312 @@
+name: Windows remote host
+
+# Started by hand only. It makes no release and keeps no installer.
+on:
+  workflow_dispatch:
+    inputs:
+      installer:
+        description: Also build the Windows installer, install it and uninstall it
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: windows-remote-host-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: Test the Windows screen host
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Allow long paths
+        run: git config --global core.longpaths true
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          prefix-key: windows-remote-host-v1
+          shared-key: host
+          cache-bin: "false"
+
+      - name: Show the media feature of Windows
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $feature = Get-WindowsFeature -Name Server-Media-Foundation
+          Write-Host "Server-Media-Foundation: $($feature.InstallState)"
+          if ($feature.InstallState -ne 'Installed') { Install-WindowsFeature -Name Server-Media-Foundation | Format-List }
+
+      - name: Lint the screen host
+        run: cargo clippy -p codebot-screen-windows --tests -- -D warnings
+
+      - name: Test the screen host on the desktop of the runner
+        env:
+          REMOTE_HOST_TEST_OUTPUT: ${{ runner.temp }}/remote-host-test
+        run: cargo test -p codebot-screen-windows -- --test-threads=1 --nocapture
+
+      - name: Keep the picture of the test
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: remote-host-test
+          path: ${{ runner.temp }}/remote-host-test
+          if-no-files-found: ignore
+          retention-days: 3
+
+  lock-screen:
+    name: Test the lock screen part
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Allow long paths
+        run: git config --global core.longpaths true
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          prefix-key: windows-remote-host-v1
+          shared-key: lock-screen
+          cache-bin: "false"
+
+      - name: Lint the lock screen part
+        run: cargo clippy -p codebot-lock-screen --no-deps --all-targets --features host -- -D warnings
+
+      - name: Test the rules and the messages
+        run: cargo test -p codebot-lock-screen
+
+      - name: Build the service and the probe
+        run: cargo build -p codebot-lock-screen --features host --bins --examples
+
+      - name: Install, use and remove the service
+        shell: pwsh
+        run: ./scripts/windows-lock-screen-e2e.ps1 -Binaries target/debug -Output "$env:RUNNER_TEMP/lock-screen"
+
+      - name: Keep the pictures of the test
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: lock-screen-pictures
+          path: ${{ runner.temp }}/lock-screen
+          if-no-files-found: ignore
+          retention-days: 7
+
+  app:
+    name: Check the Windows app
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Allow long paths
+        run: git config --global core.longpaths true
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          prefix-key: windows-remote-host-v1
+          shared-key: app
+          cache-bin: "false"
+
+      - name: Make an empty page folder for the check
+        run: |
+          mkdir -p crates/tauri-shell/web/dist
+          printf '<!doctype html><title>check</title>' > crates/tauri-shell/web/dist/index.html
+
+      - name: Check the app for Windows
+        run: cargo check -p codebot-tauri-shell
+
+      - name: Test the remote screen rules of the host
+        run: cargo test -p codebot-host --lib remote_screen
+
+  velm:
+    name: Build Velm for the installer
+    if: ${{ inputs.installer }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha }}
+    steps:
+      - name: Allow long paths
+        run: git config --global core.longpaths true
+
+      - name: Check out Velm
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ibrahimbisen/Velm
+          ref: 5c8f72173f018799bfaf9cf62f72fef5ac2069b2
+          path: velm
+          persist-credentials: false
+
+      - name: Cache the Velm Rust build
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: velm
+          prefix-key: release-velm-win-v1
+          shared-key: release-velm-win
+          cache-bin: "false"
+          save-if: "false"
+
+      - name: Build Velm
+        working-directory: velm
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+          version=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/[",]/,""); print $3; exit}' Cargo.lock)
+          cargo install --locked wasm-bindgen-cli --version "$version"
+          scripts/build-web.sh
+          cargo build --release -p velmd
+
+      - name: Pack the Velm build
+        id: pack
+        run: |
+          mkdir -p velm-out
+          tar -C velm -cf velm-out/velm-build.tar web/dist target/release/velmd.exe
+          sha="$(sha256sum velm-out/velm-build.tar | cut -d' ' -f1)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the Velm build for the installer job
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: velm-windows-test
+          path: velm-out/velm-build.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  installer:
+    name: Check the installer
+    needs: [host, lock-screen, app, velm]
+    if: ${{ inputs.installer }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Allow long paths
+        run: git config --global core.longpaths true
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          prefix-key: release-tauri-win-v1
+          shared-key: release-tauri-win
+          cache-bin: "false"
+          save-if: "false"
+
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/setup-bun
+        with:
+          cache-prefix: windows-remote-host
+          install: ignore-scripts
+
+      - name: Install the Tauri command line tool
+        run: |
+          bun install --cwd tools/tauri-cli --frozen-lockfile --ignore-scripts
+          test "$(node tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js --version)" = "tauri-cli 2.13.0"
+
+      - name: Prepare the voice runtime
+        run: |
+          bun scripts/prepare-voice.ts --runtime-only
+          bun crates/tauri-shell/tools/stage-voice-runtime.ts
+          bun crates/tauri-shell/tools/verify-voice-runtime.ts .codebot-build/tauri-resources/voice/runtime
+
+      - name: Download the Velm build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: velm-windows-test
+          path: velm-in
+
+      - name: Check, unpack and stage Velm
+        env:
+          EXPECTED_SHA256: ${{ needs.velm.outputs.sha256 }}
+        run: |
+          archive="velm-in/velm-build.tar"
+          actual="$(sha256sum "$archive" | cut -d' ' -f1)"
+          if [ "$actual" != "$EXPECTED_SHA256" ]; then
+            echo "::error::The SHA-256 of the Velm archive is not the one the Velm job built."
+            exit 1
+          fi
+          if tar -tf "$archive" | grep -Evq '^(web/dist(/|$)|target(/release(/velmd\.exe)?)?/?$)'; then
+            echo "::error::The Velm archive holds unexpected paths."
+            exit 1
+          fi
+          mkdir velm
+          tar -xf "$archive" -C velm
+          bun scripts/stage-velm-web.ts --source velm/web/dist --require
+          bun scripts/stage-rust-binaries.ts --profile release --velmd velm/target/release/velmd.exe --tauri
+
+      - name: Build the page of the shell
+        run: bun x vite build --config crates/tauri-shell/web/vite.config.ts
+
+      - name: Build the lock screen service
+        run: bash scripts/stage-lock-screen-service.sh
+
+      - name: Build the installer
+        working-directory: crates/tauri-shell
+        run: |
+          configs=(--config tauri.release.conf.json --config tauri.velm.conf.json)
+          if [ -d ../../resources/project-template ]; then configs+=(--config tauri.template.conf.json); fi
+          configs+=(--config tauri.lock-screen.windows.conf.json)
+          node ../../tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js build "${configs[@]}" --bundles nsis
+
+      - name: Check that the app opens no terminal window
+        run: bash scripts/release/check-windows-subsystem.sh target/release/codebot-tauri-shell.exe
+
+      - name: Install the app, turn the lock screen part on and uninstall
+        shell: pwsh
+        run: ./scripts/windows-lock-screen-uninstall-e2e.ps1 -Installer (Get-Item target/release/bundle/nsis/*-setup.exe).FullName

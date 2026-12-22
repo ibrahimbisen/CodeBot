@@ -201,13 +201,34 @@ export function pastedFileReferences(attachments: readonly DraftAttachment[]): s
   return attachments.map((attachment) => serializeAttachmentReference(attachment.name, attachment.id)).join(" ");
 }
 
+// Where a paste belongs after its files are saved. The person can type during the save: that text replaced the
+// selection, so the paste goes in before it. An edit in other text gives undefined: the paste goes to the end.
+function selectionNow(
+  current: string,
+  { before, selection }: { before: string; selection: ComposerSelection },
+): ComposerSelection | undefined {
+  if (current === before) return selection;
+  const head = before.slice(0, selection.start);
+  const tail = before.slice(selection.end);
+  if (current.length < head.length + tail.length || !current.startsWith(head) || !current.endsWith(tail)) return;
+  // Go past files that an earlier paste put here, so two quick pastes keep their order.
+  const known = attachmentReferenceIds(before);
+  let start = head.length;
+  for (const match of current.slice(start).matchAll(/( ?)(@\[[^\]]*\]\(attachment:[^)]*\))/gu)) {
+    const [id] = attachmentReferenceIds(match[2] ?? "");
+    if (head.length + match.index !== start || !id || known.has(id)) break;
+    start += match[0].length;
+  }
+  return { start, end: start };
+}
+
 // Puts file chips at the cursor with a space on each side that touches a word, so a chip does not split a word.
 export function insertFileReferences(
   current: string,
   inserted: string,
   at: { before: string; selection: ComposerSelection } | undefined,
 ): { value: string; caret: number } {
-  const selection = at && current === at.before ? at.selection : undefined;
+  const selection = at && selectionNow(current, at);
   if (!selection) return insertAtSelection(current, inserted, at);
   const lead = /\S$/u.test(current.slice(0, selection.start)) ? " " : "";
   const trail = /^\S/u.test(current.slice(selection.end)) ? " " : "";
@@ -219,7 +240,7 @@ export function insertAtSelection(
   inserted: string,
   at: { before: string; selection: ComposerSelection } | undefined,
 ): { value: string; caret: number } {
-  const selection = at && current === at.before ? at.selection : undefined;
+  const selection = at && selectionNow(current, at);
   if (!selection) {
     const value = [current, inserted].filter(Boolean).join(" ");
     return { value, caret: value.length };

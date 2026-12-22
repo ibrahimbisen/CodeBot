@@ -61,6 +61,8 @@ mod routes;
 mod screen_capture;
 #[cfg(target_os = "macos")]
 mod remote_screen;
+#[cfg(windows)]
+mod remote_screen_windows;
 // The deep links that go to a service of the core (Slack and Discord installs).
 mod service_links;
 mod shell;
@@ -141,6 +143,10 @@ async fn dispatch(
                 return Err("open-chat-window needs serverId and agentId".into());
             };
             return shell::open_chat_window(&app, &server, &agent).map(|()| Value::Null).map_err(|e| e.to_string());
+        }
+        "live-pages:open-window" => {
+            contract::require_main_window(&channel, webview.label())?;
+            return live_pages::page_windows::open(&app, &first);
         }
         "app:get-chat-windows" => return Ok(Value::Array(shell::chat_window_targets(&app))),
         app_info::CHANNEL => return app_info::facts(&app).map(|facts| app_info::info(&facts)),
@@ -406,6 +412,8 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
     // The remote screen of the Team API peers (macOS: the screen and the input of this Mac).
     #[cfg(target_os = "macos")]
     remote_screen::start(handle);
+    #[cfg(windows)]
+    remote_screen_windows::start(handle);
     // The updater for the Team API peers: an owner or admin updates or restarts this app from another computer.
     host_update::start(handle);
     // The hidden reload watch of the main window (WS; only when its policy is on).

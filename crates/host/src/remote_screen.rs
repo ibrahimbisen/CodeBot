@@ -21,7 +21,9 @@
 //! its Screen Recording and Accessibility permissions). Without a port the host serves no remote screen and does not
 //! advertise `remote-desktop`.
 //!
-//! Not served: audio, file transfer and the locked screen.
+//! The lock screen and the admin prompts go only to the owner (`remote_screen/secure.rs`), when the port can show them.
+//!
+//! Not served: audio and file transfer.
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -37,9 +39,10 @@ use tokio::sync::mpsc;
 use crate::ports::{
     BoxFuture, HostResult, LockedScreenAccess, REMOTE_DESKTOP_MAX_SESSIONS, RemoteScreen, ScreenCapabilities,
 };
-use crate::texts::{text, text_with};
+use crate::texts::text;
 
 mod input;
+mod secure;
 mod video;
 use input::checked_input;
 pub use input::{InputAbilities, PointerShape, PointerState, play};
@@ -138,6 +141,27 @@ pub trait ScreenPort: Send + Sync {
     /// platform that cannot tell answers false.
     fn screen_locked(&self) -> bool {
         false
+    }
+    fn locked_message(&self) -> Option<String> {
+        None
+    }
+    fn locked_message_for(&self, owner: bool) -> Option<String> {
+        let _ = owner;
+        self.locked_message()
+    }
+    fn secure_screen(&self) -> bool {
+        false
+    }
+    fn secure_frames(&self, display_id: Option<String>, sink: FrameSink) -> BoxFuture<'_, Result<StreamGuard, String>> {
+        let _ = (display_id, sink);
+        Box::pin(std::future::ready(Err("This computer cannot show its lock screen.".to_string())))
+    }
+    fn secure_input(&self, input: Value) -> BoxFuture<'_, Result<(), String>> {
+        let _ = input;
+        Box::pin(std::future::ready(Err("This computer takes no input on its lock screen.".to_string())))
+    }
+    fn secure_attention(&self) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(std::future::ready(Err("This computer cannot show the Ctrl+Alt+Del screen.".to_string())))
     }
     /// The text on the clipboard.
     fn clipboard_text(&self) -> BoxFuture<'_, Option<String>>;
@@ -291,6 +315,7 @@ struct Session {
     member_id: String,
     /// The name of the member, for the tray ("Ada controls this computer").
     member_name: String,
+    owner: bool,
     team_session_id: String,
     grant_hash: [u8; 32],
     grant_used: bool,
@@ -301,6 +326,12 @@ struct Session {
     ends_ms: Option<u64>,
     /// A stream ran and is gone, so the slot is free for who needs it.
     dropped: bool,
+}
+
+struct Person<'a> {
+    id: &'a str,
+    name: String,
+    owner: bool,
 }
 
 /// The remote screen of the host (`RemoteScreenGateway`).
@@ -380,6 +411,12 @@ impl RemoteScreenGateway {
     /// The app's screen and input: the remote screen is served from now on.
     pub fn set_port(&self, port: Arc<dyn ScreenPort>) {
         let _ = self.port.set(port);
+    }
+
+    pub fn install_locked_access(&self, access: Arc<dyn LockedScreenAccess>) {
+        if let Some(locked) = &self.locked {
+            locked.install(access);
+        }
     }
 
     /// The host service, whose remote control policy the gateway reads.
@@ -475,7 +512,7 @@ impl RemoteScreenGateway {
         self.require_control_role(member)?;
         let Some(server_id) = server_id else { return Err(Self::unavailable()) };
         let name = member.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&member.username).to_string();
-        let who = (member.id.as_str(), name);
+        let who = Person { id: &member.id, name, owner: member.role == TeamRole::Owner };
         let (_, ask) = self.policy();
         let confirm = (ask && member.role != TeamRole::Owner)
             .then(|| member.name.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| member.username.clone()));
@@ -490,7 +527,7 @@ impl RemoteScreenGateway {
         team_session_id: &str,
         public_base_url: &str,
     ) -> Result<Value, ScreenError> {
-        let who = (LOCAL_TEST_MEMBER_ID, LOCAL_TEST_MEMBER_ID.to_string());
+        let who = Person { id: LOCAL_TEST_MEMBER_ID, name: LOCAL_TEST_MEMBER_ID.to_string(), owner: false };
         let session = self.open_session(who, team_session_id, "local".to_string(), public_base_url, None).await?;
         if let Some(id) = session.get("id").and_then(Value::as_str) {
             self.local_tests.lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_string());
@@ -523,10 +560,10 @@ impl RemoteScreenGateway {
     }
 
     /// `#createSession`: the checks that every session has (capacity, permissions, the question to the person at this
-    /// computer when `confirm` names who asks), then the session. `who` is the id and the name of the owner.
+    /// computer when `confirm` names who asks), then the session.
     async fn open_session(
         self: &Arc<Self>,
-        who: (&str, String),
+        who: Person<'_>,
         team_session_id: &str,
         server_id: String,
         public_base_url: &str,
@@ -535,8 +572,8 @@ impl RemoteScreenGateway {
         let Some(port) = self.port.get().cloned() else { return Err(Self::unavailable()) };
         self.sweep(now_ms());
         // The same computer opens again: its old session is over.
-        self.close_where(|_, session| session.member_id == who.0 && session.team_session_id == team_session_id, "viewer replaced");
-        self.make_room(who.0)?;
+        self.close_where(|_, session| session.member_id == who.id && session.team_session_id == team_session_id, "viewer replaced");
+        self.make_room(who.id)?;
         if !port.screen_allowed() || !port.input_allowed() {
             port.ask_permissions();
         }
@@ -544,15 +581,15 @@ impl RemoteScreenGateway {
             return Err(ScreenError::new(503, "host_permissions_required", "error.remote.screenRecordingDenied"));
         }
         if let Some(name) = confirm
-            && !self.recently_approved(who.0)
+            && !self.recently_approved(who.id)
         {
             if !port.confirm(name).await {
                 return Err(ScreenError { status: 403, code: None, message: text("error.remote.controlDeclined") });
             }
-            self.note_approval(who.0);
+            self.note_approval(who.id);
         }
-        self.make_room(who.0)?;
-        let (member_id, member_name) = who;
+        self.make_room(who.id)?;
+        let Person { id: member_id, name: member_name, owner } = who;
         let id = uuid::Uuid::new_v4().to_string();
         let grant = random_token();
         let now = now_ms();
@@ -582,6 +619,7 @@ impl RemoteScreenGateway {
                 snapshot: stored,
                 member_id: member_id.to_string(),
                 member_name,
+                owner,
                 team_session_id: team_session_id.to_string(),
                 grant_hash: sha(&grant),
                 grant_used: false,
@@ -890,6 +928,7 @@ impl RemoteScreenGateway {
         let Some(port) = self.port.get().cloned() else { return };
         let number = self.connections.fetch_add(1, Ordering::SeqCst) + 1;
         let (control_tx, mut control) = mpsc::unbounded_channel();
+        let owner;
         {
             let mut sessions = self.sessions();
             let Some(session) = sessions.get_mut(&id) else {
@@ -901,6 +940,7 @@ impl RemoteScreenGateway {
             if let Some((_, old)) = session.live.replace((number, control_tx)) {
                 let _ = old.send(Control::Close(4409, "viewer replaced".into()));
             }
+            owner = session.owner;
         }
         self.publish_control();
         let sender = socket.sender.clone();
@@ -908,13 +948,14 @@ impl RemoteScreenGateway {
         let keys = Arc::new(tokio::sync::Notify::new());
         let (choose, choices) = tokio::sync::watch::channel(None::<StreamChoice>);
         let (lane_told, lane) = tokio::sync::watch::channel(video::Lane::default());
-        let abilities = port.input_abilities();
+        let mut abilities = port.input_abilities();
+        abilities.secure_attention &= owner;
         let (pointer_mode, pointer_modes) = tokio::sync::watch::channel(false);
         let mut pointers: Option<tokio::task::JoinHandle<()>> = None;
-        let out = FrameOut { gateway: Arc::clone(&self), id: id.clone(), sender: sender.clone(), acks: Arc::clone(&acks), sequence: 0, path, pointer: pointer_mode, lane };
+        let out = FrameOut { gateway: Arc::clone(&self), id: id.clone(), sender: sender.clone(), acks: Arc::clone(&acks), sequence: 0, path, pointer: pointer_mode, owner, lane };
         let frames = tokio::spawn(stream_loop(Arc::clone(&self), Arc::clone(&port), out, choices, Arc::clone(&keys)));
         let (jobs, queue) = mpsc::unbounded_channel();
-        let inputs = tokio::spawn(input_worker(Arc::clone(&self), Arc::clone(&port), id.clone(), queue));
+        let inputs = tokio::spawn(input_worker(Arc::clone(&self), Arc::clone(&port), id.clone(), owner, queue));
         let clipboard = Arc::new(ClipboardSync::default());
         let copies = tokio::spawn(copy_watch(Arc::clone(&port), sender.clone(), Arc::clone(&clipboard)));
         let mut paste = PasteParts::default();
@@ -950,7 +991,7 @@ impl RemoteScreenGateway {
                                 choice.pointer = draws && abilities.pointer;
                                 let _ = choose.send(Some(choice));
                                 if speaks && pointers.is_none() {
-                                    pointers = Some(tokio::spawn(input::pointer_loop(Arc::clone(&self), Arc::clone(&port), sender.clone(), pointer_modes.clone())));
+                                    pointers = Some(tokio::spawn(input::pointer_loop(Arc::clone(&self), Arc::clone(&port), abilities, sender.clone(), pointer_modes.clone())));
                                 }
                             }
                             Some("video") if value.get("codec").and_then(Value::as_str) == Some("jpeg") => {
@@ -1124,6 +1165,7 @@ struct FrameOut {
     sequence: u32,
     path: Option<String>,
     pointer: tokio::sync::watch::Sender<bool>,
+    owner: bool,
     lane: tokio::sync::watch::Receiver<video::Lane>,
 }
 
@@ -1169,13 +1211,15 @@ async fn stream_loop(
 ) {
     let _ = tokio::time::timeout(HELLO_PATIENCE, choices.wait_for(Option::is_some)).await;
     let mut video_failed = false;
+    let mut notice = secure::LockedNotice::default();
     while out.sender.is_open() {
         if port.screen_locked() {
-            if !wait_unlocked(&port, &out).await {
+            if !secure::locked_loop(&gateway, &port, &mut out, &mut notice).await {
                 return;
             }
             continue;
         }
+        notice.clear(&out);
         let mut choice = choices.borrow_and_update().clone().unwrap_or_else(StreamChoice::jpeg);
         if video_failed {
             choice = StreamChoice::jpeg();
@@ -1212,22 +1256,6 @@ async fn locked_screen(port: &Arc<dyn ScreenPort>) {
     while !port.screen_locked() {
         tokio::time::sleep(LOCK_POLL).await;
     }
-}
-
-/// Tells the viewer that the screen is locked and waits until it unlocks (then tells the viewer). False: the viewer
-/// closed.
-async fn wait_unlocked(port: &Arc<dyn ScreenPort>, out: &FrameOut) -> bool {
-    let name = port.names().0;
-    let message = text_with("status.remote.screenLocked", &[("name", name.as_str().into())]);
-    out.sender.send_text(json!({ "type": "locked", "locked": true, "message": message }).to_string());
-    while port.screen_locked() {
-        if !out.sender.is_open() {
-            return false;
-        }
-        tokio::time::sleep(LOCK_POLL).await;
-    }
-    out.sender.send_text(json!({ "type": "locked", "locked": false }).to_string());
-    out.sender.is_open()
 }
 
 /// The frames of the selected display: from a display stream while the app gives one, else captured one by one.
@@ -1417,31 +1445,36 @@ fn paste_keys() -> [Value; 2] {
 }
 
 /// The input of one viewer, one at a time; a pointer move waits while other input is queued (only the last is sent).
-async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPort>, id: String, mut queue: mpsc::UnboundedReceiver<Job>) {
+async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPort>, id: String, owner: bool, mut queue: mpsc::UnboundedReceiver<Job>) {
     while let Some(first) = queue.recv().await {
         let mut batch = vec![first];
         while let Ok(next) = queue.try_recv() {
             batch.push(next);
         }
-        let Some(display) = gateway.display_id().await else { continue };
+        let player = secure::Player { port: &port, owner, display: gateway.display_id().await };
         let mut held_move: Option<Value> = None;
         for job in batch {
             let input = match job {
                 Job::Input(input) => input,
                 Job::Paste(text, sync) => {
                     if let Some(moving) = held_move.take() {
-                        let _ = port.input(display.clone(), moving).await;
+                        let _ = player.play(moving).await;
+                    }
+                    if port.secure_screen() {
+                        let typed: String = text.chars().take(MAX_TEXT_INPUT).collect();
+                        let _ = player.play(json!({ "type": "text", "text": typed })).await;
+                        continue;
                     }
                     match port.set_clipboard(text.clone()).await {
                         Some(count) => {
                             sync.own.store(count, Ordering::SeqCst);
                             for key in paste_keys() {
-                                let _ = port.input(display.clone(), key).await;
+                                let _ = player.play(key).await;
                             }
                         }
                         None => {
                             let typed: String = text.chars().take(MAX_TEXT_INPUT).collect();
-                            let _ = port.input(display.clone(), json!({ "type": "text", "text": typed })).await;
+                            let _ = player.play(json!({ "type": "text", "text": typed })).await;
                         }
                     }
                     gateway.note_test_input(&id, &json!({ "type": "text" }));
@@ -1450,19 +1483,19 @@ async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
             };
             if input::is_move(&input) {
                 if let Some(earlier) = input::join_move(&mut held_move, input) {
-                    let _ = port.input(display.clone(), earlier).await;
+                    let _ = player.play(earlier).await;
                 }
                 continue;
             }
             if let Some(moving) = held_move.take() {
-                let _ = port.input(display.clone(), moving).await;
+                let _ = player.play(moving).await;
             }
-            if port.input(display.clone(), input.clone()).await.is_ok() {
+            if player.play(input.clone()).await.is_ok() {
                 gateway.note_test_input(&id, &input);
             }
         }
         if let Some(moving) = held_move {
-            let _ = port.input(display, moving).await;
+            let _ = player.play(moving).await;
         }
     }
 }
@@ -1755,9 +1788,11 @@ const receiveText = (message) => {
     // In the app the parent page shows the notice with the saved name; the page shows its own text only alone.
     show(locked && window.parent === window && typeof message.message === "string" ? message.message : "");
     if (!locked) connected = false;
-    try { parent.postMessage({ source: "codebot-moonlight", type: "viewer-locked", sessionId: ID, locked }, "*"); } catch {}
+    try { parent.postMessage({ source: "codebot-moonlight", type: "viewer-locked", sessionId: ID, locked, detail: locked && typeof message.detail === "string" ? message.detail.slice(0, 300) : undefined }, "*"); } catch {}
   }
+  else if (message.type === "encoder") stats.encoder = typeof message.name === "string" ? message.name.slice(0, 200) : "";
   else if (message.type === "stream") {
+    if (message.codec !== "h264") stats.encoder = "";
     stats.codec = message.codec === "h264" ? "H.264" : "JPEG";
     stats.path = message.path === "p2p" || message.path === "relay" ? message.path : "";
     stats.bitrate = typeof message.bitrate === "number" ? message.bitrate : 0;
@@ -1768,6 +1803,7 @@ setInterval(() => {
   if (!connected) return;
   const update = { source: "codebot-moonlight", type: "viewer-stats", sessionId: ID, codec: stats.codec, fps: stats.painted, kbps: Math.round((stats.bytes * 8) / 1000), width: stats.width, height: stats.height, path: stats.path };
   if (stats.rtt !== null) update.rttMs = Math.round(stats.rtt);
+  if (stats.encoder) update.encoder = stats.encoder;
   stats.painted = 0;
   stats.bytes = 0;
   try { parent.postMessage(update, "*"); } catch {}

@@ -192,6 +192,7 @@ export function ConversationComposer() {
     sideThreadOpen,
     canTeachBrowserTask,
     openBrowserTeach,
+    clearScreen,
   } = useConversationViewScope();
   const { t, format, errorMessage, sourceText: localizeSourceText } = useText();
   const voicePhase = () => (voiceThreadKey() === undefined ? sharedVoicePhase() : "idle");
@@ -1296,6 +1297,7 @@ export function ConversationComposer() {
                 {(usage) => (
                   <ContextUsageMeter
                     newChat={newChat()}
+                    clearScreen={clearScreen.canClear() ? clearScreen.clear : undefined}
                     compact={props.onCompactAgentContext}
                     compactBlocked={props.activeTurnId ? t("composer.context.compactWaitTurn") : undefined}
                     changeLimit={props.onChangeContextLimit}

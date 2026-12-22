@@ -32,6 +32,7 @@ export interface ChatVirtualizer<TItemElement extends Element> {
   measureElement: (element: TItemElement | null) => void;
   scrollMargin: () => number;
   itemStart: (index: number) => number | undefined;
+  itemEnd: (index: number) => number | undefined;
   scrollToIndex: (index: number, options?: { smooth?: boolean }) => void;
   scrollToOffset: (offset: number) => void;
   firstDrawnIndex: () => number;
@@ -351,6 +352,7 @@ export function createChatVirtualizer<TScrollElement extends Element, TItemEleme
     },
     scrollMargin: options.scrollMargin,
     itemStart: (index) => virtualizer.measurementsCache[index]?.start,
+    itemEnd: (index) => virtualizer.measurementsCache[index]?.end,
     scrollToIndex: (index, scroll) =>
       drawAllRows(() => {
         useCurrentRows();

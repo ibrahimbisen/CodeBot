@@ -107,6 +107,7 @@ const CARD = `async ({ selector, clicks }) => {
   for (let index = 0; index < clicks; index += 1) row().click();
   if (clicks) await wait(400);
   return {
+    rows: [...(card()?.querySelectorAll(".context-meter-action") ?? [])].map((item) => item.textContent),
     ring: true,
     row: row()?.textContent ?? null,
     disabled: row()?.disabled ?? null,
@@ -118,6 +119,7 @@ const CARD = `async ({ selector, clicks }) => {
 }`;
 
 interface Card {
+  rows: string[];
   ring: boolean;
   row: string | null;
   disabled: boolean | null;
@@ -295,6 +297,8 @@ async function main(): Promise<void> {
         ready.row === "Compact" && ready.disabled === false,
         JSON.stringify(ready),
       );
+      const expected = surface === "main" ? "Compact,Clear screen,New chat" : "Compact,Clear screen";
+      check(`${surface}: the card rows are in order`, ready.rows.join() === expected, ready.rows.join());
       if (surface === "main") {
         await snapshot("normal-light");
         await close();
@@ -479,9 +483,32 @@ async function main(): Promise<void> {
     await exercise("thread", readTask);
     await exerciseCompact("thread", readTask);
     await sideQuestion("thread");
+    // The side question takes the side panel and the room of the thread tabs; Escape closes it.
+    await until(
+      "the thread tabs after the side question",
+      () =>
+        call<boolean>(
+          `async (id) => {
+            if (document.querySelector('.agent-threads-tab[data-thread-id="' + id + '"]')) return true;
+            (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+            await new Promise((done) => setTimeout(done, 800));
+            return false;
+          }`,
+          task.id,
+        ),
+      Boolean,
+      15_000,
+    ).catch(async () => {
+      const left = await call<string>(
+        `async () => [...document.querySelectorAll("button")].filter((item) => item.getClientRects().length).map((item) => item.getAttribute("aria-label")).filter(Boolean).join(" / ")`,
+      );
+      check("the thread tabs after the side question", false, left);
+    });
     await call(
       `async (id) => {
         const tab = document.querySelector('.agent-threads-tab[data-thread-id="' + id + '"]');
+        if (!tab)
+          throw new Error("no tab; tabs: " + [...document.querySelectorAll(".agent-threads-tab")].map((entry) => entry.dataset.threadId + ":" + entry.textContent).join(", ") + "; dialogs: " + document.querySelector("[role=dialog]")?.textContent);
         tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 300, clientY: 20 }));
         await new Promise((done) => setTimeout(done, 600));
         const item = [...document.querySelectorAll(".agent-threads-tab-menu [role=menuitem]")].find((entry) => entry.querySelector(".lucide-panel-right"));

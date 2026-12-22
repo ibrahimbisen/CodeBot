@@ -80,10 +80,13 @@ import { useVoiceTalkKey } from "./voice-talk-key";
 import { setVoiceTalkMode, useVoiceTalkMode } from "./voice-talk-mode";
 
 const loadAgentSettingsPanel = () => import("./AgentSettingsPanel");
+const loadLivePagePanel = () => import("../live-pages/LivePagePanel");
 
 import { type HostFolderPick, HostFolderPicker } from "@codebot/ui/features/conversation/HostFolderPicker";
 import { Portal } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, Loading, lazy, onSettled, Show, untrack } from "solid-js";
+import { usePlatform } from "../../platform";
+import { livePagesPort } from "../live-pages/live-pages-port";
 import {
   agentFolderCalls,
   agentInstructionsCalls,
@@ -252,6 +255,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     sidePanel,
     sidePanelOpen,
     setSidePanelMaximized,
+    setSidePanelLivePage,
     openSidePanelPane,
     toggleSidePanel,
     closeSidePanelPane,
@@ -278,6 +282,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     replyJump,
   } = useConversationViewScope();
   const { t, errorMessage } = useText();
+  const platform = usePlatform();
   const sidePanelToggle = useSidePanelToggle();
   const chatAgentKey = () => {
     const ownerId = conversationOwnerId(props);
@@ -487,6 +492,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
       : null;
   const sidePanelPanes = createMemo((): SidePanelPane[] => [
     ...(props.browserEnabled !== false && channelBrowserPane() && !channel?.guest ? (["browser"] as const) : []),
+    ...(!props.runtime && !platform.chatWindow && !channel?.guest ? (["live"] as const) : []),
     ...(filesServer() && filesSource() ? (["files"] as const) : []),
     ...(explorerAgentId() ? (["explorer", "git"] as const) : []),
     ...(props.agent && !channel && props.threads ? (["threads"] as const) : []),
@@ -697,15 +703,39 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
   const closeSplitGroup = (group: number) => {
     for (const pane of [...(sideSplits()[group]?.panes ?? [])]) closeSidePanelPane(pane);
   };
-  const paneWindows = (): Partial<Record<SidePanelPane, () => void>> =>
-    browserCanDetach()
+  const openLivePageWindow = () => {
+    const page = sidePanel().livePage;
+    if (!page) return;
+    livePagesPort()
+      .livePages.openWindow({ path: page.path, name: page.name })
+      .catch((error) => actionToast.error(errorMessage(error, t("livePages.openWindowFailed"))));
+  };
+  const paneWindows = (): Partial<Record<SidePanelPane, () => void>> => ({
+    ...(browserCanDetach()
       ? {
           browser: () => {
             openBrowserWindow();
             closeSidePanelPane("browser");
           },
         }
-      : {};
+      : {}),
+    ...(sidePanel().livePage ? { live: openLivePageWindow } : {}),
+  });
+  const livePane = (split: boolean) => (
+    <Loading>
+      <LivePagePanel
+        page={sidePanel().livePage ?? null}
+        suspended={
+          Boolean(props.browserVisibilitySuspended) ||
+          Boolean(props.globalOverlayOpen) ||
+          Boolean(props.remoteDesktopVisible) ||
+          Boolean(props.workspaceCovered)
+        }
+        resizer={paneResizer(split, "live-page-panel")}
+        onPageChange={setSidePanelLivePage}
+      />
+    </Loading>
+  );
   const filesPane = (split: boolean) => (
     <Show when={filesServer()}>
       {(server) => (
@@ -997,6 +1027,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
   );
   const splitPane = (pane: SidePanelPane) => {
     if (pane === "files") return filesPane(true);
+    if (pane === "live") return livePane(true);
     if (pane === "explorer") return explorerPane(true, "files");
     if (pane === "git") return explorerPane(true, "git");
     if (pane === "question") return questionPane(true);
@@ -1017,6 +1048,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
             badges={sidePanelBadges()}
             maximized={sidePanel().maximized}
             settingsLabel={channel ? t("channel.settings.title") : undefined}
+            liveLabel={sidePanel().livePage?.name}
             onSelect={openSidePanelPane}
             onClose={closeSidePanelPane}
             threads={{
@@ -1123,6 +1155,8 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
         }}
       </Show>
 
+      <Show when={activeRightPanel() === "live"}>{livePane(false)}</Show>
+
       <Show when={activeRightPanel() === "files"}>{filesPane(false)}</Show>
 
       <Show when={activeRightPanel() === "explorer"}>{explorerPane(false, "files")}</Show>
@@ -1222,6 +1256,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
                     badges={sidePanelBadges()}
                     maximized={false}
                     settingsLabel={channel ? t("channel.settings.title") : undefined}
+                    liveLabel={sidePanel().livePage?.name}
                     onSelect={(pane) =>
                       group().panes.includes(pane) ? openSidePanelPane(pane) : moveSidePanelPane(pane, { group: index })
                     }
@@ -1270,5 +1305,6 @@ const BrowserWindowBridge = lazy(() => import("./BrowserWindowBridge"));
 const FilePreviewPanel = lazy(() => import("./FilePreviewPanel"));
 const ChatFilesPanel = lazy(() => import("../files/ChatFilesPanel"));
 const ExplorerPane = lazy(() => import("../explorer/ExplorerPane"));
+const LivePagePanel = lazy(loadLivePagePanel);
 
 const BrowserPreviewSidebar = lazy(() => import("./BrowserPreviewSidebar"));

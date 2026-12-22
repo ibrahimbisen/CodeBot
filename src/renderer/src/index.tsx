@@ -6,6 +6,8 @@ import { App } from "./App";
 import { startActionSounds } from "./action-sounds";
 import { syncAppearance } from "./appearance-choice";
 import "./dev-worktree";
+import { LivePageWindow } from "./features/live-pages/LivePageWindow";
+import { readLivePageWindowTarget } from "./features/live-pages/live-page-window";
 import { WindowBackdropBubbles } from "./features/window/backdrop-bubbles";
 import { readChatWindowTarget } from "./features/window/chat-window";
 import { syncLogoColor } from "./logo-color";
@@ -25,17 +27,21 @@ if (__CODEBOT_PERF_PROBES__) {
   installRendererPerfProbes();
 }
 installPointerFocusGuard();
-syncAppearance({ windowGlass: true });
+const livePageWindow = readLivePageWindowTarget(window.location.search);
+syncAppearance({ windowGlass: livePageWindow === null });
 syncLogoColor();
 syncWindowZoom();
-startActionSounds();
+if (!livePageWindow) startActionSounds();
 startRendererTiming();
 
 render(
-  () => (
-    <WindowBackdropBubbles>
-      <App chatWindow={readChatWindowTarget(window.location.search)} />
-    </WindowBackdropBubbles>
-  ),
+  () =>
+    livePageWindow ? (
+      <LivePageWindow target={livePageWindow} />
+    ) : (
+      <WindowBackdropBubbles>
+        <App chatWindow={readChatWindowTarget(window.location.search)} />
+      </WindowBackdropBubbles>
+    ),
   root,
 );

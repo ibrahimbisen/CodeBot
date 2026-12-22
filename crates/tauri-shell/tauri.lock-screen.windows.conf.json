@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "../../.codebot-build/tauri-resources/lock-screen/codebot-lock-screen-service.exe": "codebot-lock-screen-service.exe"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows-lock-screen.nsh"
+      }
+    }
+  }
+}

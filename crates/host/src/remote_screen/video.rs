@@ -70,6 +70,9 @@ pub trait VideoControl: Send + Sync {
     }
     fn request_key_frame(&self);
     fn set_bitrate(&self, kbps: u32);
+    fn description(&self) -> Option<String> {
+        None
+    }
 }
 
 pub struct VideoStream {
@@ -186,6 +189,14 @@ impl FrameOut {
         self.sender.send_text(message.to_string());
     }
 
+    fn tell_encoder(&self, control: &Arc<dyn VideoControl>, told: &mut Option<String>) {
+        let name = control.description();
+        if name != *told {
+            self.sender.send_text(json!({ "type": "encoder", "name": name.clone().unwrap_or_default() }).to_string());
+            *told = name;
+        }
+    }
+
     fn send_video(&mut self, frame: &VideoFrame) -> bool {
         let next = self.sequence.wrapping_add(1).max(1);
         let Some(bytes) = encode_video_frame(next, frame) else { return true };
@@ -245,6 +256,8 @@ pub(super) async fn video_loop(
         let Ok(stream) = port.video(display.clone(), options, sink).await else { return VideoEnd::Unavailable };
         out.tell_stream("h264", choice, Some(rate.current()));
         let control = Arc::clone(&stream.control);
+        let mut encoder = None;
+        out.tell_encoder(&control, &mut encoder);
         control.hold(out.lane.borrow().full);
         let mut need_key = true;
         let mut dropped = 0u32;
@@ -331,6 +344,7 @@ pub(super) async fn video_loop(
                     if !got && tokio::time::Instant::now() >= first_deadline {
                         return VideoEnd::Unavailable;
                     }
+                    out.tell_encoder(&control, &mut encoder);
                     let delays = out.acks.take_delays();
                     if out.lane.borrow().track_kbps.is_some() {
                         dropped = 0;

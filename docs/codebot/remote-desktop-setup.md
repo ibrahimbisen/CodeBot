@@ -186,10 +186,26 @@ service.
 
 ### Windows
 
-- No permission list. When Windows Firewall asks about `streamer.exe` or CodeBot, allow **Private
-  networks** (also **Public networks** if you connect from outside your home).
-- A user must be logged in. Windows does not let a normal program control UAC prompts, the lock screen or
-  the login screen; those show black or do not take input.
+- No permission list. CodeBot captures the screen and sends the input itself; it installs no driver and no
+  system service.
+- A user must be logged in. The monitor can be off, asleep or not connected: when the normal capture (Desktop
+  Duplication) gives no picture, CodeBot uses Windows.Graphics.Capture. The log line `remote screen: ready` names
+  the method. Set `CODEBOT_REMOTE_CAPTURE=graphics` to use only the second method. When Windows has no display at
+  all, the viewer says so; then use an HDMI or DisplayPort dummy plug.
+- The video comes from the encoder of the graphics card that drives the selected monitor (NVIDIA NVENC, AMD AMF,
+  Intel Quick Sync). Without one, CodeBot uses the software encoder of Windows, which uses more CPU. The details
+  of the viewer and the log (`remote screen:` lines) name the card and the encoder. Set
+  `CODEBOT_REMOTE_SOFTWARE_ENCODER=1` to force the software encoder.
+- With two graphics cards, connect the monitor (or the dummy plug) to the card that must show and encode the
+  program. Windows draws a program on the card that drives its monitor fastest.
+- Windows does not let a normal program see or control UAC prompts, the lock screen or the sign-in screen. The
+  owner of the PC can turn on a separate part for this: Server Settings > Remote desktop > "Allow access when this
+  computer is locked", at the PC itself, with an administrator. Only the owner can then see and control these screens
+  and send Ctrl+Alt+Del. Without it, the viewer shows a message until a person at the PC answers the prompt. See
+  [windows-lock-screen.md](windows-lock-screen.md). Windows with administrator rights on the normal desktop do not
+  take the mouse and the keyboard.
+- The wheel sends small turns. Set `CODEBOT_REMOTE_WHEEL=steps` when a program needs whole wheel steps.
+- The left Command key of a Mac is Control on the PC. The right Command key is the Windows key.
 
 ### Linux
 

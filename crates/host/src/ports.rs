@@ -342,6 +342,39 @@ pub trait LockedScreenAccess: Send + Sync {
     fn status(&self) -> BoxFuture<'_, HostResult<Value>>;
     /// `set(enabled)`.
     fn set(&self, enabled: bool) -> BoxFuture<'_, HostResult<Value>>;
+    fn install(&self, access: Arc<dyn LockedScreenAccess>) {
+        let _ = access;
+    }
+}
+
+pub struct AppLockedAccess {
+    none: NoRuntimeLockedAccess,
+    installed: std::sync::OnceLock<Arc<dyn LockedScreenAccess>>,
+}
+
+impl AppLockedAccess {
+    pub fn new(platform: &str) -> Self {
+        Self { none: NoRuntimeLockedAccess { platform: platform.to_string() }, installed: std::sync::OnceLock::new() }
+    }
+
+    fn now(&self) -> &dyn LockedScreenAccess {
+        self.installed.get().map_or(&self.none, |access| access.as_ref())
+    }
+}
+
+impl LockedScreenAccess for AppLockedAccess {
+    fn active(&self) -> bool {
+        self.now().active()
+    }
+    fn status(&self) -> BoxFuture<'_, HostResult<Value>> {
+        self.now().status()
+    }
+    fn set(&self, enabled: bool) -> BoxFuture<'_, HostResult<Value>> {
+        self.now().set(enabled)
+    }
+    fn install(&self, access: Arc<dyn LockedScreenAccess>) {
+        let _ = self.installed.set(access);
+    }
 }
 
 /// `RemoteDesktopLockedAccess` without runtime paths (`#supported()` is false): the state is `unsupported` and a change

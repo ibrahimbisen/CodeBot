@@ -6,10 +6,12 @@ import {
   Button,
   buttonVariants,
   CircleAlert,
+  ContextMenu,
   DropdownMenu,
   FolderInput,
   RefreshCw,
   Skeleton,
+  SquareArrowOutUpRight,
   UserRoundPlus,
   WifiOff,
 } from "@codebot/ui";
@@ -43,6 +45,7 @@ export interface LivePageCardProps {
   dragging: boolean;
   onDragStart: (event: PointerEvent) => void;
   moveMenu: () => JSX.Element;
+  onOpenWindow: () => void;
 }
 
 export function LivePageCard(props: LivePageCardProps): JSX.Element {
@@ -96,71 +99,91 @@ export function LivePageCard(props: LivePageCardProps): JSX.Element {
       data-updating={updating() ? "" : undefined}
       data-dragging={props.dragging ? "" : undefined}
     >
-      <Button
-        type="button"
-        variant="ghost"
-        class="live-pages-card-main"
-        data-live-page={props.page.path}
-        data-cuelume-tap="navigate"
-        tabindex={tabindex()}
-        aria-labelledby={`${id}-name`}
-        aria-describedby={`${id}-state ${id}-about`}
-        onFocus={() => props.onFocus()}
-        onKeyDown={(event: KeyboardEvent) => props.onKeyDown(event)}
-        onPointerDown={(event: PointerEvent) => props.onDragStart(event)}
-        onClick={() => props.onOpen()}
-      >
-        <span class="live-pages-thumb">
-          <Switch fallback={<Skeleton class="live-pages-thumb-loading" aria-hidden="true" />}>
-            <Match when={picture()}>
-              {(url) => (
-                <img src={url()} alt="" decoding="async" draggable={false} onError={() => setBrokenUrl(url())} />
-              )}
-            </Match>
-            <Match when={lines()}>
-              {(shown) => (
-                <span class="live-pages-paper" aria-hidden="true">
-                  <For each={shown()}>
-                    {(line) => (
-                      <span class="live-pages-paper-line" data-kind={line.kind} dir="auto">
-                        {line.text}
-                      </span>
-                    )}
-                  </For>
-                </span>
-              )}
-            </Match>
-            <Match when={note()}>
-              {(shown) => (
-                <span class="live-pages-thumb-note">
-                  <Switch fallback={<CircleAlert aria-hidden="true" />}>
-                    <Match when={shown() === "offline"}>
-                      <WifiOff aria-hidden="true" />
-                    </Match>
-                    <Match when={shown() === "none" || shown() === "too-large"}>
-                      <AppWindow aria-hidden="true" />
-                    </Match>
-                  </Switch>
-                  <span>{noteLabel(shown())}</span>
-                </span>
-              )}
-            </Match>
-          </Switch>
-          <Show when={!props.page.canEdit}>
-            <Badge class="live-pages-card-badge" variant="secondary">
-              {t("livePages.readOnly")}
-            </Badge>
-          </Show>
-          <Show when={updating()}>
-            <Badge class="live-pages-card-updating" variant="secondary">
-              {t("livePages.phase.updating")}
-            </Badge>
-          </Show>
-        </span>
-        <span id={`${id}-name`} class="live-pages-card-name" title={props.page.name} dir="auto">
-          {props.page.name}
-        </span>
-      </Button>
+      <ContextMenu.Root>
+        <ContextMenu.Trigger class="live-pages-card-menu">
+          <Button
+            type="button"
+            variant="ghost"
+            class="live-pages-card-main"
+            data-live-page={props.page.path}
+            data-cuelume-tap="navigate"
+            tabindex={tabindex()}
+            aria-labelledby={`${id}-name`}
+            aria-describedby={`${id}-state ${id}-about`}
+            onFocus={() => props.onFocus()}
+            onKeyDown={(event: KeyboardEvent) => props.onKeyDown(event)}
+            onPointerDown={(event: PointerEvent) => props.onDragStart(event)}
+            onClick={() => props.onOpen()}
+          >
+            <span class="live-pages-thumb">
+              <Switch fallback={<Skeleton class="live-pages-thumb-loading" aria-hidden="true" />}>
+                <Match when={picture()}>
+                  {(url) => (
+                    <img src={url()} alt="" decoding="async" draggable={false} onError={() => setBrokenUrl(url())} />
+                  )}
+                </Match>
+                <Match when={lines()}>
+                  {(shown) => (
+                    <span class="live-pages-paper" aria-hidden="true">
+                      <For each={shown()}>
+                        {(line) => (
+                          <span class="live-pages-paper-line" data-kind={line.kind} dir="auto">
+                            {line.text}
+                          </span>
+                        )}
+                      </For>
+                    </span>
+                  )}
+                </Match>
+                <Match when={note()}>
+                  {(shown) => (
+                    <span class="live-pages-thumb-note">
+                      <Switch fallback={<CircleAlert aria-hidden="true" />}>
+                        <Match when={shown() === "offline"}>
+                          <WifiOff aria-hidden="true" />
+                        </Match>
+                        <Match when={shown() === "none" || shown() === "too-large"}>
+                          <AppWindow aria-hidden="true" />
+                        </Match>
+                      </Switch>
+                      <span>{noteLabel(shown())}</span>
+                    </span>
+                  )}
+                </Match>
+              </Switch>
+              <Show when={!props.page.canEdit}>
+                <Badge class="live-pages-card-badge" variant="secondary">
+                  {t("livePages.readOnly")}
+                </Badge>
+              </Show>
+              <Show when={updating()}>
+                <Badge class="live-pages-card-updating" variant="secondary">
+                  {t("livePages.phase.updating")}
+                </Badge>
+              </Show>
+            </span>
+            <span id={`${id}-name`} class="live-pages-card-name" title={props.page.name} dir="auto">
+              {props.page.name}
+            </span>
+          </Button>
+        </ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Content>
+            <ContextMenu.Item onSelect={() => props.onOpen()}>
+              <AppWindow aria-hidden="true" />
+              {t("livePages.openPage")}
+            </ContextMenu.Item>
+            <ContextMenu.Item onSelect={() => props.onOpenWindow()}>
+              <SquareArrowOutUpRight aria-hidden="true" />
+              {t("livePages.openWindow")}
+            </ContextMenu.Item>
+            <ContextMenu.Item onSelect={() => props.onShare()}>
+              <UserRoundPlus aria-hidden="true" />
+              {t("livePages.share.action")}
+            </ContextMenu.Item>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
       <div class="live-pages-card-foot">
         <span id={`${id}-about`} class="live-pages-card-about">
           <span class="live-pages-card-owner" title={props.page.ownerName || undefined}>

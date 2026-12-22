@@ -336,6 +336,7 @@ export function ConversationThread() {
             }
             context={contextUsageView(current().threads.contextState)}
             onCompactContext={current().threads.onCompactContext}
+            screenCommand
             onNewChat={current().threads.header.canStartNew ? current().threads.header.onNew : undefined}
             hostClearsContext={serverSupportsCapability(props.server, "chat-commands-v1")}
             onSideQuestionCommand={sideQuestionCommand(current().threads)}
