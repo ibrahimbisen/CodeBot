@@ -55,6 +55,7 @@ export interface ServerActionCallbacks {
   canRestart?: ((serverId: string) => boolean) | undefined;
   onHide?: ((serverId: string) => void) | undefined;
   canHide?: ((serverId: string) => boolean) | undefined;
+  onRetryUnreachable?: ((serverId: string) => void) | undefined;
 }
 
 export function ServerActionItems(

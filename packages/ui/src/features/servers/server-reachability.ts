@@ -1,8 +1,10 @@
 import type { ServerSummary } from "@codebot/contracts/ipc";
+import type { AppTextKey } from "@codebot/i18n";
 import { createEffect, createMemo, createSignal } from "solid-js";
 
 /** A server that is offline, with no failed try on record, turns gray only after this time. */
 export const SERVER_UNREACHABLE_GRACE_MS = 10_000;
+export const UNREACHABLE_RETRY_PAUSE_MS = 5_000;
 
 export type ServerReachabilityInput = Pick<ServerSummary, "kind" | "state" | "thisComputer" | "issue">;
 
@@ -10,9 +12,31 @@ function isRemote(server: ServerReachabilityInput): boolean {
   return server.kind === "remote" && !server.thisComputer;
 }
 
+export function isConnectionServiceAway(server: ServerReachabilityInput): boolean {
+  return server.issue?.code === "network_unavailable" && server.issue.reference?.startsWith("service/") === true;
+}
+
 /** A connection try failed: the main process recorded that the host cannot be reached. */
 function hasFailedTry(server: ServerReachabilityInput): boolean {
   return server.issue?.code === "network_unavailable";
+}
+
+export function unreachableStateKey(server: ServerReachabilityInput): AppTextKey {
+  return server.state === "offline" && hasFailedTry(server) && !isConnectionServiceAway(server)
+    ? "server.state.unreachable"
+    : "server.state.reconnecting";
+}
+
+export function createUnreachableRetry(
+  retry: () => ((serverId: string) => void) | undefined,
+): (server: string) => void {
+  const askedAt = new Map<string, number>();
+  return (serverId) => {
+    const now = Date.now();
+    if (now - (askedAt.get(serverId) ?? 0) < UNREACHABLE_RETRY_PAUSE_MS) return;
+    askedAt.set(serverId, now);
+    retry()?.(serverId);
+  };
 }
 
 /** True while the server is offline and no try has failed yet: wait for the grace time. */

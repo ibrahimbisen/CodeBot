@@ -281,12 +281,11 @@ impl Bridge {
         self.command(Command::RestartIce { peer_id: peer_id.into() }).await
     }
 
-    /// `renewHostSignal()`: only while the page is open.
-    pub async fn renew_host_signal(&self) -> RtcResult<()> {
+    pub async fn renew_signals(&self) -> RtcResult<()> {
         if !self.is_open() {
             return Ok(());
         }
-        self.command(Command::RenewHostSignal).await
+        self.command(Command::RenewSignals).await
     }
 
     /// `getIceServers(peerId)`.

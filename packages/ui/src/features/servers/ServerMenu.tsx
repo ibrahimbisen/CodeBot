@@ -23,7 +23,7 @@ import {
   serverPlaceLabel,
   serverStatusLabels,
 } from "./ServerRail";
-import { createServerUnreachable } from "./server-reachability";
+import { createServerUnreachable, createUnreachableRetry } from "./server-reachability";
 
 export interface ServerMenuProps extends ServerActionCallbacks, ServerLayoutChoice {
   servers: ServerSummary[];
@@ -49,6 +49,7 @@ export function ServerMenu(props: ServerMenuProps) {
   const rail = untrack(() => props.rail === true);
   let anchor: HTMLElement | undefined;
   let trigger: HTMLElement | undefined;
+  const retryUnreachable = createUnreachableRetry(() => props.onRetryUnreachable);
   const activeServer = () => props.servers.find((server) => server.active);
   const activeServers = () => props.servers.filter((server) => server.active);
   const triggerTitle = () => props.serverName;
@@ -188,7 +189,13 @@ export function ServerMenu(props: ServerMenuProps) {
                           ].join(", ")}
                           aria-current={server().active ? "true" : undefined}
                           data-cuelume-navigate=""
-                          onClick={() => selectServer(server())}
+                          onPointerEnter={() => {
+                            if (unreachable()) retryUnreachable(server().id);
+                          }}
+                          onClick={() => {
+                            if (unreachable()) retryUnreachable(server().id);
+                            selectServer(server());
+                          }}
                           ref={(row) => selectOnKey(row, server)}
                         >
                           <ServerMenuCheck checked={server().active} />

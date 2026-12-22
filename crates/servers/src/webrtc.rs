@@ -44,6 +44,7 @@ const CONNECT_RETRY_START_MS: f64 = 500.0;
 const CONNECT_RETRY_LIMIT_MS: f64 = 30_000.0;
 const CONNECT_LIMIT: Duration = Duration::from_millis(30_000);
 const HOST_WAIT_LIMIT: Duration = Duration::from_millis(60_000);
+const OFFLINE_HOST_WAIT_LIMIT: Duration = Duration::from_secs(10 * 60);
 const TYPING_REFRESH_MS: f64 = 2_000.0;
 const SIGNAL_HOLD_LIMIT_MS: f64 = 70_000.0;
 const COMPATIBILITY_PATH: &str = "/v1/compatibility";
@@ -58,6 +59,8 @@ pub(crate) enum TransportEvent {
     Connected(String),
     Disconnected(String),
     ConnectFailed(String, Failure),
+    HostWaiting(String),
+    ServiceAnswered,
     Event(String, Value),
     Error(String, String, String),
 }
@@ -166,6 +169,41 @@ struct Auth {
     host_nonce: Option<String>,
 }
 
+fn host_offline_error() -> Failure {
+    connect_error("host_unavailable", &text("error.remote.hostOffline"))
+}
+
+const SERVICE_REFERENCE: &str = "service/";
+
+fn service_away_error(cause: Option<String>) -> Failure {
+    let reference = cause
+        .map(|cause| format!("{SERVICE_REFERENCE}{cause}"))
+        .filter(|reference| crate::error::safe_reference(reference))
+        .unwrap_or_else(|| format!("{SERVICE_REFERENCE}unreachable"));
+    Failure::Referenced { message: text("error.remote.connectionServiceUnreachable"), reference: Some(reference) }
+}
+
+pub(crate) fn is_service_reference(reference: Option<&str>) -> bool {
+    reference.is_some_and(|reference| reference.starts_with(SERVICE_REFERENCE))
+}
+
+fn service_failure(failure: Failure) -> Failure {
+    let away = match &failure {
+        Failure::Timeout | Failure::Type(_) => true,
+        Failure::Referenced { reference: Some(reference), .. } => reference.starts_with("http/5") || reference == "error/TimeoutError",
+        Failure::Referenced { message, reference: None } | Failure::Plain(message) => message == "fetch failed",
+        _ => false,
+    };
+    if away { service_away_error(failure.reference()) } else { failure }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    Request,
+    Now,
+    UntilOnline,
+}
+
 /// What the connect wait of an attempt hears.
 enum Wait {
     Connected,
@@ -173,6 +211,7 @@ enum Wait {
     SignalReady,
     SignalHeld(f64),
     HostWaiting,
+    SignalLost,
     HostAnswered,
     PathBlocked,
 }
@@ -198,6 +237,22 @@ fn connect_timeout_stage(progress: ConnectProgress) -> (&'static str, &'static s
 type SharedConnect = Shared<BoxFuture<'static, Outcome<()>>>;
 type SharedProbe = Shared<BoxFuture<'static, ()>>;
 
+async fn connected_or_offline(connecting: SharedConnect, mut host_waiting: watch::Receiver<bool>, ask: Ask) -> Outcome<()> {
+    if ask == Ask::UntilOnline {
+        return connecting.await;
+    }
+    let offline = async {
+        if host_waiting.wait_for(|waiting| *waiting).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        biased;
+        result = connecting => result,
+        () = offline => Err(host_offline_error()),
+    }
+}
+
 struct Active {
     attempt: u64,
     session_id: String,
@@ -208,6 +263,7 @@ struct Active {
     cancelled: bool,
     released: bool,
     waiter: Option<mpsc::UnboundedSender<Wait>>,
+    host_waiting: watch::Sender<bool>,
     expiration: Option<tokio::task::JoinHandle<()>>,
     /// The protocol probe of this connection and when it started. A probe that ended without a protocol (the host
     /// did not answer `/v1/compatibility` in time, as while it starts) is made again after
@@ -343,7 +399,7 @@ impl Transport {
     }
 
     pub(crate) async fn send_desktop(&self, host_id: &str, data: Payload) -> Outcome<()> {
-        self.0.ensure_connected(host_id, false).await?;
+        self.0.ensure_connected(host_id, Ask::Request).await?;
         let bridge = self.0.bridge()?;
         bridge.send(host_id, Channel::Desktop, data).await.map_err(|error| Failure::plain(error.message))
     }
@@ -411,11 +467,39 @@ impl Transport {
 
     /// `connect(hostId)`.
     pub(crate) async fn connect(&self, host_id: &str) -> Outcome<()> {
-        self.0.ensure_connected(host_id, true).await
+        self.0.ensure_connected(host_id, Ask::Now).await
+    }
+
+    pub(crate) async fn connect_when_online(&self, host_id: &str) -> Outcome<()> {
+        self.0.ensure_connected(host_id, Ask::UntilOnline).await
+    }
+
+    pub(crate) async fn ask_waiting_host_again(&self, host_id: &str) {
+        let waits = self.0.state().active.get(host_id).is_some_and(|active| *active.host_waiting.borrow());
+        if waits {
+            let _ = self.0.close(host_id, false).await;
+        }
+    }
+
+    pub(crate) async fn renew_signals(&self) {
+        let bridge = lock(&self.0.wired).as_ref().map(|wired| wired.bridge.clone()).or_else(codebot_team_webrtc::app_bridge);
+        if let Some(bridge) = bridge
+            && let Err(error) = bridge.renew_signals().await
+        {
+            tracing::debug!(%error, "the Signal sockets were not renewed");
+        }
     }
 
     /// `retry(hostId)`: a connected host is checked with `/v1/compatibility`; a timeout drops it.
     pub(crate) async fn retry(&self, host_id: &str) -> Outcome<()> {
+        self.check(host_id, Ask::Now).await
+    }
+
+    pub(crate) async fn retry_when_online(&self, host_id: &str) -> Outcome<()> {
+        self.check(host_id, Ask::UntilOnline).await
+    }
+
+    async fn check(&self, host_id: &str, ask: Ask) -> Outcome<()> {
         let checked = lock(&self.0.state).active.get(host_id).filter(|active| active.connected).map(|active| active.attempt);
         if let Some(attempt) = checked {
             let answer = self.0.clone().request_response(host_id.to_string(), COMPATIBILITY_PATH.into(), RequestOptions::default()).await;
@@ -433,7 +517,7 @@ impl Transport {
                 Err(_) => {}
             }
         }
-        self.0.ensure_connected(host_id, true).await
+        self.0.ensure_connected(host_id, ask).await
     }
 
     /// `request(hostId, path, init)`: the body (`null` for a 204).
@@ -610,7 +694,7 @@ impl TInner {
     // ---- connect -------------------------------------------------------------------------------------------------
 
     /// `#ensureConnected(hostId, retryNow)`.
-    fn ensure_connected(self: &Arc<Self>, host_id: &str, retry_now: bool) -> BoxFuture<'static, Outcome<()>> {
+    fn ensure_connected(self: &Arc<Self>, host_id: &str, ask: Ask) -> BoxFuture<'static, Outcome<()>> {
         let this = Arc::clone(self);
         let host_id = host_id.to_string();
         async move {
@@ -621,10 +705,10 @@ impl TInner {
             loop {
                 enum Next {
                     Done,
-                    Wait(SharedConnect),
+                    Wait(SharedConnect, watch::Receiver<bool>),
                     Fail(Failure),
                     Close,
-                    Start(SharedConnect),
+                    Start(SharedConnect, watch::Receiver<bool>),
                 }
                 let next = {
                     let mut state = this.state();
@@ -633,7 +717,7 @@ impl TInner {
                     let current = state
                         .active
                         .get(&host_id)
-                        .map(|active| (active.session_id.clone(), active.expires_at, active.principal_id.clone(), active.connected, active.connecting.clone()))
+                        .map(|active| (active.session_id.clone(), active.expires_at, active.principal_id.clone(), active.connected, active.connecting.clone().map(|connecting| (connecting, active.host_waiting.subscribe()))))
                         .or_else(|| {
                             state.retained.get(&host_id).map(|retained| {
                                 (retained.session_id.clone(), retained.expires_at, retained.principal_id.clone(), false, None)
@@ -648,10 +732,10 @@ impl TInner {
                         Some((_, expires_at, _, _, _)) if expires_at != 0.0 && expires_at <= now + 30_000.0 => Next::Close,
                         Some((_, _, principal, _, _)) if principal != principal_id => Next::Close,
                         Some((_, _, _, true, _)) => Next::Done,
-                        Some((_, _, _, _, Some(connecting))) => Next::Wait(connecting),
+                        Some((_, _, _, _, Some((connecting, host_waiting)))) => Next::Wait(connecting, host_waiting),
                         _ => {
                             let retry = state.retries.get(&host_id);
-                            if let Some(retry) = retry.filter(|retry| !retry_now && Instant::now() < retry.retry_at) {
+                            if let Some(retry) = retry.filter(|retry| ask == Ask::Request && Instant::now() < retry.retry_at) {
                                 Next::Fail(retry.failure.clone())
                             } else if state.stopping {
                                 Next::Fail(cancelled())
@@ -667,6 +751,8 @@ impl TInner {
                                     .attempt(host_id.clone(), attempt, existing, stored, closes, trace_id)
                                     .boxed()
                                     .shared();
+                                let host_waiting = watch::Sender::new(false);
+                                let waits = host_waiting.subscribe();
                                 state.active.insert(host_id.clone(), Active {
                                     attempt,
                                     session_id,
@@ -677,18 +763,26 @@ impl TInner {
                                     cancelled: false,
                                     released: false,
                                     waiter: None,
+                                    host_waiting,
                                     expiration: None,
                                     protocol_probe: None,
                                     auth: None,
                                 });
-                                Next::Start(attempt_future)
+                                Next::Start(attempt_future, waits)
                             }
                         }
                     }
                 };
                 match next {
                     Next::Done => return Ok(()),
-                    Next::Wait(future) | Next::Start(future) => return future.await,
+                    Next::Start(future, waits) => {
+                        let running = future.clone();
+                        this.spawn(async move {
+                            let _ = running.await;
+                        });
+                        return connected_or_offline(future, waits, ask).await;
+                    }
+                    Next::Wait(future, waits) => return connected_or_offline(future, waits, ask).await,
                     Next::Fail(failure) => return Err(failure),
                     Next::Close => {
                         this.close(&host_id, true).await?;
@@ -892,7 +986,7 @@ impl TInner {
                 {
                     let _ = self.services.account().end_remote_session(&failed).await;
                 }
-                return Err(failure);
+                return Err(service_failure(failure));
             }
         };
         let kept = {
@@ -907,13 +1001,13 @@ impl TInner {
             sessions.set(&principal, &host_id, session, &signal_url).await;
         }
         let (waiter, mut waits) = mpsc::unbounded_channel::<Wait>();
-        let (connected_session_id, wait_for_host) = {
+        let (connected_session_id, host_starts) = {
             let mut state = self.state();
             if started_new {
                 state.last_event_sequence.remove(&host_id);
             }
             state.signal_url = Some(signal_url.clone());
-            let wait_for_host = state.wait_for_host.contains(&host_id);
+            let host_starts = state.wait_for_host.contains(&host_id);
             let client_nonce = random_base64url(32)?;
             let Some(active) = state.active.get_mut(&host_id).filter(|active| active.attempt == attempt) else {
                 return Err(cancelled());
@@ -930,7 +1024,7 @@ impl TInner {
                 completed: false,
                 host_nonce: None,
             });
-            (active.session_id.clone(), wait_for_host)
+            (active.session_id.clone(), host_starts)
         };
         let joined: Outcome<()> = async {
             bridge
@@ -940,12 +1034,12 @@ impl TInner {
                     token: ticket.clone(),
                     peer: PeerSide::Client,
                     private_network: None,
-                    wait_for_host: wait_for_host.then_some(true),
+                    wait_for_host: Some(true),
                 })
                 .await
                 .map_err(|_| connect_error("bridge_failed", &text("error.remote.connectionNotStarted")))?;
             self.assert_current(&host_id, attempt, &connected_session_id).await?;
-            self.wait_connected(&host_id, attempt, &mut waits, wait_for_host).await?;
+            self.wait_connected(&host_id, attempt, &mut waits, host_starts).await?;
             self.schedule_expiration(&host_id, attempt);
             Ok(())
         }
@@ -956,13 +1050,16 @@ impl TInner {
         if let Err(failure) = joined {
             let retained = self.retain_session(&host_id, attempt, &connected_session_id);
             let released = self.is_released(&host_id, attempt);
-            {
+            let newer = {
                 let mut state = self.state();
                 if state.active.get(&host_id).is_some_and(|active| active.attempt == attempt) {
                     state.active.remove(&host_id);
                 }
+                state.active.contains_key(&host_id)
+            };
+            if !newer {
+                let _ = bridge.disconnect(&host_id).await;
             }
-            let _ = bridge.disconnect(&host_id).await;
             if !retained && !released {
                 let _ = self.services.account().end_remote_session(&connected_session_id).await;
             }
@@ -977,7 +1074,7 @@ impl TInner {
         host_id: &str,
         attempt: u64,
         waits: &mut mpsc::UnboundedReceiver<Wait>,
-        wait_for_host: bool,
+        host_starts: bool,
     ) -> Outcome<()> {
         let mut deadline = tokio::time::Instant::now() + CONNECT_LIMIT;
         let mut progress = ConnectProgress::default();
@@ -991,9 +1088,19 @@ impl TInner {
                     Some(Wait::HostAnswered) => progress.host_answered = true,
                     Some(Wait::PathBlocked) => progress.path_blocked = true,
                     Some(Wait::HostWaiting) => {
-                        if wait_for_host && !host_waited {
+                        if !host_waited {
                             host_waited = true;
-                            deadline = tokio::time::Instant::now() + HOST_WAIT_LIMIT;
+                            let limit = if host_starts { HOST_WAIT_LIMIT } else { OFFLINE_HOST_WAIT_LIMIT };
+                            deadline = tokio::time::Instant::now() + limit;
+                            if !host_starts {
+                                self.set_host_waiting(host_id, attempt, true);
+                                self.emit(TransportEvent::HostWaiting(host_id.to_string()));
+                            }
+                        }
+                    }
+                    Some(Wait::SignalLost) => {
+                        if host_waited && !host_starts {
+                            return Err(service_away_error(None));
                         }
                     }
                     Some(Wait::SignalHeld(retry_in_ms)) => {
@@ -1005,11 +1112,15 @@ impl TInner {
                         progress.signal_ready = true;
                         if host_waited {
                             host_waited = false;
+                            self.set_host_waiting(host_id, attempt, false);
                             deadline = tokio::time::Instant::now() + CONNECT_LIMIT;
                         }
                     }
                 },
                 () = tokio::time::sleep_until(deadline) => {
+                    if host_waited && !host_starts {
+                        return Err(host_offline_error());
+                    }
                     if host_waited {
                         let message = text("error.remote.hostOffline");
                         self.emit_error(host_id, "host_unavailable", &message);
@@ -1023,9 +1134,16 @@ impl TInner {
                         .and_then(|active| active.auth.as_ref())
                         .is_some_and(|auth| auth.started);
                     let (stage, key) = connect_timeout_stage(progress);
-                    return Err(connect_error(&format!("connect_timeout_{stage}"), &text(key)));
+                    let failure = connect_error(&format!("connect_timeout_{stage}"), &text(key));
+                    return Err(if progress.signal_ready { failure } else { service_away_error(failure.reference()) });
                 }
             }
+        }
+    }
+
+    fn set_host_waiting(&self, host_id: &str, attempt: u64, waiting: bool) {
+        if let Some(active) = self.state().active.get(host_id).filter(|active| active.attempt == attempt) {
+            active.host_waiting.send_replace(waiting);
         }
     }
 
@@ -1121,9 +1239,14 @@ impl TInner {
             BridgeEvent::SignalReady { peer_id } => {
                 self.mark_active(peer_id, Phase::Signal);
                 self.tell(peer_id, Wait::SignalReady);
+                self.emit(TransportEvent::ServiceAnswered);
             }
+            BridgeEvent::SignalClosed { peer_id, .. } => self.tell(peer_id, Wait::SignalLost),
             BridgeEvent::SignalHeld { peer_id, retry_in_ms } => self.tell(peer_id, Wait::SignalHeld(*retry_in_ms)),
-            BridgeEvent::HostWaiting { peer_id } => self.tell(peer_id, Wait::HostWaiting),
+            BridgeEvent::HostWaiting { peer_id } => {
+                self.tell(peer_id, Wait::HostWaiting);
+                self.emit(TransportEvent::ServiceAnswered);
+            }
             BridgeEvent::Answered { peer_id } => self.tell(peer_id, Wait::HostAnswered),
             BridgeEvent::PathBlocked { peer_id } => self.tell(peer_id, Wait::PathBlocked),
             BridgeEvent::Connected { peer_id, binding } => {
@@ -1132,10 +1255,14 @@ impl TInner {
             }
             BridgeEvent::Disconnected { peer_id } => self.on_disconnected(peer_id),
             BridgeEvent::Data { peer_id, channel, data } => self.on_data(peer_id, *channel, data),
-            BridgeEvent::Error { peer_id, code, message, .. } => {
+            BridgeEvent::Error { peer_id, code, message, terminal } => {
                 let signing_in = {
                     let state = self.state();
                     let Some(active) = state.active.get(peer_id) else { return };
+                    if active.connected && !terminal {
+                        tracing::info!(server_id = peer_id, code, "The connection service reported a problem. The direct connection stays.");
+                        return;
+                    }
                     !active.connected && active.auth.as_ref().is_some_and(|auth| auth.started)
                 };
                 if code == "data_channel_error" && signing_in {
@@ -1237,7 +1364,6 @@ impl TInner {
             let Some(active) = state.active.get_mut(host_id) else { return };
             active.connected = true;
             active.connecting = None;
-            active.tell(Wait::Connected);
             state.last_event_sequence.get(host_id).copied().unwrap_or(0)
         };
         self.set_peer_authenticated(host_id, true);
@@ -1246,6 +1372,7 @@ impl TInner {
             self.send_frame(host_id, Channel::Events, frame, None);
         }
         self.emit(TransportEvent::Connected(host_id.to_string()));
+        self.tell(host_id, Wait::Connected);
     }
 
     /// `#onDisconnected(hostId)`.
@@ -1497,7 +1624,7 @@ impl TInner {
     // ---- requests ------------------------------------------------------------------------------------------------
 
     async fn send_event_control(self: &Arc<Self>, host_id: &str, control: Value) -> Outcome<()> {
-        self.ensure_connected(host_id, false).await?;
+        self.ensure_connected(host_id, Ask::Request).await?;
         let frame = framing::encode_frame_value(&json!({ "version": 2, "type": "event-control", "control": control }))
             .map_err(|error| Failure::plain(error.0))?;
         self.bridge()?
@@ -1545,7 +1672,7 @@ impl TInner {
     /// `requestResponse(hostId, path, init)`.
     fn request_response(self: Arc<Self>, host_id: String, path: String, options: RequestOptions) -> BoxFuture<'static, Outcome<Response>> {
         async move {
-            self.ensure_connected(&host_id, false).await?;
+            self.ensure_connected(&host_id, Ask::Request).await?;
             let method = options.method.clone().unwrap_or_else(|| "GET".into()).to_ascii_uppercase();
             let timeout_ms = options
                 .timeout_ms
@@ -1608,7 +1735,7 @@ impl TInner {
                     if same {
                         self.on_disconnected(&host_id);
                     }
-                    self.ensure_connected(&host_id, false).await?;
+                    self.ensure_connected(&host_id, Ask::Request).await?;
                     self.exchange(&host_id, &request_id, &frame, timeout_ms).await?
                 }
                 other => other?,
@@ -1821,6 +1948,83 @@ mod tests {
         assert_eq!(connect_timeout_stage(ConnectProgress { auth_started: true, ..blocked }).0, "auth");
         let message = text("error.remote.serverAnswerTimeout");
         assert!(codebot_team::client::remote_recovery::is_safe_connection_error(&message), "the app shows this text");
+    }
+
+    async fn linked_manager() -> (RemoteServerManager, tempfile::TempDir) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("servers.json");
+        let server = json!({
+            "id": "host-1", "name": "Studio", "apiUrl": "webrtc://host-1", "fingerprint": "", "username": "max@example.com",
+            "encryptedToken": "", "remoteDesktopAvailable": false, "logoVersion": null, "role": "member", "transport": "webrtc-v2",
+        });
+        std::fs::write(&path, serde_json::to_vec(&json!({ "version": 1, "activeServerId": "local", "servers": [server] })).unwrap()).unwrap();
+        let manager = RemoteServerManager::new(ManagerConfig::new(path, Arc::new(Cipher), AppServices::default()));
+        manager.initialize().await.unwrap();
+        manager.0.webrtc.0.state().active.insert("host-1".into(), Active {
+            attempt: 1,
+            session_id: "session-1".into(),
+            expires_at: 0.0,
+            principal_id: "me".into(),
+            connected: true,
+            connecting: None,
+            cancelled: false,
+            released: false,
+            waiter: None,
+            host_waiting: watch::Sender::new(false),
+            expiration: None,
+            protocol_probe: None,
+            auth: None,
+        });
+        lock(&manager.0.connections).mark_connected("host-1");
+        (manager, folder)
+    }
+
+    fn host_unavailable(terminal: bool) -> BridgeEvent {
+        BridgeEvent::Error { peer_id: "host-1".into(), code: "host_unavailable".into(), message: "Offline.".into(), terminal }
+    }
+
+    #[tokio::test]
+    async fn a_connected_computer_stays_online_when_the_service_does_not_find_it() {
+        let (manager, _folder) = linked_manager().await;
+        manager.0.webrtc.0.on_bridge_event(&host_unavailable(false));
+        let status = lock(&manager.0.connections).status_for("host-1");
+        assert_eq!(status.state, "online");
+        assert!(status.issue.is_none(), "{:?}", status.issue);
+    }
+
+    #[tokio::test]
+    async fn an_open_link_makes_an_offline_computer_online_again() {
+        let (manager, _folder) = linked_manager().await;
+        let server = lock(&manager.0.store).find("host-1").cloned().unwrap();
+        lock(&manager.0.connections).report_transport_error("host-1", "host_unavailable", "Offline.");
+        assert_eq!(lock(&manager.0.connections).status_for("host-1").state, "offline");
+        assert!(manager.0.show_open_link(&server));
+        let status = lock(&manager.0.connections).status_for("host-1");
+        assert_eq!(status.state, "online");
+        assert!(status.issue.is_none(), "{:?}", status.issue);
+        manager.0.webrtc.0.state().active.clear();
+        lock(&manager.0.connections).report_transport_error("host-1", "host_unavailable", "Offline.");
+        assert!(!manager.0.show_open_link(&server));
+    }
+
+    #[tokio::test]
+    async fn a_request_does_not_wait_for_a_computer_that_is_offline() {
+        let waiting = watch::Sender::new(true);
+        let never: SharedConnect = std::future::pending::<Outcome<()>>().boxed().shared();
+        let failure = connected_or_offline(never.clone(), waiting.subscribe(), Ask::Request).await.unwrap_err();
+        assert_eq!(failure.reference().as_deref(), Some("signal/host_unavailable"));
+        let background = connected_or_offline(never, waiting.subscribe(), Ask::UntilOnline);
+        assert!(tokio::time::timeout(Duration::from_millis(50), background).await.is_err());
+    }
+
+    #[test]
+    fn only_a_silent_service_is_reported_as_away() {
+        let down = Failure::Referenced { message: "x".into(), reference: Some("http/530".into()) };
+        assert!(is_service_reference(service_failure(down).reference().as_deref()));
+        assert!(is_service_reference(service_failure(Failure::plain("fetch failed")).reference().as_deref()));
+        let refused = Failure::Referenced { message: "x".into(), reference: Some("http/403/forbidden".into()) };
+        assert_eq!(service_failure(refused).reference().as_deref(), Some("http/403/forbidden"));
+        assert!(!is_service_reference(host_offline_error().reference().as_deref()));
     }
 
     #[test]
