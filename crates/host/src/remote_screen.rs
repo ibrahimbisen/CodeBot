@@ -23,7 +23,7 @@
 //!
 //! Not served: audio, file transfer and the locked screen.
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -51,6 +51,23 @@ pub const CAPABILITY: &str = "remote-desktop";
 pub const SETUP_CAPABILITY: &str = "remote-desktop-setup";
 /// `GRANT_TTL_MS`.
 const GRANT_TTL: Duration = Duration::from_secs(60);
+/// How a session that nobody watches ends.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    /// From the creation to the first stream.
+    open: Duration,
+    /// From a lost stream to its return.
+    reconnect: Duration,
+    /// Without any message from the viewer. The host asks for one every `probe`, because a page that is not shown
+    /// runs its own timers seldom.
+    silence: Duration,
+    probe: Duration,
+}
+
+const LIMITS: Limits = Limits { open: GRANT_TTL, reconnect: Duration::from_secs(15), silence: Duration::from_secs(20), probe: Duration::from_secs(5) };
+const SWEEP_PAUSE: Duration = Duration::from_secs(1);
+/// A longer gap between two sweeps means that this computer slept: no viewer of before is still there.
+const SLEEP_GAP: Duration = Duration::from_secs(30);
 /// `VIEWER_COOKIE`.
 const VIEWER_COOKIE: &str = "codebotRemoteViewer";
 const PREFIX: &str = "/v1/remote-screen/sessions/";
@@ -280,6 +297,10 @@ struct Session {
     grant_expires_ms: u64,
     cookie_hash: Option<[u8; 32]>,
     live: Option<(u64, mpsc::UnboundedSender<Control>)>,
+    /// When the session ends if no stream comes; none while a stream runs.
+    ends_ms: Option<u64>,
+    /// A stream ran and is gone, so the slot is free for who needs it.
+    dropped: bool,
 }
 
 /// The remote screen of the host (`RemoteScreenGateway`).
@@ -291,6 +312,10 @@ pub struct RemoteScreenGateway {
     sessions: Mutex<HashMap<String, Session>>,
     selected: Mutex<Option<String>>,
     connections: AtomicU64,
+    limits: Limits,
+    /// The wall clock of the last sweep, 0 while no sweeper runs.
+    swept_ms: AtomicU64,
+    sweeping: AtomicBool,
     test: Mutex<Option<LiveTest>>,
     /// The ids of the sessions that the app made for the live test of this computer (`#localTestServers`).
     local_tests: Mutex<HashSet<String>>,
@@ -343,6 +368,9 @@ impl RemoteScreenGateway {
             sessions: Mutex::default(),
             selected: Mutex::default(),
             connections: AtomicU64::new(0),
+            limits: LIMITS,
+            swept_ms: AtomicU64::new(0),
+            sweeping: AtomicBool::new(false),
             test: Mutex::default(),
             local_tests: Mutex::default(),
             approvals: Mutex::default(),
@@ -505,9 +533,10 @@ impl RemoteScreenGateway {
         confirm: Option<String>,
     ) -> Result<Value, ScreenError> {
         let Some(port) = self.port.get().cloned() else { return Err(Self::unavailable()) };
-        if self.sessions().len() >= REMOTE_DESKTOP_MAX_SESSIONS as usize {
-            return Err(ScreenError::new(429, "session_capacity_reached", "error.remote.sessionCapacity"));
-        }
+        self.sweep(now_ms());
+        // The same computer opens again: its old session is over.
+        self.close_where(|_, session| session.member_id == who.0 && session.team_session_id == team_session_id, "viewer replaced");
+        self.make_room(who.0)?;
         if !port.screen_allowed() || !port.input_allowed() {
             port.ask_permissions();
         }
@@ -522,9 +551,7 @@ impl RemoteScreenGateway {
             }
             self.note_approval(who.0);
         }
-        if self.sessions().len() >= REMOTE_DESKTOP_MAX_SESSIONS as usize {
-            return Err(ScreenError::new(429, "session_capacity_reached", "error.remote.sessionCapacity"));
-        }
+        self.make_room(who.0)?;
         let (member_id, member_name) = who;
         let id = uuid::Uuid::new_v4().to_string();
         let grant = random_token();
@@ -561,20 +588,58 @@ impl RemoteScreenGateway {
                 grant_expires_ms,
                 cookie_hash: None,
                 live: None,
+                ends_ms: Some(now_ms() + self.limits.open.as_millis() as u64),
+                dropped: false,
             },
         );
-        // A grant that is not used in time ends its session.
+        self.start_sweeper();
+        Ok(snapshot)
+    }
+
+    /// A free slot for `member_id`. A full host gives up the sessions whose stream is gone, and those of this member
+    /// that have none yet. A session that another person watches, or is about to watch, stays.
+    fn make_room(&self, member_id: &str) -> Result<(), ScreenError> {
+        let full = || self.sessions().len() >= REMOTE_DESKTOP_MAX_SESSIONS as usize;
+        if full() {
+            self.close_where(|_, session| session.live.is_none() && (session.dropped || session.member_id == member_id), "session_expired");
+        }
+        if full() {
+            return Err(ScreenError::new(429, "session_capacity_reached", "error.remote.sessionCapacity"));
+        }
+        Ok(())
+    }
+
+    /// Ends the sessions whose time is over, and every session after this computer slept.
+    fn sweep(&self, now: u64) {
+        let before = self.swept_ms.swap(now, Ordering::SeqCst);
+        if before != 0 && now.saturating_sub(before) > SLEEP_GAP.as_millis() as u64 {
+            self.close_where(|_, _| true, "session_expired");
+            return;
+        }
+        self.close_where(|_, session| session.ends_ms.is_some_and(|end| now >= end), "session_expired");
+    }
+
+    /// Sweeps every [`SWEEP_PAUSE`] while there is a session.
+    fn start_sweeper(self: &Arc<Self>) {
+        if self.sweeping.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.swept_ms.store(now_ms(), Ordering::SeqCst);
         let gateway = Arc::downgrade(self);
-        let expiring = id.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(GRANT_TTL).await;
-            let Some(gateway) = gateway.upgrade() else { return };
-            let unused = gateway.sessions().get(&expiring).is_some_and(|session| !session.grant_used);
-            if unused {
-                gateway.close_where(|id, _| id == expiring, "session_expired");
+            loop {
+                tokio::time::sleep(SWEEP_PAUSE).await;
+                let Some(gateway) = gateway.upgrade() else { return };
+                gateway.sweep(now_ms());
+                // Under the lock of the sessions, so that a new session cannot come between the look and the end.
+                let sessions = gateway.sessions();
+                if sessions.is_empty() {
+                    gateway.swept_ms.store(0, Ordering::SeqCst);
+                    gateway.sweeping.store(false, Ordering::SeqCst);
+                    return;
+                }
             }
         });
-        Ok(snapshot)
     }
 
     /// `POST /v1/remote-screen/setup` (`checkSetup`): the `RemoteDesktopSetupStatus` of this computer.
@@ -719,9 +784,13 @@ impl RemoteScreenGateway {
                 *live = None;
             }
         }
+        if removed.is_empty() {
+            return;
+        }
         for (_, session) in removed {
             if let Some((_, control)) = session.live {
-                let _ = control.send(Control::Close(4000, reason.to_string()));
+                let code = if reason == "viewer replaced" { 4409 } else { 4000 };
+                let _ = control.send(Control::Close(code, reason.to_string()));
             }
         }
         self.publish_control();
@@ -827,6 +896,8 @@ impl RemoteScreenGateway {
                 socket.sender.close(4000, "session_revoked");
                 return;
             };
+            session.ends_ms = None;
+            session.dropped = false;
             if let Some((_, old)) = session.live.replace((number, control_tx)) {
                 let _ = old.send(Control::Close(4409, "viewer replaced".into()));
             }
@@ -848,10 +919,21 @@ impl RemoteScreenGateway {
         let copies = tokio::spawn(copy_watch(Arc::clone(&port), sender.clone(), Arc::clone(&clipboard)));
         let mut paste = PasteParts::default();
         let mut incoming = socket.incoming;
-        let peer_closed = loop {
+        let mut heard = tokio::time::Instant::now();
+        let mut probe = tokio::time::interval_at(heard + self.limits.probe, self.limits.probe);
+        probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let ended = loop {
             tokio::select! {
+                _ = probe.tick() => {
+                    if heard.elapsed() >= self.limits.silence {
+                        sender.close(4000, "session_expired");
+                        break Ended::Silent;
+                    }
+                    sender.send_text(json!({ "type": "alive" }).to_string());
+                }
                 message = incoming.recv() => match message {
                     Some(SocketMessage::Text(text)) => {
+                        heard = tokio::time::Instant::now();
                         if text.len() > MAX_INPUT_MESSAGE_BYTES {
                             continue;
                         }
@@ -895,15 +977,15 @@ impl RemoteScreenGateway {
                             }
                         }
                     }
-                    Some(SocketMessage::Binary) => {}
-                    None => break true,
+                    Some(SocketMessage::Binary) => heard = tokio::time::Instant::now(),
+                    None => break Ended::Closed,
                 },
                 command = control.recv() => match command {
                     Some(Control::Close(code, reason)) => {
                         sender.close(code, &reason);
-                        break false;
+                        break Ended::Told;
                     }
-                    None => break false,
+                    None => break Ended::Told,
                 },
             }
         };
@@ -915,18 +997,35 @@ impl RemoteScreenGateway {
         }
         // A key or button that is still down when the viewer goes would stay down on this computer.
         port.release_input();
-        if peer_closed {
-            let mut sessions = self.sessions();
-            if let Some(session) = sessions.get_mut(&id)
-                && session.live.as_ref().is_some_and(|(live, _)| *live == number)
-            {
-                session.live = None;
-                session.snapshot.insert("phase".into(), Value::String("disconnecting".into()));
+        let ours = |session: &Session| session.live.as_ref().is_some_and(|(live, _)| *live == number);
+        match ended {
+            Ended::Told => {}
+            Ended::Silent => self.close_where(|session_id, session| session_id == id && ours(session), "session_expired"),
+            Ended::Closed => {
+                let mut sessions = self.sessions();
+                if let Some(session) = sessions.get_mut(&id)
+                    && ours(session)
+                {
+                    session.live = None;
+                    session.ends_ms = Some(now_ms() + self.limits.reconnect.as_millis() as u64);
+                    session.dropped = true;
+                    session.snapshot.insert("phase".into(), Value::String("disconnecting".into()));
+                }
+                drop(sessions);
+                self.publish_control();
             }
-            drop(sessions);
-            self.publish_control();
         }
     }
+}
+
+/// Why the stream of a viewer ended.
+enum Ended {
+    /// The socket closed.
+    Closed,
+    /// The viewer gave no sign of life.
+    Silent,
+    /// The host ended it.
+    Told,
 }
 
 #[derive(Default)]
@@ -1649,6 +1748,7 @@ const hello = async () => {
 const receiveText = (message) => {
   if (viewerInput.receive(message)) return;
   if (message.type === "clipboard") receiveCopy(message);
+  else if (message.type === "alive") send({ type: "alive" });
   else if (message.type === "pong" && typeof message.t === "number") stats.rtt = Math.max(0, performance.now() - message.t);
   else if (message.type === "locked") {
     const locked = message.locked === true;
@@ -1685,14 +1785,21 @@ const open = () => {
   socket.onclose = (event) => {
     viewerInput.closed();
     connected = false;
-    show(event.reason && event.reason !== "viewer replaced" ? event.reason : "Disconnected");
-    report("error", event.reason || undefined);
+    // 4000 and 4409: the host ended the session. Its code is not a text for a person.
+    const ended = event.code === 4000 || event.code === 4409;
+    show(ended || !event.reason ? "Disconnected" : event.reason);
+    // A replaced viewer must not connect again: it would replace the viewer that took its place.
+    if (event.reason !== "viewer replaced") report("error", ended ? undefined : event.reason || undefined);
   };
 };
 report("connecting");
 open();
 </script></body></html>
 "#;
+
+#[cfg(test)]
+#[path = "remote_screen/session_tests.rs"]
+mod session_tests;
 
 #[cfg(test)]
 mod tests {

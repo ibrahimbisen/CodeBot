@@ -656,7 +656,7 @@ mod tests {
 
     type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-    async fn viewer(gateway: &Arc<RemoteScreenGateway>, port: u16, hello: Value) -> Socket {
+    async fn viewer(gateway: &Arc<RemoteScreenGateway>, port: u16, device: &str, hello: Value) -> Socket {
         use futures_util::SinkExt;
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         let member = codebot_team::store::MemberSummary {
@@ -670,10 +670,10 @@ mod tests {
             created_at: "2026-01-02T03:04:05.000Z".into(),
             disabled: false,
         };
-        let session = gateway.create_session(&member, "team-1", Some("server".into()), "http://host").await.expect("a session");
+        let session = gateway.create_session(&member, device, Some("server".into()), "http://host").await.expect("a session");
         let id = session["id"].as_str().expect("an id").to_string();
         let mut request = format!("ws://127.0.0.1:{port}/v1/remote-screen/sessions/{id}/stream").into_client_request().expect("a request");
-        request.headers_mut().insert("X-CodeBot-WebRTC-Session", "team-1".parse().expect("a header"));
+        request.headers_mut().insert("X-CodeBot-WebRTC-Session", device.parse().expect("a header"));
         let (mut socket, _) = tokio_tungstenite::connect_async(request).await.expect("the stream socket");
         socket.send(tokio_tungstenite::tungstenite::Message::text(hello.to_string())).await.expect("hello");
         socket
@@ -712,8 +712,8 @@ mod tests {
         gateway.set_port(Arc::clone(&port) as Arc<dyn ScreenPort>);
         let server = codebot_team::server::listen_loopback(Arc::new(Upgrades(Arc::clone(&gateway))), None).await.expect("a server");
         let hello = json!({ "type": "hello", "video": ["h264"], "input": 2, "pointer": true });
-        let mut first = viewer(&gateway, server.port(), hello.clone()).await;
-        let mut second = viewer(&gateway, server.port(), hello).await;
+        let mut first = viewer(&gateway, server.port(), "team-1", hello.clone()).await;
+        let mut second = viewer(&gateway, server.port(), "team-2", hello).await;
         for socket in [&mut first, &mut second] {
             let mut told = text_of(socket, "input").await;
             if told["pointer"] == "video" {
@@ -748,7 +748,7 @@ mod tests {
         let port = Recorder::new(ALL);
         gateway.set_port(Arc::clone(&port) as Arc<dyn ScreenPort>);
         let server = codebot_team::server::listen_loopback(Arc::new(Upgrades(Arc::clone(&gateway))), None).await.expect("a server");
-        let mut socket = viewer(&gateway, server.port(), json!({ "type": "hello", "video": ["h264"] })).await;
+        let mut socket = viewer(&gateway, server.port(), "team-1", json!({ "type": "hello", "video": ["h264"] })).await;
         assert_eq!(text_of(&mut socket, "stream").await["codec"], "h264");
         say(&mut socket, json!({ "type": "pointer", "action": "down", "x": 0.5, "y": 0.5, "button": "left" })).await;
         until("the old input still works", || port.inputs.lock().unwrap().len() == 1).await;
@@ -772,7 +772,7 @@ mod tests {
         let port = Recorder::new(NONE);
         gateway.set_port(Arc::clone(&port) as Arc<dyn ScreenPort>);
         let server = codebot_team::server::listen_loopback(Arc::new(Upgrades(Arc::clone(&gateway))), None).await.expect("a server");
-        let mut socket = viewer(&gateway, server.port(), json!({ "type": "hello", "video": ["h264"], "input": 2, "pointer": true })).await;
+        let mut socket = viewer(&gateway, server.port(), "team-1", json!({ "type": "hello", "video": ["h264"], "input": 2, "pointer": true })).await;
         let told = text_of(&mut socket, "input").await;
         assert_eq!((told["pointer"].as_str(), told["moveBy"].as_bool(), told["secureAttention"].as_bool()), (Some("video"), Some(false), Some(false)));
         for refused in [
