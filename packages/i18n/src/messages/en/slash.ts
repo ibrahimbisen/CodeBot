@@ -34,6 +34,8 @@ export const messages = defineMessages("slash", {
   "slash.resume.updated": "Updated {time}",
   "slash.resume.openFailed": "The chat did not open.",
   "slash.command.unavailable": "You cannot run {command} in this chat.",
+  "slash.command.terminalOnly": "{command} works only in the terminal of the provider.",
+  "slash.compact.noChat": "There is nothing to compact yet.",
   "slash.btw.argumentHint": "<question>",
   "slash.btw.description": "Ask a side question. The answer shows in the side panel and stays out of the chat.",
   "slash.scripts.description":

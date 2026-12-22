@@ -54,6 +54,7 @@ import { createSteerHold } from "@codebot/ui/features/conversation/createSteerHo
 import { type OpenWaitItem, OpenWaits } from "@codebot/ui/features/conversation/OpenWaits";
 import { nextSteerableDelivery } from "@codebot/ui/features/conversation/queue-steer";
 import { SpeakingBar } from "@codebot/ui/features/conversation/SpeakingBar";
+import { slashCommandRoute } from "@codebot/ui/features/conversation/slash-command-route";
 import { ComposerVoiceControls } from "@codebot/ui/features/conversation/VoiceRecordingMorph";
 import { useText } from "@codebot/ui/text";
 import { usesTouchLayout } from "@codebot/ui/utils";
@@ -243,7 +244,10 @@ export function ConversationComposer() {
     updateCurrentDraft({ text: "" });
     void loadProjectScripts(folder).then(
       () => setEditingScripts(folder),
-      (error) => toast.error(errorMessage(error, t("panel.devServers.failed"))),
+      (error) => {
+        updateCurrentDraft({ text });
+        refuseCommand(errorMessage(error, t("panel.devServers.failed")));
+      },
     );
     return true;
   };
@@ -274,7 +278,7 @@ export function ConversationComposer() {
   const goalAction = (work: Promise<void>, failure: string, restore?: string) => {
     work.catch((error) => {
       if (restore !== undefined) updateCurrentDraft({ text: restore });
-      toast.error(errorMessage(error, failure));
+      refuseCommand(errorMessage(error, failure));
     });
   };
   const runGoalCommand = (text: string): boolean => {
@@ -289,10 +293,10 @@ export function ConversationComposer() {
         goalAction(agentGoal.set(command.text), t("chat.goal.setFailed"), draft.text);
         break;
       case "stop":
-        goalAction(agentGoal.stop(), t("chat.goal.stopFailed"));
+        goalAction(agentGoal.stop(), t("chat.goal.stopFailed"), draft.text);
         break;
       case "clear":
-        goalAction(agentGoal.clear(), t("chat.goal.clearFailed"));
+        goalAction(agentGoal.clear(), t("chat.goal.clearFailed"), draft.text);
         break;
       case "max":
         if (command.turns === null) {
@@ -309,10 +313,11 @@ export function ConversationComposer() {
             toast(t("chat.goal.maxTurnsSet", { max: command.turns ?? 0 }));
           }),
           t("chat.goal.setFailed"),
+          draft.text,
         );
         break;
       case "show":
-        if (!current) toast(t("chat.goal.none"));
+        toast(current ? current.text : t("chat.goal.none"));
         break;
     }
     return true;
@@ -442,33 +447,58 @@ export function ConversationComposer() {
       askSideQuestionNow(sideQuestionText);
       return;
     }
-    const command = channel || editingDeliveryId() || draft.attachments.length > 0 ? null : hostChatCommand(draft.text);
+    const plain = !channel && !editingDeliveryId() && draft.attachments.length === 0;
+    const command = plain ? hostChatCommand(draft.text) : null;
     const compact = props.onCompactAgentContext;
     if (command === "compact" && compact) {
-      updateCurrentDraft({ text: "" });
-      compact().catch((error) => {
-        updateCurrentDraft({ text: draft.text });
-        toast.error(errorMessage(error, t("composer.context.compactFailed")));
-      });
+      runHostCommand(draft.text, compact, t("composer.context.compactFailed"));
       return;
     }
     const start = newChat()?.start;
     if (command !== null && !(command === "clear" && start)) {
-      toast.error(t("slash.command.unavailable", { command: draft.text.trim() }));
+      refuseCommand(t("slash.command.unavailable", { command: draft.text.trim() }));
       return;
     }
-    if (command !== "clear" || !start) {
-      recordPrompt(promptScope(), draft.text);
-      promptHistory.reset();
-      submitComposer();
+    if (command === "clear" && start) {
+      runHostCommand(draft.text, start, t("agentSettings.newChat.failed"));
       return;
     }
-    updateCurrentDraft({ text: "" });
-    start().catch((error) => {
-      updateCurrentDraft({ text: draft.text });
-      // One id: the same failure again updates the open toast and does not stack another.
-      toast.error(errorMessage(error, t("agentSettings.newChat.failed")), { id: "new-chat-failed" });
-    });
+    const route = plain ? slashCommandRoute(slashCommands(), draft.text) : null;
+    if (route?.kind === "terminalOnly") {
+      refuseCommand(t("slash.command.terminalOnly", { command: draft.text.trim() }));
+      return;
+    }
+    if (route?.kind === "screen") {
+      updateCurrentDraft({ text: "" });
+      slash.openScreen(route.screen);
+      return;
+    }
+    recordPrompt(promptScope(), draft.text);
+    promptHistory.reset();
+    submitComposer();
+  };
+  // A command that the app does not take stays in the box, with the caret at the end, and the reason shows.
+  const refuseCommand = (reason: string, id?: string) => {
+    toast.error(reason, id === undefined ? undefined : { id });
+    setComposerFocusRequest((value) => value + 1);
+  };
+  let commandRunning = false;
+  // The box empties only after the app took the command.
+  const runHostCommand = (text: string, run: () => Promise<void>, failure: string) => {
+    if (commandRunning) return;
+    commandRunning = true;
+    const chat = currentChatConversationKey();
+    run()
+      .then(
+        () => {
+          if (currentChatConversationKey() === chat && currentDraft().text === text) updateCurrentDraft({ text: "" });
+        },
+        // One id: the same failure again updates the open toast and does not stack another.
+        (error) => refuseCommand(errorMessage(error, failure), "chat-command-failed"),
+      )
+      .finally(() => {
+        commandRunning = false;
+      });
   };
   const newChatMenuItem = () => {
     const action = newChat();
@@ -1267,6 +1297,7 @@ export function ConversationComposer() {
                   <ContextUsageMeter
                     newChat={newChat()}
                     compact={props.onCompactAgentContext}
+                    compactBlocked={props.activeTurnId ? t("composer.context.compactWaitTurn") : undefined}
                     changeLimit={props.onChangeContextLimit}
                     usage={usage()}
                   />

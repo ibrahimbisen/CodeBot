@@ -239,9 +239,10 @@ fn caps_of(client: &dyn ProviderRequest) -> ClientCaps {
     }
 }
 
-/// `compactsWhenAsked(client, reason)`.
-fn compacts_when_asked(caps: ClientCaps, has_reason: bool) -> bool {
-    compacts_on_request(caps.mode) || (has_reason && caps.compacts_on_demand)
+/// `compactsWhenAsked(client)` of a reserved compaction: a provider that compacts on demand is reserved only for a
+/// person ([`CompactionRunner::reserve_manual`]) or for the prompt cache.
+fn compacts_when_asked(caps: ClientCaps) -> bool {
+    compacts_on_request(caps.mode) || caps.compacts_on_demand
 }
 
 /// `decodeRecordResponse`: the answer must be a JSON object.
@@ -1365,6 +1366,12 @@ impl CompactionRunner {
             .with(|st| st.budgeted(None, thread_id, |b| b.repeats_compaction(thread_id)))
     }
 
+    /// The reservation of a compaction that a person asked for. It also takes a provider that manages its own
+    /// compaction (`Native`, Claude), which [`CompactionRunner::reserve`] refuses without a cause.
+    pub fn reserve_manual(&self, agent_id: &str, thread_id: &str) -> bool {
+        self.reserve_as(agent_id, thread_id, true, None, None, true)
+    }
+
     /// `reserve(agentId, threadId, manual, turnId, reason)`.
     pub fn reserve(
         &self,
@@ -1373,6 +1380,18 @@ impl CompactionRunner {
         manual: bool,
         turn_id: Option<&str>,
         reason: Option<&str>,
+    ) -> bool {
+        self.reserve_as(agent_id, thread_id, manual, turn_id, reason, false)
+    }
+
+    fn reserve_as(
+        &self,
+        agent_id: &str,
+        thread_id: &str,
+        manual: bool,
+        turn_id: Option<&str>,
+        reason: Option<&str>,
+        asked: bool,
     ) -> bool {
         let client = self.0.providers.client_for_agent(agent_id);
         let caps = client.as_deref().map(caps_of);
@@ -1389,7 +1408,7 @@ impl CompactionRunner {
                     thread_id,
                     manual,
                     turn_id,
-                    reason.is_some(),
+                    asked || reason.is_some(),
                     caps,
                     rotates,
                 )
@@ -1640,7 +1659,7 @@ impl CompactionRunner {
             st.budgeted(Some(agent_id), thread_id, |b| b.clear_hold_turn(thread_id));
             let usable = phase == Some(Phase::Requested)
                 && client.as_deref().is_some_and(|c| {
-                    compacts_when_asked(caps_of(c), st.reasons.contains_key(thread_id))
+                    compacts_when_asked(caps_of(c))
                 })
                 && ready;
             let Some(client) = client.clone().filter(|_| usable) else {

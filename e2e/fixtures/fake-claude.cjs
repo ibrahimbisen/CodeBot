@@ -288,7 +288,7 @@ function sendInit() {
       mcp_servers: [],
       model,
       permissionMode: "default",
-      slash_commands: [],
+      slash_commands: listedCommands().map((command) => command.name),
       apiKeySource: "none",
       claude_code_version: VERSION,
       output_style: "default",
@@ -320,8 +320,72 @@ let waitingTurn = null;
 
 const askedQuestions = new Map();
 
+let contextTokens = 120_000;
+const COMPACT_MS = 1_500;
+
+// `/compact` as Claude Code answers it: a `compacting` status, the result, the boundary and a `result` with no model call.
+function compactTurn(message) {
+  turns += 1;
+  const started = Date.now();
+  sendInit();
+  if (LOG)
+    fs.appendFileSync(
+      `${LOG}.prompts`,
+      `${JSON.stringify({ turn: turns, session: sessionId, prompt: promptText(message), args: args.join(" ") })}\n`,
+    );
+  write(frame({ type: "system", subtype: "status", status: "compacting" }));
+  setTimeout(
+    () => {
+      // The test makes this file to get the answer of a compaction that Claude could not do.
+      if (LOG && fs.existsSync(`${LOG}.fail-compact`)) {
+        write(
+          frame({
+            type: "system",
+            subtype: "status",
+            status: null,
+            compact_result: "failed",
+            compact_error: "Not enough messages to compact.",
+          }),
+        );
+      } else {
+        const before = contextTokens;
+        contextTokens = 30_000;
+        write(frame({ type: "system", subtype: "status", status: null, compact_result: "success" }));
+        write(
+          frame({
+            type: "system",
+            subtype: "compact_boundary",
+            compact_metadata: { trigger: "manual", pre_tokens: before },
+          }),
+        );
+      }
+      write(
+        frame({
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          duration_ms: Date.now() - started,
+          duration_api_ms: 1,
+          num_turns: 0,
+          result: "",
+          stop_reason: null,
+          total_cost_usd: 0,
+          usage: usage(),
+          modelUsage: {},
+          permission_denials: [],
+          terminal_reason: "completed",
+        }),
+      );
+      write(frame({ type: "system", subtype: "session_state_changed", state: "idle", sdk_host_only: true }));
+      log({ turnEnded: turns, session: sessionId, slash: "/compact" });
+    },
+    LOG && fs.existsSync(`${LOG}.slow-compact`) ? SLOW_TURN_MS : COMPACT_MS,
+  );
+}
+
 function turn(message) {
   const asked = requestText(promptText(message));
+  if (/^\/compact(\s|$)/u.test(promptText(message).trim())) return compactTurn(message);
   if (asked.includes("[claude ask]")) {
     sendInit();
     const requestId = `e2e-ask-${turns + 1}`;
@@ -411,6 +475,7 @@ function answerTurn(message) {
     userUuid,
   });
   sendInit();
+  contextTokens = 120_000;
   if (jsonSchema !== null) return structuredTurn(started);
   if (text.startsWith("CodeBot finish check")) return finishCheckTurn(started);
   if (text.includes(DOORKEEPER)) return doorkeeperTurn(started, text);
@@ -551,11 +616,24 @@ const INIT_ANSWER = {
   current_permission_mode: "default",
 };
 
+// A test makes this file to get the commands that Claude Code lists.
+const listedCommands = () =>
+  LOG && fs.existsSync(`${LOG}.commands`)
+    ? ["model", "effort", "context", "review", "compact", "my-skill"].map((name) => ({
+        name,
+        description: `E2E ${name}`,
+        argumentHint: "",
+        builtin: name !== "my-skill",
+      }))
+    : [];
+
 function controlAnswer(request) {
   const subtype = request?.subtype;
-  if (subtype === "initialize") return INIT_ANSWER;
+  if (subtype === "initialize") return { ...INIT_ANSWER, commands: listedCommands() };
   if (subtype === "mcp_status") return { mcpServers: [] };
   if (subtype === "set_model" && typeof request.model === "string") model = request.model;
+  if (subtype === "get_context_usage")
+    return { totalTokens: contextTokens, maxTokens: 200_000, rawMaxTokens: 200_000, percentage: 0, categories: [] };
   return {};
 }
 

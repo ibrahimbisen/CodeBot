@@ -19,7 +19,7 @@ import {
   TriangleAlert,
 } from "@codebot/ui";
 import { ContentExitMotion } from "@codebot/ui/menu-motion";
-import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js";
 import type { AgentProfile } from "../../data";
 import { useText } from "../../text";
 import { AgentNewChatDialog } from "./AgentNewChatDialog";
@@ -33,6 +33,8 @@ export interface ContextUsageView {
   nativeManaged?: boolean;
   estimated?: boolean;
   compacting: boolean;
+  /** The running or last compaction, for a chat view that shows its notice. */
+  compaction?: NonNullable<AgentContextState["compaction"]> | undefined;
   lastCompaction?: { beforeTokens: number; afterTokens: number } | undefined;
   categories?: readonly { category: AgentContextCategory; tokens: number }[] | undefined;
 }
@@ -44,6 +46,7 @@ export function contextUsageView(state: AgentContextState | undefined): ContextU
   return {
     ...usage,
     compacting: compaction?.status === "running",
+    ...(compaction ? { compaction } : {}),
     ...(compaction?.status === "completed" &&
     compaction.beforeTokens !== undefined &&
     compaction.afterTokens !== undefined
@@ -90,6 +93,8 @@ export function ContextUsageMeter(props: {
       }
     | undefined;
   compact?: (() => Promise<void>) | undefined;
+  /** Why the context cannot compact now; the row shows it and stays off. */
+  compactBlocked?: string | undefined;
   changeLimit?: (() => void) | undefined;
 }) {
   const { t, format, errorMessage } = useText();
@@ -97,19 +102,27 @@ export function ContextUsageMeter(props: {
   const [compaction, setCompaction] = createSignal<
     { phase: "idle" } | { phase: "requesting" } | { phase: "refused"; message: string }
   >({ phase: "idle" });
-  const compact = () => (props.usage.autoCompactAt === null ? undefined : props.compact);
   const compactError = () => {
     const current = compaction();
-    return current.phase === "refused" ? current.message : null;
+    if (current.phase === "refused") return current.message;
+    // The host took the request and the provider then failed to compact.
+    return current.phase === "idle" && props.usage.compaction?.status === "failed" ? t("chat.compaction.failed") : null;
   };
+  const compactRunning = () => props.usage.compacting || compaction().phase === "requesting";
+  const compactReasonId = createUniqueId();
+  // A second click in the same tick runs before the button shows that it is off.
+  let requesting = false;
   const requestCompaction = async (start: () => Promise<void>) => {
+    if (requesting) return;
+    requesting = true;
     setCompaction({ phase: "requesting" });
     try {
       await start();
       setCompaction({ phase: "idle" });
-      setOpen(false);
     } catch (error) {
       setCompaction({ phase: "refused", message: errorMessage(error, t("composer.context.compactFailed")) });
+    } finally {
+      requesting = false;
     }
   };
   const [confirming, setConfirming] = createSignal(false);
@@ -234,20 +247,33 @@ export function ContextUsageMeter(props: {
                 </p>
               )}
             </Show>
-            <Show when={props.newChat || compact()}>
+            <Show when={props.newChat || props.compact}>
               <footer class="context-meter-footer">
-                <Show when={compact()}>
+                <Show when={props.compact}>
                   {(start) => (
-                    <Button
-                      variant="ghost"
-                      type="button"
-                      class="context-meter-action"
-                      disabled={props.usage.compacting || compaction().phase === "requesting"}
-                      onClick={() => void requestCompaction(start())}
-                    >
-                      <Minimize2 aria-hidden="true" />
-                      <span>{t("composer.context.compact")}</span>
-                    </Button>
+                    <>
+                      <Button
+                        variant="ghost"
+                        type="button"
+                        class="context-meter-action"
+                        disabled={compactRunning() || props.compactBlocked !== undefined}
+                        title={props.compactBlocked}
+                        aria-describedby={props.compactBlocked === undefined ? undefined : compactReasonId}
+                        onClick={() => void requestCompaction(start())}
+                      >
+                        <Minimize2 aria-hidden="true" />
+                        <span aria-live="polite">
+                          {t(compactRunning() ? "composer.context.compacting" : "composer.context.compact")}
+                        </span>
+                      </Button>
+                      <Show when={!compactRunning() && props.compactBlocked}>
+                        {(reason) => (
+                          <p class="context-meter-note" id={compactReasonId}>
+                            {reason()}
+                          </p>
+                        )}
+                      </Show>
+                    </>
                   )}
                 </Show>
                 <Show when={props.newChat}>

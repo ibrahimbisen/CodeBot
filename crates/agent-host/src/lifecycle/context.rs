@@ -346,7 +346,7 @@ pub async fn compact_agent_context(host: &Arc<AgentHost>, agent_id: &str) -> Age
     let external = session.as_ref().and_then(|session| field(session, "externalSessionId")).map(str::to_string);
     let runner = host.compaction().runner().cloned();
     let reserved = match (&external, &runner) {
-        (Some(thread), Some(runner)) => runner.reserve(agent_id, thread, true, None, None),
+        (Some(thread), Some(runner)) => runner.reserve_manual(agent_id, thread),
         _ => false,
     };
     let (Some(thread), Some(runner), true) = (external, runner, reserved) else {

@@ -61,7 +61,11 @@ import { ComposerNotice } from "@codebot/ui/features/conversation/ComposerNotice
 import { ComposerReplyPreview } from "@codebot/ui/features/conversation/ComposerReplyPreview";
 import { ComposerSendControl } from "@codebot/ui/features/conversation/ComposerSendControl";
 import { ComposerStackCard } from "@codebot/ui/features/conversation/ComposerStackCard";
-import { ContextUsageMeter, type ContextUsageView } from "@codebot/ui/features/conversation/ContextUsage";
+import {
+  ComposerCompactionNotice,
+  ContextUsageMeter,
+  type ContextUsageView,
+} from "@codebot/ui/features/conversation/ContextUsage";
 import { ApprovalCard } from "@codebot/ui/features/conversation/ConversationPrompts";
 import { dayMarkerLabel } from "@codebot/ui/features/conversation/chat-day-markers";
 import { CHAT_TIME_GAP_MS, continuesSenderRun } from "@codebot/ui/features/conversation/chat-grouping";
@@ -87,6 +91,7 @@ import {
 } from "@codebot/ui/features/conversation/SelectionActions";
 import { SubagentGroup } from "@codebot/ui/features/conversation/Subagents";
 import type { SendShortcut } from "@codebot/ui/features/conversation/send-shortcut";
+import { slashCommandRoute } from "@codebot/ui/features/conversation/slash-command-route";
 import type { TurnActivityCounts } from "@codebot/ui/features/conversation/turn-summary";
 import { ComposerVoiceControls, type VoicePhase } from "@codebot/ui/features/conversation/VoiceRecordingMorph";
 import { type TextValue, useText } from "@codebot/ui/text";
@@ -446,6 +451,11 @@ export function AgentThreadView(props: AgentThreadViewProps) {
     return id ? messagesById().get(id) : undefined;
   };
   const [replyFocus, setReplyFocus] = createSignal(0);
+  const [dismissedCompaction, setDismissedCompaction] = createSignal<string>();
+  const shownCompaction = () => {
+    const value = props.context?.compaction;
+    return value && value.id !== dismissedCompaction() ? value : undefined;
+  };
   const replyAction = (message: AgentMessage) => {
     const onReply = props.onReply;
     if (!onReply) return undefined;
@@ -485,7 +495,8 @@ export function AgentThreadView(props: AgentThreadViewProps) {
     }
     const text = props.draft.trim();
     if (draftEmpty() || sending() || voiceBusy()) return;
-    const command = (props.draftAttachments ?? []).length === 0 ? hostChatCommand(text) : null;
+    const plain = (props.draftAttachments ?? []).length === 0;
+    const command = plain ? hostChatCommand(text) : null;
     const newChat = props.onNewChat;
     const hostClears = props.task && props.hostClearsContext;
     if (newChat && command === "clear" && !hostClears) {
@@ -493,29 +504,49 @@ export function AgentThreadView(props: AgentThreadViewProps) {
       newChat();
       return;
     }
-    const sideQuestion = props.onSideQuestionCommand;
-    const sideQuestionMatch = (props.draftAttachments ?? []).length === 0 ? SIDE_QUESTION_COMMAND.exec(text) : null;
-    if (sideQuestion && sideQuestionMatch) {
+    const sideQuestionMatch = plain ? SIDE_QUESTION_COMMAND.exec(text) : null;
+    if (sideQuestionMatch) {
+      const sideQuestion = props.onSideQuestionCommand;
+      if (!sideQuestion) return refuseCommand(t("slash.command.unavailable", { command: "/btw" }));
       props.onDraftChange("");
       sideQuestion((sideQuestionMatch[1] ?? "").trim());
       return;
     }
+    if (command === "compact" && !props.task) return refuseCommand(t("slash.compact.noChat"));
     const compact = props.task ? props.onCompactContext : undefined;
-    if (compact && command === "compact") {
+    if (compact && command === "compact") return compactFromText(compact, text);
+    const route = plain && command === null ? slashCommandRoute(props.slashCommands, text) : null;
+    if (route?.kind === "terminalOnly") return refuseCommand(t("slash.command.terminalOnly", { command: text }));
+    if (route?.kind === "screen" && props.onSlashScreen) {
       props.onDraftChange("");
-      setSending(true);
-      try {
-        await compact();
-      } catch {
-        props.onDraftChange(text);
-      } finally {
-        setSending(false);
-      }
+      props.onSlashScreen(route.screen);
       return;
     }
     setSending(true);
+    let sent = true;
     try {
-      await props.onSend(text);
+      sent = await props.onSend(text);
+    } finally {
+      setSending(false);
+    }
+    if (!sent && text.startsWith("/")) focusComposerEnd();
+  };
+  // A command that the app does not take stays in the box, with the caret at the end, and the reason shows.
+  // After the send ends: the box takes no focus while it is off.
+  const focusComposerEnd = () => window.setTimeout(() => setReplyFocus((current) => current + 1));
+  const refuseCommand = (reason: string) => {
+    toast.error(reason);
+    focusComposerEnd();
+  };
+  const compactFromText = async (compact: () => Promise<void>, text: string) => {
+    const taskId = props.task?.id;
+    setSending(true);
+    try {
+      await compact();
+      // The box empties only after the host took the command.
+      if (props.task?.id === taskId && props.draft.trim() === text) props.onDraftChange("");
+    } catch (error) {
+      refuseCommand(errorMessage(error, t("composer.context.compactFailed")));
     } finally {
       setSending(false);
     }
@@ -1197,6 +1228,17 @@ export function AgentThreadView(props: AgentThreadViewProps) {
               )}
             </ComposerStackCard>
           </div>
+          <Show when={shownCompaction()?.id} keyed>
+            {(id) => (
+              <ComposerCompactionNotice
+                startedAt={shownCompaction()?.startedAt ?? 0}
+                expectedMs={shownCompaction()?.expectedMs}
+                status={shownCompaction()?.status}
+                reason={shownCompaction()?.reason}
+                onDone={() => setDismissedCompaction(id)}
+              />
+            )}
+          </Show>
           <form
             ref={(element) => {
               composerForm = element;
@@ -1263,7 +1305,15 @@ export function AgentThreadView(props: AgentThreadViewProps) {
                 <Show when={props.task?.id} keyed>
                   {(_taskId) => (
                     <Show when={props.context}>
-                      {(usage) => <ContextUsageMeter usage={usage()} compact={props.onCompactContext} />}
+                      {(usage) => (
+                        <ContextUsageMeter
+                          usage={usage()}
+                          compact={props.onCompactContext}
+                          compactBlocked={
+                            props.task?.activeTurnId != null ? t("composer.context.compactWaitTurn") : undefined
+                          }
+                        />
+                      )}
                     </Show>
                   )}
                 </Show>

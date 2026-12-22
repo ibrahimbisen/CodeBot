@@ -101,6 +101,10 @@
   padding: var(--codebot-space-1-5);
 }
 
+.context-meter-footer > .context-meter-note {
+  padding: 0 var(--ui-menu-inset);
+}
+
 .context-meter-action {
   width: 100%;
   height: var(--codebot-control-md);

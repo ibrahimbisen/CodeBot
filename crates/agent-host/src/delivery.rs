@@ -21,6 +21,7 @@ use crate::texts::text;
 use crate::threads::store::ThreadRecord;
 use crate::threads::tasks;
 use codebot_bridge::server::Registry;
+use codebot_runtime::agent_client::ContextCompaction;
 use codebot_runtime::conversation_runtime::Target;
 use codebot_runtime::display_references::{DisplayOptions, display_message_references};
 use codebot_runtime::js_text::{js_trim, utf16_len};
@@ -482,8 +483,12 @@ pub async fn send_message(
     timezone: Option<String>,
     from_chrome: bool,
 ) -> AgentResult<Value> {
-    if clear_command(&input.text, !input.attachment_draft_ids.is_empty() || input.voice_recording_draft_id.is_some()) {
+    let has_files = !input.attachment_draft_ids.is_empty() || input.voice_recording_draft_id.is_some();
+    if clear_command(&input.text, has_files) {
         return run_clear_command(host, &input).await;
+    }
+    if compact_command(&input.text, has_files) && host_compacts(host, &input.agent_id) {
+        return run_compact_command(host, &input).await;
     }
     let receipt = send_message_once(host, input, sender, timezone).await?;
     if from_chrome {
@@ -497,6 +502,28 @@ pub fn clear_command(text: &str, has_files: bool) -> bool {
         return false;
     }
     matches!(js_trim(text).to_lowercase().as_str(), "/clear" | "/new" | "/reset")
+}
+
+pub fn compact_command(text: &str, has_files: bool) -> bool {
+    !has_files && js_trim(text).eq_ignore_ascii_case("/compact")
+}
+
+/// False for a provider with no compaction of the app: its own `/compact` command gets the text.
+fn host_compacts(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+    let Some(agent) = host.store().ok().and_then(|store| store.get(agent_id)) else { return false };
+    host.providers().client_for_agent(&Value::Object(agent)).is_some_and(|client| {
+        let guard = client.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        !matches!(guard.capabilities().context_compaction, None | Some(ContextCompaction::Unsupported))
+    })
+}
+
+async fn run_compact_command(host: &Arc<AgentHost>, input: &SendMessageInput) -> AgentResult<Value> {
+    match &input.task_id {
+        Some(task_id) => crate::threads::deps::compact_task_context(host, &input.agent_id, task_id).await?,
+        None => crate::lifecycle::context::compact_agent_context(host, &input.agent_id).await?,
+    }
+    let message_id = input.client_message_id.clone().unwrap_or_else(crate::files::random_uuid);
+    Ok(json!({ "messageId": message_id, "deliveries": [] }))
 }
 
 async fn run_clear_command(host: &Arc<AgentHost>, input: &SendMessageInput) -> AgentResult<Value> {

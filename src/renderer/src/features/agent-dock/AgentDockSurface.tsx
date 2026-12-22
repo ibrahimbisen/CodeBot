@@ -567,6 +567,9 @@ export function AgentDockSurface() {
               const shown = presentation()?.chats.find((chat) => agentDockSeatKey(chat.seat) === seatKey);
               const draft = seat.kind === "agent" && shown?.threads?.activeId === DRAFT_THREAD_ID;
               const taskId = draft ? DRAFT_THREAD_ID : shown?.thread?.taskId;
+              const command = seat.kind === "agent" && attachmentDraftIds.length === 0 ? hostChatCommand(text) : null;
+              // A thread that does not exist yet has nothing to compact.
+              if (draft && command === "compact") return { error: t("slash.compact.noChat") };
               const clientMessageId =
                 failed && failed.seatKey === seatKey && failed.taskId === taskId && failed.text === text
                   ? failed.clientMessageId
@@ -594,12 +597,7 @@ export function AgentDockSurface() {
                 );
                 failed = null;
                 openChat.refresh();
-                return seat.kind === "agent" &&
-                  !draft &&
-                  attachmentDraftIds.length === 0 &&
-                  hostChatCommand(text) === "clear"
-                  ? { done: true }
-                  : { messageId: clientMessageId };
+                return !draft && command !== null ? { done: true } : { messageId: clientMessageId };
               } catch (error) {
                 failed = { seatKey, taskId, text, clientMessageId };
                 return {

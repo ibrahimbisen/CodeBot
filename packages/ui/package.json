@@ -185,6 +185,7 @@
     "./features/conversation/ComposerStackCard": "./src/features/conversation/ComposerStackCard.tsx",
     "./features/conversation/ComposerReplyPreview": "./src/features/conversation/ComposerReplyPreview.tsx",
     "./features/conversation/ContextUsage": "./src/features/conversation/ContextUsage.tsx",
+    "./features/conversation/slash-command-route": "./src/features/conversation/slash-command-route.ts",
     "./features/conversation/ConversationIcons": "./src/features/conversation/ConversationIcons.tsx",
     "./features/conversation/TabShape": "./src/features/conversation/TabShape.tsx",
     "./features/conversation/ConversationPrompts": "./src/features/conversation/ConversationPrompts.tsx",

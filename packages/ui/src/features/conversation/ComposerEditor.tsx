@@ -968,6 +968,14 @@ export function ComposerEditor(props: ComposerEditorProps) {
     }
     if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
       const option = options[activeOption()];
+      // The caret inside a whole command (`/comp|act`): Enter sends it and does not complete half of the word.
+      const word = context.trigger === "/" && editor ? editorText(editor).slice(1).split(/\s/u, 1)[0] : "";
+      if (
+        event.key === "Enter" &&
+        word !== context.query &&
+        options.some((entry) => entry.type === "command" && entry.command.name === word)
+      )
+        return false;
       if (
         event.key === "Enter" &&
         option?.type === "command" &&

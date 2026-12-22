@@ -370,6 +370,8 @@ pub(crate) fn publish_slash_commands(em: &Emitter, rt: &mut Runtime) {
 
 pub(crate) fn begin_turn(em: &Emitter, rt: &mut Runtime, turn_id: &str, unprompted: bool) {
     let turn = ActiveTurn {
+        compaction_request: false,
+        compaction_error: None,
         id: turn_id.to_string(),
         item_id: format!("{turn_id}:assistant"),
         reasoning_item_id: format!("{turn_id}:reasoning"),
@@ -1051,6 +1053,13 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
         };
         if let Some(status) = status {
             rt.compacting = status == "running";
+            // Claude ends the turn of a failed `/compact` with a success result; the app must not call it done.
+            if status == "failed"
+                && let Some(turn) = rt.active_turn.as_mut().filter(|turn| turn.compaction_request)
+            {
+                let reason = s(message, "compact_error").filter(|reason| !reason.is_empty());
+                turn.compaction_error = Some(reason.unwrap_or("Claude could not compact the context.").to_string());
+            }
             em.notify("codebot/context-compaction", json!({"threadId": rt.id, "status": status}));
         }
         return;
@@ -1500,9 +1509,10 @@ fn handle_result(inner: &Arc<Inner>, state: &mut State, thread_id: &str, message
             _ => {}
         }
     }
+    let compaction_error = rt.active_turn.as_ref().and_then(|turn| turn.compaction_error.clone());
     let status = if interrupted {
         "interrupted"
-    } else if subtype == Some("success") && !api_error {
+    } else if subtype == Some("success") && !api_error && compaction_error.is_none() {
         "completed"
     } else {
         "failed"
@@ -1512,7 +1522,7 @@ fn handle_result(inner: &Arc<Inner>, state: &mut State, thread_id: &str, message
     } else if api_error {
         Some(fallback.clone())
     } else {
-        None
+        compaction_error
     };
     complete_turn(inner, state, thread_id, status, error, false);
     let Some(rt) = state.threads.get_mut(thread_id) else { return };

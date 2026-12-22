@@ -253,6 +253,20 @@ function answer(message) {
       const prompt = (params.input || []).map((item) => item.text || "").join("\n");
       return startTurn(params.threadId, turnId, prompt);
     }
+    case "thread/compact/start": {
+      const turnId = `${prefix}turn-${++turns}`;
+      const at = { threadId: params.threadId, turnId };
+      const item = { type: "contextCompaction", id: `${turnId}-compaction` };
+      log({ compacted: params.threadId });
+      write({ id: message.id, result: {} });
+      write({ method: "turn/started", params: { threadId: params.threadId, turn: { id: turnId } } });
+      write({ method: "item/started", params: { ...at, item } });
+      write({ method: "item/completed", params: { ...at, item } });
+      return write({
+        method: "turn/completed",
+        params: { threadId: params.threadId, turn: { id: turnId, status: "completed" } },
+      });
+    }
     case "turn/interrupt": {
       if (!running.has(params.turnId))
         return write({ id: message.id, error: { code: -32600, message: "No active turn." } });

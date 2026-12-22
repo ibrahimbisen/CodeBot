@@ -667,3 +667,37 @@ async fn aborted_request_releases_the_reservation() {
     assert_eq!(codes(&world.take_log()), vec!["changed", "drain"]);
     assert!(!runner.requested("t1"));
 }
+
+/// Claude manages its own compaction (`native`): `/compact` of a person reaches it, the automatic path does not.
+#[tokio::test(start_paused = true)]
+async fn a_person_can_compact_a_provider_that_manages_its_own_compaction() {
+    let world = simple_world();
+    let client = Arc::new(FakeClient {
+        id: 1,
+        name: "c1".into(),
+        provider: "claude".into(),
+        mode: Some(Mode::Native),
+        on_demand: true,
+        ttl: None,
+        world: world.clone(),
+    });
+    let mut clients = HashMap::new();
+    clients.insert("a1".to_string(), client);
+    let directory = Arc::new(Directory {
+        clients,
+        world: world.clone(),
+    });
+    let runner = CompactionRunner::new(
+        Arc::new(Host {
+            world: world.clone(),
+        }),
+        directory,
+        Arc::new(ManualClock::new(1_000.0)),
+        CompactionOptions::default(),
+    );
+    assert!(!runner.reserve("a1", "t1", false, None, None));
+    assert!(!runner.reserve("a1", "t1", true, None, None));
+    assert!(runner.reserve_manual("a1", "t1"));
+    runner.request("a1", "t1").await;
+    assert!(codes(&world.take_log()).contains(&"req:thread/compact/start".to_string()));
+}

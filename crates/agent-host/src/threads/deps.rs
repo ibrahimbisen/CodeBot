@@ -349,7 +349,7 @@ pub async fn compact_task_context(host: &Arc<AgentHost>, agent_id: &str, task_id
     }
     let runner = host.compaction().runner().cloned();
     let reserved = match (&external, &runner) {
-        (Some(thread), Some(runner)) => runner.reserve(agent_id, thread, true, None, None),
+        (Some(thread), Some(runner)) => runner.reserve_manual(agent_id, thread),
         _ => false,
     };
     let (Some(thread), Some(runner), true) = (external, runner, reserved) else {

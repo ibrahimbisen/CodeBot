@@ -277,6 +277,9 @@ pub(crate) struct UsageLimit {
 #[derive(Debug, Default)]
 pub(crate) struct ActiveTurn {
     pub id: String,
+    /// The turn of `thread/compact/start`, and the reason when Claude says that the compaction failed.
+    pub compaction_request: bool,
+    pub compaction_error: Option<String>,
     pub item_id: String,
     pub reasoning_item_id: String,
     pub text: String,
@@ -1265,6 +1268,7 @@ impl ClaudeAgentClient {
         take_prompt(&runtime.prompt_ids, &turn_id);
         if let Some(turn) = runtime.active_turn.as_mut() {
             turn.message_ids.insert(turn_id.clone());
+            turn.compaction_request = true;
         }
         runtime
             .query

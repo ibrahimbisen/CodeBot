@@ -235,7 +235,7 @@ impl CompactPorts for HostPorts {
     }
 
     fn reserve(&self, agent_id: &str, session: &str) -> bool {
-        self.0.compaction().runner().is_some_and(|runner| runner.reserve(agent_id, session, true, None, None))
+        self.0.compaction().runner().is_some_and(|runner| runner.reserve_manual(agent_id, session))
     }
 
     async fn request(&self, agent_id: &str, session: &str) {
