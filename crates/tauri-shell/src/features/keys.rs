@@ -430,6 +430,23 @@ mod macos {
         static FORWARDED: RefCell<Option<Retained<NSEvent>>> = const { RefCell::new(None) };
     }
 
+    const KEY_CODE_ESCAPE: u16 = 53;
+
+    fn forward_fullscreen_escape(app: &AppHandle, event: &NSEvent) -> bool {
+        if event.r#type() != NSEventType::KeyDown || event.keyCode() != KEY_CODE_ESCAPE {
+            return false;
+        }
+        let Some(label) = app_window_label(app, event) else { return false };
+        if !super::super::remote_fullscreen::active(&label) {
+            return false;
+        }
+        let again = FORWARDED.with(|slot| slot.borrow().as_ref().is_some_and(|last| std::ptr::eq::<NSEvent>(&**last, event)));
+        if !again {
+            send_to_web_view(app, event, &label);
+        }
+        true
+    }
+
     /// Sends an undo or redo key of an app window to its focused web view first (see the module notes). True when
     /// the key went there (the monitor drops it; the menu gets it later if the page does not take it).
     fn forward_undo_chord(app: &AppHandle, event: &NSEvent, input: &Input) -> bool {
@@ -441,7 +458,11 @@ mod macos {
             return false;
         }
         let Some(label) = app_window_label(app, event) else { return false };
-        let Some(window) = app.get_webview_window(&label) else { return false };
+        send_to_web_view(app, event, &label)
+    }
+
+    fn send_to_web_view(app: &AppHandle, event: &NSEvent, label: &str) -> bool {
+        let Some(window) = app.get_webview_window(label) else { return false };
         let Ok(ns_window) = window.ns_window() else { return false };
         let Some(ns_window) = (unsafe { ns_window.cast::<AnyObject>().as_ref() }) else { return false };
         let responder: *mut AnyObject = unsafe { objc2::msg_send![ns_window, firstResponder] };
@@ -463,7 +484,7 @@ mod macos {
             let pointer = event.as_ptr();
             let event = unsafe { event.as_ref() };
             let Some(input) = input_of(event) else { return pointer };
-            if forward_undo_chord(&handle, event, &input) {
+            if forward_fullscreen_escape(&handle, event) || forward_undo_chord(&handle, event, &input) {
                 return std::ptr::null_mut();
             }
             match app_window_label(&handle, event) {
