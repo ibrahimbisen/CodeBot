@@ -16,26 +16,6 @@ export interface ComposerPasteResult {
   caret: number;
 }
 
-export function placeSerializedCaret(editor: HTMLDivElement, position: number): void {
-  let remaining = position;
-  let visible = 0;
-  for (const segment of editorSegments(editor)) {
-    const serializedLength = serializeNode(segment).length;
-    const text = segment.nodeType === Node.TEXT_NODE;
-    if (remaining <= serializedLength) {
-      visible += text ? remaining : Number(remaining > 0);
-      break;
-    }
-    remaining -= serializedLength;
-    visible += text ? serializedLength : 1;
-  }
-  const range = rangeFromTextOffsets(editor, visible, visible);
-  if (!range) return;
-  const selection = editor.ownerDocument.getSelection();
-  selection?.removeAllRanges();
-  selection?.addRange(range);
-}
-
 export function serializedEditorSelection(editor: HTMLDivElement): ComposerSelection {
   const selection = editor.ownerDocument.getSelection();
   const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
@@ -224,7 +204,7 @@ export function insertLineBreak(editor: HTMLDivElement): void {
 }
 
 function isTrailingPlaceholder(node: HTMLElement): boolean {
-  return node.tagName === "BR" && !node.nextSibling;
+  return node.tagName === "BR" && (!node.nextSibling || isCaretAnchor(node.nextSibling));
 }
 
 export function placeCaretAtEnd(editor: HTMLDivElement): void {
@@ -364,6 +344,99 @@ export function editorTextOffset(editor: HTMLElement, node: Node, offset: number
 export interface EditorSelection {
   anchor: number;
   focus: number;
+}
+
+// One entry for each caret step. A chip is one entry with its identity, so two chips are not equal.
+export function editorUnits(root: Node): string[] {
+  return editorSegments(root).flatMap((node) =>
+    node.nodeType === Node.TEXT_NODE ? (node.textContent ?? "").split("") : [serializeNode(node)],
+  );
+}
+
+// The selection after the app wrote new content into the editor. The caret stays when the text before it did not
+// change, moves with its text when something went in before it, and else goes to the end, never to the start.
+// With `pasted`, content that went in at the caret (or over the selection) leaves the caret after it.
+export function selectionAfterRewrite(
+  before: readonly string[],
+  after: readonly string[],
+  selection: EditorSelection,
+  pasted: boolean,
+): EditorSelection {
+  const headKept = (end: number) => before.slice(0, end).every((unit, index) => after[index] === unit);
+  const tailKept = (start: number) =>
+    after.length >= before.length - start &&
+    before.slice(start).every((unit, index) => after[after.length - before.length + start + index] === unit);
+  const low = Math.min(selection.anchor, selection.focus);
+  const high = Math.max(selection.anchor, selection.focus);
+  if (pasted && headKept(low) && tailKept(high) && after.length >= low + before.length - high) {
+    const caret = after.length - before.length + high;
+    return { anchor: caret, focus: caret };
+  }
+  const move = (offset: number) => {
+    if (offset >= before.length) return after.length;
+    if (headKept(offset) && (offset > 0 || tailKept(offset))) return offset;
+    return tailKept(offset) ? after.length - before.length + offset : after.length;
+  };
+  return { anchor: move(selection.anchor), focus: move(selection.focus) };
+}
+
+// The text node whose only character is at `position`, when a chip is next to it.
+export function lastCharacterBesideChip(editor: HTMLDivElement, position: number): Text | null {
+  let length = 0;
+  for (const node of editorSegments(editor)) {
+    const size = isTextNode(node) ? node.data.length : 1;
+    if (position >= length && position < length + size) {
+      const chipBeside = [node.previousSibling, node.nextSibling].some(
+        (sibling) => sibling instanceof HTMLElement && sibling.contentEditable === "false",
+      );
+      return isTextNode(node) && size === 1 && node.parentNode === editor && chipBeside ? node : null;
+    }
+    length += size;
+  }
+  return null;
+}
+
+const CARET_ANCHOR = "composer-caret-anchor";
+
+function isCaretAnchor(node: Node): boolean {
+  return node instanceof HTMLElement && node.classList.contains(CARET_ANCHOR);
+}
+
+// The range of the chip at `position`, with the caret anchor after it, so that one undo brings both back.
+export function chipRemovalRange(editor: HTMLDivElement, position: number): Range | null {
+  const range = rangeFromTextOffsets(editor, position, position + 1);
+  const next = range?.endContainer === editor ? editor.childNodes[range.endOffset] : undefined;
+  if (next && isCaretAnchor(next)) range?.setEndAfter(next);
+  return range;
+}
+
+function isChip(node: Node | null | undefined): boolean {
+  return node instanceof HTMLElement && node.contentEditable === "false";
+}
+
+// WebKit paints a caret that is after a chip at the end of the content at the start of the line. An empty picture
+// after that chip holds the caret in its place. It is not part of the value and is not a caret step.
+export function keepCaretAnchor(editor: HTMLDivElement): void {
+  // An anchor that typed text now follows stays: its removal here would empty the browser's undo list.
+  let last = editor.lastChild;
+  while (last && isTextNode(last) && !last.data) last = last.previousSibling;
+  // A last <br> after a chip is only a placeholder (see isTrailingPlaceholder).
+  if (last instanceof HTMLBRElement && isChip(last.previousSibling)) last = last.previousSibling;
+  if (!isChip(last)) return;
+  while (editor.lastChild && editor.lastChild !== last) editor.lastChild.remove();
+  const anchor = document.createElement("img");
+  anchor.className = CARET_ANCHOR;
+  anchor.alt = "";
+  editor.append(anchor);
+}
+
+// A native move can put the caret after the anchor, where it is not in its place. Move it back before the anchor.
+export function keepCaretBeforeAnchor(editor: HTMLDivElement): void {
+  const selection = editor.ownerDocument.getSelection();
+  const anchor = editor.lastElementChild;
+  if (!selection?.isCollapsed || selection.anchorNode !== editor || !anchor?.classList.contains(CARET_ANCHOR)) return;
+  if (selection.anchorOffset === editor.childNodes.length)
+    selection.collapse(editor, Array.prototype.indexOf.call(editor.childNodes, anchor));
 }
 
 export function readEditorSelection(editor: HTMLElement): EditorSelection | null {
