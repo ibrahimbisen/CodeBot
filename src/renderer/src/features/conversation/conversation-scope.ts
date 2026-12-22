@@ -22,6 +22,7 @@ import type { QuestionPromptComposerAnswer } from "@codebot/ui/components/Questi
 import type { AgentMessage } from "@codebot/ui/data";
 import { awaitingReplyEnded } from "@codebot/ui/features/conversation/AwaitingReplies";
 import type { QuoteRequest } from "@codebot/ui/features/conversation/ComposerEditor";
+import { type ClearScreen, createClearScreen } from "@codebot/ui/features/conversation/createClearScreen";
 import type { AgentThreadVoice } from "@codebot/ui/features/conversation/threads/AgentThreadView";
 import { MAIN_THREAD_ID } from "@codebot/ui/features/conversation/threads/thread-types";
 import { currentText } from "@codebot/ui/text";
@@ -332,6 +333,7 @@ export function createConversationViewScope(props: ConversationProps) {
     sidePanel,
     sidePanelOpen,
     setSidePanelMaximized,
+    setSidePanelLivePage,
     removeSidePanelPane,
     removeSidePanelFile,
     moveSidePanelFile,
@@ -623,6 +625,7 @@ export function createConversationViewScope(props: ConversationProps) {
   const sidePanelPaneActions: { [Pane in SidePanelPane]?: { open?: () => void; release?: () => void } } = {
     browser: { open: showBrowserPanel },
     question: { release: () => deleteSideQuestion() },
+    live: { release: () => setSidePanelLivePage(null) },
   };
   function openSidePanelPane(pane: SidePanelPane) {
     const open = sidePanelPaneActions[pane]?.open;
@@ -862,6 +865,7 @@ export function createConversationViewScope(props: ConversationProps) {
       if (target && sent) pendingSends.settle(target, drawnIds);
     },
   );
+  let clearScreen: ClearScreen | undefined;
   const scroll = createScrollStore({
     props,
     drawLatestFirst: () => !chatSearchOpen(),
@@ -904,6 +908,30 @@ export function createConversationViewScope(props: ConversationProps) {
     jumpToUnreadMessages,
     jumpToLatestMessage,
   } = scroll;
+  clearScreen = createClearScreen({
+    chat: () => `main:${props.server?.id ?? "local"}:${conversationOwnerId(props) ?? ""}`,
+    rows: () =>
+      timelineMessages().map((message) => ({
+        id: handedOverRowKeys().get(message.id) ?? message.id,
+        reset: message.actionMarker?.kind === "context-reset",
+      })),
+    loaded: () => props.loaded,
+    latest: () => !props.discontinuous,
+    working: () => Boolean(props.activeTurnId) || (props.channel?.workers().length ?? 0) > 0,
+    rowElement: (index) =>
+      scrollElement?.querySelector(`.virtual-chat-list > .virtual-chat-row[data-index="${index}"]`),
+    rowEnd: (index) => (messageVirtualizer.isVirtualized() ? messageVirtualizer.itemEnd(index) : undefined),
+    following: () => stickToLatest,
+    follow: () => {
+      if (scrollElement) followConversationBottom(scrollElement);
+    },
+    stick: () => {
+      setStickToLatest(true);
+      clearNewMessages();
+    },
+    primary: true,
+  });
+  const screenClear = clearScreen;
   const replyJump = createReplyJumpStore({
     props,
     scrollElement: () => scrollElement,
@@ -1476,10 +1504,12 @@ export function createConversationViewScope(props: ConversationProps) {
     return Math.min(bottom, cardTop);
   }
   function followConversationBottom(element: HTMLDivElement): void {
+    clearScreen?.update();
     element.scrollTop = latestScrollTop(element);
   }
   function glideConversationBottom(element: HTMLDivElement): void {
     if (answerStartFrame !== undefined) return;
+    clearScreen?.update();
     if (performance.now() < sentMessagePinUntil) {
       stopChatGlides();
       followConversationBottom(element);
@@ -2117,7 +2147,10 @@ export function createConversationViewScope(props: ConversationProps) {
         const element = scrollElement;
         if (!element) return;
         const cardWaits = requiredInteractionScrollTop(element) !== undefined;
-        const start = readerMoved() || cardWaits ? undefined : answerStartOffset(element, messageId);
+        clearScreen?.update();
+        // On a cleared screen the answer starts in view already; a move to it would show the earlier chat.
+        const stays = readerMoved() || cardWaits || clearScreen?.active();
+        const start = stays ? undefined : answerStartOffset(element, messageId);
         if (settle) {
           if (!stickToLatest && start !== undefined) element.scrollTop = start;
         } else if (start !== undefined && !readerLeftLatest && start < element.scrollHeight - element.clientHeight) {
@@ -2872,6 +2905,7 @@ export function createConversationViewScope(props: ConversationProps) {
     sidePanel,
     sidePanelOpen,
     setSidePanelMaximized,
+    setSidePanelLivePage,
     openSidePanelPane,
     toggleSidePanel,
     closeSidePanelPane,
@@ -2882,6 +2916,7 @@ export function createConversationViewScope(props: ConversationProps) {
     handleChatSearchShortcut,
     hideBrowserPanel,
     jumpToLatestMessage,
+    clearScreen: screenClear,
     jumpToUnreadMessages,
     markMessageSeen,
     markUnreadMessages,

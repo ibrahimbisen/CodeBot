@@ -41,6 +41,7 @@
       "!src/renderer/src/vendor",
       "!packages/whatsapp/vendor",
       "!vendor/live-editor",
+      "!!vendor/tauri",
       "!marketplace/production-catalog/bundles",
       "!!resources/project-template",
       "!!target",

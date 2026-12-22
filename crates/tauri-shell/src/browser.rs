@@ -144,8 +144,8 @@ impl Shared {
 struct Side(Arc<Shared>);
 
 /// `interfaceSize.zoomFactor` of the app windows; other windows keep zoom 1.
-fn window_zoom(app: &AppHandle, label: &str) -> f64 {
-    if !shell::is_app_window(label) {
+pub(crate) fn window_zoom(app: &AppHandle, label: &str) -> f64 {
+    if !shell::zooms(label) {
         return 1.0;
     }
     app.try_state::<Arc<crate::core::Core>>()

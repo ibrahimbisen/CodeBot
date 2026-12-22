@@ -649,6 +649,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "live-pages:folders", kind: Request, scope: None },
     Endpoint { channel: "live-pages:list", kind: Request, scope: None },
     Endpoint { channel: "live-pages:open", kind: Request, scope: None },
+    Endpoint { channel: "live-pages:open-window", kind: Request, scope: None },
     Endpoint { channel: "live-pages:place", kind: Request, scope: None },
     Endpoint { channel: "live-pages:preview", kind: Request, scope: None },
     Endpoint { channel: "live-pages:reload", kind: Request, scope: None },

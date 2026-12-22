@@ -103,6 +103,7 @@ import {
   Show,
   untrack,
 } from "solid-js";
+import { createClearScreen } from "../createClearScreen";
 import { createComposerRowsResize } from "../createComposerRowsResize";
 import { type AgentThreadBranchSource, BranchDivider } from "./BranchDivider";
 import { MAIN_THREAD_ID } from "./thread-types";
@@ -236,6 +237,8 @@ export interface AgentThreadViewProps {
   onRespondApproval: (decision: "accept" | "decline") => Promise<boolean>;
   context?: ContextUsageView | undefined;
   onCompactContext?: (() => Promise<void>) | undefined;
+  /** This view is the chat in the middle of the window: "Clear screen" of the command menu acts on it. */
+  screenCommand?: boolean | undefined;
   /** Runs `/clear`, `/new` and `/reset` as an app action (a new chat) instead of sending them to the agent. */
   onNewChat?: (() => void) | undefined;
   hostClearsContext?: boolean | undefined;
@@ -388,6 +391,7 @@ export function AgentThreadView(props: AgentThreadViewProps) {
       loadOlderNearTop(element);
     };
     const follow = new ResizeObserver(() => {
+      clearScreen.update();
       const anchor = olderAnchor;
       if (anchor && untrack(() => props.messages[0]?.id) !== anchor.firstId) {
         olderAnchor = undefined;
@@ -679,6 +683,23 @@ export function AgentThreadView(props: AgentThreadViewProps) {
   const shownRow = (message: AgentMessage) =>
     shownInThread(message) || (message.kind === "thinking" && props.stepsAbove?.(message.id) !== undefined);
   const shownRows = createMemo(() => props.messages.filter(shownRow));
+  // The id of the chat, not of the view: the side panel and a tab of one thread share a cleared screen.
+  const clearScreen = createClearScreen({
+    chat: () => `thread:${props.agent.id}:${props.task?.id ?? "new"}`,
+    rows: () =>
+      shownRows().map((message) => ({ id: message.id, reset: message.actionMarker?.kind === "context-reset" })),
+    latest: () => !props.newerMessages,
+    working: () => props.task?.state === "running",
+    rowElement: (_, id) => messageList?.querySelector(`[data-clear-row="${CSS.escape(id)}"]`),
+    following: () => atEnd,
+    follow: () => {
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    },
+    stick: () => {
+      atEnd = true;
+    },
+    primary: untrack(() => props.screenCommand === true),
+  });
   const turnOutputShown = (turnId: string | null) =>
     turnId !== null &&
     shownRows().some(
@@ -836,6 +857,7 @@ export function AgentThreadView(props: AgentThreadViewProps) {
       <section
         ref={(element: HTMLElement) => {
           scroller = element;
+          clearScreen.scroller(element);
           setSelectionScope(element);
           fades.bind(element);
           props.scrollRef?.(element);
@@ -852,6 +874,7 @@ export function AgentThreadView(props: AgentThreadViewProps) {
           class="virtual-chat-list virtual-chat-list-static"
           ref={(element: HTMLDivElement) => {
             messageList = element;
+            clearScreen.content(element);
             fades.watch(element);
           }}
         >
@@ -930,6 +953,7 @@ export function AgentThreadView(props: AgentThreadViewProps) {
               return (
                 <div
                   class="virtual-chat-row"
+                  data-clear-row={message().id}
                   data-grouped={!card() && continuesRunIds().has(message().id) ? "sender" : undefined}
                   data-next-grouped={nextOpensRun()}
                 >
@@ -1102,6 +1126,7 @@ export function AgentThreadView(props: AgentThreadViewProps) {
             )}
           </Show>
         </div>
+        <div aria-hidden="true" ref={clearScreen.spacer} />
       </section>
       <Show when={!props.readOnlyNote} fallback={props.readOnlyNote}>
         <div class="composer-wrap">
@@ -1263,7 +1288,13 @@ export function AgentThreadView(props: AgentThreadViewProps) {
                 <Show when={props.task?.id} keyed>
                   {(_taskId) => (
                     <Show when={props.context}>
-                      {(usage) => <ContextUsageMeter usage={usage()} compact={props.onCompactContext} />}
+                      {(usage) => (
+                        <ContextUsageMeter
+                          usage={usage()}
+                          compact={props.onCompactContext}
+                          clearScreen={clearScreen.canClear() ? clearScreen.clear : undefined}
+                        />
+                      )}
                     </Show>
                   )}
                 </Show>

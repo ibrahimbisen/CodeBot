@@ -160,7 +160,7 @@ export function createMockLivePages(options: MockLivePagesOptions = {}): CodeBot
       if (kind !== "samples" && kind !== "loading") return { kind: "unavailable", reason: kind };
       return mockLivePagePreview(Number(fileId));
     },
-    open: async ({ path }) => {
+    open: async ({ path, surface }) => {
       const page = pages.find((candidate) => candidate.path === path);
       opened = {
         path,
@@ -168,6 +168,7 @@ export function createMockLivePages(options: MockLivePagesOptions = {}): CodeBot
         kind: null,
         phase: page ? "loading" : "missing",
         canEdit: page?.canEdit ?? false,
+        ...(surface ? { surface } : {}),
       };
       if (page) settle();
       return { ...opened };
@@ -183,6 +184,7 @@ export function createMockLivePages(options: MockLivePagesOptions = {}): CodeBot
       settle();
     },
     place: async () => undefined,
+    openWindow: async () => undefined,
     folders: async () => ({ ...folders }),
     saveFolders: async ({ text, etag }) => {
       if (etag !== folders.etag) throw new Error("HTTP 412");

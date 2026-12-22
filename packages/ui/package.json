@@ -129,6 +129,7 @@
     "./features/conversation/AgentMemoriesEmpty": "./src/features/conversation/AgentMemoriesEmpty.tsx",
     "./features/conversation/AgentMemoriesView": "./src/features/conversation/AgentMemoriesView.tsx",
     "./features/conversation/AgentSteps": "./src/features/conversation/AgentSteps.tsx",
+    "./features/conversation/createClearScreen": "./src/features/conversation/createClearScreen.ts",
     "./features/conversation/turn-summary": "./src/features/conversation/turn-summary.ts",
     "./features/conversation/attachment-thumbnails": "./src/features/conversation/attachment-thumbnails.ts",
     "./features/conversation/AgentTasks": "./src/features/conversation/AgentTasks.tsx",
