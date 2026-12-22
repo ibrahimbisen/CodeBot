@@ -6,6 +6,7 @@ import {
 } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
 import {
+  ArrowUpToLine,
   Button,
   CircleCheck,
   LoaderCircle,
@@ -90,6 +91,7 @@ export function ContextUsageMeter(props: {
       }
     | undefined;
   compact?: (() => Promise<void>) | undefined;
+  clearScreen?: (() => void) | undefined;
   changeLimit?: (() => void) | undefined;
 }) {
   const { t, format, errorMessage } = useText();
@@ -234,7 +236,7 @@ export function ContextUsageMeter(props: {
                 </p>
               )}
             </Show>
-            <Show when={props.newChat || compact()}>
+            <Show when={props.newChat || props.clearScreen || compact()}>
               <footer class="context-meter-footer">
                 <Show when={compact()}>
                   {(start) => (
@@ -247,6 +249,24 @@ export function ContextUsageMeter(props: {
                     >
                       <Minimize2 aria-hidden="true" />
                       <span>{t("composer.context.compact")}</span>
+                    </Button>
+                  )}
+                </Show>
+                <Show when={props.clearScreen}>
+                  {(clear) => (
+                    <Button
+                      variant="ghost"
+                      type="button"
+                      class="context-meter-action"
+                      title={t("composer.clearScreen.hint")}
+                      onClick={() => {
+                        const run = clear();
+                        setOpen(false);
+                        run();
+                      }}
+                    >
+                      <ArrowUpToLine aria-hidden="true" />
+                      <span>{t("composer.clearScreen.action")}</span>
                     </Button>
                   )}
                 </Show>

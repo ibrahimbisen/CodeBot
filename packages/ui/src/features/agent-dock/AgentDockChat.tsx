@@ -39,6 +39,7 @@ import { UsageLimitAskCard } from "../conversation/BackupModels";
 import { ComposerAttachmentRow, type ComposerPendingImage } from "../conversation/ComposerAttachmentRow";
 import { ComposerEditor, type ComposerPasteResult, type ComposerSelection } from "../conversation/ComposerEditor";
 import { ApprovalCard, BrowserTakeoverCard } from "../conversation/ConversationPrompts";
+import { createClearScreen } from "../conversation/createClearScreen";
 import { createComposerRowsResize } from "../conversation/createComposerRowsResize";
 import { MarkdownMessageText } from "../conversation/MarkdownMessageText";
 import { DRAFT_THREAD_ID } from "../conversation/threads/thread-types";
@@ -168,6 +169,19 @@ export function AgentDockChat(props: {
   const pending = createMemo(() =>
     props.pending.filter((message) => !pendingMessageDelivered(message, props.chat.messages)),
   );
+  const clearScreen = createClearScreen({
+    chat: () =>
+      `dock:${props.seat.kind === "agent" ? props.seat.agent.id : props.seat.channel.id}:${props.chat.thread?.taskId ?? ""}`,
+    rows: () => messages().map((message) => ({ id: message.id, reset: isDockDivider(message) })),
+    loaded: () => !props.chat.loading,
+    working: () => props.chat.working,
+    rowElement: (_, id) => log?.querySelector(`[data-clear-row="${CSS.escape(id)}"]`),
+    following: () => holdEnd,
+    follow: () => keepAtEnd(),
+    stick: () => {
+      holdEnd = true;
+    },
+  });
   const agentSeat = () => (props.seat.kind === "agent" ? props.seat : undefined);
   const channel = () => (props.seat.kind === "channel" ? props.seat.channel : undefined);
   const name = () => (props.seat.kind === "agent" ? props.seat.agent.name : props.seat.channel.name);
@@ -333,6 +347,7 @@ export function AgentDockChat(props: {
   }
 
   const sizes = new ResizeObserver(() => {
+    clearScreen.update();
     keepAtEnd();
     fades.measure();
     placeThumb();
@@ -449,6 +464,7 @@ export function AgentDockChat(props: {
         <div
           ref={(element) => {
             log = element;
+            clearScreen.scroller(element);
             fades.bind(element);
             sizes.observe(element);
           }}
@@ -460,7 +476,13 @@ export function AgentDockChat(props: {
           onPointerDown={markInput}
           onTouchStart={markInput}
         >
-          <div class="agent-dock-messages-content" ref={(element) => sizes.observe(element)}>
+          <div
+            class="agent-dock-messages-content"
+            ref={(element) => {
+              sizes.observe(element);
+              clearScreen.content(element);
+            }}
+          >
             <Show
               when={messages().length > 0 || pending().length > 0}
               fallback={
@@ -473,7 +495,12 @@ export function AgentDockChat(props: {
             >
               <For each={messages()}>
                 {(message) => {
-                  if (isDockDivider(message)) return <p class="agent-dock-divider">{t("chat.marker.contextReset")}</p>;
+                  if (isDockDivider(message))
+                    return (
+                      <p class="agent-dock-divider" data-clear-row={message.id}>
+                        {t("chat.marker.contextReset")}
+                      </p>
+                    );
                   const tint = createMemo(() => agentTint(message));
                   return (
                     <Bubble
@@ -481,6 +508,7 @@ export function AgentDockChat(props: {
                       variant={isOwnDockMessage(message) ? "secondary" : "muted"}
                       class={["agent-dock-bubble", { "message-bubble-colored": tint() !== undefined }]}
                       style={tint() === undefined ? undefined : `--message-chat-color: ${tint()}`}
+                      data-clear-row={message.id}
                       data-error={message.kind === "error" ? "" : undefined}
                     >
                       <BubbleContent>
@@ -638,6 +666,7 @@ export function AgentDockChat(props: {
               </Bubble>
             </Show>
           </div>
+          <div aria-hidden="true" ref={clearScreen.spacer} />
         </div>
         <div class="agent-dock-scroll-thumb" aria-hidden="true" ref={(element) => (thumb = element)} />
       </div>

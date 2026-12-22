@@ -577,6 +577,7 @@ function ThreadSurface(props: {
               messages={props.messages}
               slashCommands={slashCommands()}
               onSlashScreen={slash.openScreen}
+              screenCommand
               onNewChat={props.onNewChat}
               onSideQuestionCommand={sideQuestion.available() ? sideQuestion.command : undefined}
               onCompactContext={compactContext()}

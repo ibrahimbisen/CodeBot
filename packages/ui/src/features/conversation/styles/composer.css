@@ -783,7 +783,20 @@
 .composer-file-reference {
   height: 24px;
   cursor: pointer;
-  user-select: none;
+}
+
+/* Not `none`: WebKit then paints the caret next to the chip in the wrong place. */
+.composer-file-reference,
+.composer-editor-surface .composer-mention-token {
+  user-select: all;
+}
+
+.composer-caret-anchor {
+  display: inline;
+  width: 0;
+  height: 20px;
+  border: 0;
+  vertical-align: middle;
 }
 
 .composer-file-reference-image {
