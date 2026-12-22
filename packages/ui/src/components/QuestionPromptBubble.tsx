@@ -32,6 +32,8 @@ export interface QuestionPromptBubbleProps {
 
 const PICK_HOLD_MS = 180;
 
+const ARROW_STEPS: Partial<Record<string, number>> = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 };
+
 const queuedStageFits: Array<() => (() => void) | undefined> = [];
 
 function queueStageFit(measure: () => (() => void) | undefined): void {
@@ -49,6 +51,11 @@ function acceptsComposerAnswer(question: AgentPromptQuestion): boolean {
 }
 
 const optionLetter = (index: number) => String.fromCharCode(65 + index);
+
+function focusNeighbourOption(page: Element, from: HTMLInputElement, step: number): void {
+  const options = Array.from(page.querySelectorAll<HTMLInputElement>(".ui-questionnaire-choice-input"));
+  options[(options.indexOf(from) + step + options.length) % options.length]?.focus();
+}
 
 function answerLetter(question: AgentPromptQuestion, answer: string): string {
   const options = question.options ?? [];
@@ -310,9 +317,17 @@ export function QuestionPromptBubble(props: QuestionPromptBubbleProps) {
     if (target instanceof HTMLInputElement && target.type !== "radio" && target.type !== "checkbox") return;
     if (target instanceof Element && target.closest("a, button")) return;
     const options = question.options ?? [];
+    const step = ARROW_STEPS[event.key];
+    if (step && target instanceof HTMLInputElement && event.currentTarget instanceof Element) {
+      event.preventDefault();
+      focusNeighbourOption(event.currentTarget, target, step);
+      return;
+    }
     if (event.key === "Enter") {
       event.preventDefault();
-      if (answerOf(question).length > 0) goOn(page);
+      if (event.repeat) return;
+      if (target instanceof HTMLInputElement) target.click();
+      else if (answerOf(question).length > 0) goOn(page);
       return;
     }
     if (event.key.length !== 1) return;
