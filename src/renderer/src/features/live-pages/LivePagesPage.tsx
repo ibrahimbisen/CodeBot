@@ -3,6 +3,8 @@ import { libraryFolderPath } from "@codebot/contracts/ipc";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createSignal, createStore, onCleanup, onSettled, Show, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
+import { useNavigation } from "../../navigation";
+import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
 import { useSettings } from "../settings/settings-context";
 import { useWindowPage } from "../window/window-page-context";
 import { LivePagesList, type LivePagesScrollRestore } from "./LivePagesList";
@@ -16,6 +18,8 @@ import type { LivePageQuery } from "./live-pages-view";
 export function LivePagesPage() {
   const { t, errorMessage } = useText();
   const windowPage = useWindowPage();
+  const { globalSearchOpen } = useNavigation();
+  const { remoteDesktopWorkspaceVisible } = useRemoteDesktop();
   const settings = useSettings();
   const port = livePagesPort();
   const pages = createLivePagesController(port, (error) =>
@@ -141,13 +145,26 @@ export function LivePagesPage() {
           activePath={activePath()}
           onActivePathChange={setActivePath}
           onOpen={open}
+          onOpenWindow={(page) =>
+            void port.livePages
+              .openWindow({ path: page.path, name: page.name })
+              .catch((error) => actionToast.error(errorMessage(error, t("livePages.openWindowFailed"))))
+          }
           onSignIn={openSignIn}
           onClose={windowPage.closeLivePages}
           onBack={trail.peek(-1) ? back : undefined}
         />
       }
     >
-      {(page) => <LivePageView page={page} onBack={back} onSignIn={openSignIn} />}
+      {(page) => (
+        <LivePageView
+          page={page}
+          sharePage={page}
+          suspended={globalSearchOpen() || remoteDesktopWorkspaceVisible()}
+          onBack={back}
+          onSignIn={openSignIn}
+        />
+      )}
     </Show>
   );
 }

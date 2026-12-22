@@ -11,6 +11,7 @@ pub mod preview_cache;
 pub mod previews;
 pub mod scope;
 pub mod service;
+pub mod surfaces;
 pub mod text;
 pub mod types;
 pub mod view;

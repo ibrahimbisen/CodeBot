@@ -47,6 +47,9 @@ pub fn endpoint(channel: &str) -> Option<&'static Endpoint> {
 /// and their shares (`live-page-shares-handlers.ts`), and Velm (`velm-handlers.ts`; with `velm:save-file`).
 pub const MAIN_WINDOW_PREFIXES: [&str; 3] = ["velm:", "live-pages:", "live-page-shares:"];
 
+pub const PAGE_WINDOW_CHANNELS: [&str; 4] =
+    ["live-pages:open", "live-pages:close", "live-pages:reload", "live-pages:place"];
+
 /// The refusal of a call to a channel of [`MAIN_WINDOW_PREFIXES`] from another window (`requireMainRenderer`).
 pub const OUTSIDE_MAIN_WINDOW: &str = "Rejected IPC request outside the main window.";
 
@@ -54,7 +57,8 @@ pub const OUTSIDE_MAIN_WINDOW: &str = "Rejected IPC request outside the main win
 /// caller's web view label), before its input is read (`authorizedHandler`). Other channels pass.
 pub fn require_main_window(channel: &str, label: &str) -> Result<(), String> {
     let main_only = MAIN_WINDOW_PREFIXES.iter().any(|prefix| channel.starts_with(prefix));
-    if main_only && label != crate::shell::MAIN_LABEL { Err(OUTSIDE_MAIN_WINDOW.to_owned()) } else { Ok(()) }
+    let own_page = label.starts_with(crate::shell::PAGE_WINDOW_PREFIX) && PAGE_WINDOW_CHANNELS.contains(&channel);
+    if main_only && !own_page && label != crate::shell::MAIN_LABEL { Err(OUTSIDE_MAIN_WINDOW.to_owned()) } else { Ok(()) }
 }
 
 /// For a scoped channel: the checks of `parseAgentRequest` ([`agent_scope`]), then the local server only. Other channels
@@ -218,6 +222,12 @@ mod tests {
                 assert_eq!(require_main_window(channel, other).unwrap_err(), OUTSIDE_MAIN_WINDOW, "{channel} {other}");
             }
         }
+        for channel in PAGE_WINDOW_CHANNELS {
+            assert_eq!(require_main_window(channel, "page-window-1a"), Ok(()), "{channel}");
+        }
+        for channel in ["live-pages:list", "live-pages:window.release", "live-page-shares:add", "velm:connect-info"] {
+            assert_eq!(require_main_window(channel, "page-window-1a").unwrap_err(), OUTSIDE_MAIN_WINDOW, "{channel}");
+        }
         assert_eq!(require_main_window("explorer:list", "chat-1"), Ok(()), "other channels keep their rules");
         // The text and the users of Electron's guard.
         let read =
@@ -234,13 +244,13 @@ mod tests {
                 .contains("const fromMainWindow = requireMainRenderer(getMainWindow);")
         );
         for (file, guard, count) in [
-            ("live-pages-handlers.ts", "authorizedHandler(requireMainRenderer,", 8),
+            ("live-pages-handlers.ts", "authorizedHandler(requireMainRenderer,", 9),
             ("live-page-shares-handlers.ts", "authorizedHandler(fromMainRenderer,", 5),
         ] {
             assert_eq!(read(&format!("src/main/ipc/{file}")).matches(guard).count(), count, "{file}");
         }
         let live = ENDPOINTS.iter().filter(|e| e.kind == Kind::Request && e.channel.starts_with("live-page"));
-        assert_eq!(live.count(), 13, "every live page request of the contract is guarded");
+        assert_eq!(live.count(), 14, "every live page request of the contract is guarded");
     }
 
     #[test]

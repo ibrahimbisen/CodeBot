@@ -323,6 +323,7 @@ fn begin_quit(app: &AppHandle) {
         early.life.quitting.store(true, Ordering::SeqCst);
     }
     super::flush_window_state(app);
+    crate::live_pages::page_windows::save_all(app);
     hide_windows_for_quit(app);
 }
 
@@ -541,7 +542,7 @@ pub fn on_main_window_event(window: &WebviewWindow, event: &WindowEvent) {
             // `webContents.once("destroyed", onRendererGone)`: links wait for the next main page.
             super::main_renderer_reset(app);
             for (label, chat) in app.webview_windows() {
-                if label.starts_with(shell::CHAT_PREFIX) {
+                if label.starts_with(shell::CHAT_PREFIX) || label.starts_with(shell::PAGE_WINDOW_PREFIX) {
                     let _ = chat.close();
                 }
             }

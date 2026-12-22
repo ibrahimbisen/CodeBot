@@ -39,19 +39,24 @@ import {
   automaticMentionSpaceAtCaretBoundary,
   type ComposerPasteResult,
   type ComposerSelection,
+  chipRemovalRange,
   type EditorSelection,
   editorText,
   editorTextOffset,
+  editorUnits,
   insertLineBreak,
   insertPlainText,
   isEditCommandRunning,
+  keepCaretAnchor,
+  keepCaretBeforeAnchor,
+  lastCharacterBesideChip,
   mentionTokenAtCaretBoundary,
   placeCaretAtChildOffset,
   placeCaretAtEnd,
-  placeSerializedCaret,
   rangeFromTextOffsets,
   readEditorSelection,
   restoreEditorSelection,
+  selectionAfterRewrite,
   serializedEditorSelection,
   serializeEditor,
 } from "./composer-dom";
@@ -489,6 +494,10 @@ export function ComposerEditor(props: ComposerEditorProps) {
   let lastSkillPickerRequest = 0;
   let lastQuoteRequest = untrack(() => props.quoteRequest?.id ?? 0);
   let savedCaret: number | null = null;
+  // Pastes that wait for their files to be saved.
+  let pendingPastes = 0;
+  // New content came while the editor did not have the focus: the next focus puts the caret at the end.
+  let caretToEnd = false;
   let isComposing = false;
   const [compositionRevision, setCompositionRevision] = createSignal(0);
   const attachmentTokenActions: AttachmentTokenActions = {
@@ -577,10 +586,9 @@ export function ComposerEditor(props: ComposerEditorProps) {
         (mcpChanged && editor.querySelector("[data-mcp-id]") !== null) ||
         (referencesChanged && editor.querySelector("[data-tab-id], [data-thread-id]") !== null);
       const editorChanges = contentChanged || tagsChange;
-      const selection =
-        editorChanges && !draftChanged && editor.ownerDocument.activeElement === editor
-          ? readEditorSelection(editor)
-          : null;
+      const focused = editor.ownerDocument.activeElement === editor;
+      const selection = editorChanges ? readEditorSelection(editor) : null;
+      const unitsBefore = editorChanges && !draftChanged ? editorUnits(editor) : null;
       const scrollTop = draftChanged ? 0 : editorChanges ? editor.scrollTop : null;
       const focusRequested = focusRequest > lastFocusRequest;
       if (draftChanged) savedCaret = null;
@@ -601,9 +609,9 @@ export function ComposerEditor(props: ComposerEditorProps) {
         if (mcpChanged) syncMcpTokens(editor, mcpServers);
         if (referencesChanged) syncReferenceTokens(editor, browserTabs, threads);
       }
-      if (selection) {
-        restoreEditorSelection(editor, selection);
-        scheduleCaretScroll();
+      if (editorChanges) {
+        keepCaretAnchor(editor);
+        keepCaret(editor, unitsBefore, selection, focused);
       }
       if (scrollTop !== null) editor.scrollTop = scrollTop;
       lastAttachmentKey = attachmentKey;
@@ -627,6 +635,30 @@ export function ComposerEditor(props: ComposerEditorProps) {
       }
     },
   );
+
+  // New content drops the DOM selection at the start of the editor. Put the caret back where it belongs.
+  function keepCaret(
+    surface: HTMLDivElement,
+    before: string[] | null,
+    selection: EditorSelection | null,
+    focused: boolean,
+  ) {
+    const after = before ? editorUnits(surface) : null;
+    const moved = (current: EditorSelection) =>
+      before && after ? selectionAfterRewrite(before, after, current, pendingPastes > 0) : null;
+    const end = editorText(surface).length;
+    if (lockedCaret) lockedCaret = moved(lockedCaret) ?? { anchor: end, focus: end };
+    if (savedCaret !== null) savedCaret = moved({ anchor: savedCaret, focus: savedCaret })?.focus ?? null;
+    // A new selection here would take the focus.
+    if (!focused) {
+      caretToEnd = true;
+      return;
+    }
+    const next = selection && moved(selection);
+    if (next) restoreEditorSelection(surface, next);
+    else placeCaretAtEnd(surface);
+    scheduleCaretScroll();
+  }
 
   // The app can make the editor read-only for a moment while the person types (`disabled`: a queued message being
   // saved, an agent status that is not ready, a voice transcription). A focused element that stops being editable
@@ -655,6 +687,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       if (!caret || !editor.isConnected) return;
       const active = document.activeElement;
       if (active && active !== editor && active !== document.body && active !== document.documentElement) return;
+      caretToEnd = false;
       editor.focus({ preventScroll: true });
       restoreEditorSelection(editor, caret);
       scheduleCaretScroll();
@@ -724,7 +757,12 @@ export function ComposerEditor(props: ComposerEditorProps) {
         selection.focus === text.length && text.endsWith("\n") && editor.lastChild instanceof HTMLBRElement
           ? editor.lastChild
           : null;
-      const rect = trailingLine?.getBoundingClientRect() ?? range.getClientRects?.()[0];
+      // A range between two elements has no rectangle: the chip before it shows where the caret is.
+      const beside = range.startContainer === editor ? editor.childNodes[range.startOffset - 1] : undefined;
+      const rect =
+        trailingLine?.getBoundingClientRect() ??
+        range.getClientRects?.()[0] ??
+        (beside instanceof HTMLElement ? beside.getBoundingClientRect() : undefined);
       if (!rect?.height || !editor.offsetHeight) return;
       const box = editor.getBoundingClientRect();
       const scale = box.height / editor.offsetHeight;
@@ -738,6 +776,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
     const document = editor.ownerDocument;
     const view = document.defaultView;
     const selectionChanged = () => {
+      if (editor && document.activeElement === editor) keepCaretBeforeAnchor(editor);
       if (editor && document.activeElement === editor) savedCaret = readEditorSelection(editor)?.focus ?? savedCaret;
       if (mention()) updateMention();
     };
@@ -771,6 +810,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       renderEditorValue(editor, value, tagSources(), attachmentTokenActions);
       placeCaretAtEnd(editor);
     }
+    keepCaretAnchor(editor);
     lastEmittedValue = value;
     props.onValueChange(value);
     scheduleCaretScroll();
@@ -904,6 +944,20 @@ export function ComposerEditor(props: ComposerEditorProps) {
     scheduleCaretScroll();
   }
 
+  // A chip is selected as a whole (`user-select: all`), so a press on it would select it and the next key would
+  // replace it. A file chip takes the focus instead; after another chip goes the caret.
+  function handleChipPress(event: MouseEvent) {
+    const chip = event.target instanceof Element ? event.target.closest<HTMLElement>("[contenteditable=false]") : null;
+    if (!editor || props.disabled || event.button !== 0 || event.shiftKey || chip?.parentNode !== editor) return;
+    event.preventDefault();
+    if (chip.hasAttribute("tabindex")) {
+      chip.focus({ preventScroll: true });
+      return;
+    }
+    editor.focus({ preventScroll: true });
+    placeCaretAtChildOffset(editor, Array.from<Node>(editor.childNodes).indexOf(chip) + 1);
+  }
+
   function handleEditorClick(event: MouseEvent) {
     const target = event.target instanceof Element ? event.target : null;
     const reference = target?.closest<HTMLElement>(".reference-chip[data-tab-id], .reference-chip[data-thread-id]");
@@ -925,7 +979,8 @@ export function ComposerEditor(props: ComposerEditorProps) {
 
   function ensureEditorSelection() {
     if (!editor) return;
-    if (!readEditorSelection(editor)) placeCaretAtEnd(editor);
+    if (caretToEnd || !readEditorSelection(editor)) placeCaretAtEnd(editor);
+    caretToEnd = false;
   }
 
   function moveActiveOption(delta: number, optionCount: number) {
@@ -1021,6 +1076,45 @@ export function ComposerEditor(props: ComposerEditorProps) {
     return true;
   }
 
+  // The browsers do not agree on Backspace next to a file chip: WebKit can need two presses. Select the chip and
+  // let the edit command delete it, so that Cmd+Z brings it back.
+  function removeAdjacentFile(key: "Backspace" | "Delete"): boolean {
+    if (!editor) return false;
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    if (!range?.collapsed || !editor.contains(range.commonAncestorContainer)) return false;
+    const caret = editorTextOffset(editor, range.startContainer, range.startOffset);
+    const at = key === "Backspace" ? caret - 1 : caret;
+    if (at < 0 || !editorUnits(editor)[at]?.includes("](attachment:")) return false;
+    const target = chipRemovalRange(editor, at);
+    if (!target) return false;
+    selection?.removeAllRanges();
+    selection?.addRange(target);
+    insertPlainText(editor, "");
+    setMention(null);
+    emitValue();
+    updateMention();
+    return true;
+  }
+
+  // The browser puts a <br> in the place of a last character that it removes next to a chip. That <br> is a line
+  // break in the value, and Backspace then stops at it. So remove that character here.
+  function removeCharacterAtChip(key: "Backspace" | "Delete"): boolean {
+    if (!editor) return false;
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    if (!range?.collapsed || !editor.contains(range.commonAncestorContainer)) return false;
+    const caret = editorTextOffset(editor, range.startContainer, range.startOffset);
+    const text = lastCharacterBesideChip(editor, key === "Backspace" ? caret - 1 : caret);
+    if (!text) return false;
+    const offset = Array.from<Node>(editor.childNodes).indexOf(text);
+    text.remove();
+    placeCaretAtChildOffset(editor, offset);
+    setMention(null);
+    emitValue();
+    return true;
+  }
+
   function handleKeyDown(event: KeyboardEvent) {
     if (props.disabled) return;
     const sendShortcut: SendShortcut = props.sendShortcut ?? "enter";
@@ -1046,6 +1140,15 @@ export function ComposerEditor(props: ComposerEditorProps) {
       return;
     }
     ensureEditorSelection();
+
+    if ((event.key === "Backspace" || event.key === "Delete") && removeAdjacentFile(event.key)) {
+      event.preventDefault();
+      return;
+    }
+    if ((event.key === "Backspace" || event.key === "Delete") && removeCharacterAtChip(event.key)) {
+      event.preventDefault();
+      return;
+    }
 
     if (handleHistoryKey(event) || handleStashKey(event)) return;
 
@@ -1185,20 +1288,13 @@ export function ComposerEditor(props: ComposerEditorProps) {
     updateMention();
   }
 
+  // The files are saved first and their chips come with a later value. Until then, keepCaret knows that new
+  // content at the caret is from a paste.
   function finishPaste(pasted: undefined | Promise<ComposerPasteResult | undefined>) {
     if (!pasted) return;
-    const agentId = props.agentId;
-    const surface = editor;
-    void pasted.then((result) => {
-      if (!result) return;
-      onSettled(() => {
-        if (!surface?.isConnected || editor !== surface || props.agentId !== agentId || props.value !== result.value)
-          return;
-        if (surface.ownerDocument.activeElement !== surface) return;
-        placeSerializedCaret(surface, result.caret);
-        scheduleCaretScroll();
-      });
-    });
+    pendingPastes += 1;
+    const done = () => window.setTimeout(() => (pendingPastes -= 1));
+    void pasted.then(done, done);
   }
 
   function handleCopy(event: ClipboardEvent, cut = false) {
@@ -1251,6 +1347,8 @@ export function ComposerEditor(props: ComposerEditorProps) {
           emitValue();
           updateMention();
         }}
+        onPointerDown={() => (caretToEnd = false)}
+        onMouseDown={handleChipPress}
         onClick={handleEditorClick}
         onKeyDown={handleKeyDown}
         onBeforeInput={handleBeforeInput}

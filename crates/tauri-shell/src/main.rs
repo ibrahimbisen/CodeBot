@@ -142,6 +142,10 @@ async fn dispatch(
             };
             return shell::open_chat_window(&app, &server, &agent).map(|()| Value::Null).map_err(|e| e.to_string());
         }
+        "live-pages:open-window" => {
+            contract::require_main_window(&channel, webview.label())?;
+            return live_pages::page_windows::open(&app, &first);
+        }
         "app:get-chat-windows" => return Ok(Value::Array(shell::chat_window_targets(&app))),
         app_info::CHANNEL => return app_info::facts(&app).map(|facts| app_info::info(&facts)),
         _ => {}

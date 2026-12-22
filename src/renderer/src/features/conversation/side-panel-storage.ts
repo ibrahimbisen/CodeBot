@@ -43,13 +43,18 @@ function storableSidePanels(side: Record<string, SidePanelState>, rightPanels: R
       const files = state.files.flatMap((file) =>
         isStorableSource(file.source) ? [{ name: file.name, source: file.source }] : [],
       );
-      if (files.length === 0) return [];
+      const livePage = state.livePage ?? null;
+      if (files.length === 0 && !livePage) return [];
       const file = files.some((item) => filePreviewKey(item.source) === state.file) ? state.file : null;
-      return [[ownerId, { files, file }]];
+      if (!livePage) return [[ownerId, { files, file }]];
+      return [[ownerId, { files, file, livePage, liveSelected: state.selected === "live" }]];
     }),
   );
   const shownOwner =
-    Object.keys(owners).find((ownerId) => rightPanels[ownerId] === "file-preview" && owners[ownerId]?.file) ?? null;
+    Object.keys(owners).find(
+      (ownerId) =>
+        (rightPanels[ownerId] === "file-preview" && owners[ownerId]?.file) || rightPanels[ownerId] === "live",
+    ) ?? null;
   return JSON.stringify({ shownOwner, owners });
 }
 
@@ -67,7 +72,8 @@ function decodeStoredSidePanels(value: unknown): StoredSidePanels {
       return state ? [[ownerId, state]] : [];
     }),
   );
-  const shown = isString(value.shownOwner) && Boolean(side[value.shownOwner]?.file);
+  const shownState = isString(value.shownOwner) ? side[value.shownOwner] : undefined;
+  const shown = Boolean(shownState?.file || shownState?.selected === "live");
   return { shown, side };
 }
 
@@ -80,9 +86,17 @@ function decodeOwner(value: unknown): SidePanelState | null {
     const key = filePreviewKey(source);
     return [{ key, name: item.name, folder: source.kind === "workspace-folder", source, unavailable: false }];
   });
-  if (files.length === 0) return null;
+  const livePage = decodeLivePage(value.livePage);
+  if (files.length === 0 && !livePage) return null;
   const file = isString(value.file) && files.some((item) => item.key === value.file) ? value.file : null;
-  return { panes: [], selected: null, files, file, maximized: false };
+  if (!livePage) return { panes: [], selected: null, files, file, maximized: false };
+  const selected = value.liveSelected === true ? "live" : null;
+  return { panes: ["live"], selected, files, file, maximized: false, livePage };
+}
+
+function decodeLivePage(value: unknown): { path: string; name: string } | null {
+  if (!isDynamicRecord(value) || !isString(value.path) || !isString(value.name)) return null;
+  return { path: value.path, name: value.name };
 }
 
 function decodeSource(value: unknown): SidePanelFile["source"] | null {
