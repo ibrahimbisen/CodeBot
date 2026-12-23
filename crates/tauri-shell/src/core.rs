@@ -73,7 +73,7 @@ pub fn configured_folders() -> Vec<String> {
 impl Core {
     pub fn start(config: ServicesConfig, on_event: EventHandler) -> Arc<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(std::thread::available_parallelism().map_or(4, |count| count.get()).clamp(4, 8))
             .enable_all()
             .thread_name("codebot-core")
             .build()

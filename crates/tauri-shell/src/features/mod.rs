@@ -29,6 +29,9 @@ pub mod lid_helper;
 pub mod login_item;
 pub mod agent_replies;
 pub mod notifications;
+pub mod core_watch;
+pub mod health;
+pub mod page_watch;
 pub mod permissions;
 pub mod power;
 pub mod protocols;
@@ -117,6 +120,7 @@ pub fn setup(app: &AppHandle) {
     );
     let arguments: Vec<String> = std::env::args().collect();
     app.manage(renderer_recovery::Recovery::default());
+    page_watch::start(app);
     app.manage(Early {
         links: Mutex::new(deep_links::Router::with_launch_arguments(&arguments, &options)),
         link_options: options,
@@ -187,10 +191,11 @@ pub fn accept_link(app: &AppHandle, link: deep_links::DeepLink) {
 
 /// `Builder::on_page_load`: the main page's load makes the link receiver not ready (`onRendererLoadStarted`).
 pub fn on_page_load(webview: &tauri::Webview, payload: &PageLoadPayload<'_>) {
+    let started = payload.event() == PageLoadEvent::Started;
+    renderer_recovery::page_load(webview.app_handle(), webview.label(), payload.url(), started);
     if webview.label() != shell::MAIN_LABEL {
         return;
     }
-    renderer_recovery::page_load(webview.app_handle(), payload.event() == PageLoadEvent::Started);
     let Some(early) = webview.app_handle().try_state::<Early>() else { return };
     match payload.event() {
         PageLoadEvent::Started => {
@@ -325,6 +330,7 @@ pub fn start(app: &AppHandle, user_data: &Path) {
     agent_replies::start(app);
     computer_activity::start(app);
     working::start(app);
+    core_watch::start(app);
     tray::watch_remote_control(app);
     #[cfg(target_os = "macos")]
     keys::install(app);

@@ -93,6 +93,7 @@ pub trait HostHooks: Send + Sync {
 
     /// `onSignalLost(lost)`.
     fn on_signal_lost(&self, _lost: bool) {}
+    fn on_link_lost(&self) {}
 
     fn link_failed(&self, _failed: bool) {}
 

@@ -253,6 +253,11 @@ async fn connected_or_offline(connecting: SharedConnect, mut host_waiting: watch
     }
 }
 
+const LINK_CHECK_EVERY: Duration = Duration::from_secs(2);
+const LINK_QUIET_AFTER: Duration = Duration::from_secs(8);
+const LINK_ANSWER_WITHIN: Duration = Duration::from_secs(20);
+const LINK_ANSWER_WITHIN_A_TRANSFER: Duration = Duration::from_secs(60);
+
 struct Active {
     attempt: u64,
     session_id: String,
@@ -311,6 +316,7 @@ struct State {
     host_protocols: HashMap<String, i64>,
     pending: HashMap<String, Pending>,
     last_answer_at: HashMap<String, f64>,
+    heard_at: HashMap<String, tokio::time::Instant>,
     last_event_sequence: HashMap<String, u64>,
     ack_scheduled: HashSet<String>,
     last_typing: HashMap<String, (Option<String>, bool, f64)>,
@@ -1362,21 +1368,74 @@ impl TInner {
 
     /// `#finishConnected(hostId, active)`.
     fn finish_connected(self: &Arc<Self>, host_id: &str) {
-        let through = {
+        let (attempt, through) = {
             let mut state = self.state();
             state.retries.remove(host_id);
             let Some(active) = state.active.get_mut(host_id) else { return };
             active.connected = true;
             active.connecting = None;
-            state.last_event_sequence.get(host_id).copied().unwrap_or(0)
+            (active.attempt, state.last_event_sequence.get(host_id).copied().unwrap_or(0))
         };
         self.set_peer_authenticated(host_id, true);
         self.trace.mark(host_id, Phase::Auth, "ok");
         if let Ok(frame) = framing::encode_frame_value(&EventFrame::Ack { through_sequence: through }.to_value()) {
             self.send_frame(host_id, Channel::Events, frame, None);
         }
+        self.watch_link(host_id, attempt);
         self.emit(TransportEvent::Connected(host_id.to_string()));
         self.tell(host_id, Wait::Connected);
+    }
+
+    /// A connection whose path works and whose host answers nothing shows as online for ever, so a quiet host is asked,
+    /// and a host that then sends nothing at all is disconnected.
+    fn watch_link(self: &Arc<Self>, host_id: &str, attempt: u64) {
+        let weak = Arc::downgrade(self);
+        let host = host_id.to_string();
+        self.state().heard_at.insert(host.clone(), tokio::time::Instant::now());
+        self.spawn(async move {
+            let mut asked_at: Option<tokio::time::Instant> = None;
+            let mut ticked_at = tokio::time::Instant::now();
+            loop {
+                tokio::time::sleep(LINK_CHECK_EVERY).await;
+                let Some(inner) = weak.upgrade() else { return };
+                let stalled = ticked_at.elapsed() > LINK_CHECK_EVERY * 3;
+                ticked_at = tokio::time::Instant::now();
+                let heard_at = {
+                    let state = inner.state();
+                    if !state.active.get(&host).is_some_and(|active| active.connected && active.attempt == attempt) {
+                        return;
+                    }
+                    state.heard_at.get(&host).copied()
+                };
+                let Some(heard_at) = heard_at else { return };
+                if stalled || asked_at.is_some_and(|asked| heard_at > asked) {
+                    asked_at = None;
+                }
+                match asked_at {
+                    None if heard_at.elapsed() >= LINK_QUIET_AFTER => {
+                        asked_at = Some(tokio::time::Instant::now());
+                        let (probe, host) = (Arc::clone(&inner), host.clone());
+                        inner.spawn(async move {
+                            let _ = probe.request_response(host, COMPATIBILITY_PATH.into(), RequestOptions::default()).await;
+                        });
+                    }
+                    Some(asked) => {
+                        let transfers = lock(&inner.wired).as_ref().is_some_and(|wired| wired.files.has_active_transfers());
+                        let limit = if transfers { LINK_ANSWER_WITHIN_A_TRANSFER } else { LINK_ANSWER_WITHIN };
+                        if asked.elapsed() < limit {
+                            continue;
+                        }
+                        tracing::warn!(server_id = %host, "Another computer does not answer. Its connection ends.");
+                        inner.on_disconnected(&host);
+                        if let Ok(bridge) = inner.bridge() {
+                            let _ = bridge.disconnect(&host).await;
+                        }
+                        return;
+                    }
+                    None => {}
+                }
+            }
+        });
     }
 
     /// `#onDisconnected(hostId)`.
@@ -1401,9 +1460,11 @@ impl TInner {
 
     /// `#onData(hostId, channel, data)`.
     fn on_data(self: &Arc<Self>, host_id: &str, channel: Channel, data: &Payload) {
-        let connected = match self.state().active.get(host_id) {
-            Some(active) => active.connected,
-            None => return,
+        let connected = {
+            let mut state = self.state();
+            let Some(connected) = state.active.get(host_id).map(|active| active.connected) else { return };
+            state.heard_at.insert(host_id.to_string(), tokio::time::Instant::now());
+            connected
         };
         let auth_frame = match (channel, data) {
             (Channel::Rpc, Payload::Text(text)) => framing::decode_auth_frame(text.as_str()).ok(),
@@ -1981,6 +2042,31 @@ mod tests {
         });
         lock(&manager.0.connections).mark_connected("host-1");
         (manager, folder)
+    }
+
+    async fn state_of_host(manager: &RemoteServerManager, after: Duration) -> &'static str {
+        tokio::time::sleep(after).await;
+        lock(&manager.0.connections).status_for("host-1").state
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_host_that_answers_nothing_shows_as_offline_within_30_seconds() {
+        let (manager, _folder) = linked_manager().await;
+        manager.0.webrtc.0.watch_link("host-1", 1);
+        assert_eq!(state_of_host(&manager, Duration::from_secs(20)).await, "online");
+        assert_eq!(state_of_host(&manager, Duration::from_secs(12)).await, "offline");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_host_that_sends_data_stays_online() {
+        let (manager, _folder) = linked_manager().await;
+        let transport = Arc::clone(&manager.0.webrtc.0);
+        transport.watch_link("host-1", 1);
+        for _ in 0..24 {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            transport.on_data("host-1", Channel::Desktop, &Payload::Text("{}".into()));
+        }
+        assert!(transport.state().active.get("host-1").is_some_and(|active| active.connected));
     }
 
     fn host_unavailable(terminal: bool) -> BridgeEvent {

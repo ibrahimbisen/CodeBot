@@ -22,6 +22,7 @@ pub const SOURCE_TEXTS: &[(&str, &str)] = &[
     ("status.provider.claudeFastModeUnavailable", "Claude answered at the standard speed. Claude Code could not use fast mode for this turn."),
     ("status.agent.claudeWriteOutside", "Write {path}, outside the agent's workspace, the shared folder and the temporary folders."),
     ("error.lock.commandAsk", "The OS sandbox is not available for this agent, so this command needs your approval."),
+    ("error.lock.hookTimedOut", "CodeBot did not finish its check of this tool call in time. The tool did not run. Try again."),
     ("error.lock.containerMissing", "Strict with a container needs Docker or Podman, which CodeBot did not find. Install one of them, or choose Normal in the project settings."),
     ("error.lock.claudeStrictNoSandbox", "Strict needs the Claude sandbox, which Claude cannot start on this computer: {reason}. Choose Normal or Open in the project settings, or choose another provider."),
     ("error.lock.containerFailed", "The container for this project did not start: {reason}. Choose Normal in the project settings, or fix the container tool."),

@@ -383,8 +383,51 @@ function compactTurn(message) {
   );
 }
 
+const SOAK_STEPS = 20;
+let preToolHooks = [];
+const hookAnswers = new Map();
+
+function askHook(callbackId, tool, input) {
+  return new Promise((done) => {
+    const id = `soak-${randomUUID()}`;
+    hookAnswers.set(id, done);
+    write({
+      type: "control_request",
+      request_id: id,
+      request: {
+        subtype: "hook_callback",
+        callback_id: callbackId,
+        input: { hook_event_name: "PreToolUse", tool_name: tool, tool_input: input },
+      },
+    });
+  });
+}
+
+async function soakTurn(message) {
+  sendInit();
+  let slowest = 0;
+  let asked = 0;
+  for (let step = 0; step < SOAK_STEPS; step += 1) {
+    for (const hook of preToolHooks) {
+      for (const callbackId of hook.hookCallbackIds) {
+        const tool = hook.matcher?.startsWith("Bash") ? "Bash" : "mcp__other__look";
+        const at = Date.now();
+        await askHook(callbackId, tool, { command: "true" });
+        slowest = Math.max(slowest, Date.now() - at);
+        asked += 1;
+      }
+    }
+    toolStep(`toolu_soak_${turns}_${step}`);
+  }
+  backgroundStep(turns + 1);
+  write(frame({ type: "system", subtype: "background_tasks_changed", tasks: [], session_id: sessionId }));
+  log({ soak: sessionId, asked, slowest });
+  answerTurn(message);
+}
+
 function turn(message) {
   const asked = requestText(promptText(message));
+  if (asked.includes("[claude soak]")) return void soakTurn(message);
   if (/^\/compact(\s|$)/u.test(promptText(message).trim())) return compactTurn(message);
   if (asked.includes("[claude ask]")) {
     sendInit();
@@ -648,6 +691,7 @@ process.stdin.on("data", (chunk) => {
     if (!line) continue;
     const message = JSON.parse(line);
     if (message.type === "control_request") {
+      if (message.request?.subtype === "initialize") preToolHooks = message.request.hooks?.PreToolUse ?? [];
       const subtype = message.request ? message.request.subtype : null;
       log({ control: subtype });
       write({
@@ -657,6 +701,11 @@ process.stdin.on("data", (chunk) => {
       if (subtype === "interrupt") interruptTurn();
     } else if (message.type === "control_response") {
       const id = message.response ? message.response.request_id : null;
+      const hooked = hookAnswers.get(id);
+      if (hooked) {
+        hookAnswers.delete(id);
+        hooked();
+      }
       const waiting = id ? askedQuestions.get(id) : undefined;
       if (waiting) {
         askedQuestions.delete(id);

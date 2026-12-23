@@ -9,8 +9,9 @@
 //!
 //! Events: every status change publishes `changed` (`[HostStatus]`) on `AppServices::host_events()` and calls the
 //! `on_status` listener (the app sends `host:event` with it), in the order of the TS `emit` calls.
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use codebot_app_services::{AppServices, ServiceError};
 use codebot_servers::invite;
@@ -85,6 +86,15 @@ struct State {
     shutdown: Option<Shared<BoxFuture<'static, HostResult<()>>>>,
 }
 
+const REPUBLISH_DELAYS: [Duration; 6] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(300),
+];
+
 pub struct HostService {
     store: SharedTeamStore,
     services: AppServices,
@@ -100,6 +110,7 @@ pub struct HostService {
     access_end: std::sync::OnceLock<Arc<dyn Fn() + Send + Sync>>,
     /// `#localPublish`: one publish or unpublish of the local server child at a time.
     local_publish: tokio::sync::Mutex<()>,
+    republishing: AtomicBool,
     start_numbers: AtomicU64,
     operations: AtomicUsize,
     operations_done: tokio::sync::Notify,
@@ -299,6 +310,7 @@ impl HostService {
             kept_guest: Mutex::new(None),
             access_end: std::sync::OnceLock::new(),
             local_publish: tokio::sync::Mutex::new(()),
+            republishing: AtomicBool::new(false),
             start_numbers: AtomicU64::new(0),
             operations: AtomicUsize::new(0),
             operations_done: tokio::sync::Notify::new(),
@@ -465,6 +477,31 @@ impl HostService {
             api_online: Some(false),
             message: Some(Some(message.to_string())),
             ..StatusPatch::default()
+        });
+    }
+
+    pub fn publish_until_the_link_works(self: &Arc<Self>) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        if self.republishing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let host = Arc::downgrade(self);
+        runtime.spawn(async move {
+            for attempt in 0_usize.. {
+                let delay = REPUBLISH_DELAYS[attempt.min(REPUBLISH_DELAYS.len() - 1)];
+                tokio::time::sleep(delay).await;
+                let Some(host) = host.upgrade() else { return };
+                if host.state().status.phase != HostPhase::Error {
+                    break;
+                }
+                match host.publish_local_server().await {
+                    Ok(()) => tracing::info!("The host connection works again."),
+                    Err(error) => tracing::warn!(error = %error.message, "The host connection did not start again."),
+                }
+            }
+            if let Some(host) = host.upgrade() {
+                host.republishing.store(false, Ordering::SeqCst);
+            }
         });
     }
 

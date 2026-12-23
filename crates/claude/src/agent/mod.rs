@@ -541,6 +541,15 @@ fn context_limit(environment: &[(String, String)]) -> Option<f64> {
         .filter(|tokens| tokens.is_finite() && *tokens > 0.0)
 }
 
+const HOOK_TIMEOUT_SECONDS: u64 = 60;
+
+pub(crate) static LONGEST_HOOK_MS: AtomicU64 = AtomicU64::new(0);
+
+/// The longest hook answer since the last call, in milliseconds.
+pub fn take_longest_hook_ms() -> u64 {
+    LONGEST_HOOK_MS.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(crate) struct ThreadPlan {
     pub options: J,
     pub process_env: Vec<(String, String)>,
@@ -960,15 +969,15 @@ impl ClaudeAgentClient {
         let mut pre_tool: Vec<Value> = Vec::new();
         if config.workspace_only && !config.profile_generation {
             pre_tool.push(match lock {
-                Some(_) => json!({ "hookCallbackIds": [lock_gate::LOCK_HOOK] }),
-                None => json!({ "matcher": "Write|Edit|MultiEdit|NotebookEdit", "hookCallbackIds": [lock_gate::WORKSPACE_HOOK] }),
+                Some(_) => json!({ "hookCallbackIds": [lock_gate::LOCK_HOOK], "timeout": HOOK_TIMEOUT_SECONDS }),
+                None => json!({ "matcher": "Write|Edit|MultiEdit|NotebookEdit", "hookCallbackIds": [lock_gate::WORKSPACE_HOOK], "timeout": HOOK_TIMEOUT_SECONDS }),
             });
         }
         if !config.profile_generation {
-            pre_tool.push(json!({ "matcher": command_time::HOOK_MATCHER, "hookCallbackIds": [command_time::HOOK] }));
+            pre_tool.push(json!({ "matcher": command_time::HOOK_MATCHER, "hookCallbackIds": [command_time::HOOK], "timeout": HOOK_TIMEOUT_SECONDS }));
             // Runs before the allow rules of the user's own settings, so a pre-allowed tool of another server still comes
             // to the host (`external_tool_refusal`).
-            pre_tool.push(json!({ "hookCallbackIds": [lock_gate::EXTERNAL_HOOK] }));
+            pre_tool.push(json!({ "hookCallbackIds": [lock_gate::EXTERNAL_HOOK], "timeout": HOOK_TIMEOUT_SECONDS }));
         }
         if !pre_tool.is_empty() {
             entries.push(("hooks", j(json!({ "PreToolUse": pre_tool }))));

@@ -191,6 +191,12 @@ fn keep_running(window: &WebviewWindow) {
     let _ = window;
 }
 
+/// The web content process of the page ended.
+pub fn page_gone(app: &AppHandle) {
+    let Some(generation) = app.try_state::<TeamWebRtc>().map(|shared| shared.page().generation) else { return };
+    lose(app, generation, "web content process ended");
+}
+
 /// The page of `generation` is gone: its inbox hears it once.
 fn lose(app: &AppHandle, generation: u64, reason: &str) {
     let Some(shared) = app.try_state::<TeamWebRtc>() else { return };

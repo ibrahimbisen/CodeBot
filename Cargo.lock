@@ -1782,6 +1782,7 @@ dependencies = [
  "codebot-bridge",
  "codebot-browser",
  "codebot-catalog",
+ "codebot-claude",
  "codebot-core",
  "codebot-db",
  "codebot-host",

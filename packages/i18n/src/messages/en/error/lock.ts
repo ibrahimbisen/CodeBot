@@ -16,4 +16,6 @@ export const messages = defineMessages("error.lock", {
   "error.lock.codexStrictNeedsSandbox":
     "Strict needs the Codex sandbox, which Codex cannot start on this computer. Choose Normal or Open in the project settings, or choose another provider.",
   "error.lock.commandAsk": "The OS sandbox is not available for this agent, so this command needs your approval.",
+  "error.lock.hookTimedOut":
+    "CodeBot did not finish its check of this tool call in time. The tool did not run. Try again.",
 });

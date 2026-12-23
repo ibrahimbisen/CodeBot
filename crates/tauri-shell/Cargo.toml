@@ -38,6 +38,7 @@ percent-encoding = "2"
 # The image of the context menu's Copy Image arrives as a `data:image/png;base64,` URL (features/clipboard.rs).
 base64 = "0.22"
 codebot-bridge = { path = "../bridge" }
+codebot-claude = { path = "../claude" }
 codebot-core = { path = "../core" }
 # The Computer Use highlight's pure geometry (`ws_groups/computer_use/highlight.rs`; owner WS-B); already a dependency of the core.
 codebot-remote = { path = "../remote" }

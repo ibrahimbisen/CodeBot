@@ -69,7 +69,13 @@ export default defineConfig({
     emptyOutDir: true,
     target: "safari16",
     chunkSizeWarningLimit: 6000,
-    // The hidden Team WebRTC page (crates/tauri-shell/src/team_webrtc.rs) is a second page.
-    rollupOptions: { input: { main: resolve(here, "index.html"), "team-webrtc": resolve(here, "team-webrtc.html") } },
+
+    rollupOptions: {
+      input: {
+        main: resolve(here, "index.html"),
+        "team-webrtc": resolve(here, "team-webrtc.html"),
+        stopped: resolve(here, "stopped.html"),
+      },
+    },
   },
 });

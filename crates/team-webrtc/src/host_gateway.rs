@@ -149,6 +149,7 @@ struct State {
     lost_timer: Option<AbortHandle>,
     signal_lost_reported: bool,
     signal_ended: bool,
+    signal_refused: bool,
     signal_homed: bool,
     signal_moves: u32,
     renewal_refused: bool,
@@ -274,6 +275,7 @@ impl HostGateway {
             state.host_id = Some(input.host_id.clone());
             state.signal_lost_reported = false;
             state.last_signal_end = None;
+            state.signal_refused = false;
             state.signal_url = Some(input.signal_url.clone());
             state.signal_ended = false;
             state.signal_homed = ticket_names_signal_home(&input.ticket);
@@ -595,11 +597,15 @@ impl HostGateway {
             }
             let report = state.connecting.is_none() && state.signal_recovery.is_none();
             let reason = state.last_signal_end.clone().unwrap_or_else(|| "peer closed".into());
+            let refused = state.signal_refused;
             drop(state);
             let gateway = self.clone();
             self.operation(async move { gateway.clear_peers().await });
             if report {
                 self.hooks().on_signal_recovery_failure(&texts::text("error.remote.signalRecoveryFailed"), &reason);
+                if !refused {
+                    self.hooks().on_link_lost();
+                }
             }
         } else if let Some(peer) = state.peers.shift_remove(peer_id) {
             drop(state);
@@ -615,6 +621,7 @@ impl HostGateway {
                 return;
             }
             state.last_signal_end = Some(format!("close {code}"));
+            state.signal_refused = terminal;
         }
         if terminal {
             tracing::warn!(target: LOG, "Host Signal socket closed with code {code}; it does not connect again.");

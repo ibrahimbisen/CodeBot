@@ -1,11 +1,11 @@
 //! The windows whose web content process stopped: port of the `render-process-gone` handlers of
 //! `src/main/main-window.ts`.
 //!
-//! - The main window loads the app again (`?restarted=1`), at most 3 times in 60 s (`RENDERER_RELOAD_MAX`,
-//!   `RENDERER_RELOAD_WINDOW_MS`). After that it asks (`askAfterRendererStopped`): Reload or Quit. Not during the quit
-//!   or the first load, and only for a stop that a reload can repair (`RELOADABLE_RENDERER_EXITS`). A hidden window
-//!   asks when it is shown again.
-//! - A chat window closes (`window.destroy()`).
+//! - The main window, a chat window and a remote window load their page again, at most 3 times in 60 s
+//!   (`RENDERER_RELOAD_MAX`, `RENDERER_RELOAD_WINDOW_MS`), each later time after a longer wait (`RELOAD_DELAYS`). After
+//!   that the window shows `stopped.html` with a Reload link, and tries once more after `SCREEN_RETRY`. When that page
+//!   stops too, the main window asks (Reload or Quit) and another window closes. Not during the quit.
+//! - The Team WebRTC page is lost at once, so the host connection starts again in a new page.
 //!
 //! The stop comes from the platform: macOS `webViewWebContentProcessDidTerminate:` (the builder's
 //! `on_web_content_process_terminate` in `main.rs`, no reason: a crash, a kill or the memory limit), Windows
@@ -15,6 +15,7 @@
 //! The hidden reload of the main window (WS, `ws_groups/hidden_reload.rs`) reads the page's state here:
 //! `can_reload_main` (`canReload`), `main_page_busy` (`isLoading() || isCrashed()`), `main_page_navigated_at` (the
 //! last navigation) and runs `reload_main_in_new_process` (`reloadInNewRenderer`).
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -33,6 +34,12 @@ pub const RELOAD_WINDOW: Duration = Duration::from_millis(60_000);
 pub const RESTARTED_QUERY: &str = "restarted";
 /// `RENDERER_EXIT_WAIT_MS`: how long `reloadInNewRenderer` waits for the ended process.
 pub const EXIT_WAIT: Duration = Duration::from_millis(5_000);
+/// The wait before each reload of a page that stops again and again.
+pub const RELOAD_DELAYS: [Duration; RELOAD_MAX] = [Duration::ZERO, Duration::from_secs(2), Duration::from_secs(8)];
+/// When a page that shows the stop screen is loaded again without a click.
+pub const SCREEN_RETRY: Duration = Duration::from_secs(300);
+/// The page that a window shows after its page stopped again and again (`web/stopped.html`).
+pub const STOPPED_PAGE: &str = "/stopped.html";
 /// How often the wait looks at the page's state.
 const EXIT_POLL: Duration = Duration::from_millis(25);
 
@@ -69,7 +76,8 @@ impl Reason {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Ignore,
-    Reload,
+    Reload(Duration),
+    Screen,
     Ask,
 }
 
@@ -82,6 +90,8 @@ pub struct State {
     dialog_open: bool,
     ask_when_shown: bool,
     loading: bool,
+    screen: bool,
+    url: Option<url::Url>,
     navigated_at: Option<Instant>,
     expected_exit: bool,
 }
@@ -92,6 +102,7 @@ impl State {
         self.first_load_pending = true;
         self.crashed = false;
         self.ask_when_shown = false;
+        self.screen = false;
     }
 
     /// The main page started a load: it is no longer stopped (`isCrashed()`).
@@ -99,6 +110,13 @@ impl State {
         self.crashed = false;
         self.ask_when_shown = false;
         self.loading = true;
+    }
+
+    pub fn loading_url(&mut self, url: url::Url) {
+        if url.path() != STOPPED_PAGE {
+            self.screen = false;
+            self.url = Some(url);
+        }
     }
 
     pub fn load_finished(&mut self) {
@@ -115,14 +133,18 @@ impl State {
             return Step::Ignore;
         }
         self.reloads.retain(|time| now.saturating_duration_since(*time) < RELOAD_WINDOW);
-        if quitting || self.first_load_pending || !reason.reloadable() {
+        if quitting || !reason.reloadable() {
             return Step::Ignore;
         }
-        if self.reloads.len() >= RELOAD_MAX {
+        if self.screen {
             return Step::Ask;
         }
+        let Some(delay) = RELOAD_DELAYS.get(self.reloads.len()) else {
+            self.screen = true;
+            return Step::Screen;
+        };
         self.reloads.push(now);
-        Step::Reload
+        Step::Reload(*delay)
     }
 
     /// The guard of `askAfterRendererStopped`: true when the dialog may open now. A hidden window asks when shown.
@@ -163,29 +185,57 @@ impl State {
     }
 }
 
-/// The app state of this module.
+/// The app state of this module: the main window's page and the pages of the other app windows.
 #[derive(Default)]
-pub struct Recovery(Mutex<State>);
+pub struct Recovery {
+    main: Mutex<State>,
+    others: Mutex<HashMap<String, State>>,
+}
 
 fn with_state<T>(app: &AppHandle, run: impl FnOnce(&mut State) -> T) -> Option<T> {
     let recovery = app.try_state::<Recovery>()?;
-    let mut state = recovery.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = recovery.main.lock().unwrap_or_else(|e| e.into_inner());
     Some(run(&mut state))
+}
+
+fn with_page<T>(app: &AppHandle, label: &str, run: impl FnOnce(&mut State) -> T) -> Option<T> {
+    if label == shell::MAIN_LABEL {
+        return with_state(app, run);
+    }
+    let recovery = app.try_state::<Recovery>()?;
+    let mut others = recovery.others.lock().unwrap_or_else(|e| e.into_inner());
+    Some(run(others.entry(label.to_owned()).or_default()))
+}
+
+/// The windows whose pages come back by themselves.
+pub fn recovers(label: &str) -> bool {
+    label == shell::MAIN_LABEL || label.starts_with(shell::CHAT_PREFIX) || label.starts_with(shell::REMOTE_WINDOW_PREFIX)
+}
+
+pub fn page_stopped_or_loading(app: &AppHandle, label: &str) -> bool {
+    with_page(app, label, |state| state.busy()).unwrap_or(true)
 }
 
 /// A main window was made (and, off macOS, the stops of each app window are followed).
 pub fn window_made(window: &WebviewWindow) {
-    if window.label() == shell::MAIN_LABEL {
-        with_state(window.app_handle(), State::window_made);
+    if recovers(window.label()) {
+        with_page(window.app_handle(), window.label(), State::window_made);
     }
     watch(window);
 }
 
-/// `Builder::on_page_load` of the main page. A started load is the page's navigation (`did-navigate`).
-pub fn page_load(app: &AppHandle, started: bool) {
-    with_state(app, |state| {
+/// `Builder::on_page_load` of an app window's page. A started load is the page's navigation (`did-navigate`).
+pub fn page_load(app: &AppHandle, label: &str, url: &url::Url, started: bool) {
+    if !started && shell::test_mode() {
+        report_content_process(app, label, url);
+    }
+    if !recovers(label) {
+        return;
+    }
+    with_page(app, label, |state| {
         if started {
             state.load_started();
+            state.loading_url(url.clone());
             state.navigated_at = Some(Instant::now());
         } else {
             state.load_finished();
@@ -246,7 +296,30 @@ pub fn reload_main_in_new_process(app: &AppHandle) -> impl Future<Output = Resul
     }
 }
 
-/// The content process of the main page when no other web view uses it.
+fn report_content_process(app: &AppHandle, label: &str, url: &url::Url) {
+    let Some(webview) = app.get_webview(label) else { return };
+    let (label, path) = (label.to_owned(), url.path().to_owned());
+    tauri::async_runtime::spawn(async move {
+        if let Some(pid) = content_process_id(&webview).await {
+            tracing::info!(window = %label, pid, path = %path, "The content process of a page.");
+        }
+    });
+}
+
+/// Ends the content process of a page that does not answer. The stop then loads the page again.
+pub fn end_stuck_page(app: &AppHandle, label: &str) {
+    let (app, label) = (app.clone(), label.to_owned());
+    tauri::async_runtime::spawn(async move {
+        let Some(window) = app.get_webview_window(&label) else { return };
+        match own_content_process(&app, &window).await.map(end_process) {
+            Some(Ok(())) => {}
+            Some(Err(error)) => tracing::warn!(window = %label, %error, "The page was not ended"),
+            None => reload(&app, &label),
+        }
+    });
+}
+
+/// The content process of a page when no other web view uses it.
 async fn own_content_process(app: &AppHandle, window: &WebviewWindow) -> Option<i32> {
     let main = app.get_webview(window.label())?;
     let pid = content_process_id(&main).await?;
@@ -346,35 +419,80 @@ pub fn gone(app: &AppHandle, label: &str, reason: Reason) {
         super::start_recovery::renderer_gone(app, reason.name());
         return;
     }
-    if label.starts_with(shell::CHAT_PREFIX) || label.starts_with(shell::REMOTE_WINDOW_PREFIX) {
-        if let Some(window) = app.get_webview_window(label) {
-            let _ = window.destroy();
-        }
+    if label == crate::team_webrtc::LABEL {
+        tracing::warn!(window = label, reason = reason.name(), "The page of the host connection stopped. It starts again.");
+        crate::team_webrtc::page_gone(app);
         return;
     }
-    if label != shell::MAIN_LABEL {
+    if !recovers(label) {
         return;
     }
-    tracing::warn!(reason = reason.name(), "The main window renderer stopped.");
     let quitting = super::lifecycle::quitting(app);
-    match with_state(app, |state| state.gone(Instant::now(), quitting, reason)) {
-        Some(Step::Reload) => reload(app),
-        Some(Step::Ask) => ask(app),
+    let step = with_page(app, label, |state| state.gone(Instant::now(), quitting, reason));
+    tracing::warn!(window = label, reason = reason.name(), step = ?step, "The window renderer stopped.");
+    match step {
+        Some(Step::Reload(delay)) => reload_after(app, label, delay),
+        Some(Step::Screen) => show_stopped(app, label),
+        Some(Step::Ask) if label == shell::MAIN_LABEL => ask(app),
+        Some(Step::Ask) => {
+            if let Some(window) = app.get_webview_window(label) {
+                let _ = window.destroy();
+            }
+        }
         Some(Step::Ignore) | None => {}
     }
 }
 
-/// `reloadStoppedRenderer`: the app page again with `restarted=1` (as `loadRenderer(window, { restarted: true })`), after
-/// the current event.
-fn reload(app: &AppHandle) {
-    let handle = app.clone();
+fn reload_after(app: &AppHandle, label: &str, delay: Duration) {
+    let (app, label) = (app.clone(), label.to_owned());
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(delay).await;
+        reload(&app, &label);
+    });
+}
+
+/// `reloadStoppedRenderer`: the page again (the main window's with `restarted=1`, as `loadRenderer(window, {
+/// restarted: true })`), after the current event.
+fn reload(app: &AppHandle, label: &str) {
+    let (handle, label) = (app.clone(), label.to_owned());
     let _ = app.run_on_main_thread(move || {
-        let Some(window) = handle.get_webview_window(shell::MAIN_LABEL) else { return };
-        let loaded = window.url().map(|url| restarted_url(url, &shell::render_mode())).and_then(|url| window.navigate(url));
+        let Some(window) = handle.get_webview_window(&label) else { return };
+        let known = with_page(&handle, &label, |state| state.url.clone()).flatten().map_or_else(|| window.url(), Ok);
+        let main = label == shell::MAIN_LABEL;
+        let loaded =
+            known.and_then(|url| window.navigate(if main { restarted_url(url, &shell::render_mode()) } else { url }));
         if let Err(error) = loaded.or_else(|_| window.reload()) {
-            tracing::error!(%error, "Could not reload the main window after its renderer stopped");
+            tracing::error!(window = %label, %error, "Could not reload a window after its renderer stopped");
         }
     });
+}
+
+fn show_stopped(app: &AppHandle, label: &str) {
+    let (handle, label) = (app.clone(), label.to_owned());
+    let _ = app.run_on_main_thread({
+        let label = label.clone();
+        move || {
+            let Some(window) = handle.get_webview_window(&label) else { return };
+            let known = with_page(&handle, &label, |state| state.url.clone()).flatten().map_or_else(|| window.url(), Ok);
+            let shown = known.and_then(|url| window.navigate(stopped_url(url)));
+            if let Err(error) = shown {
+                tracing::error!(window = %label, %error, "Could not show the stop screen");
+            }
+        }
+    });
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SCREEN_RETRY).await;
+        if with_page(&app, &label, |state| state.screen) == Some(true) && !super::lifecycle::quitting(&app) {
+            reload(&app, &label);
+        }
+    });
+}
+
+pub fn stopped_url(mut url: url::Url) -> url::Url {
+    url.set_path(STOPPED_PAGE);
+    url.set_fragment(None);
+    url
 }
 
 /// `appRendererUrl` with `restarted=1`: the app page of the window's origin, no route.
@@ -411,7 +529,7 @@ fn ask(app: &AppHandle) {
             if quit {
                 super::lifecycle::quit(&handle, "renderer_stopped");
             } else {
-                reload(&handle);
+                reload(&handle, shell::MAIN_LABEL);
             }
         },
     );
@@ -496,16 +614,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_main_page_reloads_three_times_a_minute_then_asks() {
+    fn a_page_reloads_three_times_a_minute_then_shows_the_stop_screen() {
         let mut state = State::default();
         let start = Instant::now();
         state.window_made();
-        assert_eq!(state.gone(start, false, Reason::Crashed), Step::Ignore, "first load");
-        state.load_started();
-        state.load_finished();
-        for second in 0..3 {
-            assert_eq!(state.gone(start + Duration::from_secs(second), false, Reason::Oom), Step::Reload);
+        for (second, delay) in (0..).zip(RELOAD_DELAYS) {
+            assert_eq!(state.gone(start + Duration::from_secs(second), false, Reason::Oom), Step::Reload(delay));
         }
+        assert_eq!(state.gone(start + Duration::from_secs(10), false, Reason::Crashed), Step::Screen);
+        state.loading_url(stopped_url(url::Url::parse("tauri://localhost/index.html?mode=app").unwrap()));
         assert_eq!(state.gone(start + Duration::from_secs(10), false, Reason::Crashed), Step::Ask);
         assert!(!state.may_ask(false), "hidden: later");
         assert!(state.shown());
@@ -513,17 +630,18 @@ mod tests {
         assert!(state.may_ask(true));
         assert!(!state.may_ask(true), "one dialog");
         state.answered(true);
-        assert_eq!(state.gone(start + Duration::from_secs(11), false, Reason::Killed), Step::Reload);
+        state.loading_url(url::Url::parse("tauri://localhost/index.html?mode=app").unwrap());
+        assert_eq!(state.gone(start + Duration::from_secs(11), false, Reason::Killed), Step::Reload(Duration::ZERO));
         assert_eq!(state.gone(start + Duration::from_secs(70), true, Reason::Crashed), Step::Ignore, "quitting");
         assert_eq!(state.gone(start + Duration::from_secs(70), false, Reason::LaunchFailed), Step::Ignore);
         state.load_started();
         assert!(!state.may_ask(true), "no longer stopped");
         // Old reloads leave the 60 s window.
         let mut state = State::default();
-        for second in [0, 1, 2] {
-            assert_eq!(state.gone(start + Duration::from_secs(second), false, Reason::Crashed), Step::Reload);
+        for (second, delay) in (0..).zip(RELOAD_DELAYS) {
+            assert_eq!(state.gone(start + Duration::from_secs(second), false, Reason::Crashed), Step::Reload(delay));
         }
-        assert_eq!(state.gone(start + Duration::from_secs(61), false, Reason::Crashed), Step::Reload);
+        assert_eq!(state.gone(start + Duration::from_secs(60), false, Reason::Crashed), Step::Reload(RELOAD_DELAYS[2]));
     }
 
     #[test]
@@ -543,7 +661,7 @@ mod tests {
         state.expected_exit = false;
         state.load_started();
         state.load_finished();
-        assert_eq!(state.gone(now, false, Reason::Crashed), Step::Reload, "a real stop still counts");
+        assert_eq!(state.gone(now, false, Reason::Crashed), Step::Reload(Duration::ZERO), "a real stop still counts");
         assert!(state.may_ask(true));
         assert!(!state.can_reload(), "the stop dialog is open");
         let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/main/main-window.ts")).unwrap();

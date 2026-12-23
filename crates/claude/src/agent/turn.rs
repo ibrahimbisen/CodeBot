@@ -1573,6 +1573,34 @@ fn is_external_tool(tool: &str) -> bool {
     !KNOWN_TOOLS.contains(&name)
 }
 
+const HOOK_CHECK_WITHIN: Duration = Duration::from_secs(30);
+
+fn answer_external_hook(inner: Arc<Inner>, thread_id: String, turn_id: String, query: Arc<super::query::Query>, request_id: String) {
+    tokio::spawn(async move {
+        let asked = std::time::Instant::now();
+        let check = tokio::task::spawn_blocking(move || inner.host.external_tool_refusal(&thread_id, &turn_id));
+        let refusal = match tokio::time::timeout(HOOK_CHECK_WITHIN, check).await {
+            Ok(Ok(refusal)) => refusal,
+            _ => {
+                tracing::error!("The check before a tool call gave no answer in time.");
+                Some(source_text("error.lock.hookTimedOut", &[]))
+            }
+        };
+        let answer = match refusal {
+            Some(text) => json!({
+                "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text }
+            }),
+            None => json!({}),
+        };
+        record_hook_time(asked);
+        query.respond(&request_id, Ok(answer));
+    });
+}
+
+fn record_hook_time(asked: std::time::Instant) {
+    super::LONGEST_HOOK_MS.fetch_max(asked.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: ControlCall) {
     let state = inner.lock();
     let Some(rt) = state.threads.get(thread_id).filter(|rt| rt.serial == serial) else { return };
@@ -1674,16 +1702,18 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
             let input = request.get("input").cloned().unwrap_or(Value::Null);
             match (s(request, "callback_id").unwrap_or(""), &gate) {
                 (super::command_time::HOOK, _) => Ok(command_time.hook(&input)),
-                (super::lock_gate::LOCK_HOOK, Some(gate)) => Ok(gate.hook(&input)),
+                (super::lock_gate::LOCK_HOOK, Some(gate)) => {
+                    let asked = std::time::Instant::now();
+                    let answer = gate.hook(&input);
+                    record_hook_time(asked);
+                    Ok(answer)
+                }
                 (super::lock_gate::EXTERNAL_HOOK, _) => {
-                    let tool = s(&input, "tool_name").unwrap_or("");
-                    let refusal = if is_external_tool(tool) { inner.host.external_tool_refusal(thread_id, turn_id.as_deref().unwrap_or("")) } else { None };
-                    Ok(match refusal {
-                        Some(text) => json!({
-                            "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text }
-                        }),
-                        None => json!({}),
-                    })
+                    if is_external_tool(s(&input, "tool_name").unwrap_or("")) {
+                        answer_external_hook(inner.clone(), thread_id.to_string(), turn_id.unwrap_or_default(), query.clone(), call.request_id);
+                        return;
+                    }
+                    Ok(json!({}))
                 }
                 (super::lock_gate::WORKSPACE_HOOK, _) => Ok(super::lock_gate::workspace_hook(&config, &input)),
                 (other, _) => Err(format!("No hook callback found for ID: {}", if other.is_empty() { "undefined" } else { other })),

@@ -17,6 +17,9 @@ import { decodeAnswer, decodeFrame, encodeFrame, frameBytes } from "./team-webrt
 const PORT_MESSAGE = "codebot-team-webrtc-port";
 const READ_RETRY_MS = 250;
 const READ_AGAIN_MS = 10_000;
+const SHELL_CHECK_MS = 10_000;
+const SHELL_SILENT_MS = 100_000;
+const SLEPT_MS = 30_000;
 
 /** Tauri's globals as far as this page uses them (`app.withGlobalTauri`). */
 type PageTauri = {
@@ -27,7 +30,9 @@ type PageTauri = {
 export async function connectPage(tauri: PageTauri, target: Window): Promise<void> {
   const { port1, port2 } = new MessageChannel();
   let sequence = 0;
+  const shell = watchShell(() => port1.postMessage({ type: "close", commandId: "shell-silent" }));
   port1.onmessage = (event: MessageEvent) => {
+    if (shell.silent()) return;
     const frame = encodeFrame(event.data, sequence);
     sequence += 1;
     // A failed post means the shell dropped the page; the bridge's liveness check then stops it.
@@ -35,6 +40,8 @@ export async function connectPage(tauri: PageTauri, target: Window): Promise<voi
   };
   port1.start();
   const reader = createReader(tauri, (message) => {
+    if (shell.silent()) return;
+    shell.heard();
     port1.postMessage(message, message.data instanceof ArrayBuffer ? [message.data] : []);
   });
   const channel = new tauri.core.Channel();
@@ -45,6 +52,27 @@ export async function connectPage(tauri: PageTauri, target: Window): Promise<voi
   await tauri.core.invoke("team_webrtc_port", { channel });
   reader.read();
   target.postMessage(PORT_MESSAGE, "*", [port2]);
+}
+
+function watchShell(closeConnections: () => void) {
+  let heardAt = Date.now();
+  let checkedAt = heardAt;
+  let silent = false;
+  const timer = setInterval(() => {
+    const now = Date.now();
+    if (now - checkedAt > SLEPT_MS) heardAt = now;
+    checkedAt = now;
+    if (now - heardAt <= SHELL_SILENT_MS) return;
+    clearInterval(timer);
+    closeConnections();
+    silent = true;
+  }, SHELL_CHECK_MS);
+  return {
+    heard: () => {
+      heardAt = Date.now();
+    },
+    silent: () => silent,
+  };
 }
 
 function createReader(tauri: PageTauri, deliver: (message: DynamicRecord) => void) {
