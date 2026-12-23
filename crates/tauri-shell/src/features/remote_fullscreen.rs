@@ -6,11 +6,15 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, Window, WindowEvent};
 
+#[cfg(target_os = "macos")]
+use super::remote_fullscreen_bar as bar;
+use super::remote_fullscreen_bar::BarItem;
 use crate::{overlays, shell};
 
 pub const STATE_EVENT: &str = "codebot://remote-fullscreen";
 pub const TOGGLE_EVENT: &str = "codebot://remote-fullscreen-toggle";
 pub const POINTER_EVENT: &str = "codebot://remote-fullscreen-pointer";
+pub const ACTION_EVENT: &str = "codebot://remote-fullscreen-action";
 const SETTLE: Duration = Duration::from_secs(3);
 const POINTER_POLL: Duration = Duration::from_millis(60);
 const POINTER_REACH: f64 = 200.0;
@@ -120,8 +124,65 @@ fn announce(app: &AppHandle, label: &str, on: bool) {
     } else {
         WATCH.fetch_add(1, Ordering::SeqCst);
         overlays::cloak(app, None);
+        remove_bar(app, label);
     }
     let _ = app.emit_to(label, STATE_EVENT, json!({ "on": on }));
+}
+
+#[cfg(target_os = "macos")]
+fn remove_bar(app: &AppHandle, label: &str) {
+    let label = label.to_owned();
+    let _ = app.run_on_main_thread(move || bar::remove(&label));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn remove_bar(_app: &AppHandle, _label: &str) {}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn native_window(window: &WebviewWindow) -> Option<&objc2_app_kit::NSWindow> {
+    unsafe { window.ns_window().ok()?.cast::<objc2_app_kit::NSWindow>().as_ref() }
+}
+
+#[cfg(target_os = "macos")]
+fn show_bar(app: &AppHandle, label: &str, items: &[BarItem]) {
+    if !active(label) {
+        return;
+    }
+    let Some(window) = app.get_webview_window(label) else {
+        return;
+    };
+    let Some(ns_window) = native_window(&window) else {
+        return;
+    };
+    let (handle, target) = (app.clone(), label.to_owned());
+    let press = Box::new(move |id: &str| {
+        let Some(window) = handle.get_webview_window(&target) else {
+            return;
+        };
+        let Some(ns_window) = native_window(&window) else {
+            return;
+        };
+        ns_window.makeKeyWindow();
+        let inset = bar::covered(ns_window);
+        let height = ns_window.frame().size.height;
+        let _ = handle.emit_to(target.as_str(), ACTION_EVENT, json!({ "id": id, "inset": inset, "height": height }));
+    });
+    bar::show(label, ns_window, items, press);
+}
+
+#[tauri::command]
+pub fn shell_remote_fullscreen_bar(window: Window, items: Vec<BarItem>) -> Result<(), String> {
+    allowed(&window)?;
+    #[cfg(target_os = "macos")]
+    {
+        let (app, label) = (window.app_handle().clone(), window.label().to_owned());
+        let handle = app.clone();
+        app.run_on_main_thread(move || show_bar(&handle, &label, &items)).map_err(|error| error.to_string())?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    drop(items);
+    Ok(())
 }
 
 fn leave(app: &AppHandle, label: &str) {
@@ -132,7 +193,9 @@ fn leave(app: &AppHandle, label: &str) {
 }
 
 fn end(app: &AppHandle, label: &str) {
-    let Some(mut session) = sessions().as_mut().and_then(|sessions| sessions.remove(label)) else { return };
+    let Some(mut session) = sessions().as_mut().and_then(|sessions| sessions.remove(label)) else {
+        return;
+    };
     if session.on() {
         set_window(app, label, session.leave(Instant::now()));
         announce(app, label, false);
@@ -204,12 +267,13 @@ pub fn shell_remote_fullscreen_set(window: Window, on: bool) -> Result<(), Strin
 pub struct Pointer {
     pub y: Option<f64>,
     pub height: f64,
+    pub covered: f64,
 }
 
 impl Pointer {
     pub fn near_top(x: f64, y: f64, width: f64, height: f64) -> Self {
         let near = x >= 0.0 && x <= width && y <= POINTER_REACH;
-        Self { y: near.then(|| y.max(0.0).round()), height: height.round() }
+        Self { y: near.then(|| y.max(0.0).round()), height: height.round(), covered: 0.0 }
     }
 }
 
@@ -231,7 +295,9 @@ fn sample_pointer(window: &WebviewWindow) -> Option<Pointer> {
         && mouse.y >= screen.origin.y
         && mouse.y <= screen.origin.y + screen.size.height;
     let y = if on_screen { frame.origin.y + frame.size.height - mouse.y } else { f64::INFINITY };
-    Some(Pointer::near_top(mouse.x - frame.origin.x, y, frame.size.width, frame.size.height))
+    let pointer = Pointer::near_top(mouse.x - frame.origin.x, y, frame.size.width, frame.size.height);
+    let covered = native_window(window).map_or(0.0, |ns_window| bar::sync(window.label(), ns_window));
+    Some(Pointer { covered, ..pointer })
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -255,11 +321,17 @@ fn watch_pointer(app: AppHandle, label: String) {
                 if !active(&label) {
                     return;
                 }
-                let Some(pointer) = handle.get_webview_window(&label).and_then(|window| sample_pointer(&window)) else { return };
+                let Some(pointer) = handle.get_webview_window(&label).and_then(|window| sample_pointer(&window)) else {
+                    return;
+                };
                 let mut last = last.lock().unwrap_or_else(|error| error.into_inner());
                 if *last != Some(pointer) {
                     *last = Some(pointer);
-                    let _ = handle.emit_to(label.as_str(), POINTER_EVENT, json!({ "y": pointer.y, "height": pointer.height }));
+                    let _ = handle.emit_to(
+                        label.as_str(),
+                        POINTER_EVENT,
+                        json!({ "y": pointer.y, "height": pointer.height, "covered": pointer.covered }),
+                    );
                 }
             });
             if sent.is_err() {

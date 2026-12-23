@@ -30,6 +30,7 @@ pub mod permissions;
 pub mod power;
 pub mod protocols;
 pub mod remote_fullscreen;
+pub mod remote_fullscreen_bar;
 pub mod renderer_recovery;
 pub mod run_marker;
 pub mod single_instance;

@@ -20,7 +20,7 @@ import { type JSX, Portal } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { z } from "zod";
 import { RemoteStreamMenuItems, type RemoteViewerCommand, type RemoteViewerInputMenu } from "./RemoteStreamMenu";
-import { createRemoteFullscreen, type RemoteFullscreenPort } from "./remote-fullscreen";
+import { createRemoteFullscreen, type RemoteFullscreenBarItem, type RemoteFullscreenPort } from "./remote-fullscreen";
 import { type RemoteStreamSettings, remoteStreamOverrides, remoteViewerSource } from "./remote-stream-settings";
 
 interface RemoteDesktopWorkspaceProps {
@@ -192,6 +192,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     },
   );
 
+  const [streamMenu, setStreamMenu] = createSignal<"header" | "native" | null>(null);
   let headerElement: HTMLElement | undefined;
   const fullscreen = createRemoteFullscreen({
     get port() {
@@ -208,6 +209,64 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     barBottom: () => headerElement?.getBoundingClientRect().bottom ?? 0,
     focusViewer: () =>
       requestAnimationFrame(() => (viewerFrame?.isConnected ? viewerFrame : workspaceElement)?.focus()),
+    onAction: (id) => {
+      if (id === "stream") return changeStreamMenu(untrack(streamMenu) ? null : "native");
+      if (id === "exit") return fullscreen.exit();
+      if (id === "back") return props.onHide();
+      if (id === "disconnect") return void disconnect();
+      if (id === "sound") return toggleSound();
+      if (id.startsWith("display:")) void selectDisplay(id.slice("display:".length));
+    },
+  });
+  const changeStreamMenu = (menu: "header" | "native" | null) => {
+    if (menu === null && untrack(streamMenu) === "native") fullscreen.focusViewer();
+    setStreamMenu(menu);
+    fullscreen.menuOpenChange(menu !== null);
+  };
+
+  const barItems = createMemo<RemoteFullscreenBarItem[] | null>(
+    () => {
+      if (!fullscreen.native || !fullscreen.on() || props.testControls) return null;
+      const item = (id: string, label: string, symbol: string, extra?: Partial<RemoteFullscreenBarItem>) => ({
+        id,
+        label,
+        symbol,
+        iconOnly: false,
+        selected: false,
+        enabled: true,
+        ...extra,
+      });
+      const items: RemoteFullscreenBarItem[] = [];
+      if (displays().length > 1)
+        for (const display of displays())
+          items.push(
+            item(`display:${display.id}`, display.label, "display", {
+              selected: display.id === props.session?.selectedDisplayId,
+              enabled: actionBusy() === null,
+            }),
+          );
+      if (props.streamSettings && props.onStreamSettingsChange)
+        items.push(item("stream", t("remoteDesktop.stream.button"), "slider.horizontal.3", { iconOnly: true }));
+      if (soundAvailable())
+        items.push(
+          item(
+            "sound",
+            soundMuted() ? t("remoteDesktop.unmuteSound") : t("remoteDesktop.muteSound"),
+            soundMuted() ? "speaker.slash" : "speaker.wave.2",
+            { iconOnly: true },
+          ),
+        );
+      items.push(
+        item("exit", t("remoteDesktop.fullscreen.exit"), "arrow.down.right.and.arrow.up.left"),
+        item("back", t("remoteDesktop.backToCodeBot"), "arrow.left"),
+        item("disconnect", t("remoteDesktop.disconnect"), "", { enabled: actionBusy() === null }),
+      );
+      return items;
+    },
+    { equals: (before, after) => JSON.stringify(before) === JSON.stringify(after) },
+  );
+  createEffect(barItems, (items) => {
+    if (items) fullscreen.setBar(items);
   });
 
   const sendSoundState = () => {
@@ -394,6 +453,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
           { "remote-desktop-workspace-visible": props.visible },
           { "remote-desktop-workspace-fullscreen": fullscreen.on() },
         ]}
+        style={{ "--remote-desktop-covered": `${fullscreen.covered()}px` }}
         aria-hidden={props.visible ? undefined : "true"}
         aria-label={t("remoteDesktop.workspaceLabel")}
         tabindex={-1}
@@ -405,6 +465,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
             {
               "window-drag": !fullscreen.on(),
               "remote-desktop-header-revealed": fullscreen.on() && fullscreen.barShown(),
+              "remote-desktop-header-under-native": fullscreen.on() && streamMenu() === "native",
             },
           ]}
         >
@@ -449,7 +510,12 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
             <div class="no-drag remote-desktop-actions">
               <Show when={props.streamSettings && props.onStreamSettingsChange ? props.streamSettings : undefined}>
                 {(settings) => (
-                  <DropdownMenu.Root placement="bottom-end" gutter={4} onOpenChange={fullscreen.menuOpenChange}>
+                  <DropdownMenu.Root
+                    placement="bottom-end"
+                    gutter={4}
+                    open={streamMenu() !== null}
+                    onOpenChange={(open) => changeStreamMenu(open ? "header" : null)}
+                  >
                     <DropdownMenu.Trigger
                       as={IconButton}
                       type="button"

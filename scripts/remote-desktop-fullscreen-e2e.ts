@@ -104,11 +104,57 @@ for (const theme of ["dark", "light"]) {
     await shot(name);
   }
 
+  await open("full-screen-mac-title-bar");
+  await enter();
+  await page.locator(".remote-desktop-fullscreen-hint").waitFor({ state: "detached" });
+  const viewer = page.locator("iframe.remote-desktop-viewer");
+  const picture = JSON.stringify(await viewer.boundingBox());
+  const items = await page.evaluate<string[]>("window.storyRemoteBar");
+  for (const id of ["stream", "exit", "back", "disconnect"])
+    if (!items.includes(id)) throw new Error(`The title bar has no "${id}" button.`);
+  const strip = (y: number | null, covered: number) =>
+    page.evaluate(`window.storyRemoteFullscreen.onPointer(${y}, ${covered})`);
+  const press = (id: string, covered: number) =>
+    page.evaluate(`window.storyRemoteFullscreen.onAction("${id}", ${covered})`);
+  for (const covered of [62, 32, 17]) {
+    await strip(0, covered);
+    await page.waitForTimeout(1200);
+    if (await header.isVisible()) throw new Error(`A second bar shows with ${covered} px of title bar.`);
+    await press("stream", covered);
+    const menu = page.getByRole("menu").first();
+    await menu.waitFor();
+    await page.waitForTimeout(400);
+    const top = (await menu.boundingBox())?.y ?? -1;
+    if (Math.abs(top - covered - 4) > 3) throw new Error(`The menu is at ${top} px under a ${covered} px title bar.`);
+    await shot(`8-menu-under-title-bar-${covered}`);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached" });
+    results.push({
+      stage: `${theme} title bar ${covered}`,
+      box: await viewer.boundingBox(),
+      menuTop: top,
+      worstPixelError: 0,
+    });
+  }
+  await strip(null, 0);
+  await strip(0, 0);
+  await header.waitFor({ state: "visible" });
+  await page.waitForTimeout(400);
+  const headerTop = (await header.boundingBox())?.y;
+  if (headerTop !== 0) throw new Error(`Without a title bar the bar is at ${headerTop} px.`);
+  await shot("9-no-title-bar");
+  await strip(0, 32);
+  await header.waitFor({ state: "hidden" });
+  if (JSON.stringify(await viewer.boundingBox()) !== picture) throw new Error("The remote picture moved.");
+  await press("exit", 32);
+  await page.locator(".remote-desktop-workspace-fullscreen").waitFor({ state: "detached" });
+
   await open("full-screen");
   const frame = await viewerFrame(page);
   results.push(await measure(page, frame, `${theme} normal`));
   await enter();
   await page.locator(".remote-desktop-workspace-fullscreen").waitFor();
+  await header.waitFor({ state: "hidden" });
   results.push(await measure(page, frame, `${theme} full screen`));
   await page.setViewportSize({ width: 1024, height: 900 });
   results.push(await measure(page, frame, `${theme} full screen resized`));
