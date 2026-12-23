@@ -217,7 +217,10 @@ async function main(): Promise<void> {
       if (saved && existsSync(saved.file)) copyFileSync(saved.file, join(REPORT_DIR, `${name}.png`));
     };
     const appearance = async (value: "light" | "dark") => {
-      await call(`async (appearance) => { await window.codebot.setAppAppearancePreference({ appearance }); }`, value);
+      await call(
+        `async (appearance) => { await window.codebot.setAppAppearancePreference({ appearance, palette: null }); }`,
+        value,
+      );
       await sleep(700);
     };
     const exerciseCompact = async (surface: Surface, read: () => Promise<Snapshot>) => {
