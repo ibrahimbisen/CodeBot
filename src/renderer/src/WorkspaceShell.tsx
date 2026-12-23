@@ -97,7 +97,8 @@ export function WorkspaceShell(props: {
   const { remoteDesktopWorkspaceVisible } = useRemoteDesktop();
   const agentDockPlacement = useAgentDockPlacement();
   const windowAgentDock = () => agentDockPlacement() === "window" && activeServer() !== undefined;
-  const { agentSetupOpen, serverOnboardingOpen, activeAgent, agentList, agentListSettled } = useAgents();
+  const { agentSetupOpen, serverOnboardingOpen, activeAgent, agentList, agentListSettled, openAgentSetup } =
+    useAgents();
   const projects = chatWindow ? undefined : useProjects();
   const agentThreadsForShortcuts = useAgentThreads();
   const startChatForActiveAgent = () => {
@@ -349,11 +350,21 @@ export function WorkspaceShell(props: {
           ]
         : [],
     );
-  if (!chatWindow) {
+  if (chatWindow) {
+    useWorkspaceShortcuts({
+      newChat: startChatForActiveAgent,
+      showShortcuts: () => {
+        settings.openAppSettings(undefined, "keyboard");
+        return true;
+      },
+    });
+  } else {
     useWorkspaceShortcuts({
       newAgent: () => {
         if (!activeServer() || platform.landingPreview) return false;
-        return startChatForActiveAgent();
+        channels.close();
+        openAgentSetup();
+        return true;
       },
       toggleSidebar: () => {
         if (layout.sidebarClosed()) layout.expandSidebar();

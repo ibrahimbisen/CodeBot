@@ -53,6 +53,30 @@
     selection?.removeAllRanges();
     selection?.addRange(range);
   };
+  const MENU_ITEMS = { w: "window-close", r: "view-reload" };
+  const menuItemShortcut = (event) => {
+    if (!mac || event.type !== "keydown" || event.repeat) return null;
+    if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return null;
+    const key = event.key.toLowerCase();
+    const letter = /^[a-z]$/.test(key) ? key : String(event.code).replace(/^Key/, "").toLowerCase();
+    return MENU_ITEMS[letter] ?? null;
+  };
+  const focusOf = () => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLIFrameElement)) return "page";
+    return active.classList.contains("remote-desktop-viewer") ? "remote" : "frame";
+  };
+  let reportedFocus = null;
+  const reportFocus = () => {
+    setTimeout(() => {
+      const focus = focusOf();
+      if (focus === reportedFocus || !window.__TAURI_INTERNALS__) return;
+      reportedFocus = focus;
+      send({ kind: "focus", focus });
+    }, 0);
+  };
+  for (const type of ["focus", "blur", "focusin", "focusout", "DOMContentLoaded"])
+    window.addEventListener(type, reportFocus, true);
   let inspectElementModifierPressed = false;
   const take = (event) => {
     event.preventDefault();
@@ -76,7 +100,13 @@
     if (isSelectAllShortcut(input)) {
       take(event);
       selectAll(input);
+      return;
     }
+    const item = menuItemShortcut(event);
+    if (item)
+      setTimeout(() => {
+        if (!event.defaultPrevented) send({ kind: "menu", id: item });
+      }, 0);
   };
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("keyup", onKey, true);

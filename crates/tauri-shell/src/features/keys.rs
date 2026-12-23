@@ -71,6 +71,51 @@ pub fn is_undo_chord(input: &Input, key_code: u16) -> bool {
     z || (y && !input.shift)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PageFocus {
+    #[default]
+    Page,
+    Remote,
+    Frame,
+}
+
+fn is_letter(input: &Input, key_code: u16, letter: &str, place: u16) -> bool {
+    let latin = input.key.len() == 1 && input.key.chars().all(|c| c.is_ascii_lowercase());
+    if latin { input.key == letter } else { key_code == place }
+}
+
+fn plain_command(input: &Input) -> bool {
+    input.key_down && input.meta && !input.control && !input.alt && !input.shift
+}
+
+pub fn is_returned_chord(input: &Input, key_code: u16) -> bool {
+    plain_command(input) && (is_letter(input, key_code, "w", 13) || is_letter(input, key_code, "r", 15))
+}
+
+pub fn is_remote_chord(input: &Input, key_code: u16) -> bool {
+    if !input.key_down || !input.meta || is_quit_shortcut(input) {
+        return false;
+    }
+    let hide = is_letter(input, key_code, "h", 4);
+    let minimize = is_letter(input, key_code, "m", 46);
+    let full_screen = input.control && is_letter(input, key_code, "f", 3);
+    let force_reload = input.shift && is_letter(input, key_code, "r", 15);
+    let paste = is_letter(input, key_code, "v", 9);
+    !(hide || minimize || full_screen || force_reload || paste)
+}
+
+pub fn is_app_chord(input: &Input, key_code: u16) -> bool {
+    if !input.key_down || !input.meta || input.control || input.alt {
+        return false;
+    }
+    let letter = |name: &str, place: u16| is_letter(input, key_code, name, place);
+    if input.shift {
+        return letter("n", 45) || letter("e", 14) || letter("o", 31) || letter("p", 35);
+    }
+    let digit = matches!(key_code, 18..=23 | 25 | 26 | 28);
+    digit || letter("k", 40) || letter("n", 45) || input.key == "/" || matches!(key_code, 30 | 33)
+}
+
 /// What the shortcut asks the app to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
@@ -271,7 +316,10 @@ pub fn second_menu_press() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub use macos::{blur, install, show_menu_hint};
+pub use macos::{blur, install, set_page_focus, show_menu_hint};
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_page_focus(_window: &str, _focus: PageFocus) {}
 
 /// Off macOS the menu's Quit item quits at once: there is no hint.
 #[cfg(not(target_os = "macos"))]
@@ -291,9 +339,10 @@ mod macos {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject};
     use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType};
-    use tauri::{AppHandle, Manager};
+    use tauri::{AppHandle, Emitter, Manager};
 
-    use super::{Context, Effect, Input, QuitShortcut, is_quit_shortcut, now_ms};    use crate::shell;
+    use super::{Context, Effect, Input, PageFocus, QuitShortcut, is_quit_shortcut, now_ms};
+    use crate::shell;
 
     static SHORTCUT: Mutex<Option<QuitShortcut>> = Mutex::new(None);
 
@@ -336,17 +385,30 @@ mod macos {
         })
     }
 
-    /// The main or chat window of an AppKit window.
-    fn app_window_label(app: &AppHandle, event: &NSEvent) -> Option<String> {
+    fn window_label(app: &AppHandle, event: &NSEvent) -> Option<String> {
         let target = event.windowNumber();
-        app.webview_windows().into_iter().find_map(|(label, window)| {
-            if !shell::is_app_window(&label) {
-                return None;
-            }
+        app.windows().into_iter().find_map(|(label, window)| {
             let ns_window = window.ns_window().ok()?;
             let number: isize = unsafe { objc2::msg_send![&*ns_window.cast::<objc2::runtime::AnyObject>(), windowNumber] };
             (number == target && target != 0).then_some(label)
         })
+    }
+
+    fn app_window_label(app: &AppHandle, event: &NSEvent) -> Option<String> {
+        window_label(app, event).filter(|label| shell::is_app_window(label))
+    }
+
+    static PAGE_FOCUS: Mutex<Vec<(String, PageFocus)>> = Mutex::new(Vec::new());
+
+    pub fn set_page_focus(window: &str, focus: PageFocus) {
+        let mut all = PAGE_FOCUS.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|(label, _)| label != window);
+        all.push((window.to_owned(), focus));
+    }
+
+    fn page_focus(window: &str) -> PageFocus {
+        let all = PAGE_FOCUS.lock().unwrap_or_else(|e| e.into_inner());
+        all.iter().find(|(label, _)| label == window).map(|(_, focus)| *focus).unwrap_or_default()
     }
 
     fn context(app: &AppHandle, label: &str) -> Context {
@@ -354,7 +416,7 @@ mod macos {
             quitting: super::super::lifecycle::quitting(app),
             guard: app.try_state::<super::super::Started>().map_or_else(Default::default, |started| started.behavior.quit_guard()),
             working_agents: super::super::working_agents(app),
-            fullscreen: app.get_webview_window(label).and_then(|window| window.is_fullscreen().ok()).unwrap_or(false),
+            fullscreen: app.get_window(label).and_then(|window| window.is_fullscreen().ok()).unwrap_or(false),
         }
     }
 
@@ -362,13 +424,12 @@ mod macos {
         for effect in effects {
             match effect {
                 Effect::Hint { window, agents } => {
-                    if let Some(target) = app.get_webview_window(&window) {
-                        let value = agents.map_or(serde_json::Value::Null, serde_json::Value::Array);
-                        super::super::lifecycle::send_to_window(&target, super::HINT_CHANNEL, value);
-                    }
+                    let value = agents.map_or(serde_json::Value::Null, serde_json::Value::Array);
+                    let message = serde_json::json!({ "channel": super::HINT_CHANNEL, "value": value });
+                    let _ = app.emit_to(window.as_str(), shell::IPC_EVENT, message);
                 }
                 Effect::Conceal { window } => {
-                    if let Some(target) = app.get_webview_window(&window) {
+                    if let Some(target) = app.get_window(&window) {
                         if let Ok(ns_window) = target.ns_window() {
                             let _: () = unsafe { objc2::msg_send![&*ns_window.cast::<objc2::runtime::AnyObject>(), setAlphaValue: 0.0f64] };
                         }
@@ -398,7 +459,7 @@ mod macos {
     /// False when no app window is visible.
     pub fn show_menu_hint(app: &AppHandle) -> bool {
         let mut windows: Vec<_> = app
-            .webview_windows()
+            .windows()
             .into_iter()
             .filter(|(label, window)| {
                 shell::is_app_window(label) && window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
@@ -447,34 +508,79 @@ mod macos {
         true
     }
 
-    /// Sends an undo or redo key of an app window to its focused web view first (see the module notes). True when
-    /// the key went there (the monitor drops it; the menu gets it later if the page does not take it).
-    fn forward_undo_chord(app: &AppHandle, event: &NSEvent, input: &Input) -> bool {
-        if !super::is_undo_chord(input, event.keyCode()) {
+    fn forward_to_page(app: &AppHandle, event: &NSEvent, input: &Input) -> bool {
+        if event.r#type() != NSEventType::KeyDown || !input.meta {
             return false;
         }
         let again = FORWARDED.with(|slot| slot.borrow().as_ref().is_some_and(|last| std::ptr::eq::<NSEvent>(&**last, event)));
+        let code = event.keyCode();
+        let Some(label) = window_label(app, event) else { return false };
         if again {
+            return super::is_returned_chord(input, code);
+        }
+        if super::is_app_chord(input, code) && hand_to_app(app, event, &label) {
+            return true;
+        }
+        if label == crate::browser::WINDOW_LABEL {
+            return super::is_returned_chord(input, code) && send_to_web_view(app, event, &label);
+        }
+        if !shell::is_app_window(&label) {
             return false;
         }
-        let Some(label) = app_window_label(app, event) else { return false };
-        send_to_web_view(app, event, &label)
+        let wanted = super::is_undo_chord(input, code)
+            || match page_focus(&label) {
+                PageFocus::Page => super::is_returned_chord(input, code),
+                PageFocus::Remote => super::is_remote_chord(input, code),
+                PageFocus::Frame => false,
+            };
+        wanted && send_to_web_view(app, event, &label)
+    }
+
+    fn web_view_class(object: &AnyObject) -> bool {
+        let Some(web_view) = AnyClass::get(c"WKWebView") else { return false };
+        unsafe { objc2::msg_send![object, isKindOfClass: web_view] }
+    }
+
+    fn shows_live_page(web_view: &AnyObject) -> bool {
+        let url: Option<Retained<AnyObject>> = unsafe { objc2::msg_send![web_view, URL] };
+        let scheme: Option<Retained<objc2_foundation::NSString>> =
+            url.and_then(|url| unsafe { objc2::msg_send![&*url, scheme] });
+        scheme.is_some_and(|scheme| scheme.to_string() == crate::live_pages::SCHEME)
+    }
+
+    fn first_responder(app: &AppHandle, label: &str) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
+        let ns_window = app.get_window(label)?.ns_window().ok()?;
+        let ns_window = unsafe { Retained::retain(ns_window.cast::<AnyObject>()) }?;
+        let responder: Option<Retained<AnyObject>> = unsafe { objc2::msg_send![&*ns_window, firstResponder] };
+        responder.map(|responder| (ns_window, responder))
     }
 
     fn send_to_web_view(app: &AppHandle, event: &NSEvent, label: &str) -> bool {
-        let Some(window) = app.get_webview_window(label) else { return false };
-        let Ok(ns_window) = window.ns_window() else { return false };
-        let Some(ns_window) = (unsafe { ns_window.cast::<AnyObject>().as_ref() }) else { return false };
-        let responder: *mut AnyObject = unsafe { objc2::msg_send![ns_window, firstResponder] };
-        let Some(responder) = (unsafe { responder.as_ref() }) else { return false };
-        let Some(web_view) = AnyClass::get(c"WKWebView") else { return false };
-        let is_web_view: bool = unsafe { objc2::msg_send![responder, isKindOfClass: web_view] };
-        if !is_web_view {
+        let Some((_, responder)) = first_responder(app, label) else { return false };
+        if !web_view_class(&responder) {
             return false;
         }
-        FORWARDED.with(|slot| *slot.borrow_mut() = Some(event.retain()));
-        let _: () = unsafe { objc2::msg_send![responder, keyDown: event] };
+        deliver(&responder, event);
         true
+    }
+
+    fn hand_to_app(app: &AppHandle, event: &NSEvent, label: &str) -> bool {
+        let Some((ns_window, responder)) = first_responder(app, label) else { return false };
+        if !web_view_class(&responder) || !shows_live_page(&responder) {
+            return false;
+        }
+        let parent: Option<Retained<AnyObject>> = unsafe { objc2::msg_send![&*responder, superview] };
+        let Some(parent) = parent else { return false };
+        let views: Retained<objc2_foundation::NSArray<AnyObject>> = unsafe { objc2::msg_send![&*parent, subviews] };
+        let Some(page) = views.iter().find(|view| web_view_class(view) && !shows_live_page(view)) else { return false };
+        let _: bool = unsafe { objc2::msg_send![&*ns_window, makeFirstResponder: &*page] };
+        deliver(&page, event);
+        true
+    }
+
+    fn deliver(web_view: &AnyObject, event: &NSEvent) {
+        FORWARDED.with(|slot| *slot.borrow_mut() = Some(event.retain()));
+        let _: () = unsafe { objc2::msg_send![web_view, keyDown: event] };
     }
 
     /// The key monitor of the app (once, at the start).
@@ -484,7 +590,7 @@ mod macos {
             let pointer = event.as_ptr();
             let event = unsafe { event.as_ref() };
             let Some(input) = input_of(event) else { return pointer };
-            if forward_fullscreen_escape(&handle, event) || forward_undo_chord(&handle, event, &input) {
+            if forward_fullscreen_escape(&handle, event) || forward_to_page(&handle, event, &input) {
                 return std::ptr::null_mut();
             }
             match app_window_label(&handle, event) {
@@ -548,6 +654,43 @@ mod tests {
         assert!(!is_undo_chord(&Input { control: true, ..press("z", false) }, 6));
         assert!(!is_undo_chord(&Input { meta: false, ..press("z", false) }, 6));
         assert!(!is_undo_chord(&release("z"), 6));
+    }
+
+    #[test]
+    fn close_and_reload_go_to_the_page_first() {
+        assert!(is_returned_chord(&press("w", false), 13));
+        assert!(is_returned_chord(&press("r", false), 15));
+        assert!(is_returned_chord(&Input { key: "ц".into(), ..press("w", false) }, 13), "another keyboard layout");
+        assert!(!is_returned_chord(&Input { shift: true, ..press("r", false) }, 15), "force reload");
+        assert!(!is_returned_chord(&press("c", false), 8));
+        assert!(!is_returned_chord(&release("w"), 13));
+    }
+
+    #[test]
+    fn the_remote_computer_gets_the_command_keys_except_the_ones_that_leave_it() {
+        for (key, code) in [("c", 8), ("x", 7), ("a", 0), ("r", 15), ("w", 13), (",", 43), (".", 47), ("t", 17)] {
+            assert!(is_remote_chord(&press(key, false), code), "{key}");
+        }
+        for (key, code) in [("q", 12), ("h", 4), ("m", 46), ("v", 9)] {
+            assert!(!is_remote_chord(&press(key, false), code), "{key}");
+        }
+        assert!(!is_remote_chord(&Input { alt: true, ..press("h", false) }, 4));
+        assert!(!is_remote_chord(&Input { control: true, ..press("f", false) }, 3));
+        assert!(is_remote_chord(&press("f", false), 3));
+        assert!(!is_remote_chord(&Input { shift: true, ..press("r", false) }, 15));
+    }
+
+    #[test]
+    fn a_live_page_hands_on_the_app_shortcuts_only() {
+        for (key, code) in [("k", 40), ("n", 45), ("/", 44), ("[", 33), ("ğ", 33), ("]", 30), ("1", 18), ("&", 18)] {
+            assert!(is_app_chord(&press(key, false), code), "{key}");
+        }
+        for (key, code) in [("n", 45), ("e", 14), ("o", 31), ("p", 35)] {
+            assert!(is_app_chord(&Input { shift: true, ..press(key, false) }, code), "{key}");
+        }
+        for (key, code) in [("c", 8), ("b", 11), ("s", 1), ("0", 29)] {
+            assert!(!is_app_chord(&press(key, false), code), "{key}");
+        }
     }
 
     #[test]

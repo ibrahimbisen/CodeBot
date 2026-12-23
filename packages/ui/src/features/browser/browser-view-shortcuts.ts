@@ -1,3 +1,5 @@
+import { shortcutCodeOfEvent, shortcutDigit } from "../settings/keyboard-shortcuts";
+
 export type BrowserShortcutPlatform = "mac" | "pc";
 
 export type BrowserViewCommand =
@@ -14,6 +16,7 @@ export type BrowserViewCommand =
 
 interface ShortcutKey {
   key: string;
+  code: string;
   metaKey: boolean;
   ctrlKey: boolean;
   altKey: boolean;
@@ -44,9 +47,11 @@ export function browserViewCommand(
   if (key === "w") return { kind: "close" };
   if (key === "l") return { kind: "focusAddress" };
   if (key === "r") return { kind: "reload" };
-  if (key === "[") return { kind: "back" };
-  if (key === "]") return { kind: "forward" };
-  if (/^[1-9]$/.test(key)) return { kind: "selectIndex", index: key === "9" ? "last" : Number(key) - 1 };
+  const place = shortcutCodeOfEvent(event);
+  if (place === "BracketLeft") return { kind: "back" };
+  if (place === "BracketRight") return { kind: "forward" };
+  const digit = shortcutDigit(event);
+  if (digit !== null) return { kind: "selectIndex", index: digit === 9 ? "last" : digit - 1 };
   return undefined;
 }
 

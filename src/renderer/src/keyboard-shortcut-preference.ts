@@ -1,5 +1,6 @@
 import type { AppTextKey } from "@codebot/i18n";
 import {
+  commandMatches,
   parseShortcutOverrides,
   resolveShortcut,
   type ShortcutChord,
@@ -8,7 +9,6 @@ import {
   type ShortcutKeyEvent,
   type ShortcutOverrides,
   serializeShortcutOverrides,
-  shortcutMatches,
   shortcutText,
   withShortcut,
 } from "@codebot/ui/features/settings/keyboard-shortcuts";
@@ -78,7 +78,7 @@ function currentShortcut(command: ShortcutCommand): ShortcutChord {
 }
 
 export function matchesShortcut(event: ShortcutKeyEvent, command: ShortcutCommand): boolean {
-  return shortcutMatches(event, currentShortcut(command));
+  return commandMatches(event, command, overrides(), shortcutEnvironment());
 }
 
 export function shortcutLabel(command: ShortcutCommand, translate: (key: AppTextKey) => string): string {

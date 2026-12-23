@@ -37,6 +37,7 @@ import { clearStorageUsageCache } from "../files/storage-usage";
 import { useSetup } from "../onboarding/onboarding-context";
 import { useSidebar } from "../sidebar/sidebar-context";
 import { usePresence } from "../team/team-context";
+import { inTerminal } from "../terminal/terminal-target";
 import { deleteCachedWorkflows, keepCachedWorkflows } from "../workflows/workflow-cache";
 import {
   deleteRemoteWorkspaceFrame,
@@ -420,8 +421,8 @@ const ServerScope = createSimpleContext({
       const handleGlobalSearchShortcut = (event: KeyboardEvent) => {
         if (
           !matchesShortcut(event, "globalSearch") ||
-          centralAuth().status !== "signed_in" ||
-          setupState()?.completed !== true
+          setupState()?.completed !== true ||
+          (event.defaultPrevented && inTerminal(event.target))
         ) {
           return;
         }
