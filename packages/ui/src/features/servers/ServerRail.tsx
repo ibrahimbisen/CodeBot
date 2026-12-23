@@ -421,6 +421,8 @@ export function ServerRail(props: ServerRailProps) {
               canRemove={props.canRemove}
               onHide={props.onHide}
               canHide={props.canHide}
+              onOpenRemoteWindow={props.onOpenRemoteWindow}
+              canOpenRemoteWindow={props.canOpenRemoteWindow}
               onSetMuted={props.onSetMuted}
               onOpenNotificationSettings={props.onOpenNotificationSettings}
               stacked={props.stacked}
@@ -477,6 +479,8 @@ export function ServerRail(props: ServerRailProps) {
                     canRemove={props.canRemove}
                     onHide={props.onHide}
                     canHide={props.canHide}
+                    onOpenRemoteWindow={props.onOpenRemoteWindow}
+                    canOpenRemoteWindow={props.canOpenRemoteWindow}
                     onSetMuted={props.onSetMuted}
                     onOpenNotificationSettings={props.onOpenNotificationSettings}
                     stacked={props.stacked}
@@ -705,6 +709,8 @@ function ServerRailButton(
                 canRemove={props.canRemove}
                 onHide={props.onHide}
                 canHide={props.canHide}
+                onOpenRemoteWindow={props.onOpenRemoteWindow}
+                canOpenRemoteWindow={props.canOpenRemoteWindow}
               />
               <Show when={props.stacked}>
                 {(layout) => (

@@ -342,7 +342,11 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
             })
             // The groups' events for the main window only (`mainWindow.webContents.send` in Electron).
             .with_main_window_events(core::renderer_events(move |channel, value| {
-                let _ = shell::emit_to_main_window(&main_window_events, &channel, value);
+                let _ = if channel == shell::REMOTE_DESKTOP_EVENT {
+                    shell::emit_to_remote_desktop_windows(&main_window_events, &channel, value)
+                } else {
+                    shell::emit_to_main_window(&main_window_events, &channel, value)
+                };
             })),
         core::renderer_events(move |channel, value| {
             // A new interface size zooms the app windows (`applyInterfaceSize`) and a new appearance sets the system
@@ -625,7 +629,14 @@ fn main() {
             title_bar::shell_window_maximize_place,
             features::remote_fullscreen::shell_remote_fullscreen_session,
             features::remote_fullscreen::shell_remote_fullscreen_set,
-            features::remote_fullscreen::shell_remote_fullscreen_bar
+            features::remote_fullscreen::shell_remote_fullscreen_bar,
+            features::remote_window::shell_remote_window_open,
+            features::remote_window::shell_remote_window_start,
+            features::remote_window::shell_remote_window_focus,
+            features::remote_window::shell_remote_window_ready,
+            features::remote_window::shell_remote_window_fit,
+            features::remote_window::shell_remote_window_return,
+            features::remote_window::shell_remote_window_close
         ])))
         .build(context)
         .expect("error while building the Tauri shell");

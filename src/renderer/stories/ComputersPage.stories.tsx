@@ -141,6 +141,7 @@ function Preview(props: Partial<ComputersPageViewProps>) {
         opening={props.opening ?? null}
         onBack={fn()}
         onOpen={fn()}
+        onOpenWindow={fn()}
         onUsageHandoff={fn()}
         onTurnOn={fn()}
         onSettingsOpen={fn()}

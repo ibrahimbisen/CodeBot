@@ -16,6 +16,8 @@ use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime, WebviewUrl, Webvi
 pub const MAIN_LABEL: &str = "main";
 /// The start of every chat window's label ([`chat_label`]).
 pub const CHAT_PREFIX: &str = "chat-";
+pub const REMOTE_WINDOW_PREFIX: &str = "remote-window-";
+pub const REMOTE_DESKTOP_EVENT: &str = "remote-desktop:event";
 pub const PAGE_WINDOW_PREFIX: &str = codebot_core::channels::live_pages::api::surfaces::PAGE_WINDOW_PREFIX;
 /// The Tauri event that carries the app's IPC events (`{channel, value}`; `ipcRenderer.on` in `web/src/electron-shim.ts`).
 pub const IPC_EVENT: &str = "codebot://ipc";
@@ -243,11 +245,8 @@ pub fn announce_chat_windows(app: &AppHandle) {
     let _ = emit_to_main_window(app, "app:chat-windows", json!(targets));
 }
 
-/// True for the windows that get the app's events: the main window and the chat windows, as Electron's `appWindows()`
-/// (`src/main/renderer-forwarders.ts`). The island, dock and Picture in Picture windows get only the events that their
-/// controllers send to them (`overlays`, with `emit_to`).
 pub fn is_app_window(label: &str) -> bool {
-    label == MAIN_LABEL || label.starts_with(CHAT_PREFIX)
+    label == MAIN_LABEL || label.starts_with(CHAT_PREFIX) || label.starts_with(REMOTE_WINDOW_PREFIX)
 }
 
 pub fn zooms(label: &str) -> bool {
@@ -493,6 +492,14 @@ pub fn emit_to_main_window<R: Runtime>(
     value: Value,
 ) -> tauri::Result<()> {
     send_event(app, channel, value, |label| label == MAIN_LABEL)
+}
+
+pub fn emit_to_remote_desktop_windows<R: Runtime>(
+    app: &(impl Emitter<R> + Manager<R>),
+    channel: &str,
+    value: Value,
+) -> tauri::Result<()> {
+    send_event(app, channel, value, |label| label == MAIN_LABEL || label.starts_with(REMOTE_WINDOW_PREFIX))
 }
 
 /// Sends an app event to one window (`sendToRenderer(window, ...)` of Electron).

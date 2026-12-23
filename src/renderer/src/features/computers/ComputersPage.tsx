@@ -54,8 +54,12 @@ export function ComputersPage(): JSX.Element {
   const windowPage = useWindowPage();
   const advanced = useAdvancedFeatures();
   const { servers, activeServer, refreshServers, setServerUsageHandoff } = useServers();
-  const { openRemoteDesktopWorkspace, remoteDesktopConnectingServerId, changeRemoteStreamSettings } =
-    useRemoteDesktop();
+  const {
+    openRemoteDesktopWorkspace,
+    openRemoteDesktopWindow,
+    remoteDesktopConnectingServerId,
+    changeRemoteStreamSettings,
+  } = useRemoteDesktop();
   const { openServerSettings, requestLeaveServer, requestRestartServer } = useServerSettings();
   const updates = useUpdates();
   const headerFrame = createPageHeaderFrame();
@@ -257,6 +261,7 @@ export function ComputersPage(): JSX.Element {
       frame={headerFrame()}
       onBack={windowPage.closeComputers}
       onOpen={(serverId, trigger) => void openRemoteDesktopWorkspace(serverId, trigger)}
+      onOpenWindow={openRemoteDesktopWindow ? (serverId) => void openRemoteDesktopWindow(serverId) : undefined}
       onTurnOn={() => void turnOn()}
       onUsageHandoff={(serverId, on) =>
         void setServerUsageHandoff(serverId, on).catch((error: unknown) =>

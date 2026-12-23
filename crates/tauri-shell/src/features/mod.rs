@@ -34,6 +34,7 @@ pub mod power;
 pub mod protocols;
 pub mod remote_fullscreen;
 pub mod remote_fullscreen_bar;
+pub mod remote_window;
 pub mod renderer_recovery;
 pub mod run_marker;
 pub mod single_instance;

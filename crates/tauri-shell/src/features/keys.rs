@@ -109,6 +109,10 @@ pub fn is_remote_chord(input: &Input, key_code: u16) -> bool {
     !(hide || minimize || full_screen || force_reload || paste)
 }
 
+pub fn is_close_remote_window_chord(input: &Input, key_code: u16) -> bool {
+    input.key_down && input.meta && input.shift && !input.control && !input.alt && is_letter(input, key_code, "w", 13)
+}
+
 pub fn is_app_chord(input: &Input, key_code: u16) -> bool {
     if !input.key_down || !input.meta || input.control || input.alt {
         return false;
@@ -498,6 +502,19 @@ mod macos {
 
     const KEY_CODE_ESCAPE: u16 = 53;
 
+    fn close_remote_window(app: &AppHandle, event: &NSEvent, input: &Input) -> bool {
+        if event.r#type() != NSEventType::KeyDown || !super::is_close_remote_window_chord(input, event.keyCode()) {
+            return false;
+        }
+        let Some(label) = window_label(app, event).filter(|label| label.starts_with(shell::REMOTE_WINDOW_PREFIX)) else {
+            return false;
+        };
+        if let Some(window) = app.get_window(&label) {
+            let _ = window.close();
+        }
+        true
+    }
+
     fn forward_fullscreen_escape(app: &AppHandle, event: &NSEvent) -> bool {
         if event.r#type() != NSEventType::KeyDown || event.keyCode() != KEY_CODE_ESCAPE {
             return false;
@@ -603,6 +620,9 @@ mod macos {
             let pointer = event.as_ptr();
             let event = unsafe { event.as_ref() };
             let Some(input) = input_of(event) else { return pointer };
+            if close_remote_window(&handle, event, &input) {
+                return std::ptr::null_mut();
+            }
             if forward_fullscreen_escape(&handle, event) || forward_to_page(&handle, event, &input) {
                 return std::ptr::null_mut();
             }

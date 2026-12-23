@@ -1,10 +1,12 @@
 import type { RemoteDesktopConnectResult, RemoteDesktopErrorCode, RemoteDesktopSession } from "@codebot/contracts/ipc";
+import { classifyFailure } from "@codebot/telemetry";
 import {
   type RemoteStreamSettings,
   sameRemoteStream,
 } from "@codebot/ui/features/remote-desktop/remote-stream-settings";
 import { currentText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, flush, onSettled, untrack } from "solid-js";
+import { actionToast } from "../../action-toast";
 import { desktopAnalytics } from "../../analytics";
 import { usePlatform } from "../../platform";
 import { createSimpleContext } from "../../simple-context";
@@ -19,6 +21,7 @@ import {
   serverAway,
 } from "./remote-desktop-reconnect";
 import { remoteStreamSettings, saveRemoteStreamSettings } from "./remote-stream-preference";
+import { tauriRemoteWindowHost } from "./tauri-remote-window";
 
 /** A host answer that a new try does not change: the person said no, or the host cannot take the session. */
 const FINAL_REFUSALS: readonly RemoteDesktopErrorCode[] = [
@@ -32,6 +35,7 @@ const RemoteDesktop = createSimpleContext({
   init: () => {
     const platform = usePlatform();
     const { servers, activeServer } = useServers();
+    const windowHost = tauriRemoteWindowHost();
     const [remoteDesktopSessions, setRemoteDesktopSessions] = createSignal<RemoteDesktopSession[]>([]);
     const [remoteDesktopWorkspaceServerId, setRemoteDesktopWorkspaceServerId] = createSignal<string | null>(null);
     const [remoteDesktopWorkspaceVisible, setRemoteDesktopWorkspaceVisible] = createSignal(false);
@@ -292,6 +296,7 @@ const RemoteDesktop = createSimpleContext({
       ) {
         return;
       }
+      if (windowHost && (await windowHost.focus(serverId))) return;
       if (!reconnecting) stopRemoteDesktopReconnect();
 
       remoteDesktopRestoreTarget = trigger;
@@ -357,6 +362,36 @@ const RemoteDesktop = createSimpleContext({
       if (restoreFocus) restoreRemoteDesktopFocus();
       else remoteDesktopRestoreTarget = null;
     }
+    async function releaseRemoteDesktop(serverId: string): Promise<void> {
+      if (remoteDesktopWorkspaceServerId() === serverId) await disconnectRemoteDesktopWorkspace();
+      const left = latestRemoteDesktopSession(serverId);
+      if (left) await disconnectRemoteDesktop(left.id);
+    }
+
+    async function takeRemoteDesktop(serverId: string): Promise<void> {
+      const sessions = await remoteDesktopPort().remoteDesktop.list();
+      setRemoteDesktopSessions(sessions);
+      for (const session of sessions.filter((item) => item.serverId === serverId))
+        await disconnectRemoteDesktop(session.id);
+      flush();
+      await openRemoteDesktopWorkspace(serverId, document.body);
+    }
+
+    async function openRemoteDesktopWindow(serverId: string): Promise<void> {
+      if (!windowHost) return;
+      const name = servers().find((server) => server.id === serverId)?.name ?? serverId;
+      try {
+        if ((await windowHost.open(serverId, name)) !== "ready") return;
+        await releaseRemoteDesktop(serverId);
+        await windowHost.start(serverId);
+      } catch (error) {
+        actionToast.error(currentText().t("remoteDesktop.window.openError", { name }), {
+          error,
+          report: { operation: "team", source: "action", cause_code: classifyFailure(error) },
+        });
+      }
+    }
+
     async function changeRemoteStreamSettings(serverId: string, settings: RemoteStreamSettings): Promise<void> {
       const before = remoteStreamSettings(serverId);
       saveRemoteStreamSettings(serverId, settings);
@@ -441,6 +476,12 @@ const RemoteDesktop = createSimpleContext({
       },
     );
 
+    onSettled(() =>
+      windowHost?.onReturn(
+        (serverId) => void openRemoteDesktopWorkspace(serverId, document.body).catch(() => undefined),
+      ),
+    );
+
     onSettled(() => {
       if (platform.landingPreview) return;
       const unsubscribe = remoteDesktopPort().remoteDesktop.onEvent((sessions) =>
@@ -462,6 +503,8 @@ const RemoteDesktop = createSimpleContext({
       remoteDesktopConnectionError,
       remoteDesktopConnectionErrorCode,
       openRemoteDesktopWorkspace,
+      openRemoteDesktopWindow: windowHost ? openRemoteDesktopWindow : undefined,
+      takeRemoteDesktop,
       hideRemoteDesktopWorkspace,
       reportRemoteDesktopViewerFailed,
       reportRemoteDesktopViewerState,
