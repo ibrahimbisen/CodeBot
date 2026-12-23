@@ -804,6 +804,13 @@ fn clamped_subagents(list: &[Value]) -> Value {
         if fields.get("background") == Some(&Value::Bool(true)) {
             out.insert("background".into(), Value::Bool(true));
         }
+        if ident(fields.get("parentId")) && fields["parentId"] != fields["id"] {
+            out.insert("parentId".into(), fields["parentId"].clone());
+        }
+        let model = nullable_text(fields.get("model"), 80, true);
+        if !model.is_null() {
+            out.insert("model".into(), model);
+        }
         result.push(Value::Object(out));
     }
     Value::Array(result)
