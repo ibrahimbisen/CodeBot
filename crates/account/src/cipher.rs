@@ -21,6 +21,9 @@ pub trait SessionCipher: Send + Sync {
     fn decrypt(&self, sealed: &[u8]) -> Result<String, AuthError>;
     /// `secretStorage().madeKeyFile()`: this process made a new key file.
     fn keyring_changed(&self) -> bool;
+    fn store_silent(&self) -> bool {
+        false
+    }
 }
 
 /// The app's cipher: Electron's `safeStorage` key and `<userData>/secret-storage.key`, the same bytes as Electron.
@@ -74,6 +77,10 @@ impl SessionCipher for AppSessionCipher {
         let result = self.cipher.decrypt(sealed).map_err(|error| AuthError::Message(error.message));
         self.note_key_file();
         result
+    }
+
+    fn store_silent(&self) -> bool {
+        self.cipher.store_silent()
     }
 
     fn keyring_changed(&self) -> bool {

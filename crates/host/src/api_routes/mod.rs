@@ -45,6 +45,7 @@ pub mod member_prefs;
 pub mod message_cut;
 pub mod project_sharing;
 pub mod projects;
+pub mod peers;
 pub mod provider_accounts;
 pub mod provider_settings;
 pub mod push;
@@ -514,6 +515,7 @@ impl RouteServices {
         if self.chat_agents.get().is_some() {
             served.insert(files::ATTACHMENT_PREVIEW_CAPABILITY.to_string());
             served.extend(agents::CAPABILITIES.iter().map(|name| (*name).to_string()));
+            served.insert(peers::CAPABILITY.to_string());
             served.extend(channels::CAPABILITIES.iter().map(|name| (*name).to_string()));
             served.extend(channel_people::CAPABILITIES.iter().map(|name| (*name).to_string()));
             if self.chat_invites.get().is_some() {
@@ -732,6 +734,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = chat_more::route_chat_more(request, self, view).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = peers::route_peers(request, self.chat_agents.get(), view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = channel_people::route_channel_people(request, self.chat_agents.get(), view).await? {

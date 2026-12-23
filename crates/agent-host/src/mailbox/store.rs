@@ -494,6 +494,11 @@ impl MailboxStore {
         if super::state::no_reply(message) {
             public.insert("expectsReply".into(), json!(false));
         }
+        for key in ["peers", "peerHop"] {
+            if let Some(value) = message.get(key) {
+                public.insert(key.into(), value.clone());
+            }
+        }
         let position = if public_status == "queued" {
             match positions {
                 Some(positions) => positions.get(s(delivery, "id")).map_or(Value::Null, |p| json!(p)),

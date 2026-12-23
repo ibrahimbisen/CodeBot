@@ -204,6 +204,7 @@ pub struct AgentHost {
     /// a provider off run one at a time.
     endpoints: crate::custom_endpoints::CustomEndpoints,
     step_details: crate::step_details::StepDetails,
+    peers: crate::peers::PeerState,
 }
 
 /// `#mcp.redact`: a text with the MCP gateway's secret values hidden.
@@ -296,6 +297,7 @@ impl AgentHost {
             start_requested: std::sync::atomic::AtomicBool::new(false),
             endpoints: crate::custom_endpoints::CustomEndpoints::default(),
             step_details,
+            peers: crate::peers::PeerState::default(),
         });
         host.providers.attach_host(&host);
         host.providers.set_accounts_folder(&host.config.user_data);
@@ -654,6 +656,10 @@ impl AgentHost {
     /// `#drain.scheduleDrain(agentId)`: the drain scheduler looks at the agent's queue soon. Before the drain route
     /// is set, nothing drains (no engine runs).
     pub fn schedule_drain(self: &Arc<Self>, agent_id: &str) {
+        if crate::mailbox::peers::is_address(agent_id) {
+            self.peers.wake();
+            return;
+        }
         match self.schedule_drain.get() {
             Some(schedule) => schedule(self, agent_id),
             None => tracing::debug!(agent_id, "A drain was asked for before the drain route was set."),
@@ -668,6 +674,10 @@ impl AgentHost {
     /// The file history of the provider threads ([`crate::file_history`]).
     pub fn step_details(&self) -> &crate::step_details::StepDetails {
         &self.step_details
+    }
+
+    pub fn peers(&self) -> &crate::peers::PeerState {
+        &self.peers
     }
 
     pub fn file_history(&self) -> &crate::file_history::FileHistory {

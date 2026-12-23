@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use codebot_team::server::SocketSender;
 use serde_json::{Value, json};
 
 use super::{FrameOut, RemoteScreenGateway, ScreenPort};
@@ -58,6 +59,20 @@ impl LockedNotice {
         if self.0.take().is_some() {
             out.sender.send_text(json!({ "type": "locked", "locked": false }).to_string());
         }
+    }
+}
+
+const LOCK_PART_PAUSE: Duration = Duration::from_secs(2);
+
+pub(super) async fn tell_lock_part(port: Arc<dyn ScreenPort>, sender: SocketSender) {
+    let mut told = None;
+    while sender.is_open() {
+        let message = port.lock_part_notice();
+        if message != told {
+            sender.send_text(json!({ "type": "lockPart", "message": message }).to_string());
+            told = message;
+        }
+        tokio::time::sleep(LOCK_PART_PAUSE).await;
     }
 }
 

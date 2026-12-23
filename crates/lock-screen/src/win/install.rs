@@ -18,9 +18,12 @@ use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::core::{PCWSTR, PWSTR, w};
 
 use super::caller::full_path;
+use super::package::{folder_of_the_app, open_plain, program_hash};
+use super::update::{remove_leftovers, write_record};
 use super::people::{elevated, user_of_this_session};
 use super::signature::{hash_of, publisher_of};
 use super::{allowed_now, code_of, installed_folder, text_of, wide};
+use crate::release::Version;
 use crate::rules::{ALLOWED_FILE, APP_PROGRAM, Allowed, FOLDER_NAME, Proof, SERVICE_NAME, SERVICE_PROGRAM, policy_after_removal, policy_with_services, service_access};
 
 const STOP_PATIENCE: Duration = Duration::from_secs(20);
@@ -175,6 +178,12 @@ fn make_service(manager: &Service, existing: Option<Service>, program: &Path) ->
     Ok(service)
 }
 
+fn release_of(app: &Path) -> Option<Version> {
+    let listed = program_hash(&open_plain(app)?)?;
+    let package = folder_of_the_app(app.parent()?).package?;
+    (package.release.hash_of(APP_PROGRAM) == Some(listed.as_str())).then_some(package.release.version)
+}
+
 pub(crate) fn install() -> Result<(), String> {
     let own = own_program()?;
     let folder = installed_folder().ok_or("the Program Files folder was not found")?;
@@ -184,7 +193,9 @@ pub(crate) fn install() -> Result<(), String> {
     let app = own.with_file_name(APP_PROGRAM);
     let user = user_of_this_session().ok_or("the Windows user of this session was not found")?;
     let earlier = allowed_now().map_or_else(policy, |known| known.earlier_policy);
-    let allowed = Allowed { user: user.clone(), app: full_path(&app).ok_or("the app was not found")?, proof: proof_of(&app)?, earlier_policy: earlier };
+    let app = PathBuf::from(full_path(&app).ok_or("the app was not found")?);
+    let floor = Some(release_of(&app).unwrap_or_default());
+    let allowed = Allowed { user: user.clone(), app: app.to_str().ok_or("the path of the app is not text")?.to_string(), proof: proof_of(&app)?, floor, earlier_policy: earlier };
     let manager = manager()?;
     let existing = open(&manager)?;
     if let Some(service) = &existing {
@@ -199,8 +210,7 @@ pub(crate) fn install() -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    let record = serde_json::to_vec_pretty(&allowed.to_json()).map_err(|error| error.to_string())?;
-    std::fs::write(folder.join(ALLOWED_FILE), record).map_err(|error| error.to_string())?;
+    write_record(&folder, &allowed)?;
     let log = log_key();
     let messages = wide(LOG_FILE);
     set_value(PCWSTR(log.as_ptr()), w!("EventMessageFile"), REG_EXPAND_SZ, messages.as_ptr().cast(), messages.len() * 2)?;
@@ -244,6 +254,7 @@ pub(crate) fn remove() -> Result<(), String> {
     if !folder.exists() {
         return Ok(());
     }
+    remove_leftovers(&folder);
     std::fs::remove_file(folder.join(ALLOWED_FILE)).or_else(|error| if error.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(error.to_string()) })?;
     let program = folder.join(SERVICE_PROGRAM);
     let own = own_program()?;

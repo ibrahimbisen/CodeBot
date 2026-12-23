@@ -109,6 +109,7 @@ export * from "./ipc-notifications";
 export * from "./ipc-onepassword-connector";
 export * from "./ipc-opencode-server";
 export * from "./ipc-password-managers";
+export * from "./ipc-peer-messages";
 export * from "./ipc-project-scaffold";
 export * from "./ipc-projects";
 export * from "./ipc-prompt-cache";

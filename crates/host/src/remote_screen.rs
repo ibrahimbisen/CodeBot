@@ -149,6 +149,9 @@ pub trait ScreenPort: Send + Sync {
         let _ = owner;
         self.locked_message()
     }
+    fn lock_part_notice(&self) -> Option<String> {
+        None
+    }
     fn secure_screen(&self) -> bool {
         false
     }
@@ -1212,6 +1215,9 @@ async fn stream_loop(
     let _ = tokio::time::timeout(HELLO_PATIENCE, choices.wait_for(Option::is_some)).await;
     let mut video_failed = false;
     let mut notice = secure::LockedNotice::default();
+    if out.owner {
+        tokio::spawn(secure::tell_lock_part(Arc::clone(&port), out.sender.clone()));
+    }
     while out.sender.is_open() {
         if port.screen_locked() {
             if !secure::locked_loop(&gateway, &port, &mut out, &mut notice).await {
@@ -1783,6 +1789,10 @@ const receiveText = (message) => {
   if (message.type === "clipboard") receiveCopy(message);
   else if (message.type === "alive") send({ type: "alive" });
   else if (message.type === "pong" && typeof message.t === "number") stats.rtt = Math.max(0, performance.now() - message.t);
+  else if (message.type === "lockPart") {
+    const text = typeof message.message === "string" ? message.message.slice(0, 300) : undefined;
+    try { parent.postMessage({ source: "codebot-moonlight", type: "viewer-lock-part", sessionId: ID, message: text }, "*"); } catch {}
+  }
   else if (message.type === "locked") {
     const locked = message.locked === true;
     // In the app the parent page shows the notice with the saved name; the page shows its own text only alone.

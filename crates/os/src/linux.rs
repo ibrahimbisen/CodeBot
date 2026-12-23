@@ -14,9 +14,12 @@
 //! (the Rust workflow starts a session bus and an unlocked gnome-keyring). Not run on real hardware by this work:
 //! see 69bec9a41:docs/rust-migration/status/core-shell.md.
 
+use crate::secret_bus::{self, ANSWER_LIMIT, PROMPT_LIMIT};
 use crate::secrets::SecretError;
-use secret_service::{EncryptionType, Error as ServiceError, Item, SecretService};
+use secret_service::{Error as ServiceError, Item, SecretService};
 use std::collections::HashMap;
+use std::future::Future;
+use std::time::Duration;
 
 /// Attribute the app sets on its own items so a user can find them in Seahorse or KWalletManager.
 pub const APPLICATION: &str = "OpenBot Code";
@@ -43,13 +46,16 @@ fn is_own_item(attributes: &HashMap<String, String>) -> bool {
 
 async fn connect() -> Result<SecretService<'static>, SecretError> {
     crate::system_key_store::check().map_err(SecretError::Unavailable)?;
-    // `Dh` encrypts the secret on the bus. Providers without it fail here and the caller falls back.
-    SecretService::connect(EncryptionType::Dh).await.map_err(|error| SecretError::Unavailable(error.to_string()))
+    secret_bus::connect().await.map_err(|refusal| SecretError::Unavailable(refusal.to_string()))
+}
+
+async fn answered<T>(limit: Duration, call: impl Future<Output = Result<T, ServiceError>>) -> Result<T, SecretError> {
+    secret_bus::within(limit, call).await.map_err(|refusal| SecretError::Unavailable(refusal.to_string()))?.map_err(failed)
 }
 
 async fn secret_text(item: &Item<'_>) -> Result<String, SecretError> {
-    item.ensure_unlocked().await.map_err(failed)?;
-    let bytes = item.get_secret().await.map_err(failed)?;
+    answered(PROMPT_LIMIT, item.ensure_unlocked()).await?;
+    let bytes = answered(ANSWER_LIMIT, item.get_secret()).await?;
     String::from_utf8(bytes).map_err(|_| SecretError::Decrypt)
 }
 
@@ -65,18 +71,17 @@ impl SecretServiceStore {
 
     pub async fn set(&self, account: &str, value: &str) -> Result<(), SecretError> {
         let bus = connect().await?;
-        let collection = bus.get_default_collection().await.map_err(failed)?;
-        collection.ensure_unlocked().await.map_err(failed)?;
-        collection
-            .create_item(&label(&self.service, account), attributes(&self.service, account), value.as_bytes(), true, CONTENT_TYPE)
-            .await
-            .map_err(failed)?;
+        let collection = answered(ANSWER_LIMIT, bus.get_default_collection()).await?;
+        answered(PROMPT_LIMIT, collection.ensure_unlocked()).await?;
+        let label = label(&self.service, account);
+        let create = collection.create_item(&label, attributes(&self.service, account), value.as_bytes(), true, CONTENT_TYPE);
+        answered(PROMPT_LIMIT, create).await?;
         Ok(())
     }
 
     pub async fn get(&self, account: &str) -> Result<Option<String>, SecretError> {
         let bus = connect().await?;
-        let found = bus.search_items(attributes(&self.service, account)).await.map_err(failed)?;
+        let found = answered(ANSWER_LIMIT, bus.search_items(attributes(&self.service, account))).await?;
         match found.unlocked.first().or(found.locked.first()) {
             Some(item) => Ok(Some(secret_text(item).await?)),
             None => Ok(None),
@@ -86,11 +91,11 @@ impl SecretServiceStore {
     /// Returns whether an entry existed.
     pub async fn delete(&self, account: &str) -> Result<bool, SecretError> {
         let bus = connect().await?;
-        let found = bus.search_items(attributes(&self.service, account)).await.map_err(failed)?;
+        let found = answered(ANSWER_LIMIT, bus.search_items(attributes(&self.service, account))).await?;
         let mut deleted = false;
         for item in found.unlocked.iter().chain(found.locked.iter()) {
-            item.ensure_unlocked().await.map_err(failed)?;
-            item.delete().await.map_err(failed)?;
+            answered(PROMPT_LIMIT, item.ensure_unlocked()).await?;
+            answered(PROMPT_LIMIT, item.delete()).await?;
             deleted = true;
         }
         Ok(deleted)
@@ -101,9 +106,9 @@ impl SecretServiceStore {
 /// such item (the blobs are then `v10`, which use the fixed password "peanuts").
 pub async fn chromium_safe_storage_password(application: &str) -> Result<Option<String>, SecretError> {
     let bus = connect().await?;
-    let found = bus.search_items(HashMap::from([("application", application)])).await.map_err(failed)?;
+    let found = answered(ANSWER_LIMIT, bus.search_items(HashMap::from([("application", application)]))).await?;
     for item in found.unlocked.iter().chain(found.locked.iter()) {
-        if !is_own_item(&item.get_attributes().await.map_err(failed)?) {
+        if !is_own_item(&answered(ANSWER_LIMIT, item.get_attributes()).await?) {
             return Ok(Some(secret_text(item).await?));
         }
     }

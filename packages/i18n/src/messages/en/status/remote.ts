@@ -16,10 +16,16 @@ export const messages = defineMessages("status.remote", {
     "The Windows session on {name} is disconnected. Sign in at that PC, or connect its console session again.",
   "status.remote.windowsNoMonitor":
     "{name} has no monitor. Connect a monitor or an HDMI dummy plug to its graphics card, or install a virtual display.",
+  "status.remote.windowsAdminPromptOff":
+    "Windows asks for permission on {name}. CodeBot cannot show it until you turn on “Allow access when this computer is locked” at that PC: CodeBot > Server Settings > Remote desktop.",
+  "status.remote.windowsAdminPromptUpdate":
+    "Windows asks for permission on {name}. CodeBot cannot show it until you press Update at that PC: CodeBot > Server Settings > Remote desktop > Update.",
+  "status.remote.windowsLockScreenPartOff":
+    "Lock screen part on {name} is off: press Update at that PC (CodeBot > Server Settings > Remote desktop).",
   "status.remote.windowsLockScreenOff":
     "{name} shows its lock screen or an admin prompt. To control it from here, go to that PC once: CodeBot > Server Settings > Remote desktop > turn on “Allow access when this computer is locked”.",
   "status.remote.windowsLockScreenUpdate":
-    "{name} shows its lock screen or an admin prompt. Its lock screen part needs an update at that PC: CodeBot > Server Settings > Remote desktop > Update.",
+    "{name} shows its lock screen or an admin prompt. CodeBot cannot show it until you press Update at that PC: CodeBot > Server Settings > Remote desktop > Update.",
   "status.remote.windowsLockScreenOwnerOnly":
     "{name} shows its lock screen or an admin prompt. Only the owner of this server can control it. The picture comes back after that.",
   "status.remote.windowsLockScreenOtherUser":

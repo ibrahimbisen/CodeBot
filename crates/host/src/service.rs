@@ -898,6 +898,15 @@ impl HostService {
         Ok(self.status_value())
     }
 
+    pub async fn peer_account_host_id(&self) -> Option<String> {
+        if self.options.password_owner {
+            return None;
+        }
+        let user = self.signed_in_user().await.ok()?;
+        self.store.lock().assert_owner_account(&user).ok()?;
+        self.identity().map(|identity| identity.server_id)
+    }
+
     /// `rotateIdentityKey()`.
     pub async fn rotate_identity_key(self: &Arc<Self>) -> HostResult<Value> {
         let _operation = self.operation();

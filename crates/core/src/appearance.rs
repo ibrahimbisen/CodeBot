@@ -508,6 +508,10 @@ impl State {
     }
 }
 
+fn changes_a_palette(event: &notify::Result<notify::Event>) -> bool {
+    !matches!(event, Ok(event) if event.kind.is_access())
+}
+
 /// The appearance service of one data folder (`AppearanceService`).
 pub struct Appearance {
     path: PathBuf,
@@ -645,7 +649,9 @@ impl Appearance {
         let watch = tokio::task::spawn_blocking(move || -> notify::Result<notify::RecommendedWatcher> {
             std::fs::create_dir_all(&folder).map_err(notify::Error::io)?;
             let mut watcher = notify::recommended_watcher(move |event| {
-                let _ = changes.send(event);
+                if changes_a_palette(&event) {
+                    let _ = changes.send(event);
+                }
             })?;
             notify::Watcher::watch(&mut watcher, &folder, notify::RecursiveMode::NonRecursive)?;
             Ok(watcher)
@@ -688,6 +694,18 @@ impl Appearance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_of_a_palette_file_is_not_a_change() {
+        use notify::event::{AccessKind, AccessMode, CreateKind, DataChange, ModifyKind};
+        let event = |kind| Ok(notify::Event::new(kind));
+        for read in [AccessKind::Open(AccessMode::Any), AccessKind::Close(AccessMode::Read), AccessKind::Read] {
+            assert!(!changes_a_palette(&event(notify::EventKind::Access(read))), "{read:?}");
+        }
+        assert!(changes_a_palette(&event(notify::EventKind::Create(CreateKind::File))));
+        assert!(changes_a_palette(&event(notify::EventKind::Modify(ModifyKind::Data(DataChange::Any)))));
+        assert!(changes_a_palette(&Err(notify::Error::generic("gone"))));
+    }
 
     fn fixture() -> Value {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/appearance.json");

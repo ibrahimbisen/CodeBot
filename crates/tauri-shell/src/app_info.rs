@@ -124,13 +124,32 @@ pub fn software_rendering(os: &str, variable: impl Fn(&str) -> Option<String>) -
     os == "linux" && (set("WEBKIT_DISABLE_COMPOSITING_MODE") || set("LIBGL_ALWAYS_SOFTWARE"))
 }
 
+pub const DRAWS_ON_CPU_SCRIPT: &str = "window.__CODEBOT_DRAWS_ON_CPU__ = true;";
+
+pub fn draws_on_cpu() -> bool {
+    static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ANSWER.get_or_init(|| {
+        software_rendering(std::env::consts::OS, |name| std::env::var(name).ok())
+            || (cfg!(target_os = "linux") && !gpu_node_opens(std::path::Path::new("/dev/dri")))
+    })
+}
+
+fn gpu_node_opens(folder: &std::path::Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
+            .any(|entry| std::fs::OpenOptions::new().read(true).write(true).open(entry.path()).is_ok())
+    })
+}
+
 /// The facts of this app and system now.
 pub fn facts(app: &AppHandle) -> Result<Facts, String> {
     Ok(Facts {
         version: app.package_info().version.to_string(),
         platform: platform()?,
         variant: crate::features::app_variant(),
-        software_rendering: software_rendering(std::env::consts::OS, |name| std::env::var(name).ok()),
+        software_rendering: draws_on_cpu(),
         hour_cycle: system_hour_cycle(),
         above_apps_support: crate::overlays::above_apps_support(),
         dynamic_island_available: crate::overlays::island_available(),
@@ -153,6 +172,16 @@ mod tests {
             dynamic_island_available: true,
             tall_window_buttons: false,
         }
+    }
+
+    #[test]
+    fn only_an_openable_render_node_is_a_gpu() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(!gpu_node_opens(&folder.path().join("missing")));
+        std::fs::write(folder.path().join("card0"), b"").unwrap();
+        assert!(!gpu_node_opens(folder.path()));
+        std::fs::write(folder.path().join("renderD128"), b"").unwrap();
+        assert!(gpu_node_opens(folder.path()));
     }
 
     #[test]

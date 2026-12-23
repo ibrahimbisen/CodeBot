@@ -159,6 +159,7 @@ interface ComposerEditorProps {
     remaining: string | undefined,
   ) => void;
   everyoneMention?: boolean | undefined;
+  onMentionOpen?: (() => void) | undefined;
   dictation?: { text: string; final: boolean };
 }
 
@@ -243,8 +244,14 @@ export function ComposerEditor(props: ComposerEditorProps) {
     { mount: undefined, bottom: 0 },
     { equals: (previous, next) => previous.mount === next.mount && previous.bottom === next.bottom },
   );
+  const matchingPeerAgents = createMemo(() =>
+    rankAgentMentions(
+      props.agents.filter((agent) => agent.peer),
+      mention()?.query ?? "",
+    ),
+  );
   const matchingAgents = createMemo(() => {
-    const others = props.agents.filter((agent) => agent.id !== props.agentId);
+    const others = props.agents.filter((agent) => agent.id !== props.agentId && !agent.peer);
     return rankAgentMentions(others, mention()?.query ?? "");
   });
   const matchingPeople = createMemo(() => {
@@ -407,6 +414,14 @@ export function ComposerEditor(props: ComposerEditorProps) {
           ...(matchesEveryone() ? [{ type: "everyone" as const }] : []),
         ],
       },
+      ...[...new Set(matchingPeerAgents().map((agent) => agent.peer?.server ?? ""))].map((server) => ({
+        id: `agents:${server}`,
+        title: null,
+        heading: server,
+        options: matchingPeerAgents()
+          .filter((agent) => agent.peer?.server === server)
+          .map((agent) => ({ type: "agent" as const, agent })),
+      })),
       {
         id: "files",
         title: "composer.picker.section.files",
@@ -430,7 +445,8 @@ export function ComposerEditor(props: ComposerEditorProps) {
     ];
     return sections.filter((section) => section.options.length > 0);
   });
-  const titledSections = () => (pickerSections().length > 1 ? pickerSections().length : 0);
+  const titledSections = () =>
+    pickerSections().length > 1 || pickerSections().some((section) => section.heading) ? pickerSections().length : 0;
   const matchingOptions = createMemo(() => pickerSections().flatMap((section) => section.options));
   const activePickerValue = createMemo(() => {
     const option = matchingOptions()[activeOption()];
@@ -848,6 +864,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
   function updateMention() {
     const next = mentionAtSelection();
     const current = mention();
+    if (next?.trigger === "@" && current?.start !== next.start) props.onMentionOpen?.();
     if (next && editor) setPickerFrame(measurePickerFrame(editor));
     if (
       current?.start === next?.start &&
@@ -1461,10 +1478,16 @@ export function ComposerEditor(props: ComposerEditorProps) {
                 options={pickerSections()}
                 optionGroupChildren="options"
                 renderSection={(section) => (
-                  <Show when={titledSections() > 0 ? section.rawValue.title : null}>
+                  <Show
+                    when={
+                      titledSections() > 0
+                        ? (section.rawValue.heading ?? (section.rawValue.title && t(section.rawValue.title)))
+                        : null
+                    }
+                  >
                     {(title) => (
                       <Listbox.Section class="mention-picker-section">
-                        <span>{t(title())}</span>
+                        <span>{title()}</span>
                         <span class="mention-picker-section-count">{section.rawValue.options.length}</span>
                       </Listbox.Section>
                     )}

@@ -225,18 +225,25 @@ impl ScreenPort for WindowsScreen {
 
     fn locked_message_for(&self, owner: bool) -> Option<String> {
         let name = screen::computer_name();
-        let key = match screen::desktop_state() {
+        let desktop = screen::desktop_state();
+        let key = match desktop {
             Desktop::Normal if self.monitors_now().is_empty() => "status.remote.windowsNoMonitor",
             Desktop::Normal => return None,
             Desktop::Disconnected => "status.remote.windowsSessionDisconnected",
             Desktop::Locked | Desktop::Secure => match self.setup.now() {
                 State::Unsupported => return None,
                 _ if !owner => "status.remote.windowsLockScreenOwnerOnly",
+                State::Update if desktop == Desktop::Secure => "status.remote.windowsAdminPromptUpdate",
+                State::Off if desktop == Desktop::Secure => "status.remote.windowsAdminPromptOff",
                 State::Update => "status.remote.windowsLockScreenUpdate",
                 State::Off | State::On => "status.remote.windowsLockScreenOff",
             },
         };
         Some(text_with(key, &[("name", name.as_str().into())]))
+    }
+
+    fn lock_part_notice(&self) -> Option<String> {
+        (self.setup.now() == State::Update).then(|| text_with("status.remote.windowsLockScreenPartOff", &[("name", screen::computer_name().as_str().into())]))
     }
 
     fn secure_screen(&self) -> bool {

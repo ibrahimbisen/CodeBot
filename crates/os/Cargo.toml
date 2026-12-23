@@ -28,6 +28,7 @@ serde_json = "1"
 # REV-RT: request lines from `JSON.stringify` with a lone UTF-16 surrogate escape are read like `JSON.parse` reads them.
 codebot-line-json = { path = "../line-json" }
 thiserror = "2"
+tracing = "0.1"
 base64 = "0.22"
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }

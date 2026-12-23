@@ -115,3 +115,34 @@ async fn a_signed_in_state_synchronizes_the_remote_hosts() {
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
+
+struct SignedIn(&'static str, &'static str);
+
+#[async_trait]
+impl CentralAuth for SignedIn {
+    async fn get_signed_in_user(&self) -> Result<Value, ServiceError> {
+        Ok(json!({ "id": self.0, "email": self.1, "name": "Ada" }))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_account_that_owns_the_server_reaches_the_other_servers() {
+    for (account, email, linked) in [("acct-1", "ada@example.test", true), ("acct-2", "eve@example.test", false)] {
+        let folder = tempfile::tempdir().expect("a folder");
+        {
+            let store = open_team_store(folder.path());
+            let owner = codebot_team::store::CentralUser {
+                id: "acct-1".into(),
+                email: "ada@example.test".into(),
+                name: Some("Ada".into()),
+                avatar_url: None,
+                chat_color: None,
+            };
+            store.lock().configure_with_account("Studio", &owner, None).expect("configure");
+        }
+        let services = AppServices::not_ready();
+        services.install_account(Arc::new(SignedIn(account, email)));
+        let app = HostApp::new(folder.path(), services, None);
+        assert_eq!(app.service.peer_account_host_id().await.is_some(), linked, "{account}");
+    }
+}

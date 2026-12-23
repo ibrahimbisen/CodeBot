@@ -27,7 +27,10 @@ console session.
 | `codebot-lock-screen-service.exe install`, `remove` | administrator, after the Windows prompt | Installs or removes the part. |
 
 Windows refuses `SendInput` from a thread whose desktop is not the desktop that has the input. The helper stays on
-the Winlogon desktop, so it cannot control the normal desktop or a program that runs as administrator there. It
+the Winlogon desktop, so it cannot control the normal desktop or a program that runs as administrator there. Such a
+program (for example Task Manager) takes no input from the remote session, because Windows does not let a normal
+program send input to it. The part does not do it either: each program of the user could then control a program with
+administrator rights without a prompt on the screen. It
 also checks the name of the input desktop before each picture and each input.
 
 ## Messages of the pipe
@@ -71,8 +74,9 @@ The service accepts a connection only when all of these are true:
 2. The caller runs as the Windows user who turned the part on. The access list of the pipe has only SYSTEM and
    this user.
 3. The program file of the caller is the `codebot-tauri-shell.exe` whose path was recorded at the installation.
-4. An unsigned app: the SHA-256 of that file is the recorded one. A new version of the app needs one new Windows
-   admin prompt ("Update" in the settings). A signed app: the signature is valid and the publisher is the recorded one.
+4. The file is the recorded one (unsigned app: its SHA-256; signed app: a valid signature of the recorded
+   publisher), or the signed list of a release names it (see [Updates](#updates-of-the-part)). The app's folder has no
+   `.dll` file, `.local` folder or `.manifest` file that the signed list does not name.
 5. The console session shows the same user, or nobody is signed in there. Another user's lock screen and prompts
    are never shown.
 6. No other connection is open.
@@ -81,6 +85,28 @@ The app checks the other side too: the pipe must belong to SYSTEM. If not, the a
 program cannot open a false pipe and read the password.
 
 The service listens only while it runs. The user may start it, but may not stop or change it.
+
+## Updates of the part
+
+The Windows build makes `app-release.json` with the version and the SHA-256 of the app and of the service program,
+and signs it with the key of the app updater (minisign) as `app-release.json.sig`
+(`scripts/release/windows-helper-list.ts`, run before the bundling). The service has the public key in its program.
+The hash does not count the three letters of the bundle type that Tauri changes in the app during the bundling.
+
+When a caller connects, the service reads the two files from the folder of the recorded app. It accepts the caller
+when the signature is good, the hash is the one of the running program, and the version is not older than the newest
+one that it accepted. If the list names another service program, the service copies it to its own folder, checks the
+copy, starts it once with `check`, puts it in place and stops. The app starts it again. The app connects once at its
+start, so this needs no action of the user.
+
+- The version that is installed now is always accepted.
+- A file is read only when its path has no link and no other program has it open to change it.
+- The running program must be the file at the recorded path. A program that is moved away, with the app put in its
+  place, is refused.
+- A build without a signed list (a test build) needs "Update" with an administrator, as before.
+- "Update" with an administrator sets the newest accepted version back to the one of the installed app.
+
+The part that is installed before this change does not know signed lists. It needs "Update" one time.
 
 ## Session rules (in the app)
 
@@ -106,7 +132,8 @@ The service listens only while it runs. The user may start it, but may not stop 
 | A caller sends broken messages. | Fixed limits, unit tests. The helper that reads the content has no extra privileges. | As above. |
 | A false pipe gets the typed password. | The app checks that SYSTEM owns the pipe. | Nothing known. |
 | The password is stored or logged. | Keys go from memory to `SendInput`. No log line has an input or its length. Errors have fixed texts. | Windows can write memory to its page file, as for each program. |
-| A program replaces the service file. | The file is in Program Files. Only administrators can change it. | The installation copies the file from the app's folder, see below. |
+| A program replaces the service file. | The file is in Program Files. Only administrators and the service can change it. The service takes a new file only from a signed list. | The first installation copies the file from the app's folder, see below. |
+| A program offers an older or false release. | Signature of the list, hash of each file, and no version older than the newest accepted one. | A person who has the release signing key can give the service a new program, which runs as SYSTEM with no Windows prompt. |
 | A false library file is loaded with the service program. | The program loads its libraries only from the Windows system folder. | Nothing known. |
 | The owner unlocks the PC, ends the session, and the PC stays open. | The viewer has Ctrl+Alt+Del > Lock. | The user must lock the PC before they end the session. |
 | A person at the PC does not know about the control. | Sign on the secure desktop, tray sign, event log lines at the start and at the end. | Windows can draw its own screen above the sign. |
@@ -115,21 +142,22 @@ The service listens only while it runs. The user may start it, but may not stop 
 ### The risk that remains
 
 Windows does not protect a program from other programs of the same user. A harmful program that already runs as
-the user can put its own code into the CodeBot app while the app runs, or put a library in the app's folder if the
-user can write there. The service then sees the correct app. Such a program can press Yes in an admin prompt of an
-administrator account and thus get administrator rights without a question. It cannot pass the lock screen or a
-prompt that asks for a password, because it does not know the password. The agents that run on that PC are programs of
+the user can put its own code into the CodeBot app while the app runs, or make Windows load its code into the app
+with settings of the user. The service then sees the correct app. Such a program can press Yes in an admin prompt of an
+administrator account and thus get administrator rights without a question. It does not know the password, but the
+keys that the owner types from the Mac go through the app, so it can read a password that is typed in this way. The agents that run on that PC are programs of
 the same user too.
 
 The checks of the path, the hash and the signature stop simple misuse. They do not stop such a program.
 
-The test app is not signed, and its folder is open to the user. The service file is also copied from that folder during
-the installation, so a harmful program could change the file just before the admin prompt.
+The folder of the app is open to the user. The first installation copies the service file from that folder, so a
+harmful program could change the file just before the admin prompt. Later updates of the service do not have this gap.
 
 To make the risk smaller:
 
 - Windows can ask for the password in each admin prompt, not only for Yes: registry value
-  `ConsentPromptBehaviorAdmin` = 1. Then the risk above is closed, because the password is not known to the program.
+  `ConsentPromptBehaviorAdmin` = 1. Then the program cannot answer a prompt until the owner types the password from the
+  Mac in a session.
 - A signed app in a folder that only administrators can change closes the simple attacks on files.
 - A full answer needs a key in the viewer on the Mac that signs each input, and a service that checks it. The app on the
   PC then only passes the messages on. This is not built: it needs a new version of the viewer too.

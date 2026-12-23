@@ -124,6 +124,11 @@ pub(crate) fn builder<'a>(app: &'a AppHandle, label: &str, query: &str) -> Webvi
     let builder = crate::web_data::apply(app, builder);
     // The key input and the context menu of the app windows (`features::app_input`).
     let builder = crate::features::app_window_builder(builder);
+    let builder = if cfg!(target_os = "linux") && crate::app_info::draws_on_cpu() {
+        builder.initialization_script(crate::app_info::DRAWS_ON_CPU_SCRIPT)
+    } else {
+        builder
+    };
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)

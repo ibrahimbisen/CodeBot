@@ -16,6 +16,8 @@ pub mod notify;
 pub mod notify_click;
 pub mod resource;
 pub mod safe_storage;
+#[cfg(any(target_os = "linux", feature = "linux-secrets"))]
+pub mod secret_bus;
 pub mod secrets;
 /// The permission of the process to use the system key stores (off in tests, tools and recorders).
 pub mod system_key_store;
