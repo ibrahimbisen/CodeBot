@@ -16,6 +16,7 @@ import { RunningSubagents } from "@codebot/ui/features/agents/RunningSubagents";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, flush, onSettled, Show } from "solid-js";
+import { onCloseTab } from "../../window/close-tab";
 import { modelPickerFit } from "../model-picker-fit";
 import { ThreadStatusText, ThreadTabIcon, threadAttention } from "./ThreadStatusMark";
 import { ThreadTabGhost } from "./ThreadTabGhost";
@@ -512,6 +513,16 @@ export function ThreadTabs(props: ThreadHeaderProps) {
       heading?.querySelector<HTMLElement>(".conversation-title")?.focus();
     });
   };
+
+  onSettled(() =>
+    onCloseTab("fallback", () => {
+      const open = threadOf(props.activeId);
+      if (!open || !area?.checkVisibility() || area.closest("[inert]")) return false;
+      if (document.querySelector('[aria-modal="true"], [role=alertdialog]')) return false;
+      closeTab(open.id);
+      return true;
+    }),
+  );
 
   return (
     <div ref={area} class="agent-threads-tabs-area">

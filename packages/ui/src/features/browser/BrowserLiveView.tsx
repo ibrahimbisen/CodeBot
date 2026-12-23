@@ -284,6 +284,7 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
 
   const key = (event: KeyboardEvent, action: "down" | "up") => {
     if (composing(event)) return;
+    if (closesTab(event)) return;
     const letter = clipboardLetter(event);
     if (letter !== "v" || !props.clipboard) event.preventDefault();
     send({ type: "key", action, key: event.key, code: event.code, modifiers: modifiers(event) });
@@ -478,6 +479,11 @@ const CLIPBOARD_EVENTS = ["paste", "copy", "cut"] as const;
 const CLIPBOARD_UNSUPPORTED_TOAST = "browser-live-view-clipboard-unsupported";
 
 type CopyAnswer = { text: string } | "tooLarge" | null;
+
+function closesTab(event: KeyboardEvent): boolean {
+  const command = event.metaKey || event.ctrlKey;
+  return command && !event.altKey && (event.code === "KeyW" || event.key.toLowerCase() === "w");
+}
 
 function clipboardLetter(event: KeyboardEvent): "c" | "v" | "x" | undefined {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return undefined;

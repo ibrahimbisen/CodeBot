@@ -139,6 +139,7 @@ export type FixedShortcut =
   | "stashDraft"
   | "findNext"
   | "quoteSelection"
+  | "closeTab"
   | "closeWindow"
   | "reload"
   | "fullScreen"
@@ -153,6 +154,7 @@ export const FIXED_SHORTCUT_TITLES: Record<FixedShortcut, AppTextKey> = {
   nextThread: "settings.shortcuts.command.nextThread",
   findNext: "shortcut.command.findNext",
   quoteSelection: "chat.selection.quote",
+  closeTab: "shortcut.command.closeTab",
   closeWindow: "shortcut.command.closeWindow",
   reload: "shortcut.command.reload",
   fullScreen: "shortcut.command.fullScreen",
@@ -179,6 +181,7 @@ export function fixedShortcuts(environment: ShortcutEnvironment): readonly Fixed
   const desktop: FixedShortcut[] = [
     "newChat",
     ...everywhere,
+    "closeTab",
     "closeWindow",
     "reload",
     "fullScreen",
@@ -197,7 +200,11 @@ export function fixedShortcutChords(fixed: FixedShortcut, environment: ShortcutE
     return alternateShortcuts(fixed, environment);
   if (fixed === "findNext") return [primary("KeyG"), chord("KeyG", { primary: true, shift: true }, mac)];
   if (fixed === "quoteSelection") return [chord("Period", { primary: true, shift: true }, mac)];
-  if (fixed === "closeWindow") return mac ? [primary("KeyW")] : [primary("KeyW"), chord("F4", { alt: true }, mac)];
+  if (fixed === "closeTab") return [primary("KeyW")];
+  if (fixed === "closeWindow") {
+    const shifted = chord("KeyW", { primary: true, shift: true }, mac);
+    return mac ? [shifted] : [shifted, chord("F4", { alt: true }, mac)];
+  }
   if (fixed === "reload") return [primary("KeyR")];
   if (fixed === "fullScreen") return [mac ? chord("KeyF", { ctrl: true, meta: true }, mac) : chord("F11", {}, mac)];
   if (fixed === "quit") return [primary("KeyQ")];

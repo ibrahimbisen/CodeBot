@@ -221,6 +221,7 @@ pub fn handle(app: &AppHandle, label: &str, value: &Value) -> Result<Value, Stri
         "menu" => {
             let id = match value.get("id").and_then(Value::as_str) {
                 Some(app_menu::CLOSE_ID) => app_menu::CLOSE_ID,
+                Some(app_menu::CLOSE_TAB_ID) => app_menu::CLOSE_TAB_ID,
                 Some(app_menu::RELOAD_ID) => app_menu::RELOAD_ID,
                 _ => return Err("unknown menu item".into()),
             };
