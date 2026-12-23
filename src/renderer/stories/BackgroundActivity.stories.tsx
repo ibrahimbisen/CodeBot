@@ -297,6 +297,25 @@ export const SixteenSubagents: Story = {
   args: { subagents: MANY_SUBAGENTS, processes: RUNNING_PROCESSES, onStopSubagents: noop },
 };
 
+/** A chat of a joined server: its cards have the model and no task ID, so there is no stop and no transcript. */
+export const JoinedServer: Story = {
+  args: {
+    subagents: [
+      helper("live", "Remote control in its own window", "running", 43, {
+        model: "claude-sonnet-5-6",
+        steps: [{ id: "live:0", kind: "command", text: "cargo check -p codebot-remote" }],
+      }),
+      helper("child", "Read the window code", "running", 30, {
+        model: "claude-haiku-5-5",
+        parentId: "live",
+        steps: [{ id: "child:0", kind: "read", text: "crates/tauri-shell/src/windows.rs" }],
+      }),
+      helper("done", "Study the keyboard shortcuts", "completed", 2_061),
+    ],
+    programs: PROGRAMS,
+  },
+};
+
 export const TranscriptOfOneHelper: Story = {
   args: {
     subagents: TREE_SUBAGENTS,

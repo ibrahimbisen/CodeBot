@@ -1078,9 +1078,10 @@ mod tests {
             "threadId": "th1", "activeTurnId": null, "revision": 1, "messages": [{ "id": "m1", "turnId": "u1",
             "author": "assistant", "text": "", "createdAt": AT, "status": "completed", "itemType": "subagents",
             "subagents": [{ "id": "s1", "title": "Look", "agentType": null, "prompt": null, "status": "running",
-                "startedAt": AT, "endedAt": null, "steps": [], "error": null }] }] } });
+                "startedAt": AT, "endedAt": null, "steps": [], "error": null, "model": "claude-sonnet-5-6" }] }] } });
         let card = |names: &[&str]| sent(&talk, names).expect("an event")["snapshot"]["messages"][0]["subagents"].clone();
         assert_eq!(card(&[TASKS_CAPABILITY, "subagents-v1"])[0]["title"], json!("Look"));
+        assert_eq!(card(&[TASKS_CAPABILITY, "subagents-v1"])[0]["model"], json!("claude-sonnet-5-6"));
         assert_eq!(card(&[TASKS_CAPABILITY]), Value::Null);
     }
 
