@@ -207,6 +207,7 @@ export interface AgentExchangeSummary {
   senderTaskId?: string;
   /** Set when the message comes from another chat of the same agent: `id` is `main` or a thread id. */
   senderChat?: { id: string; title: string };
+  peers?: Array<{ id: string; name: string; server: string }>;
 }
 
 export function openExchangesOutside(

@@ -175,12 +175,29 @@ fn attachments_of(message: &Value) -> Vec<(String, String)> {
 pub fn delivery_prompt_input(host: &Arc<AgentHost>, context: &Value, sources: &Value) -> Value {
     let context = &crate::member_files::with_own_attachments(host, context);
     let redactor = host.parts().redactor();
+    let sources = &with_peer_names(context, sources);
     let resolved = resolved_pieces(host, &redactor, context, sources);
     codebot_runtime::delivery::delivery_prompt_input(&json!({
         "context": context,
         "sources": sources,
         "resolved": resolved,
     }))
+}
+
+fn with_peer_names(context: &Value, sources: &Value) -> Value {
+    let mut sources = sources.clone();
+    let Some(peers) = context.pointer("/delivery/peers").and_then(Value::as_array) else { return sources };
+    let Some(fields) = sources.as_object_mut() else { return sources };
+    let names = fields.entry("agentNames").or_insert_with(|| json!({}));
+    if let Some(names) = names.as_object_mut() {
+        for peer in peers {
+            let field = |key: &str| peer.get(key).and_then(Value::as_str).unwrap_or_default();
+            if !field("id").is_empty() {
+                names.insert(field("id").to_string(), json!(format!("{} on the server {}", field("name"), field("server"))));
+            }
+        }
+    }
+    sources
 }
 
 /// The pieces of `deliveryPromptInput` that need the app (the `resolved` input of the Rust text).

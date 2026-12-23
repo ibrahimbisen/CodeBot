@@ -45,7 +45,8 @@ export function agentAwaitingReplies(input: AgentAwaitingInput): AwaitingReplyIt
   const shownReplies = new Set<string>();
   input.messages.forEach((message, index) => {
     const exchange = message.exchange;
-    if (exchange?.direction !== "outgoing" || exchange.expectsReply === false) return;
+    if (exchange?.direction !== "outgoing") return;
+    const oneWay = exchange.expectsReply === false;
     const firstRow = rows.length;
     for (const delivery of exchange.deliveries) {
       const reply = replies.find(
@@ -60,21 +61,33 @@ export function agentAwaitingReplies(input: AgentAwaitingInput): AwaitingReplyIt
         rows.push(rowFor(delivery.recipientAgentId, "replied", id, reply));
         continue;
       }
-      const state = deliveryState(delivery.status);
+      const peer = exchange.peers?.find((candidate) => candidate.id === delivery.recipientAgentId);
+      if (oneWay && !(peer && delivery.status === "queued")) continue;
+      const state = peer && delivery.status === "completed" ? "working" : deliveryState(delivery.status);
       const superseded = index < lastUserIndex || index < (lastRequestIndex.get(delivery.recipientAgentId) ?? index);
       if (!state || (awaitingReplyEnded(state) && superseded)) continue;
+      const answered =
+        peer !== undefined &&
+        input.messages.some(
+          (candidate) =>
+            candidate.exchange?.direction === "incoming" &&
+            candidate.exchange.replyToMessageId === exchange.messageId &&
+            candidate.exchange.senderAgentId === delivery.recipientAgentId,
+        );
+      if (peer && delivery.status === "completed" && (superseded || answered)) continue;
       const wait = awaitingReplyEnded(state) ? undefined : input.waits?.[delivery.recipientAgentId];
       const row = rowFor(delivery.recipientAgentId, state, id);
       const stoppable = state === "asked" && row.agent !== undefined;
       rows.push({
         ...row,
+        ...(peer && state === "asked" ? { detail: t("chat.awaiting.waitsForServer", { server: peer.server }) } : {}),
         ...(wait ? { wait } : {}),
         ...(stoppable ? { deliveryId: delivery.id } : { stoppable: false }),
       });
     }
     const exchangeRows = rows.slice(firstRow);
     if (exchangeRows.some((row) => row.state === "asked" || row.state === "working")) {
-      for (const row of exchangeRows) delete row.detail;
+      for (const row of exchangeRows) if (row.state === "replied") delete row.detail;
     }
   });
   for (const reply of replies) {

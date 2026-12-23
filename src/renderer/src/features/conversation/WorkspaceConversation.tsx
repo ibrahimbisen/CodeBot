@@ -89,6 +89,7 @@ import {
   readerCanDeleteMessage,
 } from "./message-delete-access";
 import { EndedChat } from "./ProjectChatNotices";
+import { isPeerAgentId, withPeerAgents } from "./peer-agents";
 import { createEndedChat } from "./project-ended-chat";
 import { memberBelowManage, scopedAgent, viewOnlyAgent } from "./project-scope";
 import { trackUsageLimitShown, usageLimitAskFrom } from "./usage-limit-ask";
@@ -621,7 +622,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
             onManageBrowserProfiles={manageBrowserProfiles() ? openBrowserProfileSettings : undefined}
             onOpenNotificationSettings={openNotificationLevels}
             agent={conversationAgent()}
-            agents={agentList()}
+            agents={withPeerAgents(agentList(), activeMessages(), activeAgent())}
             mentionAgents={agentList().filter((agent) => !userPausedAgentIds().has(agent.id))}
             availableRoutineIds={activeRoutineIds()}
             routines={activeRoutines()}
@@ -715,7 +716,9 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
             }
             settingsRequest={settingsRequest()}
             messageFocusRequest={messageFocusRequest()}
-            onSelectAgent={selectAgent}
+            onSelectAgent={(agentId, threadId) => {
+              if (!isPeerAgentId(agentId)) selectAgent(agentId, threadId);
+            }}
             agentWaits={agentWaits()}
             agentTakeoverTabIds={agentTakeoverTabs()}
             onUpdateAgent={updateConversationAgent}

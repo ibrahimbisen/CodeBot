@@ -64,6 +64,10 @@ pub trait HostService: Send + Sync {
 
     /// `agentVisibleToMembers(agentId): boolean` (the agent service's `crmAgentVisibleToMembers`, the Velm and CRM
     /// guards). Not ready: true, the answer that refuses (fail closed). SRV2 flips this with the team store.
+    async fn peer_account_host_id(&self) -> Option<String> {
+        None
+    }
+
     fn agent_visible_to_members(&self, agent_id: &str) -> bool {
         true
     }

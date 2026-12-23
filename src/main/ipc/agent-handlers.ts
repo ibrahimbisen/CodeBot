@@ -316,6 +316,11 @@ import type { IpcGroupHandlers } from "./define-ipc-group";
 import { readRemoteAgentStatus } from "./remote-agent-status";
 import { scopedHandler, scopedQueryHandler } from "./scoped-handler";
 
+function parsePeerMessagesChange(value: unknown): { enabled: boolean } {
+  if (!isDynamicRecord(value) || typeof value.enabled !== "boolean") throw new Error("Invalid change.");
+  return { enabled: value.enabled };
+}
+
 const USAGE_LIMIT_MOVE_FIELDS: ReadonlySet<string> = new Set([
   "agentId",
   "provider",
@@ -495,6 +500,14 @@ export function agentIpcHandlers({
           await runCauseEffect(remoteServers.refreshRuntimeSnapshots());
           return null;
         },
+      }),
+      getPeerMessages: scopedQueryHandler({
+        local: () => ({ enabled: true, available: false }),
+        remote: () => ({ enabled: true, available: false }),
+      }),
+      setPeerMessages: scopedHandler(parsePeerMessagesChange, {
+        local: (input) => ({ enabled: input.enabled, available: false }),
+        remote: (input) => ({ enabled: input.enabled, available: false }),
       }),
       getHostAnalytics: scopedHandler(parseHostAnalyticsInput, {
         local: (input) => runCauseEffect(service.getHostAnalytics(input)),

@@ -302,7 +302,7 @@ fn project_question_prompt(value: &Value) -> Value {
 }
 
 fn project_exchange(value: &Value) -> Value {
-    let mut projected = project(value, &["direction", "messageId", "senderBotId", "recipientBotIds", "replyToMessageId", "deliveries"]);
+    let mut projected = project(value, &["direction", "messageId", "senderBotId", "recipientBotIds", "replyToMessageId", "deliveries", "peers"]);
     each_project(&mut projected, "deliveries", &["id", "recipientBotId", "status", "position", "error"]);
     Value::Object(projected)
 }

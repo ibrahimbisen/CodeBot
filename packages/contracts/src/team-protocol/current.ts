@@ -173,6 +173,7 @@ import { MODEL_VISIBILITY_CAPABILITY } from "./model-visibility-v1";
 import { ONEPASSWORD_CONNECTOR_CAPABILITY } from "./onepassword-connector-v1";
 import { OWNER_TRANSFER_CAPABILITY } from "./owner-transfer-v1";
 import { PASSWORD_MANAGERS_CAPABILITY } from "./password-managers-v1";
+import { PEER_AGENTS_CAPABILITY } from "./peer-agents-v1";
 import { PENDING_APPROVAL_CAPABILITY } from "./pending-approval-v1";
 import { PENDING_PROMPTS_CAPABILITY } from "./pending-prompts-v1";
 import { PHONE_FEEDBACK_CAPABILITY } from "./phone-feedback-v1";
@@ -958,6 +959,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [VISITING_AGENTS_CAPABILITY, V10],
   [PROJECT_SHARING_CAPABILITY, V10],
   [CHAT_COMMANDS_CAPABILITY, V10],
+  [PEER_AGENTS_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

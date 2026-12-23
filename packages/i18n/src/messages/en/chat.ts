@@ -106,6 +106,8 @@ export const messages = defineMessages("chat", {
   "chat.awaiting.state.replied": "Replied",
   "chat.awaiting.state.failed": "Failed",
   "chat.awaiting.state.stopped": "Stopped",
+  "chat.awaiting.waitsForServer": "Waits for {server}",
+  "chat.peer.agentOnServer": "{agent} · {server}",
   "chat.awaiting.readsNext": "{name} reads it next",
   "chat.awaiting.working": "{name} is working",
   "chat.awaiting.needsYou": "{name} needs you",

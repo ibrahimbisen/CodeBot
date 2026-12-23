@@ -332,6 +332,11 @@ export const messages = defineMessages("server", {
     "New routines use this timezone when the message does not give the sender's timezone. On a server, the browser also uses it after the next restart.",
   "server.settings.timezoneAutomatic": "Automatic ({zone})",
   "server.settings.timezoneLoadFailed": "Could not load the server timezone.",
+  "server.settings.peerMessagesTitle": "Your other servers",
+  "server.settings.peerMessages": "Agents of my other servers can message agents here",
+  "server.settings.peerMessagesDescription":
+    "Only servers of your own account. A message from an agent is never your approval.",
+  "server.settings.peerMessagesUnavailable": "Publish this server to use this.",
   "server.settings.machinePickTitle": "Auto computer choice",
   "server.settings.machinePick": "Use this computer for new agents",
   "server.settings.machinePickDescription":

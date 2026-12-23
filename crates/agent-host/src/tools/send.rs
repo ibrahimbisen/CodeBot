@@ -2,12 +2,14 @@
 //! recipients must be agents that the turn may reach; a reply names the message that it answers (or the requests of
 //! the recipient in this turn); the message goes to the mailbox with the sender `{ kind: "agent" }`, and each
 //! recipient's queue and drain start.
-use super::agents::{reachable_agents, unknown_agent_message};
+use super::agents::{peers_open, reachable_agents, unknown_agent_message};
 use super::call::param;
 use super::dispatch::Cx;
 use super::env::{Res, ToolEnv};
 use super::share;
 use super::turn;
+use crate::mailbox::peers::is_address;
+use crate::peers::{HOURLY_LIMIT, MAX_HOPS};
 use crate::texts::{Param, text_with};
 use codebot_runtime::tools::{ToolError, tool_call_idempotency_key, tool_failure};
 use serde_json::{Map, Value, json};
@@ -20,6 +22,8 @@ const RECIPIENT_QUEUES_NOTE: &str =
     "The recipient's While working setting is Queue, so the message waits for its next turn. The user can set it to Steer.";
 
 const SELF_MESSAGE_ERROR: &str = "An agent cannot message itself. To reach another chat of your own agent, put your own agent id in recipientAgentIds and set taskId to main (the main chat) or to the taskId of a thread.";
+
+const PEERS_CLOSED_ERROR: &str = "A message to an agent of another server works only from your own chats with your user. It does not work from a channel, a messaging conversation, or a turn for another person.";
 
 const MAIN_CHAT_TITLE: &str = "Main chat";
 
@@ -235,7 +239,16 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
         return Err(fail(share::OWN_CHAT_CLOSED_LINE));
     }
     let (agents, left_out) = reachable_agents(cx, sender, &requester_ids, &audience)?;
-    for recipient in &recipients {
+    let addresses: Vec<String> = recipients.iter().filter(|recipient| is_address(recipient)).cloned().collect();
+    let peers = if addresses.is_empty() {
+        Vec::new()
+    } else {
+        if chat_target.is_some() || !peers_open(cx, sender, thread_id, turn_id)? {
+            return Err(fail(PEERS_CLOSED_ERROR));
+        }
+        env.peer_recipients(&addresses).await?
+    };
+    for recipient in recipients.iter().filter(|recipient| !is_address(recipient)) {
         if !agents.iter().any(|agent| agent.get("id").and_then(Value::as_str) == Some(recipient.as_str())) {
             let candidates: Vec<Value> = agents
                 .iter()
@@ -286,7 +299,7 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
             input.insert("taskId".into(), json!(task));
         }
         input.insert("idempotencyKey".into(), json!(tool_call_idempotency_key(thread_id, turn_id, call_id)));
-        return finish(env, input, sender, thread_id).await;
+        return finish(env, input, sender, thread_id, &[]).await;
     }
 
     let turn_deliveries = env.find_deliveries_by_turn(sender, turn_id)?;
@@ -388,11 +401,43 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
         input.insert("taskId".into(), json!(task));
     }
     input.insert("idempotencyKey".into(), json!(tool_call_idempotency_key(thread_id, turn_id, call_id)));
-    finish(env, input, sender, thread_id).await
+    let carried = turn_deliveries
+        .iter()
+        .filter_map(|context| context.pointer("/delivery/peerHop").and_then(Value::as_u64))
+        .max()
+        .unwrap_or(0);
+    let hop = carried + u64::from(!peers.is_empty());
+    if !peers.is_empty() {
+        if hop > MAX_HOPS {
+            return Err(fail(
+                "The messages between your servers went back and forth too often. Stop here and tell the user.",
+            ));
+        }
+        if env.peer_sent_count(sender)? + peers.len() > HOURLY_LIMIT {
+            return Err(fail(
+                "You reached the limit of messages to other servers for this hour. Try again later.",
+            ));
+        }
+        let listed: Vec<Value> = peers
+            .iter()
+            .map(|peer| json!({ "id": peer["id"], "name": peer["name"], "server": peer["server"] }))
+            .collect();
+        input.insert("peers".into(), Value::Array(listed));
+    }
+    if hop > 0 {
+        input.insert("peerHop".into(), json!(hop));
+    }
+    finish(env, input, sender, thread_id, &peers).await
 }
 
 /// Queues the message and starts the drain of each recipient.
-async fn finish(env: &dyn ToolEnv, input: Map<String, Value>, sender: &str, thread_id: &str) -> Res<Value> {
+async fn finish(
+    env: &dyn ToolEnv,
+    input: Map<String, Value>,
+    sender: &str,
+    thread_id: &str,
+    peers: &[Value],
+) -> Res<Value> {
     let mut receipt = env.enqueue(&Value::Object(input)).await?;
 
     let queued = receipt.get("deliveries").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -400,10 +445,25 @@ async fn finish(env: &dyn ToolEnv, input: Map<String, Value>, sender: &str, thre
     for delivery in queued {
         let recipient = delivery.get("recipientAgentId").and_then(Value::as_str).unwrap_or_default().to_string();
         let id = delivery.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-        let steer = env.steer_agent_message(&recipient, &id).await?;
+        let peer = peers.iter().find(|peer| peer["id"] == recipient.as_str());
+        let steer = match peer {
+            Some(_) => None,
+            None => env.steer_agent_message(&recipient, &id).await?,
+        };
         env.emit_queue(&recipient)?;
         env.schedule_drain(&recipient)?;
-        deliveries.push(sent_delivery(delivery, steer.as_deref()));
+        let mut sent = sent_delivery(delivery, steer.as_deref());
+        if let Some(peer) = peer
+            && sent["status"] == "queued"
+        {
+            let server = peer["server"].as_str().unwrap_or_default();
+            sent["note"] = json!(if peer["online"] == true {
+                format!("Sends to {server}. A reply arrives in this chat.")
+            } else {
+                format!("Waits for {server}: it is offline. It is sent when it is online again, for at most 7 days. The user can cancel it.")
+            });
+        }
+        deliveries.push(sent);
     }
     let snapshot = env.ensure_snapshot(sender, thread_id)?;
     let synced = env.sync_mailbox_messages(&snapshot)?;
