@@ -5,6 +5,8 @@ import type { HiddenServer } from "@codebot/ui/features/servers/ServerRail";
 import { useText } from "@codebot/ui/text";
 import { actionToast } from "../../action-toast";
 import { usePlatform } from "../../platform";
+import { useAdvancedFeatures } from "../advanced/advanced-features-context";
+import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
 import { useSettings } from "../settings/settings-context";
 import { isGuestChatServer, serverSupportsCapability } from "./server-capabilities";
 import { serverNamesWithOwners, serverOwnerNames } from "./server-owner-names";
@@ -14,6 +16,7 @@ import { useServers } from "./servers-context";
 
 export function useServerActions() {
   const platform = usePlatform();
+  const advanced = useAdvancedFeatures();
   const { t, errorMessage } = useText();
   const {
     servers,
@@ -27,6 +30,7 @@ export function useServerActions() {
     retryUnreachableServer,
   } = useServers();
   const { selectServer } = useServerSelection();
+  const { openRemoteDesktopWindow } = useRemoteDesktop();
   const { openServerSettings, requestLeaveServer, requestRestartServer } = useServerSettings();
   const { openNotificationLevels } = useSettings();
 
@@ -175,6 +179,16 @@ export function useServerActions() {
     },
     onHide: (serverId) => void hide(serverId),
     canHide,
+    onOpenRemoteWindow: openRemoteDesktopWindow ? (serverId) => void openRemoteDesktopWindow(serverId) : undefined,
+    canOpenRemoteWindow: (serverId) => {
+      const server = servers().find((candidate) => candidate.id === serverId);
+      return (
+        advanced.enabled("remoteDesktop") &&
+        server?.kind === "remote" &&
+        server.state === "online" &&
+        serverSupportsCapability(server, "remote-desktop")
+      );
+    },
   } satisfies ServerActionCallbacks;
 
   return {

@@ -1,5 +1,6 @@
 import type { RemoteDesktopSession } from "@codebot/contracts/ipc";
 import { RemoteDesktopWorkspace } from "@codebot/ui/features/remote-desktop/RemoteDesktopWorkspace";
+import { RemoteWindowEnded } from "@codebot/ui/features/remote-desktop/RemoteWindowEnded";
 import type {
   RemoteFullscreenListeners,
   RemoteFullscreenPort,
@@ -123,6 +124,40 @@ export const FullScreenNarrowPicture: Story = {
 
 export const FullScreenMacTitleBar: Story = {
   args: { ...streamArgs, platform: "darwin", fullscreen: createStoryFullscreen(true) },
+};
+
+export const OpenInNewWindow: Story = {
+  args: { ...streamArgs, onOpenInNewWindow: fn(), fullscreen: createStoryFullscreen() },
+};
+
+const ownWindow = { onMoveBack: fn(), onClose: fn() };
+
+export const OwnWindow: Story = {
+  args: {
+    ...streamArgs,
+    ownWindow,
+    fullscreen: createStoryFullscreen(),
+    streamSettings: DEFAULT_REMOTE_STREAM_SETTINGS,
+    onStreamSettingsChange: fn(),
+  },
+};
+
+export const OwnWindowFailed: Story = {
+  args: { ownWindow, session: undefined, connectionError: "The direct P2P connection could not start." },
+};
+
+export const OwnWindowEnded: Story = {
+  render: () => (
+    <RemoteWindowEnded
+      platform="darwin"
+      name={server.name}
+      title="Remote session ended"
+      message={`Remote control of ${server.name} is closed.`}
+      canRetry
+      onRetry={fn()}
+      onClose={fn()}
+    />
+  ),
 };
 
 function createStoryFullscreen(macTitleBar = false): RemoteFullscreenPort {

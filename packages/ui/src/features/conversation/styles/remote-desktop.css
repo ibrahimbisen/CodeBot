@@ -48,11 +48,32 @@
   padding-inline-start: calc(84px / var(--window-zoom, 1));
 }
 
+.remote-desktop-window-title {
+  min-width: 0;
+  max-width: 160px;
+  flex: 0 1 auto;
+  overflow: hidden;
+  margin-inline-end: 8px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (width < 900px) {
+  .remote-desktop-move-back-label {
+    display: none;
+  }
+}
+
+.remote-desktop-overlay-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .remote-desktop-actions {
   display: flex;
-  min-width: 0;
   align-items: center;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   justify-content: flex-end;
   gap: 4px;
   margin-inline-start: auto;
@@ -63,12 +84,24 @@
   min-width: 0;
   display: flex;
   flex: 0 1 auto;
+  overflow: hidden;
   align-items: center;
   margin-inline-start: 8px;
 }
 
-.remote-desktop-display-tabs {
+.remote-desktop-display-controls > * {
+  min-width: 0;
   max-width: 100%;
+}
+
+.remote-desktop-display-tabs {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.remote-desktop-display-tabs .remote-desktop-display-tab {
+  flex: 0 1 auto;
+  overflow: hidden;
 }
 
 .remote-desktop-display-tab {

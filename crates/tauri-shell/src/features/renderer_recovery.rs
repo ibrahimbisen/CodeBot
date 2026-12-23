@@ -346,7 +346,7 @@ pub fn gone(app: &AppHandle, label: &str, reason: Reason) {
         super::start_recovery::renderer_gone(app, reason.name());
         return;
     }
-    if label.starts_with(shell::CHAT_PREFIX) {
+    if label.starts_with(shell::CHAT_PREFIX) || label.starts_with(shell::REMOTE_WINDOW_PREFIX) {
         if let Some(window) = app.get_webview_window(label) {
             let _ = window.destroy();
         }

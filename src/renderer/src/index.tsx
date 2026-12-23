@@ -8,6 +8,8 @@ import { syncAppearance } from "./appearance-choice";
 import "./dev-worktree";
 import { LivePageWindow } from "./features/live-pages/LivePageWindow";
 import { readLivePageWindowTarget } from "./features/live-pages/live-page-window";
+import { RemoteWindowApp } from "./features/remote-desktop/RemoteWindowApp";
+import { readRemoteWindowTarget } from "./features/remote-desktop/remote-window-target";
 import { WindowBackdropBubbles } from "./features/window/backdrop-bubbles";
 import { readChatWindowTarget } from "./features/window/chat-window";
 import { syncLogoColor } from "./logo-color";
@@ -28,16 +30,19 @@ if (__CODEBOT_PERF_PROBES__) {
 }
 installPointerFocusGuard();
 const livePageWindow = readLivePageWindowTarget(window.location.search);
-syncAppearance({ windowGlass: livePageWindow === null });
+const remoteWindow = readRemoteWindowTarget(window.location.search);
+syncAppearance({ windowGlass: livePageWindow === null && remoteWindow === null });
 syncLogoColor();
 syncWindowZoom();
-if (!livePageWindow) startActionSounds();
+if (!livePageWindow && !remoteWindow) startActionSounds();
 startRendererTiming();
 
 render(
   () =>
     livePageWindow ? (
       <LivePageWindow target={livePageWindow} />
+    ) : remoteWindow ? (
+      <RemoteWindowApp target={remoteWindow} />
     ) : (
       <WindowBackdropBubbles>
         <App chatWindow={readChatWindowTarget(window.location.search)} />

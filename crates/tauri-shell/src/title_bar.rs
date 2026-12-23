@@ -49,7 +49,7 @@ fn system_action() -> Action {
 }
 
 fn allowed(label: &str) -> bool {
-    label == "main" || label == "browser-window" || label.starts_with("chat-")
+    label == "main" || label == "browser-window" || label.starts_with("chat-") || label.starts_with("remote-window-")
 }
 
 #[tauri::command]

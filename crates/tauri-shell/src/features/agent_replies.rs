@@ -14,7 +14,11 @@ use tauri::{AppHandle, Manager};
 pub(crate) fn app_focused(app: &AppHandle) -> bool {
     app.webview_windows()
         .into_iter()
-        .any(|(label, window)| crate::shell::is_app_window(&label) && window.is_focused().unwrap_or(false))
+        .any(|(label, window)| {
+            crate::shell::is_app_window(&label)
+                && !label.starts_with(crate::shell::REMOTE_WINDOW_PREFIX)
+                && window.is_focused().unwrap_or(false)
+        })
 }
 
 static NEXT: AtomicU64 = AtomicU64::new(1);

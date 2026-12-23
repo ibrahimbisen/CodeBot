@@ -2,6 +2,7 @@ import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
 import type { MachineMetric, MachineMetrics, ServerConnectionState } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
 import {
+  AppWindow,
   Badge,
   Button,
   ConfirmDialog,
@@ -10,6 +11,8 @@ import {
   Gpu,
   IconButton,
   Input,
+  LabelTooltip,
+  LabelTooltipTrigger,
   Monitor,
   Progress,
   RefreshCw,
@@ -43,6 +46,7 @@ export interface ComputersPageViewProps {
   frame?: PageHeaderFrame | undefined;
   onBack: () => void;
   onOpen: (serverId: string, trigger: HTMLElement) => void;
+  onOpenWindow?: ((serverId: string) => void) | undefined;
   onTurnOn: () => void;
   onCheckAgain: () => void;
   onUsageHandoff: (serverId: string, on: boolean) => void;
@@ -515,6 +519,19 @@ export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
                           <Monitor aria-hidden="true" />
                           {t("remoteDesktop.computers.open")}
                         </Button>
+                        <Show when={props.onOpenWindow && computer().block === null}>
+                          <LabelTooltip placement="bottom" content={t("remoteDesktop.window.open")}>
+                            <LabelTooltipTrigger
+                              as={IconButton}
+                              size="icon-sm"
+                              variant="ghost"
+                              label={t("remoteDesktop.window.open")}
+                              onClick={() => props.onOpenWindow?.(computer().server.id)}
+                            >
+                              <AppWindow aria-hidden="true" />
+                            </LabelTooltipTrigger>
+                          </LabelTooltip>
+                        </Show>
                         <ComputerSettingsMenu
                           computer={computer()}
                           view={props}

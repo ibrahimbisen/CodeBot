@@ -1037,6 +1037,7 @@ function RemoteDesktop() {
     retryRemoteDesktopWorkspace,
     selectRemoteDesktopDisplay,
     changeRemoteStreamSettings,
+    openRemoteDesktopWindow,
   } = useRemoteDesktop();
 
   return (
@@ -1054,6 +1055,7 @@ function RemoteDesktop() {
               connectionError={remoteDesktopConnectionError()}
               connectionErrorCode={remoteDesktopConnectionErrorCode()}
               onHide={hideRemoteDesktopWorkspace}
+              onOpenInNewWindow={openRemoteDesktopWindow ? () => void openRemoteDesktopWindow(server().id) : undefined}
               onViewerState={reportRemoteDesktopViewerState}
               reconnecting={remoteDesktopReconnectReason()}
               onDisconnect={() => disconnectRemoteDesktopWorkspace()}

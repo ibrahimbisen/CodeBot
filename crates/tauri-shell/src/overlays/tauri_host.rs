@@ -41,7 +41,7 @@ pub struct HostData {
     /// The windows that let the pointer through (`setIgnoreMouseEvents(true)`).
     through: HashSet<String>,
     topmost_checking: bool,
-    cloak: Option<Rect>,
+    cloak: Vec<Rect>,
     cloaked: HashSet<String>,
 }
 
@@ -105,12 +105,15 @@ impl TauriHost<'_> {
         self.app.get_webview_window(label)
     }
 
-    pub fn cloak(&self, window: Option<&str>) {
-        let display = window.and_then(|label| {
-            let bounds = self.bounds(label)?;
-            self.displays().into_iter().find(|display| covers(display.bounds, bounds)).map(|display| display.bounds)
-        });
-        self.data.borrow_mut().cloak = display;
+    pub fn cloak(&self, windows: &[String]) {
+        let displays = self.displays();
+        let covered = windows
+            .iter()
+            .filter_map(|label| self.bounds(label))
+            .filter_map(|bounds| displays.iter().find(|display| covers(display.bounds, bounds)))
+            .map(|display| display.bounds)
+            .collect();
+        self.data.borrow_mut().cloak = covered;
         let labels: Vec<String> = self.data.borrow().surfaces.keys().cloned().collect();
         for label in labels {
             self.apply_cloak(&label);
@@ -118,8 +121,11 @@ impl TauriHost<'_> {
     }
 
     fn under_cloak(&self, label: &str) -> bool {
-        let Some(cloak) = self.data.borrow().cloak else { return false };
-        self.surface(label).is_some() && self.bounds(label).is_some_and(|bounds| covers(cloak, bounds))
+        if self.surface(label).is_none() {
+            return false;
+        }
+        let Some(bounds) = self.bounds(label) else { return false };
+        self.data.borrow().cloak.iter().any(|cloak| covers(*cloak, bounds))
     }
 
     fn apply_cloak(&self, label: &str) {

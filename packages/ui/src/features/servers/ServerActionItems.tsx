@@ -1,6 +1,16 @@
 import { canAdministerServer, type ServerNotificationLevel, type ServerSummary } from "@codebot/contracts/ipc";
 import type { AppFormat, AppTextKey, AppTranslate } from "@codebot/i18n";
-import { Bell, BellOff, ChevronRight, type ContextMenu, EyeOff, LogOut, RotateCcw, Trash2 } from "@codebot/ui";
+import {
+  AppWindow,
+  Bell,
+  BellOff,
+  ChevronRight,
+  type ContextMenu,
+  EyeOff,
+  LogOut,
+  RotateCcw,
+  Trash2,
+} from "@codebot/ui";
 import { For, Show } from "solid-js";
 import { useText } from "../../text";
 import { ChatMuteItems } from "../sidebar/ChatMuteItems";
@@ -56,6 +66,8 @@ export interface ServerActionCallbacks {
   onHide?: ((serverId: string) => void) | undefined;
   canHide?: ((serverId: string) => boolean) | undefined;
   onRetryUnreachable?: ((serverId: string) => void) | undefined;
+  onOpenRemoteWindow?: ((serverId: string) => void) | undefined;
+  canOpenRemoteWindow?: ((serverId: string) => boolean) | undefined;
 }
 
 export function ServerActionItems(
@@ -88,6 +100,8 @@ export function ServerActionItems(
     canAdministerServer(props.server.role) &&
     Boolean(props.canRestart?.(props.server.id));
   const canHide = () => !guest() && Boolean(props.onHide) && Boolean(props.canHide?.(props.server.id));
+  const canOpenRemoteWindow = () =>
+    !guest() && Boolean(props.onOpenRemoteWindow) && Boolean(props.canOpenRemoteWindow?.(props.server.id));
   const Menu = props.menu;
   return (
     <>
@@ -158,6 +172,12 @@ export function ServerActionItems(
       </Show>
       <Show when={!guest() && (props.onSetMuted || props.onOpenNotificationSettings)}>
         <Menu.Separator />
+      </Show>
+      <Show when={canOpenRemoteWindow()}>
+        <Menu.Item onSelect={() => props.onOpenRemoteWindow?.(props.server.id)}>
+          <AppWindow class="agent-context-icon size-4" aria-hidden="true" />
+          <span>{t("remoteDesktop.window.openFromMenu")}</span>
+        </Menu.Item>
       </Show>
       <Show when={!guest() && props.onOpenSettings}>
         <Menu.Item onSelect={() => props.onOpenSettings?.(props.server.id, props.trigger())}>

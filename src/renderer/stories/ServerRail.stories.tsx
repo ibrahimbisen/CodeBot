@@ -12,6 +12,8 @@ const args: Parameters<typeof ServerRail>[0] = {
   onReorder: fn(),
   onAdd: fn(),
   onOpenSettings: fn(),
+  onOpenRemoteWindow: fn(),
+  canOpenRemoteWindow: () => true,
   onLeave: fn(),
   onDelete: fn(),
   canDelete: (serverId) => serverId === "6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f",
@@ -94,6 +96,8 @@ function InteractiveServerRail(props: Parameters<typeof ServerRail>[0]) {
       onLeave={props.onLeave}
       onDelete={props.onDelete}
       canDelete={props.canDelete}
+      onOpenRemoteWindow={props.onOpenRemoteWindow}
+      canOpenRemoteWindow={props.canOpenRemoteWindow}
     />
   );
 }

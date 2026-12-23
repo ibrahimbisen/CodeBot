@@ -37,6 +37,8 @@ const args: Parameters<typeof ServerMenu>[0] = {
   onSetMuted: fn(),
   onOpenNotificationSettings: fn(),
   onOpenSettings: fn(),
+  onOpenRemoteWindow: fn(),
+  canOpenRemoteWindow: () => true,
   onHide: fn(),
   canHide: () => true,
 };

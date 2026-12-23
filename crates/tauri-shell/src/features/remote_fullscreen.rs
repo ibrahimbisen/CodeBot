@@ -90,6 +90,7 @@ impl Session {
 
 static SESSIONS: Mutex<Option<HashMap<String, Session>>> = Mutex::new(None);
 static WATCH: AtomicU64 = AtomicU64::new(0);
+static WATCHED: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
 
 fn sessions() -> MutexGuard<'static, Option<HashMap<String, Session>>> {
     SESSIONS.lock().unwrap_or_else(|error| error.into_inner())
@@ -97,6 +98,31 @@ fn sessions() -> MutexGuard<'static, Option<HashMap<String, Session>>> {
 
 fn with_session<T>(label: &str, work: impl FnOnce(&mut Session) -> T) -> Option<T> {
     sessions().as_mut()?.get_mut(label).map(work)
+}
+
+fn watched() -> MutexGuard<'static, Option<HashMap<String, u64>>> {
+    WATCHED.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn start_watch(label: &str) -> u64 {
+    let generation = WATCH.fetch_add(1, Ordering::SeqCst) + 1;
+    watched().get_or_insert_default().insert(label.to_owned(), generation);
+    generation
+}
+
+fn stop_watch(label: &str) {
+    if let Some(watched) = watched().as_mut() {
+        watched.remove(label);
+    }
+}
+
+fn watches(label: &str, generation: u64) -> bool {
+    watched().as_ref().and_then(|watched| watched.get(label)) == Some(&generation)
+}
+
+fn full_screen_windows() -> Vec<String> {
+    let sessions = sessions();
+    sessions.iter().flatten().filter(|(_, session)| session.on()).map(|(label, _)| label.clone()).collect()
 }
 
 pub fn active(label: &str) -> bool {
@@ -118,12 +144,11 @@ fn set_window(app: &AppHandle, label: &str, fullscreen: Option<bool>) {
 }
 
 fn announce(app: &AppHandle, label: &str, on: bool) {
+    overlays::cloak(app, full_screen_windows());
     if on {
-        overlays::cloak(app, Some(label));
         watch_pointer(app.clone(), label.to_owned());
     } else {
-        WATCH.fetch_add(1, Ordering::SeqCst);
-        overlays::cloak(app, None);
+        stop_watch(label);
         remove_bar(app, label);
     }
     let _ = app.emit_to(label, STATE_EVENT, json!({ "on": on }));
@@ -311,10 +336,10 @@ fn sample_pointer(window: &WebviewWindow) -> Option<Pointer> {
 }
 
 fn watch_pointer(app: AppHandle, label: String) {
-    let generation = WATCH.fetch_add(1, Ordering::SeqCst) + 1;
+    let generation = start_watch(&label);
     let last = std::sync::Arc::new(Mutex::new(None::<Pointer>));
     std::thread::spawn(move || {
-        while WATCH.load(Ordering::SeqCst) == generation {
+        while watches(&label, generation) {
             std::thread::sleep(POINTER_POLL);
             let (handle, label, last) = (app.clone(), label.clone(), last.clone());
             let sent = app.run_on_main_thread(move || {
@@ -387,6 +412,19 @@ mod tests {
         session.leave(now);
         assert_eq!(session.enter(true, now), Some(true), "the window is on its way out, so it is not fullscreen");
         assert_eq!(session.leave(now), Some(false));
+    }
+
+    #[test]
+    fn each_full_screen_window_keeps_its_own_pointer_watch() {
+        let one = start_watch("watch-one");
+        let two = start_watch("watch-two");
+        assert!(watches("watch-one", one) && watches("watch-two", two));
+        stop_watch("watch-two");
+        assert!(watches("watch-one", one), "the other window keeps its watch");
+        assert!(!watches("watch-two", two));
+        let again = start_watch("watch-one");
+        assert!(!watches("watch-one", one) && watches("watch-one", again));
+        stop_watch("watch-one");
     }
 
     #[test]

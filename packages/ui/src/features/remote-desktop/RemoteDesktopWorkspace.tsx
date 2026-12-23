@@ -1,5 +1,6 @@
 import type { RemoteDesktopErrorCode, RemoteDesktopSession, ServerSummary } from "@codebot/contracts/ipc";
 import {
+  AppWindow,
   ArrowLeft,
   Button,
   DropdownMenu,
@@ -37,6 +38,8 @@ interface RemoteDesktopWorkspaceProps {
   connectionError: string | null;
   connectionErrorCode: RemoteDesktopErrorCode | null;
   onHide: () => void;
+  onOpenInNewWindow?: (() => void) | undefined;
+  ownWindow?: { onMoveBack: () => void; onClose: () => void } | undefined;
   onDisconnect: () => Promise<void>;
   onRetry: () => Promise<void>;
   onSelectDisplay: (serverId: string, displayId: string) => Promise<void>;
@@ -212,12 +215,15 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     onAction: (id) => {
       if (id === "stream") return changeStreamMenu(untrack(streamMenu) ? null : "native");
       if (id === "exit") return fullscreen.exit();
-      if (id === "back") return props.onHide();
+      if (id === "back") return leaveView();
+      if (id === "window") return props.onOpenInNewWindow?.();
       if (id === "disconnect") return void disconnect();
       if (id === "sound") return toggleSound();
       if (id.startsWith("display:")) void selectDisplay(id.slice("display:".length));
     },
   });
+  const leaveView = () => (props.ownWindow ? props.ownWindow.onMoveBack() : props.onHide());
+  const backLabel = () => t(props.ownWindow ? "remoteDesktop.window.moveBack" : "remoteDesktop.backToCodeBot");
   const changeStreamMenu = (menu: "header" | "native" | null) => {
     if (menu === null && untrack(streamMenu) === "native") fullscreen.focusViewer();
     setStreamMenu(menu);
@@ -256,9 +262,11 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
             { iconOnly: true },
           ),
         );
+      if (props.onOpenInNewWindow)
+        items.push(item("window", t("remoteDesktop.window.open"), "macwindow.on.rectangle", { iconOnly: true }));
       items.push(
         item("exit", t("remoteDesktop.fullscreen.exit"), "arrow.down.right.and.arrow.up.left"),
-        item("back", t("remoteDesktop.backToCodeBot"), "arrow.left"),
+        item("back", backLabel(), "arrow.left"),
         item("disconnect", t("remoteDesktop.disconnect"), "", { enabled: actionBusy() === null }),
       );
       return items;
@@ -469,6 +477,9 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
             },
           ]}
         >
+          <Show when={props.ownWindow && !fullscreen.on()}>
+            <span class="remote-desktop-window-title">{props.server.name}</span>
+          </Show>
           <Show when={!props.testControls}>
             <Show when={displays().length > 1}>
               <div
@@ -550,6 +561,20 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                   <Maximize2 size={14} aria-hidden="true" />
                 </IconButton>
               </Show>
+              <Show when={props.onOpenInNewWindow && !fullscreen.on()}>
+                <LabelTooltip placement="bottom" content={t("remoteDesktop.window.open")}>
+                  <LabelTooltipTrigger
+                    as={IconButton}
+                    type="button"
+                    variant="ghost"
+                    class="remote-desktop-new-window-button"
+                    label={t("remoteDesktop.window.open")}
+                    onClick={() => props.onOpenInNewWindow?.()}
+                  >
+                    <AppWindow size={14} aria-hidden="true" />
+                  </LabelTooltipTrigger>
+                </LabelTooltip>
+              </Show>
               <Show when={soundAvailable()}>
                 <IconButton
                   type="button"
@@ -580,10 +605,11 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                 size="sm"
                 variant="ghost"
                 data-cuelume-tap="navigate"
-                onClick={props.onHide}
+                aria-label={backLabel()}
+                onClick={leaveView}
               >
                 <ArrowLeft size={14} aria-hidden="true" />
-                {t("remoteDesktop.backToCodeBot")}
+                <span class={props.ownWindow ? "remote-desktop-move-back-label" : undefined}>{backLabel()}</span>
               </Button>
               <Button
                 type="button"
@@ -615,6 +641,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                 class={["remote-desktop-viewer", { "remote-desktop-viewer-covered": notice() !== null }]}
                 aria-hidden={notice() !== null ? "true" : undefined}
                 title={t("remoteDesktop.viewerTitle")}
+                scrolling="no"
                 inert={props.viewOnly}
                 tabindex={props.viewOnly ? -1 : undefined}
                 src={source()}
@@ -653,6 +680,13 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                       : t("remoteDesktop.reconnectingTitle", { name: props.server.name })}
                 </strong>
                 <span>{t("remoteDesktop.reconnectingMessage", { name: props.server.name })}</span>
+                <Show when={props.ownWindow}>
+                  {(own) => (
+                    <Button type="button" variant="ghost" onClick={() => own().onClose()}>
+                      {t("common.close")}
+                    </Button>
+                  )}
+                </Show>
               </div>
             )}
           </Show>
@@ -660,6 +694,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
             <DesktopEmptyState
               title={t("remoteDesktop.hostOfflineTitle")}
               message={t("remoteDesktop.hostOfflineMessage")}
+              onClose={props.ownWindow?.onClose}
             />
           </Show>
           <Show when={notice() === "locked"}>
@@ -702,9 +737,18 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                 <strong>{t("remoteDesktop.notSharingTitle", { name: props.server.name })}</strong>
                 <span>{t("remoteDesktop.notSharingDescription")}</span>
               </Show>
-              <Button variant="outline" type="button" loading={actionBusy() === "retry"} onClick={() => void retry()}>
-                {t("common.tryAgain")}
-              </Button>
+              <div class="remote-desktop-overlay-actions">
+                <Button variant="outline" type="button" loading={actionBusy() === "retry"} onClick={() => void retry()}>
+                  {t("common.tryAgain")}
+                </Button>
+                <Show when={props.ownWindow}>
+                  {(own) => (
+                    <Button variant="ghost" type="button" onClick={() => own().onClose()}>
+                      {t("common.close")}
+                    </Button>
+                  )}
+                </Show>
+              </div>
             </div>
           </Show>
         </div>
@@ -718,7 +762,8 @@ function viewerTargetOrigin(viewerUrl: string): string {
   return origin === "null" ? "*" : origin;
 }
 
-function DesktopEmptyState(props: { title: string; message: string }) {
+function DesktopEmptyState(props: { title: string; message: string; onClose?: (() => void) | undefined }) {
+  const { t } = useText();
   return (
     <div class="remote-desktop-overlay" role="status">
       <span class="remote-desktop-empty-mark">
@@ -726,6 +771,13 @@ function DesktopEmptyState(props: { title: string; message: string }) {
       </span>
       <strong>{props.title}</strong>
       <span>{props.message}</span>
+      <Show when={props.onClose}>
+        {(close) => (
+          <Button variant="outline" type="button" onClick={() => close()()}>
+            {t("common.close")}
+          </Button>
+        )}
+      </Show>
     </div>
   );
 }

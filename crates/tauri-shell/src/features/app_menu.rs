@@ -259,7 +259,9 @@ fn send_to_page(app: &AppHandle, label: &str, channel: &str) {
 }
 
 fn app_window_of(app: &AppHandle, focused: Option<&Window>) -> Option<String> {
-    if let Some(window) = focused.filter(|window| shell::is_app_window(window.label())) {
+    if let Some(window) = focused.filter(|window| {
+        shell::is_app_window(window.label()) && !window.label().starts_with(shell::REMOTE_WINDOW_PREFIX)
+    }) {
         return Some(window.label().to_owned());
     }
     match app.get_webview_window(shell::MAIN_LABEL) {

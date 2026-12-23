@@ -165,6 +165,8 @@ export function ServerMenu(props: ServerMenuProps) {
                         canRemove={props.canRemove}
                         onHide={props.onHide}
                         canHide={props.canHide}
+                        onOpenRemoteWindow={props.onOpenRemoteWindow}
+                        canOpenRemoteWindow={props.canOpenRemoteWindow}
                       />
                     )}
                   </Show>
@@ -243,6 +245,8 @@ export function ServerMenu(props: ServerMenuProps) {
                               canRemove={props.canRemove}
                               onHide={props.onHide}
                               canHide={props.canHide}
+                              onOpenRemoteWindow={props.onOpenRemoteWindow}
+                              canOpenRemoteWindow={props.canOpenRemoteWindow}
                             />
                           </DropdownMenu.SubContent>
                         </DropdownMenu.Portal>
@@ -288,6 +292,8 @@ export function ServerMenu(props: ServerMenuProps) {
                       canRemove={props.canRemove}
                       onHide={props.onHide}
                       canHide={props.canHide}
+                      onOpenRemoteWindow={props.onOpenRemoteWindow}
+                      canOpenRemoteWindow={props.canOpenRemoteWindow}
                     />
                   </>
                 )}
@@ -326,6 +332,8 @@ export function ServerMenu(props: ServerMenuProps) {
                   canRemove={props.canRemove}
                   onHide={props.onHide}
                   canHide={props.canHide}
+                  onOpenRemoteWindow={props.onOpenRemoteWindow}
+                  canOpenRemoteWindow={props.canOpenRemoteWindow}
                 />
               )}
             </Show>

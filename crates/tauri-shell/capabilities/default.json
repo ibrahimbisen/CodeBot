@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main, chat, detached browser and live page windows (granted by web view label, so the live page child web views of `main` get nothing): app commands, the app's events (listen only) and window dragging for the custom title bar. Least privilege: no menu, tray, image, path, resource, webview or other window APIs for the page.",
-  "webviews": ["main", "chat-*", "browser-window", "page-window-*"],
+  "description": "Main, chat, detached browser, live page and remote control windows (granted by web view label, so the live page child web views of `main` get nothing): app commands, the app's events (listen only) and window dragging for the custom title bar. Least privilege: no menu, tray, image, path, resource, webview or other window APIs for the page.",
+  "webviews": ["main", "chat-*", "browser-window", "page-window-*", "remote-window-*"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",

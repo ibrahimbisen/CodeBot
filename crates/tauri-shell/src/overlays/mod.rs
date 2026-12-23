@@ -352,10 +352,9 @@ pub(crate) fn run_event(app: &AppHandle, event: Event) {
     }
 }
 
-pub fn cloak(app: &AppHandle, window: Option<&str>) {
+pub fn cloak(app: &AppHandle, windows: Vec<String>) {
     let Some(overlays) = app.try_state::<Arc<Overlays>>() else { return };
-    let window = window.map(str::to_owned);
-    Arc::clone(overlays.inner()).run(Box::new(move |_, host| host.cloak(window.as_deref())));
+    Arc::clone(overlays.inner()).run(Box::new(move |_, host| host.cloak(&windows)));
 }
 
 /// The web content process of a web view ended (macOS): the dock closes that window and opens a new one, at most
@@ -941,7 +940,8 @@ pub async fn call(app: &AppHandle, sender: &str, channel: &str, args: &[Value]) 
             }
             let label = input.get("label").and_then(Value::as_str).unwrap_or_default().to_owned();
             let script = input.get("script").and_then(Value::as_str).unwrap_or_default().to_owned();
-            let overlay = [island::LABEL_PREFIX, dock::LABEL_PREFIX, pip::LABEL_PREFIX].iter().any(|prefix| label.starts_with(prefix));
+            let prefixes = [island::LABEL_PREFIX, dock::LABEL_PREFIX, pip::LABEL_PREFIX, crate::shell::REMOTE_WINDOW_PREFIX];
+            let overlay = prefixes.iter().any(|prefix| label.starts_with(prefix));
             if !overlay {
                 return Err("The overlay test hook runs only in overlay windows.".into());
             }
