@@ -1,34 +1,41 @@
 //! The page preview of the agents' `html_preview` (Electron's `ChatVisualPreviewer` of
-//! `src/main/chat-visual-preview.ts`), Mac only. The shell gives it to the agent host through
-//! `ShellEffects::page_preview` ([`shared`]); other systems and the test mode have none, and the tool answers "This
+//! `src/main/chat-visual-preview.ts`), on macOS and Windows. The shell gives it to the agent host through
+//! `ShellEffects::page_preview` ([`shared`]); Linux and the test mode have none, and the tool answers "This
 //! CodeBot cannot draw a page."
 //!
-//! One page at a time, 20 s at most, as in Electron: a WKWebView of its own in a borderless window that nobody sees
-//! (alpha 0, no mouse, behind the other windows, out of screen sharing), so WebKit draws and runs animation frames.
-//! The order is Electron's: load the page, wait two animation frames and 250 ms, read the page height, make the
-//! window that high (80 to 2000), wait two frames, take the snapshot (at most 4194304 pixels), close the window.
+//! One page at a time, 20 s at most, as in Electron, in a web view that nobody sees. The order is Electron's: load the
+//! page, wait two animation frames and 250 ms, read the page height, make the view that high (80 to 2000), wait two
+//! frames, take the picture (at most 4194304 pixels), close the view.
+//!
+//! - macOS: a WKWebView of its own in a borderless window (alpha 0, no mouse, behind the other windows, out of screen
+//!   sharing), so WebKit draws and runs animation frames.
+//! - Windows: a WebView2 of its own in a message-only window (`codebot-page-preview-windows`).
 //!
 //! Trust boundary: the web view is not a Tauri web view. It has no Tauri script, no message handler and no bridge,
-//! its own data store that is not kept, and no UI delegate (no new windows, no dialogs). A small script at the page's
-//! start keeps the console lines and refuses the camera, the microphone, screen sharing and the location.
-//! Known difference: the page can go to another address (Electron stopped navigation); the snapshot then shows that
-//! page, and nothing else changes.
+//! its own data store that is not kept, and no new windows or dialogs. A small script at the page's start keeps the
+//! console lines and refuses the camera, the microphone, screen sharing and the location.
+//! Known difference: on macOS the page can go to another address (Electron and Windows stop navigation); the snapshot
+//! then shows that page, and nothing else changes.
 use std::sync::Arc;
+#[cfg(not(windows))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use codebot_app_services::native_tools::{PagePreview, PagePreviewImage};
 use tauri::AppHandle;
+#[cfg(not(windows))]
 use tokio::sync::oneshot;
 
 const PREVIEW_TIMEOUT: Duration = Duration::from_secs(20);
+const TOO_SLOW: &str = "The page did not finish drawing in 20 seconds.";
 const INITIAL_HEIGHT: f64 = 600.0;
 const MIN_HEIGHT: f64 = 80.0;
 const MAX_HEIGHT: f64 = 2000.0;
 const MAX_CAPTURE_PIXELS: f64 = 4_194_304.0;
 const CONSOLE_LINE_LIMIT: usize = 40;
 const CONSOLE_LINE_LENGTH: usize = 500;
+#[cfg(not(windows))]
 const LOAD_POLL: Duration = Duration::from_millis(50);
 
 /// Runs at the start of the page, in the page's world: keeps the console lines and refuses the devices.
@@ -47,9 +54,9 @@ const NEXT_FRAME_SCRIPT: &str =
     "return await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(\"true\"))));";
 const CONSOLE_SCRIPT: &str = "const lines = window.__codebotPreviewConsole; return JSON.stringify(Array.isArray(lines) ? lines.slice(0, 40) : []);";
 
-/// The page preview of this app; `None` outside macOS and in the shell's test mode.
+/// The page preview of this app; `None` on Linux and in the shell's test mode.
 pub fn shared(app: &AppHandle) -> Option<Arc<dyn PagePreview>> {
-    if !cfg!(target_os = "macos") || crate::shell::test_mode() {
+    if !cfg!(any(target_os = "macos", windows)) || crate::shell::test_mode() {
         return None;
     }
     Some(Arc::new(Previewer { app: app.clone() }))
@@ -61,6 +68,7 @@ struct Previewer {
 
 /// Runs `work` on the main thread and gives its result. A panic or an Objective-C exception in `work` is an error,
 /// not the end of the app.
+#[cfg(not(windows))]
 async fn on_main<T: Send + 'static>(app: &AppHandle, work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     let (send, receive) = oneshot::channel();
     app.run_on_main_thread(move || {
@@ -71,11 +79,13 @@ async fn on_main<T: Send + 'static>(app: &AppHandle, work: impl FnOnce() -> T + 
 }
 
 /// Closes the page's window when the preview ends, also when it is cancelled or too slow.
+#[cfg(not(windows))]
 struct Close {
     app: AppHandle,
     id: u64,
 }
 
+#[cfg(not(windows))]
 impl Drop for Close {
     fn drop(&mut self) {
         let id = self.id;
@@ -110,6 +120,17 @@ fn console_lines(json: &str) -> Vec<String> {
         .collect()
 }
 
+/// The answer of the tool from the picture, the page height and the console lines.
+fn image(png: &[u8], content_height: f64, console: Vec<String>) -> PagePreviewImage {
+    use base64::Engine;
+    PagePreviewImage {
+        image_url: format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)),
+        content_height: content_height.min(f64::from(u32::MAX)) as u32,
+        console,
+    }
+}
+
+#[cfg(not(windows))]
 impl Previewer {
     async fn script(&self, id: u64, body: &'static str, page_world: bool) -> Result<String, String> {
         let (send, receive) = oneshot::channel();
@@ -160,15 +181,11 @@ impl Previewer {
             Ok(json) => console_lines(&json),
             Err(_) => Vec::new(),
         };
-        use base64::Engine;
-        Ok(PagePreviewImage {
-            image_url: format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png.bytes)),
-            content_height: content_height.min(f64::from(u32::MAX)) as u32,
-            console,
-        })
+        Ok(image(&png.bytes, content_height, console))
     }
 }
 
+#[cfg(not(windows))]
 #[async_trait]
 impl PagePreview for Previewer {
     async fn capture(&self, document: &str, width: u32) -> Result<PagePreviewImage, String> {
@@ -179,7 +196,64 @@ impl PagePreview for Previewer {
         let _close = Close { app: self.app.clone(), id };
         match tokio::time::timeout(PREVIEW_TIMEOUT, self.draw(id, document.to_string(), f64::from(width))).await {
             Ok(result) => result,
-            Err(_) => Err("The page did not finish drawing in 20 seconds.".into()),
+            Err(_) => Err(TOO_SLOW.into()),
+        }
+    }
+}
+
+#[cfg(windows)]
+#[async_trait]
+impl PagePreview for Previewer {
+    async fn capture(&self, document: &str, width: u32) -> Result<PagePreviewImage, String> {
+        use codebot_page_preview_windows::{Failure, Request};
+        use tauri::Manager;
+        static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let one = LOCK.lock().await;
+        let data_dir = self
+            .app
+            .path()
+            .app_local_data_dir()
+            .map_err(|error| format!("CodeBot could not open a window to draw the page. {error}"))?
+            .join("page-preview");
+        let request = Request {
+            document: document.to_string(),
+            width,
+            initial_height: INITIAL_HEIGHT as u32,
+            min_height: MIN_HEIGHT as u32,
+            max_height: MAX_HEIGHT as u32,
+            max_pixels: MAX_CAPTURE_PIXELS as u32,
+            timeout: PREVIEW_TIMEOUT,
+            data_dir,
+            start_script: START_SCRIPT,
+            height_script: SETTLED_HEIGHT_SCRIPT,
+            frame_script: NEXT_FRAME_SCRIPT,
+            console_script: CONSOLE_SCRIPT,
+        };
+        // The lock goes with the drawing: a cancelled call must not let the next one start while this one runs.
+        let drawn = tauri::async_runtime::spawn_blocking(move || {
+            let drawn = codebot_page_preview_windows::capture(request);
+            drop(one);
+            drawn
+        })
+        .await
+        .map_err(|_| "CodeBot could not capture the page.".to_string())?;
+        match drawn {
+            Ok(drawing) if drawing.width == 0 || drawing.height == 0 => Err("The page drew nothing.".into()),
+            Ok(drawing) => {
+                let console = console_lines(&drawing.console);
+                Ok(image(&drawing.png, settled_height(&drawing.content_height), console))
+            }
+            Err(failure) => {
+                tracing::warn!(failure = ?failure, "The page preview failed.");
+                Err(match failure {
+                    Failure::Open(_) => "CodeBot could not open a window to draw the page.",
+                    Failure::Load(_) => "The page did not load.",
+                    Failure::Draw(_) => "The page did not finish drawing.",
+                    Failure::Capture(_) => "CodeBot could not capture the page.",
+                    Failure::Timeout => TOO_SLOW,
+                }
+                .into())
+            }
         }
     }
 }
@@ -409,7 +483,7 @@ mod mac {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod mac {
     use crate::test_render::Png;
     use tokio::sync::oneshot;

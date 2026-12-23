@@ -119,6 +119,51 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  page-preview:
+    name: Test the page preview
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Allow long paths
+        run: git config --global core.longpaths true
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          prefix-key: windows-remote-host-v1
+          shared-key: page-preview
+          cache-bin: "false"
+
+      - name: Lint the page preview
+        run: cargo clippy -p codebot-page-preview-windows --all-targets -- -D warnings
+
+      - name: Draw pages with the WebView2 of the runner
+        env:
+          PAGE_PREVIEW_TEST_OUTPUT: ${{ runner.temp }}/page-preview
+        run: cargo test -p codebot-page-preview-windows -- --test-threads=1 --nocapture
+
+      - name: Keep the pictures of the test
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: page-preview-pictures
+          path: ${{ runner.temp }}/page-preview
+          if-no-files-found: ignore
+          retention-days: 3
+
   app:
     name: Check the Windows app
     runs-on: windows-latest
@@ -224,7 +269,7 @@ jobs:
 
   installer:
     name: Check the installer
-    needs: [host, lock-screen, app, velm]
+    needs: [host, lock-screen, page-preview, app, velm]
     if: ${{ inputs.installer }}
     runs-on: windows-latest
     timeout-minutes: 120
