@@ -641,6 +641,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                 class={["remote-desktop-viewer", { "remote-desktop-viewer-covered": notice() !== null }]}
                 aria-hidden={notice() !== null ? "true" : undefined}
                 title={t("remoteDesktop.viewerTitle")}
+                scrolling="no"
                 inert={props.viewOnly}
                 tabindex={props.viewOnly ? -1 : undefined}
                 src={source()}

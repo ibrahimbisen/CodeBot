@@ -30,6 +30,7 @@ interface HostLog {
 const viewerPage = (id: string, name: string) => `<!doctype html><meta charset="utf-8">
 <style>html,body{margin:0;height:100%;background:#123}canvas{width:100%;height:100%;object-fit:contain;outline:none}</style>
 <canvas width="1280" height="800" tabindex="0"></canvas>
+<div style="height:600px;width:4000px"></div>
 <script>
 const canvas = document.querySelector("canvas");
 const paint = canvas.getContext("2d");
@@ -52,6 +53,8 @@ function draw() {
 }
 draw();
 setInterval(draw, 200);
+const measure = () =>
+  post("input", { bar: innerWidth - document.documentElement.clientWidth + innerHeight - document.documentElement.clientHeight });
 addEventListener("keydown", (event) => {
   event.preventDefault();
   post("input", { key: event.key, meta: event.metaKey, shift: event.shiftKey });
@@ -60,6 +63,7 @@ addEventListener("keydown", (event) => {
   const answer = await post("authorize", { grant: location.hash.slice(1) });
   if (!answer.ok) return tell("error", "The grant was used before.");
   tell("connected");
+  setTimeout(measure, 300);
   canvas.focus();
   const end = setInterval(async () => {
     const live = await fetch("/v1/remote-screen/sessions/${id}/live");
@@ -256,9 +260,20 @@ const panel = (page: Page) =>
 const focusViewer = (page: Page) =>
   page(`async () => { document.querySelector("iframe.remote-desktop-viewer")?.focus(); return true; }`);
 
+const overflow = (page: Page) =>
+  page<number>(
+    `async () => {
+      const root = document.documentElement;
+      window.scrollTo(100, 100);
+      return Math.max(root.scrollWidth - root.clientWidth, root.scrollHeight - root.clientHeight, window.scrollX, window.scrollY);
+    }`,
+  );
+
 const keySource = `async (event) => window.__TAURI__.core.invoke("shell_test_input", { events: [event] })`;
 const key = (page: Page, chars: string, code: number, modifiers: string[] = []) =>
   page(keySource, { kind: "key", chars, code, modifiers, queued: modifiers.length > 0 });
+
+const quitFrom = (page: Page) => key(page, "q", 12, ["meta"]);
 
 async function main(): Promise<void> {
   if (!existsSync(SHELL)) throw new Error(`No shell at ${SHELL}.`);
@@ -355,6 +370,7 @@ async function main(): Promise<void> {
   }
   await pressIn(main, "Remote desktop", pair("Studio"));
   await shown("main window: the picture of the first computer", main, studio);
+  checks.add("no scroll: the page of the main window does not scroll", (await overflow(main)) === 0);
   await sleep(1_000);
 
   const before = studio.log.length;
@@ -379,6 +395,7 @@ async function main(): Promise<void> {
   await shown("the window of the first computer shows the picture", studioWindow, studio);
   const inMain = await panel(main);
   checks.add("move out: the main window has no picture any more", !inMain.frame, inMain);
+  checks.add("no scroll: the page of the window does not scroll", (await overflow(studioWindow)) === 0);
   const title = (await panel(studioWindow)).title;
   checks.add("the window has the name of the computer as title", title === "Studio", title);
   await studioWindow(
@@ -493,13 +510,26 @@ async function main(): Promise<void> {
   );
   checks.add("no session threw out another and no grant was used twice", replaced.length === 0, replaced);
 
-  const exited = new Promise((done) => app.child.once("exit", done));
-  await main(keySource, { kind: "key", chars: "q", code: 12, modifiers: ["meta"], queued: true }).catch(
-    () => undefined,
+  const bars = [...studio.keys(), ...office.keys()].filter((entry) => entry.includes('"bar"'));
+  checks.add(
+    "no scroll: a viewer page that is too large gets no scrollbar",
+    bars.length > 0 && bars.every((entry) => entry.includes('"bar":0')),
+    bars,
   );
-  const quit = await Promise.race([exited.then(() => "exit"), sleep(10_000).then(() => "running")]);
+
+  const exited = new Promise((done) => app.child.once("exit", done));
+  const ended = () => Promise.race([exited.then(() => "exit"), sleep(10_000).then(() => "running")]);
+  const press = () => quitFrom(studioWindow).catch((error) => say(`  quit key: ${String(error)}`));
+  await press();
+  await sleep(500);
+  checks.add("one Cmd+Q only warns", app.child.exitCode === null);
+  await sleep(3_000);
+  await press();
+  await sleep(300);
+  await press();
+  const quit = await ended();
+  checks.add("Cmd+Q two times quits the app with a remote window open", quit === "exit", quit);
   if (quit === "running" && app.child.pid) {
-    say("  Cmd+Q did not end the app; sending SIGTERM");
     process.kill(-app.child.pid, "SIGTERM");
     await Promise.race([exited, sleep(15_000)]);
   }
