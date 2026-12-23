@@ -119,7 +119,11 @@ pub fn handles(channel: &str) -> bool {
 /// `dynamicIsland.available` (`app:get-info`, `app_info.rs`): the overlays are on and this system has a window kind
 /// above other apps (`windowKind !== null`).
 pub fn island_available() -> bool {
-    enabled() && window_kind().is_some()
+    enabled() && island_window_kind().is_some()
+}
+
+fn island_window_kind() -> Option<WindowKind> {
+    window_kind().filter(|_| above_apps_support() != Some("no-compositor"))
 }
 
 /// `aboveAppsWindowKind`: an NSPanel on macOS, a tool window on Windows, an X11 window on Linux (none on Wayland).
@@ -382,7 +386,7 @@ pub fn setup(app: &AppHandle, user_data: PathBuf) {
     if !enabled() {
         return;
     }
-    let kind = window_kind();
+    let kind = island_window_kind();
     let mut island = Island::new(
         kind,
         &app_variant(),

@@ -149,6 +149,10 @@ impl AppCipher {
         self.storage.prepare(self.host)
     }
 
+    pub fn store_silent(&self) -> bool {
+        self.storage.store_silent()
+    }
+
     /// The key file was made during this call: `"unavailable"` or `"decrypt"` (the app logs its warning then).
     pub fn key_file_made(&self) -> Value {
         self.storage.take_made_key_file().map_or(Value::Null, |reason| Value::String(reason.name().to_owned()))

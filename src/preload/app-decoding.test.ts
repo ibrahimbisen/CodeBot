@@ -280,6 +280,11 @@ const valid: [string, (value: unknown) => unknown, unknown][] = [
     decodeCentralAuthState,
     { status: "signed_out", reason: "keyring_changed" } satisfies CentralAuthState,
   ],
+  [
+    "signed out while the password store is silent",
+    decodeCentralAuthState,
+    { status: "signed_out", reason: "secret_store_unanswered" } satisfies CentralAuthState,
+  ],
   ["code sent", decodeCentralAuthState, codeSent],
   [
     "code sent with every option",

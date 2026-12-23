@@ -75,6 +75,7 @@ fn resolved(name: &str) -> Value {
 struct TestCipher {
     no_storage: AtomicBool,
     keyring_changed: AtomicBool,
+    silent: AtomicBool,
 }
 
 impl SessionCipher for TestCipher {
@@ -92,6 +93,9 @@ impl SessionCipher for TestCipher {
     }
     fn keyring_changed(&self) -> bool {
         self.keyring_changed.load(Ordering::SeqCst)
+    }
+    fn store_silent(&self) -> bool {
+        self.silent.load(Ordering::SeqCst)
     }
 }
 
@@ -304,6 +308,18 @@ async fn an_old_bare_token_is_checked_with_the_service() {
     let (other, _) = fresh.auth();
     assert_eq!(other.initialize().await, json!({ "status": "signed_out" }));
     assert!(!fresh.file.exists());
+    auth.dispose().await;
+}
+
+#[tokio::test]
+async fn a_silent_password_store_gives_its_reason_and_keeps_the_stored_session() {
+    let setup = Setup::new(Service::new(|_| reply(200, json!({}))));
+    setup.store("legacy-token");
+    setup.cipher.no_storage.store(true, Ordering::SeqCst);
+    setup.cipher.silent.store(true, Ordering::SeqCst);
+    let (auth, _) = setup.auth();
+    assert_eq!(auth.initialize().await, json!({ "status": "signed_out", "reason": "secret_store_unanswered" }));
+    assert!(setup.file.exists());
     auth.dispose().await;
 }
 

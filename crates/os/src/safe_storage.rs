@@ -211,6 +211,10 @@ impl SafeStorage {
         slot.get_or_insert_with(|| (self.loader)()).clone()
     }
 
+    pub fn store_silent(&self) -> bool {
+        matches!(self.keys(), Err(reason) if reason == keyring::NO_ANSWER)
+    }
+
     fn own_available(&self) -> bool {
         self.linux_plain_text || self.keys().is_ok_and(|k| k.available())
     }
@@ -299,7 +303,7 @@ impl SystemKeys {
         match self.platform {
             Platform::Mac => self.load_mac(),
             Platform::Windows => self.load_windows(),
-            Platform::Linux => Ok(self.load_linux()),
+            Platform::Linux => self.load_linux(),
         }
     }
 
@@ -329,11 +333,13 @@ impl SystemKeys {
         Err("There is no DPAPI on this system.".to_owned())
     }
 
-    fn load_linux(&self) -> OsCryptKeys {
+    fn load_linux(&self) -> Result<OsCryptKeys, String> {
         let backend = self.linux_backend.unwrap_or_else(|| keyring::app_backend(|name| std::env::var(name).ok()));
         // A keyring failure leaves OSCrypt with v10 only (and "not available").
-        let password = keyring::system_password(backend, &self.app_name, self.create).ok().flatten();
-        OsCryptKeys::linux_from_password(password.as_deref())
+        match keyring::system_password(backend, &self.app_name, self.create) {
+            Err(reason) if reason == keyring::NO_ANSWER => Err(reason),
+            answer => Ok(OsCryptKeys::linux_from_password(answer.ok().flatten().as_deref())),
+        }
     }
 }
 

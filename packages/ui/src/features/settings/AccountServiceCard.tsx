@@ -78,6 +78,10 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
     const state = props.model.state;
     return state.status === "browser_sign_in" || state.status === "error" ? state.issue : undefined;
   };
+  const storeSilent = () => {
+    const state = props.model.state;
+    return state.status === "signed_out" && state.reason === "secret_store_unanswered";
+  };
   const currentCheck = (): ServerCheck => {
     const value = check();
     return value.phase === "idle" || value.url === serverUrl() ? value : { phase: "idle" };
@@ -326,6 +330,7 @@ export function AccountServiceCard(props: AccountServiceCardProps) {
                 </Match>
                 <Match when={failure()}>{(message) => errorText(message())}</Match>
               </Switch>
+              <Show when={storeSilent()}>{errorText(t("account.service.storeSilent"))}</Show>
               <Show when={issue()}>{(shown) => errorText(shown().message)}</Show>
               <Show when={problem()}>{(message) => errorText(message())}</Show>
             </ItemContent>

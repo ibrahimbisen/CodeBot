@@ -742,6 +742,7 @@ impl CentralAuth {
         }
         self.set_state(json!({ "status": "loading" }));
         let mut keyring_changed = false;
+        let mut store_silent = false;
         let cipher = Arc::clone(&self.inner.cipher);
         if blocking(move || cipher.can_persist()).await {
             let mut stage = Stage::Read;
@@ -754,6 +755,8 @@ impl CentralAuth {
                 keyring_changed = stage == Stage::Decrypt && blocking(move || cipher.keyring_changed()).await;
             }
         } else {
+            let cipher = Arc::clone(&self.inner.cipher);
+            store_silent = blocking(move || cipher.store_silent()).await;
             tracing::warn!(target: "central-auth", "The stored account session was not read: secure storage is unavailable.");
         }
         let token = self.shared().session_token.clone();
@@ -762,6 +765,8 @@ impl CentralAuth {
         let Some(token) = token else {
             let state = if keyring_changed {
                 json!({ "status": "signed_out", "reason": "keyring_changed" })
+            } else if store_silent {
+                json!({ "status": "signed_out", "reason": "secret_store_unanswered" })
             } else {
                 json!({ "status": "signed_out" })
             };

@@ -127,10 +127,14 @@ impl SecretStorage {
         if let Some(existing) = self.read_key()? {
             return Ok(Some(existing));
         }
-        if !host.ready || self.safe.is_encryption_available(host) {
+        if !host.ready || self.safe.is_encryption_available(host) || self.store_silent() {
             return Ok(None);
         }
         self.create_key(KeyFileReason::Unavailable).map(Some)
+    }
+
+    pub fn store_silent(&self) -> bool {
+        self.linux() && self.safe.store_silent()
     }
 
     /// Hosted mode: gets Electron's key now when Electron has one (see `SafeStorage::prepare`).
@@ -167,7 +171,7 @@ impl SecretStorage {
             Ok(text) => Ok(text),
             Err(SafeStorageError::Thrown(text)) => {
                 // Linux: the keyring changed; new secrets go to the key file from now on.
-                if self.linux() && host.ready {
+                if self.linux() && host.ready && !self.store_silent() {
                     let _ = self.create_key(KeyFileReason::Decrypt);
                 }
                 Err(SecretStorageError::Failed(text))
@@ -231,6 +235,19 @@ mod tests {
 
     fn failed(text: &str) -> SecretStorageError {
         SecretStorageError::Failed(text.to_owned())
+    }
+
+    #[test]
+    fn a_silent_password_store_makes_no_key_file_and_keeps_no_secret() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(SECRET_STORAGE_KEY_FILE);
+        let safe = SafeStorage::new(Box::new(|| Err(crate::safe_storage::keyring::NO_ANSWER.to_owned())));
+        let storage = SecretStorage::new(&path, Platform::Linux, Arc::new(safe));
+        assert!(storage.store_silent());
+        assert!(!storage.can_persist(HostState::OWNER_READY));
+        assert!(storage.encrypt("secret", HostState::OWNER_READY, "no").is_err());
+        assert!(storage.decrypt(b"v11 sealed", HostState::OWNER_READY).is_err());
+        assert!(!path.exists());
     }
 
     #[test]

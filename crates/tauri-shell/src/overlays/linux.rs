@@ -100,6 +100,33 @@ pub fn configure_overlay(window: &gtk::ApplicationWindow, dock: bool) {
     window.set_keep_above(true);
     window.set_skip_taskbar_hint(true);
     window.set_skip_pager_hint(true);
+    map_again_as_overlay(window);
+}
+
+fn map_again_as_overlay(window: &gtk::ApplicationWindow) {
+    if window.is_mapped() {
+        map_again(window);
+        return;
+    }
+    let done = std::cell::Cell::new(false);
+    window.connect_map_event(move |window, _| {
+        if !done.replace(true) {
+            let window = window.clone();
+            gtk::glib::idle_add_local_once(move || {
+                if window.is_visible() {
+                    map_again(&window);
+                }
+            });
+        }
+        gtk::glib::Propagation::Proceed
+    });
+}
+
+fn map_again(window: &gtk::ApplicationWindow) {
+    let (x, y) = window.position();
+    window.hide();
+    window.show();
+    window.move_(x, y);
 }
 
 /// `setFocusable`.
