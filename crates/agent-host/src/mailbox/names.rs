@@ -190,13 +190,16 @@ pub fn to_attachment_summary(attachment: &Value) -> Value {
 
 // ---------- Node's path names (posix) ----------
 
-/// Node's `path.basename(path)` (posix): the last segment without trailing slashes.
+/// `path.basename(path)` of the host system: the last segment without trailing separators.
 pub fn node_basename(path: &str) -> &str {
-    let trimmed = path.trim_end_matches('/');
+    // Node's `basename` of the host: a Windows path splits at `\` too. Without that, a file of a Windows host got its
+    // whole path as its name.
+    let separator: fn(char) -> bool = if cfg!(windows) { |c| c == '/' || c == '\\' } else { |c| c == '/' };
+    let trimmed = path.trim_end_matches(separator);
     if trimmed.is_empty() {
         return "";
     }
-    trimmed.rsplit('/').next().unwrap_or("")
+    trimmed.rsplit(separator).next().unwrap_or("")
 }
 
 /// Node's `path.extname(path)` (posix).
@@ -352,6 +355,8 @@ mod tests {
     fn names_and_types() {
         assert_eq!(sanitize_name("/tmp/My File?.PNG"), "My File-.PNG");
         assert_eq!(sanitize_name("/tmp/...hidden.txt"), "hidden.txt");
+        #[cfg(windows)]
+        assert_eq!(sanitize_name("C:\\Users\\J\u{fc}rgen Test\\drafts\\image.png"), "image.png");
         assert_eq!(sanitize_name("/tmp/***"), "-");
         assert_eq!(sanitize_name("/tmp/..."), "attachment");
         assert_eq!(attachment_mime_type_for_name("notes.MD"), "text/markdown");
