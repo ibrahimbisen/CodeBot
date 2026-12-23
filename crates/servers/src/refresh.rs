@@ -27,6 +27,7 @@ const AGENT_USAGE_LIMIT_CAPABILITY: &str = "agent-usage-limit-v1";
 const PROVIDER_MODEL_SOURCE_CAPABILITY: &str = "provider-model-source-v1";
 /// `AGENT_WAITS_CAPABILITY`.
 const AGENT_WAITS_CAPABILITY: &str = "agent-waits-v1";
+const COLOR_READS: [(&str, &str); 2] = [("agent-colors-v1", "/v1/agent-colors"), ("chat-colors-v1", "/v1/chat-colors")];
 
 /// A pending conversation read (`ConversationRefresh`).
 struct ConversationRefresh {
@@ -47,6 +48,8 @@ pub(crate) struct RefreshState {
     browser_http_sign_ins: HashMap<String, HashMap<String, Value>>,
     browser_states: HashMap<String, (Value, Value)>,
     agent_colors: HashMap<String, Vec<(String, Value)>>,
+    color_event_hosts: HashSet<String>,
+    color_reads: HashMap<String, Arc<AtomicBool>>,
     agent_rosters: HashMap<String, Vec<Value>>,
     agent_chat_colors: HashMap<String, Vec<(String, Value)>>,
     member_chat_colors: HashMap<String, Vec<(String, Value)>>,
@@ -223,13 +226,18 @@ impl Inner {
 
     /// `rememberChatColors(serverId, colors)`.
     pub(crate) fn remember_chat_colors(&self, server_id: &str, colors: &Value) {
-        let agents = color_map(colors.get("agents"), "agentId");
+        self.remember_colors_of_chats(server_id, Some(color_map(colors.get("agents"), "agentId")), colors);
+    }
+
+    fn remember_colors_of_chats(&self, server_id: &str, agents: Option<Vec<(String, Value)>>, colors: &Value) {
         let members = color_map(colors.get("members"), "memberId");
         let (agents_changed, members_changed, roster) = {
             let mut state = self.refresh();
-            let agents_changed = !same_colors(state.agent_chat_colors.get(server_id), &agents);
+            let agents_changed = agents.as_ref().is_some_and(|agents| !same_colors(state.agent_chat_colors.get(server_id), agents));
             let members_changed = !same_colors(state.member_chat_colors.get(server_id), &members);
-            state.agent_chat_colors.insert(server_id.to_string(), agents);
+            if let Some(agents) = agents {
+                state.agent_chat_colors.insert(server_id.to_string(), agents);
+            }
             state.member_chat_colors.insert(server_id.to_string(), members);
             (agents_changed, members_changed, state.agent_rosters.get(server_id).cloned())
         };
@@ -258,6 +266,57 @@ impl Inner {
         if let Some(roster) = roster {
             let agents = self.with_agent_colors(server_id, &roster);
             self.emit_agent(server_id, json!({ "type": "agents-changed", "agents": agents }), false);
+        }
+    }
+
+    pub(crate) fn remember_answer_colors(&self, server_id: &str, path: &str, reads_agents: bool, mut answer: Value) -> Value {
+        match path {
+            "/v1/agent-colors" | "/v1/agent-colors/set" => self.remember_agent_colors(server_id, &answer),
+            "/v1/chat-colors" | "/v1/chat-colors/set" => self.remember_chat_colors(server_id, &answer),
+            "/v1/agents" if reads_agents => {
+                if let Some(agents) = answer.as_array() {
+                    answer = Value::Array(self.with_agent_colors(server_id, agents));
+                }
+            }
+            _ => {}
+        }
+        answer
+    }
+
+    async fn read_colors(self: &Arc<Self>, server_id: &str) {
+        let read = {
+            let mut state = self.refresh();
+            if state.color_event_hosts.contains(server_id) {
+                return;
+            }
+            if let Some(pending) = state.color_reads.get(server_id) {
+                pending.store(true, Ordering::SeqCst);
+                return;
+            }
+            let read = Arc::new(AtomicBool::new(false));
+            state.color_reads.insert(server_id.to_string(), Arc::clone(&read));
+            read
+        };
+        loop {
+            read.store(false, Ordering::SeqCst);
+            for (capability, path) in COLOR_READS {
+                if !self.supports_capability(server_id, capability) {
+                    continue;
+                }
+                let answer = self.client_request(server_id, path, &http::keep(), RequestInit::post(json!({}))).await;
+                if let Ok(colors) = answer
+                    && self.has_server(server_id)
+                {
+                    self.remember_answer_colors(server_id, path, false, colors);
+                }
+            }
+            if !read.load(Ordering::SeqCst) {
+                break;
+            }
+        }
+        let mut state = self.refresh();
+        if state.color_reads.get(server_id).is_some_and(|current| Arc::ptr_eq(current, &read)) {
+            state.color_reads.remove(server_id);
         }
     }
 
@@ -361,12 +420,30 @@ impl Inner {
                 self.refresh_conversation_page(server_id, &text_of(&event, "agentId"), revision as u64).await;
             }
             "queue-invalidated" => self.refresh_queue(server_id, &text_of(&event, "agentId")).await,
-            "agent-colors-changed" => self.remember_agent_colors(server_id, &event),
-            "chat-colors-changed" => self.remember_chat_colors(server_id, &event),
+            "agent-colors-changed" => {
+                self.refresh().color_event_hosts.insert(server_id.to_string());
+                self.remember_agent_colors(server_id, &event);
+            }
+            "chat-colors-changed" => {
+                let names_no_agent = event.get("agents").and_then(Value::as_array).is_none_or(Vec::is_empty);
+                if names_no_agent && !self.refresh().color_event_hosts.contains(server_id) {
+                    self.remember_colors_of_chats(server_id, None, &event);
+                    self.read_colors(server_id).await;
+                } else {
+                    self.remember_chat_colors(server_id, &event);
+                }
+            }
             "agents-changed" => {
                 let mut agents = event.get("agents").cloned().unwrap_or_else(|| json!([]));
                 urls::add_remote_preview_urls(&mut agents, server_id);
+                let colors_known = self.refresh().agent_colors.contains_key(server_id);
+                if !colors_known {
+                    self.read_colors(server_id).await;
+                }
                 self.emit_roster(server_id, agents.as_array().cloned().unwrap_or_default(), buffered_live);
+                if colors_known {
+                    self.read_colors(server_id).await;
+                }
             }
             "browser-user-control-changed" | "browser-page-state-changed" | "browser-permissions-changed" | "browser-http-sign-in-changed" => {
                 {
@@ -467,6 +544,7 @@ impl Inner {
     pub(crate) async fn refresh_agent_state(self: &Arc<Self>, server_id: &str) -> Outcome<()> {
         let generation = self.advance(server_id);
         let agents = self.client_request(server_id, "/v1/agents", &http::keep(), RequestInit::default()).await?;
+        self.read_colors(server_id).await;
         if self.refresh().generations.get(server_id) != Some(&generation) {
             return Ok(());
         }
@@ -701,6 +779,8 @@ impl Inner {
     pub(crate) fn forget_refresh(&self, server_id: &str) {
         let mut state = self.refresh();
         state.agent_colors.remove(server_id);
+        state.color_event_hosts.remove(server_id);
+        state.color_reads.remove(server_id);
         state.agent_rosters.remove(server_id);
         state.agent_chat_colors.remove(server_id);
         state.member_chat_colors.remove(server_id);

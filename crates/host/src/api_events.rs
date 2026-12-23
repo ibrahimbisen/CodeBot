@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::{IDENTIFIER_LIMIT, Inner};
+use crate::api_routes::chat_more::color_rows;
 use crate::api_routes::markers::snapshot_for;
 use crate::api_routes::threads::{TASKS_CAPABILITY, tasks_wire};
 use crate::ports::ControlHolder;
@@ -41,6 +42,7 @@ const RUNTIME_SNAPSHOTS: &str = "agent-runtime-snapshots";
 const HOST_APPEARANCE_CAPABILITY: &str = "host-appearance-v1";
 const SHARING_CAPABILITY: &str = crate::api_routes::projects::SHARING_CAPABILITY;
 const CHAT_COLORS_CAPABILITY: &str = "chat-colors-v1";
+const AGENT_COLORS_CAPABILITY: &str = "agent-colors-v1";
 const AGENT_TASK_UI_BLOCKS_CAPABILITY: &str = "agent-task-ui-blocks-v1";
 const OPTIONAL_EVENT_LIMIT: usize = 1_024 * 1_024;
 const EVENTS_OF_ONE_MEMBER: &[&str] = &["sidebar-archive-changed", "sidebar-placements-changed"];
@@ -67,6 +69,7 @@ struct Client {
     /// Bumped on each direct typing change: an older timer does nothing.
     direct_typing_turn: u64,
     chat_colors_sent: Option<String>,
+    agent_colors_sent: Option<String>,
     sender: SocketSender,
 }
 
@@ -79,6 +82,7 @@ pub(super) struct EventClients {
     channel_events: OnceLock<UnboundedSender<(Value, Option<String>)>>,
     /// The people of each group chat that an event named last (the chat may be gone when its last event comes).
     chat_people: Mutex<std::collections::HashMap<String, Vec<String>>>,
+    roster: Mutex<Option<Vec<Value>>>,
 }
 
 impl EventClients {
@@ -398,6 +402,7 @@ impl Inner {
             direct_typing_recipient: None,
             direct_typing_turn: 0,
             chat_colors_sent: None,
+            agent_colors_sent: None,
             sender: sender.clone(),
         });
         // `#sendRuntimeSnapshot`: a client that has `agent-runtime-snapshots` from the start gets one now.
@@ -544,6 +549,22 @@ impl Inner {
             views.insert((member, capability), view);
         }
         self.routes.scope_state().forget_request(event);
+        let roster = event.get("agents").and_then(Value::as_array).filter(|_| kind == "agents-changed");
+        if let Some(roster) = roster {
+            *self.events.roster.lock().unwrap_or_else(PoisonError::into_inner) = Some(roster.clone());
+            let members = self.member_chat_colors();
+            let mut clients = self.events.lock();
+            let ids: Vec<(u64, (String, bool))> = clients
+                .iter()
+                .filter(|client| member_id.is_none_or(|member| member == client.member_id))
+                .map(|client| (client.id, (client.member_id.clone(), client.capabilities.contains(SHARING_CAPABILITY))))
+                .collect();
+            for (id, key) in ids {
+                let Some(Some(visible)) = views.get(&key) else { continue };
+                let agents = visible["agents"].as_array().map(Vec::as_slice).unwrap_or_default();
+                send_colors(&mut clients, id, Some(agents), &members);
+            }
+        }
         for client in self.events.lock().iter() {
             if !client.sender.is_open() || member_id.is_some_and(|member| member != client.member_id) {
                 continue;
@@ -722,7 +743,7 @@ impl Inner {
                         let client = clients.iter_mut().find(|client| client.id == id).ok_or(())?;
                         let before = (
                             client.capabilities.contains(HOST_APPEARANCE_CAPABILITY),
-                            client.capabilities.contains(CHAT_COLORS_CAPABILITY),
+                            client.capabilities.contains(CHAT_COLORS_CAPABILITY) && client.capabilities.contains(AGENT_COLORS_CAPABILITY),
                             client.capabilities.contains(RUNTIME_SNAPSHOTS),
                         );
                         client.capabilities = current;
@@ -732,7 +753,7 @@ impl Inner {
                         self.send_runtime_snapshot(id);
                     }
                     if !colors_were_sent {
-                        self.send_chat_colors(id, true);
+                        self.send_current_colors(id);
                     }
                     if !appearance_was_sent {
                         self.send_host_appearance(id);
@@ -954,34 +975,45 @@ impl Inner {
         client.sender.send_text(event.to_string());
     }
 
-    /// `#chatColors()`: the members' colors (no agent colors: this host has no agents).
-    fn chat_colors(&self) -> Value {
+    fn member_chat_colors(&self) -> Vec<Value> {
         let store = self.store.lock();
         let members = if store.identity().is_some() { store.list_members().unwrap_or_default() } else { Vec::new() };
         drop(store);
-        let members: Vec<Value> = members
+        members
             .iter()
             .filter_map(|member| {
                 member.chat_color.as_ref().map(|color| json!({ "memberId": member.id, "color": color }))
             })
             .take(CHAT_COLOR_MEMBERS_LIMIT)
-            .collect();
-        json!({ "type": "chat-colors-changed", "agents": [], "members": members })
+            .collect()
     }
 
-    /// `#sendChatColors(client, connection, colors, force)`.
-    fn send_chat_colors(&self, id: u64, force: bool) {
-        let payload = self.chat_colors().to_string();
-        let mut clients = self.events.lock();
-        let Some(client) = clients.iter_mut().find(|client| client.id == id) else { return };
-        if !client.capabilities.contains(CHAT_COLORS_CAPABILITY) || !client.sender.is_open() {
+    fn send_current_colors(self: &Arc<Self>, id: u64) {
+        if self.guests.is_some() {
+            self.send_known_colors(id);
             return;
         }
-        if !force && client.chat_colors_sent.as_deref() == Some(payload.as_str()) {
-            return;
-        }
-        client.chat_colors_sent = Some(payload.clone());
-        client.sender.send_text(payload);
+        self.send_known_colors(id);
+        let inner = Arc::clone(self);
+        tokio::spawn(async move {
+            let agents = inner.routes.learn_agents().await;
+            *inner.events.roster.lock().unwrap_or_else(PoisonError::into_inner) = Some(agents);
+            inner.send_known_colors(id);
+        });
+    }
+
+    fn send_known_colors(&self, id: u64) {
+        let roster = self.events.roster.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let member = self
+            .events
+            .lock()
+            .iter()
+            .find(|client| client.id == id)
+            .map(|client| (client.member_id.clone(), client.capabilities.contains(SHARING_CAPABILITY)));
+        let Some((member, capability)) = member else { return };
+        let visible = roster.and_then(|roster| self.member_view(&json!({ "type": "agents-changed", "agents": roster }), &member, capability));
+        let agents = visible.as_ref().and_then(|event| event["agents"].as_array()).map(Vec::as_slice);
+        send_colors(&mut self.events.lock(), id, agents, &self.member_chat_colors());
     }
 
     /// `#broadcastChatColors()`.
@@ -991,8 +1023,33 @@ impl Inner {
         }
         let ids: Vec<u64> = self.events.lock().iter().map(|client| client.id).collect();
         for id in ids {
-            self.send_chat_colors(id, false);
+            self.send_known_colors(id);
         }
+    }
+}
+
+fn send_colors(clients: &mut [Client], id: u64, agents: Option<&[Value]>, members: &[Value]) {
+    let Some(client) = clients.iter_mut().find(|client| client.id == id) else { return };
+    let sender = &client.sender;
+    if !sender.is_open() {
+        return;
+    }
+    let send = |sent: &mut Option<String>, payload: Value| {
+        let payload = payload.to_string();
+        if sent.as_deref() != Some(payload.as_str()) {
+            sent.replace(payload.clone());
+            sender.send_text(payload);
+        }
+    };
+    if let Some(agents) = agents
+        && client.capabilities.contains(AGENT_COLORS_CAPABILITY)
+    {
+        let rows = color_rows(agents, "avatarColor", |_| true);
+        send(&mut client.agent_colors_sent, json!({ "type": "agent-colors-changed", "agents": rows }));
+    }
+    if client.capabilities.contains(CHAT_COLORS_CAPABILITY) {
+        let rows = color_rows(agents.unwrap_or_default(), "chatColor", |_| true);
+        send(&mut client.chat_colors_sent, json!({ "type": "chat-colors-changed", "agents": rows, "members": members }));
     }
 }
 

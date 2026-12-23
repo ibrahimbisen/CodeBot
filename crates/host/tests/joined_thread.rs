@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 
 const PASSWORD: &str = "correct horse battery";
 const PROBE: &str = "probe";
+const PICKED: &str = "#d6b98c";
 const AT: &str = "2026-12-16T23:47:55.010Z";
 
 struct Cipher;
@@ -41,7 +42,10 @@ impl TeamAgents for Agents {
                 "model": "opus", "reasoningEffort": "high", "threadId": "main", "workspacePath": "/work", "preview": "",
                 "updatedAt": AT, "avatarSeed": id, "avatarHue": null, "avatarUrl": null })
         };
-        vec![agent("a1"), agent("view-only"), agent("secret"), agent(PROBE)]
+        let mut picked = agent("a1");
+        picked["avatarColor"] = json!(PICKED);
+        picked["chatColor"] = json!(PICKED);
+        vec![picked, agent("view-only"), agent("secret"), agent(PROBE)]
     }
     fn has_access(&self) -> bool {
         true
@@ -63,6 +67,7 @@ impl TeamAgentApi for Threads {
         Box::pin(async move {
             match channel {
                 "agent:tasks:read" => Ok(self.0.lock().unwrap().clone()),
+                "agent:list" => Ok(json!(Agents.list_agents().await)),
                 "agent:get-runtime-snapshot" => Err(ServiceFailure::Failed("not used".into())),
                 _ => Ok(json!([])),
             }
@@ -412,5 +417,41 @@ async fn a_member_gets_the_events_of_the_channels_that_the_member_sees() {
     for computer in [owner, member] {
         computer.manager.stop().await;
     }
+    host.api.stop().await.expect("stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_keeps_its_saved_colors_on_a_joined_computer() {
+    let host = host().await;
+    let computer = Computer::joined(&host, "owner").await;
+    for _ in 0..3 {
+        let agents = Agents.list_agents().await;
+        host.api.agent_event(&json!({ "type": "agents-changed", "agents": agents }), None);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+
+    let rosters = computer.of("agents-changed");
+    assert!(!rosters.is_empty(), "no roster reached the joined computer");
+    let looks = |agents: &Value| -> Vec<(Value, Value, Value)> {
+        agents
+            .as_array()
+            .expect("agents")
+            .iter()
+            .filter(|agent| agent["id"] == "a1" || agent["id"] == "view-only")
+            .map(|agent| (agent["id"].clone(), agent["avatarColor"].clone(), agent["chatColor"].clone()))
+            .collect()
+    };
+    let saved = vec![(json!("a1"), json!(PICKED), json!(PICKED)), (json!("view-only"), Value::Null, Value::Null)];
+    for roster in &rosters {
+        assert_eq!(looks(&roster["agents"]), saved);
+    }
+
+    let listed = computer
+        .manager
+        .request(&computer.server_id, "/v1/agents", &(Arc::new(Ok) as _), RequestInit::default())
+        .await
+        .expect("the agents");
+    assert_eq!(looks(&listed), saved);
+    computer.manager.stop().await;
     host.api.stop().await.expect("stop");
 }

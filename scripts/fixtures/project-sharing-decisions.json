@@ -822,7 +822,7 @@
       "send_runtime_snapshot": "rule",
       "send_channel_event": "own",
       "publish_presence": "walk",
-      "send_chat_colors": "rule",
+      "send_colors": "rule",
       "send_to_members": "own",
       "send_to_session": "own",
       "send_host_appearance": "none",

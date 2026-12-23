@@ -524,15 +524,18 @@ async fn route_agent_reads(
 
 /// `agentColorsOf(listAgents())` without the hidden agents.
 fn colors(agents: &[Value], view: &AgentView, field: &str) -> Value {
-    let rows: Vec<Value> = agents
+    json!({ "agents": color_rows(agents, field, |id| !view.hidden.contains(id)) })
+}
+
+pub(crate) fn color_rows(agents: &[Value], field: &str, shown: impl Fn(&str) -> bool) -> Vec<Value> {
+    agents
         .iter()
         .filter_map(|agent| {
             let id = agent.get("id").and_then(Value::as_str)?;
             let color = agent.get(field).filter(|color| color.as_str().is_some_and(|color| !color.is_empty()))?;
-            (!view.hidden.contains(id)).then(|| json!({ "agentId": id, "color": color }))
+            shown(id).then(|| json!({ "agentId": id, "color": color }))
         })
-        .collect();
-    json!({ "agents": rows })
+        .collect()
 }
 
 /// `visibleChatColors(chatColorsOf(listAgents(), members()))`.

@@ -373,7 +373,9 @@ impl RemoteServerManager {
     /// `request(serverId, path, decoder, init)`.
     pub async fn request(&self, server_id: &str, path: &str, decoder: &Decoder, init: RequestInit) -> Outcome<Value> {
         let _operation = self.0.owned()?;
-        self.0.client_request(server_id, path, decoder, init).await
+        let reads = init.body.is_none() && init.method.as_deref().is_none_or(|method| method == "GET");
+        let answer = self.0.client_request(server_id, path, decoder, init).await?;
+        Ok(self.0.remember_answer_colors(server_id, path, reads, answer))
     }
 
     /// `select(serverId)`.
