@@ -1,0 +1,122 @@
+//! Windows path forms and dev servers on a real Windows computer (`.github/workflows/windows-remote-host.yml`); on a
+//! Mac or Linux the same tests run with their own path forms.
+use codebot_agent_host::dev_servers::{Launch, dev_servers};
+use codebot_agent_host::workspace_files::{is_within, shared_path_from_input, workspace_path_from_input};
+use std::path::Path;
+use std::time::Duration;
+
+/// The text of the real path as `std::fs::canonicalize` gives it: `\\?\C:\...` on Windows.
+fn canonical(path: &Path) -> String {
+    std::fs::canonicalize(path).unwrap().to_string_lossy().into_owned()
+}
+
+/// The path as a person or an agent writes it: without `\\?\`.
+fn written(path: &Path) -> String {
+    canonical(path).trim_start_matches(r"\\?\").to_owned()
+}
+
+#[test]
+fn a_file_of_the_folder_is_inside_it_in_every_path_form() {
+    let holder = tempfile::tempdir().unwrap();
+    let root = holder.path().join("Work Space");
+    let other = holder.path().join("Work Space 2");
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(root.join("sub").join("a.txt"), "x").unwrap();
+    std::fs::write(other.join("a.txt"), "x").unwrap();
+    let file = root.join("sub").join("a.txt");
+
+    assert!(is_within(&canonical(&root), &canonical(&file)), "canonical forms");
+    assert!(is_within(&written(&root), &canonical(&file)), "written root, canonical file");
+    assert!(is_within(&canonical(&root), &written(&file)), "canonical root, written file");
+    assert!(!is_within(&canonical(&root), &canonical(&other.join("a.txt"))), "a folder with a longer name");
+    assert!(!is_within(&canonical(&root), &format!("{}/sub/../../Work Space 2/a.txt", written(&root))), "`..`");
+    if cfg!(windows) {
+        assert!(is_within(&written(&root).to_uppercase(), &written(&file).to_lowercase()), "letter case");
+        assert!(is_within(&written(&root).replace('\\', "/"), &written(&file)), "forward slashes");
+    }
+
+    let root_text = written(&root);
+    let from_name = workspace_path_from_input(&root_text, "agent-x", "sub/a.txt", &root_text, "/nowhere");
+    assert_eq!(canonical(Path::new(&from_name)), canonical(&file), "a relative name");
+    let from_full = workspace_path_from_input(&root_text, "agent-x", &written(&file), &root_text, "/nowhere");
+    assert_eq!(canonical(Path::new(&from_full)), canonical(&file), "a full path");
+    let shared = shared_path_from_input(&root_text, "Shared/sub/a.txt");
+    assert_eq!(canonical(Path::new(&shared)), canonical(&file), "a shared reference");
+}
+
+fn launch(command: &str, cwd: &str) -> Launch {
+    Launch {
+        name: String::new(),
+        command: command.to_owned(),
+        cwd: cwd.to_owned(),
+        agent_id: None,
+        script_id: None,
+        path: None,
+    }
+}
+
+async fn finished(command: &str, cwd: &str) -> (String, String) {
+    let started = dev_servers().start(launch(command, cwd)).await.unwrap();
+    let id = started["id"].as_str().unwrap().to_owned();
+    for _ in 0..300 {
+        if !matches!(dev_servers().info(&id).unwrap()["status"].as_str(), Some("starting" | "running")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let status = dev_servers().info(&id).unwrap()["status"].as_str().unwrap().to_owned();
+    (status, dev_servers().logs(&id, None).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dev_server_runs_commands_in_a_folder() {
+    let holder = tempfile::tempdir().unwrap();
+    let folder = holder.path().join("My Project");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("marker.txt"), "marker-text").unwrap();
+
+    for cwd in [written(&folder), canonical(&folder)] {
+        let show = if cfg!(windows) { "type marker.txt" } else { "cat marker.txt" };
+        let (status, log) = finished(&format!("echo \"two words\" && {show}"), &cwd).await;
+        assert_eq!(status, "exited", "{cwd}: {log}");
+        assert!(log.contains("two words") && log.contains("marker-text"), "{log}");
+    }
+
+    if cfg!(windows) {
+        std::fs::write(folder.join("tool.cmd"), "@echo from-cmd %1\r\n").unwrap();
+        let (status, log) = finished("tool one && npm --version && python --version", &written(&folder)).await;
+        assert_eq!(status, "exited", "{log}");
+        assert!(log.contains("from-cmd one") && log.contains("Python 3"), "{log}");
+    }
+}
+
+async fn open(port: u16) -> bool {
+    tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_ok()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_web_server_shows_its_port_stops_with_its_children_and_starts_again() {
+    let holder = tempfile::tempdir().unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    // The shell stays the parent, so the server is a child process of it.
+    let command = format!("echo begin && {python} -m http.server {port} --bind 127.0.0.1 && echo end");
+    let started = dev_servers().start(launch(&command, &written(holder.path()))).await.unwrap();
+    let id = started["id"].as_str().unwrap().to_owned();
+
+    for round in ["start", "restart"] {
+        let info = dev_servers().wait_for_port(&id, Duration::from_secs(30)).await.unwrap();
+        let log = dev_servers().logs(&id, None).unwrap();
+        assert_eq!(info["status"], "running", "{round}: {log}");
+        assert_eq!(info["ports"], serde_json::json!([port]), "{round}: {log}");
+        assert!(open(port).await, "{round}");
+        if round == "start" {
+            dev_servers().restart(&id).await.unwrap();
+        }
+    }
+    let stopped = dev_servers().stop(&id).await.unwrap();
+    assert_eq!(stopped["status"], "stopped");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!open(port).await, "the child process still listens");
+}
