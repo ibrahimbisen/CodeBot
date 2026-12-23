@@ -233,6 +233,17 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
       };
     },
   );
+  // The host shows its agents only when its owner allows it. When the agents of the chat change, the view (the
+  // names for the @ list) is old: read it again.
+  createEffect(
+    () =>
+      channel()
+        ?.members.map((member) => member.agentId)
+        .join(" "),
+    (agents, before) => {
+      if (before !== undefined && agents !== undefined && load.state.view !== null && online()) void load.reload();
+    },
+  );
   onSettled(() =>
     env.onChannelsChanged((channelId) => {
       if (load.state.view === null && online()) void load.reload();

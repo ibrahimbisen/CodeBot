@@ -912,7 +912,9 @@ async fn a_guest_starts_an_agent_only_when_the_owner_turned_it_on() {
     let set = json!({ "channelId": "trip", "action": "set-agents", "mayAskAgents": true });
     assert_eq!(w.member("admin", "POST", "/v1/channels/guests", set.clone()).await.0, 400, "only the owner");
     assert_eq!(w.call(&ann, "POST", "/v1/channels/guests", set.clone()).await.0, 404);
+    assert_eq!(w.page(&ann, "trip").await.1["channel"]["members"], json!([]));
     assert_eq!(w.guests(set).await.unwrap()["mayAskAgents"], true);
+    assert_eq!(w.page(&ann, "trip").await.1["channel"]["members"], json!([{ "agentId": "max" }]));
     assert_eq!(w.call(&ann, "POST", "/v1/channels/guest-view", json!({})).await.1["agents"], json!([]), "the agent list of this test has no agent store");
     assert_eq!(w.send(&ann, "trip", "a4", "@Eve go", json!({ "recipientAgentId": "eve" })).await.0 / 100, 4, "an agent outside the chat");
     let (status, body) = w.send(&ann, "trip", "a5", "@Max go", json!({ "recipientAgentId": "max" })).await;
