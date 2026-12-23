@@ -1405,6 +1405,7 @@
  "error.workflow.webhookMissing": "This step is not a webhook trigger. Save the workflow, then try again.",
  "status.host.identityUpdated": "Server identity updated.",
  "status.host.keyRotated": "Server key changed. Paired devices stay paired.",
+ "status.host.linkFailed": "Other devices cannot connect to this computer, because the connection does not start here. Restart CodeBot, and install its newest version.",
  "status.host.private": "This CodeBot is private.",
  "status.host.ready": "This CodeBot is ready for WebRTC connections.",
  "status.host.registered": "Registered this CodeBot for WebRTC access.",

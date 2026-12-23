@@ -1,0 +1,36 @@
+[package]
+name = "codebot-team-webrtc-native"
+description = "Team WebRTC peer connections in Rust, for systems whose web view has no WebRTC (Linux)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "codebot_team_webrtc_native"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+codebot-team-webrtc = { path = "../team-webrtc" }
+codebot-team = { path = "../team" }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util"] }
+tokio-tungstenite = "0.30"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+webrtc = "=0.17.4"
+bytes = "1"
+futures-util = "0.3"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+futures-util = { version = "0.3", features = ["sink"] }
+serde_json = "1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

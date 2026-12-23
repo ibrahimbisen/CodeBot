@@ -12,6 +12,7 @@ import {
 } from "@codebot/contracts/ipc";
 import { CRM_CAPABILITY } from "@codebot/contracts/team-protocol/crm-v1";
 import type { AppTextKey } from "@codebot/i18n";
+import { sourceText } from "@codebot/i18n/source";
 import { classifyFailure } from "@codebot/telemetry";
 import {
   Alert,
@@ -54,7 +55,6 @@ import {
   SettingsNavGroupLabel,
   type SettingsPagePlacement,
 } from "@codebot/ui/features/settings/SettingsDialogShell";
-
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
@@ -388,6 +388,9 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
     props.initialSection === "updates" && !props.hostUpdate ? null : (props.initialSection ?? null);
   const published = () => (local() ? props.hostStatus?.phase === "online" : props.server.state === "online");
 
+  const linkProblem = () =>
+    local() && props.hostStatus?.message === sourceText("status.host.linkFailed") ? t("status.host.linkFailed") : null;
+
   async function run(key: string, action: () => Promise<void>): Promise<boolean> {
     if (busy()) return false;
     setBusy(key);
@@ -673,7 +676,7 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
         restoreFocusTarget={props.restoreFocusTarget}
         onContentElement={(element) => setModalElement(element)}
         floatingContent={
-          <Show when={props.loadError && (section() === "general" || section() === "members")}>
+          <Show when={(props.loadError || linkProblem()) && (section() === "general" || section() === "members")}>
             <Alert
               ref={measureToast}
               class="server-settings-error-toast"
@@ -685,8 +688,10 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
                 <ShieldCheck />
               </AlertIcon>
               <AlertContent>
-                <AlertTitle>{t("server.settings.unavailableTitle")}</AlertTitle>
-                <AlertDescription>{props.loadError}</AlertDescription>
+                <AlertTitle>
+                  {t(props.loadError ? "server.settings.unavailableTitle" : "server.settings.linkFailedTitle")}
+                </AlertTitle>
+                <AlertDescription>{props.loadError || linkProblem()}</AlertDescription>
               </AlertContent>
               <AlertActions>
                 <Button

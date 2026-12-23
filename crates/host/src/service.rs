@@ -481,6 +481,20 @@ impl HostService {
         }
     }
 
+    pub fn link_failed(&self, failed: bool) {
+        let (phase, current) = {
+            let state = self.state();
+            (state.status.phase, state.status.message.clone())
+        };
+        let failed_message = text("status.host.linkFailed");
+        let shown = current.as_deref() == Some(failed_message.as_str());
+        if phase != HostPhase::Online || failed == shown {
+            return;
+        }
+        let message = if failed { failed_message } else { text("status.host.ready") };
+        self.set_status(StatusPatch { message: Some(Some(message)), ..StatusPatch::default() });
+    }
+
     pub async fn sync_members_after_access_change(&self, auth_epoch: f64) {
         let Some(identity) = self.identity() else { return };
         if !self.uses_account_directory() {

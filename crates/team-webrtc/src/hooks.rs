@@ -94,6 +94,8 @@ pub trait HostHooks: Send + Sync {
     /// `onSignalLost(lost)`.
     fn on_signal_lost(&self, _lost: bool) {}
 
+    fn link_failed(&self, _failed: bool) {}
+
     /// `privateNetwork()` (default `false`).
     fn private_network(&self) -> bool {
         false

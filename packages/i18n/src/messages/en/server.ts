@@ -238,6 +238,7 @@ export const messages = defineMessages("server", {
   "server.settings.imageReadFailed": "CodeBot could not read this image.",
   "server.settings.copyFailedTitle": "Copy failed",
   "server.settings.copyFailed": "CodeBot could not copy this value.",
+  "server.settings.linkFailedTitle": "Other devices cannot connect",
   "server.settings.unavailableTitle": "Server settings unavailable",
   "server.settings.reset": "Reset",
   "server.settings.unsavedChanges": "Unsaved changes",
