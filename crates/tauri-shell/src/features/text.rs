@@ -34,6 +34,7 @@ pub const PASTE: &str = "Paste";
 pub const PASTE_AND_MATCH_STYLE: &str = "Paste and Match Style";
 pub const DELETE: &str = "Delete";
 pub const SELECT_ALL: &str = "Select All";
+pub const CLEAR: &str = "Clear";
 pub const RENDERER_STOPPED_TITLE: &str = "CodeBot stopped working";
 pub const RENDERER_STOPPED_BODY: &str = "The window stopped several times. Your chats are saved, and your agents keep working.";
 pub const RENDERER_STOPPED_RELOAD: &str = "Reload";
@@ -109,6 +110,7 @@ mod tests {
             ("menu.pasteAndMatchStyle", PASTE_AND_MATCH_STYLE),
             ("menu.delete", DELETE),
             ("menu.selectAll", SELECT_ALL),
+            ("menu.clear", CLEAR),
         ] {
             let line = format!("\"{key}\": {}", serde_json::to_string(value).unwrap());
             assert!(menu.contains(&line), "{key} changed in the catalog");

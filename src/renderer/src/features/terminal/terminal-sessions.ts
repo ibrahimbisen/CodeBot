@@ -3,6 +3,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import { createStore } from "solid-js";
 import { matchesShortcut, shortcutEnvironment } from "../../keyboard-shortcut-preference";
+import { clipboardKey, connectClipboard } from "./terminal-clipboard";
 
 export const MAX_SPLIT_PANES = 4;
 const SCROLLBACK_LINES = 10_000;
@@ -260,24 +261,12 @@ function watchLook(): void {
   });
 }
 
-function copySelection(term: Terminal): void {
-  if (term.hasSelection()) void navigator.clipboard.writeText(term.getSelection()).catch(() => undefined);
-}
-
-function pasteClipboard(term: Terminal): void {
-  void navigator.clipboard.readText().then(
-    (text) => {
-      if (text) term.paste(text);
-    },
-    () => undefined,
-  );
-}
-
-function keyHandler(term: Terminal, mac: boolean): (event: KeyboardEvent) => boolean {
+function keyHandler(term: Terminal, platform: string): (event: KeyboardEvent) => boolean {
   return (event) => {
     if (event.type !== "keydown") return true;
     if (matchesShortcut(event, "toggleTerminal")) return false;
-    if (mac) {
+    // macOS: Cmd+C and Cmd+V are the keys of the Edit menu, which sends the copy and paste events.
+    if (platform === "darwin") {
       if (event.metaKey && event.code === "KeyK") {
         event.preventDefault();
         term.clear();
@@ -291,23 +280,12 @@ function keyHandler(term: Terminal, mac: boolean): (event: KeyboardEvent) => boo
       return true;
     }
     if (event.ctrlKey && !event.shiftKey && !event.altKey && event.code === "KeyW") return false;
-    const chord = event.ctrlKey && event.shiftKey && !event.altKey;
-    if (chord && event.code === "KeyC") {
-      event.preventDefault();
-      copySelection(term);
-      return false;
-    }
-    if (chord && event.code === "KeyV") {
-      event.preventDefault();
-      pasteClipboard(term);
-      return false;
-    }
-    return true;
+    return clipboardKey(term, event, platform);
   };
 }
 
 function createRuntime(scope: string, cwd: string | null, input: string | null): PaneRuntime {
-  const mac = shortcutEnvironment().platform === "darwin";
+  const platform = shortcutEnvironment().platform;
   watchLook();
   const term = new Terminal({
     allowProposedApi: false,
@@ -324,15 +302,18 @@ function createRuntime(scope: string, cwd: string | null, input: string | null):
     letterSpacing: 0,
     minimumContrastRatio: 1,
     macOptionIsMeta: true,
+    // Option+drag selects in a program that takes the mouse (Shift+drag on Windows and Linux).
+    macOptionClickForcesSelection: true,
     scrollback: SCROLLBACK_LINES,
     theme: terminalTheme(),
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
-  term.attachCustomKeyEventHandler(keyHandler(term, mac));
+  term.attachCustomKeyEventHandler(keyHandler(term, platform));
   const host = document.createElement("div");
   host.className = "terminal-host";
-  return { scope, cwd, sessionId: null, input, term, fit, host, opened: false, disposers: [] };
+  const disposers = [connectClipboard(term, host, platform)];
+  return { scope, cwd, sessionId: null, input, term, fit, host, opened: false, disposers };
 }
 
 async function start(key: string, runtime: PaneRuntime): Promise<void> {

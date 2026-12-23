@@ -22,7 +22,8 @@ Check for updates finds it. The app is signed, not notarized, as before.
 - The Mac needs the Developer ID certificate in the keychain, the updater key in `~/.tauri`, `gh` with a login, `jq`,
   Bun, Rust and the Xcode Command Line Tools. The script stops with a message when the key or the certificate is missing.
 - Windows and Linux: GitHub adds them to the same release afterwards (next section). Until a build finishes, those
-  apps see no update. `latest-linux.yml` stays the carried file of the old Electron apps and the Linux server script.
+  apps see no update. `latest-linux.yml` stays the carried file of the old Electron apps and the Linux server script:
+  the Linux build does not write it, because the desktop app has no server mode.
 - The script does not run while a GitHub Release run is active, or when `release.yml` starts on a push to `main`.
 
 To let GitHub build the releases again, restore the `push` trigger in `release.yml` and raise the minor version in

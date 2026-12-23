@@ -265,17 +265,17 @@ async fn history(host: &Arc<AgentHost>, channel_id: &str, args: &Value) -> Res<V
     }
     if let Some(message_id) = args.get("messageId").and_then(Value::as_str) {
         let entry = channels.message(channel_id, message_id).map_err(agent_failed)?;
-        let Some(entry) = entry.filter(|entry| int(entry, "sequence") > reset && !is_member_thinking(entry) && !crate::channels::visiting::written_by_visiting(entry)) else {
+        let Some(entry) = entry.filter(|entry| int(entry, "sequence") > reset && !is_member_thinking(entry)) else {
             return Err(failed("Message not found in this channel."));
         };
         let offset = whole(args.get("offset")).unwrap_or(0) as usize;
-        return Ok(history_message_part(&entry, offset));
+        return Ok(history_message_part(&crate::channels::visiting::marked(&entry), offset));
     }
     let page = channels.page(channel_id, whole(args.get("beforeSequence")), 100).map_err(agent_failed)?;
     let all: Vec<Value> = page["messages"].as_array().cloned().unwrap_or_default();
     let shown: Vec<Value> = all.iter().filter(|entry| int(entry, "sequence") > reset).cloned().collect();
     let older = if shown.len() < all.len() { Value::Null } else { page["olderCursor"].clone() };
-    let visible: Vec<Value> = shown.into_iter().filter(|entry| !is_member_thinking(entry) && !crate::channels::visiting::written_by_visiting(entry)).collect();
+    let visible: Vec<Value> = shown.iter().filter(|entry| !is_member_thinking(entry)).map(crate::channels::visiting::marked).collect();
     let floor = crate::channels::people::agent_floor(&page["channel"]);
     let tasks = if floor > 0 {
         channels.tasks_since(channel_id, floor + 1).map_err(agent_failed)?
@@ -845,6 +845,9 @@ pub async fn tool(env: &HostEnv, channel_id: &str, agent_id: &str, turn_id: &str
         if target["author"]["kind"] != "agent" || s(&target["author"], "id") == agent_id {
             return refuse_reply("Reply only to a message of another channel member. Answer a person in your own reply.");
         }
+        if crate::channels::visiting::written_by_visiting(&target) {
+            return refuse_reply("This is the agent of another person, and a reply does not reach it. To ask it, begin a line of your answer with @ and its name; its answer shows in the chat and does not come back to you.");
+        }
         if !eligible.contains(s(&target["author"], "id")) {
             return refuse_reply(&format!("{} takes no work now. Do your task without it.", s(&target["author"], "name")));
         }
@@ -912,6 +915,10 @@ async fn handoff(host: &Arc<AgentHost>, channel_id: &str, agent_id: &str, tool: 
     let source_ids: Vec<String> = sources.iter().filter_map(Value::as_str).map(str::to_string).collect();
     let channels = store(host);
     let agents = crate::channels::hooks(host).agents();
+    if crate::channels::visiting::is_visiting(recipient) {
+        let reason = "This is the agent of another person, and it takes no work. To ask it, begin a line of your answer with @ and its name.";
+        return refuse(reason, reason);
+    }
     if require_member(host, channel, recipient).is_err() {
         if !agents.iter().any(|agent| s(agent, "id") == recipient) {
             let reason = "Set recipientAgentId to the agent id of an available channel member.";

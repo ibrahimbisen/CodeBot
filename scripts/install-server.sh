@@ -44,9 +44,10 @@ CODEBOT_CLAIM=<claim> before this script on standard input. The install then sig
 one-time claim, asks no questions, waits until the server is online, and ends with exit code 0
 only when the server is connected. The claim is not an argument, because sudo logs its arguments.
 
-This file only downloads the latest release from the update folder and checks it against the
-release manifest, the manifest that the Linux desktop updater reads. The install steps come from that release
-(resources/hosting/codebot-server-setup), so they always match the build that they install.
+This file only downloads the release that latest-linux.yml of the update folder names and checks
+its SHA-512. The install steps come from that release (resources/hosting/codebot-server-setup),
+so they always match the build that they install. The current CodeBot app for Linux is a desktop
+app with no server mode: the default folder installs the last version that can run as a server.
 See docs/self-hosted-server.md.
 EOF
 }
@@ -122,28 +123,39 @@ fi
 
 work=$(mktemp -d /var/tmp/codebot-install.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-manifest=$(fetch "$update_url/$manifest")
-version=$(sed -n 's/^version: *//p' <<<"$manifest" | head -n 1)
-path=$(sed -n 's/^path: *//p' <<<"$manifest" | head -n 1)
-sha512=$(sed -n 's/^sha512: *//p' <<<"$manifest" | head -n 1)
+release=$(fetch "$update_url/$manifest") || fail "Cannot download $update_url/$manifest. Nothing was installed."
+version=$(sed -n 's/^version: *//p' <<<"$release" | head -n 1)
+path=$(sed -n 's/^path: *//p' <<<"$release" | head -n 1)
+url=$(sed -n 's/^ *- *url: *//p' <<<"$release" | head -n 1)
+sha512=$(sed -n 's/^sha512: *//p' <<<"$release" | head -n 1)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "The release manifest has no valid version."
 [ "$path" = "OpenBot-Code-$version-$architecture.AppImage" ] || [ "$path" = "CodeBot-$version-$architecture.AppImage" ] ||
   fail "The release manifest names another file."
 [[ $sha512 =~ ^[A-Za-z0-9+/]{86}==$ ]] || fail "The release manifest has no valid SHA-512."
+case ${url:-$path} in
+  "$path") download_url=$update_url/$path ;;
+  https://*[[:space:]?#]*) fail "The release manifest has no valid download address." ;;
+  https://*/"$path") download_url=$url ;;
+  *) fail "The release manifest has no valid download address." ;;
+esac
 
 echo "Downloading CodeBot $version..."
-fetch --output "$work/CodeBot.AppImage" "$update_url/$path"
+fetch --output "$work/CodeBot.AppImage" "$download_url" ||
+  fail "Cannot download $download_url. The file is missing or the connection failed. Nothing was installed."
 [ "$(openssl dgst -sha512 -binary "$work/CodeBot.AppImage" | openssl base64 -A)" = "$sha512" ] ||
-  fail "The download does not match the release manifest."
+  fail "The download does not match the release manifest. Nothing was installed."
 chmod 0700 "$work/CodeBot.AppImage"
 (cd "$work" && ./CodeBot.AppImage --appimage-extract >/dev/null)
 
 setup="$work/squashfs-root/resources/hosting/codebot-server-setup"
-[ -f "$setup" ] || fail "CodeBot $version cannot install as a server. Try again after the next release."
+[ -f "$setup" ] || fail "CodeBot $version for Linux is a desktop app with no server mode. Nothing was installed. See docs/self-hosted-server.md."
 if [ -n "$display_size" ] && ! grep -q CODEBOT_DISPLAY_SIZE "$setup"; then
   fail "CodeBot $version has no --display-size. Install without it, or try again after the next release."
 fi
 CODEBOT_UPDATE_URL=$update_url bash "$setup" "$service_user" "$work/squashfs-root" "$auth_api_url" ${display_size:+"$display_size"}
+if [ "$update_url" = "$DEFAULT_UPDATE_URL" ] && [ "$download_url" != "$update_url/$path" ]; then
+  echo "Note: CodeBot $version is the last Linux version that can run as a server. This server gets no newer versions." >&2
+fi
 
 if [ -n "$claim" ]; then
   refuse_signed_in

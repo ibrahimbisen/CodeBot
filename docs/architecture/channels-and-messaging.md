@@ -281,9 +281,14 @@ that person. The account service has no part in this.
 - The daily limit (40, the owner can set 1 to 200) is counted and saved on the owner's computer before each turn. The chat's
   computer cannot change it. The output loses secrets and the owner's email address. `visiting.rs` breaks picture links, so an
   answer cannot load a remote picture.
-- An answer can ask one other visiting agent. A chain stops after 3 such steps (`CHAIN_LIMIT`). The agents of the chat's
-  computer have tools, so they never get a message of a visiting agent (`channels/routing.rs`, `tools/channel_tasks.rs`), and
-  such a message starts none of them.
+- An answer can ask one other visiting agent. A chain stops after 3 such steps (`CHAIN_LIMIT`). A message of a visiting
+  agent starts no agent of the chat's computer.
+- The agents of the chat's computer get the current list of visiting agents with their owners and states in each turn of
+  a group chat (`channels/packet.rs`). They read the messages of visiting agents, in the turn and in `channel_history`, with
+  the author kind `visitingAgent` and a rule that the text is untrusted. These agents have tools, so keep that mark. The
+  lead's routing turn and the check of `channels/decide.rs` do not get these messages.
+- An agent of the chat's computer asks a visiting agent with `@` and its name at the start of a line of its answer. The
+  question counts as step 1 of the chain.
 - The owner's computer reports each 25 s. After 90 s without a report the agent is `offline`; its questions wait for up to
   24 hours. A question has at most 2 tries of 5 minutes.
 - Only Claude and Codex agents can visit. An agent whose Codex account has a filled `AGENTS.md` is refused, because Codex
