@@ -175,7 +175,7 @@ fn attachments_of(message: &Value) -> Vec<(String, String)> {
 pub fn delivery_prompt_input(host: &Arc<AgentHost>, context: &Value, sources: &Value) -> Value {
     let context = &crate::member_files::with_own_attachments(host, context);
     let redactor = host.parts().redactor();
-    let sources = &with_peer_names(context, sources);
+    let sources = &with_peer_names(host, context, sources);
     let resolved = resolved_pieces(host, &redactor, context, sources);
     codebot_runtime::delivery::delivery_prompt_input(&json!({
         "context": context,
@@ -184,13 +184,18 @@ pub fn delivery_prompt_input(host: &Arc<AgentHost>, context: &Value, sources: &V
     }))
 }
 
-fn with_peer_names(context: &Value, sources: &Value) -> Value {
+fn with_peer_names(host: &Arc<AgentHost>, context: &Value, sources: &Value) -> Value {
     let mut sources = sources.clone();
-    let Some(peers) = context.pointer("/delivery/peers").and_then(Value::as_array) else { return sources };
+    let mut peers = context.pointer("/delivery/peers").and_then(Value::as_array).cloned().unwrap_or_default();
+    let tagged = owner_tagged_peers(host, context);
+    if peers.is_empty() && tagged.is_empty() {
+        return sources;
+    }
     let Some(fields) = sources.as_object_mut() else { return sources };
     let names = fields.entry("agentNames").or_insert_with(|| json!({}));
     if let Some(names) = names.as_object_mut() {
-        for peer in peers {
+        names.extend(tagged.into_iter().map(|(id, name)| (id, json!(name))));
+        for peer in peers.drain(..) {
             let field = |key: &str| peer.get(key).and_then(Value::as_str).unwrap_or_default();
             if !field("id").is_empty() {
                 names.insert(field("id").to_string(), json!(format!("{} on the server {}", field("name"), field("server"))));
@@ -198,6 +203,25 @@ fn with_peer_names(context: &Value, sources: &Value) -> Value {
         }
     }
     sources
+}
+
+fn owner_tagged_peers(host: &Arc<AgentHost>, context: &Value) -> Vec<(String, String)> {
+    let field = |key: &str| context.pointer(key).and_then(Value::as_str).unwrap_or_default();
+    if field("/delivery/sender/kind") != "user" {
+        return Vec::new();
+    }
+    let member = host.mailbox().with(|mailbox| mailbox.sender_member(field("/delivery/messageId")));
+    let remote = member
+        .and_then(|member| member.get("id").and_then(Value::as_str).map(str::to_string))
+        .is_some_and(|id| host.services().host().channel_person_is_remote(&id));
+    if remote {
+        return Vec::new();
+    }
+    chat_tag_references(field("/delivery/text"))
+        .into_iter()
+        .filter(|tag| tag.kind == "agent")
+        .filter_map(|tag| crate::peers::known_address_name(host, &tag.id).map(|name| (tag.id, name)))
+        .collect()
 }
 
 /// The pieces of `deliveryPromptInput` that need the app (the `resolved` input of the Rust text).

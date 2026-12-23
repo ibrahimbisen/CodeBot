@@ -17,7 +17,8 @@ pub const OUTBOX: &str = "agent:peer-outbox";
 pub const ACKNOWLEDGE: &str = "agent:peer-ack";
 pub const GET_SETTING: &str = "agent:get-peer-messages";
 pub const SET_SETTING: &str = "agent:set-peer-messages";
-pub const METHODS: &[&str] = &[GET_SETTING, SET_SETTING];
+pub const LIST_AGENTS: &str = "agent:list-peer-agents";
+pub const METHODS: &[&str] = &[GET_SETTING, SET_SETTING, LIST_AGENTS];
 
 pub const MAX_HOPS: u64 = 16;
 pub const HOURLY_LIMIT: usize = 60;
@@ -217,6 +218,7 @@ async fn refresh_directory(host: &AgentHost, peer: &Peer) {
         return;
     };
     let entry = json!({
+        "server": peer.name,
         "enabled": answer.get("enabled") != Some(&Value::Bool(false)),
         "agents": listed_agents(&answer),
         "fetchedAt": now_ms(),
@@ -266,6 +268,31 @@ pub async fn directory(host: &AgentHost) -> Vec<Value> {
             json!({ "server": peer.name, "status": status, "agents": agents })
         })
         .collect()
+}
+
+pub fn known_address_name(host: &AgentHost, address: &str) -> Option<String> {
+    let (agent, server) = split(address)?;
+    let entry = cached(host, server)?;
+    let listed = entry
+        .get("agents")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|candidate| str_of(candidate, "id") == agent)?;
+    Some(format!("{} on the server {}", str_of(listed, "name"), str_of(&entry, "server")))
+}
+
+pub async fn mention_list(host: &AgentHost) -> Value {
+    let mut agents = Vec::new();
+    for server in directory(host).await {
+        let online = str_of(&server, "status") == "online";
+        for agent in server.get("agents").and_then(Value::as_array).into_iter().flatten() {
+            let mut listed = agent.clone();
+            listed["server"] = server["server"].clone();
+            listed["online"] = json!(online);
+            agents.push(listed);
+        }
+    }
+    json!({ "agents": agents })
 }
 
 pub async fn recipients(host: &AgentHost, addresses: &[String]) -> Result<Vec<Value>, String> {
@@ -771,6 +798,20 @@ pub fn start(host: &Arc<AgentHost>) {
     host.spawn(move |_| run(weak));
 }
 
+async fn agents_of_other_servers(host: &Arc<AgentHost>, server_id: &str) -> AgentResult<Value> {
+    if server_id == codebot_app_services::servers::LOCAL_SERVER_ID {
+        return Ok(mention_list(host).await);
+    }
+    let servers = host.services().servers();
+    if !servers.supports_capability(server_id, CAPABILITY).await {
+        return Ok(json!({ "agents": [] }));
+    }
+    servers
+        .request(server_id, "/v1/admin/host/peer-agents", RemoteRequestInit::post(json!({})))
+        .await
+        .map_err(crate::admin::service_failure)
+}
+
 async fn setting(host: &Arc<AgentHost>, server_id: &str, enabled: Option<bool>) -> AgentResult<Value> {
     if server_id == codebot_app_services::servers::LOCAL_SERVER_ID {
         if let Some(enabled) = enabled {
@@ -797,7 +838,7 @@ async fn setting(host: &Arc<AgentHost>, server_id: &str, enabled: Option<bool>) 
 }
 
 pub fn register(registry: &mut codebot_bridge::server::Registry, host: &Arc<AgentHost>) {
-    for method in [DIRECTORY, RECEIVE, OUTBOX, ACKNOWLEDGE, GET_SETTING, SET_SETTING] {
+    for method in [DIRECTORY, RECEIVE, OUTBOX, ACKNOWLEDGE, GET_SETTING, SET_SETTING, LIST_AGENTS] {
         let host = Arc::clone(host);
         registry.register(method, move |call| {
             let host = Arc::clone(&host);
@@ -813,6 +854,7 @@ pub fn register(registry: &mut codebot_bridge::server::Registry, host: &Arc<Agen
                             OUTBOX => Ok(outbox(&host, &payload).await),
                             ACKNOWLEDGE => Ok(acknowledge(&host, &payload).await),
                             GET_SETTING => setting(&host, &server_id, None).await,
+                            LIST_AGENTS => agents_of_other_servers(&host, &server_id).await,
                             _ => {
                                 let enabled = payload
                                     .get("enabled")

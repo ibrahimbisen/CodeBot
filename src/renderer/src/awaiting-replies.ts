@@ -80,7 +80,12 @@ export function agentAwaitingReplies(input: AgentAwaitingInput): AwaitingReplyIt
       const stoppable = state === "asked" && row.agent !== undefined;
       rows.push({
         ...row,
-        ...(peer && state === "asked" ? { detail: t("chat.awaiting.waitsForServer", { server: peer.server }) } : {}),
+        ...(peer && state === "asked"
+          ? { label: t("chat.awaiting.waitsForServer", { server: peer.server }), stopLabel: t("common.cancel") }
+          : {}),
+        ...(peer && state === "failed"
+          ? { label: t("chat.awaiting.notDelivered"), ...(delivery.error ? { preview: delivery.error } : {}) }
+          : {}),
         ...(wait ? { wait } : {}),
         ...(stoppable ? { deliveryId: delivery.id } : { stoppable: false }),
       });

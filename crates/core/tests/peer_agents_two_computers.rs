@@ -665,6 +665,21 @@ async fn an_agent_lists_and_messages_an_agent_of_another_server_and_gets_the_rep
     assert!(exchanges.iter().any(|message| message["exchange"]["direction"] == "incoming" && message["exchange"]["peers"][0]["server"] == "Desk"), "{shown}");
     let seen = b.conversation().await;
     assert!(seen["messages"].as_array().expect("messages").iter().any(|message| message["exchange"]["peers"][0]["name"] == "Ada"), "{seen}");
+
+    let mentions = local(&a.registry, "agent:list-peer-agents", Value::Null).await.expect("mention list");
+    assert_eq!(mentions["agents"][0]["id"], address(&b, &pair.b), "{mentions}");
+    assert_eq!(mentions["agents"][0]["server"], "Desk", "{mentions}");
+    assert_eq!(mentions["agents"][0]["online"], true, "{mentions}");
+    let params = json!({ "serverId": pair.b.id });
+    let there = a.registry.call_in_process("agent:list-peer-agents", params, EventSink::channel(64).0).await;
+    let there = there.map_err(|error| error.message).expect("the list of the other server");
+    assert_eq!(there["agents"][0]["id"], address(&a, &pair.a), "{there}");
+    a.idle().await;
+    let tag = format!("@[Bela](agent+uri:{}) knows the tagged numbers", address(&b, &pair.b).replace('@', "%40"));
+    local(&a.registry, "agent:send-message", json!({ "agentId": a.agent, "text": tag })).await.expect("queued");
+    until("A gets the tag note", || !a.turns("tagged numbers").is_empty()).await;
+    let noted = a.turns("tagged numbers").remove(0);
+    assert!(noted.contains(&format!("Bela on the server Desk ({})", address(&b, &pair.b))), "{noted}");
     a.stop().await;
     b.stop().await;
 }

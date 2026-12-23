@@ -16,6 +16,7 @@ const OUTBOX: &str = "/v1/peer/outbox";
 const ACKNOWLEDGE: &str = "/v1/peer/ack";
 const SETTING: &str = "/v1/admin/host/peer-messages";
 const SETTING_UPDATE: &str = "/v1/admin/host/peer-messages/update";
+const OTHER_AGENTS: &str = "/v1/admin/host/peer-agents";
 
 fn listed(view: &AgentView, id: &str) -> bool {
     view.listed.contains(id) && !view.hidden.contains(id)
@@ -33,6 +34,7 @@ pub async fn route_peers(
         ("POST", ACKNOWLEDGE) => "agent:peer-ack",
         ("POST", SETTING) => "agent:get-peer-messages",
         ("POST", SETTING_UPDATE) => "agent:set-peer-messages",
+        ("POST", OTHER_AGENTS) => "agent:list-peer-agents",
         _ => return Ok(None),
     };
     if request.member.role != TeamRole::Owner {

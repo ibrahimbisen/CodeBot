@@ -150,6 +150,7 @@
     "/v1/admin/host/model-names/update": "admin",
     "/v1/admin/host/model-visibility": "admin",
     "/v1/admin/host/model-visibility/update": "admin",
+    "/v1/admin/host/peer-agents": "admin",
     "/v1/admin/host/peer-messages": "admin",
     "/v1/admin/host/peer-messages/update": "admin",
     "/v1/admin/host/personality/update": "admin",

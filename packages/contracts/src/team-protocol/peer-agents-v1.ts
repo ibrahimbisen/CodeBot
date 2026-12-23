@@ -20,6 +20,7 @@ export const PEER_AGENTS_ROUTES = {
   acknowledge: "/v1/peer/ack",
   setting: "/v1/admin/host/peer-messages",
   update: "/v1/admin/host/peer-messages/update",
+  others: "/v1/admin/host/peer-agents",
 } as const;
 
 const messageFields = {
@@ -38,6 +39,14 @@ const sent = fields({ ...messageFields, attachmentDraftIds: list(identifier, 10)
 const waiting = fields({ ...messageFields, attachments: list(fields({ id: identifier, name: string(1_000) }), 10) });
 const result = fields({ id: identifier, status: string(32) }, { reason: string(64) });
 const setting = fields({ enabled: boolean, available: boolean });
+const other = fields({
+  id: string(200),
+  name: string(200),
+  title: string(1_000),
+  description: string(1_000),
+  server: string(200),
+  online: boolean,
+});
 
 export const PEER_AGENTS_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   [PEER_AGENTS_ROUTES.agents, adminRoute(empty, fields({ enabled: boolean, agents: list(agent, 2_000) }))],
@@ -49,4 +58,5 @@ export const PEER_AGENTS_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new M
   [PEER_AGENTS_ROUTES.acknowledge, adminRoute(fields({ hostId: identifier, results: list(result, 32) }), empty)],
   [PEER_AGENTS_ROUTES.setting, adminRoute(empty, setting)],
   [PEER_AGENTS_ROUTES.update, adminRoute(fields({ enabled: boolean }), setting)],
+  [PEER_AGENTS_ROUTES.others, adminRoute(empty, fields({ agents: list(other, 6_400) }))],
 ]);

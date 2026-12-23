@@ -179,6 +179,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "agent:list-installed-skills", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:list-memories", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:list-models", kind: Request, scope: Some(Empty) },
+    Endpoint { channel: "agent:list-peer-agents", kind: Request, scope: Some(Empty) },
     Endpoint { channel: "agent:list-pending-prompts", kind: Request, scope: Some(Empty) },
     Endpoint { channel: "agent:list-pinned-messages", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "agent:list-queue", kind: Request, scope: Some(Payload) },

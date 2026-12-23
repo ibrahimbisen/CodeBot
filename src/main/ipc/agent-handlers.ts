@@ -501,6 +501,10 @@ export function agentIpcHandlers({
           return null;
         },
       }),
+      listPeerAgents: scopedQueryHandler({
+        local: () => ({ agents: [] }),
+        remote: () => ({ agents: [] }),
+      }),
       getPeerMessages: scopedQueryHandler({
         local: () => ({ enabled: true, available: false }),
         remote: () => ({ enabled: true, available: false }),

@@ -93,6 +93,7 @@ import {
   decodeOptionalMachineMetrics,
   decodeOptionalStorageDisk,
   decodeOptionalStorageUsage,
+  decodePeerAgents,
   decodePeerMessagesSettings,
   decodeProjectScaffoldSetting,
   decodePromptCacheTtlSetting,
@@ -762,6 +763,7 @@ function decodeTeamPersonList(value: unknown) {
 const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   getStatus: decodeAgentStatusFromMain,
   getRuntimeSnapshot: decodeAgentRuntimeSnapshot,
+  listPeerAgents: decodePeerAgents,
   getPeerMessages: decodePeerMessagesSettings,
   setPeerMessages: decodePeerMessagesSettings,
   getHostAnalytics: decodeHostAnalyticsFromMain,

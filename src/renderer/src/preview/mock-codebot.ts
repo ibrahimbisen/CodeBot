@@ -2288,6 +2288,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
         clone(serverId === storyForeignServerId ? withStoryForeignProvider(agentStatus) : agentStatus),
       getRuntimeSnapshot: async () => clone(runtimeSnapshot),
       getPeerMessages: async () => ({ enabled: true, available: true }),
+      listPeerAgents: async () => ({ agents: [] }),
       setPeerMessages: async (input) => ({ enabled: input.enabled, available: true }),
       getHostAnalytics: async (input) => mockHostAnalytics(input, agents),
       getAnalytics: async (input) => {

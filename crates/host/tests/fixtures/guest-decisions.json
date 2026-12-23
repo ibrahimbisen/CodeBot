@@ -149,6 +149,7 @@
     "/v1/admin/host/model-names/update": "closed",
     "/v1/admin/host/model-visibility": "closed",
     "/v1/admin/host/model-visibility/update": "closed",
+    "/v1/admin/host/peer-agents": "closed",
     "/v1/admin/host/peer-messages": "closed",
     "/v1/admin/host/peer-messages/update": "closed",
     "/v1/admin/host/personality/update": "closed",

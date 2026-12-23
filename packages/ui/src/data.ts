@@ -276,7 +276,7 @@ export interface AgentProfile {
 export type ComposerAgent = Pick<
   AgentProfile,
   "id" | "name" | "title" | "description" | "avatarSeed" | "avatarHue" | "avatarColor" | "avatarUrl" | "chatColor"
->;
+> & { peer?: { name: string; server: string; online: boolean } };
 
 export type ComposerSkill = Pick<
   InstalledSkill,

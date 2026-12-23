@@ -89,7 +89,7 @@ import {
   readerCanDeleteMessage,
 } from "./message-delete-access";
 import { EndedChat } from "./ProjectChatNotices";
-import { isPeerAgentId, withPeerAgents } from "./peer-agents";
+import { createPeerAgentList, isPeerAgentId, peerMentionAgents, withPeerAgents } from "./peer-agents";
 import { createEndedChat } from "./project-ended-chat";
 import { memberBelowManage, scopedAgent, viewOnlyAgent } from "./project-scope";
 import { trackUsageLimitShown, usageLimitAskFrom } from "./usage-limit-ask";
@@ -566,6 +566,18 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     };
   });
 
+  const peerAgents = createPeerAgentList(() => {
+    const agentId = activeAgent()?.id;
+    const server = activeServer();
+    if (!agentId || platform.landingPreview) return undefined;
+    if (server?.kind === "remote" && (server.role !== "owner" || !activeServerSupportsCapability("peer-agents-v1"))) {
+      return undefined;
+    }
+    const project = projects?.state.projects.find((entry) => entry.agentIds.includes(agentId));
+    if (project?.sharing?.shared) return undefined;
+    return { serverId: server?.id ?? "local", agentId };
+  });
+
   const endedChat = createEndedChat();
   return (
     <>
@@ -622,8 +634,12 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
             onManageBrowserProfiles={manageBrowserProfiles() ? openBrowserProfileSettings : undefined}
             onOpenNotificationSettings={openNotificationLevels}
             agent={conversationAgent()}
-            agents={withPeerAgents(agentList(), activeMessages(), activeAgent())}
-            mentionAgents={agentList().filter((agent) => !userPausedAgentIds().has(agent.id))}
+            agents={withPeerAgents(agentList(), activeMessages(), activeAgent(), peerAgents.agents())}
+            mentionAgents={[
+              ...agentList().filter((agent) => !userPausedAgentIds().has(agent.id)),
+              ...peerMentionAgents(peerAgents.agents(), activeAgent()),
+            ]}
+            onMentionOpen={peerAgents.refresh}
             availableRoutineIds={activeRoutineIds()}
             routines={activeRoutines()}
             modelOptions={modelOptions()}
