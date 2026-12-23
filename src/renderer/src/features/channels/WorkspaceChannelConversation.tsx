@@ -34,6 +34,7 @@ import { useWindowPage } from "../window/window-page-context";
 import { ChannelErrorNotice, ChannelRemovedNotice } from "./ChannelConversationParts";
 import { createChannelConversation } from "./channel-conversation";
 import { useChannels } from "./channels-context";
+import { GuestAskNotice } from "./GuestAskNotice";
 import { GuestOfflineNotice, guestAgentProfile, guestAgents, guestChannelSource } from "./GuestChatParts";
 import type { GuestChatScope } from "./guest-chats-context";
 
@@ -180,7 +181,17 @@ export function DesktopChannelConversation(props: {
       channel={channelSource()}
       hostCalls={guest?.scope.calls.conversation}
       notice={
-        <Show when={guest && hostOffline()} fallback={<ChannelErrorNotice />}>
+        <Show
+          when={guest && hostOffline()}
+          fallback={
+            <>
+              <Show when={!guest}>
+                <GuestAskNotice channelId={props.channelId} />
+              </Show>
+              <ChannelErrorNotice />
+            </>
+          }
+        >
           <GuestOfflineNotice hostName={guest?.scope.hostName() ?? t("guest-chat.hostFallback")} />
         </Show>
       }

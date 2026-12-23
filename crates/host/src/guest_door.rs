@@ -794,6 +794,75 @@ mod tests {
         assert!(guest_page(&page, "g", false)["agentStates"][0].get("retry").is_none());
     }
 
+    struct OneList;
+
+    impl TeamAgentApi for OneList {
+        fn call<'a>(&'a self, channel: &'a str, _: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+            assert_eq!(channel, "agent:list");
+            Box::pin(async {
+                Ok(json!([
+                    { "id": "planner", "name": "Planner", "title": "secret title", "workspacePath": "/Users/owner", "threadId": "t" },
+                    { "id": "other", "name": "Other agent" },
+                ]))
+            })
+        }
+        fn call_as<'a>(&'a self, _: &'a str, _: Value, _: &'a Caller) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+            unimplemented!()
+        }
+        fn channels<'a>(&'a self, _: &'a str, _: Value, _: &'a Caller) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+            unimplemented!()
+        }
+        fn agent_for_request(&self, _: Value) -> BoxFuture<'_, Option<String>> {
+            unimplemented!()
+        }
+        fn prepare_attachment(&self, _: String, _: String, _: Vec<u8>) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+            unimplemented!()
+        }
+        fn discard_attachment(&self, _: String) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+            unimplemented!()
+        }
+        fn resolve_avatar(&self, _: String) -> BoxFuture<'_, Option<Value>> {
+            unimplemented!()
+        }
+        fn resolve_attachment(&self, _: String) -> BoxFuture<'_, Result<Option<Value>, ServiceFailure>> {
+            unimplemented!()
+        }
+        fn accept_with_phone(&self, _: Value, _: bool, _: Value) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+            unimplemented!()
+        }
+    }
+
+    struct Closed;
+
+    impl GuestChatPort for Closed {
+        fn may_ask_agents(&self) -> bool {
+            false
+        }
+        fn host_name(&self) -> String {
+            "Ada".into()
+        }
+        fn people(&self, _: &[String]) -> Vec<ChatPerson> {
+            Vec::new()
+        }
+        fn level(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn set_level(&self, _: &str, _: Option<&str>) -> HostResult<()> {
+            Ok(())
+        }
+        fn leave(&self, _: String) -> BoxFuture<'_, HostResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_guest_gets_the_names_of_the_agents_of_the_chat_only_when_the_owner_allows_it() {
+        let gate = GuestGate::new("c", Arc::new(OneList), Arc::new(Closed));
+        let channel = json!({ "id": "c", "name": "Trip", "members": [{ "agentId": "planner" }] });
+        assert_eq!(gate.view(&channel, "g", false).await["agents"], json!([]));
+        assert_eq!(gate.view(&channel, "g", true).await["agents"], json!([{ "id": "planner", "name": "Planner" }]), "no other agent and no other field");
+    }
+
     #[test]
     fn only_the_events_of_a_chat_have_a_guest_form() {
         assert_eq!(guest_event(&json!({ "type": "channel-people-changed", "channelId": "c", "alsoTo": ["x"] })), Some(json!({ "type": "channel-people-changed", "channelId": "c" })));

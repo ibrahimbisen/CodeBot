@@ -312,6 +312,21 @@ describe("calls for a chat on the computer of another person", () => {
 });
 
 describe("a guest chat scope", () => {
+  it("reads the view again when the agents of the chat change, so the @ list is current", async () => {
+    const chat = scopeHarness();
+    await settle();
+    const reads = () => chat.calls.filter((call) => call.name === "agent.chatGuestView").length;
+    const before = reads();
+    chat.setChannels([summary({ members: [{ agentId: "host-agent" }], revision: 2 })]);
+    chat.emit(changed(HOST));
+    await settle();
+    expect(reads()).toBe(before + 1);
+    chat.emit(changed(HOST));
+    await settle();
+    expect(reads()).toBe(before + 1);
+    chat.dispose();
+  });
+
   it("shows the last message and the unread count while the chat is closed", async () => {
     const chat = scopeHarness();
     await settle();

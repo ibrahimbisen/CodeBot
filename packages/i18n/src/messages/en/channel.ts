@@ -202,6 +202,7 @@ export const messages = defineMessages("channel", {
   "channel.group.invite.close": "Close the invitations",
   "channel.group.invite.done": "Done",
   "channel.group.guest.agents.readOnly": "Invited people can ask the agents.",
+  "channel.group.guest.agents.closed": "Invited people cannot see or ask the agents in this chat.",
   "channel.group.guest.agents.confirmTitle": "Let invited people ask the agents?",
   "channel.group.guest.agents.confirmBody":
     "The answers use your AI limit. The agents work with their own tools and files on your Mac.",
