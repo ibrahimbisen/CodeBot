@@ -88,8 +88,8 @@ portable-pty = "0.9"
 # `exception`: native_guard.rs turns an Objective-C exception into an error.
 objc2 = { version = "0.6", features = ["exception"] }
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSString", "NSValue", "NSDictionary", "NSArray", "NSGeometry", "NSObject", "NSProcessInfo", "NSUserDefaults", "NSNotification", "NSOperation", "block2", "NSData", "NSRange", "NSURL"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSWindow", "NSPanel", "NSResponder", "NSScreen", "NSEvent", "NSView", "NSHapticFeedback", "NSGraphicsContext", "NSGraphics", "NSApplication", "NSWorkspace", "NSPasteboard", "NSImage", "NSMenu", "NSMenuItem", "NSSpellChecker", "NSAlert", "NSButton", "NSControl", "NSDragging", "NSDraggingItem", "NSDraggingSession"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSString", "NSValue", "NSEnumerator", "NSDictionary", "NSArray", "NSGeometry", "NSObject", "NSProcessInfo", "NSUserDefaults", "NSNotification", "NSOperation", "block2", "NSData", "NSRange", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSWindow", "NSPanel", "NSResponder", "NSScreen", "NSEvent", "NSView", "NSHapticFeedback", "NSGraphicsContext", "NSGraphics", "NSApplication", "NSWorkspace", "NSPasteboard", "NSImage", "NSMenu", "NSMenuItem", "NSSpellChecker", "NSAlert", "NSButton", "NSButtonCell", "NSCell", "NSControl", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSLayoutConstraint", "NSStackView", "NSTitlebarAccessoryViewController", "NSViewController"] }
 # The menu bar icon at 18 points from its @2x image (features/tray.rs); the version Tauri uses, without features.
 tray-icon = { version = "0.27", default-features = false }
 # The reply to the system's quit on the main queue (quit.rs); the version tao uses.

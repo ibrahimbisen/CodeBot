@@ -265,17 +265,15 @@
   z-index: 3;
   padding-inline-start: 8px;
   visibility: hidden;
-  transform: translateY(calc(-100% - var(--remote-desktop-bar-top, 0px)));
+  transform: translateY(-100%);
   transition:
     transform var(--codebot-duration-overlay) var(--codebot-ease-out),
     visibility 0s linear var(--codebot-duration-overlay);
 }
 
-.remote-desktop-workspace-fullscreen.remote-desktop-workspace-darwin .remote-desktop-header {
-  --remote-desktop-bar-top: calc(56px / var(--window-zoom, 1));
-
-  top: var(--remote-desktop-bar-top);
-  border-top: 1px solid var(--codebot-border);
+.remote-desktop-workspace-fullscreen .remote-desktop-header-under-native {
+  top: calc(var(--remote-desktop-covered, 0px) - var(--left-header-height, 38px));
+  transform: none;
 }
 
 .remote-desktop-workspace-fullscreen .remote-desktop-header-revealed {

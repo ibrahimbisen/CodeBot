@@ -121,7 +121,11 @@ export const FullScreenNarrowPicture: Story = {
   },
 };
 
-function createStoryFullscreen(): RemoteFullscreenPort {
+export const FullScreenMacTitleBar: Story = {
+  args: { ...streamArgs, platform: "darwin", fullscreen: createStoryFullscreen(true) },
+};
+
+function createStoryFullscreen(macTitleBar = false): RemoteFullscreenPort {
   let listeners: RemoteFullscreenListeners | undefined;
   let on = false;
   const apply = (next: boolean) => {
@@ -134,6 +138,11 @@ function createStoryFullscreen(): RemoteFullscreenPort {
       if (!open && on) apply(false);
     },
     setFullscreen: apply,
+    ...(macTitleBar && {
+      setBar: (items) => {
+        Object.assign(window, { storyRemoteBar: items.map((item) => item.id) });
+      },
+    }),
     subscribe: (next) => {
       listeners = next;
       Object.assign(window, { storyRemoteFullscreen: next });

@@ -624,7 +624,8 @@ fn main() {
             title_bar::shell_window_menu,
             title_bar::shell_window_maximize_place,
             features::remote_fullscreen::shell_remote_fullscreen_session,
-            features::remote_fullscreen::shell_remote_fullscreen_set
+            features::remote_fullscreen::shell_remote_fullscreen_set,
+            features::remote_fullscreen::shell_remote_fullscreen_bar
         ])))
         .build(context)
         .expect("error while building the Tauri shell");

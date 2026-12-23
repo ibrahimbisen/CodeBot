@@ -1,6 +1,9 @@
 import type { RemoteDesktopSession } from "@codebot/contracts/ipc";
 import { RemoteDesktopWorkspace } from "@codebot/ui/features/remote-desktop/RemoteDesktopWorkspace";
-import type { RemoteFullscreenListeners } from "@codebot/ui/features/remote-desktop/remote-fullscreen";
+import type {
+  RemoteFullscreenBarItem,
+  RemoteFullscreenListeners,
+} from "@codebot/ui/features/remote-desktop/remote-fullscreen";
 import { render, screen } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,7 +24,7 @@ const session: RemoteDesktopSession = {
   grantExpiresAt: "2026-12-20T10:01:00.000Z",
 };
 
-function mount() {
+function mount(titleBar?: (items: RemoteFullscreenBarItem[]) => void) {
   const base = STORY_SERVERS.find((item) => item.kind === "remote");
   if (!base) throw new Error("no remote server fixture");
   const server = { ...base, id: "srv", name: "Test Box", state: "online" as const, remoteDesktopAvailable: true };
@@ -29,6 +32,7 @@ function mount() {
   const open: boolean[] = [];
   const port = {
     shortcut: "⌃⌘F",
+    ...(titleBar && { setBar: titleBar }),
     setSession: (value: boolean) => {
       open.push(value);
     },
@@ -148,6 +152,18 @@ describe("remote desktop full screen", () => {
     vi.advanceTimersByTime(700);
     flush();
     expect(revealed()).toBe(false);
+  });
+
+  it("puts the controls into the Mac title bar and answers its buttons", () => {
+    let items: string[] = [];
+    const view = mount((next) => {
+      items = next.map((item) => item.id);
+    });
+    enter();
+    expect(items).toEqual(["exit", "back", "disconnect"]);
+    view.native()?.onAction?.("exit", 62);
+    flush();
+    expect(inFullscreen()).toBe(false);
   });
 
   it("switches with the menu shortcut", () => {
