@@ -616,6 +616,9 @@ function SidePanelTabRow(
     () => tabRow.measure(),
   );
   const keepFocus = (event: MouseEvent) => event.preventDefault();
+  const keepMiddleFocus = (event: MouseEvent) => {
+    if (event.button === 1) event.preventDefault();
+  };
   const closeWithPointer = (value: string, close: () => void) => {
     tabRow.freeze(value);
     close();
@@ -957,6 +960,7 @@ function SidePanelTabRow(
                       aria-keyshortcuts="Delete"
                       title={page().title}
                       onClick={select}
+                      onMouseDown={keepMiddleFocus}
                       onAuxClick={(event: MouseEvent) => {
                         if (event.button === 1) closeWithPointer(value(), close);
                       }}
@@ -974,6 +978,9 @@ function SidePanelTabRow(
                       onMouseDown={keepFocus}
                       title={t("conversation.sidePanel.closePane", { name: page().title })}
                       onClick={() => closeWithPointer(value(), close)}
+                      onAuxClick={(event: MouseEvent) => {
+                        if (event.button === 1) closeWithPointer(value(), close);
+                      }}
                     >
                       <span class="side-panel-tab-icon">
                         <PageTabIcon page={page()} />
@@ -1009,6 +1016,7 @@ function SidePanelTabRow(
                       aria-keyshortcuts="Delete"
                       title={label()}
                       onClick={() => props.onSelect(pane)}
+                      onMouseDown={keepMiddleFocus}
                       onAuxClick={(event: MouseEvent) => {
                         if (event.button === 1) closeWithPointer(pane, close);
                       }}
@@ -1027,6 +1035,9 @@ function SidePanelTabRow(
                       onMouseDown={keepFocus}
                       title={t("conversation.sidePanel.closePane", { name: label() })}
                       onClick={() => closeWithPointer(pane, close)}
+                      onAuxClick={(event: MouseEvent) => {
+                        if (event.button === 1) closeWithPointer(pane, close);
+                      }}
                     >
                       <span class="side-panel-tab-icon">
                         <PaneIcon pane={pane} />
@@ -1061,6 +1072,7 @@ function SidePanelTabRow(
                     aria-keyshortcuts="Delete"
                     title={thread().title}
                     onClick={select}
+                    onMouseDown={keepMiddleFocus}
                     onAuxClick={(event: MouseEvent) => {
                       if (event.button === 1) closeWithPointer(value(), close);
                     }}
@@ -1079,6 +1091,9 @@ function SidePanelTabRow(
                     onMouseDown={keepFocus}
                     title={t("conversation.threads.closeTab")}
                     onClick={() => closeWithPointer(value(), close)}
+                    onAuxClick={(event: MouseEvent) => {
+                      if (event.button === 1) closeWithPointer(value(), close);
+                    }}
                   >
                     <span class="side-panel-tab-icon">
                       <ThreadTabIcon status={thread().status} unread={thread().unread} />
@@ -1112,6 +1127,7 @@ function SidePanelTabRow(
                     aria-keyshortcuts="Delete"
                     title={file().name}
                     onClick={select}
+                    onMouseDown={keepMiddleFocus}
                     onAuxClick={(event: MouseEvent) => {
                       if (event.button === 1) closeWithPointer(value(), close);
                     }}
@@ -1129,6 +1145,9 @@ function SidePanelTabRow(
                     onMouseDown={keepFocus}
                     title={t("conversation.sidePanel.closePane", { name: file().name })}
                     onClick={() => closeWithPointer(value(), close)}
+                    onAuxClick={(event: MouseEvent) => {
+                      if (event.button === 1) closeWithPointer(value(), close);
+                    }}
                   >
                     <span class="side-panel-tab-icon">
                       <FileTabIcon file={file()} />

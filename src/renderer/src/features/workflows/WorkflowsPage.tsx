@@ -2,6 +2,7 @@ import { WORKFLOWS_CAPABILITY } from "@codebot/contracts/team-protocol/workflows
 import { Spinner } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import { Show } from "solid-js";
+import { useAppHistory } from "../../app-history-context";
 import { useTurns } from "../../turns";
 import { useAuth } from "../account/account-context";
 import { useAgents } from "../agents/agents-context";
@@ -54,6 +55,7 @@ function DesktopWorkflowsCanvas(props: { serverId: string; host: WorkflowHost; a
   const { signedInAccount } = useAuth();
   const { turnProgress, turnStepLines } = useTurns();
   const usage = useUsage();
+  const appHistory = useAppHistory();
   const request = {
     workflowId: () => {
       const requested = usage.workflowRequest();
@@ -72,6 +74,12 @@ function DesktopWorkflowsCanvas(props: { serverId: string; host: WorkflowHost; a
       self={signedInAccount()?.name ?? undefined}
       preference={serverSetupChoice() ?? setupState()}
       request={request}
+      onShown={(workflow) =>
+        appHistory.publishDetail(
+          "workflows",
+          workflow && { key: workflow.id, name: workflow.name, data: { kind: "workflow" } },
+        )
+      }
       agentProgress={(agentId) => workflowAgentProgress(agentId, turnProgress()[agentId], turnStepLines())}
     />
   );

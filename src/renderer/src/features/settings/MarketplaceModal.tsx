@@ -8,7 +8,8 @@ import { McpConnectDialog } from "@codebot/ui/features/settings/McpConnectDialog
 import { McpSignInPageDialog, McpSignInRelayDialog } from "@codebot/ui/features/settings/McpSignInPage";
 import { PluginUninstallDialog } from "@codebot/ui/features/settings/PluginUninstallDialog";
 import { useText } from "@codebot/ui/text";
-import { createEffect, createSignal, Show, untrack } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show, untrack } from "solid-js";
+import { useAppHistory } from "../../app-history-context";
 import { SkillUpdateChangesList } from "../../components/SkillUpdateChanges";
 import { ClaudeMcpServers } from "../servers/ClaudeMcpServers";
 import { McpServerControls } from "../servers/McpServerControls";
@@ -30,6 +31,34 @@ export interface MarketplaceModalProps extends MarketplaceControllerProps {
 export function MarketplaceModal(props: MarketplaceModalProps) {
   const { t } = useText();
   const nav = createMarketplaceNavigation();
+  const appHistory = useAppHistory();
+  createEffect(
+    () => {
+      const data = appHistory.detailRequest()?.data;
+      return data?.kind === "marketplace" ? data.place : null;
+    },
+    (place) => {
+      if (!place) return;
+      appHistory.takeDetailRequest();
+      nav.set((draft) => {
+        draft.tab = place.tab;
+        draft.stack = place.stack;
+      });
+    },
+  );
+  createEffect(
+    () => ({
+      key: JSON.stringify({ tab: nav.state.tab, stack: nav.state.stack }),
+      place: { tab: nav.state.tab, stack: nav.state.stack.map((view) => ({ ...view })) },
+    }),
+    ({ key, place }) =>
+      appHistory.publishDetail("marketplace", {
+        key,
+        name: t("app.rail.marketplace"),
+        data: { kind: "marketplace", place },
+      }),
+  );
+  onCleanup(() => appHistory.publishDetail("marketplace", undefined));
   const controller = createMarketplaceController(props, (tools) => ({
     form: (form) => <McpServerForm tools={tools} id={form.id} onClose={form.onClose} />,
     controls: (controls) => <McpServerControls tools={tools} id={controls.id} />,

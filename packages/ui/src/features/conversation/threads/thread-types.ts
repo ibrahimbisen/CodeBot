@@ -38,6 +38,7 @@ export interface ThreadHeaderProps {
   activeId: string;
   canStartNew: boolean;
   onOpen: (id: string) => void;
+  onOpenInBackground?: ((id: string) => void) | undefined;
   onNew: () => void;
   onClose: (id: string) => void;
   onCloseOthers: (id: string) => void;

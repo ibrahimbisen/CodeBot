@@ -70,17 +70,10 @@ export interface LivePagesListProps {
   onActivePathChange: (path: string | null) => void;
   /** Goes one step back inside Live Pages. Missing when there is no step to go back to. */
   onBack?: (() => void) | undefined;
-  scrollRestore?: LivePagesScrollRestore | null | undefined;
-  onScroll?: ((top: number) => void) | undefined;
   onOpenWindow: (page: LivePage) => void;
   onOpen: (page: LivePage) => void;
   onSignIn: (button: HTMLElement) => void;
   onClose: () => void;
-}
-
-export interface LivePagesScrollRestore {
-  top: number;
-  nonce: number;
 }
 
 export function LivePagesList(props: LivePagesListProps): JSX.Element {
@@ -363,19 +356,6 @@ function LivePagesResults(
     focusRow(path);
   });
 
-  const restoreScroll = (restore: LivePagesScrollRestore | null | undefined) => {
-    if (!restore) return;
-    requestAnimationFrame(() => {
-      if (scroller) scroller.scrollTop = restore.top;
-    });
-  };
-  onSettled(() => restoreScroll(untrack(() => props.scrollRestore)));
-  createEffect(
-    () => props.scrollRestore,
-    (restore) => restoreScroll(restore),
-    { defer: true },
-  );
-
   createEffect(
     () => [search(), filter(), sort(), current()] as const,
     () => {
@@ -556,12 +536,7 @@ function LivePagesResults(
       <Show when={empty() && !filtered()}>
         <LivePagesMessage title={t("livePages.folder.empty")} description={t("livePages.folder.emptyDetail")} />
       </Show>
-      <div
-        class="live-pages-scroll"
-        hidden={empty()}
-        ref={(element) => (scroller = element)}
-        onScroll={(event) => props.onScroll?.(event.currentTarget.scrollTop)}
-      >
+      <div class="live-pages-scroll" hidden={empty()} ref={(element) => (scroller = element)}>
         <div
           class="live-pages-folders"
           hidden={shownFolders().length === 0}

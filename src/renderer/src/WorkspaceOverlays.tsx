@@ -895,6 +895,7 @@ function AppSettings(props: AccountProps) {
     notificationFocusRequest,
     setAppSettingsOpen,
     appSettingsTab,
+    setAppSettingsShownTab,
     mobileInstallRequest,
     clearMobileInstallRequest,
     generalSettings,
@@ -979,6 +980,7 @@ function AppSettings(props: AccountProps) {
         notificationFocusRequest={notificationFocusRequest()}
         restoreFocusTarget={appSettingsRestoreTarget()}
         openTab={appSettingsTab()}
+        onTabShown={setAppSettingsShownTab}
         mobileInstallRequest={mobileInstallRequest()}
         onMobileInstallRequestHandled={clearMobileInstallRequest}
       />

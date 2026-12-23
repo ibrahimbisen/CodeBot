@@ -33,6 +33,7 @@ interface BrowserLiveViewProps {
   clipboard: boolean;
   site?: string | undefined;
   onFrameSize?: (size: { width: number; height: number }) => void;
+  onHistoryButton?: ((direction: "back" | "forward", release: boolean) => boolean) | undefined;
 }
 
 export function browserPageSite(url: string | undefined): string | undefined {
@@ -212,7 +213,15 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
     return { x, y, sequence: size.sequence };
   };
 
+  const historyButton = (event: MouseEvent, release: boolean): boolean => {
+    if (event.button !== 3 && event.button !== 4) return false;
+    const direction = event.button === 3 ? "back" : "forward";
+    if (!props.onHistoryButton?.(direction, release)) return true;
+    event.preventDefault();
+    return true;
+  };
   const pointer = (event: MouseEvent, action: "move" | "down" | "up") => {
+    if (action !== "move" && historyButton(event, action === "up")) return;
     const at = point(event);
     if (!at) return;
     send({

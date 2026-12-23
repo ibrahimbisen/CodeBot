@@ -2,11 +2,12 @@ import type { GlobalSearchPage } from "@codebot/ui/components/GlobalSearch";
 import type { AgentMessage } from "@codebot/ui/data";
 import { DRAFT_THREAD_ID, MAIN_THREAD_ID } from "@codebot/ui/features/conversation/threads/thread-types";
 import { currentText } from "@codebot/ui/text";
-import { createEffect, createSignal, onSettled, untrack } from "solid-js";
+import { createEffect, createSignal, flush, onSettled, untrack } from "solid-js";
 import { desktopAnalytics } from "./analytics";
+import { type ChatHistoryEntry, chatHistoryShortcut, type HistoryEntry, type HistoryPlace } from "./app-history";
+import { useAppHistory } from "./app-history-context";
 import { toAgentMessage } from "./app-message-projection";
 import { appPort } from "./app-port";
-import { type ChatHistoryEntry, chatHistoryShortcut, createChatHistory } from "./chat-history";
 import { useAgentTasks } from "./features/agent-tasks/agent-tasks-context";
 import { useAgentThreads } from "./features/agent-threads/agent-threads-context";
 import { useAgents } from "./features/agents/agents-context";
@@ -14,21 +15,52 @@ import { useChannels } from "./features/channels/channels-context";
 import { guestChatServerId } from "./features/channels/guest-chat-state";
 import { useGuestChats } from "./features/channels/guest-chats-context";
 import { useConversation } from "./features/conversation/conversation-context";
+import { useConversationController } from "./features/conversation/conversation-controller-context";
 import { useDirectMessages } from "./features/conversation/direct-messages-context";
+import { useRemoteDesktop } from "./features/remote-desktop/remote-desktop-context";
+import type { ServerSettingsSection } from "./features/servers/ServerSettingsModal";
+import { useServerSettings } from "./features/servers/server-settings";
 import { useServerSwitch } from "./features/servers/server-switch";
 import { useServers } from "./features/servers/servers-context";
+import { useSettings } from "./features/settings/settings-context";
+import { navItems } from "./features/settings/settings-tabs";
 import { usePresence } from "./features/team/team-context";
-import { useWindowPage } from "./features/window/window-page-context";
+import { useUsage } from "./features/usage/usage-context";
+import { useWindowPage, type WindowPage } from "./features/window/window-page-context";
+import { watchLinkIntent } from "./link-intent";
 import { usePlatform } from "./platform";
 import { createScopeGuard } from "./scope-lifetime";
 import { createSimpleContext } from "./simple-context";
+
+const NATIVE_BUTTON_EVENT = "codebot:history-button";
+
+interface NativeButton {
+  direction: "back" | "forward";
+  source: "page" | "frame" | "swipe";
+  x: number;
+  y: number;
+}
+
+function isNativeButton(value: unknown): value is NativeButton {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "direction" in value &&
+    (value.direction === "back" || value.direction === "forward") &&
+    "source" in value &&
+    "x" in value &&
+    typeof value.x === "number" &&
+    "y" in value &&
+    typeof value.y === "number"
+  );
+}
 
 const Navigation = createSimpleContext({
   name: "Navigation",
   init: () => {
     const platform = usePlatform();
     const { peopleEnabled } = platform;
-    const { activeServerId } = useServers();
+    const { activeServerId, servers } = useServers();
     const { currentTeamMember, directPeople } = usePresence();
     const {
       agentList,
@@ -49,6 +81,13 @@ const Navigation = createSimpleContext({
     const agentTasks = useAgentTasks();
     const agentThreads = useAgentThreads();
     const windowPage = useWindowPage();
+    const appHistory = useAppHistory();
+    const { history } = appHistory;
+    const settings = useSettings();
+    const serverSettings = useServerSettings();
+    const usage = useUsage();
+    const { rightPanels, setRightPanels } = useConversationController();
+    const { remoteDesktopWorkspaceVisible } = useRemoteDesktop();
     const scopeIsCurrent = createScopeGuard();
     const {
       pruneInactiveAgentHistory,
@@ -220,7 +259,7 @@ const Navigation = createSimpleContext({
       if (thread === DRAFT_THREAD_ID) return agentThreads.hasDraft(agentId);
       return agentThreads.openIds(agentId).includes(thread);
     };
-    const history = createChatHistory((entry) => {
+    const chatExists = (entry: ChatHistoryEntry): boolean => {
       if (entry.kind === "agent") {
         return agentList().some((agent) => agent.id === entry.id) && threadShown(entry.id, entry.thread);
       }
@@ -233,8 +272,11 @@ const Navigation = createSimpleContext({
         );
       }
       return peopleEnabled && directPeople().some((member) => member.id === entry.id);
-    });
-    let historyTarget: number | null = null;
+    };
+    const placeExists = (place: HistoryPlace): boolean => {
+      if (place.serverId !== activeServerId()) return servers().some((server) => server.id === place.serverId);
+      return place.chat === undefined || chatExists(place.chat);
+    };
 
     const currentChat = (): ChatHistoryEntry | null => {
       if (agentSetupOpen() && !guestChats.openScope()) return null;
@@ -247,67 +289,190 @@ const Navigation = createSimpleContext({
       if (!agentTasks.snapshot(agent.id)) return { kind: "agent", id: agent.id };
       return { kind: "agent", id: agent.id, thread: agentThreads.activeId(agent.id) };
     };
-    const openChat = (): ChatHistoryEntry | null => (windowPage.page() === "agents" ? currentChat() : null);
-    const chatUnderPage = (): ChatHistoryEntry | null => (windowPage.page() === "agents" ? null : currentChat());
+    const serverSections = new Map<string, ServerSettingsSection>();
+    const sectionOf = (page: WindowPage): string | undefined => {
+      if (page === "settings") return settings.appSettingsShownTab();
+      if (page === "server-settings") {
+        const section = serverSettings.serverSettingsShownSection();
+        if (section === null) return undefined;
+        serverSections.set(section, section);
+        return section;
+      }
+      return page === "usage" ? usage.state.agentId : undefined;
+    };
+    const currentPlace = (): HistoryPlace | null => {
+      const page = windowPage.page();
+      const serverId = activeServerId();
+      if (page === "pricing" || !serverId) return null;
+      if (page === "agents") {
+        const chat = currentChat();
+        if (!chat) return null;
+        const fullBrowser = chat.kind === "agent" && rightPanels()[chat.id] === "browser-expanded";
+        return { serverId, page, chat, ...(fullBrowser ? { fullBrowser } : {}) };
+      }
+      const section = sectionOf(page);
+      const detail = appHistory.detail(page);
+      return { serverId, page, ...(section === undefined ? {} : { section }), ...(detail ? { detail } : {}) };
+    };
     createEffect(
       () => {
-        const entry = openChat();
-        return entry ? `${entry.kind}:${entry.id}:${entry.thread ?? ""}` : null;
+        const place = currentPlace();
+        return place
+          ? JSON.stringify({ ...place, detail: place.detail && [place.detail.key, place.detail.name] })
+          : null;
       },
       () =>
         untrack(() => {
-          const entry = openChat();
-          if (!entry) return;
-          history.record(entry, historyTarget);
-          historyTarget = null;
+          const place = currentPlace();
+          if (place) history.record(place);
         }),
     );
 
-    function goInHistory(offset: 1 | -1): void {
-      const index = history.nearest(offset);
-      const entry = history.entryAt(index);
-      if (!entry) return;
-      historyTarget = index;
-      if (entry.kind === "agent") selectAgent(entry.id, entry.thread);
-      else if (entry.kind === "channel") void channels.open(entry.id);
-      else void selectDirectMember(entry.id);
+    function openChat(chat: ChatHistoryEntry, fullBrowser: boolean): void {
+      windowPage.showAgents();
+      if (chat.kind === "agent") {
+        selectAgent(chat.id, chat.thread);
+        const panel = rightPanels()[chat.id];
+        if (fullBrowser !== (panel === "browser-expanded")) {
+          setRightPanels((panels) => ({ ...panels, [chat.id]: fullBrowser ? "browser-expanded" : "none" }));
+        }
+      } else if (chat.kind === "channel") void channels.open(chat.id);
+      else void selectDirectMember(chat.id);
+    }
+
+    function openPage(entry: HistoryEntry): void {
+      const openers: Record<Exclude<WindowPage, "agents" | "pricing">, () => void> = {
+        tasks: () => windowPage.openTasks(null),
+        schedule: () => windowPage.openSchedule(null),
+        workflows: () => {
+          const workflowId = entry.detail?.key;
+          windowPage.openWorkflows(
+            null,
+            workflowId === undefined ? undefined : { serverId: entry.serverId, workflowId },
+          );
+        },
+        usage: () => usage.openUsage(entry.serverId, null, entry.section),
+        library: () => windowPage.openLibrary(null),
+        livePages: () => windowPage.openLivePages(null),
+        browsers: () => windowPage.openBrowsers(null),
+        computers: () => windowPage.openComputers(null),
+        velm: () => windowPage.openVelm(null),
+        crm: () => windowPage.openCrm(null),
+        marketplace: () => {
+          windowPage.leavePricing();
+          settings.setSkillsMarketplaceOpen(true);
+        },
+        settings: () => {
+          settings.openAppSettings(undefined, undefined);
+          flush();
+          const tab = navItems.find((item) => item.value === entry.section)?.value;
+          if (tab) settings.openAppSettings(undefined, tab);
+        },
+        "server-settings": () =>
+          serverSettings.openServerSettings(entry.serverId, null, serverSections.get(entry.section ?? "") ?? null),
+      };
+      if (entry.page === "agents" || entry.page === "pricing") return;
+      if (entry.detail) appHistory.requestDetail(entry.detail.data);
+      openers[entry.page]();
+    }
+
+    let openServer: ((serverId: string) => void) | undefined;
+    let applied: HistoryEntry | null = null;
+
+    function applyHistory(entry: HistoryEntry): void {
+      if (entry.serverId !== activeServerId()) {
+        openServer?.(entry.serverId);
+        return;
+      }
+      applied = entry;
+      if (entry.page !== "agents") openPage(entry);
+      else if (entry.chat) openChat(entry.chat, entry.fullBrowser === true);
+    }
+
+    createEffect(
+      () => {
+        const target = history.pending();
+        return target && target.serverId === activeServerId() && placeExists(target) ? target.id : null;
+      },
+      (id) =>
+        untrack(() => {
+          const target = history.pending();
+          if (id !== null && target && applied !== target) applyHistory(target);
+        }),
+    );
+
+    function goInHistory(offset: 1 | -1): boolean {
+      const entry = history.go(offset, placeExists);
+      if (!entry) return false;
+      applyHistory(entry);
+      return true;
     }
     const goBack = () => {
       const pageBack = windowPage.pageBack();
       if (pageBack) pageBack.back();
-      else if (chatUnderPage()) windowPage.showAgents();
-      else goInHistory(-1);
+      else if (!goInHistory(-1) && windowPage.page() !== "agents") windowPage.showAgents();
     };
     const goForward = () => {
-      const pageForward = windowPage.pageForward();
-      if (pageForward) pageForward.back();
-      else goInHistory(1);
+      goInHistory(1);
     };
 
-    const handledElsewhere = (event: Event): boolean =>
-      event.defaultPrevented ||
-      (event.target instanceof Element &&
-        event.target.closest("[role=dialog], [role=alertdialog], [role=menu]") !== null);
+    const modalOpen = (): boolean =>
+      document.querySelector('[aria-modal="true"], [role=alertdialog]') !== null ||
+      document.body.style.pointerEvents === "none";
+    const insideOverlay = (target: EventTarget | null): boolean =>
+      target instanceof Element && target.closest("[role=dialog], [role=alertdialog], [role=menu]") !== null;
+    const historyBlocked = (event: Event): boolean =>
+      event.defaultPrevented || remoteDesktopWorkspaceVisible() || modalOpen() || insideOverlay(event.target);
+
+    function move(direction: "back" | "forward"): void {
+      if (direction === "back") goBack();
+      else goForward();
+    }
+
+    onSettled(watchLinkIntent);
 
     onSettled(() => {
       const onKeyDown = (event: KeyboardEvent) => {
-        if (handledElsewhere(event)) return;
         const command = chatHistoryShortcut(event);
-        if (!command) return;
+        if (!command) {
+          if (!event.metaKey && !event.ctrlKey && !event.altKey) history.cancelRestore();
+          return;
+        }
+        if (historyBlocked(event)) return;
         event.preventDefault();
-        if (command === "back") goBack();
-        else goForward();
+        move(command);
+      };
+      const onPointerDown = (event: PointerEvent) => {
+        if (event.button === 0) history.cancelRestore();
+      };
+      const onMouseDown = (event: MouseEvent) => {
+        if (event.button === 3 || event.button === 4) event.preventDefault();
       };
       const onMouseUp = (event: MouseEvent) => {
-        if (handledElsewhere(event)) return;
-        if (event.button === 3) goBack();
-        else if (event.button === 4) goForward();
+        if (event.button !== 3 && event.button !== 4) return;
+        const blocked = historyBlocked(event);
+        event.preventDefault();
+        if (!blocked) move(event.button === 3 ? "back" : "forward");
+      };
+      const onNativeButton = (event: Event) => {
+        const detail = event instanceof CustomEvent ? event.detail : null;
+        if (!isNativeButton(detail)) return;
+        const at = detail.source === "page" ? null : document.elementFromPoint(detail.x, detail.y);
+        if (detail.source === "frame" && at?.tagName !== "IFRAME") return;
+        if (remoteDesktopWorkspaceVisible() || modalOpen() || insideOverlay(at)) return;
+        move(detail.direction);
       };
       window.addEventListener("keydown", onKeyDown);
+      window.addEventListener("pointerdown", onPointerDown, true);
+      window.addEventListener("mousedown", onMouseDown);
       window.addEventListener("mouseup", onMouseUp);
+      window.addEventListener(NATIVE_BUTTON_EVENT, onNativeButton);
       return () => {
         window.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("pointerdown", onPointerDown, true);
+        window.removeEventListener("mousedown", onMouseDown);
         window.removeEventListener("mouseup", onMouseUp);
+        window.removeEventListener(NATIVE_BUTTON_EVENT, onNativeButton);
       };
     });
 
@@ -323,13 +488,14 @@ const Navigation = createSimpleContext({
       searchGlobalMessages,
       selectGlobalSearchMessage,
       chatHistory: {
-        previous: history.previous,
-        next: history.next,
+        previous: () => history.peek(-1, placeExists),
+        next: () => history.peek(1, placeExists),
         pageBack: windowPage.pageBack,
-        pageForward: windowPage.pageForward,
-        chatUnderPage,
         goBack,
         goForward,
+        setServerOpener: (open: (serverId: string) => void) => {
+          openServer = open;
+        },
       },
     };
   },

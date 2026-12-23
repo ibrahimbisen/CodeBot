@@ -3,6 +3,7 @@ import type { JSX } from "@solidjs/web";
 import { type ParentProps, Show, untrack } from "solid-js";
 import { AnsweredPromptsProvider } from "./answered-prompts";
 import { AppBootstrap } from "./app-bootstrap";
+import { AppHistoryProvider } from "./app-history-context";
 import { AuthProvider } from "./features/account/account-context";
 import { AdvancedFeaturesProvider } from "./features/advanced/advanced-features-context";
 import { AgentTasksProvider } from "./features/agent-tasks/agent-tasks-context";
@@ -97,16 +98,18 @@ export function AppProviders(props: ParentProps<AppProps>): JSX.Element {
                                       <AnsweredPromptsProvider>
                                         <UiErrorsProvider>
                                           <UsageProvider>
-                                            <WindowPageProvider>
-                                              <AgentReadTrackingProvider>
-                                                <Show when={!props.chatWindow}>
-                                                  <AppBootstrap />
-                                                </Show>
-                                                <ServerScopeBoundary stableConversation={stableConversation}>
-                                                  {props.children}
-                                                </ServerScopeBoundary>
-                                              </AgentReadTrackingProvider>
-                                            </WindowPageProvider>
+                                            <AppHistoryProvider>
+                                              <WindowPageProvider>
+                                                <AgentReadTrackingProvider>
+                                                  <Show when={!props.chatWindow}>
+                                                    <AppBootstrap />
+                                                  </Show>
+                                                  <ServerScopeBoundary stableConversation={stableConversation}>
+                                                    {props.children}
+                                                  </ServerScopeBoundary>
+                                                </AgentReadTrackingProvider>
+                                              </WindowPageProvider>
+                                            </AppHistoryProvider>
                                           </UsageProvider>
                                         </UiErrorsProvider>
                                       </AnsweredPromptsProvider>

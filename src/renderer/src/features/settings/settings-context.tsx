@@ -106,6 +106,7 @@ const Settings = createSimpleContext({
     const [appSettingsOpen, setAppSettingsOpen] = createSignal(false);
     const [appSettingsOpenRequest, setAppSettingsOpenRequest] = createSignal(0);
     const [appSettingsTab, setAppSettingsTab] = createSignal<SettingsTab | undefined>();
+    const [appSettingsShownTab, setAppSettingsShownTab] = createSignal<SettingsTab | undefined>();
     const [notificationFocusRequest, setNotificationFocusRequest] = createSignal<{
       serverId: string;
       nonce: number;
@@ -622,6 +623,8 @@ const Settings = createSimpleContext({
       appSettingsOpenRequest,
       appSettingsRestoreTarget: () => appSettingsRestoreTarget,
       appSettingsTab,
+      appSettingsShownTab,
+      setAppSettingsShownTab,
       openAppSettings,
       notificationFocusRequest,
       openNotificationLevels,

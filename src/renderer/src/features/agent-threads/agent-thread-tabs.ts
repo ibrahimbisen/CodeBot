@@ -107,6 +107,12 @@ export function createAgentThreadTabs(options: AgentThreadTabsOptions) {
     writeTabs(agentId, { open: ids.includes(id) ? ids : [...ids, id], active: id });
   }
 
+  function openInBackground(agentId: string, id: string): void {
+    const ids = keptIds(agentId);
+    if (id === MAIN_THREAD_ID || id === DRAFT_THREAD_ID || ids.includes(id)) return;
+    writeTabs(agentId, { open: [...ids, id], active: storedTabs(agentId).active });
+  }
+
   async function openConversation(agentId: string, threadId: string): Promise<void> {
     const find = () => tasks.snapshot(agentId)?.tasks.find((entry) => entry.threadId === threadId);
     if (!find() && tasks.available()) await tasks.loadTasks(agentId);
@@ -447,6 +453,7 @@ export function createAgentThreadTabs(options: AgentThreadTabsOptions) {
     activeId,
     hidden,
     open,
+    openInBackground,
     openConversation,
     startNew,
     close,

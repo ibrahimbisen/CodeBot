@@ -37,6 +37,7 @@ export function WorkflowsCanvas(props: {
   request?: WorkflowRequest | undefined;
   serverId?: string | undefined;
   agentProgress?: ((agentId: string) => WorkflowAgentProgress | undefined) | undefined;
+  onShown?: ((workflow: { id: string; name: string } | undefined) => void) | undefined;
 }) {
   const { t } = useText();
   const workflows = createWorkflowsController(
@@ -45,6 +46,15 @@ export function WorkflowsCanvas(props: {
     untrack(() => props.request),
     untrack(() => props.serverId),
   );
+  const shownId = createMemo(() => workflows.detail()?.summary.id);
+  const shownTitle = createMemo(() => workflows.detail()?.summary.title);
+  createEffect(
+    () => ({ id: shownId(), title: shownTitle() }),
+    ({ id, title }) => {
+      if (id !== undefined) untrack(() => props.onShown)?.({ id, name: title ?? "" });
+    },
+  );
+  onCleanup(() => untrack(() => props.onShown)?.(undefined));
   const [sunra, setSunra] = createSignal(false);
   const [higgsfield, setHiggsfield] = createSignal(false);
   const [serviceAccounts, setServiceAccounts] = createSignal<readonly WorkflowMediaServiceAccount[] | null>(null);

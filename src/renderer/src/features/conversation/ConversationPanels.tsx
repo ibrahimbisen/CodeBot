@@ -816,6 +816,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
         canStartNew={props.threads?.header.canStartNew ?? false}
         resizer={paneResizer(split, "threads-panel")}
         onOpen={openListedThread}
+        onOpenInBackground={props.threads?.header.onOpenInBackground}
         onToggleBeside={toggleListedThreadBeside}
         onNew={startNewThread}
       />
