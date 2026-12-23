@@ -14,6 +14,8 @@ import { isDynamicRecord } from "../../../../packages/contracts/src/runtime-valu
 import { webviewLabel } from "./tauri-global";
 import { isWebKitEngine } from "./webkit-engine";
 
+/** The drag data type with the real paths of a native drop, for a terminal. */
+const PATHS_TYPE = "application/x-codebot-paths";
 export const droppedPaths = new WeakMap<File, string>();
 export const droppedFolders = new WeakMap<File, boolean>();
 
@@ -70,8 +72,9 @@ export function filesForPaths(paths: readonly string[]): File[] {
   });
 }
 
-function transferFor(files: readonly File[]): DataTransfer {
+function transferFor(files: readonly File[], paths: readonly string[]): DataTransfer {
   const transfer = new DataTransfer();
+  transfer.setData(PATHS_TYPE, JSON.stringify(paths));
   for (const file of files) transfer.items.add(file);
   return transfer;
 }
@@ -151,7 +154,7 @@ export function installDropPaths(): void {
   };
   const enter = (paths: string[], at: DragPoint, files = filesForPaths(paths)): DragSession => {
     const target = hit(at);
-    const started: DragSession = { paths, files, transfer: transferFor(files), target };
+    const started: DragSession = { paths, files, transfer: transferFor(files, paths), target };
     dispatchDrag("dragenter", target, started.transfer, at, null);
     dispatchDrag("dragover", target, started.transfer, at, null);
     return started;

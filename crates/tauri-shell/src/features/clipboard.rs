@@ -32,6 +32,17 @@ pub fn write_text(text: &str) -> Result<(), ClipboardError> {
     platform::write_text(text)
 }
 
+/// The files on the clipboard, or the picture on it saved as a PNG file in the temporary folder, for a paste into
+/// a terminal. macOS only; empty elsewhere.
+pub fn file_paths() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        platform::file_paths_of(&objc2_app_kit::NSPasteboard::generalPasteboard(), &std::env::temp_dir())
+    }
+    #[cfg(not(target_os = "macos"))]
+    Vec::new()
+}
+
 /// The image of a PNG file on the clipboard.
 pub fn write_png(png: &[u8]) -> Result<(), ClipboardError> {
     let image = Image::from_bytes(png).map_err(|error| ClipboardError::Image(error.to_string()))?;
@@ -70,8 +81,10 @@ pub fn dib(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
 #[cfg(target_os = "macos")]
 mod platform {
     use objc2::AnyThread;
-    use objc2_app_kit::{NSImage, NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF};
-    use objc2_foundation::{NSData, NSString};
+    use std::path::Path;
+
+    use objc2_app_kit::{NSImage, NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF};
+    use objc2_foundation::{NSData, NSString, NSURL};
 
     use super::ClipboardError;
 
@@ -81,6 +94,30 @@ mod platform {
 
     pub fn write_image(png: &[u8], _rgba: &[u8], _width: u32, _height: u32) -> Result<(), ClipboardError> {
         write_image_to(&NSPasteboard::generalPasteboard(), png)
+    }
+
+    #[allow(unsafe_code)]
+    pub fn file_paths_of(board: &NSPasteboard, temp: &Path) -> Vec<String> {
+        let file_url = unsafe { NSPasteboardTypeFileURL };
+        let files: Vec<String> = board
+            .pasteboardItems()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| NSURL::URLWithString(&*item.stringForType(file_url)?)?.path())
+                    .map(|path| path.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !files.is_empty() {
+            return files;
+        }
+        let Some(png) = board.dataForType(unsafe { NSPasteboardTypePNG }) else { return Vec::new() };
+        let file = temp.join(format!("codebot-paste-{}.png", uuid::Uuid::new_v4().simple()));
+        match std::fs::write(&file, png.to_vec()) {
+            Ok(()) => vec![file.to_string_lossy().into_owned()],
+            Err(_) => Vec::new(),
+        }
     }
 
     #[allow(unsafe_code)]
@@ -253,6 +290,25 @@ mod tests {
         assert_eq!(board.dataForType(unsafe { NSPasteboardTypePNG }).unwrap().to_vec(), png);
         assert!(board.dataForType(unsafe { NSPasteboardTypeTIFF }).is_some_and(|tiff| !tiff.is_empty()));
         assert!(board.stringForType(unsafe { NSPasteboardTypeString }).is_none(), "the image replaced the text");
+        let _: () = unsafe { objc2::msg_send![&*board, releaseGlobally] };
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[allow(unsafe_code)]
+    fn files_and_pictures_become_paths_for_a_terminal() {
+        use objc2_app_kit::NSPasteboard;
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        let temp = tempfile::tempdir().unwrap();
+        platform::write_text_to(&board, "text").unwrap();
+        assert!(platform::file_paths_of(&board, temp.path()).is_empty());
+        platform::write_image_to(&board, &png_of(&tauri::image::Image::new_owned(vec![255, 0, 0, 255], 1, 1))).unwrap();
+        let saved = platform::file_paths_of(&board, temp.path());
+        assert!(saved.len() == 1 && std::path::Path::new(&saved[0]).starts_with(temp.path()), "{saved:?}");
+        board.clearContents();
+        let url = objc2_foundation::NSString::from_str("file:///tmp/my%20pic%20%C3%BC.png");
+        board.setString_forType(&url, unsafe { objc2_app_kit::NSPasteboardTypeFileURL });
+        assert_eq!(platform::file_paths_of(&board, temp.path()), ["/tmp/my pic ü.png"]);
         let _: () = unsafe { objc2::msg_send![&*board, releaseGlobally] };
     }
 
