@@ -17,9 +17,13 @@ $service = Join-Path $folder 'codebot-lock-screen-service.exe'
 Check 'the app is installed' (Test-Path (Join-Path $folder 'codebot-tauri-shell.exe'))
 Check 'the service program is next to the app' (Test-Path $service)
 Check 'the installation of the app installs no service' ($null -eq (Get-Service CodeBotLockScreen -ErrorAction SilentlyContinue))
+$signed = Start-Process $service -ArgumentList 'verify', "`"$folder`"" -Wait -PassThru
+Check 'the signed list is for the installed files' ($signed.ExitCode -eq 0)
 
 $on = Start-Process $service -ArgumentList 'install' -Wait -PassThru
 Check 'the part is turned on' ($on.ExitCode -eq 0 -and $null -ne (Get-Service CodeBotLockScreen -ErrorAction SilentlyContinue))
+$record = Get-Content (Join-Path $installed 'allowed.json') -Raw | ConvertFrom-Json
+Check 'the record has the version of the list' ($record.release -eq (Get-Content (Join-Path $folder 'app-release.json') -Raw | ConvertFrom-Json).version)
 
 $uninstaller = Join-Path $folder 'uninstall.exe'
 Start-Process $uninstaller -ArgumentList '/S', '/UPDATE' -Wait

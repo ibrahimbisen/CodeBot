@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Binaries, [Parameter(Mandatory)][string]$Output)
+param([Parameter(Mandatory)][string]$Binaries, [Parameter(Mandatory)][string]$Output, [Parameter(Mandatory)][string]$Keys)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -70,6 +70,128 @@ Probe 'a changed app needs an update of the part' $app @('state', 'Update')
 Remove-Item $app
 Move-Item $kept $app
 Probe 'broken messages close the connection' $app @('broken')
+
+$tauri = Join-Path $PSScriptRoot '..\tools\tauri-cli\node_modules\@tauri-apps\cli\tauri.js'
+$list = Join-Path $folder 'app-release.json'
+$signature = "$list.sig"
+$record = Join-Path $installed 'allowed.json'
+$program = Join-Path $installed 'codebot-lock-screen-service.exe'
+$originals = Join-Path $env:TEMP 'lock-originals'
+New-Item -ItemType Directory -Force $originals | Out-Null
+Copy-Item $app (Join-Path $originals 'app.exe')
+Copy-Item $service (Join-Path $originals 'service.exe')
+
+function Listed([string]$File) { (& (Join-Path $originals 'app.exe') listed $File | Out-String).Trim() }
+
+function Variant([string]$Source, [string]$Target, [string]$Mark) {
+  Copy-Item (Join-Path $originals $Source) $Target -Force
+  Add-Content -Path $Target -Value $Mark -NoNewline
+}
+
+function Publish([string]$Version, [string]$Key = 'release') {
+  $files = [ordered]@{ 'codebot-tauri-shell.exe' = (Listed $app); 'codebot-lock-screen-service.exe' = (Listed $service) }
+  @{ product = 'codebot-windows-app'; version = $Version; files = $files } | ConvertTo-Json -Compress | Set-Content -Path $list -NoNewline -Encoding ascii
+  Remove-Item $signature -ErrorAction SilentlyContinue
+  & node $tauri signer sign -f (Join-Path $Keys $Key) -p test $list | Out-Null
+  if (-not (Test-Path $signature)) { throw 'The test list was not signed.' }
+}
+
+function Floor { (Get-Content $record -Raw | ConvertFrom-Json).release }
+function Installed-Is([string]$File) { (Get-FileHash $program).Hash -eq (Get-FileHash $File).Hash }
+
+Check 'a fresh installation accepts signed lists from any version' ((Floor) -eq '0.0.0')
+
+Variant 'app.exe' $app 'v2'
+Probe 'an updated app without a list is refused' $app @('open', 'Changed')
+Publish '2.0.0' 'other'
+Probe 'a list with a wrong signature is refused' $app @('open', 'Changed')
+Publish '2.0.0'
+Add-Content -Path $list -Value ' ' -NoNewline
+Probe 'a changed list is refused' $app @('open', 'Changed')
+Publish '2.0.0'
+Add-Content -Path $app -Value 'x' -NoNewline
+Probe 'a program that changed after the signature is refused' $app @('open', 'Changed')
+
+Variant 'app.exe' $app 'v2'
+Publish '2.0.0'
+Probe 'an update with a signed list shows as on' $app @('state', 'On')
+Probe 'an update with a signed list is accepted' $app @('open', 'Ok')
+Check 'the record has the new version' ((Floor) -eq '2.0.0')
+Check 'the same service program stays' (Installed-Is (Join-Path $originals 'service.exe'))
+
+Variant 'app.exe' $app 'v3'
+Variant 'service.exe' $service 'v3'
+Publish '3.0.0'
+$before = Get-Content $record -Raw
+Variant 'service.exe' $service 'not the listed one'
+Probe 'a service program that is not the listed one is not installed' $app @('open', 'Failed')
+Check 'nothing changed' ((Installed-Is (Join-Path $originals 'service.exe')) -and (Get-Content $record -Raw) -eq $before)
+Variant 'service.exe' $service 'v3'
+Probe 'the app updates the part at its start' $app @('wake')
+Check 'the service program is the new one' (Installed-Is $service)
+Check 'the record has the version of the new service' ((Floor) -eq '3.0.0')
+Probe 'the updated part accepts the app' $app @('open', 'Ok')
+Check 'the old service program is gone' (-not (Get-ChildItem $installed -Filter 'previous-*'))
+Probe 'the updated part shows as on' $app @('state', 'On')
+Check 'the access list of the service stays' (((sc.exe sdshow $serviceName) -join '').Contains("(A;;CCLCRPRC;;;$entry)"))
+
+Copy-Item $list (Join-Path $originals 'v3.json')
+Copy-Item $signature (Join-Path $originals 'v3.sig')
+Variant 'app.exe' $app 'v2'
+Variant 'service.exe' $service 'v2'
+Publish '2.0.0'
+Probe 'an older signed version is refused' $app @('open', 'Older')
+Check 'the newer service program stays' ((Get-FileHash $program).Hash -ne (Get-FileHash $service).Hash -and (Floor) -eq '3.0.0')
+
+Variant 'app.exe' $app 'v3'
+Variant 'service.exe' $service 'v3'
+Remove-Item $list, $signature
+Probe 'the installed version connects without its list' $app @('open', 'Ok')
+Copy-Item (Join-Path $originals 'v3.json') $list
+Copy-Item (Join-Path $originals 'v3.sig') $signature
+
+$planted = Join-Path $folder 'planted.dll'
+Set-Content $planted 'not from a release'
+Probe 'a library that the list does not name is refused' $app @('open', 'Changed')
+Remove-Item $planted
+New-Item -ItemType Directory "$app.local" | Out-Null
+Probe 'a redirection folder of the app is refused' $app @('open', 'Changed')
+Remove-Item "$app.local"
+Probe 'the app connects again' $app @('open', 'Ok')
+
+$moved = "$folder-real"
+Move-Item $folder $moved
+New-Item -ItemType Junction -Path $folder -Target $moved | Out-Null
+Probe 'a link in the path of the app is refused' $app @('open', 'OtherProgram')
+(Get-Item $folder).Delete()
+Move-Item $moved $folder
+
+Variant 'app.exe' $app 'v4'
+Publish '4.0.0'
+$elsewhereList = Join-Path $originals 'linked.json'
+Move-Item $list $elsewhereList -Force
+New-Item -ItemType SymbolicLink -Path $list -Target $elsewhereList | Out-Null
+Probe 'a list that is a link is refused' $app @('open', 'Changed')
+(Get-Item $list).Delete()
+Move-Item $elsewhereList $list
+Probe 'the same list as a file is accepted' $app @('open', 'Ok')
+
+$running = Join-Path $folder 'moved-away.exe'
+Variant 'app.exe' $app 'another program'
+$swapped = Start-Process $app -ArgumentList 'later', '6', 'OtherProgram' -PassThru
+$null = $swapped.Handle
+Start-Sleep -Seconds 2
+Move-Item $app $running
+Variant 'app.exe' $app 'v4'
+$swapped.WaitForExit(60000) | Out-Null
+Check 'a program that puts the app in its place after its start is refused' ($swapped.ExitCode -eq 0)
+Remove-Item $running
+
+Copy-Item (Join-Path $originals 'app.exe') $app -Force
+Copy-Item (Join-Path $originals 'service.exe') $service -Force
+Remove-Item $list, $signature
+$reset = Start-Process $service -ArgumentList 'install' -Wait -PassThru
+Check 'an installation with approval sets the part back' ($reset.ExitCode -eq 0 -and (Floor) -eq '0.0.0' -and (Installed-Is $service))
 
 $password = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 16)
 Write-Host "::add-mask::$password"

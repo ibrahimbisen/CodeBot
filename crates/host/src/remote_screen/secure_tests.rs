@@ -23,6 +23,7 @@ struct Pc {
     no_monitor: AtomicBool,
     /// The lock screen part ends each try without a picture.
     gone: AtomicBool,
+    part_off: AtomicBool,
     normal_input: Mutex<Vec<Value>>,
     secure_input: Mutex<Vec<Value>>,
     attention: AtomicBool,
@@ -67,6 +68,9 @@ impl ScreenPort for PcPort {
     }
     fn locked_message_for(&self, owner: bool) -> Option<String> {
         Some(if owner { "turn it on" } else { "only the owner" }.into())
+    }
+    fn lock_part_notice(&self) -> Option<String> {
+        self.0.part_off.load(Ordering::SeqCst).then(|| "press Update".into())
     }
     fn secure_screen(&self) -> bool {
         self.0.secure.load(Ordering::SeqCst) && self.0.installed.load(Ordering::SeqCst)
@@ -136,6 +140,7 @@ struct Viewer {
 
 enum Seen {
     Picture(u8),
+    LockPart(Option<String>),
     Locked(bool, String),
 }
 
@@ -184,6 +189,7 @@ impl Viewer {
                 Message::Text(text) => {
                     let value: Value = serde_json::from_str(&text).expect("json");
                     match value["type"].as_str() {
+                        Some("lockPart") => return Seen::LockPart(value["message"].as_str().map(str::to_string)),
                         Some("locked") => return Seen::Locked(value["locked"] == true, value["message"].as_str().unwrap_or_default().into()),
                         Some("input") => self.abilities = Some(value),
                         _ => {}
@@ -296,6 +302,38 @@ async fn without_the_part_the_owner_gets_the_text_what_to_do() {
     pc.installed.store(true, Ordering::SeqCst);
     assert!(matches!(viewer.next().await, Seen::Locked(false, _)), "the text goes away when the part works");
     assert!(viewer.picture_of(SECURE).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_hears_that_the_part_is_off_before_a_prompt_shows() {
+    let (pc, gateway) = pc();
+    pc.part_off.store(true, Ordering::SeqCst);
+    let mut viewer = Viewer::connect(&gateway, Some(TeamRole::Owner)).await;
+    let mut told = None;
+    for _ in 0..40 {
+        if let Seen::LockPart(message) = viewer.next().await {
+            told = Some(message);
+            break;
+        }
+    }
+    assert_eq!(told, Some(Some("press Update".to_string())));
+    pc.part_off.store(false, Ordering::SeqCst);
+    for _ in 0..200 {
+        if matches!(viewer.next().await, Seen::LockPart(None)) {
+            return;
+        }
+    }
+    panic!("the notice stays");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_does_not_hear_about_the_part() {
+    let (pc, gateway) = pc();
+    pc.part_off.store(true, Ordering::SeqCst);
+    let mut viewer = Viewer::connect(&gateway, Some(TeamRole::Member)).await;
+    for _ in 0..20 {
+        assert!(!matches!(viewer.next().await, Seen::LockPart(_)));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

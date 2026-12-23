@@ -1,8 +1,16 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBundleCommand": {
+      "script": "bun scripts/release/windows-helper-list.ts",
+      "cwd": "../.."
+    }
+  },
   "bundle": {
     "resources": {
-      "../../.codebot-build/tauri-resources/lock-screen/codebot-lock-screen-service.exe": "codebot-lock-screen-service.exe"
+      "../../.codebot-build/tauri-resources/lock-screen/codebot-lock-screen-service.exe": "codebot-lock-screen-service.exe",
+      "../../.codebot-build/tauri-resources/lock-screen/app-release.json": "app-release.json",
+      "../../.codebot-build/tauri-resources/lock-screen/app-release.json.sig": "app-release.json.sig"
     },
     "windows": {
       "nsis": {

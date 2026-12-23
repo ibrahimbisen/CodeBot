@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+use crate::release::{Release, Version};
+
 pub const APP_PROGRAM: &str = "codebot-tauri-shell.exe";
 pub const SERVICE_PROGRAM: &str = "codebot-lock-screen-service.exe";
 pub const SERVICE_NAME: &str = "CodeBotLockScreen";
@@ -24,7 +26,14 @@ pub struct Allowed {
     pub user: String,
     pub app: String,
     pub proof: Proof,
+    pub floor: Option<Version>,
     pub earlier_policy: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Package {
+    pub release: Release,
+    pub libraries: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +41,7 @@ pub struct Caller {
     pub user: String,
     pub program: String,
     pub hash: String,
+    pub listed: String,
     pub publisher: Option<String>,
     pub session: u32,
     pub session_disconnected: bool,
@@ -59,6 +69,8 @@ pub enum Refusal {
     OtherUser,
     OtherVersion,
     Failed,
+    Restarting,
+    Older,
 }
 
 impl Refusal {
@@ -70,6 +82,8 @@ impl Refusal {
             Self::OtherUser => 4,
             Self::OtherVersion => 5,
             Self::Failed => 6,
+            Self::Restarting => 7,
+            Self::Older => 8,
         }
     }
 
@@ -80,6 +94,8 @@ impl Refusal {
             3 => Self::Changed,
             4 => Self::OtherUser,
             5 => Self::OtherVersion,
+            7 => Self::Restarting,
+            8 => Self::Older,
             _ => Self::Failed,
         }
     }
@@ -105,6 +121,9 @@ fn same_path(left: &str, right: &str) -> bool {
 impl Allowed {
     pub fn to_json(&self) -> Value {
         let mut value = json!({ "version": 1, "user": self.user, "app": self.app, "earlierPolicy": self.earlier_policy });
+        if let Some(floor) = self.floor {
+            value["release"] = floor.text().into();
+        }
         match &self.proof {
             Proof::Hash(hash) => value["sha256"] = hash.as_str().into(),
             Proof::Publisher(name) => value["publisher"] = name.as_str().into(),
@@ -126,6 +145,10 @@ impl Allowed {
             user: text("user").filter(|sid| valid_sid(sid))?,
             app: text("app")?,
             proof,
+            floor: match value.get("release") {
+                None => None,
+                Some(floor) => Some(Version::of(floor.as_str()?)?),
+            },
             earlier_policy: value.get("earlierPolicy").and_then(Value::as_u64).and_then(|policy| u32::try_from(policy).ok()),
         })
     }
@@ -142,14 +165,32 @@ impl Allowed {
     }
 }
 
-pub fn may_connect(allowed: &Allowed, caller: &Caller) -> Result<(), Refusal> {
+fn libraries_listed(package: Option<&Package>, libraries_without_a_list: bool) -> bool {
+    match package {
+        Some(package) => package.libraries.iter().all(|(name, hash)| package.release.hash_of(name) == Some(hash.as_str())),
+        None => !libraries_without_a_list,
+    }
+}
+
+pub fn admit<'a>(allowed: &Allowed, caller: &Caller, package: Option<&'a Package>, libraries_without_a_list: bool) -> Result<Option<&'a Release>, Refusal> {
     if caller.user != allowed.user {
         return Err(Refusal::NotAllowed);
     }
-    if !caller.older_than_connection {
+    if !caller.older_than_connection || !same_path(&allowed.app, &caller.program) {
         return Err(Refusal::OtherProgram);
     }
-    allowed.proves(&caller.program, &caller.hash, caller.publisher.as_deref())
+    if !libraries_listed(package, libraries_without_a_list) {
+        return Err(Refusal::Changed);
+    }
+    let recorded = allowed.proves(&caller.program, &caller.hash, caller.publisher.as_deref());
+    let listed = package
+        .filter(|package| package.release.hash_of(APP_PROGRAM) == Some(caller.listed.as_str()) && package.release.hash_of(SERVICE_PROGRAM).is_some())
+        .map(|package| &package.release);
+    match (listed, allowed.floor) {
+        (Some(release), Some(floor)) if release.version >= floor => Ok(Some(release)),
+        (Some(_), Some(_)) => recorded.map(|()| None).map_err(|_| Refusal::Older),
+        _ => recorded.map(|()| None),
+    }
 }
 
 pub fn may_see_console(allowed: &Allowed, session: u32, session_disconnected: bool, console: &Console) -> Result<(), Refusal> {
@@ -188,12 +229,14 @@ pub fn display_number(id: &str) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::release::tests::{public, signed};
+    use crate::release::{RELEASE_PRODUCT, verified};
 
     const ME: &str = "S-1-5-21-1-2-3-1001";
     const OTHER: &str = "S-1-5-21-1-2-3-1002";
 
     fn allowed() -> Allowed {
-        Allowed { user: ME.into(), app: r"C:\Users\me\AppData\Local\CodeBot\codebot-tauri-shell.exe".into(), proof: Proof::Hash("a".repeat(64)), earlier_policy: None }
+        Allowed { user: ME.into(), app: r"C:\Users\me\AppData\Local\CodeBot\codebot-tauri-shell.exe".into(), proof: Proof::Hash("a".repeat(64)), floor: None, earlier_policy: None }
     }
 
     fn caller() -> Caller {
@@ -201,11 +244,68 @@ mod tests {
             user: ME.into(),
             program: r"c:\users\me\appdata\local\codebot\CODEBOT-tauri-shell.exe".into(),
             hash: "a".repeat(64),
+            listed: "a".repeat(64),
             publisher: None,
             session: 1,
             session_disconnected: false,
             older_than_connection: true,
         }
+    }
+
+    fn may_connect(allowed: &Allowed, caller: &Caller) -> Result<(), Refusal> {
+        admit(allowed, caller, None, false).map(|_| ())
+    }
+
+    fn package(version: &str, app: &str, libraries: &[(&str, &str)]) -> Package {
+        let keys = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let text = json!({ "product": RELEASE_PRODUCT, "version": version, "files": { APP_PROGRAM: app, SERVICE_PROGRAM: "s", "listed.dll": "l" } }).to_string();
+        let release = verified(text.as_bytes(), &signed(&text, &keys), &public(&keys)).unwrap();
+        Package { release, libraries: libraries.iter().map(|(name, hash)| (name.to_string(), hash.to_string())).collect() }
+    }
+
+    fn updated() -> Caller {
+        Caller { hash: "b".repeat(64), listed: "b".repeat(64), ..caller() }
+    }
+
+    fn since(version: &str) -> Allowed {
+        Allowed { floor: Version::of(version), ..allowed() }
+    }
+
+    #[test]
+    fn an_update_with_a_signed_list_is_accepted() {
+        let next = package("1.0.1", &"b".repeat(64), &[("Listed.dll", "l")]);
+        assert_eq!(admit(&since("1.0.0"), &updated(), Some(&next), true), Ok(Some(&next.release)));
+        assert_eq!(admit(&since("1.0.1"), &updated(), Some(&next), true), Ok(Some(&next.release)));
+    }
+
+    #[test]
+    fn an_update_is_refused_without_a_list_for_exactly_this_app() {
+        let allowed = since("1.0.0");
+        let next = package("1.0.1", &"b".repeat(64), &[]);
+        assert_eq!(admit(&allowed, &updated(), None, false), Err(Refusal::Changed));
+        assert_eq!(admit(&allowed, &Caller { listed: "c".repeat(64), ..updated() }, Some(&next), false), Err(Refusal::Changed));
+        assert_eq!(admit(&allowed, &Caller { user: OTHER.into(), ..updated() }, Some(&next), false), Err(Refusal::NotAllowed));
+        assert_eq!(admit(&allowed, &Caller { program: r"C:\Temp\codebot-tauri-shell.exe".into(), ..updated() }, Some(&next), false), Err(Refusal::OtherProgram));
+        assert_eq!(admit(&allowed, &Caller { older_than_connection: false, ..updated() }, Some(&next), false), Err(Refusal::OtherProgram));
+        assert_eq!(admit(&Allowed { floor: None, ..allowed }, &updated(), Some(&next), false), Err(Refusal::Changed));
+    }
+
+    #[test]
+    fn an_older_version_is_refused_but_not_the_installed_one() {
+        let old = package("1.0.1", &"b".repeat(64), &[]);
+        assert_eq!(admit(&since("1.0.2"), &updated(), Some(&old), false), Err(Refusal::Older));
+        let installed = package("1.0.1", &"a".repeat(64), &[]);
+        assert_eq!(admit(&since("1.0.2"), &caller(), Some(&installed), false), Ok(None));
+    }
+
+    #[test]
+    fn a_library_that_the_list_does_not_name_stops_the_app() {
+        for libraries in [&[("version.dll", "x")][..], &[("listed.dll", "changed")][..]] {
+            let next = package("1.0.1", &"b".repeat(64), libraries);
+            assert_eq!(admit(&since("1.0.0"), &updated(), Some(&next), true), Err(Refusal::Changed));
+            assert_eq!(admit(&since("1.0.0"), &caller(), Some(&next), true), Err(Refusal::Changed));
+        }
+        assert_eq!(admit(&since("1.0.0"), &caller(), None, true), Err(Refusal::Changed));
     }
 
     #[test]
@@ -267,7 +367,7 @@ mod tests {
     #[test]
     fn the_record_keeps_its_content_and_a_broken_one_is_refused() {
         for proof in [Proof::Hash("0f".repeat(32)), Proof::Publisher("A, B".into())] {
-            let record = Allowed { proof, earlier_policy: Some(2), ..allowed() };
+            let record = Allowed { proof, floor: Version::of("0.81.30"), earlier_policy: Some(2), ..allowed() };
             assert_eq!(Allowed::from_json(&record.to_json()), Some(record));
         }
         let mut both = allowed().to_json();
@@ -279,6 +379,9 @@ mod tests {
         let mut everyone = allowed().to_json();
         everyone["user"] = "WD".into();
         assert_eq!(Allowed::from_json(&everyone), None);
+        let mut floor = allowed().to_json();
+        floor["release"] = "new".into();
+        assert_eq!(Allowed::from_json(&floor), None);
         assert_eq!(Allowed::from_json(&json!({})), None);
     }
 
@@ -300,7 +403,7 @@ mod tests {
 
     #[test]
     fn refusals_keep_their_numbers() {
-        for number in 1..=6 {
+        for number in 1..=8 {
             assert_eq!(Refusal::of(number).number(), number);
         }
         assert_eq!(Refusal::of(200), Refusal::Failed);

@@ -21,11 +21,13 @@ use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::core::{BOOL, PCWSTR, PWSTR, s, w};
 
 use super::caller::{caller_of, now};
+use super::package::folder_of_the_app;
 use super::pipe::Pipe;
 use super::spawn::{Helper, start};
-use super::{Handle, allowed_now, code_of, people, wide};
+use super::update::{adopt, remove_leftovers};
+use super::{Handle, allowed_now, code_of, installed_folder, people, wide};
 use crate::protocol::{Answer, Command, VERSION};
-use crate::rules::{Allowed, Caller, FOLDER_NAME, PIPE_NAME, Refusal, SERVICE_NAME, may_connect, may_see_console, pipe_access};
+use crate::rules::{Allowed, Caller, FOLDER_NAME, PIPE_NAME, Refusal, SERVICE_NAME, admit, may_see_console, pipe_access};
 
 const IDLE_PATIENCE: Duration = Duration::from_secs(60);
 const HELLO_PATIENCE: Duration = Duration::from_secs(5);
@@ -120,7 +122,10 @@ fn make_pipe(user: &str) -> Result<Pipe, String> {
 }
 
 fn serve() -> Result<(), String> {
-    let allowed = allowed_now().ok_or("the record of the allowed app is missing or not valid")?;
+    let mut allowed = allowed_now().ok_or("the record of the allowed app is missing or not valid")?;
+    if let Some(folder) = installed_folder() {
+        remove_leftovers(&folder);
+    }
     let pipe = Arc::new(make_pipe(&allowed.user)?);
     *CURRENT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&pipe));
     tell(SERVICE_RUNNING);
@@ -133,13 +138,18 @@ fn serve() -> Result<(), String> {
             }
             other => other,
         });
-        match connected {
-            Ok(_) => connection(&pipe, &allowed),
-            Err(error) if error.kind() == std::io::ErrorKind::TimedOut || error.kind() == std::io::ErrorKind::ConnectionAborted => return Ok(()),
-            Err(_) => {}
-        }
+        let updated = match connected {
+            Ok(_) => connection(&pipe, &mut allowed),
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut || error.kind() == std::io::ErrorKind::ConnectionAborted => break,
+            Err(_) => false,
+        };
         let _ = unsafe { DisconnectNamedPipe(handle) };
+        if updated {
+            break;
+        }
     }
+    CURRENT.lock().unwrap_or_else(PoisonError::into_inner).take();
+    Ok(())
 }
 
 fn refuse(pipe: &Pipe, reason: Refusal) {
@@ -155,21 +165,63 @@ fn sees_console(allowed: &Allowed, caller: &Caller) -> Result<u32, Refusal> {
     console.session.ok_or(Refusal::OtherUser)
 }
 
-fn connection(pipe: &Arc<Pipe>, allowed: &Allowed) {
+enum Admission {
+    Admitted,
+    Updated,
+    Refused(Refusal),
+}
+
+fn check(allowed: &mut Allowed, caller: &Caller) -> Admission {
+    let Some(app_folder) = std::path::Path::new(&allowed.app).parent() else { return Admission::Refused(Refusal::Failed) };
+    let folder = folder_of_the_app(app_folder);
+    let release = match admit(allowed, caller, folder.package.as_ref(), folder.has_libraries) {
+        Ok(Some(release)) => release,
+        Ok(None) => return Admission::Admitted,
+        Err(reason) => return Admission::Refused(reason),
+    };
+    match adopt(allowed, release, &caller.hash, caller.publisher.as_deref()) {
+        Ok((next, replaced)) => {
+            if next != *allowed {
+                note(EVENTLOG_INFORMATION_TYPE, &format!("The lock screen part accepted version {} of the app.", release.version.text()));
+            }
+            *allowed = next;
+            if replaced { Admission::Updated } else { Admission::Admitted }
+        }
+        Err(reason) => {
+            note(EVENTLOG_WARNING_TYPE, &format!("The lock screen part did not update itself: {reason}"));
+            Admission::Refused(Refusal::Failed)
+        }
+    }
+}
+
+fn connection(pipe: &Arc<Pipe>, allowed: &mut Allowed) -> bool {
     let Some((caller, process)) = caller_of(pipe.raw(), now()) else {
         note(EVENTLOG_WARNING_TYPE, "A program was refused: Windows did not name it.");
-        return refuse(pipe, Refusal::OtherProgram);
+        refuse(pipe, Refusal::OtherProgram);
+        return false;
     };
-    if let Err(reason) = may_connect(allowed, &caller) {
-        note(EVENTLOG_WARNING_TYPE, &format!("A program was refused ({reason:?}): {}", caller.program));
-        return refuse(pipe, reason);
+    match check(allowed, &caller) {
+        Admission::Admitted => session(pipe, allowed, &caller, &process),
+        Admission::Updated => {
+            note(EVENTLOG_INFORMATION_TYPE, "The lock screen part updated itself and starts again.");
+            refuse(pipe, Refusal::Restarting);
+            return true;
+        }
+        Admission::Refused(reason) => {
+            note(EVENTLOG_WARNING_TYPE, &format!("A program was refused ({reason:?}): {}", caller.program));
+            refuse(pipe, reason);
+        }
     }
+    false
+}
+
+fn session(pipe: &Arc<Pipe>, allowed: &Allowed, caller: &Caller, process: &Handle) {
     match Command::read(&mut pipe.reader(Some(HELLO_PATIENCE))) {
         Ok(Command::Hello(VERSION)) => {}
         Ok(_) => return refuse(pipe, Refusal::OtherVersion),
         Err(_) => return,
     }
-    let session = match sees_console(allowed, &caller) {
+    let session = match sees_console(allowed, caller) {
         Ok(session) => session,
         Err(reason) => return refuse(pipe, reason),
     };
@@ -181,7 +233,7 @@ fn connection(pipe: &Arc<Pipe>, allowed: &Allowed) {
     std::thread::scope(|scope| {
         let commands = events.clone();
         scope.spawn(move || read_commands(pipe, &commands));
-        let ended = Relay { pipe, allowed, caller: &caller, session, helper: None, number: 0, events, attention: None }.run(&incoming, &process);
+        let ended = Relay { pipe, allowed, caller, session, helper: None, number: 0, events, attention: None }.run(&incoming, process);
         if let Some(reason) = ended {
             let _ = Answer::Refused(reason).write(&mut pipe.writer(REFUSAL_PATIENCE));
         }

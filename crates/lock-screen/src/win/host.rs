@@ -10,7 +10,7 @@ use codebot_screen_windows as screen;
 use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
 
-use super::{Failure, Link, SetupError, State, change, state};
+use super::{Failure, Link, SetupError, State, change, state, wake};
 use crate::protocol::Answer;
 use crate::rules::{Refusal, display_number};
 
@@ -36,6 +36,10 @@ impl Setup {
     }
 
     pub fn refresh(&self) -> State {
+        if !wake() {
+            tracing::warn!("remote screen: the lock screen part did not accept this version of the app");
+            return self.keep(State::Update);
+        }
         self.keep(state())
     }
 
@@ -115,9 +119,9 @@ impl Drop for Live {
 fn said(failure: &Failure) -> String {
     let key = match failure {
         Failure::NotInstalled => "status.remote.windowsLockScreenOff",
-        Failure::Refused(Refusal::Changed | Refusal::OtherVersion | Refusal::OtherProgram | Refusal::NotAllowed) => "status.remote.windowsLockScreenUpdate",
+        Failure::Refused(Refusal::Changed | Refusal::Older | Refusal::OtherVersion | Refusal::OtherProgram | Refusal::NotAllowed) => "status.remote.windowsLockScreenUpdate",
         Failure::Refused(Refusal::OtherUser) => "status.remote.windowsLockScreenOtherUser",
-        Failure::FalseService | Failure::Refused(Refusal::Failed) | Failure::Broken(_) => "status.remote.windowsLockScreenFailed",
+        Failure::FalseService | Failure::Refused(Refusal::Failed | Refusal::Restarting) | Failure::Broken(_) => "status.remote.windowsLockScreenFailed",
     };
     tracing::warn!("remote screen: the lock screen part gave no connection: {failure:?}");
     text_with(key, &[("name", screen::computer_name().as_str().into())])
