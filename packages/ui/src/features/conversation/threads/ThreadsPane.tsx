@@ -16,6 +16,7 @@ export interface ThreadsPaneProps {
   canStartNew: boolean;
   resizer?: JSX.Element;
   onOpen: (id: string) => void;
+  onOpenInBackground?: ((id: string) => void) | undefined;
   onToggleBeside: (id: string) => void;
   onNew: () => void;
 }
@@ -25,6 +26,7 @@ function ThreadsPaneRow(props: {
   current: boolean;
   beside: boolean;
   onOpen: () => void;
+  onOpenInBackground: (() => void) | undefined;
   onToggleBeside: () => void;
 }) {
   const { t, format } = useText();
@@ -35,7 +37,18 @@ function ThreadsPaneRow(props: {
         variant="ghost"
         class="threads-pane-row"
         aria-current={props.current ? "true" : undefined}
-        onClick={() => props.onOpen()}
+        onClick={(event: MouseEvent) => {
+          if ((event.metaKey || event.ctrlKey) && props.onOpenInBackground) props.onOpenInBackground();
+          else props.onOpen();
+        }}
+        onMouseDown={(event: MouseEvent) => {
+          if (event.button === 1) event.preventDefault();
+        }}
+        onAuxClick={(event: MouseEvent) => {
+          if (event.button !== 1) return;
+          event.preventDefault();
+          props.onOpenInBackground?.();
+        }}
       >
         <Show when={props.thread.stem}>{(stem) => <ThreadStemMark stem={stem()} />}</Show>
         <ThreadTitle class="threads-pane-title" title={props.thread.title} />
@@ -87,6 +100,11 @@ export function ThreadsPane(props: ThreadsPaneProps) {
                   current={props.activeId === thread().id}
                   beside={props.besideIds.includes(thread().id)}
                   onOpen={() => props.onOpen(thread().id)}
+                  onOpenInBackground={
+                    props.onOpenInBackground && !props.besideIds.includes(thread().id)
+                      ? () => props.onOpenInBackground?.(thread().id)
+                      : undefined
+                  }
                   onToggleBeside={() => props.onToggleBeside(thread().id)}
                 />
               )}

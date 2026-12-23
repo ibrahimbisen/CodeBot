@@ -9,6 +9,7 @@ import { currentText } from "@codebot/ui/text";
 import { onSettled } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { desktopAnalytics } from "../../analytics";
+import { useNavigation } from "../../navigation";
 import { usePlatform } from "../../platform";
 import { createSimpleContext } from "../../simple-context";
 import { useAgents } from "../agents/agents-context";
@@ -46,6 +47,8 @@ const ServerSelection = createSimpleContext({
     const { chatWindow } = usePlatform();
     const windowPage = useWindowPage();
     const guestChats = useGuestChats();
+    const { chatHistory } = useNavigation();
+    chatHistory.setServerOpener((serverId) => void selectServer(serverId).catch(() => undefined));
 
     async function selectServer(
       serverId: string,

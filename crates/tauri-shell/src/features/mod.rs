@@ -19,6 +19,9 @@ pub mod keys;
 pub mod lifecycle;
 pub mod linux_desktop;
 pub mod logs;
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub mod mouse_buttons;
 pub mod navigation;
 pub mod lid;
 #[cfg(target_os = "macos")]
@@ -324,6 +327,8 @@ pub fn start(app: &AppHandle, user_data: &Path) {
     tray::watch_remote_control(app);
     #[cfg(target_os = "macos")]
     keys::install(app);
+    #[cfg(target_os = "macos")]
+    mouse_buttons::install(app);
     power::start(app);
     #[cfg(target_os = "macos")]
     lid::start(app);

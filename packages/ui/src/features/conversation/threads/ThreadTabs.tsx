@@ -94,6 +94,9 @@ function ThreadTab(props: {
       onClick={(event: MouseEvent) => {
         if (badge && onBadge(event)) props.onOpenSubagents?.(badge);
       }}
+      onMouseDown={(event: MouseEvent) => {
+        if (event.button === 1) event.preventDefault();
+      }}
       onAuxClick={(event: MouseEvent) => {
         if (event.button === 1) props.onClose();
       }}

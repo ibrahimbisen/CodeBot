@@ -1,3 +1,4 @@
+import type { BrowserTab } from "@codebot/contracts/ipc";
 import { Alert, AlertContent, AlertDescription, AlertTitle, ArrowLeft, Button, Tabs } from "@codebot/ui";
 import { CloseIcon, PlusIcon } from "@codebot/ui/features/conversation/ConversationIcons";
 import { useText } from "@codebot/ui/text";
@@ -12,6 +13,10 @@ import { BrowserTeachBar } from "./BrowserTeachBar";
 import type { BrowserFullViewProps } from "./browser-full-view-types";
 import { BrowserPageCover, menuCoversPage } from "./browser-page-cover";
 import { type BrowserViewCommand, browserAriaShortcut, browserViewCommand } from "./browser-view-shortcuts";
+
+function canStep(tab: BrowserTab, direction: "back" | "forward"): boolean {
+  return (direction === "back" ? tab.canGoBack : tab.canGoForward) !== false;
+}
 
 export type { BrowserFullViewProps } from "./browser-full-view-types";
 
@@ -176,6 +181,8 @@ export default function BrowserFullView(props: BrowserFullViewProps) {
           return;
         const command = browserViewCommand(event, platform);
         if (!command) return;
+        const open = props.activeTab;
+        if ((command.kind === "back" || command.kind === "forward") && open && !canStep(open, command.kind)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         run(command);
@@ -343,6 +350,12 @@ export default function BrowserFullView(props: BrowserFullViewProps) {
                   clipboard={props.liveViewClipboard}
                   site={browserPageSite(props.tabs.find((entry) => entry.id === tabId())?.url)}
                   onFrameSize={setFrameSize}
+                  onHistoryButton={(direction, release) => {
+                    const tab = props.tabs.find((entry) => entry.id === tabId());
+                    if (!tab || !canStep(tab, direction)) return false;
+                    if (release) props.onNavigate(tab.id, direction);
+                    return true;
+                  }}
                 />
               )}
             </Show>

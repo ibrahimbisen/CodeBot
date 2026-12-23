@@ -43,6 +43,7 @@ import {
 } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { matchesShortcut } from "../../keyboard-shortcut-preference";
+import { takeLinkIntent } from "../../link-intent";
 import { holdNativeBrowserPage, reserveNativeBrowserPageInset } from "../../native-browser-page";
 import { createScopeGuard } from "../../scope-lifetime";
 import { serverSupportsCapability } from "../servers/server-capabilities";
@@ -2514,6 +2515,7 @@ export function createConversationViewScope(props: ConversationProps) {
   });
 
   async function openExternalMessageUrl(url: string, options: { ownBrowser?: boolean } = {}) {
+    const intent = options.ownBrowser ? undefined : takeLinkIntent();
     const target = currentTarget();
     const runtime = conversationRuntime(props);
     try {
@@ -2523,11 +2525,12 @@ export function createConversationViewScope(props: ConversationProps) {
         props.server?.kind !== "remote" &&
         props.browserEnabled !== false &&
         builtInBrowserPage(url) &&
-        (await openBrowserAddress(url, true))
+        (await openBrowserAddress(url, true, intent === undefined))
       ) {
-        setActiveRightPanel("browser");
+        if (intent === undefined) setActiveRightPanel("browser");
         return;
       }
+      if (intent === "background-only") return;
       if (target && runtime.agent.openMessageLink) {
         const page = await runtime.agent.openMessageLink({ agentId: target.agentId, url }, target.serverId);
         if (page) setMessageLinkRelay({ url, target, page });

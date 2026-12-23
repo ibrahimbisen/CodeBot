@@ -508,7 +508,11 @@ export function createBrowserStore(deps: BrowserStoreDeps) {
     return control ? agentsByThreadId().get(control.threadId) : undefined;
   };
 
-  async function openBrowserAddress(address = deps.browserAddress(), newTab = false): Promise<BrowserTab | undefined> {
+  async function openBrowserAddress(
+    address = deps.browserAddress(),
+    newTab = false,
+    focus = true,
+  ): Promise<BrowserTab | undefined> {
     if (!browserInteractionAvailable()) return;
     const value = address.trim();
     if (!value) return;
@@ -545,9 +549,9 @@ export function createBrowserStore(deps: BrowserStoreDeps) {
           url,
           ownerThreadId: owner.threadId,
           ownerAgentId: owner.agentId,
-          focus: true,
+          focus,
         });
-        deps.setBrowserAddress(tab.url);
+        if (focus) deps.setBrowserAddress(tab.url);
         analytics.track("browser_action", { action: "open", result: "succeeded" });
         return tab;
       } catch (error) {

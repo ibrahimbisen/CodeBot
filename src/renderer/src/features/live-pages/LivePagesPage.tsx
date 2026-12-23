@@ -3,22 +3,24 @@ import { libraryFolderPath } from "@codebot/contracts/ipc";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createSignal, createStore, onCleanup, onSettled, Show, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
+import type { LivePagesStep } from "../../app-history";
+import { useAppHistory } from "../../app-history-context";
 import { useNavigation } from "../../navigation";
 import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
 import { useSettings } from "../settings/settings-context";
 import { useWindowPage } from "../window/window-page-context";
-import { LivePagesList, type LivePagesScrollRestore } from "./LivePagesList";
+import { LivePagesList } from "./LivePagesList";
 import { LivePageView } from "./LivePageView";
 import { createLivePageFolders, LivePageFoldersSignedOut } from "./live-page-folders";
 import { createLivePagesController } from "./live-pages-controller";
 import { livePagesPort } from "./live-pages-port";
-import { createLivePagesTrail, type LivePagesStep, nearestFolder } from "./live-pages-trail";
 import type { LivePageQuery } from "./live-pages-view";
 
 export function LivePagesPage() {
   const { t, errorMessage } = useText();
   const windowPage = useWindowPage();
-  const { globalSearchOpen } = useNavigation();
+  const { globalSearchOpen, chatHistory } = useNavigation();
+  const appHistory = useAppHistory();
   const { remoteDesktopWorkspaceVisible } = useRemoteDesktop();
   const settings = useSettings();
   const port = livePagesPort();
@@ -32,76 +34,61 @@ export function LivePagesPage() {
         : errorMessage(error, t("files.folder.changeFailed")),
     ),
   );
-  const [query, setQuery] = createStore<LivePageQuery>({ search: "", filter: "all", sort: "newest", folder: null });
-  const [activePath, setActivePath] = createSignal<string | null>(null);
-  const [opened, setOpened] = createSignal<LivePage | null>(null);
+  const requested = (): LivePagesStep | null => {
+    const request = appHistory.detailRequest();
+    return request?.data.kind === "livePages" ? request.data.step : null;
+  };
+  const first = untrack(requested);
+  const [query, setQuery] = createStore<LivePageQuery>({
+    search: first?.search ?? "",
+    filter: "all",
+    sort: "newest",
+    folder: first?.folder ?? null,
+  });
+  const [activePath, setActivePath] = createSignal<string | null>(first?.page?.path ?? null);
+  const [opened, setOpened] = createSignal<LivePage | null>(first?.page ?? null);
 
   const folderIds = () => new Set(folders.snapshot().folders.map((folder) => folder.id));
   const lineageOf = (folderId: string | null): string[] =>
     libraryFolderPath(folders.snapshot().folders, folderId ?? undefined)
       .map((folder) => folder.id)
       .reverse();
-  // The folder of a step, or the nearest one above it that still exists.
-  const folderOfStep = (step: LivePagesStep) => nearestFolder(step, (id) => folderIds().has(id));
-  const trail = createLivePagesTrail(
-    { folder: null, lineage: [], page: null, search: "", scroll: 0 },
-    (a, b) => folderOfStep(a) === folderOfStep(b) && a.page?.path === b.page?.path,
-  );
-  const [scrollRestore, setScrollRestore] = createSignal<LivePagesScrollRestore | null>(null);
-  let scrolled = 0;
 
-  const stepName = (step: LivePagesStep): string => {
-    if (step.page) return step.page.name;
-    const id = folderOfStep(step);
-    return (id && folders.snapshot().folders.find((folder) => folder.id === id)?.name) || t("livePages.title");
-  };
-
-  function goInTrail(offset: 1 | -1): void {
-    trail.update({ scroll: scrolled, search: query.search });
-    const step = trail.move(offset);
+  createEffect(requested, (step) => {
     if (!step) return;
-    const folder = folderOfStep(step);
+    appHistory.takeDetailRequest();
+    const folder = step.lineage.find((id) => untrack(folderIds).has(id)) ?? step.folder;
     setQuery((draft) => {
       draft.folder = folder;
       draft.search = step.search;
     });
     setOpened(step.page);
     if (step.page) setActivePath(step.page.path);
-    if (!step.page) {
-      setScrollRestore({ top: step.scroll, nonce: Date.now() });
-      pages.refresh();
-    }
-  }
+    else pages.refresh();
+  });
 
-  const nav = (offset: 1 | -1) => {
-    const step = trail.peek(offset);
-    return step ? { name: stepName(step), back: () => goInTrail(offset) } : null;
-  };
   createEffect(
-    () => ({ back: nav(-1), forward: nav(1) }),
-    (value) => {
-      windowPage.setLocalNav(value);
+    () => {
+      const page = opened();
+      const folder = query.folder;
+      const data: LivePagesStep = { folder, lineage: lineageOf(folder), page, search: query.search };
+      const folderName = folder && folders.snapshot().folders.find((entry) => entry.id === folder)?.name;
+      return {
+        key: page ? `page:${page.path}` : `folder:${folder ?? ""}`,
+        name: page?.name || folderName || t("livePages.title"),
+        data: { kind: "livePages" as const, step: data },
+      };
     },
+    (detail) => appHistory.publishDetail("livePages", detail),
   );
-  onCleanup(() => windowPage.setLocalNav(null));
+  onCleanup(() => appHistory.publishDetail("livePages", undefined));
 
-  function pushStep(step: Pick<LivePagesStep, "folder" | "page" | "search">): void {
-    trail.update({ scroll: scrolled, search: query.search });
-    trail.push({ ...step, lineage: lineageOf(step.folder), scroll: 0 });
-    scrolled = 0;
-  }
+  const previousIsLivePages = () => chatHistory.previous()?.page === "livePages";
 
   function changeQuery(change: Partial<LivePageQuery>): void {
-    const next = {
-      folder: change.folder === undefined ? query.folder : change.folder,
-      search: change.search ?? query.search,
-    };
-    const moved = next.folder !== query.folder;
-    if (moved) pushStep({ ...next, page: null });
     setQuery((draft) => {
       Object.assign(draft, change);
     });
-    if (!moved) trail.update({ search: next.search });
   }
 
   onSettled(() => {
@@ -114,12 +101,11 @@ export function LivePagesPage() {
 
   function open(page: LivePage): void {
     setActivePath(page.path);
-    pushStep({ folder: query.folder, page, search: query.search });
     setOpened(page);
   }
 
   function back(): void {
-    if (trail.peek(-1)) goInTrail(-1);
+    if (previousIsLivePages()) chatHistory.goBack();
     else {
       setOpened(null);
       pages.refresh();
@@ -138,10 +124,6 @@ export function LivePagesPage() {
           folders={folders}
           query={query}
           onQueryChange={changeQuery}
-          scrollRestore={scrollRestore()}
-          onScroll={(top) => {
-            scrolled = top;
-          }}
           activePath={activePath()}
           onActivePathChange={setActivePath}
           onOpen={open}
@@ -152,7 +134,7 @@ export function LivePagesPage() {
           }
           onSignIn={openSignIn}
           onClose={windowPage.closeLivePages}
-          onBack={trail.peek(-1) ? back : undefined}
+          onBack={previousIsLivePages() ? back : undefined}
         />
       }
     >

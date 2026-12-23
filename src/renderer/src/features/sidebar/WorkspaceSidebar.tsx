@@ -20,9 +20,9 @@ import { teamMemberName } from "@codebot/ui/features/team/TeamPersonAvatar";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, onSettled } from "solid-js";
 import { actionToast } from "../../action-toast";
+import { type ChatHistoryEntry, chatHistoryKeys, type HistoryPlace } from "../../app-history";
 import { appPort } from "../../app-port";
 import { changeAgentRowSize, useAgentRowSize } from "../../appearance-choice";
-import { type ChatHistoryEntry, chatHistoryKeys } from "../../chat-history";
 import { useLayout } from "../../layout";
 import { DirectConversation } from "../../lazy-views";
 import { useNavigation } from "../../navigation";
@@ -87,6 +87,22 @@ import { createSidebarAlertCards, SidebarAlertCards } from "./SidebarAlertCards"
 import { useSidebar } from "./sidebar-context";
 import { sidebarPort } from "./sidebar-port";
 
+const PAGE_NAMES = {
+  tasks: "app.rail.tasks",
+  schedule: "app.rail.schedule",
+  workflows: "app.rail.workflows",
+  usage: "app.rail.usage",
+  library: "app.rail.library",
+  livePages: "app.rail.livePages",
+  browsers: "app.rail.browsers",
+  computers: "app.rail.computers",
+  velm: "app.rail.velm",
+  crm: "app.rail.crm",
+  marketplace: "app.rail.marketplace",
+  settings: "app.settingsPage.title",
+  "server-settings": "app.settingsPage.title",
+} as const;
+
 export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   const { t } = useText();
   const layout = useLayout();
@@ -96,7 +112,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   const advanced = useAdvancedFeatures();
   const windowPage = useWindowPage();
   const serverScope = useServerScope();
-  const { activeServer, activeServerId, activeServerSupportsCapability } = useServers();
+  const { servers, activeServer, activeServerId, activeServerSupportsCapability } = useServers();
   const guestChats = useGuestChats();
   const invitationProps = useSidebarInvitations(() => layout.leftPanelCompact());
   const [chatWindows, setChatWindows] = createSignal<ChatWindowTarget[]>([]);
@@ -158,15 +174,24 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   const backTarget = (): { name: string } | null => {
     const pageBack = chatHistory.pageBack();
     if (pageBack) return { name: pageBack.name };
-    return chatName(chatHistory.chatUnderPage() ?? chatHistory.previous());
+    const entry = chatHistory.previous();
+    if (entry) return placeName(entry);
+    return windowPage.page() === "agents" ? null : { name: t("app.rail.agents") };
   };
   const forwardTarget = (): { name: string } | null => {
-    const pageForward = chatHistory.pageForward();
-    if (pageForward) return { name: pageForward.name };
-    return chatName(chatHistory.next());
+    const entry = chatHistory.next();
+    return entry ? placeName(entry) : null;
   };
-  const chatName = (entry: ChatHistoryEntry | undefined): { name: string } | null => {
-    if (!entry) return null;
+  const placeName = (entry: HistoryPlace): { name: string } => {
+    if (entry.serverId !== activeServerId())
+      return { name: servers().find((server) => server.id === entry.serverId)?.name ?? "" };
+    if (entry.detail) return { name: entry.detail.name };
+    if (entry.chat) return chatName(entry.chat);
+    const page = entry.page;
+    if (page === "agents" || page === "pricing") return { name: t("app.rail.agents") };
+    return { name: t(PAGE_NAMES[page]) };
+  };
+  const chatName = (entry: ChatHistoryEntry): { name: string } => {
     if (entry.kind === "agent") return { name: agentList().find((agent) => agent.id === entry.id)?.name ?? "" };
     if (entry.kind === "channel") {
       if (guestChatServerId(entry.id) !== null)

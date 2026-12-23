@@ -123,6 +123,7 @@ export function conversationThreads(input: ConversationThreadsInput): Conversati
       activeId,
       canStartNew: true,
       onOpen: (id) => tabs.open(agentId, id),
+      onOpenInBackground: (id) => tabs.openInBackground(agentId, id),
       onNew: () => tabs.startNew(agentId),
       onClose: (id) => tabs.close(agentId, id),
       onCloseOthers: (id) => tabs.closeOthers(agentId, id),

@@ -131,6 +131,7 @@ export interface SettingsModalProps {
   restoreFocusTarget?: HTMLElement | null;
   initialTab?: SettingsTab | undefined;
   openTab?: SettingsTab | undefined;
+  onTabShown?: ((tab: SettingsTab | undefined) => void) | undefined;
   page: SettingsPagePlacement | undefined;
 }
 
@@ -161,6 +162,12 @@ export function SettingsModal(props: SettingsModalProps) {
     (tab) => {
       if (!tab) return;
       setActiveTab(tab);
+    },
+  );
+  createEffect(
+    () => ({ tab: props.open ? activeTab() : undefined, notify: props.onTabShown }),
+    ({ tab, notify }) => {
+      notify?.(tab);
     },
   );
   const agentDockShown = () =>
