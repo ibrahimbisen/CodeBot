@@ -1,41 +1,27 @@
 import type { ChannelAgentState, ChannelPage, ChannelPerson, ChatGuestView, TeamPerson } from "@codebot/contracts/ipc";
 import { channelRoutingConversationEvent } from "@codebot/contracts/ipc";
 import { sourceText } from "@codebot/i18n/source";
-import { Button, CloudOff, Dialog, IconButton, UsersRound, X } from "@codebot/ui";
+import { Button, CloudOff, UsersRound } from "@codebot/ui";
 import type { AgentProfile } from "@codebot/ui/data";
 import { ChannelAvatar } from "@codebot/ui/features/channels/ChannelAvatar";
-import { GroupPersonRow, GroupTypingLine } from "@codebot/ui/features/channels/GroupChatParts";
+import { GroupTypingLine } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
-import { createSignal, For, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import type { ConversationChannelSource } from "../conversation/conversation-types";
 import { ChannelEmptyState } from "./ChannelConversationParts";
 import { useChannels } from "./channels-context";
+import { GuestChatSettingsPane, type GuestPanelChat } from "./GuestChatPanel";
 import type { GroupChatView } from "./group-chat-view";
 import { guestHeaderNames } from "./guest-chat-state";
-import { VisitingAgentLines, VisitingAgentsBlock } from "./VisitingAgents";
-
-export function guestAgentProfile(agent: ChatGuestView["agents"][number]): AgentProfile {
-  return {
-    id: agent.id,
-    name: agent.name,
-    title: "",
-    description: "",
-    notifications: true,
-    provider: "claude",
-    model: "",
-    reasoningEffort: "medium",
-    threadId: null,
-    avatarSeed: agent.id,
-    avatarHue: null,
-    avatarUrl: null,
-    time: "",
-    preview: "",
-  };
-}
+import { VisitingAgentDialog, VisitingAgentLines } from "./VisitingAgents";
 
 const ROUTING_TEXT = /^(?:Assigned to|Continuing existing work with) (.+)\.$/s;
 
-export function guestAgents(view: ChatGuestView, page: ChannelPage | null): AgentProfile[] {
+export function guestAgents(
+  view: ChatGuestView,
+  page: ChannelPage | null,
+  profile: (id: string, name: string) => AgentProfile,
+): AgentProfile[] {
   const names = new Map(view.agents.map((agent) => [agent.id, agent.name]));
   for (const entry of page?.messages ?? []) {
     const routing = channelRoutingConversationEvent(entry.message);
@@ -44,41 +30,8 @@ export function guestAgents(view: ChatGuestView, page: ChannelPage | null): Agen
     else if (!routing && entry.author.kind === "agent" && !names.has(entry.author.id))
       names.set(entry.author.id, entry.author.name);
   }
-  return [...names].map(([id, name]) => guestAgentProfile({ id, name }));
-}
-
-function GuestPeopleDialog(props: { channelId: string; group: GroupChatView; onClose: () => void }) {
-  const { t } = useText();
-  return (
-    <Dialog.Root open onOpenChange={(open) => !open && props.onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay class="channel-dialog-backdrop">
-          <Dialog.Content class="channel-create-dialog group-chat-dialog group-people-dialog">
-            <header class="channel-dialog-header">
-              <Dialog.Title>{t("guest-chat.people.title")}</Dialog.Title>
-              <IconButton label={t("channel.group.close")} variant="ghost" onClick={props.onClose}>
-                <X />
-              </IconButton>
-            </header>
-            <div class="group-chat-body group-people-body">
-              <section class="channel-picker" aria-label={t("guest-chat.people.title")}>
-                <div class="group-people-list">
-                  <For each={props.group.people()}>
-                    {(person) => (
-                      <div class="group-person-entry">
-                        <GroupPersonRow person={person} />
-                      </div>
-                    )}
-                  </For>
-                </div>
-                <VisitingAgentsBlock channelId={props.channelId} />
-              </section>
-            </div>
-          </Dialog.Content>
-        </Dialog.Overlay>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
+  for (const state of page?.agentStates ?? []) if (!names.has(state.agentId)) names.set(state.agentId, state.name);
+  return [...names].map(([id, name]) => profile(id, name));
 }
 
 const GUEST_HEADER_NAMES = 2;
@@ -101,7 +54,9 @@ function GuestChatHeader(props: {
   host: TeamPerson;
   hostOffline: boolean;
   faces: readonly ChannelPerson[];
+  agents: readonly AgentProfile[];
   group: GroupChatView;
+  onOpenSettings: () => void;
 }) {
   const channels = useChannels();
   const { t, format } = useText();
@@ -114,7 +69,6 @@ function GuestChatHeader(props: {
       rest > 0 ? t("guest-chat.header.more", { names: first.join(", "), count: rest }) : format.list(first);
     return t("guest-chat.header.people", { host: props.hostName, people });
   };
-  const [peopleOpen, setPeopleOpen] = createSignal(false);
   const page = () => {
     const current = channels.state.page;
     return current?.channel.id === props.channelId ? current : null;
@@ -123,13 +77,19 @@ function GuestChatHeader(props: {
     <Show when={page()}>
       {(current) => (
         <>
-          <div class={["conversation-title channel-title no-drag", { "guest-chat-title-offline": props.hostOffline }]}>
+          <Button
+            variant="ghost"
+            size="sm"
+            class={["conversation-title channel-title no-drag", { "guest-chat-title-offline": props.hostOffline }]}
+            aria-label={t("channel.settings.title")}
+            onClick={props.onOpenSettings}
+          >
             <ChannelAvatar
-              members={[]}
+              members={current().channel.members}
               people={props.faces}
               host={props.host}
               profiles={channels.people()}
-              agents={[]}
+              agents={props.agents}
               icon={current().channel.icon}
               imageUrl={current().channel.imageUrl}
               channelId={current().channel.id}
@@ -139,20 +99,17 @@ function GuestChatHeader(props: {
               <h1>{current().channel.name}</h1>
               <span class="channel-header-title">{subtitle()}</span>
             </span>
-          </div>
+          </Button>
           <Button
             variant="ghost"
             size="sm"
             class="group-people-button no-drag"
             aria-label={t("guest-chat.people.open")}
-            onClick={() => setPeopleOpen(true)}
+            onClick={props.onOpenSettings}
           >
             <UsersRound aria-hidden="true" />
             <span>{current().channel.people?.length ?? 0}</span>
           </Button>
-          <Show when={peopleOpen()}>
-            <GuestPeopleDialog channelId={props.channelId} group={props.group} onClose={() => setPeopleOpen(false)} />
-          </Show>
         </>
       )}
     </Show>
@@ -235,14 +192,11 @@ function GuestAboveComposer(props: {
 
 export function guestChannelSource(
   base: ConversationChannelSource,
-  guest: {
-    view: () => ChatGuestView;
-    page: () => ChannelPage | null;
-    group: GroupChatView;
-    hostName: () => string;
-    host: () => TeamPerson;
+  guest: GuestPanelChat & {
     faces: () => readonly ChannelPerson[];
     hostOffline: () => boolean;
+    bringOpen: () => boolean;
+    closeBring: () => void;
   },
 ): ConversationChannelSource {
   const mayAsk = () => guest.view().mayAskAgents && guest.view().agents.length > 0;
@@ -250,6 +204,7 @@ export function guestChannelSource(
   return {
     ...base,
     guest: true,
+    bringAgent: guest.bringAgent,
     stopAwaitingReply: undefined,
     workers: () =>
       guest.hostOffline()
@@ -261,24 +216,40 @@ export function guestChannelSource(
       ...base.group,
       callsAgents: (text) => mayAsk() && base.group?.callsAgents(text) === true,
     },
-    HeaderTitle: () => (
+    HeaderTitle: (props) => (
       <GuestChatHeader
         channelId={base.id}
         hostName={guest.hostName()}
         host={guest.host()}
         hostOffline={guest.hostOffline()}
         faces={guest.faces()}
+        agents={guest.agents()}
         group={guest.group}
+        onOpenSettings={props.onOpenSettings}
       />
     ),
-    SettingsPane: () => null,
-    AboveComposer: () => (
-      <GuestAboveComposer
+    SettingsPane: (props) => (
+      <GuestChatSettingsPane
         channelId={base.id}
-        hostName={guest.hostName()}
-        hostOffline={guest.hostOffline()}
-        group={guest.group}
+        chat={guest}
+        maxWidth={props.maxWidth}
+        onWidthChange={props.onWidthChange}
+        onClose={props.onClose}
+        onSearch={props.onSearch}
       />
+    ),
+    AboveComposer: () => (
+      <>
+        <GuestAboveComposer
+          channelId={base.id}
+          hostName={guest.hostName()}
+          hostOffline={guest.hostOffline()}
+          group={guest.group}
+        />
+        <Show when={guest.bringOpen()}>
+          <VisitingAgentDialog channelId={base.id} onClose={guest.closeBring} />
+        </Show>
+      </>
     ),
     EmptyState: () => <ChannelEmptyState channelId={base.id} group={group} />,
   };

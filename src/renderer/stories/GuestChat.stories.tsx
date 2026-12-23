@@ -1,4 +1,11 @@
-import type { ChannelMessage, ChatGuestView, ClientAgentSummary, ServerSummary } from "@codebot/contracts/ipc";
+import {
+  type AgentLook,
+  AVATAR_HUES,
+  type ChannelMessage,
+  type ChatGuestView,
+  type ClientAgentSummary,
+  type ServerSummary,
+} from "@codebot/contracts/ipc";
 import type { VisitingAgents } from "@codebot/contracts/visiting-agents";
 import { sourceText } from "@codebot/i18n/source";
 import { JoinServerDialog } from "@codebot/ui/features/servers/JoinServerDialog";
@@ -230,7 +237,11 @@ function twoHosts(
     document.addEventListener(
       "click",
       (event) => {
-        if (event.target instanceof Element && event.target.closest(".visiting-bring")) bringCalls = 1;
+        if (
+          event.target instanceof Element &&
+          event.target.closest(".visiting-bring, .gs-quick-action, [role=menuitem]")
+        )
+          bringCalls = 1;
       },
       true,
     );
@@ -345,6 +356,29 @@ export const ChatWithVisitingAgents: Story = {
   render: () => <GuestChatPlayground visiting={VISITING} />,
 };
 
+const LOOKS: ChatGuestView["looks"] = [{ id: "research", avatarSeed: "research-owner", avatarHue: 150 }];
+const SHARED_LOOK = { avatarSeed: "nova-owner", avatarHue: 280 } satisfies AgentLook;
+
+export const PanelWhenAllowed: Story = {
+  render: () => (
+    <GuestChatPlayground
+      withAgent
+      view={{ mayAskAgents: true, agents: [{ id: "research", name: "Research" }], looks: LOOKS }}
+      visiting={{
+        ...VISITING,
+        agents: VISITING.agents.map((entry) => (entry.mine ? entry : { ...entry, look: SHARED_LOOK })),
+      }}
+      ownAgents={async () => MIXED_AGENTS}
+    />
+  ),
+};
+
+export const PanelWhenNotAllowed: Story = {
+  render: () => (
+    <GuestChatPlayground withAgent view={{ looks: LOOKS }} visiting={{ ...VISITING, mayBring: false, agents: [] }} />
+  ),
+};
+
 const [firstAgent] = STORY_AGENT_SUMMARIES;
 if (!firstAgent) throw new Error("Story agent fixtures need an agent.");
 const ownAgent = (
@@ -356,6 +390,8 @@ const ownAgent = (
   id,
   name,
   provider,
+  avatarSeed: id,
+  avatarHue: AVATAR_HUES[id.length % AVATAR_HUES.length] ?? null,
 });
 const MAY_BRING: VisitingAgents = { ...VISITING, agents: VISITING.agents.slice(0, 1) };
 const MIXED_AGENTS = [

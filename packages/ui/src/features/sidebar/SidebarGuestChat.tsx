@@ -1,6 +1,7 @@
-import type { ServerSummary } from "@codebot/contracts/ipc";
+import type { ChannelMember, ServerSummary } from "@codebot/contracts/ipc";
 import { BellOff, CloudOff, ContextMenu, Pin, PinOff } from "@codebot/ui";
 import { Show } from "solid-js";
+import type { ComposerAgent } from "../../data";
 import { useText } from "../../text";
 import type { ChannelFace } from "../channels/ChannelAvatar";
 import type { PersonProfile } from "../channels/PersonAvatar";
@@ -14,6 +15,8 @@ export interface SidebarGuestChat {
   host: PersonProfile;
   logoId: string;
   people: readonly ChannelFace[];
+  members: ChannelMember[];
+  agents: readonly ComposerAgent[];
   profiles: readonly PersonProfile[];
   listed: boolean;
   offline: boolean;

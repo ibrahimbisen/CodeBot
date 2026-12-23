@@ -718,7 +718,7 @@ async fn a_guest_uses_one_chat_and_nothing_else_of_the_server_exists_for_them() 
     assert_eq!(w.account.hosts.lock().unwrap()[&w.door_id("trip")]["name"], "Chat: Trip");
 
     let (status, view) = w.call(&ann, "POST", "/v1/channels/guest-view", json!({})).await;
-    assert_eq!((status, &view), (200, &json!({ "channelId": "trip", "memberId": ann.id, "chatName": "Trip", "hostName": "Ada", "mayAskAgents": false, "agents": [] })));
+    assert_eq!((status, &view), (200, &json!({ "channelId": "trip", "memberId": ann.id, "chatName": "Trip", "hostName": "Ada", "mayAskAgents": false, "agents": [], "looks": [] })));
     let (status, list) = w.call(&ann, "GET", "/v1/channels", Value::Null).await;
     assert_eq!(status, 200, "{list}");
     assert_eq!(list.as_array().unwrap().iter().map(|channel| channel["id"].clone()).collect::<Vec<_>>(), vec![json!("trip")]);
@@ -1574,6 +1574,10 @@ async fn a_trusted_guest_brings_an_agent_that_answers_from_the_computer_of_its_o
     let nova = brought["agents"][0]["agentId"].as_str().unwrap().to_string();
     assert_eq!((&brought["agents"][0]["name"], &brought["agents"][0]["ownerName"], &brought["agents"][0]["mine"]["dailyLimit"]), (&json!("Nova"), &json!("Ann"), &json!(40)));
     assert!(home.bring(40).await.is_err(), "not two times");
+    let seen = w.at(&bob, json!({ "channelId": "trip", "action": "list" })).await.1;
+    assert_eq!((&seen["agents"][0]["avatarSeed"], &seen["agents"][0]["avatarHue"]), (&json!("seed-1"), &Value::Null), "all people see the look of the agent: {seen}");
+    let rename = json!({ "type": "save", "operationId": "rename", "channelId": "trip", "update": true, "draft": { "name": "Mine now", "title": "", "instructions": "", "members": [], "leadAgentId": null } });
+    assert_eq!(w.call(&bob, "POST", "/v1/channels/commands", rename).await.0, 403, "a guest cannot change the name of the chat");
 
     tokio::time::sleep(SETTLE).await;
     w.started.lock().unwrap().clear();
@@ -1605,6 +1609,7 @@ async fn a_trusted_guest_brings_an_agent_that_answers_from_the_computer_of_its_o
 
     let removed = w.visiting(json!({ "channelId": "trip", "action": "remove", "agentId": nova })).await.expect("the chat owner removes it");
     assert_eq!(removed["agents"], json!([]));
+    assert_eq!(removed["former"], json!([{ "agentId": nova, "avatarSeed": "seed-1", "avatarHue": null }]), "its old messages keep the look");
     let (turns, count) = (home.turns(), w.authors().await.len());
     w.say("trip", "t4", "@Nova hello?").await;
     for _ in 0..6 {
@@ -1681,7 +1686,7 @@ async fn an_attacker_in_the_chat_gets_no_files_no_other_chat_no_loop_and_no_answ
 
     w.trust(&ann, false).await;
     let listed = w.visiting(json!({ "channelId": "trip", "action": "list" })).await.unwrap();
-    assert!(!listed.to_string().contains(&nova), "trust off removes the agent: {listed}");
+    assert!(!listed["agents"].to_string().contains(&nova), "trust off removes the agent: {listed}");
     w.guests(json!({ "channelId": "trip", "action": "remove", "memberId": eve.id })).await.expect("Eve leaves");
     tokio::time::sleep(SETTLE).await;
     let listed = w.visiting(json!({ "channelId": "trip", "action": "list" })).await.unwrap();

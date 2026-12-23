@@ -375,21 +375,6 @@
   font-size: var(--codebot-text-sm);
 }
 
-.visiting-agent-icon {
-  display: grid;
-  width: var(--codebot-space-6);
-  height: var(--codebot-space-6);
-  border-radius: var(--codebot-radius-pill);
-  background: color-mix(in srgb, var(--codebot-accent) 16%, transparent);
-  color: var(--codebot-accent);
-  place-items: center;
-}
-
-.visiting-agent-icon > svg {
-  width: var(--codebot-icon-sm, 14px);
-  height: var(--codebot-icon-sm, 14px);
-}
-
 .visiting-bring {
   align-self: flex-start;
 }
@@ -442,12 +427,53 @@
 }
 
 .visiting-choice .ui-select-item-label {
-  display: flex;
+  display: grid;
   flex: 1 1 auto;
-  flex-direction: column;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--codebot-space-2);
   min-width: 0;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+
+.visiting-choice .ui-select-item-label > .agent-avatar {
+  grid-row: span 2;
+}
+
+.visiting-choice .ui-select-item-label > :not(.agent-avatar) {
+  grid-column: 2;
+}
+
+.visiting-chosen {
+  display: flex;
+  align-items: center;
+  gap: var(--codebot-space-2);
+  min-width: 0;
+}
+
+.visiting-chosen > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visiting-chosen .agent-avatar,
+.visiting-choice .agent-avatar {
+  width: var(--codebot-space-6);
+  height: var(--codebot-space-6);
+  flex: 0 0 auto;
+}
+
+.guest-chat-settings-name {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.guest-chat-leave {
+  align-self: center;
+  color: var(--codebot-danger-text);
 }
 
 .visiting-choice[data-disabled] {
@@ -491,12 +517,6 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-}
-
-.visiting-blocked-row > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .visiting-blocked-row > span:last-child {

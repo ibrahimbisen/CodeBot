@@ -31,8 +31,10 @@ import {
   Textarea,
   X,
 } from "@codebot/ui";
+import { AgentAvatar } from "@codebot/ui/features/agents/AgentAvatar";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, createStore, For, onSettled, Show, untrack } from "solid-js";
+import { lookProfile } from "./agent-look-profile";
 import { useChannels } from "./channels-context";
 import type { OwnAgent } from "./group-chat-port";
 
@@ -116,7 +118,11 @@ export function VisitingTrustSwitch(props: { channelId: string; memberId: string
   );
 }
 
-export function VisitingAgentsBlock(props: { channelId: string; matches?: (name: string) => boolean }) {
+export function VisitingAgentsBlock(props: {
+  channelId: string;
+  matches?: (name: string) => boolean;
+  hideBring?: boolean | undefined;
+}) {
   const channels = useChannels();
   const { t } = useText();
   const chat = useVisitingAgents(() => props.channelId);
@@ -185,9 +191,7 @@ export function VisitingAgentsBlock(props: { channelId: string; matches?: (name:
               <li class="gs-person">
                 <Item size="compact" class="channel-member group-person-row">
                   <ItemMedia>
-                    <span class="visiting-agent-icon" aria-hidden="true">
-                      <Bot />
-                    </span>
+                    <AgentAvatar agent={channels.visiting.profile(props.channelId, agent.agentId)} />
                   </ItemMedia>
                   <ItemContent>
                     <ItemTitle>
@@ -257,7 +261,7 @@ export function VisitingAgentsBlock(props: { channelId: string; matches?: (name:
       <Show when={chat().canTrust}>
         <p class="gs-note">{t("visiting-agents.trustNote")}</p>
       </Show>
-      <Show when={chat().mayBring}>
+      <Show when={chat().mayBring && !props.hideBring}>
         <Button type="button" variant="secondary" class="visiting-bring" onClick={() => open("bring")}>
           <Bot aria-hidden="true" />
           {t("visiting-agents.bring")}
@@ -279,7 +283,7 @@ type Choice = OwnAgent & { reason: string | null };
 
 const NAME_SIGNS = /[\s@[\]()<>`\\]/gu;
 
-function VisitingAgentDialog(props: { channelId: string; agent?: VisitingAgent; onClose: () => void }) {
+export function VisitingAgentDialog(props: { channelId: string; agent?: VisitingAgent; onClose: () => void }) {
   const channels = useChannels();
   const { t } = useText();
   const agent = untrack(() => props.agent);
@@ -446,6 +450,7 @@ function VisitingAgentDialog(props: { channelId: string; agent?: VisitingAgent; 
                       }
                       itemComponent={(item) => (
                         <SelectItem item={item.item} class="visiting-choice">
+                          <AgentAvatar agent={lookProfile(item.item.rawValue.id, "", item.item.rawValue.look)} />
                           <span class="visiting-choice-name" dir="auto">
                             {item.item.rawValue.name}
                           </span>
@@ -456,7 +461,18 @@ function VisitingAgentDialog(props: { channelId: string; agent?: VisitingAgent; 
                       )}
                     >
                       <SelectTrigger aria-label={t("visiting-agents.bring.agent")}>
-                        <SelectValue<Choice>>{(value) => value.selectedOption()?.name}</SelectValue>
+                        <SelectValue<Choice>>
+                          {(value) => (
+                            <Show when={value.selectedOption()} keyed>
+                              {(chosen) => (
+                                <span class="visiting-chosen">
+                                  <AgentAvatar agent={lookProfile(chosen.id, "", chosen.look)} />
+                                  <span dir="auto">{chosen.name}</span>
+                                </span>
+                              )}
+                            </Show>
+                          )}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent mount={layer()} class="visiting-choices" />
                     </Select>
@@ -466,7 +482,10 @@ function VisitingAgentDialog(props: { channelId: string; agent?: VisitingAgent; 
                         <For each={choices()}>
                           {(entry) => (
                             <li class="visiting-blocked-row">
-                              <span dir="auto">{entry.name}</span>
+                              <span class="visiting-chosen">
+                                <AgentAvatar agent={lookProfile(entry.id, "", entry.look)} />
+                                <span dir="auto">{entry.name}</span>
+                              </span>
                               <span>{entry.reason}</span>
                             </li>
                           )}

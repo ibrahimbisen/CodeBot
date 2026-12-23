@@ -1,6 +1,8 @@
 import type { AgentStatus, BrowserTakeoverRequest, CentralAuthUser, ChatGuestView } from "@codebot/contracts/ipc";
+import { isVisitingAgentId } from "@codebot/contracts/visiting-agents";
+import type { AgentProfile } from "@codebot/ui/data";
 import { useText } from "@codebot/ui/text";
-import { createMemo, Show } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
 import { useNavigation } from "../../navigation";
 import { usePlatform } from "../../platform";
 import { quitShortcutHintShown } from "../../quit-shortcut-hint";
@@ -31,11 +33,12 @@ import { useSettings } from "../settings/settings-context";
 import { isReaderAuthor } from "../team/reader-identity";
 import { usePresence } from "../team/team-context";
 import { useWindowPage } from "../window/window-page-context";
+import { lookProfile } from "./agent-look-profile";
 import { ChannelErrorNotice, ChannelRemovedNotice } from "./ChannelConversationParts";
 import { createChannelConversation } from "./channel-conversation";
 import { useChannels } from "./channels-context";
 import { GuestAskNotice } from "./GuestAskNotice";
-import { GuestOfflineNotice, guestAgentProfile, guestAgents, guestChannelSource } from "./GuestChatParts";
+import { GuestOfflineNotice, guestAgents, guestChannelSource } from "./GuestChatParts";
 import type { GuestChatScope } from "./guest-chats-context";
 
 export function WorkspaceChannelConversation(props: { account: () => CentralAuthUser }) {
@@ -113,8 +116,13 @@ export function DesktopChannelConversation(props: {
   const prompts = createMemo(() =>
     Object.values(pendingPrompts()).flatMap((event) => (event?.type === "prompt" ? [event] : [])),
   );
+  const guestProfile = (id: string, name: string) =>
+    isVisitingAgentId(id)
+      ? channels.visiting.profile(props.channelId, id, name)
+      : lookProfile(id, name, guest?.scope.looks().get(id));
   const view = createChannelConversation({
     channelId: props.channelId,
+    guestAgent: guest ? (id) => shownGuestAgents().find((agent) => agent.id === id) : undefined,
     isOwnSender,
     connectionReady,
     hostOffline: () => hostOffline(),
@@ -135,9 +143,16 @@ export function DesktopChannelConversation(props: {
     const page = channels.state.page;
     return page?.channel.id === props.channelId ? page : null;
   };
-  const shownGuestAgents = createMemo(() => (guest ? guestAgents(guest.view(), guestPage()) : []));
+  const shownGuestAgents = createMemo((): AgentProfile[] =>
+    guest ? guestAgents(guest.view(), guestPage(), guestProfile) : [],
+  );
+  const [bringOpen, setBringOpen] = createSignal(false);
+  const bringAgent = () =>
+    channels.visiting.supported() && channels.visiting.of(props.channelId).mayBring && !hostOffline()
+      ? () => setBringOpen(true)
+      : undefined;
   const guestMentionAgents = () => [
-    ...(guest?.view().mayAskAgents ? guest.view().agents.map(guestAgentProfile) : []),
+    ...(guest?.view().mayAskAgents ? guest.view().agents.map((agent) => guestProfile(agent.id, agent.name)) : []),
     ...view.mentionAgents(),
   ];
   const hostOffline = () =>
@@ -152,6 +167,11 @@ export function DesktopChannelConversation(props: {
       host: guest.scope.host,
       faces: guest.scope.otherPeople,
       hostOffline,
+      server: guest.scope.server,
+      agents: shownGuestAgents,
+      bringAgent,
+      bringOpen,
+      closeBring: () => setBringOpen(false),
     });
   });
   const usageLimitAskFor = useUsageLimitAsk();

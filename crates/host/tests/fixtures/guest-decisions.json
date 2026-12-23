@@ -393,7 +393,7 @@
     "/v1/agents": "open",
     "/v1/agents/:p": "closed",
     "/v1/agents/:p/analytics": "closed",
-    "/v1/agents/:p/avatar": "closed",
+    "/v1/agents/:p/avatar": "open",
     "/v1/agents/:p/conversation": "closed",
     "/v1/agents/:p/conversation-page": "closed",
     "/v1/agents/:p/conversation/read": "closed",

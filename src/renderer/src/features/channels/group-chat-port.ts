@@ -1,5 +1,6 @@
 import type { ChannelInvitations, ChannelInvitationsInput } from "@codebot/contracts/chat-invitations";
 import type {
+  AgentLook,
   ChannelGuests,
   ChannelGuestsInput,
   ChannelTypingInput,
@@ -21,6 +22,7 @@ export interface OwnAgent {
   id: string;
   name: string;
   canVisit: boolean;
+  look: AgentLook;
 }
 
 export async function ownAgentsForChats(api: CodeBotDesktopApi): Promise<OwnAgent[]> {
@@ -29,6 +31,12 @@ export async function ownAgentsForChats(api: CodeBotDesktopApi): Promise<OwnAgen
     id: agent.id,
     name: agent.name,
     canVisit: VISITING_AGENT_PROVIDERS.some((provider) => provider === agent.provider),
+    look: {
+      avatarSeed: agent.avatarSeed,
+      avatarHue: agent.avatarHue,
+      ...(agent.avatarColor ? { avatarColor: agent.avatarColor } : {}),
+      ...(agent.avatarUrl ? { avatarUrl: agent.avatarUrl } : {}),
+    },
   }));
 }
 

@@ -1,6 +1,7 @@
 import {
   CHANNEL_CHATS_CAPABILITY,
   type ChannelSummary,
+  type GuestAgentLook,
   type ServerSummary,
   type TeamPerson,
   type TeamPresenceSnapshot,
@@ -8,6 +9,7 @@ import {
 import { GROUP_CHAT_CAPABILITY } from "@codebot/contracts/team-protocol/group-chat-v1";
 import { MESSAGE_DELETE_CAPABILITY } from "@codebot/contracts/team-protocol/message-delete-v1";
 import { VISITING_AGENTS_CAPABILITY } from "@codebot/contracts/team-protocol/visiting-agents-v1";
+import { isVisitingAgentId } from "@codebot/contracts/visiting-agents";
 import type { SidebarGuestChat } from "@codebot/ui/features/sidebar/SidebarGuestChat";
 import { createEffect, createMemo, createSignal, flush, mapArray, onSettled, untrack } from "solid-js";
 import { EMPTY_TEAM_PRESENCE } from "../../app-defaults";
@@ -24,6 +26,7 @@ import {
 } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { useWindowPage } from "../window/window-page-context";
+import { lookProfile } from "./agent-look-profile";
 import { createChannelsController } from "./channels-controller";
 import { type GuestChatCalls, guestChatCalls } from "./guest-chat-calls";
 import { createGuestChatLoad, GUEST_STALL_MS } from "./guest-chat-load";
@@ -49,7 +52,9 @@ export interface GuestChatScopeEnvironment {
   isOpen: () => boolean;
   readable: () => boolean;
   reconnect: () => Promise<void>;
-  onChannelsChanged: (listener: (channelId: string) => void) => () => void;
+  onChannelsChanged: (
+    listener: (channelId: string, change: "channels-changed" | "channel-people-changed") => void,
+  ) => () => void;
   presence: {
     read: () => Promise<TeamPresenceSnapshot>;
     subscribe: (listener: (snapshot: TeamPresenceSnapshot) => void) => () => void;
@@ -60,12 +65,15 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
   const serverId = untrack(() => env.server().id);
   const online = () => env.server().state === "online";
   const connection = () => (online() ? `${serverId}:${env.server().connectionSequence ?? 0}` : null);
+  const [looks, setLooks] = createSignal<ReadonlyMap<string, GuestAgentLook>>(new Map());
   const load = createGuestChatLoad({
     read: env.calls.readView,
     key: connection,
     focused: env.isOpen,
     onView: (view, late) => {
       rememberGuestHostName(serverId, view.hostName);
+      if (view.looks?.length)
+        setLooks((known) => new Map([...known, ...(view.looks ?? []).map((look) => [look.id, look] as const)]));
       if (late) void controller.resync();
     },
   });
@@ -162,8 +170,13 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
       .filter((person) => person.memberId !== self && person.memberId !== host().memberId)
       .slice(0, GUEST_LOGO_FACES);
   });
+  const faceAgents = createMemo(() =>
+    (channel()?.members ?? []).map((member) => lookProfile(member.agentId, "", looks().get(member.agentId))),
+  );
   const sidebarChat = createMemo(
     (): SidebarGuestChat => ({
+      members: channel()?.members ?? [],
+      agents: faceAgents(),
       server: env.server(),
       host: host(),
       logoId: channel()?.id ?? load.state.view?.channelId ?? serverId,
@@ -244,9 +257,29 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
       if (before !== undefined && agents !== undefined && load.state.view !== null && online()) void load.reload();
     },
   );
+  let askedLooks = "";
+  createEffect(
+    () => {
+      if (!load.state.view?.looks || !online()) return "";
+      const page = controller.state.page;
+      const agents = [
+        ...(page?.messages ?? []).flatMap((entry) => (entry.author.kind === "agent" ? [entry.author.id] : [])),
+        ...(page?.agentStates ?? []).map((state) => state.agentId),
+      ];
+      return [...new Set(agents)]
+        .filter((id) => !isVisitingAgentId(id) && !looks().has(id))
+        .sort()
+        .join(" ");
+    },
+    (unknown) => {
+      if (unknown === "" || unknown === askedLooks) return;
+      askedLooks = unknown;
+      untrack(() => void load.reload());
+    },
+  );
   onSettled(() =>
-    env.onChannelsChanged((channelId) => {
-      if (load.state.view === null && online()) void load.reload();
+    env.onChannelsChanged((channelId, change) => {
+      if (online() && (load.state.view === null || change === "channel-people-changed")) void load.reload();
       void controller.changed(channelId);
     }),
   );
@@ -282,6 +315,7 @@ export function createGuestChatScope(env: GuestChatScopeEnvironment) {
     calls: env.calls,
     controller,
     view: () => load.state.view,
+    looks,
     retry,
     channel,
     phase,
@@ -338,7 +372,7 @@ const GuestChats = createSimpleContext({
               api.agent.onScopedEvent(({ serverId: source, event }) => {
                 if (source !== serverId) return;
                 if (event.type === "channels-changed" || event.type === "channel-people-changed")
-                  listener(event.channelId);
+                  listener(event.channelId, event.type);
               }),
             presence: {
               read: () => api.servers.getPresenceFor(serverId),

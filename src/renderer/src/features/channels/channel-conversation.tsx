@@ -7,7 +7,7 @@ import {
   channelBrowserAgent,
 } from "@codebot/contracts/ipc";
 import { isVisitingAgentId } from "@codebot/contracts/visiting-agents";
-import type { AgentMessage } from "@codebot/ui/data";
+import type { AgentMessage, AgentProfile } from "@codebot/ui/data";
 import { unloadedHistory } from "@codebot/ui/features/conversation/ChatScrollRail";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo } from "solid-js";
@@ -44,7 +44,6 @@ import {
 } from "./channel-conversation-rows";
 import { searchChannelMessages } from "./channel-search";
 import { useChannels } from "./channels-context";
-import { guestAgentProfile } from "./GuestChatParts";
 import { mentionedMemberIds } from "./group-chat";
 import { createGroupChatView } from "./group-chat-view";
 
@@ -57,6 +56,7 @@ export interface ChannelConversationEnvironment {
   takeovers: () => readonly BrowserTakeoverRequest[];
   prompts: () => readonly Extract<AgentEvent, { type: "prompt" }>[];
   pausedAgentIds: () => ReadonlySet<string>;
+  guestAgent?: ((agentId: string) => AgentProfile | undefined) | undefined;
   hostOffline?: () => boolean;
 }
 
@@ -266,11 +266,14 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
     ownMessage: ownRow,
     author: (message) => {
       const id = message.senderAgentId ?? "";
+      const profile =
+        channels.agents().find((candidate) => candidate.id === id) ??
+        (isVisitingAgentId(id) ? channels.visiting.profile(channelId, id, agentName(id)) : env.guestAgent?.(id));
       return {
         kind: "agent",
         name: agentName(id),
-        agent: channels.agents().find((candidate) => candidate.id === id),
-        avatarSeed: id,
+        agent: profile,
+        avatarSeed: profile?.avatarSeed ?? id,
       };
     },
     workers: () => {
@@ -352,7 +355,7 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
         ...channels.agents().filter((agent) => members.has(agent.id)),
         ...channels.visiting
           .of(channelId)
-          .agents.map((agent) => guestAgentProfile({ id: agent.agentId, name: agent.name })),
+          .agents.map((agent) => channels.visiting.profile(channelId, agent.agentId, agent.name)),
       ];
     },
     activeTurnId: () => stoppableRuns()[0] ?? null,
