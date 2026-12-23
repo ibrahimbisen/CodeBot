@@ -18,7 +18,8 @@ mod probe {
 
     use codebot_lock_screen::protocol::Answer;
     use codebot_lock_screen::rules::PIPE_NAME;
-    use codebot_lock_screen::{Failure, Link, change, state};
+    use codebot_lock_screen::release::listed_hash;
+    use codebot_lock_screen::{Failure, Link, change, state, wake};
     use codebot_screen_windows::{Desktop, desktop_state, input_desktop_name, make_dpi_aware};
     use serde_json::json;
 
@@ -223,6 +224,14 @@ mod probe {
                 report(&format!("open: {opened:?}"));
                 format!("{opened:?}").contains(wanted)
             }
+            ["later", seconds, wanted] => {
+                std::thread::sleep(Duration::from_secs(seconds.parse().unwrap_or(5)));
+                let opened = Link::open().map(|link| link.close());
+                report(&format!("open after the wait: {opened:?}"));
+                format!("{opened:?}").contains(wanted)
+            }
+            ["wake"] => wake(),
+            ["listed", file] => std::fs::read(file).map(|bytes| println!("{}", listed_hash(bytes))).is_ok(),
             ["broken"] => broken_messages(),
             ["session", folder] => {
                 let done = session(Path::new(folder));

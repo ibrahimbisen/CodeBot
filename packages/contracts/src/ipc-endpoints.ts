@@ -626,6 +626,7 @@ import type {
   OpenCodeServerUpdate,
 } from "./ipc-opencode-server";
 import type { PasswordManagerConnectInput, PasswordManagerId, PasswordManagerStatus } from "./ipc-password-managers";
+import type { PeerAgent, PeerMessagesSettings } from "./ipc-peer-messages";
 import type { ProjectScaffoldSetting } from "./ipc-project-scaffold";
 import type {
   ChooseProjectFolderInput,
@@ -1764,6 +1765,9 @@ export const IPC_ENDPOINTS = {
   agent: {
     getStatus: scopedQuery<AgentStatus>()("agent:get-status"),
     getRuntimeSnapshot: scopedQuery<AgentRuntimeSnapshot | null>()("agent:get-runtime-snapshot"),
+    getPeerMessages: scopedQuery<PeerMessagesSettings, "required">()("agent:get-peer-messages"),
+    setPeerMessages: scopedRequest<{ enabled: boolean }, PeerMessagesSettings, "required">()("agent:set-peer-messages"),
+    listPeerAgents: scopedQuery<{ agents: PeerAgent[] }, "required">()("agent:list-peer-agents"),
     getAnalytics: scopedRequest<AgentAnalyticsInput, AgentAnalytics | null, "required">()("agent:get-analytics"),
     getHostAnalytics: scopedRequest<HostAnalyticsInput, HostAnalytics | null, "required">()("host:get-analytics"),
     getUsage: scopedRequest<string | undefined, AccountUsage>()("agent:get-usage"),

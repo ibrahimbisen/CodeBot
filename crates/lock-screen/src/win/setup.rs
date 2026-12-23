@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use windows::Win32::Foundation::{ERROR_CANCELLED, WAIT_OBJECT_0};
 use windows::Win32::System::Services::{CloseServiceHandle, OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT, SERVICE_START};
@@ -8,10 +9,12 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{PCWSTR, w};
 
 use super::caller::full_path;
+use super::package::{folder_of_the_app, open_plain, program_hash};
+use super::update::installed_hash;
 use super::people::own_user;
 use super::signature::{hash_of, publisher_of};
-use super::{Handle, allowed_now, code_of, installed_program, wide};
-use crate::rules::{Proof, SERVICE_NAME, SERVICE_PROGRAM};
+use super::{Handle, Link, allowed_now, code_of, installed_program, wide};
+use crate::rules::{APP_PROGRAM, Allowed, Caller, Proof, SERVICE_NAME, SERVICE_PROGRAM, admit};
 
 const CHANGE_PATIENCE_MS: u32 = 120_000;
 
@@ -51,16 +54,87 @@ fn service_exists() -> bool {
     }
 }
 
-pub fn state() -> State {
-    let Some((app, service)) = own_paths().filter(|(_, service)| service.is_file()) else { return State::Unsupported };
-    let Some(allowed) = allowed_now().filter(|allowed| Some(&allowed.user) == own_user().as_ref()) else { return State::Off };
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Found {
+    Unsupported,
+    Off,
+    Ready,
+    Behind,
+    Manual,
+}
+
+fn own_caller(app: &Path, user: &str) -> Option<Caller> {
+    Some(Caller {
+        user: user.to_string(),
+        program: full_path(app)?,
+        hash: hash_of(app)?,
+        listed: program_hash(&open_plain(Path::new(&full_path(app)?))?)?,
+        publisher: publisher_of(app),
+        session: 0,
+        session_disconnected: false,
+        older_than_connection: true,
+    })
+}
+
+fn updating_helper(allowed: &Allowed, app: &Path) -> Option<Found> {
+    let caller = own_caller(app, &allowed.user)?;
+    let folder = folder_of_the_app(Path::new(&allowed.app).parent()?);
+    let installed = installed_hash()?;
+    Some(match admit(allowed, &caller, folder.package.as_ref(), folder.has_libraries) {
+        Ok(Some(release)) => {
+            let current = allowed.proves(&caller.program, &caller.hash, caller.publisher.as_deref()).is_ok() && release.hash_of(SERVICE_PROGRAM) == Some(installed.as_str());
+            if current { Found::Ready } else { Found::Behind }
+        }
+        Ok(None) if program_hash(&open_plain(&app.with_file_name(SERVICE_PROGRAM))?)? == installed => Found::Ready,
+        _ => Found::Manual,
+    })
+}
+
+fn found() -> Found {
+    let Some((app, service)) = own_paths().filter(|(_, service)| service.is_file()) else { return Found::Unsupported };
+    let Some(allowed) = allowed_now().filter(|allowed| Some(&allowed.user) == own_user().as_ref()) else { return Found::Off };
     if !service_exists() {
-        return State::Off;
+        return Found::Off;
+    }
+    if allowed.floor.is_some() {
+        return updating_helper(&allowed, &app).unwrap_or(Found::Manual);
     }
     let publisher = matches!(allowed.proof, Proof::Publisher(_)).then(|| publisher_of(&app)).flatten();
     let proven = full_path(&app).zip(hash_of(&app)).is_some_and(|(path, hash)| allowed.proves(&path, &hash, publisher.as_deref()).is_ok());
     let same_service = installed_program().and_then(|installed| hash_of(&installed)).is_some_and(|installed| Some(installed) == hash_of(&service));
-    if proven && same_service { State::On } else { State::Update }
+    if proven && same_service { Found::Ready } else { Found::Manual }
+}
+
+pub fn state() -> State {
+    match found() {
+        Found::Unsupported => State::Unsupported,
+        Found::Off => State::Off,
+        Found::Ready | Found::Behind => State::On,
+        Found::Manual => State::Update,
+    }
+}
+
+pub fn wake() -> bool {
+    if found() != Found::Behind {
+        return true;
+    }
+    if let Ok(link) = Link::open() {
+        link.close();
+    }
+    found() != Found::Behind
+}
+
+pub(crate) fn verify(folder: &Path) -> ExitCode {
+    let checked = || {
+        let folder = PathBuf::from(full_path(folder)?);
+        let found = folder_of_the_app(&folder);
+        let package = found.package?;
+        let listed = |name: &str| program_hash(&open_plain(&folder.join(name))?).filter(|hash| package.release.hash_of(name) == Some(hash.as_str()));
+        listed(APP_PROGRAM)?;
+        listed(SERVICE_PROGRAM)?;
+        package.libraries.iter().all(|(name, hash)| package.release.hash_of(name) == Some(hash.as_str())).then_some(())
+    };
+    if checked().is_some() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 
 fn run_as_administrator(program: &Path, word: PCWSTR) -> Result<(), SetupError> {

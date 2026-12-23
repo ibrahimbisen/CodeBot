@@ -285,6 +285,15 @@ pub trait ToolEnv {
     fn answer_return(&self, answered: &[String], recipients: &[String]) -> Res<Option<Value>> {
         gap("mailbox.answerReturn")
     }
+    fn peer_directory<'a>(&'a self) -> Fut<'a, Vec<Value>> {
+        ready(Ok(Vec::new()))
+    }
+    fn peer_recipients<'a>(&'a self, addresses: &'a [String]) -> Fut<'a, Vec<Value>> {
+        ready(gap("peers.recipients"))
+    }
+    fn peer_sent_count(&self, sender: &str) -> Res<usize> {
+        Ok(0)
+    }
     /// `mailbox.enqueue(input)`: the `QueuedMessageReceipt`.
     fn enqueue<'a>(&'a self, input: &'a Value) -> Fut<'a, Value> {
         ready(gap("mailbox.enqueue"))

@@ -23,6 +23,8 @@ const START_PATIENCE: Duration = Duration::from_secs(6);
 const ANSWER_PATIENCE: Duration = Duration::from_secs(10);
 const WRITE_PATIENCE: Duration = Duration::from_secs(5);
 const PAUSE: Duration = Duration::from_millis(50);
+const RESTART_PATIENCE: Duration = Duration::from_secs(20);
+const RESTART_PAUSE: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -70,6 +72,22 @@ fn broken(error: Error) -> Failure {
 
 impl Link {
     pub fn open() -> Result<Self, Failure> {
+        let until = Instant::now() + RESTART_PATIENCE;
+        let mut restarting = false;
+        loop {
+            match Self::try_open() {
+                Err(Failure::Refused(Refusal::Restarting)) => restarting = true,
+                Err(Failure::Broken(_)) if restarting => {}
+                other => return other,
+            }
+            if Instant::now() >= until {
+                return Err(Failure::Refused(Refusal::Restarting));
+            }
+            std::thread::sleep(RESTART_PAUSE);
+        }
+    }
+
+    fn try_open() -> Result<Self, Failure> {
         start_service()?;
         let name = wide(PIPE_NAME);
         let access = FILE_READ_DATA.0 | FILE_WRITE_DATA.0 | FILE_READ_ATTRIBUTES.0 | READ_CONTROL.0 | SYNCHRONIZE.0;

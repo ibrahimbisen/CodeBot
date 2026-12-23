@@ -51,13 +51,28 @@ pub fn reachable_agents(cx: &Cx<'_>, sender: &str, requester_ids: &[String], aud
     Ok((reachable, left_out))
 }
 
+const OTHER_SERVERS_NOTE: &str = "The agents of the other servers of your user. Message one with send_message and its whole id. A message to a server that is offline waits there for at most 7 days. A reply arrives in this chat.";
+
+pub fn peers_open(cx: &Cx<'_>, sender: &str, thread_id: &str, turn_id: &str) -> Res<bool> {
+    let env = cx.env;
+    if !turn::member_requesters(cx, sender, turn_id)?.is_empty()
+        || !share::audience(env, sender, thread_id, turn_id)?.is_empty()
+    {
+        return Ok(false);
+    }
+    let execution = env.public_thread_id(sender, thread_id)?;
+    Ok(env.channel_for_thread(&execution)?.is_none()
+        && env.link_for_thread(&execution)?.is_none()
+        && !env.answers_messaging_request(sender, turn_id)?)
+}
+
 /// `new Date(ms).toISOString()`.
 fn iso_at(ms: f64) -> String {
     iso(ms.trunc() as i64)
 }
 
 /// `list_agents`: the agents the turn may reach, with their state.
-pub fn list_agents(cx: &Cx<'_>, sender: &str, thread_id: &str, turn_id: &str) -> Res<Value> {
+pub async fn list_agents(cx: &Cx<'_>, sender: &str, thread_id: &str, turn_id: &str) -> Res<Value> {
     let env = cx.env;
     let unresolved: HashSet<String> = env
         .unresolved_deliveries()?
@@ -120,7 +135,13 @@ pub fn list_agents(cx: &Cx<'_>, sender: &str, thread_id: &str, turn_id: &str) ->
         }
         agents.push(Value::Object(entry));
     }
-    let result = tool_result(&json!({ "agents": agents }));
+    let servers = if peers_open(cx, sender, thread_id, turn_id)? { env.peer_directory().await? } else { Vec::new() };
+    let mut listed = json!({ "agents": agents });
+    if !servers.is_empty() {
+        listed["otherServers"] = Value::Array(servers);
+        listed["otherServersNote"] = json!(OTHER_SERVERS_NOTE);
+    }
+    let result = tool_result(&listed);
     Ok(if left_out { share::with_left_out(result) } else { result })
 }
 

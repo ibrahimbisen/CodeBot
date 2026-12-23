@@ -82,7 +82,13 @@ export function LockedScreenAccessField() {
               <Show when={status().state === "update"}>
                 <Item>
                   <ItemContent>
-                    <ItemDescription>{t("server.desktop.lockedUpdate")}</ItemDescription>
+                    <ItemDescription>
+                      {t(
+                        status().platform === "win32"
+                          ? "server.desktop.lockedUpdateWindows"
+                          : "server.desktop.lockedUpdate",
+                      )}
+                    </ItemDescription>
                   </ItemContent>
                   <ItemActions>
                     <Button type="button" size="sm" disabled={state.busy} onClick={() => void change(true)}>

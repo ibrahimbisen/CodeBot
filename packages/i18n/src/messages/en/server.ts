@@ -332,6 +332,11 @@ export const messages = defineMessages("server", {
     "New routines use this timezone when the message does not give the sender's timezone. On a server, the browser also uses it after the next restart.",
   "server.settings.timezoneAutomatic": "Automatic ({zone})",
   "server.settings.timezoneLoadFailed": "Could not load the server timezone.",
+  "server.settings.peerMessagesTitle": "Your other servers",
+  "server.settings.peerMessages": "Agents of my other servers can message agents here",
+  "server.settings.peerMessagesDescription":
+    "Only servers of your own account. A message from an agent is never your approval.",
+  "server.settings.peerMessagesUnavailable": "Publish this server to use this.",
   "server.settings.machinePickTitle": "Auto computer choice",
   "server.settings.machinePick": "Use this computer for new agents",
   "server.settings.machinePickDescription":
@@ -652,11 +657,13 @@ export const messages = defineMessages("server", {
   "server.desktop.stopFailed": "Could not stop remote control.",
   "server.desktop.lockedLabel": "Allow access when this computer is locked",
   "server.desktop.lockedDescriptionWindows":
-    "Off by default. When on, the owner of this server can also see and control the lock screen and the administrator prompts of this PC, and send Ctrl+Alt+Del. Admins, members and guests cannot. CodeBot installs a Windows service that runs only when a remote session needs it. Windows asks for administrator approval. For Ctrl+Alt+Del it also sets the Windows policy that lets a service send it; turning this off restores the policy. After each app update, select Update here at the PC. After a restart or a sign-out, sign in at the PC first.",
+    "Off by default. When on, the owner of this server can also see and control the lock screen and the administrator prompts of this PC, and send Ctrl+Alt+Del. Admins, members and guests cannot. CodeBot installs a Windows service that runs only when a remote session needs it. Windows asks for administrator approval. For Ctrl+Alt+Del it also sets the Windows policy that lets a service send it; turning this off restores the policy. After an app update, CodeBot updates this part by itself. After a restart or a sign-out, sign in at the PC first.",
   "server.desktop.lockedDescriptionMac":
     "Off by default. When on, remote desktop also shows the macOS login window when this Mac switches to it while you stay signed in (Switch User). macOS asks for an administrator password to install a login window helper. The normal lock screen, a Mac after a restart or a sign-out, and the FileVault unlock screen stay out of reach.",
   "server.desktop.lockedUpdate":
     "The locked-screen helper is older than this app. Update it so that remote desktop keeps working while this computer is locked.",
+  "server.desktop.lockedUpdateWindows":
+    "Press Update at this PC one time. Windows asks for an administrator password. After that, CodeBot updates this part by itself after each app update.",
   "server.desktop.lockedUpdateAction": "Update",
   "server.desktop.lockedWaiting": "Approve the change in the system dialog on this computer.",
   "server.desktop.lockedLoadFailed": "Could not read the locked-screen access setting.",

@@ -68,6 +68,7 @@ pub mod member_files;
 pub mod member_rules;
 pub mod memories;
 pub mod memory_review;
+pub mod peers;
 pub mod people;
 pub mod pins;
 // STORAGE-3: the channel and workflow file sources of the storage scan.
@@ -133,6 +134,7 @@ const AGENT_MODULES: &[&[&str]] = &[
     queue_steer::METHODS,
     goals::METHODS,
     subagent_control::METHODS,
+    peers::METHODS,
 ];
 
 /// Every app channel that the host answers.
@@ -233,6 +235,7 @@ pub(crate) fn install_parts(host: &Arc<AgentHost>) {
     goals::install(host);
     // Last: the turn engine starts after every part has set its hooks and its `turns` ports.
     turns::install(host);
+    peers::start(host);
 }
 
 /// Registers every channel of [`renderer_methods`].
@@ -256,6 +259,7 @@ pub fn register_agent(registry: &mut Registry, host: &Arc<AgentHost>) {
     reads::register(registry, host);
     admin::register(registry, host);
     mailbox::channels::register(registry, host);
+    peers::register(registry, host);
     analytics::register(registry, host); // RT-WIRE3-B
     skill_suggestion::register(registry, host); // GAPS2
     session_settings::register(registry, host);
@@ -305,7 +309,7 @@ mod tests {
     #[test]
     fn the_contract_scope_is_the_agent_group_and_background_processes() {
         let scope = scope();
-        assert_eq!(scope.len(), 114, "{scope:?}");
+        assert_eq!(scope.len(), 117, "{scope:?}");
         for name in ["agent:create", "agent:event", "host:get-analytics", "agent:tasks:mark-read", "background-processes:stop"] {
             assert!(scope.contains(name), "{name}");
         }

@@ -97,6 +97,26 @@ jobs:
           shared-key: lock-screen
           cache-bin: "false"
 
+      - name: Set up Bun
+        uses: ./.github/actions/setup-bun
+        with:
+          cache-prefix: windows-remote-host
+          install: ignore-scripts
+
+      - name: Install the Tauri command line tool
+        run: bun install --cwd tools/tauri-cli --frozen-lockfile --ignore-scripts
+
+      - name: Make test keys for the signed list
+        run: |
+          keys="$(cygpath -u "$RUNNER_TEMP")/helper-keys"
+          mkdir -p "$keys"
+          tauri=tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js
+          node "$tauri" signer generate --ci -p test -w "$keys/release" > /dev/null
+          node "$tauri" signer generate --ci -p test -w "$keys/other" > /dev/null
+          {
+            echo "CODEBOT_LOCK_SCREEN_TEST_KEY=$(cat "$keys/release.pub")"
+          } >> "$GITHUB_ENV"
+
       - name: Lint the lock screen part
         run: cargo clippy -p codebot-lock-screen --no-deps --all-targets --features host -- -D warnings
 
@@ -108,7 +128,7 @@ jobs:
 
       - name: Install, use and remove the service
         shell: pwsh
-        run: ./scripts/windows-lock-screen-e2e.ps1 -Binaries target/debug -Output "$env:RUNNER_TEMP/lock-screen"
+        run: ./scripts/windows-lock-screen-e2e.ps1 -Binaries target/debug -Output "$env:RUNNER_TEMP/lock-screen" -Keys "$env:RUNNER_TEMP/helper-keys"
 
       - name: Keep the pictures of the test
         if: ${{ always() }}
@@ -308,6 +328,19 @@ jobs:
         run: |
           bun install --cwd tools/tauri-cli --frozen-lockfile --ignore-scripts
           test "$(node tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js --version)" = "tauri-cli 2.13.0"
+
+      - name: Make test keys for the signed list
+        run: |
+          keys="$(cygpath -u "$RUNNER_TEMP")/helper-keys"
+          mkdir -p "$keys"
+          tauri=tools/tauri-cli/node_modules/@tauri-apps/cli/tauri.js
+          node "$tauri" signer generate --ci -p test -w "$keys/release" > /dev/null
+          node "$tauri" signer generate --ci -p test -w "$keys/other" > /dev/null
+          {
+            echo "CODEBOT_LOCK_SCREEN_TEST_KEY=$(cat "$keys/release.pub")"
+            echo "TAURI_SIGNING_PRIVATE_KEY=$(cat "$keys/release")"
+            echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=test"
+          } >> "$GITHUB_ENV"
 
       - name: Prepare the voice runtime
         run: |

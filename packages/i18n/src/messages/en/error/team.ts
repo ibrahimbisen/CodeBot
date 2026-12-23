@@ -128,6 +128,8 @@ export const messages = defineMessages("error.team", {
   "error.team.skillsUnsupported": "Skills are not supported by this connection.",
   "error.team.hostIdentityUnsupported": "Server identity changes are not supported by this connection.",
   "error.team.hostUpdateUnsupported": "Host updates are not supported by this connection.",
+  "error.team.peerMessagesUnsupported": "This server needs a newer version of CodeBot.",
+  "error.team.peerOwnerOnly": "Only your own servers can use this.",
   "error.team.hostTimezoneUnsupported": "The server timezone is not supported by this connection.",
   "error.team.hostSignalHomeUnsupported": "The Signal server choice is not supported by this connection.",
   "error.team.hostVoiceModelUnsupported":

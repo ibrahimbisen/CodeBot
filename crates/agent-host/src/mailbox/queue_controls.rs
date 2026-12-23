@@ -78,6 +78,9 @@ impl QueueControlsPorts for HostQueuePorts<'_> {
     }
 
     fn cancel(&mut self, agent_id: &str, delivery_id: &str) -> Result<(), String> {
+        if self.host.peers().is_sending(delivery_id) {
+            return Err(crate::texts::text("error.backend.cancelQueuedOnly"));
+        }
         self.host.mailbox().with(|m| m.cancel_now(agent_id, delivery_id)).map_err(message)
     }
 

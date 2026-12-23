@@ -193,6 +193,8 @@ export const messages = defineMessages("error.backend", {
     "Mailbox state is corrupt or from a newer CodeBot version; refusing to overwrite it.",
   "error.backend.recipientDeleting": "The recipient is being deleted. Retry after deletion finishes.",
   "error.backend.recipientHidden": "This agent is hidden. Restore it to send messages.",
+  "error.backend.peerNeedsNewerVersion": "{server} needs a newer version of CodeBot",
+  "error.backend.peerUnavailable": "This server cannot reach your other servers. Sign in and publish this server.",
   "error.backend.agentIdUnknown": "No agent has the id {id}. Get the ids from codebot.list_agents, then try again.",
   "error.backend.agentIdNear":
     "No agent has the id {id}. Agent {name} has the id {nearId}, which is almost the same. If you mean that agent, try again with its id.",

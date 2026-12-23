@@ -1,4 +1,5 @@
 pub mod protocol;
+pub mod release;
 pub mod rules;
 
 #[cfg(windows)]

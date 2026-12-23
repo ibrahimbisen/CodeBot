@@ -994,6 +994,9 @@ impl MailboxStore {
                     exchange.insert("expectsReply".into(), json!(false));
                 }
                 exchange.insert("deliveries".into(), Value::Array(exchange_deliveries));
+                if let Some(peers) = message.get("peers") {
+                    exchange.insert("peers".into(), peers.clone());
+                }
                 let mut item = Map::new();
                 item.insert("id".into(), json!(format!("outbox-{id}")));
                 if let Some(turn) = turn_ids.get(id).cloned().flatten() {
@@ -1063,6 +1066,9 @@ impl MailboxStore {
                     }
                     if let Some(chat) = message.get("senderChat").filter(|v| js_truthy(Some(v))) {
                         exchange.insert("senderChat".into(), chat.clone());
+                    }
+                    if let Some(peers) = message.get("peers") {
+                        exchange.insert("peers".into(), peers.clone());
                     }
                     let list: Vec<Value> = deliveries
                         .iter()
@@ -1149,7 +1155,7 @@ impl MailboxStore {
 
     /// `nextQueued(agentId, taskId)`.
     pub fn next_queued(&self, agent_id: &str, lane: Option<&str>) -> AgentResult<Option<Value>> {
-        if self.lane_active(agent_id, lane) {
+        if super::peers::is_address(agent_id) || self.lane_active(agent_id, lane) {
             return Ok(None);
         }
         let msgs = self.msgs();
