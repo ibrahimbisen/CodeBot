@@ -25,6 +25,9 @@ pub const GROUP: Group = Group {
     requests: &[
         // status (AGENT-PROV)
         "agent:get-status",
+        "agent:get-peer-messages",
+        "agent:set-peer-messages",
+        "agent:list-peer-agents",
         "agent:get-runtime-snapshot",
         "agent:list-models",
         // lifecycle (AGENT-STORE)

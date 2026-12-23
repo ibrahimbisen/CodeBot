@@ -27,6 +27,7 @@ import type { JSX } from "@solidjs/web";
 import { type Accessor, createStore, Show, snapshot } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { ServerMachinePickSetting } from "./ServerMachinePickSetting";
+import { ServerPeerMessagesSetting } from "./ServerPeerMessagesSetting";
 import { ServerSignalHomeSetting } from "./ServerSignalHomeSetting";
 import { serverCanAdminister } from "./server-capabilities";
 import type { ServerSettingsSectionHost } from "./server-settings-section";
@@ -115,6 +116,10 @@ export function createServerGeneralSection(host: ServerSettingsSectionHost): Ser
     serverCanAdminister(props.server, "host-signal-home-v1") && (local() ? published() : actionsAvailable())
       ? props.hostSignalHome
       : undefined;
+  const peerMessages = () =>
+    local()
+      ? published()
+      : props.server.role === "owner" && serverCanAdminister(props.server, "peer-agents-v1") && actionsAvailable();
   const identityDirty = () =>
     canEditIdentity() &&
     (trimmedName() !== panels.identity.savedName ||
@@ -453,6 +458,9 @@ export function createServerGeneralSection(host: ServerSettingsSectionHost): Ser
               run={run}
             />
           )}
+        </Show>
+        <Show when={peerMessages()}>
+          <ServerPeerMessagesSetting serverId={props.server.id} disabled={Boolean(busy())} run={run} />
         </Show>
         <ServerMachinePickSetting
           serverId={props.server.id}

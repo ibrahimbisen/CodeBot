@@ -56,6 +56,9 @@ pub struct EnqueueInput {
     pub voice_recording_draft_id: Option<String>,
     pub source_paths: Option<Vec<String>>,
     pub idempotency_key: Option<String>,
+    pub message_id: Option<String>,
+    pub peers: Option<Value>,
+    pub peer_hop: Option<u64>,
 }
 
 fn opt_text(value: &Value, key: &str) -> Option<String> {
@@ -95,6 +98,9 @@ impl EnqueueInput {
             voice_recording_draft_id: opt_text(value, "voiceRecordingDraftId"),
             source_paths: opt_list(value, "sourcePaths"),
             idempotency_key: opt_text(value, "idempotencyKey"),
+            message_id: None,
+            peers: present(value, "peers"),
+            peer_hop: value.get("peerHop").and_then(Value::as_u64),
         }
     }
 }
@@ -249,6 +255,10 @@ impl MailboxStore {
         if source_paths.len() > MAX_ATTACHMENTS {
             return Err(AgentError::new(text_with("error.backend.attachLimit", &[("limit", Param::Number(MAX_ATTACHMENTS as f64))])));
         }
+        let message_id = input.message_id.clone().unwrap_or_else(random_uuid);
+        if self.message(&message_id).is_some() {
+            return Err(AgentError::new("A message with this id exists already."));
+        }
         Ok(EnqueueStep::Plan(Box::new(EnqueuePlan {
             input,
             recipients,
@@ -258,7 +268,7 @@ impl MailboxStore {
             voice_draft,
             source_paths,
             created_at: self.now_iso(),
-            message_id: random_uuid(),
+            message_id,
         })))
     }
 
@@ -331,6 +341,12 @@ impl MailboxStore {
         );
         if input.expects_reply == Some(false) {
             message.insert("expectsReply".into(), json!(false));
+        }
+        if let Some(peers) = input.peers.clone().or_else(|| self.peers_of_reply(input)) {
+            message.insert("peers".into(), peers);
+        }
+        if let Some(hop) = input.peer_hop.filter(|hop| *hop > 0) {
+            message.insert("peerHop".into(), json!(hop));
         }
         if input.welcome {
             message.insert("welcome".into(), json!(true));

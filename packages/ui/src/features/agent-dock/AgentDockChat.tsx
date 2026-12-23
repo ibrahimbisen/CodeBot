@@ -203,7 +203,15 @@ export function AgentDockChat(props: {
     if (props.chat.thread) return t("conversation.threads.view.placeholder", { name: name() });
     return t("composer.placeholder.message", { name: name() });
   };
+  const peerAuthor = (message: AgentMessage): string | undefined => {
+    const peers = message.exchange?.peers ?? [];
+    const from = peers.find((peer) => peer.id === message.exchange?.senderAgentId);
+    if (from) return t("chat.peer.agentOnServer", { agent: from.name, server: from.server });
+    const to = peers[0];
+    return to && t("chat.peer.toAgentOnServer", { agent: to.name, server: to.server });
+  };
   const author = (message: AgentMessage): string | undefined => {
+    if (message.exchange?.peers?.length) return peerAuthor(message);
     if (!channel() || isOwnDockMessage(message)) return undefined;
     if (message.senderMember) return message.senderMember.name;
     return props.agents.find((agent) => agent.id === message.senderAgentId)?.name;

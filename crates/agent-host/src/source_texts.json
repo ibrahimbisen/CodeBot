@@ -519,6 +519,8 @@
  "error.backend.oauthResponseUnreadable": "The response of the OAuth endpoint {origin} could not be read.",
  "error.backend.oauthTimedOut": "No answer came from the OAuth endpoint {origin} in time.",
  "error.backend.oauthTooManyRedirects": "The OAuth endpoint redirected too many times.",
+ "error.backend.peerNeedsNewerVersion": "{server} needs a newer version of CodeBot",
+ "error.backend.peerUnavailable": "This server cannot reach your other servers. Sign in and publish this server.",
  "error.backend.popupLoadFailed": "The popup could not load. Retry sign-in from the original page.",
  "error.backend.popupSecureInput": "Popups are blocked during secure input. Finish or cancel secure input, then retry from the page.",
  "error.backend.popupTabLimit": "The browser tab limit was reached. Close a tab, then retry from the page.",
@@ -2095,6 +2097,8 @@
  "error.team.ownerRequired": "Only the owner of this server can do this.",
  "error.team.ownerTransferUnsupported": "Transferring ownership is not supported by this server.",
  "error.team.passwordLength": "Password must contain 12 to 256 characters.",
+ "error.team.peerMessagesUnsupported": "This server needs a newer version of CodeBot.",
+ "error.team.peerOwnerOnly": "Only your own servers can use this.",
  "error.team.pendingApprovalUnsupported": "Reading a whole approval is not supported by this connection.",
  "error.team.pendingPromptsUnsupported": "Reading the open questions is not supported by this connection.",
  "error.team.permanentInviteEmail": "A permanent invitation link cannot have an email address.",
@@ -2645,5 +2649,13 @@
  "status.remote.stagePreferences": "Loading local chat preferences: {reason}",
  "status.remote.stageReads": "Loading read status: {reason}",
  "status.remote.suspendedDetail": "Update CodeBot Mobile or the desktop app before connecting.\n{detail}",
- "status.remote.switchingMonitor": "Switching the shared monitor…"
+ "status.remote.switchingMonitor": "Switching the shared monitor…",
+ "status.remote.windowsLockScreenFailed": "The lock screen part on {name} did not answer. CodeBot tries again every few seconds. If this stays, turn the part off and on at that PC.",
+ "status.remote.windowsLockScreenNoPicture": "Windows gives no picture of the lock screen now. CodeBot tries again every few seconds.",
+ "status.remote.windowsLockScreenOff": "{name} shows its lock screen or an admin prompt. To control it from here, go to that PC once: CodeBot > Server Settings > Remote desktop > turn on “Allow access when this computer is locked”.",
+ "status.remote.windowsLockScreenOtherUser": "Another Windows user is signed in at {name}, so CodeBot does not show that screen. Sign in there with your own Windows user.",
+ "status.remote.windowsLockScreenOwnerOnly": "{name} shows its lock screen or an admin prompt. Only the owner of this server can control it. The picture comes back after that.",
+ "status.remote.windowsLockScreenUpdate": "{name} shows its lock screen or an admin prompt. Its lock screen part needs an update at that PC: CodeBot > Server Settings > Remote desktop > Update.",
+ "status.remote.windowsNoMonitor": "{name} has no monitor. Connect a monitor or an HDMI dummy plug to its graphics card, or install a virtual display.",
+ "status.remote.windowsSessionDisconnected": "The Windows session on {name} is disconnected. Sign in at that PC, or connect its console session again."
 }
