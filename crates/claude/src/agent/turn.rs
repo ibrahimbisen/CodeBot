@@ -1579,6 +1579,7 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
     let query = rt.query.clone();
     let config = rt.config.clone();
     let gate = rt.lock_gate.clone();
+    let command_time = rt.command_time;
     let turn_id = rt.active_turn.as_ref().map(|turn| turn.id.clone());
     drop(state);
     let request = &call.request;
@@ -1672,6 +1673,7 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
         "hook_callback" => {
             let input = request.get("input").cloned().unwrap_or(Value::Null);
             match (s(request, "callback_id").unwrap_or(""), &gate) {
+                (super::command_time::HOOK, _) => Ok(command_time.hook(&input)),
                 (super::lock_gate::LOCK_HOOK, Some(gate)) => Ok(gate.hook(&input)),
                 (super::lock_gate::EXTERNAL_HOOK, _) => {
                     let tool = s(&input, "tool_name").unwrap_or("");

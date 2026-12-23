@@ -29,6 +29,8 @@ export const messages = defineMessages("agent", {
   "agent.background.openTranscript": "Open transcript",
   "agent.background.stop": "Stop agent",
   "agent.background.stopWithHelpers": "Stop agent and its helpers",
+  "agent.background.stopCommand": "Stop command",
+  "agent.background.stopCommandFailed": "The command did not stop: {error}",
   "agent.background.stopping": "Stopping",
   "agent.background.stopFailed": "The agent did not stop: {error}",
   "agent.background.transcript": "Transcript",

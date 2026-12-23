@@ -3925,7 +3925,9 @@ impl ProviderRuntime {
             }
             waiting_since
         };
-        let holds_background_work = waiting_since.elapsed() < PROVIDER_BACKGROUND_WORK_WAIT
+        // Claude's background commands have no time limit, so no wait ends them; a new Claude chat reads the environment
+        // at its start anyway.
+        let holds_background_work = (provider == "claude" || waiting_since.elapsed() < PROVIDER_BACKGROUND_WORK_WAIT)
             && self.state().client(provider).is_some_and(|client| client.client.runs_background_work());
         if self.hooks().is_provider_busy(provider) || holds_background_work {
             let mut state = self.state();

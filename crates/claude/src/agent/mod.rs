@@ -2,6 +2,7 @@ mod codebot_tools;
 mod lock_gate;
 mod probe;
 mod processes;
+mod command_time;
 mod stored_sign_in;
 mod subagent_cards;
 mod subagent_transcript;
@@ -371,6 +372,7 @@ pub(crate) struct Runtime {
     pub host_plugins: HostPlugins,
     /// The folder lock of the thread (`lockPlan.context`), `None` without a lock.
     pub lock_gate: Option<Arc<lock_gate::LockGate>>,
+    pub command_time: command_time::Limits,
 }
 
 pub(crate) struct State {
@@ -517,6 +519,14 @@ impl Inner {
     }
 }
 
+fn instructions_with_command_time(instructions: &str) -> String {
+    if instructions.is_empty() {
+        command_time::INSTRUCTIONS.to_string()
+    } else {
+        format!("{instructions}\n\n{}", command_time::INSTRUCTIONS)
+    }
+}
+
 fn j(value: Value) -> J {
     J::parse(&value.to_string()).unwrap_or(J::Null)
 }
@@ -539,6 +549,7 @@ pub(crate) struct ThreadPlan {
     pub applied_effort: Option<String>,
     pub ultracode: bool,
     pub host_plugins: HostPlugins,
+    pub command_time: command_time::Limits,
 }
 
 impl ClaudeAgentClient {
@@ -676,6 +687,10 @@ impl ClaudeAgentClient {
                     .map_err(|error| other(error.to_string()))
             }
             "codebot/subagents/stop" => self.stop_subagents(&params).await,
+            "codebot/agent/close" => {
+                self.close_agent(options::str_param(&params, "agentId").ok_or_else(|| other("agentId is required."))?);
+                Ok(json!({}))
+            }
             "codebot/subagents/transcript" => self.subagent_transcript(&params).await,
             "thread/start" => {
                 let thread_id = new_uuid();
@@ -767,6 +782,16 @@ impl ClaudeAgentClient {
         for (key, value) in inner.environment(on_api_key) {
             env_set(&mut cli_environment, &key, &value);
         }
+        // The user's own command times count too (`command_time`).
+        let command_time = {
+            let mut settings = vec![user_settings_file.clone()];
+            for (source, file) in [("project", "settings.json"), ("local", "settings.local.json")] {
+                if sources.contains(&source) {
+                    settings.push(options::read_settings_file(&Path::new(&config.cwd).join(".claude").join(file)));
+                }
+            }
+            command_time::Limits::of(&cli_environment, &settings)
+        };
         let flag = if config.profile_generation {
             let sign_in_env = sign_in.get("env").and_then(Value::as_object);
             let value = |name: &str| {
@@ -801,7 +826,16 @@ impl ClaudeAgentClient {
         if ultracode {
             flag_settings.insert("ultracode".into(), json!(true));
         }
-        if let Some(node_options) = &node_options {
+        if !config.profile_generation {
+            let mut env = flag.settings.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
+            if let Some(node_options) = &node_options {
+                env.insert("NODE_OPTIONS".into(), json!(node_options));
+            }
+            for (key, value) in command_time.environment() {
+                env.insert(key.into(), json!(value));
+            }
+            flag_settings.insert("env".into(), Value::Object(env));
+        } else if let Some(node_options) = &node_options {
             let mut env = flag.settings.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
             env.insert("NODE_OPTIONS".into(), json!(node_options));
             flag_settings.insert("env".into(), Value::Object(env));
@@ -876,7 +910,7 @@ impl ClaudeAgentClient {
                 obj(vec![
                     ("type", J::Str("preset".into())),
                     ("preset", J::Str("claude_code".into())),
-                    ("append", J::Str(config.developer_instructions.clone())),
+                    ("append", J::Str(instructions_with_command_time(&config.developer_instructions))),
                 ])
             },
         ));
@@ -931,6 +965,7 @@ impl ClaudeAgentClient {
             });
         }
         if !config.profile_generation {
+            pre_tool.push(json!({ "matcher": command_time::HOOK_MATCHER, "hookCallbackIds": [command_time::HOOK] }));
             // Runs before the allow rules of the user's own settings, so a pre-allowed tool of another server still comes
             // to the host (`external_tool_refusal`).
             pre_tool.push(json!({ "hookCallbackIds": [lock_gate::EXTERNAL_HOOK] }));
@@ -970,6 +1005,11 @@ impl ClaudeAgentClient {
         if handoff {
             env_set(&mut env, "CLAUDE_CODE_TERMINAL_MCP_TOOLS", &options::terminal_tools(config.channel_tools).join(","));
         }
+        if !config.profile_generation {
+            for (key, value) in command_time.environment() {
+                env_set(&mut env, key, &value);
+            }
+        }
         entries.push(("env", J::Obj(env.iter().map(|(k, v)| (k.clone(), J::Str(v.clone()))).collect())));
         if handoff {
             let servers = sdk_servers;
@@ -987,6 +1027,7 @@ impl ClaudeAgentClient {
             applied_effort,
             ultracode,
             host_plugins: HostPlugins { project: false, user: false },
+            command_time,
         }
     }
 
@@ -1113,6 +1154,7 @@ impl ClaudeAgentClient {
                 slash_commands: ClaudeSessionCommands::default(),
                 host_plugins: plan.host_plugins,
                 lock_gate: lock.map(|plan| plan.gate),
+                command_time: plan.command_time,
                 config,
             };
             state.released.remove(thread_id);
@@ -1322,10 +1364,31 @@ impl ClaudeAgentClient {
     /// The thread whose cards hold this task, and its query and folder.
     fn thread_of_task(&self, task_id: &str) -> Option<(String, Arc<query::Query>, Option<String>)> {
         let state = self.inner.lock();
-        let thread_id = state.subagent_cards.iter().find(|(_, cards)| cards.has_task(task_id)).map(|(id, _)| id.clone())?;
+        let subagent = state.subagent_cards.iter().find(|(_, cards)| cards.has_task(task_id)).map(|(id, _)| id);
+        // A background command has no card: it is in the list of processes of its chat.
+        let command = || state.processes.iter().find(|(_, processes)| processes.has_task(task_id)).map(|(id, _)| id);
+        let thread_id = subagent.or_else(command)?.clone();
         let runtime = state.threads.get(&thread_id);
         let runtime = runtime?;
         Some((thread_id, runtime.query.clone(), Some(runtime.config.cwd.clone())))
+    }
+
+    /// Ends every chat of a deleted agent. Their background commands end with the CLI process, which otherwise
+    /// runs on until the app quits.
+    fn close_agent(&self, agent_id: &str) {
+        let of_agent = |config: &ThreadConfig| config.agent_id.as_deref() == Some(agent_id);
+        let closed: Vec<Runtime> = {
+            let mut state = self.inner.lock();
+            state.released.retain(|_, config| !of_agent(config));
+            let ids: Vec<String> = state.threads.iter().filter(|(_, rt)| of_agent(&rt.config)).map(|(id, _)| id.clone()).collect();
+            for id in &ids {
+                turn::stop_background_cards(&self.inner.emitter, &mut state, id);
+            }
+            ids.iter().filter_map(|id| state.threads.remove(id)).collect()
+        };
+        for runtime in closed {
+            runtime.query.close();
+        }
     }
 
     /// `stop_task` of the CLI for each task: only that subagent (and what it runs) stops. The turn and the other

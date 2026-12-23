@@ -122,6 +122,9 @@ export function AgentBackgroundActivity(props: { agentId: string; conversation?:
     const taskIds = stopped.flatMap((subagent) => stopKey(subagent) ?? []);
     if (taskIds.length > 0) await agentsPort().agent.stopSubagents({ agentId: props.agentId, taskIds });
   };
+  const stopProcess = async (process: { id: string }) => {
+    await agentsPort().agent.stopSubagents({ agentId: props.agentId, taskIds: [process.id] });
+  };
   const readTranscript = (subagent: ConversationSubagent) =>
     agentsPort().agent.readSubagentTranscript({ agentId: props.agentId, taskId: subagent.taskId ?? "" });
   const ownsProcesses = () => !props.conversation?.taskId;
@@ -135,6 +138,7 @@ export function AgentBackgroundActivity(props: { agentId: string; conversation?:
       programs={ownsProcesses() ? programs() : []}
       onStopSubagents={provider() === "claude" || provider() === "codex" ? stopSubagents : undefined}
       canStopSubagent={canStop}
+      onStopProcess={provider() === "claude" ? stopProcess : undefined}
       readTranscript={provider() === "claude" ? readTranscript : undefined}
     />
   );

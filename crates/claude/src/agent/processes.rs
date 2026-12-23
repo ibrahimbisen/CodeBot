@@ -103,6 +103,10 @@ impl ProcessState {
         }
     }
 
+    pub(crate) fn has_task(&self, task_id: &str) -> bool {
+        self.processes.iter().any(|(id, _)| id == task_id)
+    }
+
     fn process_mut(&mut self, task_id: &str) -> Option<&mut Value> {
         self.processes.iter_mut().find(|(id, _)| id == task_id).map(|(_, process)| process)
     }

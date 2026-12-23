@@ -282,6 +282,15 @@ async fn delete_session_files(host: &Arc<AgentHost>, session: &Value) -> AgentRe
     thread_calls::delete_provider_session_files(host, text(session, "externalSessionId"), database_id).await
 }
 
+/// The shared Claude client gives up no chat when a session is released, so the background commands of a deleted
+/// agent, which have no time limit, would run on.
+async fn close_claude_chats(host: &Arc<AgentHost>, agent_id: &str) {
+    let Some(client) = host.providers().current_client("claude") else { return };
+    if let Err(error) = crate::delivery::provider_request(host, &client, "codebot/agent/close", json!({ "agentId": agent_id })).await {
+        tracing::warn!(error = %error, "The Claude chats of a deleted agent did not close.");
+    }
+}
+
 /// `#removeAgentDataEffect(agent)`.
 async fn remove_agent_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), RemovalFailure> {
     let agent_id = crate::store::agent::id(agent).to_string();
@@ -299,6 +308,7 @@ async fn remove_agent_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), R
         })
         .collect();
     thread_calls::release_agent_sessions(host, &agent_id, &Value::Array(recorded)).await?;
+    close_claude_chats(host, &agent_id).await;
     let mut stage = "provider-files";
     let mut orchestrator_of: Vec<String> = Vec::new();
     let mut process_kept_for_work = false;

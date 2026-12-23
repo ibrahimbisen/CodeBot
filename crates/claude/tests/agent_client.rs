@@ -347,6 +347,7 @@ async fn run_scenario(scenario: &Value) -> Vec<String> {
     let events = normalize.value(&Value::Array(events));
     let mut wire = Normalizer::new(&paths).value(&Value::Array(read_wire(&wire_file)));
     drop_external_hook(&mut wire);
+    drop_command_time(&mut wire);
     let expected_wire = Normalizer::new(&paths).value(&scenario["wire"]);
     let _ = std::fs::write(
         data.join("actual.json"),
@@ -393,6 +394,77 @@ fn drop_external_hook(wire: &mut Value) {
             }
             if hooks.is_empty() {
                 request.remove("hooks");
+            }
+        }
+    }
+}
+
+/// The host lifts the time limit of background commands (`command_time`): variables in the environment and in the flag
+/// settings, a PreToolUse hook and a sentence in the instructions. The recorded TypeScript client had none of them.
+fn drop_command_time(wire: &mut Value) {
+    const VARIABLES: [&str; 3] = ["BASH_DEFAULT_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS", "CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP"];
+    let drop_variables = |env: &mut Value| {
+        if let Some(env) = env.as_object_mut() {
+            for name in VARIABLES {
+                env.remove(name);
+            }
+        }
+    };
+    let Some(processes) = wire.as_array_mut() else { return };
+    for process in processes {
+        drop_variables(&mut process["env"]);
+        if let Some(argv) = process.get_mut("argv").and_then(Value::as_array_mut) {
+            let mut index = 0;
+            while index < argv.len() {
+                let flag = argv[index].as_str().unwrap_or("");
+                let inline = flag.strip_prefix("--settings=").map(str::to_string);
+                let next = flag == "--settings";
+                let at = if next { index + 1 } else { index };
+                let text = inline.or_else(|| if next { argv.get(at).and_then(Value::as_str).map(str::to_string) } else { None });
+                index += 1;
+                let Some(Ok(mut settings)) = text.map(|text| serde_json::from_str::<Value>(&text)) else { continue };
+                drop_variables(&mut settings["env"]);
+                if settings["env"].as_object().is_some_and(Map::is_empty) {
+                    settings.as_object_mut().unwrap().remove("env");
+                }
+                let empty = settings.as_object().is_some_and(Map::is_empty);
+                if next {
+                    if empty {
+                        argv.drain(at - 1..=at);
+                        index -= 1;
+                    } else {
+                        argv[at] = json!(settings.to_string());
+                    }
+                } else if empty {
+                    argv.remove(at);
+                    index -= 1;
+                } else {
+                    argv[at] = json!(format!("--settings={settings}"));
+                }
+            }
+        }
+        let Some(lines) = process.get_mut("in").and_then(Value::as_array_mut) else { continue };
+        for line in lines {
+            let Some(request) = line.get_mut("request").and_then(Value::as_object_mut) else { continue };
+            if let Some(Value::String(text)) = request.get_mut("appendSystemPrompt") {
+                if let Some(at) = text.find("Command time limits in this app") {
+                    text.truncate(at);
+                    text.truncate(text.trim_end_matches('\n').len());
+                }
+                if text.is_empty() {
+                    request.remove("appendSystemPrompt");
+                }
+            }
+            if let Some(hooks) = request.get_mut("hooks").and_then(Value::as_object_mut) {
+                if let Some(Value::Array(entries)) = hooks.get_mut("PreToolUse") {
+                    entries.retain(|entry| entry["hookCallbackIds"] != json!(["codebot_command_time"]));
+                    if entries.is_empty() {
+                        hooks.remove("PreToolUse");
+                    }
+                }
+                if hooks.is_empty() {
+                    request.remove("hooks");
+                }
             }
         }
     }

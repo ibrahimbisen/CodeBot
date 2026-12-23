@@ -45,6 +45,8 @@ export interface BackgroundActivityProps {
   onStopSubagents?: ((subagents: readonly ConversationSubagent[]) => Promise<void>) | undefined;
   /** Which subagents can be stopped. The default is those with a `taskId`. */
   canStopSubagent?: ((subagent: ConversationSubagent) => boolean) | undefined;
+  /** Stops one background command. Give it only when the provider can stop one. */
+  onStopProcess?: ((process: AgentBackgroundProcess) => Promise<void>) | undefined;
   /** Reads the saved transcript of a subagent. Give it only when the provider keeps one. */
   readTranscript?: ((subagent: ConversationSubagent) => Promise<SubagentTranscript>) | undefined;
 }
@@ -125,7 +127,7 @@ export function BackgroundActivityPanel(props: BackgroundActivityProps) {
                 icon={<SquareTerminal aria-hidden="true" />}
               >
                 <For each={props.processes} keyed={(process) => process.id}>
-                  {(process) => <ProcessItem process={process()} now={now()} />}
+                  {(process) => <ProcessItem process={process()} now={now()} stop={props.onStopProcess} />}
                 </For>
               </ActivitySection>
             </Show>
@@ -669,8 +671,25 @@ function SubagentTranscriptView(props: {
   );
 }
 
-function ProcessItem(props: { process: AgentBackgroundProcess; now: number }) {
+function ProcessItem(props: {
+  process: AgentBackgroundProcess;
+  now: number;
+  stop: ((process: AgentBackgroundProcess) => Promise<void>) | undefined;
+}) {
   const { t } = useText();
+  const [stopping, setStopping] = createSignal(false);
+  const [failure, setFailure] = createSignal("");
+  const stop = async () => {
+    setStopping(true);
+    setFailure("");
+    try {
+      await props.stop?.(props.process);
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error));
+    } finally {
+      setStopping(false);
+    }
+  };
   const duration = useDuration();
   const exitCode = () =>
     props.process.exitCode === null ? null : t("agent.background.exitCode", { code: props.process.exitCode });
@@ -714,6 +733,26 @@ function ProcessItem(props: { process: AgentBackgroundProcess; now: number }) {
             {(output) => <pre class="background-activity-code background-activity-output">{output()}</pre>}
           </Show>
         </DetailBlock>
+      </Show>
+      <Show when={props.stop !== undefined && props.process.status === "running"}>
+        <div class="background-activity-actions">
+          <Button
+            type="button"
+            variant="destructive-ghost"
+            size="sm"
+            class="background-activity-stop"
+            disabled={stopping()}
+            onClick={() => void stop()}
+          >
+            {stopping() ? t("agent.background.stopping") : t("agent.background.stopCommand")}
+          </Button>
+        </div>
+        <Show when={failure()}>
+          <p class="background-activity-error" role="alert">
+            <TriangleAlert aria-hidden="true" />
+            {t("agent.background.stopCommandFailed", { error: failure() })}
+          </p>
+        </Show>
       </Show>
     </ActivityItem>
   );
