@@ -660,7 +660,7 @@ export const messages = defineMessages("server", {
   "server.desktop.lockedDescriptionWindows":
     "Off by default. When on, the owner of this server can also see and control the lock screen and the administrator prompts of this PC, and send Ctrl+Alt+Del. Admins, members and guests cannot. CodeBot installs a Windows service that runs only when a remote session needs it. Windows asks for administrator approval. For Ctrl+Alt+Del it also sets the Windows policy that lets a service send it; turning this off restores the policy. After an app update, CodeBot updates this part by itself. After a restart or a sign-out, sign in at the PC first.",
   "server.desktop.lockedDescriptionMac":
-    "Off by default. When on, remote desktop also shows the macOS login window when this Mac switches to it while you stay signed in (Switch User). macOS asks for an administrator password to install a login window helper. The normal lock screen, a Mac after a restart or a sign-out, and the FileVault unlock screen stay out of reach.",
+    "Off by default. When on, the owner of this server can also see and control the lock screen of this Mac and type the password there. Admins, members and guests cannot. CodeBot stores no password. After the unlock, the Mac stays open for a person in the room, so lock it when you are done. After a restart or a sign-out, sign in at the Mac first.",
   "server.desktop.lockedUpdate":
     "The locked-screen helper is older than this app. Update it so that remote desktop keeps working while this computer is locked.",
   "server.desktop.lockedUpdateWindows":

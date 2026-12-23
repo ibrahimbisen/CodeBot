@@ -136,9 +136,10 @@ pub trait ScreenPort: Send + Sync {
     }
     /// The change count of the clipboard (it changes with each copy).
     fn clipboard_count(&self) -> BoxFuture<'_, i64>;
-    /// The login session of this computer shows the lock screen now, so the screen cannot be captured. The host then
-    /// tells the viewer, and it streams again when the session unlocks. It never tries to pass the lock screen. A
-    /// platform that cannot tell answers false.
+    /// The login session of this computer shows the lock screen now. The host then stops the normal stream and input.
+    /// The owner gets the lock screen through the `secure_*` methods when the port can show it (`secure_screen`), and
+    /// types the password there; everybody else gets a text until the session unlocks. A platform that cannot tell
+    /// answers false.
     fn screen_locked(&self) -> bool {
         false
     }
@@ -148,6 +149,10 @@ pub trait ScreenPort: Send + Sync {
     fn locked_message_for(&self, owner: bool) -> Option<String> {
         let _ = owner;
         self.locked_message()
+    }
+    /// What the owner reads when the lock screen gives no picture.
+    fn secure_picture_missing(&self) -> Option<String> {
+        None
     }
     fn lock_part_notice(&self) -> Option<String> {
         None
@@ -1466,7 +1471,9 @@ async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
                     if let Some(moving) = held_move.take() {
                         let _ = player.play(moving).await;
                     }
-                    if port.secure_screen() {
+                    // Nothing that a viewer pastes while the screen is locked goes to the clipboard: it can be the
+                    // password.
+                    if port.secure_screen() || port.screen_locked() {
                         let typed: String = text.chars().take(MAX_TEXT_INPUT).collect();
                         let _ = player.play(json!({ "type": "text", "text": typed })).await;
                         continue;
