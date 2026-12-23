@@ -7,6 +7,7 @@ import {
   fields,
   identifier,
   list,
+  nullable,
   type OptionalRouteCodec,
   oneOf,
   string,
@@ -17,6 +18,12 @@ export const VISITING_AGENTS_CAPABILITY = "visiting-agents-v1";
 export const VISITING_AGENTS_ROUTES = {
   channel: "/v1/channels/visiting",
 } as const;
+
+const LOOK = {
+  avatarSeed: string(128),
+  avatarHue: nullable(count),
+  avatarColor: string(7),
+};
 
 export const VISITING_AGENTS_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   [
@@ -35,6 +42,7 @@ export const VISITING_AGENTS_CODECS: ReadonlyMap<string, OptionalRouteCodec> = n
           status: oneOf("ready", "limit", "paused"),
           askId: identifier,
           text: string(8_000),
+          ...LOOK,
         },
       ),
       fields(
@@ -43,18 +51,22 @@ export const VISITING_AGENTS_CODECS: ReadonlyMap<string, OptionalRouteCodec> = n
           canTrust: boolean,
           trusted: list(identifier, CHANNEL_PEOPLE_LIMIT),
           agents: list(
-            fields({
-              agentId: identifier,
-              name: string(120),
-              ownerMemberId: identifier,
-              ownerName: string(120),
-              state: oneOf(...VISITING_AGENT_STATES),
-              waiting: count,
-            }),
+            fields(
+              {
+                agentId: identifier,
+                name: string(120),
+                ownerMemberId: identifier,
+                ownerName: string(120),
+                state: oneOf(...VISITING_AGENT_STATES),
+                waiting: count,
+              },
+              LOOK,
+            ),
             VISITING_AGENTS_LIMIT,
           ),
         },
         {
+          former: list(fields({ agentId: identifier }, LOOK), 32),
           agentId: identifier,
           ask: fields({
             askId: identifier,

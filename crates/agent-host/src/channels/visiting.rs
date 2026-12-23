@@ -42,6 +42,40 @@ struct Agent {
     name: String,
     owner_member_id: String,
     owner_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    look: Option<Look>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Look {
+    pub avatar_seed: String,
+    #[serde(default)]
+    pub avatar_hue: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_color: Option<String>,
+}
+
+impl Look {
+    pub fn read(value: &Value) -> Option<Self> {
+        let text = |key: &str| value.get(key).and_then(Value::as_str);
+        let avatar_seed = text("avatarSeed")
+            .filter(|seed| !seed.is_empty() && seed.len() <= 128 && seed.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, ':' | '-')))?
+            .to_string();
+        let avatar_hue = value.get("avatarHue").and_then(|hue| hue.as_u64()).filter(|hue| *hue < 360).map(serde_json::Number::from);
+        let avatar_color = text("avatarColor")
+            .filter(|color| color.len() == 7 && color.strip_prefix('#').is_some_and(|hex| hex.chars().all(|c| c.is_ascii_digit() || matches!(c, 'a'..='f'))))
+            .map(str::to_string);
+        Some(Self { avatar_seed, avatar_hue, avatar_color })
+    }
+
+    fn put(&self, into: &mut Value) {
+        into["avatarSeed"] = json!(self.avatar_seed);
+        into["avatarHue"] = json!(self.avatar_hue);
+        if let Some(color) = &self.avatar_color {
+            into["avatarColor"] = json!(color);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -65,7 +99,11 @@ struct Chat {
     trusted: Vec<String>,
     agents: Vec<Agent>,
     asks: Vec<Ask>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    former: Vec<(String, Look)>,
 }
+
+const FORMER_LOOKS: usize = 32;
 
 type Book = std::collections::BTreeMap<String, Chat>;
 
@@ -87,9 +125,9 @@ pub struct VisitingState {
 pub enum Action {
     List,
     Trust { member_id: String, may_bring: bool },
-    Add { name: String },
+    Add { name: String, look: Option<Look> },
     Remove { agent_id: String },
-    Work { agent_id: String, status: String },
+    Work { agent_id: String, status: String, look: Option<Look> },
     Answer { agent_id: String, ask_id: String, text: Option<String> },
 }
 
@@ -98,9 +136,21 @@ impl Action {
         match self {
             Action::List => json!({ "channelId": channel_id, "action": "list" }),
             Action::Trust { member_id, may_bring } => json!({ "channelId": channel_id, "action": "trust", "memberId": member_id, "mayBring": may_bring }),
-            Action::Add { name } => json!({ "channelId": channel_id, "action": "add", "name": name }),
+            Action::Add { name, look } => {
+                let mut value = json!({ "channelId": channel_id, "action": "add", "name": name });
+                if let Some(look) = look {
+                    look.put(&mut value);
+                }
+                value
+            }
             Action::Remove { agent_id } => json!({ "channelId": channel_id, "action": "remove", "agentId": agent_id }),
-            Action::Work { agent_id, status } => json!({ "channelId": channel_id, "action": "work", "agentId": agent_id, "status": status }),
+            Action::Work { agent_id, status, look } => {
+                let mut value = json!({ "channelId": channel_id, "action": "work", "agentId": agent_id, "status": status });
+                if let Some(look) = look {
+                    look.put(&mut value);
+                }
+                value
+            }
             Action::Answer { agent_id, ask_id, text } => {
                 let mut value = json!({ "channelId": channel_id, "action": "answer", "agentId": agent_id, "askId": ask_id });
                 if let Some(text) = text {
@@ -123,11 +173,15 @@ pub fn parse(value: &Value) -> AgentResult<(String, Action)> {
             member_id: id("memberId").ok_or_else(invalid)?,
             may_bring: object.get("mayBring").and_then(Value::as_bool).ok_or_else(invalid)?,
         },
-        Some("add") => Action::Add { name: object.get("name").and_then(Value::as_str).filter(|name| name.len() <= 800).ok_or_else(invalid)?.to_string() },
+        Some("add") => Action::Add {
+            name: object.get("name").and_then(Value::as_str).filter(|name| name.len() <= 800).ok_or_else(invalid)?.to_string(),
+            look: Look::read(value),
+        },
         Some("remove") => Action::Remove { agent_id: id("agentId").ok_or_else(invalid)? },
         Some("work") => Action::Work {
             agent_id: id("agentId").ok_or_else(invalid)?,
             status: object.get("status").and_then(Value::as_str).filter(|status| matches!(*status, "ready" | "limit" | "paused")).ok_or_else(invalid)?.to_string(),
+            look: Look::read(value),
         },
         Some("answer") => Action::Answer {
             agent_id: id("agentId").ok_or_else(invalid)?,
@@ -259,14 +313,29 @@ fn shown_agents(host: &AgentHost, chat: &Chat) -> Vec<Value> {
     chat.agents
         .iter()
         .map(|agent| {
-            json!({
+            let mut shown = json!({
                 "agentId": agent.agent_id,
                 "name": agent.name,
                 "ownerMemberId": agent.owner_member_id,
                 "ownerName": agent.owner_name,
                 "state": state_of(host, chat, agent, now),
                 "waiting": chat.asks.iter().filter(|ask| ask.agent_id == agent.agent_id).count(),
-            })
+            });
+            if let Some(look) = &agent.look {
+                look.put(&mut shown);
+            }
+            shown
+        })
+        .collect()
+}
+
+fn former_looks(chat: &Chat) -> Vec<Value> {
+    chat.former
+        .iter()
+        .map(|(agent_id, look)| {
+            let mut shown = json!({ "agentId": agent_id });
+            look.put(&mut shown);
+            shown
         })
         .collect()
 }
@@ -304,6 +373,10 @@ fn expire(host: &AgentHost, chat: &mut Chat, now: i64) {
 
 fn drop_agents(host: &AgentHost, chat: &mut Chat, gone: impl Fn(&Agent) -> bool) {
     let ids: HashSet<String> = chat.agents.iter().filter(|agent| gone(agent)).map(|agent| agent.agent_id.clone()).collect();
+    let left = chat.agents.iter().filter(|agent| ids.contains(&agent.agent_id));
+    chat.former.extend(left.filter_map(|agent| Some((agent.agent_id.clone(), agent.look.clone()?))));
+    let extra = chat.former.len().saturating_sub(FORMER_LOOKS);
+    chat.former.drain(..extra);
     chat.agents.retain(|agent| !ids.contains(&agent.agent_id));
     chat.asks.retain(|ask| !ids.contains(&ask.agent_id));
     host.channels().visiting.live.lock().unwrap_or_else(PoisonError::into_inner).retain(|id, _| !ids.contains(id));
@@ -343,8 +416,8 @@ pub async fn act(host: &Arc<AgentHost>, actor: Value, channel_id: &str, action: 
                 Ok(())
             })?;
         }
-        Action::Add { name } => {
-            let agent_id = add(host, &channel, &viewer.id, field(&actor, "name"), &name)?;
+        Action::Add { name, look } => {
+            let agent_id = add(host, &channel, &viewer.id, field(&actor, "name"), &name, look)?;
             extra["agentId"] = json!(agent_id);
         }
         Action::Remove { agent_id } => with_book(host, |book| {
@@ -356,8 +429,16 @@ pub async fn act(host: &Arc<AgentHost>, actor: Value, channel_id: &str, action: 
             drop_agents(host, chat, |agent| agent.agent_id == agent_id);
             Ok(())
         })?,
-        Action::Work { agent_id, status } => {
+        Action::Work { agent_id, status, look } => {
             if owns(host, channel_id, &agent_id, &viewer.id)? {
+                if let Some(look) = look {
+                    with_book(host, |book| {
+                        if let Some(agent) = book.get_mut(channel_id).and_then(|chat| chat.agents.iter_mut().find(|agent| agent.agent_id == agent_id)) {
+                            agent.look = Some(look);
+                        }
+                        Ok(())
+                    })?;
+                }
                 let ask = work(host, &channel, &agent_id, &status).await?;
                 if let Some(ask) = ask {
                     extra["ask"] = ask;
@@ -379,6 +460,7 @@ pub async fn act(host: &Arc<AgentHost>, actor: Value, channel_id: &str, action: 
             "canTrust": viewer.owner,
             "trusted": if viewer.owner { chat.trusted.clone() } else { Vec::new() },
             "agents": shown_agents(host, chat),
+            "former": former_looks(chat),
         }))
     })?;
     if let (Some(shown), Some(extra)) = (shown.as_object_mut(), extra.as_object()) {
@@ -393,7 +475,7 @@ fn owns(host: &AgentHost, channel_id: &str, agent_id: &str, member_id: &str) -> 
     })
 }
 
-fn add(host: &Arc<AgentHost>, channel: &Value, member_id: &str, member_name: &str, name: &str) -> AgentResult<String> {
+fn add(host: &Arc<AgentHost>, channel: &Value, member_id: &str, member_name: &str, name: &str, look: Option<Look>) -> AgentResult<String> {
     let channel_id = field(channel, "id");
     if channel["archived"] == true {
         return Err(AgentError::text("error.backend.channelArchived"));
@@ -420,7 +502,7 @@ fn add(host: &Arc<AgentHost>, channel: &Value, member_id: &str, member_name: &st
         if chat.agents.len() >= AGENTS_OF_CHAT || chat.agents.iter().filter(|agent| agent.owner_member_id == member_id).count() >= AGENTS_OF_PERSON {
             return Err(AgentError::text("error.chat.visitingLimit"));
         }
-        chat.agents.push(Agent { agent_id: agent_id.clone(), name: name.clone(), owner_member_id: member_id.to_string(), owner_name });
+        chat.agents.push(Agent { agent_id: agent_id.clone(), name: name.clone(), owner_member_id: member_id.to_string(), owner_name, look });
         Ok(())
     })?;
     live(host, &agent_id, |live| {

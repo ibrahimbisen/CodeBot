@@ -496,7 +496,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     ...(filesServer() && filesSource() ? (["files"] as const) : []),
     ...(explorerAgentId() ? (["explorer", "git"] as const) : []),
     ...(props.agent && !channel && props.threads ? (["threads"] as const) : []),
-    ...((props.agent || channel) && !channel?.guest ? (["settings"] as const) : []),
+    ...(props.agent || channel ? (["settings"] as const) : []),
     ...(props.agent && !channel && sideQuestionAvailable() ? (["question"] as const) : []),
   ]);
   const panelSubagent = createMemo(() => {

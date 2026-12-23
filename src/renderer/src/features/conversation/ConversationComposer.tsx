@@ -1265,6 +1265,7 @@ export function ConversationComposer() {
               onSideQuestion={askSideQuestion()}
               onVoice={openVoiceConversation()}
               newChat={newChatMenuItem()}
+              onBringAgent={channel?.bringAgent?.()}
             />
             <div class="composer-primary-actions">
               <Show when={planOn() ? planChat() : undefined}>

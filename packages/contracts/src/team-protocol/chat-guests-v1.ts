@@ -2,6 +2,7 @@ import { CHANNEL_INVITE_LIMIT, CHANNEL_PEOPLE_LIMIT } from "../ipc-chat-channels
 import {
   adminRoute,
   boolean,
+  count,
   empty,
   fields,
   identifier,
@@ -96,14 +97,25 @@ export const CHAT_GUESTS_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new M
     CHAT_GUESTS_ROUTES.view,
     adminRoute(
       empty,
-      fields({
-        channelId: identifier,
-        memberId: identifier,
-        chatName: string(200),
-        hostName: string(120),
-        mayAskAgents: boolean,
-        agents: list(fields({ id: identifier, name: string(200) }), 100),
-      }),
+      fields(
+        {
+          channelId: identifier,
+          memberId: identifier,
+          chatName: string(200),
+          hostName: string(120),
+          mayAskAgents: boolean,
+          agents: list(fields({ id: identifier, name: string(200) }), 100),
+        },
+        {
+          looks: list(
+            fields(
+              { id: identifier, avatarSeed: string(128), avatarHue: nullable(count) },
+              { avatarColor: string(7), avatarUrl: string(2048) },
+            ),
+            100,
+          ),
+        },
+      ),
     ),
   ],
 ]);

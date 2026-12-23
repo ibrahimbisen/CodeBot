@@ -7,7 +7,7 @@ export function useSidePanelToggle(): () => SidePanelToggleProps | undefined {
   const { actingBrowserControl, browserControlAgent, channel, sidePanelOpen, toggleSidePanel } =
     useConversationViewScope();
   return () =>
-    channel?.readOnly() || channel?.guest
+    channel?.readOnly()
       ? undefined
       : {
           open: sidePanelOpen(),

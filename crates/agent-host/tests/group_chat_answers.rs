@@ -635,12 +635,12 @@ impl World {
     async fn bring(&self, name: &str) -> String {
         self.host.services().install_host(Arc::new(PatOwns));
         self.visiting("pat", Action::Trust { member_id: "sam".into(), may_bring: true }).await;
-        let added = self.visiting("sam", Action::Add { name: name.into() }).await;
+        let added = self.visiting("sam", Action::Add { name: name.into(), look: None }).await;
         added["agentId"].as_str().unwrap().to_string()
     }
 
     async fn work(&self, agent: &str, status: &str) -> Value {
-        self.visiting("sam", Action::Work { agent_id: agent.into(), status: status.into() }).await["ask"].clone()
+        self.visiting("sam", Action::Work { agent_id: agent.into(), status: status.into(), look: None }).await["ask"].clone()
     }
 
     async fn says(&self, agent: &str, ask: &Value, text: &str) {
