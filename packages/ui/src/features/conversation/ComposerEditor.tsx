@@ -33,6 +33,7 @@ import type {
 import { useText } from "../../text";
 import { AgentAvatar } from "../agents/AgentAvatar";
 import { GroupPersonAvatar } from "../channels/GroupChatParts";
+import { type ShortcutChord, shortcutMatches } from "../settings/keyboard-shortcuts";
 import { AnchoredTooltip } from "./AnchoredTooltip";
 import { AttachmentReferenceVisual } from "./AttachmentReference";
 import {
@@ -134,8 +135,8 @@ interface ComposerEditorProps {
   onHistory?:
     | ((direction: "previous" | "next", value: string, caretAtStart: boolean) => string | undefined)
     | undefined;
-  /** Mod+S. Returns the text to show (for example "" after the draft was stashed), or undefined to do nothing. */
   onStash?: ((value: string) => string | undefined) | undefined;
+  stashShortcut?: ShortcutChord | null | undefined;
   onSteer?: (() => void) | undefined;
   onSteerQueued?: (() => void) | undefined;
   sendShortcut?: SendShortcut | undefined;
@@ -1225,11 +1226,17 @@ export function ComposerEditor(props: ComposerEditorProps) {
     return true;
   }
 
+  function isSavePageKey(event: KeyboardEvent): boolean {
+    if (event.key.toLocaleLowerCase() !== "s" || event.altKey || event.shiftKey) return false;
+    return event.metaKey || event.ctrlKey;
+  }
+
   function handleStashKey(event: KeyboardEvent): boolean {
-    if (!editor || !props.onStash || event.key.toLocaleLowerCase() !== "s") return false;
-    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return false;
+    if (!editor) return false;
+    const stashes = props.stashShortcut ? shortcutMatches(event, props.stashShortcut) : false;
+    if (!stashes && !isSavePageKey(event)) return false;
     event.preventDefault();
-    if (event.repeat) return true;
+    if (!stashes || event.repeat || !props.onStash) return true;
     const next = props.onStash(serializeEditor(editor));
     if (next !== undefined) replaceEditorValue(next);
     return true;

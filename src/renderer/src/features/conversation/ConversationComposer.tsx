@@ -61,6 +61,7 @@ import { usesTouchLayout } from "@codebot/ui/utils";
 import { createEffect, createMemo, createSignal, createStore, Loading, lazy, Show, snapshot } from "solid-js";
 import { appPort } from "../../app-port";
 import { reportErrorBanner, reportNotification } from "../../error-reports";
+import { currentShortcut, shortcutLabel } from "../../keyboard-shortcut-preference";
 import { deviceSendShortcut, sendShortcutAriaKey, sendShortcutHintKey } from "../../send-shortcut-preference";
 import { readableAgentError } from "../agents/agent-error-text";
 import { folderAccessError, folderPrivacyPane } from "../agents/folder-access";
@@ -395,12 +396,12 @@ export function ConversationComposer() {
     props.agent && props.onClearAgentContext ? { agent: props.agent, start: props.onClearAgentContext } : undefined;
   const promptScope = () => currentChatConversationKey() ?? "";
   const promptHistory = createPromptHistoryBrowser(promptScope);
-  // Mod+S: a draft with text goes to the stash and the box clears; an empty box takes the newest stashed draft back.
+  const stashShortcut = () => currentShortcut("stashDraft");
   const stashDraft = (value: string): string | undefined => {
     if (value.trim()) {
       if (!pushPromptStash(value)) return undefined;
       promptHistory.reset();
-      toast.success(t("composer.stash.saved", { shortcut: props.platform === "darwin" ? "⌘S" : "Ctrl+S" }));
+      toast.success(t("composer.stash.saved", { shortcut: shortcutLabel("stashDraft", t) }));
       return "";
     }
     return popPromptStash();
@@ -1216,6 +1217,7 @@ export function ConversationComposer() {
               onSubmit={submitOrStartNewChat}
               onHistory={editingDeliveryId() ? undefined : promptHistory.navigate}
               onStash={editingDeliveryId() ? undefined : stashDraft}
+              stashShortcut={stashShortcut()}
               onSteer={steerOnTab()}
               onSteerQueued={steers() ? steerHold.steerNext() : sendNextQueuedNow()}
               sendShortcut={deviceSendShortcut(props.platform)}
@@ -1281,7 +1283,7 @@ export function ConversationComposer() {
                   </Button>
                 )}
               </Show>
-              <Show when={promptStash().length > 0 && !editingDeliveryId()}>
+              <Show when={stashShortcut() && promptStash().length > 0 && !editingDeliveryId()}>
                 <Button
                   variant="ghost"
                   size="sm"

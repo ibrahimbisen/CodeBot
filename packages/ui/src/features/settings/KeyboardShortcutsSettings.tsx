@@ -19,15 +19,16 @@ import {
   type FixedShortcut,
   fixedShortcutChords,
   fixedShortcuts,
+  isSameBinding,
   resolveShortcut,
   SHORTCUT_COMMANDS,
+  SHORTCUT_DESCRIPTIONS,
   SHORTCUT_TITLES,
   type ShortcutChord,
   type ShortcutCommand,
   type ShortcutEnvironment,
   type ShortcutOverrides,
   type ShortcutRefusal,
-  sameShortcut,
   shortcutCodeOfEvent,
   shortcutCommands,
   shortcutRefusal,
@@ -66,7 +67,12 @@ function ShortcutRow(props: ShortcutRowProps): JSX.Element {
   const keysId = `keyboard-shortcut-keys-${createUniqueId()}`;
   const title = () => t(SHORTCUT_TITLES[props.command]);
   const current = () => resolveShortcut(props.command, props.overrides, props.environment);
-  const isDefault = () => sameShortcut(current(), defaultShortcut(props.command, props.environment));
+  const isDefault = () => isSameBinding(current(), defaultShortcut(props.command, props.environment));
+  const description = () => SHORTCUT_DESCRIPTIONS[props.command];
+  const currentText = () => {
+    const key = current();
+    return key ? shortcutText(key, props.environment.platform, t) : t("shortcut.command.off");
+  };
   const refusedState = () => (refusal() === null ? undefined : "true");
   const recordingState = () => (recording() ? "true" : "false");
 
@@ -100,8 +106,8 @@ function ShortcutRow(props: ShortcutRowProps): JSX.Element {
       return;
     }
     stop();
-    if (sameShortcut(chord, current())) return;
-    props.onChange(sameShortcut(chord, defaultShortcut(props.command, props.environment)) ? null : chord);
+    if (isSameBinding(chord, current())) return;
+    props.onChange(isSameBinding(chord, defaultShortcut(props.command, props.environment)) ? null : chord);
   };
   const up = (event: KeyboardEvent) => {
     swallow(event);
@@ -112,12 +118,8 @@ function ShortcutRow(props: ShortcutRowProps): JSX.Element {
   };
 
   const reset = () => {
-    const refused = shortcutRefusal(
-      props.command,
-      defaultShortcut(props.command, props.environment),
-      props.overrides,
-      props.environment,
-    );
+    const fallback = defaultShortcut(props.command, props.environment);
+    const refused = fallback && shortcutRefusal(props.command, fallback, props.overrides, props.environment);
     if (refused) setRefusal(refused);
     else props.onChange(null);
   };
@@ -150,6 +152,7 @@ function ShortcutRow(props: ShortcutRowProps): JSX.Element {
     <Item data-settings-row={SHORTCUT_TITLES[props.command]} class="settings-modal-row">
       <ItemContent>
         <ItemTitle>{title()}</ItemTitle>
+        <Show when={description()}>{(key) => <ItemDescription>{t(key())}</ItemDescription>}</Show>
         <Show when={refusal()}>
           {(value) => (
             <ItemDescription class="keyboard-shortcut-refusal" role="alert">
@@ -161,7 +164,7 @@ function ShortcutRow(props: ShortcutRowProps): JSX.Element {
       <ItemActions>
         <div class="keyboard-shortcut-recorder" ref={recorder}>
           <span id={keysId} class="sr-only">
-            {shortcutText(current(), props.environment.platform, t)}
+            {currentText()}
           </span>
           <Show when={!isDefault() && !recording()}>
             <Button variant="ghost" size="sm" type="button" onClick={reset}>
@@ -183,10 +186,17 @@ function ShortcutRow(props: ShortcutRowProps): JSX.Element {
             <Show
               when={recording()}
               fallback={
-                <TalkKeyCaps
-                  binding={{ key: current(), platform: props.environment.platform }}
-                  class="keyboard-shortcut-caps"
-                />
+                <Show
+                  when={current()}
+                  fallback={<span class="keyboard-shortcut-prompt">{t("shortcut.command.off")}</span>}
+                >
+                  {(key) => (
+                    <TalkKeyCaps
+                      binding={{ key: key(), platform: props.environment.platform }}
+                      class="keyboard-shortcut-caps"
+                    />
+                  )}
+                </Show>
               }
             >
               <Show

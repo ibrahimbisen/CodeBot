@@ -73,7 +73,7 @@ export function resetShortcuts(): void {
   setOverridesSignal({});
 }
 
-function currentShortcut(command: ShortcutCommand): ShortcutChord {
+export function currentShortcut(command: ShortcutCommand): ShortcutChord | null {
   return resolveShortcut(command, overrides(), shortcutEnvironment());
 }
 
@@ -82,5 +82,6 @@ export function matchesShortcut(event: ShortcutKeyEvent, command: ShortcutComman
 }
 
 export function shortcutLabel(command: ShortcutCommand, translate: (key: AppTextKey) => string): string {
-  return shortcutText(currentShortcut(command), shortcutEnvironment().platform, translate);
+  const key = currentShortcut(command);
+  return key ? shortcutText(key, shortcutEnvironment().platform, translate) : "";
 }

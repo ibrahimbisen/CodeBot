@@ -26,6 +26,7 @@ export const SHORTCUT_COMMANDS = [
   "closePanel",
   "openCommandMenu",
   "toggleTerminal",
+  "stashDraft",
 ] as const;
 
 export type ShortcutCommand = (typeof SHORTCUT_COMMANDS)[number];
@@ -62,7 +63,7 @@ function both(code: string, modifiers: ShortcutModifiers): { mac: ShortcutChord;
   return { mac: chord(code, modifiers, true), other: chord(code, modifiers, false) };
 }
 
-const DEFAULTS: Record<ShortcutCommand, ShortcutDefaults> = {
+const DEFAULTS: Record<ShortcutCommand, ShortcutDefaults | null> = {
   newThread: both("KeyO", { primary: true, shift: true }),
   previousThread: both("ArrowUp", { alt: true, shift: true }),
   nextThread: both("ArrowDown", { alt: true, shift: true }),
@@ -80,6 +81,7 @@ const DEFAULTS: Record<ShortcutCommand, ShortcutDefaults> = {
   closePanel: both("KeyX", { primary: true, shift: true }),
   openCommandMenu: both("KeyP", { primary: true, shift: true }),
   toggleTerminal: both("Backquote", { ctrl: true }),
+  stashDraft: null,
 };
 
 export const SHORTCUT_TITLES: Record<ShortcutCommand, AppTextKey> = {
@@ -100,6 +102,11 @@ export const SHORTCUT_TITLES: Record<ShortcutCommand, AppTextKey> = {
   closePanel: "shortcut.command.closePanel",
   openCommandMenu: "shortcut.command.openCommandMenu",
   toggleTerminal: "shortcut.command.toggleTerminal",
+  stashDraft: "shortcut.command.stashDraft",
+};
+
+export const SHORTCUT_DESCRIPTIONS: Partial<Record<ShortcutCommand, AppTextKey>> = {
+  stashDraft: "shortcut.command.stashDraft.description",
 };
 
 const DESKTOP_ONLY_COMMANDS: ReadonlySet<ShortcutCommand> = new Set([
@@ -136,7 +143,6 @@ export type FixedShortcut =
   | "nextThread"
   | "openSettings"
   | "steerQueued"
-  | "stashDraft"
   | "findNext"
   | "quoteSelection"
   | "closeTab"
@@ -161,7 +167,6 @@ export const FIXED_SHORTCUT_TITLES: Record<FixedShortcut, AppTextKey> = {
   quit: "shortcut.command.quit",
   openSettings: "settings.shortcuts.command.openSettings",
   steerQueued: "settings.shortcuts.command.steerQueued",
-  stashDraft: "shortcut.command.stashDraft",
   stopAllAgents: "settings.shortcuts.command.stopAllAgents",
   switchServer: "settings.shortcuts.command.switchServer",
   zoom: "settings.shortcuts.command.zoom",
@@ -173,7 +178,6 @@ export function fixedShortcuts(environment: ShortcutEnvironment): readonly Fixed
     "nextThread",
     "openSettings",
     "steerQueued",
-    "stashDraft",
     "findNext",
     "quoteSelection",
   ];
@@ -208,7 +212,6 @@ export function fixedShortcutChords(fixed: FixedShortcut, environment: ShortcutE
   if (fixed === "reload") return [primary("KeyR")];
   if (fixed === "fullScreen") return [mac ? chord("KeyF", { ctrl: true, meta: true }, mac) : chord("F11", {}, mac)];
   if (fixed === "quit") return [primary("KeyQ")];
-  if (fixed === "stashDraft") return [primary("KeyS")];
   if (fixed === "openSettings") return [primary("Comma")];
   if (fixed === "steerQueued") return [chord("Enter", { alt: true }, mac)];
   if (fixed === "stopAllAgents") return [primary("Period")];
@@ -216,8 +219,9 @@ export function fixedShortcutChords(fixed: FixedShortcut, environment: ShortcutE
   return [primary("Equal"), primary("Minus"), primary("Digit0")];
 }
 
-export function defaultShortcut(command: ShortcutCommand, environment: ShortcutEnvironment): ShortcutChord {
+export function defaultShortcut(command: ShortcutCommand, environment: ShortcutEnvironment): ShortcutChord | null {
   const defaults = DEFAULTS[command];
+  if (!defaults) return null;
   return environment.platform === "darwin" ? defaults.mac : defaults.other;
 }
 
@@ -225,7 +229,7 @@ export function resolveShortcut(
   command: ShortcutCommand,
   overrides: ShortcutOverrides,
   environment: ShortcutEnvironment,
-): ShortcutChord {
+): ShortcutChord | null {
   return overrides[command] ?? defaultShortcut(command, environment);
 }
 
@@ -292,6 +296,11 @@ export function isReservedShortcut(key: ShortcutChord, environment: ShortcutEnvi
 
 export const sameShortcut = sameTalkKey;
 
+export function isSameBinding(first: ShortcutChord | null, second: ShortcutChord | null): boolean {
+  if (!first || !second) return first === second;
+  return sameShortcut(first, second);
+}
+
 export function withShortcut(
   overrides: ShortcutOverrides,
   command: ShortcutCommand,
@@ -321,8 +330,8 @@ export function shortcutRefusal(
   const owner = SHORTCUT_COMMANDS.find(
     (other) =>
       other !== command &&
-      [resolveShortcut(other, overrides, environment), ...alternateShortcuts(other, environment)].some((taken) =>
-        sameShortcut(taken, key),
+      [resolveShortcut(other, overrides, environment), ...alternateShortcuts(other, environment)].some(
+        (taken) => taken !== null && sameShortcut(taken, key),
       ),
   );
   return owner ? { kind: "taken", command: owner } : null;
@@ -381,7 +390,8 @@ export function commandMatches(
   overrides: ShortcutOverrides,
   environment: ShortcutEnvironment,
 ): boolean {
-  if (shortcutMatches(event, resolveShortcut(command, overrides, environment))) return true;
+  const bound = resolveShortcut(command, overrides, environment);
+  if (bound && shortcutMatches(event, bound)) return true;
   return alternateShortcuts(command, environment).some(
     (key) => shortcutMatches(event, key) && !Object.values(overrides).some((override) => sameShortcut(override, key)),
   );
