@@ -18,6 +18,7 @@ use x11_dl::xlib::{self, Xlib};
 use super::geometry::Rect;
 
 const SHAPE_INPUT: i32 = 2;
+const REMAP_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
 const EWMH_SOURCE_PAGER_OR_TOOL: i64 = 2;
 const XWAYLAND_FILES: [(&str, &str); 2] = [("agent-dock", "agent-dock-xwayland"), ("dynamic-island", "dynamic-island-xwayland")];
 
@@ -109,16 +110,15 @@ fn map_again_as_overlay(window: &gtk::ApplicationWindow) {
         return;
     }
     let done = std::cell::Cell::new(false);
-    window.connect_map_event(move |window, _| {
+    window.connect_map(move |window| {
         if !done.replace(true) {
             let window = window.clone();
-            gtk::glib::idle_add_local_once(move || {
+            gtk::glib::timeout_add_local_once(REMAP_DELAY, move || {
                 if window.is_visible() {
                     map_again(&window);
                 }
             });
         }
-        gtk::glib::Propagation::Proceed
     });
 }
 
