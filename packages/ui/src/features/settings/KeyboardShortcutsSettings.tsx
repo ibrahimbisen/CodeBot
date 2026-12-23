@@ -29,6 +29,7 @@ import {
   type ShortcutRefusal,
   sameShortcut,
   shortcutCodeOfEvent,
+  shortcutCommands,
   shortcutRefusal,
   shortcutText,
 } from "./keyboard-shortcuts";
@@ -245,7 +246,7 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
         }
       >
         <ItemGroup class="settings-modal-card">
-          <For each={SHORTCUT_COMMANDS}>
+          <For each={shortcutCommands(props.environment)}>
             {(command) => (
               <ShortcutRow
                 command={command}

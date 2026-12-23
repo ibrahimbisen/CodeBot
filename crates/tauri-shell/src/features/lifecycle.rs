@@ -173,7 +173,14 @@ pub fn on_reopen(app: &AppHandle) {
     }
     match app.get_webview_window(shell::MAIN_LABEL) {
         Some(window) => show_main_window(app, &window),
-        None => reopen_main_window(app),
+        None => match app.get_window(shell::MAIN_LABEL) {
+            Some(window) => {
+                let _ = app.show();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            None => reopen_main_window(app),
+        },
     }
 }
 

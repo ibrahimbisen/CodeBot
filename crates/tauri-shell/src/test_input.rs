@@ -39,6 +39,8 @@ pub enum InputEvent {
         code: u16,
         #[serde(default)]
         modifiers: Vec<Modifier>,
+        #[serde(default)]
+        queued: bool,
     },
     Mouse {
         phase: MousePhase,
@@ -222,7 +224,8 @@ mod macos {
         }
         for event in events {
             match event {
-                InputEvent::Key { chars, code, modifiers } => key(window, view, chars, *code, modifiers)?,
+                InputEvent::Key { chars, code, modifiers, queued: true } => queue_key(window, chars, *code, modifiers)?,
+                InputEvent::Key { chars, code, modifiers, queued: false } => key(window, view, chars, *code, modifiers)?,
                 InputEvent::Mouse { phase, x, y, modifiers } => mouse(window, view, *phase, *x, *y, modifiers)?,
             }
         }
@@ -303,6 +306,17 @@ mod macos {
             view.keyDown(&down);
         }
         view.keyUp(&up);
+        Ok(())
+    }
+
+    fn queue_key(window: &NSWindow, chars: &str, code: u16, modifiers: &[Modifier]) -> Result<(), String> {
+        let number = window.windowNumber();
+        let mtm = objc2::MainThreadMarker::new().ok_or("The input is not on the main thread.")?;
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+            let event = key_event(kind, number, chars, code, modifiers).ok_or("No key event.")?;
+            app.postEvent_atStart(&event, false);
+        }
         Ok(())
     }
 
@@ -417,9 +431,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             parsed[0],
-            InputEvent::Key { chars: "k".into(), code: 40, modifiers: vec![Modifier::Meta] }
+            InputEvent::Key { chars: "k".into(), code: 40, modifiers: vec![Modifier::Meta], queued: false }
         );
-        assert_eq!(parsed[1], InputEvent::Key { chars: "\u{1b}".into(), code: 53, modifiers: vec![] });
+        assert_eq!(parsed[1], InputEvent::Key { chars: "\u{1b}".into(), code: 53, modifiers: vec![], queued: false });
         assert_eq!(
             parsed[3],
             InputEvent::Mouse { phase: MousePhase::Drag, x: 30.0, y: 40.0, modifiers: vec![Modifier::Shift] }
@@ -433,11 +447,11 @@ mod tests {
     #[test]
     fn bad_event_lists_are_refused() {
         assert!(check_events(&[]).is_err());
-        let key = InputEvent::Key { chars: "a".into(), code: 0, modifiers: vec![] };
+        let key = InputEvent::Key { chars: "a".into(), code: 0, modifiers: vec![], queued: false };
         assert!(check_events(&vec![key.clone(); EVENT_LIMIT]).is_ok());
         assert!(check_events(&vec![key; EVENT_LIMIT + 1]).is_err());
-        assert!(check_events(&[InputEvent::Key { chars: String::new(), code: 0, modifiers: vec![] }]).is_err());
-        assert!(check_events(&[InputEvent::Key { chars: "abcde".into(), code: 0, modifiers: vec![] }]).is_err());
+        assert!(check_events(&[InputEvent::Key { chars: String::new(), code: 0, modifiers: vec![], queued: false }]).is_err());
+        assert!(check_events(&[InputEvent::Key { chars: "abcde".into(), code: 0, modifiers: vec![], queued: false }]).is_err());
         for (x, y) in [(-1.0, 0.0), (0.0, f64::NAN), (f64::INFINITY, 1.0)] {
             let mouse = InputEvent::Mouse { phase: MousePhase::Down, x, y, modifiers: vec![] };
             assert!(check_events(&[mouse]).is_err(), "{x} {y}");

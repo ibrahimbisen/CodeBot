@@ -103,16 +103,16 @@ pub fn active(label: &str) -> bool {
     with_session(label, |session| session.on()).unwrap_or(false)
 }
 
-pub fn request_toggle(window: &WebviewWindow) -> bool {
-    if with_session(window.label(), |_| ()).is_none() {
+pub fn request_toggle(app: &AppHandle, label: &str) -> bool {
+    if with_session(label, |_| ()).is_none() {
         return false;
     }
-    let _ = window.emit_to(window.label(), TOGGLE_EVENT, Value::Null);
+    let _ = app.emit_to(label, TOGGLE_EVENT, Value::Null);
     true
 }
 
 fn set_window(app: &AppHandle, label: &str, fullscreen: Option<bool>) {
-    if let (Some(fullscreen), Some(window)) = (fullscreen, app.get_webview_window(label)) {
+    if let (Some(fullscreen), Some(window)) = (fullscreen, app.get_window(label)) {
         let _ = window.set_fullscreen(fullscreen);
     }
 }

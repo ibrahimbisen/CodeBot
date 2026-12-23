@@ -1,4 +1,5 @@
 import { ServerRail } from "@codebot/ui/features/servers/ServerRail";
+import { shortcutDigit } from "@codebot/ui/features/settings/keyboard-shortcuts";
 import { onSettled, Show } from "solid-js";
 import { playActionSound } from "../../action-sounds";
 import { useLayout } from "../../layout";
@@ -13,6 +14,7 @@ export function WorkspaceServerRail() {
   onSettled(() => {
     const handleServerShortcut = (event: KeyboardEvent) => {
       const isMac = platform.appInfo()?.platform === "darwin";
+      const digit = shortcutDigit(event);
       if (
         platform.landingPreview ||
         !platform.appInfo() ||
@@ -22,11 +24,11 @@ export function WorkspaceServerRail() {
         event.altKey ||
         event.shiftKey ||
         (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) ||
-        !/^[1-9]$/.test(event.key)
+        digit === null
       ) {
         return;
       }
-      const server = orderedServers()[Number(event.key) - 1];
+      const server = orderedServers()[digit - 1];
       if (!server) return;
       event.preventDefault();
       event.stopImmediatePropagation();
