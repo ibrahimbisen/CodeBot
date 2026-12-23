@@ -31,6 +31,7 @@ pub mod agent_replies;
 pub mod notifications;
 pub mod core_watch;
 pub mod health;
+pub mod low_memory;
 pub mod page_watch;
 pub mod permissions;
 pub mod power;

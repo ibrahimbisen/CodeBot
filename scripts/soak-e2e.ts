@@ -9,7 +9,9 @@ import { World, waitForTurn } from "./server-connection-e2e/world";
 const OWNER = "Ada Owner";
 const MINUTES = Number(process.env.SOAK_MINUTES ?? "30");
 const AGENTS = Number(process.env.SOAK_AGENTS ?? "6");
-const SEND_EVERY_MS = 20_000;
+const SEND_EVERY_MS = Number(process.env.SOAK_SEND_MS ?? "20000");
+const SWITCH_CHATS = process.env.SOAK_SWITCH_CHATS !== "0";
+const FREE_FLOOR_PERCENT = 25;
 const checks = new Checks();
 const wrapper = join(mkdtempSync(join(tmpdir(), "soak-")), "codebot-tauri-shell-soak");
 writeFileSync(wrapper, `#!/bin/sh\nulimit -S -n 256\nexec "${SHELL}" "$@"\n`);
@@ -27,7 +29,82 @@ interface Row {
   answerMs: number;
   hooks: number;
   slowestHookMs: number;
+  windowMb: number;
+  mallocMb: number;
+  graphicsMb: number;
+  otherPagesMb: number;
+  dom: number;
+  intervals: number;
+  objectUrls: number;
+  framesPerSecond: number;
+  animations: number;
 }
+
+interface PageCounts {
+  dom: number;
+  intervals: number;
+  objectUrls: number;
+  frames: number;
+  animations: number;
+}
+
+const webContent = () =>
+  run("ps", ["-axo", "pid=,comm="])
+    .split("\n")
+    .filter((row) => row.endsWith("com.apple.WebKit.WebContent"))
+    .map((row) => Number(row.trim().split(/\s+/u)[0]));
+let others = new Set<number>();
+
+const megabytes = (amount: string, unit: string) =>
+  Number(amount) * (unit === "GB" ? 1024 : unit === "MB" ? 1 : unit === "KB" ? 1 / 1024 : 1 / 1048576);
+
+function footprint(pid: number): { total: number; malloc: number; graphics: number } {
+  let total = 0;
+  let malloc = 0;
+  let graphics = 0;
+  let text = "";
+  try {
+    text = run("footprint", ["-p", String(pid)]);
+  } catch {
+    return { total, malloc, graphics };
+  }
+  for (const line of text.split("\n")) {
+    const whole = /Footprint: ([\d.]+) (B|KB|MB|GB)/u.exec(line);
+    if (whole) total = megabytes(whole[1] ?? "0", whole[2] ?? "B");
+    const row = /^\s*([\d.]+) (B|KB|MB|GB)\s.*\s{3,}(\S.*)$/u.exec(line);
+    if (!row) continue;
+    const size = megabytes(row[1] ?? "0", row[2] ?? "B");
+    if (row[3] === "WebKit Malloc") malloc += size;
+    if (row[3]?.includes("(graphics)")) graphics += size;
+  }
+  return { total, malloc, graphics };
+}
+
+const COUNTERS = `async () => {
+  if (!window.__soak) {
+    const soak = (window.__soak = { intervals: new Set(), urls: new Set(), frames: 0 });
+    const every = window.setInterval.bind(window);
+    const stopEvery = window.clearInterval.bind(window);
+    window.setInterval = (...args) => { const id = every(...args); soak.intervals.add(id); return id; };
+    window.clearInterval = (id) => { soak.intervals.delete(id); stopEvery(id); };
+    const create = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (value) => { const url = create(value); soak.urls.add(url); return url; };
+    URL.revokeObjectURL = (url) => { soak.urls.delete(url); revoke(url); };
+    const frame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) => frame((at) => { soak.frames += 1; callback(at); });
+  }
+  const soak = window.__soak;
+  const frames = soak.frames;
+  soak.frames = 0;
+  return { dom: document.getElementsByTagName("*").length, intervals: soak.intervals.size, objectUrls: soak.urls.size, frames, animations: document.getAnimations().length };
+}`;
+
+const openChat = (index: number) =>
+  world.host.call(
+    `async (index) => { const rows = [...document.querySelectorAll("[data-chat-id]")]; const row = rows[index % Math.max(rows.length, 1)]; (row?.querySelector("button") ?? row)?.click(); return rows.length; }`,
+    index,
+  );
 
 function hooks(): { asked: number; slowest: number } {
   let asked = 0;
@@ -57,7 +134,31 @@ async function measure(minute: number): Promise<Row> {
     .split("\n")
     .filter((row) => row.trim() === pid).length;
   const { asked, slowest } = hooks();
-  return { minute, files, threads, memoryMb, children, answerMs, hooks: asked, slowestHookMs: slowest };
+  const pages = webContent()
+    .filter((id) => !others.has(id))
+    .map(footprint)
+    .sort((left, right) => right.total - left.total);
+  const [main = { total: 0, malloc: 0, graphics: 0 }, ...rest] = pages;
+  const counts = await world.host.call<PageCounts>(COUNTERS);
+  return {
+    minute,
+    files,
+    threads,
+    memoryMb,
+    children,
+    answerMs,
+    hooks: asked,
+    slowestHookMs: slowest,
+    windowMb: Math.round(main.total),
+    mallocMb: Math.round(main.malloc),
+    graphicsMb: Math.round(main.graphics),
+    otherPagesMb: Math.round(rest.reduce((sum, page) => sum + page.total, 0)),
+    dom: counts.dom,
+    intervals: counts.intervals,
+    objectUrls: counts.objectUrls,
+    framesPerSecond: Math.round(counts.frames / 60),
+    animations: counts.animations,
+  };
 }
 
 let passed = false;
@@ -65,6 +166,7 @@ const rows: Row[] = [];
 try {
   await waitForTurn(1);
   await world.start();
+  others = new Set(webContent());
   await world.startHost();
   await world.startPage();
   await world.addPeer(OWNER);
@@ -78,6 +180,7 @@ try {
       ),
     );
   }
+  await world.host.call<PageCounts>(COUNTERS);
   const start = Date.now();
   let next = start;
   while (Date.now() - start < MINUTES * 60_000) {
@@ -95,6 +198,12 @@ try {
       rows.push(row);
       say(JSON.stringify(row));
       next += 60_000;
+      if (SWITCH_CHATS) await openChat(rows.length);
+      const free = Number(/free percentage: (\d+)/u.exec(run("memory_pressure", ["-Q"]))?.[1] ?? "100");
+      if (free < FREE_FLOOR_PERCENT) {
+        say(`stopping: only ${free}% of the memory is free`);
+        break;
+      }
     }
     await sleep(Math.max(1_000, SEND_EVERY_MS - (Date.now() - sending)));
   }

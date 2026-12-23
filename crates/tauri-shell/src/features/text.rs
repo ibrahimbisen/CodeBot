@@ -35,6 +35,8 @@ pub const PASTE_AND_MATCH_STYLE: &str = "Paste and Match Style";
 pub const DELETE: &str = "Delete";
 pub const SELECT_ALL: &str = "Select All";
 pub const CLEAR: &str = "Clear";
+pub const LOW_MEMORY_TITLE: &str = "Your computer is almost out of memory";
+pub const LOW_MEMORY_BODY: &str = "{program} uses {size}. Close programs that you do not need.";
 pub const RENDERER_STOPPED_TITLE: &str = "CodeBot stopped working";
 pub const RENDERER_STOPPED_BODY: &str = "The window stopped several times. Your chats are saved, and your agents keep working.";
 pub const RENDERER_STOPPED_RELOAD: &str = "Reload";
@@ -72,6 +74,10 @@ pub fn recovery_body(version: &str, count: u64) -> String {
 /// `remoteDesktop.host.trayControlledBy` with `{name}`.
 pub fn remote_controlled_by(name: &str) -> String {
     REMOTE_CONTROLLED_BY.replace("{name}", name)
+}
+
+pub fn low_memory_body(program: &str, size: &str) -> String {
+    LOW_MEMORY_BODY.replace("{size}", size).replace("{program}", program)
 }
 
 #[cfg(test)]
@@ -128,6 +134,10 @@ mod tests {
             ("window.rendererStoppedReload", RENDERER_STOPPED_RELOAD),
         ] {
             assert!(window.contains(&format!("\"{key}\": {}", serde_json::to_string(value).unwrap())), "{key} changed in the catalog");
+        }
+        let notification = catalog("notification.ts");
+        for (key, value) in [("notification.lowMemory", LOW_MEMORY_TITLE), ("notification.lowMemoryBody", LOW_MEMORY_BODY)] {
+            assert!(notification.contains(&format!("\"{key}\": {}", serde_json::to_string(value).unwrap())), "{key} changed in the catalog");
         }
         let startup = catalog("startup.ts");
         for (key, value) in [

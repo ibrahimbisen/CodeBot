@@ -403,6 +403,27 @@ function askHook(callbackId, tool, input) {
   });
 }
 
+function soakReport(turnNumber) {
+  const paragraph = `Step ${turnNumber} read the files, ran the checks and compared the results with the last run. `;
+  const code = Array.from({ length: 20 }, (_, line) => `const value${line} = compute(${turnNumber}, ${line});`);
+  return [
+    `## Report ${turnNumber}`,
+    "",
+    paragraph.repeat(6),
+    "",
+    "| File | State |",
+    "| --- | --- |",
+    "| app.ts | **changed** |",
+    "| server.ts | unchanged |",
+    "",
+    "```ts",
+    ...code,
+    "```",
+    "",
+    paragraph.repeat(4),
+  ].join("\n");
+}
+
 async function soakTurn(message) {
   sendInit();
   let slowest = 0;
@@ -421,6 +442,8 @@ async function soakTurn(message) {
   }
   backgroundStep(turns + 1);
   write(frame({ type: "system", subtype: "background_tasks_changed", tasks: [], session_id: sessionId }));
+  const report = soakReport(turns + 1);
+  streamText(apiMessage([{ type: "text", text: report }], "end_turn"), report);
   log({ soak: sessionId, asked, slowest });
   answerTurn(message);
 }

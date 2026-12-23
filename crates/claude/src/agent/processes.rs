@@ -103,6 +103,10 @@ impl ProcessState {
         }
     }
 
+    pub(crate) fn has_running(&self) -> bool {
+        self.processes.iter().any(|(_, process)| is_running(process))
+    }
+
     pub(crate) fn has_task(&self, task_id: &str) -> bool {
         self.processes.iter().any(|(id, _)| id == task_id)
     }

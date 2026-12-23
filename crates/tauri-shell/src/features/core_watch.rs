@@ -6,14 +6,16 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
-use super::health;
+use super::{health, low_memory};
 
 const CHECK_EVERY: Duration = Duration::from_secs(15);
 const STEP: Duration = Duration::from_secs(5);
 const STEPS: u32 = 12;
 const CHECKS_PER_RECORD: u64 = 20;
+const CHECKS_PER_MEMORY_READ: u64 = 4;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Answer {
@@ -39,6 +41,7 @@ pub fn start(app: &AppHandle) {
     let logs = crate::user_data_dir(app).join("logs").join("main");
     let app = app.clone();
     let started = std::thread::Builder::new().name("codebot-core-watch".into()).spawn(move || {
+        let mut notice = low_memory::Notice::default();
         for check in 0_u64.. {
             std::thread::sleep(CHECK_EVERY);
             let asked = Instant::now();
@@ -49,12 +52,28 @@ pub fn start(app: &AppHandle) {
             });
             match wait(&answer, STEP, STEPS) {
                 Answer::Came(working) => {
-                    if check % CHECKS_PER_RECORD == 0 {
-                        let answered = asked.elapsed().as_millis() as u64;
-                        let line = health::sample(working, answered, codebot_claude::agent::take_longest_hook_ms());
+                    let answered = asked.elapsed().as_millis() as u64;
+                    let free = (check % CHECKS_PER_MEMORY_READ == 0)
+                        .then(|| runtime.block_on(codebot_os::machine::read_memory()))
+                        .flatten()
+                        .and_then(|memory| low_memory::free_percent(memory.available_bytes, memory.total_bytes));
+                    let biggest = free
+                        .filter(|free| notice.due(*free, Instant::now()))
+                        .and_then(|_| low_memory::biggest(&codebot_os::memory::all_processes()));
+                    if check % CHECKS_PER_RECORD == 0 || biggest.is_some() {
+                        let mut line = health::sample(working, answered, codebot_claude::agent::take_longest_hook_ms());
+                        merge(&mut line, low_memory::app_memory());
+                        line["freeMemoryPercent"] = json!(free);
+                        if let Some((program, bytes)) = &biggest {
+                            line["biggestProgram"] = json!({ "name": program, "memoryMb": bytes >> 20 });
+                        }
                         if let Err(error) = health::write(&logs, &line) {
                             tracing::warn!(%error, "The health record was not written.");
                         }
+                    }
+                    if let Some((program, bytes)) = biggest {
+                        tracing::warn!(program, memory_mb = bytes >> 20, "The computer is almost out of memory.");
+                        low_memory::show(&program, bytes);
                     }
                     continue;
                 }
@@ -72,6 +91,12 @@ pub fn start(app: &AppHandle) {
     });
     if let Err(error) = started {
         tracing::warn!(%error, "The watch of the core did not start.");
+    }
+}
+
+fn merge(line: &mut Value, more: Value) {
+    if let (Value::Object(line), Value::Object(more)) = (line, more) {
+        line.extend(more);
     }
 }
 

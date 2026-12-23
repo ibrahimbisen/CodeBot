@@ -2,6 +2,8 @@ import { defineMessages } from "../../message";
 
 export const messages = defineMessages("notification", {
   "notification.needsInput": "Needs your input.",
+  "notification.lowMemory": "Your computer is almost out of memory",
+  "notification.lowMemoryBody": "{program} uses {size}. Close programs that you do not need.",
   "notification.needsApproval": "Needs your approval.",
   "notification.needsBrowserStep": "Needs you to finish a step in the browser.",
   "notification.waitsForSignIn": "Waits for {provider} sign-in.",

@@ -1,4 +1,6 @@
 mod codebot_tools;
+mod idle_release;
+pub use idle_release::IdleRelease;
 mod lock_gate;
 mod probe;
 mod processes;
@@ -404,6 +406,7 @@ pub(crate) struct Inner {
     /// One opening at a time per thread (TS `IdleThreadPool.opening` and `#threadResumes`): a resume or a wake waits
     /// for the one before it, so one session never gets two queries.
     pub openings: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    pub(crate) idle_release: Mutex<idle_release::IdleRelease>,
     /// The app's answers that the CLI's tool calls wait for (`item/tool/call` server requests), by request id.
     pub(crate) server_requests: codebot_tools::Pending,
 }
@@ -591,6 +594,7 @@ impl ClaudeAgentClient {
             state: Mutex::new(state),
             serials: AtomicU64::new(1),
             openings: Mutex::new(HashMap::new()),
+            idle_release: Mutex::default(),
             server_requests: codebot_tools::Pending::default(),
         };
         (Self { inner: Arc::new(inner) }, rx)
@@ -598,6 +602,10 @@ impl ClaudeAgentClient {
 
     pub fn provider(&self) -> &'static str {
         PROVIDER
+    }
+
+    pub fn set_idle_release(&self, times: IdleRelease) {
+        *self.inner.idle_release.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = times;
     }
 
     pub fn running(&self) -> bool {
@@ -1172,6 +1180,7 @@ impl ClaudeAgentClient {
         let inner = self.inner.clone();
         let id = thread_id.to_string();
         tokio::spawn(turn::consume(inner, id.clone(), serial, outputs));
+        tokio::spawn(idle_release::watch(self.inner.clone(), id.clone(), serial));
         if !profile_generation {
             let inner = self.inner.clone();
             tokio::spawn(async move {
