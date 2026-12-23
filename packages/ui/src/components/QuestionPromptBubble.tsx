@@ -184,14 +184,15 @@ export function QuestionPromptBubble(props: QuestionPromptBubbleProps) {
     });
     fitStage(next);
     if (keepFocus) {
-      queueMicrotask(() => {
+      const focusPage = () => {
         const page = stage?.children[next];
         const target =
           next < total() && toOption
             ? (page?.querySelector<HTMLElement>("input:checked") ?? page?.querySelector<HTMLElement>("input"))
             : null;
         (target ?? stage)?.focus({ preventScroll: true });
-      });
+      };
+      requestAnimationFrame(() => requestAnimationFrame(focusPage));
     }
     if (next < total()) queueMicrotask(revealCardTop);
   }

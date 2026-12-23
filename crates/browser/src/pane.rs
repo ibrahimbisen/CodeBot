@@ -180,6 +180,20 @@ fn shortcut_letter(key: &str, code: &str) -> String {
     }
 }
 
+fn editing_command(action: KeyAction, key: &str, code: &str, modifiers: u64) -> Option<&'static str> {
+    let shift = modifiers & u64::from(SHIFT) != 0;
+    let rest = modifiers & !u64::from(SHIFT);
+    if action != KeyAction::Down || rest & COMMAND_MODIFIERS == 0 || rest & !COMMAND_MODIFIERS != 0 {
+        return None;
+    }
+    match (shortcut_letter(key, code).as_str(), shift) {
+        ("a", false) => Some("selectAll"),
+        ("z", false) => Some("undo"),
+        ("z", true) | ("y", false) => Some("redo"),
+        _ => None,
+    }
+}
+
 /// The CDP calls for a key event of the pane (also used by tests).
 pub fn key_event_params(
     action: KeyAction,
@@ -205,10 +219,7 @@ pub fn key_event_params(
     } else {
         None
     };
-    let select_all = action == KeyAction::Down
-        && shortcut_letter(key, code) == "a"
-        && modifiers & COMMAND_MODIFIERS != 0
-        && modifiers & !COMMAND_MODIFIERS == 0;
+    let editing_command = editing_command(action, key, code, modifiers);
     let mut m = serde_json::Map::new();
     m.insert(
         "type".into(),
@@ -238,8 +249,8 @@ pub fn key_event_params(
         m.insert("text".into(), json!(c));
         m.insert("unmodifiedText".into(), json!(c));
     }
-    if select_all {
-        m.insert("commands".into(), json!(["selectAll"]));
+    if let Some(command) = editing_command {
+        m.insert("commands".into(), json!([command]));
     }
     Value::Object(m)
 }
@@ -399,6 +410,10 @@ mod tests {
         // ctrl+a selects all
         let v = key_event_params(KeyAction::Down, "a", "KeyA", "", 2);
         assert_eq!(v["commands"], json!(["selectAll"]));
+        for (key, modifiers, command) in [("z", 4, "undo"), ("Z", 12, "redo"), ("y", 2, "redo")] {
+            let v = key_event_params(KeyAction::Down, key, "", "", modifiers);
+            assert_eq!(v["commands"], json!([command]), "{key}");
+        }
         assert!(v.get("windowsVirtualKeyCode").is_none());
         // key up and char
         assert_eq!(

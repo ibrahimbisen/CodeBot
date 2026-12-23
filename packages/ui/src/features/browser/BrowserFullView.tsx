@@ -3,6 +3,7 @@ import { CloseIcon, PlusIcon } from "@codebot/ui/features/conversation/Conversat
 import { useText } from "@codebot/ui/text";
 import { clamp, holdFlag } from "@codebot/ui/utils";
 import { createEffect, createMemo, createSignal, flush, onCleanup, onSettled, Show } from "solid-js";
+import { closeTabZone, onCloseTab } from "../window/close-tab";
 import { BrowserAddressRow } from "./BrowserAddressRow";
 import { BrowserHttpSignInPopover } from "./BrowserHttpSignInPopover";
 import BrowserLiveView, { browserPageSite } from "./BrowserLiveView";
@@ -166,6 +167,19 @@ export default function BrowserFullView(props: BrowserFullViewProps) {
     }
   };
 
+  const holdsCloseTab = (target: Element) => {
+    if (!props.open || !props.activeTab) return false;
+    if (props.detached) return props.tabs.length > 1;
+    return !props.pane || view?.contains(target) === true;
+  };
+  onSettled(() =>
+    onCloseTab("zone", (target) => {
+      if (!holdsCloseTab(target) || !props.activeTab) return false;
+      closeTabs([props.activeTab.id]);
+      return true;
+    }),
+  );
+
   createEffect(
     () => (props.open ? props.shortcuts : undefined),
     (platform) => {
@@ -176,6 +190,7 @@ export default function BrowserFullView(props: BrowserFullViewProps) {
           return;
         const command = browserViewCommand(event, platform);
         if (!command) return;
+        if (command.kind === "close" && !holdsCloseTab(closeTabZone())) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         run(command);

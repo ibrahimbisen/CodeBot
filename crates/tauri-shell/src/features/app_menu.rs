@@ -28,6 +28,7 @@ pub const ZOOM_OUT_ID: &str = "view-zoom-out";
 pub const FULLSCREEN_ID: &str = "view-toggle-fullscreen";
 pub const MINIMIZE_ID: &str = "window-minimize";
 pub const CLOSE_ID: &str = "window-close";
+pub const CLOSE_TAB_ID: &str = "window-close-tab";
 
 /// `IPC_ENDPOINTS.app.openSettings` and `openUpdateSettings`.
 pub const OPEN_SETTINGS: &str = "app:open-settings";
@@ -51,7 +52,8 @@ pub mod keys {
     pub const FULLSCREEN_MACOS: &str = "Ctrl+Cmd+F";
     pub const MINIMIZE: &str = "Ctrl+M";
     pub const CLOSE: &str = "Alt+F4";
-    pub const CLOSE_MACOS: &str = "Cmd+W";
+    pub const CLOSE_MACOS: &str = "Shift+Cmd+W";
+    pub const CLOSE_TAB_MACOS: &str = "Cmd+W";
 }
 
 /// Labels of Electron's menu roles (Electron's own English texts, not in the app catalog).
@@ -84,6 +86,7 @@ pub mod roles {
     pub const ZOOM: &str = "Zoom";
     pub const BRING_ALL_TO_FRONT: &str = "Bring All to Front";
     pub const CLOSE: &str = "Close Window";
+    pub const CLOSE_TAB: &str = "Close Tab";
 }
 
 /// The interface size steps of the View menu (`InterfaceSizeStep`).
@@ -187,6 +190,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 
     let close_key = if macos { keys::CLOSE_MACOS } else { keys::CLOSE };
     let close = item(CLOSE_ID, roles::CLOSE, Some(close_key))?;
+    let close_tab = item(CLOSE_TAB_ID, roles::CLOSE_TAB, Some(keys::CLOSE_TAB_MACOS).filter(|_| macos))?;
     let window_menu = if macos {
         let menu = Submenu::with_items(
             app,
@@ -195,6 +199,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &[
                 &PredefinedMenuItem::minimize(app, Some(roles::MINIMIZE))?,
                 &PredefinedMenuItem::maximize(app, Some(roles::ZOOM))?,
+                &close_tab,
                 &close,
                 &separator()?,
                 &PredefinedMenuItem::bring_all_to_front(app, Some(roles::BRING_ALL_TO_FRONT))?,
@@ -325,9 +330,33 @@ pub fn handle(app: &AppHandle, id: &str, focused: Option<&str>) -> bool {
                 let _ = window.close();
             }
         }
+        CLOSE_TAB_ID => {
+            if let Some(window) = focused {
+                close_tab(app, window.label(), None);
+            }
+        }
         _ => return false,
     }
     true
+}
+
+pub fn close_tab(app: &AppHandle, label: &str, source: Option<&str>) {
+    let Some(window) = app.get_window(label) else { return };
+    let Some(page) = page_of(app, &window) else {
+        let _ = window.close();
+        return;
+    };
+    let source = serde_json::to_string(&source).unwrap_or_else(|_| "null".into());
+    let script = format!("window.__codebotCloseTab ? window.__codebotCloseTab({source} ?? undefined) : false");
+    let closing = window.clone();
+    let asked = page.eval_with_callback(script, move |handled| {
+        if handled != "true" {
+            let _ = closing.close();
+        }
+    });
+    if asked.is_err() {
+        let _ = window.close();
+    }
 }
 
 fn page_role(page: &Webview, id: &str) {

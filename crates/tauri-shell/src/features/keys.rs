@@ -71,6 +71,11 @@ pub fn is_undo_chord(input: &Input, key_code: u16) -> bool {
     z || (y && !input.shift)
 }
 
+pub fn is_edit_chord(input: &Input, key_code: u16) -> bool {
+    plain_command(input)
+        && (is_letter(input, key_code, "c", 8) || is_letter(input, key_code, "x", 7) || is_letter(input, key_code, "a", 0))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PageFocus {
     #[default]
@@ -113,7 +118,7 @@ pub fn is_app_chord(input: &Input, key_code: u16) -> bool {
         return letter("n", 45) || letter("e", 14) || letter("o", 31) || letter("p", 35);
     }
     let digit = matches!(key_code, 18..=23 | 25 | 26 | 28);
-    digit || letter("k", 40) || letter("n", 45) || input.key == "/" || matches!(key_code, 30 | 33)
+    digit || letter("w", 13) || letter("k", 40) || letter("n", 45) || input.key == "/" || matches!(key_code, 30 | 33)
 }
 
 /// What the shortcut asks the app to do.
@@ -516,18 +521,21 @@ mod macos {
         let code = event.keyCode();
         let Some(label) = window_label(app, event) else { return false };
         if again {
-            return super::is_returned_chord(input, code);
+            let close_window = label == crate::browser::WINDOW_LABEL && super::is_returned_chord(input, code) && code == 13;
+            return super::is_returned_chord(input, code) && !close_window;
         }
-        if super::is_app_chord(input, code) && hand_to_app(app, event, &label) {
+        if super::is_app_chord(input, code) && hand_to_app(app, event, input, &label) {
             return true;
         }
         if label == crate::browser::WINDOW_LABEL {
-            return super::is_returned_chord(input, code) && send_to_web_view(app, event, &label);
+            let wanted = super::is_returned_chord(input, code) || super::is_undo_chord(input, code) || super::is_edit_chord(input, code);
+            return wanted && send_to_web_view(app, event, &label);
         }
         if !shell::is_app_window(&label) {
             return false;
         }
         let wanted = super::is_undo_chord(input, code)
+            || super::is_edit_chord(input, code)
             || match page_focus(&label) {
                 PageFocus::Page => super::is_returned_chord(input, code),
                 PageFocus::Remote => super::is_remote_chord(input, code),
@@ -564,7 +572,7 @@ mod macos {
         true
     }
 
-    fn hand_to_app(app: &AppHandle, event: &NSEvent, label: &str) -> bool {
+    fn hand_to_app(app: &AppHandle, event: &NSEvent, input: &Input, label: &str) -> bool {
         let Some((ns_window, responder)) = first_responder(app, label) else { return false };
         if !web_view_class(&responder) || !shows_live_page(&responder) {
             return false;
@@ -573,6 +581,11 @@ mod macos {
         let Some(parent) = parent else { return false };
         let views: Retained<objc2_foundation::NSArray<AnyObject>> = unsafe { objc2::msg_send![&*parent, subviews] };
         let Some(page) = views.iter().find(|view| web_view_class(view) && !shows_live_page(view)) else { return false };
+        if super::is_returned_chord(input, event.keyCode()) {
+            let _: bool = unsafe { objc2::msg_send![&*ns_window, makeFirstResponder: &*page] };
+            super::super::app_menu::close_tab(app, label, Some("live-page"));
+            return true;
+        }
         let _: bool = unsafe { objc2::msg_send![&*ns_window, makeFirstResponder: &*page] };
         deliver(&page, event);
         true
@@ -657,6 +670,15 @@ mod tests {
     }
 
     #[test]
+    fn copy_cut_and_select_all_go_to_the_page_first() {
+        for (key, code) in [("c", 8), ("x", 7), ("a", 0), ("ф", 0)] {
+            assert!(is_edit_chord(&press(key, false), code), "{key}");
+        }
+        assert!(!is_edit_chord(&press("v", false), 9), "paste stays with the menu");
+        assert!(!is_edit_chord(&Input { shift: true, ..press("c", false) }, 8));
+    }
+
+    #[test]
     fn close_and_reload_go_to_the_page_first() {
         assert!(is_returned_chord(&press("w", false), 13));
         assert!(is_returned_chord(&press("r", false), 15));
@@ -685,6 +707,7 @@ mod tests {
         for (key, code) in [("k", 40), ("n", 45), ("/", 44), ("[", 33), ("ğ", 33), ("]", 30), ("1", 18), ("&", 18)] {
             assert!(is_app_chord(&press(key, false), code), "{key}");
         }
+        assert!(is_app_chord(&press("w", false), 13));
         for (key, code) in [("n", 45), ("e", 14), ("o", 31), ("p", 35)] {
             assert!(is_app_chord(&Input { shift: true, ..press(key, false) }, code), "{key}");
         }

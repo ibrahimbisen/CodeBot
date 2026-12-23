@@ -45,6 +45,7 @@ import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, flush, onSettled, Show, untrack } from "solid-js";
 import { createTabRow } from "../../components/createTabRow";
 import { useBrowserPageCover } from "../browser/browser-page-cover";
+import { onCloseTab } from "../window/close-tab";
 import { ThreadStatusText, ThreadTabIcon, threadAttention } from "./threads/ThreadStatusMark";
 import { ThreadTabGhost } from "./threads/ThreadTabGhost";
 import { carriedThreadTab, setCarriedThreadTab, swallowNextClick } from "./threads/thread-tab-drag";
@@ -887,7 +888,22 @@ function SidePanelTabRow(
     };
     const unbind = tabRow.bind(element);
     element.addEventListener("pointerdown", onStart);
+    const holds = (target: Element) => {
+      const group = root?.closest(".side-split");
+      if (group) return group.contains(target);
+      if (root?.contains(target)) return true;
+      if (target.closest(".side-split")) return false;
+      const pane = target.closest(".browser-panel, .settings-panel");
+      return pane !== null && pane.closest(".conversation-panel") === root?.closest(".conversation-panel");
+    };
+    const stopClosing = onCloseTab("zone", (target) => {
+      if (!holds(target)) return false;
+      const close = element.querySelector<HTMLElement>(".side-panel-tab[data-selected] .side-panel-tab-close");
+      close?.click();
+      return close !== null;
+    });
     return () => {
+      stopClosing();
       unbind();
       element.removeEventListener("pointerdown", onStart);
       stop();

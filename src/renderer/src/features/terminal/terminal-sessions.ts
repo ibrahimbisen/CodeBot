@@ -283,8 +283,14 @@ function keyHandler(term: Terminal, mac: boolean): (event: KeyboardEvent) => boo
         term.clear();
         return false;
       }
+      if (event.metaKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        term.selectAll();
+        return false;
+      }
       return true;
     }
+    if (event.ctrlKey && !event.shiftKey && !event.altKey && event.code === "KeyW") return false;
     const chord = event.ctrlKey && event.shiftKey && !event.altKey;
     if (chord && event.code === "KeyC") {
       event.preventDefault();

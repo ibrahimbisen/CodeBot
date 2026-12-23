@@ -35,6 +35,7 @@
     (input.control || input.meta) &&
     !input.alt &&
     !input.shift;
+  const ownsKeys = (element) => element?.closest?.(".terminal-host, .browser-live-view") != null;
   const selectAll = (input) => {
     const active = document.activeElement;
     if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
@@ -53,12 +54,14 @@
     selection?.removeAllRanges();
     selection?.addRange(range);
   };
-  const MENU_ITEMS = { w: "window-close", r: "view-reload" };
+  const MENU_ITEMS = { w: "window-close-tab", r: "view-reload" };
   const menuItemShortcut = (event) => {
-    if (!mac || event.type !== "keydown" || event.repeat) return null;
-    if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return null;
+    if (event.type !== "keydown" || event.repeat || event.altKey) return null;
+    if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return null;
     const key = event.key.toLowerCase();
     const letter = /^[a-z]$/.test(key) ? key : String(event.code).replace(/^Key/, "").toLowerCase();
+    if (event.shiftKey) return !mac && letter === "w" ? "window-close" : null;
+    if (!mac && letter !== "w") return null;
     return MENU_ITEMS[letter] ?? null;
   };
   const focusOf = () => {
@@ -97,7 +100,7 @@
       send({ kind: "interface-size", step });
       return;
     }
-    if (isSelectAllShortcut(input)) {
+    if (isSelectAllShortcut(input) && !ownsKeys(document.activeElement)) {
       take(event);
       selectAll(input);
       return;

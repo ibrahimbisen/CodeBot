@@ -71,6 +71,7 @@
     "./digit-roll": "./src/digit-roll.ts",
     "./rolling-price": "./src/rolling-price.tsx",
     "./error-message": "./src/error-message.ts",
+    "./features/window/close-tab": "./src/features/window/close-tab.ts",
     "./features/account/AccountLogin": "./src/features/account/AccountLogin.tsx",
     "./features/account/AccountPasswordSignIn": "./src/features/account/AccountPasswordSignIn.tsx",
     "./features/account/AccountUpdateIsland": "./src/features/account/AccountUpdateIsland.tsx",

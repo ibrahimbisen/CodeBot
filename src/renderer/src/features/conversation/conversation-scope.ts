@@ -144,6 +144,14 @@ const NEW_ROWS_LIMIT = 8;
 const ANSWER_START_GAP_PX = 16;
 const WAITING_QUESTION_CARD = '.question-prompt-bubble:not([data-state="done"])';
 
+function selectsParagraph(event: KeyboardEvent): boolean {
+  if (!event.altKey || !event.shiftKey || event.metaKey || event.ctrlKey) return false;
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return false;
+  const field = event.target;
+  if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) return field.value !== "";
+  return field instanceof HTMLElement && field.isContentEditable && field.textContent !== "";
+}
+
 export function createConversationViewScope(props: ConversationProps) {
   const controller = useConversationController();
   const channel = untrack(() => props.channel);
@@ -1123,7 +1131,7 @@ export function createConversationViewScope(props: ConversationProps) {
   };
   const handleThreadShortcut = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat) return;
-    if (insideOverlay(event.target)) return;
+    if (insideOverlay(event.target) || selectsParagraph(event)) return;
     const action = threadShortcutAction(event);
     if (!action?.()) return;
     event.preventDefault();
@@ -1766,23 +1774,6 @@ export function createConversationViewScope(props: ConversationProps) {
       setExpandedEmojiMessageId(null);
       hideBrowserPanel();
     };
-    const closeActiveBrowserTab = (event: KeyboardEvent) => {
-      if (
-        !screenOpen() ||
-        props.browserVisibilitySuspended ||
-        event.key.toLowerCase() !== "w" ||
-        (!event.ctrlKey && !event.metaKey) ||
-        event.altKey ||
-        event.shiftKey
-      ) {
-        return;
-      }
-      const tab = activeBrowserTab();
-      if (!tab) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      void closeBrowserTab(tab.id);
-    };
     const closeMessageMenus = (event: MouseEvent) => {
       if (event.target instanceof Element && event.target.closest(".message-actions, .reaction-picker")) return;
       setOpenReactionMessageId(null);
@@ -1799,7 +1790,6 @@ export function createConversationViewScope(props: ConversationProps) {
     const threadListener = whenVisible(handleThreadShortcut);
     keyboardTarget.addEventListener("keydown", threadListener);
     keyboardTarget.addEventListener("keydown", escapeListener);
-    keyboardWindow.addEventListener("keydown", closeActiveBrowserTab);
     keyboardTarget.addEventListener("keydown", chatSearchListener);
     window.addEventListener("pointerdown", closeMessageMenus);
     const readerInput = scrollElement;
@@ -1853,7 +1843,6 @@ export function createConversationViewScope(props: ConversationProps) {
       unsubscribeImport();
       importSounds.dispose();
       keyboardTarget.removeEventListener("keydown", escapeListener);
-      keyboardWindow.removeEventListener("keydown", closeActiveBrowserTab);
       keyboardTarget.removeEventListener("keydown", chatSearchListener);
       keyboardTarget.removeEventListener("keydown", threadListener);
       window.removeEventListener("pointerdown", closeMessageMenus);

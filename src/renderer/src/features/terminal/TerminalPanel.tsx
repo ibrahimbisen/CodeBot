@@ -1,5 +1,6 @@
 import { Button, Columns2, Eraser, IconButton, Plus, SquareTerminal, Trash2, X } from "@codebot/ui";
 import { PanelResizer } from "@codebot/ui/components/PanelResizer";
+import { onCloseTab } from "@codebot/ui/features/window/close-tab";
 import { useText } from "@codebot/ui/text";
 import { createSignal, For, onSettled, Show } from "solid-js";
 import { readPanelWidth, savePanelWidth } from "../../components/panel-width-storage";
@@ -43,11 +44,23 @@ export function TerminalPanel(props: { scope: string; cwd: string | null }) {
       number: String(first?.number ?? ""),
     });
   };
+  let panel: HTMLElement | undefined;
+  onSettled(() =>
+    onCloseTab("zone", (target) => {
+      const tab = activeTab();
+      if (!tab || !panel?.contains(target)) return false;
+      closeTerminalTab(props.scope, tab.key);
+      const next = terminalScope(props.scope)?.activePane;
+      if (next) queueMicrotask(() => focusTerminalPane(next));
+      return true;
+    }),
+  );
   const maxHeight = () => Math.max(HEIGHT_MIN, Math.min(HEIGHT_MAX, window.innerHeight - 160));
 
   return (
     <Show when={state()?.open}>
       <section
+        ref={panel}
         class="terminal-panel"
         id="terminal-panel"
         aria-label={t("panel.terminal.label")}
