@@ -18,8 +18,8 @@ import {
   waitFor,
 } from "./account-e2e-support";
 import type { ClientCommand } from "./linux-host-link/client";
-import { installFakeAgent } from "./provider-fakes/host";
 import { startSignal, stopSignal } from "./signal-e2e-support";
+import { writeStandInLauncher } from "./stand-in-program";
 
 const application = process.env.CODEBOT_E2E_APP ?? "";
 if (!application) throw new Error("Set CODEBOT_E2E_APP to the program of the packaged Linux app.");
@@ -69,8 +69,8 @@ async function main(): Promise<void> {
   const driverPort = await freePort();
   const nativePort = await freePort();
   const folder = await temporaryFolder("codebot-linux-host");
-  const agentProgram = join(folder, "bin", "fake-agent");
-  await installFakeAgent(agentProgram, "custom-acp", { FAKE_TITLE: "Fake" });
+  const codex = join(folder, "bin", "codex");
+  await writeStandInLauncher(codex, join(ROOT, "e2e", "fixtures", "fake-codex.cjs"));
 
   const service = await startAccountService({
     port: accountPort,
@@ -101,6 +101,7 @@ async function main(): Promise<void> {
       ...process.env,
       CODEBOT_AUTH_API_URL: service.origin,
       CODEBOT_USER_DATA: join(folder, "data"),
+      CODEBOT_CODEX_PATH: codex,
     },
   });
   driver.stdout?.on("data", (chunk: Buffer) => driverLog.push(chunk.toString()));
@@ -136,7 +137,8 @@ async function main(): Promise<void> {
         for (const handle of Array.isArray(handles) ? handles : []) {
           await webDriver("POST", `${sessionPath}/window`, { handle });
           const main = await webDriver("POST", `${sessionPath}/execute/sync`, {
-            script: "return Boolean(window.codebot?.auth && window.codebot?.agent && window.codebot?.customAgents)",
+            script:
+              'return window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label === "main" && Boolean(window.codebot?.auth)',
             args: [],
           });
           if (main === true) return true;
@@ -176,14 +178,6 @@ async function main(): Promise<void> {
     );
     checks.add("app: the server is online", true, published);
 
-    await inApp("window.codebot.customAgents.save(input[0])", {
-      id: "e2e-fake",
-      name: "E2E Fake",
-      command: agentProgram,
-      args: [],
-      env: [],
-      usagePrompt: null,
-    });
     const agentId = await waitFor(
       "the fake agent",
       async () => {
@@ -193,14 +187,15 @@ async function main(): Promise<void> {
           avatarSeed: "e2e",
           avatarHue: null,
           initialMessage: "hello",
-          provider: "e2e-fake",
-          model: "default",
         }).catch((error: Error) => {
           process.stdout.write(`createAgent: ${error.message}\n`);
           return null;
         });
+        process.stdout.write(`created: ${JSON.stringify(agent).slice(0, 600)}\n`);
         const id = field(agent, "id");
-        return typeof id === "string" ? id : null;
+        if (typeof id === "string") return id;
+        await new Promise((done) => setTimeout(done, 3000));
+        return null;
       },
       LONG,
     );
@@ -261,9 +256,19 @@ async function main(): Promise<void> {
     checks.add("client: the server is online", true);
 
     const agents = await run({ type: "request", method: "GET", path: "/v1/agents", body: null });
-    checks.add("client: the agent list has the agent", JSON.stringify(agents.body).includes(AGENT), agents.status);
+    checks.add("client: the agent list has the agent", JSON.stringify(agents.body).includes(AGENT), agents.body);
 
+    const replies = async (): Promise<number> => {
+      const conversation = await run({
+        type: "request",
+        method: "GET",
+        path: `/v1/agents/${agentId}/conversation`,
+        body: null,
+      });
+      return JSON.stringify(conversation.body ?? null).split("[done ").length - 1;
+    };
     const reply = async (text: string): Promise<boolean> => {
+      const before = await replies();
       const sent = await run({
         type: "request",
         method: "POST",
@@ -274,19 +279,7 @@ async function main(): Promise<void> {
         process.stdout.write(`send: ${JSON.stringify(sent)}\n`);
         return false;
       }
-      return waitFor(
-        `the answer to ${text}`,
-        async () => {
-          const conversation = await run({
-            type: "request",
-            method: "GET",
-            path: `/v1/agents/${agentId}/conversation`,
-            body: null,
-          });
-          return JSON.stringify(conversation.body).includes(`Fake heard: ${text}`) ? true : null;
-        },
-        LONG,
-      );
+      return waitFor(`the answer to ${text}`, async () => ((await replies()) > before ? true : null), LONG);
     };
     checks.add("client: the fake agent answers", await reply("ping-before-cut"));
 
@@ -335,6 +328,9 @@ async function main(): Promise<void> {
     await service.stop();
     process.stdout.write(`--- app and driver ---\n${driverLog.join("").slice(-30_000)}\n`);
     process.stdout.write(`--- signal ---\n${signal.logs.slice(-60).join("\n")}\n`);
+  }
+  for (const check of checks.list.filter((entry) => !entry.passed)) {
+    process.stdout.write(`failed: ${check.name} ${JSON.stringify(check.detail)}\n`);
   }
   if (!(await checks.writeReport("linux-host-link-e2e"))) process.exitCode = 1;
 }
