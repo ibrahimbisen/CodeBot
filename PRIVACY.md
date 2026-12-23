@@ -1052,7 +1052,8 @@ Desktop media and input use a separate WebRTC connection. The media is the host'
 sound that the host plays; the viewer can mute the sound. A paste in the Remote Desktop viewer
 sends the member's clipboard text to the host, which puts it on the host's clipboard. The live browser view sends compressed
 images of the host's browser tab, and the watching member's pointer and key input, through the
-desktop DataChannel of the Team API connection. ICE uses a direct peer-to-peer path when possible. If a direct path is not possible, encrypted WebRTC traffic uses an CodeBot coturn relay.
+desktop DataChannel of the Team API connection. ICE uses a direct peer-to-peer path when possible. If a direct path is not possible, encrypted WebRTC traffic uses an CodeBot coturn relay. So that two computers on one network find each other,
+the ICE messages also carry the private network address of the computer (such as `192.168.1.20`).
 When the owner selects **Private network** in Settings › Mobile Connect, the host gets no STUN or
 TURN server, so no WebRTC traffic goes through an CodeBot relay. Team API connections then use only
 addresses on a private network, such as the Wi-Fi or a Tailscale tailnet. The desktop media

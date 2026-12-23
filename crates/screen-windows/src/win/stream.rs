@@ -352,7 +352,7 @@ impl Client {
                     Ok(()) => {
                         first_input.get_or_insert_with(Instant::now);
                         self.dirty = false;
-                        self.next_slot = Instant::now() + self.frame_time;
+                        self.next_slot = next_slot(self.next_slot, Instant::now(), self.frame_time);
                         true
                     }
                     Err(_) if pipeline.encoder.kind == EncoderKind::Hardware => {
@@ -378,6 +378,10 @@ impl Client {
             }
         }
     }
+}
+
+fn next_slot(slot: Instant, now: Instant, frame_time: Duration) -> Instant {
+    (slot + frame_time).clamp(now + frame_time / 2, now + frame_time - frame_time / 8)
 }
 
 fn jpeg_of(duplication: &Duplication, readback: &mut Readback, max_width: u32, draw_pointer: bool) -> Option<JpegFrame> {

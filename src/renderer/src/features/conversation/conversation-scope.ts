@@ -1767,9 +1767,8 @@ export function createConversationViewScope(props: ConversationProps) {
       setExpandedEmojiMessageId(null);
       hideBrowserPanel();
     };
-    const closeActiveRemoteBrowserTab = (event: KeyboardEvent) => {
+    const closeActiveBrowserTab = (event: KeyboardEvent) => {
       if (
-        props.server?.kind !== "remote" ||
         !screenOpen() ||
         props.browserVisibilitySuspended ||
         event.key.toLowerCase() !== "w" ||
@@ -1801,7 +1800,7 @@ export function createConversationViewScope(props: ConversationProps) {
     const threadListener = whenVisible(handleThreadShortcut);
     keyboardTarget.addEventListener("keydown", threadListener);
     keyboardTarget.addEventListener("keydown", escapeListener);
-    keyboardWindow.addEventListener("keydown", closeActiveRemoteBrowserTab);
+    keyboardWindow.addEventListener("keydown", closeActiveBrowserTab);
     keyboardTarget.addEventListener("keydown", chatSearchListener);
     window.addEventListener("pointerdown", closeMessageMenus);
     const readerInput = scrollElement;
@@ -1855,7 +1854,7 @@ export function createConversationViewScope(props: ConversationProps) {
       unsubscribeImport();
       importSounds.dispose();
       keyboardTarget.removeEventListener("keydown", escapeListener);
-      keyboardWindow.removeEventListener("keydown", closeActiveRemoteBrowserTab);
+      keyboardWindow.removeEventListener("keydown", closeActiveBrowserTab);
       keyboardTarget.removeEventListener("keydown", chatSearchListener);
       keyboardTarget.removeEventListener("keydown", threadListener);
       window.removeEventListener("pointerdown", closeMessageMenus);

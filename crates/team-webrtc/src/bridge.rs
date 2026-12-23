@@ -4,7 +4,7 @@
 //! answers (a `ping` every 30 s; after 2 checks without an answer or any other message the page is stopped unless it
 //! shares its process), turns the page's messages into events, and resets when the page is lost (known peers get
 //! `disconnected`).
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -68,6 +68,7 @@ struct State {
     scope: Vec<AbortHandle>,
     /// The `bridge-ready` wait of the page being opened.
     ready_signal: Option<(u64, oneshot::Sender<RtcResult<()>>)>,
+    home: HashSet<String>,
 }
 
 struct Inner {
@@ -213,7 +214,12 @@ impl Bridge {
                 state.peers.push(input.peer_id.clone());
             }
         }
-        self.command(Command::Connect { input, ice_transport_policy: self.0.ice_transport_policy }).await
+        let lan_address = lan_address();
+        self.command(Command::Connect { input, ice_transport_policy: self.0.ice_transport_policy, lan_address }).await
+    }
+
+    pub fn home_network(&self, peer_id: &str) -> bool {
+        self.state().home.contains(peer_id)
     }
 
     /// `setPrivateNetwork(peerId, privateNetwork)`: only while the page is open.
@@ -235,6 +241,7 @@ impl Bridge {
         let open = {
             let mut state = self.state();
             state.peers.retain(|peer| peer != peer_id);
+            state.home.remove(peer_id);
             state.page.is_some()
         };
         if !open {
@@ -658,12 +665,19 @@ impl Bridge {
             Some("peer-path-restored") => BridgeEvent::PathRestored { peer_id },
             Some("ice-path") => match message.path {
                 Some(path) => {
+                    let home = message.home == Some(true);
+                    if home {
+                        self.state().home.insert(peer_id.clone());
+                    } else {
+                        self.state().home.remove(&peer_id);
+                    }
                     tracing::info!(
                         target: LOG,
-                        "WebRTC {} connection uses {}: {}.{}{}",
+                        "WebRTC {} connection uses {}: {}{}.{}{}",
                         message.side.map_or("unknown", |side| side.as_str()),
                         path.as_str(),
                         known_ice_candidate_route(message.route.as_deref()),
+                        if home { ", home network" } else { "" },
                         drops::interrupted(message.interrupted_ms),
                         drops::stalled(message.stalled_ms)
                     );
@@ -841,5 +855,14 @@ pub mod fake {
             self.post(serde_json::json!({ "type": "command-complete", "commandId": command_id }), None);
             command
         }
+    }
+}
+
+fn lan_address() -> Option<String> {
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    socket.connect(("1.1.1.1", 53)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(address) if address.is_private() => Some(address.to_string()),
+        _ => None,
     }
 }

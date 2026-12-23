@@ -53,6 +53,8 @@ const COLLAPSE_DRAIN_MS = 150;
 const COLLAPSE_SHARE = 0.3;
 const COLLAPSE_WINDOW_MS = 100;
 const COLLAPSE_LATE_MS = 45;
+const STALL_LATE_MS = 115;
+const STALL_SETTLE_MS = 40;
 const COLLAPSE_FLOOR = 0.05;
 const COLLAPSE_CAUTION = 0.5;
 const STALL_MS = 30;
@@ -215,6 +217,7 @@ export class RemoteVideoTrackSender {
   private grownAt = 0;
   private ceiling = { kbps: 0, at: 0 };
   private heardAt = 0;
+  private resumedAt = Number.NEGATIVE_INFINITY;
   private askedAt = 0;
   private probedAt = Number.NEGATIVE_INFINITY;
   private tail = TAIL_POKES_MS.length;
@@ -281,6 +284,7 @@ export class RemoteVideoTrackSender {
     const view = new DataView(data);
     if (view.getUint32(0) !== FEEDBACK_MAGIC || view.getUint32(4) !== this.epoch) return;
     const now = this.ports.now();
+    if (now - this.heardAt > STALL_MS) this.resumedAt = now;
     this.heardAt = now;
     if (!this.isReady) this.begin(now);
     const delivered = view.getUint32(8);
@@ -357,12 +361,17 @@ export class RemoteVideoTrackSender {
     const [oldest] = this.sent.values();
     if (!oldest || !Number.isFinite(least) || this.inFlight < SLOW_START_BYTES) return false;
     if (this.slow || now - this.beganAt < COLLAPSE_AFTER_MS) return false;
-    if (now - oldest.at < least + COLLAPSE_LATE_MS) return false;
+    if (now - oldest.at < least + this.collapseLate(now)) return false;
     const carried = this.carried(now);
     if (carried > this.sentRate(now, least) * COLLAPSE_SHARE || (this.inFlight * 8) / carried < COLLAPSE_DRAIN_MS)
       return false;
     const proven = (oldest.bytes * 8) / (now - oldest.at - least / 2);
     return this.restart(now, Math.max(Math.min(carried, proven * COLLAPSE_CAUTION), this.kbps * COLLAPSE_FLOOR));
+  }
+
+  private collapseLate(now: number) {
+    const steady = now - this.heardAt <= STALL_MS && now - this.resumedAt >= STALL_SETTLE_MS;
+    return steady ? COLLAPSE_LATE_MS : STALL_LATE_MS;
   }
 
   private restart(now: number, carried: number): boolean {

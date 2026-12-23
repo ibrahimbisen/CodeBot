@@ -10,7 +10,7 @@
 //! Item ids stay the ones of REV-VOBC's `app_menu.rs` for Settings (`app-settings`) and Quit (`app-quit`).
 use serde_json::Value;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, Runtime, Webview, WebviewWindow, Window};
 
 use super::{lifecycle, text};
 use crate::shell;
@@ -51,6 +51,7 @@ pub mod keys {
     pub const FULLSCREEN_MACOS: &str = "Ctrl+Cmd+F";
     pub const MINIMIZE: &str = "Ctrl+M";
     pub const CLOSE: &str = "Alt+F4";
+    pub const CLOSE_MACOS: &str = "Cmd+W";
 }
 
 /// Labels of Electron's menu roles (Electron's own English texts, not in the app catalog).
@@ -184,6 +185,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         &[&reload, &force_reload, &devtools, &view_separators.0, &actual, &zoom_in, &zoom_out, &view_separators.1, &fullscreen],
     )?;
 
+    let close_key = if macos { keys::CLOSE_MACOS } else { keys::CLOSE };
+    let close = item(CLOSE_ID, roles::CLOSE, Some(close_key))?;
     let window_menu = if macos {
         let menu = Submenu::with_items(
             app,
@@ -192,6 +195,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &[
                 &PredefinedMenuItem::minimize(app, Some(roles::MINIMIZE))?,
                 &PredefinedMenuItem::maximize(app, Some(roles::ZOOM))?,
+                &close,
                 &separator()?,
                 &PredefinedMenuItem::bring_all_to_front(app, Some(roles::BRING_ALL_TO_FRONT))?,
             ],
@@ -201,7 +205,6 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         menu
     } else {
         let minimize = item(MINIMIZE_ID, roles::MINIMIZE, Some(keys::MINIMIZE))?;
-        let close = item(CLOSE_ID, roles::CLOSE, Some(keys::CLOSE))?;
         Submenu::with_items(app, roles::WINDOW, true, &[&minimize, &close])?
     };
     match &edit_menu {
@@ -238,30 +241,51 @@ pub fn attach(window: &WebviewWindow) {
     }
 }
 
-/// The focused window of the app (Electron `BrowserWindow.getFocusedWindow()`), of any kind.
-fn focused_window(app: &AppHandle) -> Option<WebviewWindow> {
-    app.webview_windows().into_values().find(|window| window.is_focused().unwrap_or(false))
+fn focused_window(app: &AppHandle) -> Option<Window> {
+    app.windows().into_values().find(|window| window.is_focused().unwrap_or(false))
+}
+
+fn page_of(app: &AppHandle, window: &Window) -> Option<Webview> {
+    app.get_webview(window.label())
+}
+
+fn send_to_page(app: &AppHandle, label: &str, channel: &str) {
+    let _ = app.emit_to(label, shell::IPC_EVENT, serde_json::json!({ "channel": channel, "value": Value::Null }));
+}
+
+fn app_window_of(app: &AppHandle, focused: Option<&Window>) -> Option<String> {
+    if let Some(window) = focused.filter(|window| shell::is_app_window(window.label())) {
+        return Some(window.label().to_owned());
+    }
+    match app.get_webview_window(shell::MAIN_LABEL) {
+        Some(main) => lifecycle::show_main_window(app, &main),
+        None => match app.get_window(shell::MAIN_LABEL) {
+            Some(main) if !shell::test_mode() => {
+                let _ = main.show();
+                let _ = main.set_focus();
+            }
+            Some(_) => {}
+            None => return None,
+        },
+    }
+    Some(shell::MAIN_LABEL.to_owned())
 }
 
 /// A click on (or the key of) a menu item. True when the id is one of this menu. `focused` names the window of the
 /// click (Electron's `item.click(event, window)`); `None`: the focused window of the app (the menu bar's case).
 pub fn handle(app: &AppHandle, id: &str, focused: Option<&str>) -> bool {
-    let focused = focused.and_then(|label| app.get_webview_window(label)).or_else(|| focused_window(app));
+    let focused = focused.and_then(|label| app.get_window(label)).or_else(|| focused_window(app));
     match id {
         STOP_ALL_AGENTS_ID => super::interrupt_all_agents(app),
         CHECK_FOR_UPDATES_ID => {
-            let target = focused.clone().or_else(|| app.get_webview_window(shell::MAIN_LABEL));
-            if let Some(target) = target {
-                if focused.is_none() {
-                    lifecycle::show_main_window(app, &target);
-                }
-                lifecycle::send_to_window(&target, OPEN_UPDATE_SETTINGS, Value::Null);
+            if let Some(label) = app_window_of(app, focused.as_ref()) {
+                send_to_page(app, &label, OPEN_UPDATE_SETTINGS);
             }
             super::check_for_updates(app);
         }
         SETTINGS_ID => {
-            if let Some(window) = focused {
-                lifecycle::send_to_window(&window, OPEN_SETTINGS, Value::Null);
+            if let Some(label) = app_window_of(app, focused.as_ref()) {
+                send_to_page(app, &label, OPEN_SETTINGS);
             }
         }
         QUIT_ID => {
@@ -275,9 +299,17 @@ pub fn handle(app: &AppHandle, id: &str, focused: Option<&str>) -> bool {
                 lifecycle::confirm_quit_from_shortcut(app);
             }
         }
-        RELOAD_ID | FORCE_RELOAD_ID | TOGGLE_DEVTOOLS_ID | FULLSCREEN_ID => {
+        RELOAD_ID | FORCE_RELOAD_ID | TOGGLE_DEVTOOLS_ID => {
+            if let Some(page) = focused.and_then(|window| page_of(app, &window)) {
+                page_role(&page, id);
+            }
+        }
+        FULLSCREEN_ID => {
             if let Some(window) = focused {
-                window_role(&window, id);
+                if !super::remote_fullscreen::request_toggle(app, window.label()) {
+                    let fullscreen = window.is_fullscreen().unwrap_or(false);
+                    let _ = window.set_fullscreen(!fullscreen);
+                }
             }
         }
         ACTUAL_SIZE_ID => super::interface_size_step(app, SizeStep::Default),
@@ -298,33 +330,25 @@ pub fn handle(app: &AppHandle, id: &str, focused: Option<&str>) -> bool {
     true
 }
 
-/// Electron's `reload`, `forceReload`, `toggleDevTools` and `togglefullscreen` roles on the focused window.
-fn window_role(window: &WebviewWindow, id: &str) {
+fn page_role(page: &Webview, id: &str) {
     match id {
         RELOAD_ID => {
-            let _ = window.reload();
+            let _ = page.reload();
         }
-        FORCE_RELOAD_ID => force_reload(window),
+        FORCE_RELOAD_ID => force_reload(page),
         TOGGLE_DEVTOOLS_ID => {
-            if window.is_devtools_open() {
-                window.close_devtools();
+            if page.is_devtools_open() {
+                page.close_devtools();
             } else {
-                window.open_devtools();
+                page.open_devtools();
             }
-        }
-        FULLSCREEN_ID => {
-            if super::remote_fullscreen::request_toggle(window) {
-                return;
-            }
-            let fullscreen = window.is_fullscreen().unwrap_or(false);
-            let _ = window.set_fullscreen(!fullscreen);
         }
         _ => {}
     }
 }
 
 /// `webContents.reloadIgnoringCache()`: WebKit's `reloadFromOrigin` on macOS, a plain reload elsewhere.
-fn force_reload(window: &WebviewWindow) {
+fn force_reload(window: &Webview) {
     #[cfg(target_os = "macos")]
     {
         let result = window.with_webview(|webview| {

@@ -9,7 +9,7 @@ use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMF2DBuffer, IMFActivate, IMFAsyncCallback, IMFAsyncCallback_Impl,
     IMFAsyncResult, IMFAttributes, IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFShutdown, IMFTransform, METransformHaveOutput,
     METransformNeedInput, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY, MF_MT_ALL_SAMPLES_INDEPENDENT, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
-    MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
+    MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_MPEG2_LEVEL, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
     MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_YUV_MATRIX, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION, MFCreateAttributes, MFCreateDXGIDeviceManager,
     MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFNominalRange_16_235, MFSTARTUP_LITE, MFStartup,
     MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_ADAPTER_LUID, MFT_ENUM_FLAG, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_HARDWARE_VENDOR_ID_Attribute,
@@ -28,6 +28,10 @@ use crate::h264;
 
 const KEY_PICTURE_SECONDS: u32 = 60;
 const SMALLEST_KBPS: u32 = 500;
+const SMALLEST_BUFFER_BYTES: u32 = 160_000;
+const LARGEST_BUFFER_BYTES: u32 = 700_000;
+const LEVEL_NEEDED_KBPS: u32 = 60_000;
+const LEVEL_5_1: u32 = 51;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EncoderKind {
@@ -159,6 +163,11 @@ impl Output {
         }
         let _ = unsafe { buffer.Unlock() };
     }
+}
+
+fn buffer_bytes(bits_per_second: u32) -> u32 {
+    let quarter_second = bits_per_second / 8 / 4;
+    (bits_per_second / 8 / 20).clamp(SMALLEST_BUFFER_BYTES, LARGEST_BUFFER_BYTES).min(quarter_second)
 }
 
 fn pair(high: u32, low: u32) -> u64 {
@@ -444,13 +453,23 @@ impl Encoder {
         if let Some(codec) = &codec {
             set(codec, &CODECAPI_AVEncCommonRateControlMode, VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32));
             set(codec, &CODECAPI_AVEncCommonMeanBitRate, VARIANT::from(bits));
-            set(codec, &CODECAPI_AVEncCommonBufferSize, VARIANT::from(bits / 8 / 4));
+            set(codec, &CODECAPI_AVEncCommonBufferSize, VARIANT::from(buffer_bytes(bits)));
             set(codec, &CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32));
             set(codec, &CODECAPI_AVEncMPVGOPSize, VARIANT::from(settings.fps * KEY_PICTURE_SECONDS));
             set(codec, &CODECAPI_AVLowLatencyMode, VARIANT::from(true));
         }
+        let levels = if settings.kbps > LEVEL_NEEDED_KBPS { [Some(LEVEL_5_1), None] } else { [None, None] };
         let typed = [eAVEncH264VProfile_High.0 as u32, eAVEncH264VProfile_Main.0 as u32].into_iter().any(|profile| {
-            output_type(&settings, profile).and_then(|kind| unsafe { transform.SetOutputType(0, &kind, 0) }).is_ok()
+            levels.into_iter().any(|level| {
+                output_type(&settings, profile)
+                    .and_then(|kind| {
+                        if let Some(level) = level {
+                            unsafe { kind.SetUINT32(&MF_MT_MPEG2_LEVEL, level) }?;
+                        }
+                        unsafe { transform.SetOutputType(0, &kind, 0) }
+                    })
+                    .is_ok()
+            })
         });
         if !typed {
             return Err("the encoder does not take this picture size".into());
@@ -501,7 +520,7 @@ impl Encoder {
             self.kbps = kbps;
             if let Some(codec) = &self.codec {
                 set(codec, &CODECAPI_AVEncCommonMeanBitRate, VARIANT::from(kbps * 1_000));
-                set(codec, &CODECAPI_AVEncCommonBufferSize, VARIANT::from(kbps * 1_000 / 8 / 4));
+                set(codec, &CODECAPI_AVEncCommonBufferSize, VARIANT::from(buffer_bytes(kbps * 1_000)));
             }
         }
         if key && let Some(codec) = &self.codec {

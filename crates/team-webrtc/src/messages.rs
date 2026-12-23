@@ -207,7 +207,7 @@ pub struct ConnectInput {
 /// `BridgeCommand`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    Connect { input: ConnectInput, ice_transport_policy: IcePolicy },
+    Connect { input: ConnectInput, ice_transport_policy: IcePolicy, lan_address: Option<String> },
     PrepareSignal { peer_id: String, signal_url: String },
     SetPrivateNetwork { peer_id: String, private_network: bool },
     Disconnect { peer_id: String },
@@ -251,7 +251,7 @@ impl Command {
         map.insert("type".into(), json!(self.kind()));
         let mut data = None;
         match self {
-            Command::Connect { input, ice_transport_policy } => {
+            Command::Connect { input, ice_transport_policy, lan_address } => {
                 map.insert("peerId".into(), json!(input.peer_id));
                 map.insert("signalUrl".into(), json!(input.signal_url));
                 map.insert("token".into(), json!(input.token));
@@ -263,6 +263,9 @@ impl Command {
                     map.insert("waitForHost".into(), json!(wait_for_host));
                 }
                 map.insert("iceTransportPolicy".into(), json!(ice_transport_policy.as_str()));
+                if let Some(lan_address) = lan_address {
+                    map.insert("lanAddress".into(), json!(lan_address));
+                }
             }
             Command::PrepareSignal { peer_id, signal_url } => {
                 map.insert("peerId".into(), json!(peer_id));
@@ -339,6 +342,7 @@ pub struct BridgeMessage {
     pub reason: Option<String>,
     pub interrupted_ms: Option<f64>,
     pub stalled_ms: Option<f64>,
+    pub home: Option<bool>,
 }
 
 /// JavaScript's `Number.isSafeInteger`.
@@ -414,6 +418,11 @@ pub fn decode_bridge_message(message: &PageMessage) -> Result<BridgeMessage, Str
         None => None,
         Some(Value::Bool(value)) => Some(*value),
         Some(_) => return fail("terminal"),
+    };
+    out.home = match fields.get("home") {
+        None => None,
+        Some(Value::Bool(value)) => Some(*value),
+        Some(_) => return fail("home"),
     };
     out.role = match fields.get("role") {
         None => None,

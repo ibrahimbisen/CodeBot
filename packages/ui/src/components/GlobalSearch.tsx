@@ -36,6 +36,7 @@ import {
   Show,
   untrack,
 } from "solid-js";
+import { shortcutDigit } from "../features/settings/keyboard-shortcuts";
 import { createScrollFades } from "./createScrollFades";
 import { GlobalSearchPlush } from "./GlobalSearchPlush";
 import { playDialogExit, trackResultHighlight, trackResultsHeight } from "./global-search-motion";
@@ -784,10 +785,10 @@ export function GlobalSearch(props: GlobalSearchProps) {
       return;
     }
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-    const index = Number(event.key) - 1;
-    if (!Number.isInteger(index) || index < 0 || index > 8) return;
+    const digit = shortcutDigit(event);
+    if (digit === null) return;
     event.preventDefault();
-    activate(flatResults()[index]);
+    activate(flatResults()[digit - 1]);
   }
 
   return (

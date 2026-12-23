@@ -28,7 +28,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use super::app_menu::SizeStep;
+use super::app_menu::{self, SizeStep};
+use super::keys::PageFocus;
 use super::{clipboard, text};
 
 /// The channel of the script (shell only: it is not in the contract, and only app windows may call it).
@@ -187,11 +188,11 @@ pub fn handle(app: &AppHandle, label: &str, value: &Value) -> Result<Value, Stri
     let kind = value.get("kind").and_then(Value::as_str).unwrap_or_default();
     match kind {
         "devtools" => {
-            let window = app.get_webview_window(label).ok_or("no window")?;
-            if window.is_devtools_open() {
-                window.close_devtools();
+            let page = app.get_webview(label).ok_or("no window")?;
+            if page.is_devtools_open() {
+                page.close_devtools();
             } else {
-                window.open_devtools();
+                page.open_devtools();
             }
         }
         "interface-size" => {
@@ -208,6 +209,27 @@ pub fn handle(app: &AppHandle, label: &str, value: &Value) -> Result<Value, Stri
             let handle = app.clone();
             let label = label.to_owned();
             app.run_on_main_thread(move || show(&handle, &label, &params)).map_err(|error| error.to_string())?;
+        }
+        "focus" => {
+            let focus = match value.get("focus").and_then(Value::as_str) {
+                Some("remote") => PageFocus::Remote,
+                Some("frame") => PageFocus::Frame,
+                _ => PageFocus::Page,
+            };
+            super::keys::set_page_focus(label, focus);
+        }
+        "menu" => {
+            let id = match value.get("id").and_then(Value::as_str) {
+                Some(app_menu::CLOSE_ID) => app_menu::CLOSE_ID,
+                Some(app_menu::RELOAD_ID) => app_menu::RELOAD_ID,
+                _ => return Err("unknown menu item".into()),
+            };
+            let handle = app.clone();
+            let label = label.to_owned();
+            app.run_on_main_thread(move || {
+                app_menu::handle(&handle, id, Some(&label));
+            })
+            .map_err(|error| error.to_string())?;
         }
         "context-image" => {
             let Some(png) = value.get("data").and_then(Value::as_str).and_then(clipboard::png_of_data_url) else {
