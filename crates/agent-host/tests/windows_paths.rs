@@ -1,7 +1,10 @@
 //! Windows path forms and dev servers on a real Windows computer (`.github/workflows/windows-remote-host.yml`); on a
 //! Mac or Linux the same tests run with their own path forms.
 use codebot_agent_host::dev_servers::{Launch, dev_servers};
-use codebot_agent_host::workspace_files::{is_within, shared_path_from_input, workspace_path_from_input};
+use codebot_agent_host::workspace_files::{
+    PathOptions, WorkspaceAgent, is_within, list_workspace_directory, resolve_shared_file, resolve_workspace_file,
+    shared_path_from_input, workspace_path_from_input,
+};
 use std::path::Path;
 use std::time::Duration;
 
@@ -43,6 +46,40 @@ fn a_file_of_the_folder_is_inside_it_in_every_path_form() {
     assert_eq!(canonical(Path::new(&from_full)), canonical(&file), "a full path");
     let shared = shared_path_from_input(&root_text, "Shared/sub/a.txt");
     assert_eq!(canonical(Path::new(&shared)), canonical(&file), "a shared reference");
+}
+
+#[test]
+fn files_open_and_list_and_a_link_does_not_leave_the_folder() {
+    let holder = tempfile::tempdir().unwrap();
+    let root = holder.path().join("Work Space");
+    let outside = holder.path().join("outside");
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(root.join("sub").join("a.txt"), "x").unwrap();
+    std::fs::write(outside.join("secret.txt"), "x").unwrap();
+    let link = root.join("out");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    // A junction needs no rights, unlike a symbolic link.
+    #[cfg(windows)]
+    assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&outside).status().unwrap().success());
+
+    let root_text = written(&root);
+    let agent = WorkspaceAgent { id: "agent-x".into(), workspace_path: root_text.clone(), working_directory: root_text.clone() };
+    let options = PathOptions::default();
+    let open = |input: &str| resolve_workspace_file(&agent, input, &options, "/nowhere");
+    for input in ["sub/a.txt".to_owned(), written(&root.join("sub").join("a.txt")), canonical(&root.join("sub").join("a.txt"))] {
+        let file = open(&input).unwrap_or_else(|error| panic!("{input}: {}", error.message));
+        assert_eq!((file.name.as_str(), file.inside_workspace), ("a.txt", Some(true)), "{input}");
+    }
+    assert!(open("out/secret.txt").is_err(), "a link out of the folder");
+    assert!(open("sub/../../outside/secret.txt").is_err(), "`..`");
+    assert!(open(&written(&outside.join("secret.txt"))).is_err(), "a path outside");
+    assert!(resolve_shared_file(&root_text, "Shared/sub/a.txt", false, true).is_ok());
+    assert!(resolve_shared_file(&root_text, "out/secret.txt", false, false).is_err(), "a link out of the shared folder");
+
+    let listed = list_workspace_directory(&agent, "sub", &options, "/nowhere").unwrap().to_string();
+    assert!(listed.contains("./sub/a.txt"), "{listed}");
 }
 
 fn launch(command: &str, cwd: &str) -> Launch {

@@ -16,9 +16,9 @@ workspace = true
 [features]
 # Off by default: nothing in the app calls this crate until the adapter is wired.
 default = []
-# The `runtime:*` endpoints for the sidecar (needs codebot-bridge). codebot-core turns it on once the wiring is applied.
+# The `runtime:*` endpoints for the sidecar (needs codebot-db). codebot-core turns it on once the wiring is applied.
 # The app database (`MainDb`) that core passes in answers the data ports (`host_ports::data`).
-rpc = ["dep:codebot-bridge", "dep:codebot-db"]
+rpc = ["dep:codebot-db"]
 # RT-D: the agent-memories store seam over codebot-db (memory::backend::DbMemoryBackend).
 memory-db = ["dep:codebot-db"]
 
@@ -33,7 +33,7 @@ codebot-contracts = { path = "../contracts" }
 # RT-A2: `routineLocalTime`. jiff reads the system time zone database (macOS, Linux), like the JS engine's ICU data stays
 # current, and has a bundled copy where there is none (Windows). A bundled-only database (chrono-tz) goes stale.
 jiff = "1.1"
-codebot-bridge = { path = "../bridge", optional = true }
+codebot-bridge = { path = "../bridge" }
 codebot-db = { path = "../db", optional = true }
 # VE: the agents' Velm tools (`velm_*`) in the catalog and the network tool router (`tools::net::velm`). Without `host`:
 # the core installs the locator that finds velmd for the whole process.
