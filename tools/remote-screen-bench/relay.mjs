@@ -15,7 +15,8 @@ class Lane {
   push(packet, send) {
     const now = performance.now();
     const link = this.link;
-    if (link.blocks?.(packet) || (link.loss > 0 && Math.random() * 100 < link.loss)) {
+    const burst = link.burst && now % link.burst.every < link.burst.ms;
+    if (burst || link.blocks?.(packet) || (link.loss > 0 && Math.random() * 100 < link.loss)) {
       this.dropped += 1;
       return;
     }
@@ -31,6 +32,8 @@ class Lane {
       ready = this.busyUntil;
     }
     let release = ready + link.rtt / 2 + (link.jitter > 0 ? Math.random() * link.jitter : 0);
+    if (link.stall && release % link.stall.every < link.stall.ms)
+      release += link.stall.ms - (release % link.stall.every);
     if (release < this.lastRelease) release = this.lastRelease;
     this.lastRelease = release;
     this.queue.push({ release, packet, send });

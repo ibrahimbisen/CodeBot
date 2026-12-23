@@ -125,7 +125,11 @@ export class VideoTrackLink {
     if (!sender) return;
     const parameters = sender.getParameters();
     if (parameters.encodings.length === 0) return;
-    for (const encoding of parameters.encodings) encoding.maxBitrate = MAX_BITRATE;
+    for (const encoding of parameters.encodings) {
+      encoding.maxBitrate = MAX_BITRATE;
+      encoding.priority = "high";
+      encoding.networkPriority = "high";
+    }
     await sender.setParameters(parameters);
   }
 

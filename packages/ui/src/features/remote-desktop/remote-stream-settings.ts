@@ -1,7 +1,7 @@
 import type { AppTextKey } from "@codebot/i18n";
 import { z } from "zod";
 
-export const REMOTE_STREAM_QUALITIES = ["auto", "low", "medium", "high", "max"] as const;
+export const REMOTE_STREAM_QUALITIES = ["auto", "low", "medium", "high", "max", "ultra"] as const;
 export const REMOTE_STREAM_RESOLUTIONS = ["auto", "native", "1080p", "720p"] as const;
 export const REMOTE_STREAM_FRAME_RATES = ["auto", "30", "60"] as const;
 
@@ -42,6 +42,7 @@ export const REMOTE_STREAM_QUALITY_TEXT = {
   medium: "remoteDesktop.stream.quality.medium",
   high: "remoteDesktop.stream.quality.high",
   max: "remoteDesktop.stream.quality.max",
+  ultra: "remoteDesktop.stream.quality.ultra",
 } as const satisfies Record<RemoteStreamQuality, AppTextKey>;
 
 export const REMOTE_STREAM_RESOLUTION_TEXT = {
@@ -69,6 +70,7 @@ const QUALITY_BITRATE_KBPS = {
   medium: 10_000,
   high: 20_000,
   max: 50_000,
+  ultra: 100_000,
 } as const satisfies Record<Exclude<RemoteStreamQuality, "auto">, number>;
 
 const RESOLUTION_HEIGHT = { "1080p": 1080, "720p": 720 } as const;

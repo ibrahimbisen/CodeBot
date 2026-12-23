@@ -49,6 +49,16 @@ again: it drops all parts and frames that wait, uses a new number for its parts,
 proves. It then sends only the frames from that key frame on, and the speed climbs fast while the network is calm.
 While no feedback comes for 30 ms and the oldest part is late, it sends no new parts.
 
+A short Wi-Fi stall only delays packets and loses none. So while the feedback stopped, and for 40 ms after it came back,
+the oldest part must wait 115 ms longer than the round trip (not 45 ms) before the sender starts again.
+
+## Home network
+
+Each computer adds a copy of its `.local` ICE candidates with its private network address, so the direct pair does not
+depend on mDNS. A path is a home network path when both candidates are direct, no address is public and the round trip
+is 50 ms at most. The viewer proxy of the viewing computer then asks for 80 Mbit/s and the full width when the quality
+is Auto, and the statistics show "Direct, home network". The host needs no update for this.
+
 ## Permissions
 
 The track carries only frames that the gateway gives to the stream of this viewer. The gateway checks the role, the

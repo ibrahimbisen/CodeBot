@@ -12,7 +12,12 @@ import { TEAM_PROTOCOL_V2_CHANNELS } from "@codebot/contracts/team-protocol/v2";
 import { sourceText } from "@codebot/i18n/source";
 import { iceCandidateRoute } from "@codebot/team-client/ice-diagnostics";
 import { encodeTeamWebRtcPayload, TeamWebRtcPayloadDecoder } from "./team-webrtc-framing";
-import { isPrivateNetworkCandidate, privateNetworkSdp } from "./team-webrtc-private-network";
+import {
+  isHomeNetworkPath,
+  isPrivateNetworkCandidate,
+  lanHostCandidate,
+  privateNetworkSdp,
+} from "./team-webrtc-private-network";
 import {
   announceRemoteVideoTrack,
   announcesRemoteVideoTrack,
@@ -46,6 +51,7 @@ export interface BridgeCommand {
   peer?: "host" | "client";
   iceTransportPolicy?: "all" | "relay";
   privateNetwork?: boolean;
+  lanAddress?: string;
   waitForHost?: boolean;
   channel?: DataChannelKind;
   data?: string | ArrayBuffer;
@@ -75,6 +81,7 @@ interface MainBridgeMessage {
   channel?: DataChannelKind;
   data?: string | ArrayBuffer;
   path?: "p2p" | "relay";
+  home?: boolean;
   route?: string;
   side?: "host" | "client";
   url?: string;
@@ -113,6 +120,9 @@ interface PeerState {
   iceTransportPolicy: "all" | "relay";
   privateNetwork: boolean;
   waitForHost: boolean;
+  lanAddress: string | undefined;
+  reportedPath: string;
+  pathChecks: number[];
   hostWaiting: boolean;
   signalUp: boolean;
   channels: Partial<Record<DataChannelKind, RTCDataChannel>>;
@@ -154,6 +164,7 @@ const SIGNAL_FIRST_RETRY_LIMIT_MS = 10_000;
 const SIGNAL_RETRY_LIMIT_MS = 30_000;
 const SIGNAL_RENEW_PAUSE_MS = 3_000;
 const SIGNAL_REVIVE_SPREAD_MS = 1_000;
+const PATH_CHECK_DELAYS_MS = [3_000, 10_000];
 const ICE_RESTART_COUNT_MS = 10 * 60_000;
 const RELAYED_FRAME_DEADLINE_MS = 30_000;
 const SIGNAL_HOLD_SPREAD_MS = 5_000;
@@ -257,6 +268,9 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
         iceTransportPolicy: command.iceTransportPolicy,
         privateNetwork: command.peer === "host" && command.privateNetwork === true,
         waitForHost: command.peer === "client" && command.waitForHost === true,
+        lanAddress: command.lanAddress,
+        reportedPath: "",
+        pathChecks: [],
         hostWaiting: false,
         signalUp: false,
         channels: {},
@@ -628,6 +642,8 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
         payloadDecoders: {},
         videoTrack: null,
         videoTrackOffered: false,
+        reportedPath: "",
+        pathChecks: [],
         desktopBinaries: 0,
         reconnectTimer: null,
         turnRefreshTimer: null,
@@ -775,15 +791,17 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
     if (event.candidate && /\styp relay\b/u.test(event.candidate.candidate)) state.relayFound = true;
     if (!event.candidate?.candidate || !state.connectionId) return;
     if (state.privateNetwork && !isPrivateNetworkCandidate(event.candidate.candidate)) return;
-    sendSignal(state, {
-      type: "ice-candidate",
-      version: SIGNAL_PROTOCOL_VERSION,
-      connectionId: state.connectionId,
-      channel: "team",
-      candidate: event.candidate.candidate,
-      sdpMid: event.candidate.sdpMid,
-      sdpMLineIndex: event.candidate.sdpMLineIndex,
-    });
+    const lan = state.lanAddress ? lanHostCandidate(event.candidate.candidate, state.lanAddress) : null;
+    for (const candidate of lan ? [event.candidate.candidate, lan] : [event.candidate.candidate])
+      sendSignal(state, {
+        type: "ice-candidate",
+        version: SIGNAL_PROTOCOL_VERSION,
+        connectionId: state.connectionId,
+        channel: "team",
+        candidate,
+        sdpMid: event.candidate.sdpMid,
+        sdpMLineIndex: event.candidate.sdpMLineIndex,
+      });
   };
   const candidateErrors = new Set<string>();
   connection.onicecandidateerror = (event) => {
@@ -817,6 +835,7 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
     if (connection.connectionState === "connected") {
       clearPathRecovery(state);
       void reportSelectedPath(state, connection).catch(() => undefined);
+      recheckSelectedPath(state, connection);
       if (state.signalHost && state.pathLost) {
         state.pathLost = false;
         post({ type: "peer-path-restored", peerId: state.id });
@@ -1156,16 +1175,48 @@ async function reportSelectedPath(state: PeerState, connection: RTCPeerConnectio
   const interruption =
     state.interruptedAt === null ? {} : { interruptedMs: Date.now() - state.interruptedAt, ...recentStall() };
   state.interruptedAt = null;
+  const selected = await selectedPath(connection);
+  notePath(state, selected);
   post({
     type: "ice-path",
     peerId: state.id,
     side: state.role,
     ...interruption,
-    ...(await selectedPath(connection)),
+    ...selected,
   });
 }
 
-async function selectedPath(connection: RTCPeerConnection): Promise<{ path: "relay" | "p2p"; route: string }> {
+function recheckSelectedPath(state: PeerState, connection: RTCPeerConnection): void {
+  for (const timer of state.pathChecks) clearTimeout(timer);
+  state.pathChecks = PATH_CHECK_DELAYS_MS.map((delay) =>
+    window.setTimeout(() => {
+      if (state.closed || state.peerConnection !== connection || connection.connectionState !== "connected") return;
+      void selectedPath(connection)
+        .then((selected) => {
+          if (pathKey(selected) === state.reportedPath) return;
+          notePath(state, selected);
+          post({ type: "ice-path", peerId: state.id, side: state.role, ...selected });
+        })
+        .catch(() => undefined);
+    }, delay),
+  );
+}
+
+interface SelectedPath {
+  path: "relay" | "p2p";
+  route: string;
+  home: boolean;
+}
+
+function pathKey(selected: SelectedPath): string {
+  return `${selected.path} ${selected.route} ${selected.home}`;
+}
+
+function notePath(state: PeerState, selected: SelectedPath): void {
+  state.reportedPath = pathKey(selected);
+}
+
+async function selectedPath(connection: RTCPeerConnection): Promise<SelectedPath> {
   const stats = await connection.getStats();
   const transport = [...stats.values()].find((report) => report.type === "transport" && report.selectedCandidatePairId);
   const selectedPair = transport ? stats.get(transport.selectedCandidatePairId) : null;
@@ -1180,6 +1231,7 @@ async function selectedPath(connection: RTCPeerConnection): Promise<{ path: "rel
   return {
     path: local?.candidateType === "relay" || remote?.candidateType === "relay" ? "relay" : "p2p",
     route: iceCandidateRoute(local, remote),
+    home: isHomeNetworkPath(local, remote, pair?.currentRoundTripTime),
   };
 }
 

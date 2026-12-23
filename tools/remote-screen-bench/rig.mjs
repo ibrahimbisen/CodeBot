@@ -41,6 +41,9 @@ const options = {
   mbit: Number(argument("mbit", "0")),
   // "<second>:<mbit>": the speed limit changes at that second.
   change: argument("change", ""),
+  // "<every ms>:<length ms>": the network holds all packets (stall) or loses them (burst) for that time.
+  stall: argument("stall", ""),
+  burst: argument("burst", ""),
   // "<second>": the data channel of the viewer closes at that second.
   cut: Number(argument("cut", "0")),
   native: argument("native", "auto"),
@@ -460,7 +463,23 @@ async function main() {
   const info = await whenReady;
   bench.removeAllListeners("exit");
 
-  const link = { rtt: options.rtt, jitter: options.jitter, loss: options.loss, mbit: options.mbit };
+  const timed = (value) => {
+    const [every, ms] = value.split(":").map(Number);
+    return every > 0 && ms > 0 ? { every, ms } : undefined;
+  };
+  const withoutCandidates = (message) => {
+    const description = message.offer ?? message.answer;
+    if (description) description.sdp = description.sdp.replace(/^a=candidate:.*\r\n/gmu, "");
+    return message;
+  };
+  const link = {
+    rtt: options.rtt,
+    jitter: options.jitter,
+    loss: options.loss,
+    mbit: options.mbit,
+    stall: timed(options.stall),
+    burst: timed(options.burst),
+  };
   const engine = options.browser === "chromium" ? chromium : webkit;
   const launch = options.browser === "chromium" ? { channel: "chrome", headless: true } : { headless: true };
   const browser = await engine.launch(launch);
@@ -519,7 +538,7 @@ async function main() {
             void viewer.evaluate((data) => window.__onSignal(data), { candidate: moved }).catch(() => undefined);
           return;
         }
-        void viewer.evaluate((data) => window.__onSignal(data), message).catch(() => undefined);
+        void viewer.evaluate((data) => window.__onSignal(data), withoutCandidates(message)).catch(() => undefined);
       });
       await bridge.goto(`http://127.0.0.1:${info.port}/bridge`);
       await bridge.evaluate(bridgeScript);
@@ -530,7 +549,7 @@ async function main() {
             void bridge.evaluate((data) => window.__onSignal(data), { candidate: moved }).catch(() => undefined);
           return;
         }
-        void bridge.evaluate((data) => window.__onSignal(data), message).catch(() => undefined);
+        void bridge.evaluate((data) => window.__onSignal(data), withoutCandidates(message)).catch(() => undefined);
       });
       await viewer.addInitScript(rtcSocket);
     } else {

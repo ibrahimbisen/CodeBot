@@ -33,6 +33,10 @@ pub(crate) trait ViewerLink: Send + Sync {
     fn post_input(&self, server_id: &str, data: Payload) -> Result<BoxFuture<'static, Outcome<()>>, Payload> {
         self.post(server_id, data)
     }
+    fn home_network(&self, server_id: &str) -> bool {
+        let _ = server_id;
+        false
+    }
 }
 
 impl ViewerLink for Transport {
@@ -52,6 +56,10 @@ impl ViewerLink for Transport {
 
     fn post_input(&self, server_id: &str, data: Payload) -> Result<BoxFuture<'static, Outcome<()>>, Payload> {
         Transport::post_input(self, server_id, data)
+    }
+
+    fn home_network(&self, server_id: &str) -> bool {
+        Transport::home_network(self, server_id)
     }
 }
 
@@ -241,7 +249,8 @@ impl Inner {
                 };
                 let bytes = if content_type.contains("text/html") {
                     let settings = lock(&self.state).stream_settings.get(&server_id).cloned();
-                    settings.map_or(bytes.clone(), |settings| with_stream_settings(bytes, &settings))
+                    let bytes = settings.map_or(bytes.clone(), |settings| with_stream_settings(bytes, &settings));
+                    if self.link.home_network(&server_id) { with_head_script(bytes, HOME_NETWORK_SCRIPT) } else { bytes }
                 } else {
                     bytes
                 };
@@ -381,6 +390,7 @@ impl Inner {
     fn viewer_text(&self, stream_id: &str, text: String) {
         let mut state = lock(&self.state);
         let Some(stream) = state.streams.get_mut(stream_id) else { return };
+        let text = if self.link.home_network(&stream.server_id) { home_network_hello(text) } else { text };
         if !stream.opened {
             stream.pending_bytes += text.len();
             if stream.pending_bytes > MAX_PENDING_SIGNAL_BYTES {
@@ -561,14 +571,35 @@ fn stream_settings(text: &str) -> Option<Value> {
 /// The page with a first script that gives Moonlight the chosen settings each time it reads `mlSettings`, also after
 /// the stream watch of the host changed them.
 fn with_stream_settings(bytes: Vec<u8>, settings: &Value) -> Vec<u8> {
-    let Ok(text) = String::from_utf8(bytes.clone()) else { return bytes };
     let script = format!(
         "<script>(()=>{{const overrides={settings};const read=Storage.prototype.getItem;Storage.prototype.getItem=function(key){{const value=read.call(this,key);if(key!==\"mlSettings\"||this!==window.localStorage)return value;try{{return JSON.stringify(Object.assign(JSON.parse(value||\"{{}}\"),overrides));}}catch{{return JSON.stringify(overrides);}}}};}})();</script>"
     );
+    with_head_script(bytes, &script)
+}
+
+fn with_head_script(bytes: Vec<u8>, script: &str) -> Vec<u8> {
+    let Ok(text) = String::from_utf8(bytes.clone()) else { return bytes };
     let at = text.to_ascii_lowercase().find("<head").and_then(|start| text[start..].find('>').map(|end| start + end + 1));
     let mut page = text;
-    page.insert_str(at.unwrap_or(0), &script);
+    page.insert_str(at.unwrap_or(0), script);
     page.into_bytes()
+}
+
+const HOME_NETWORK_SCRIPT: &str = "<script>(()=>{const found=location.pathname.match(/\\/sessions\\/([A-Za-z0-9-]+)\\//);if(found)parent.postMessage({source:\"codebot-moonlight\",type:\"viewer-network\",sessionId:found[1],home:true},\"*\");})();</script>";
+const HOME_AUTO_KBPS: u32 = 80_000;
+const HOME_AUTO_WIDTH: u32 = 4_096;
+
+fn home_network_hello(text: String) -> String {
+    if !text.contains("\"hello\"") {
+        return text;
+    }
+    let Ok(Value::Object(mut hello)) = serde_json::from_str::<Value>(&text) else { return text };
+    if hello.get("type").and_then(Value::as_str) != Some("hello") || hello.contains_key("bitrate") {
+        return text;
+    }
+    hello.insert("bitrate".into(), HOME_AUTO_KBPS.into());
+    hello.entry("width").or_insert_with(|| HOME_AUTO_WIDTH.into());
+    Value::Object(hello).to_string()
 }
 
 fn page_policy(port: u16) -> String {

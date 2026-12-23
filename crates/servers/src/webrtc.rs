@@ -425,6 +425,10 @@ impl Transport {
         }
     }
 
+    pub(crate) fn home_network(&self, host_id: &str) -> bool {
+        lock(&self.0.wired).as_ref().is_some_and(|wired| wired.bridge.home_network(host_id))
+    }
+
     /// Whether this process has the hidden page (the shell set the app bridge).
     pub(crate) fn available(&self) -> bool {
         lock(&self.0.wired).is_some() || codebot_team_webrtc::app_bridge().is_some()

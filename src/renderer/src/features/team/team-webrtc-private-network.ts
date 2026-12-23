@@ -27,3 +27,35 @@ export function isPrivateNetworkAddress(address: string): boolean {
     (first === 100 && second >= 64 && second <= 127)
   );
 }
+
+export function lanHostCandidate(candidate: string, lanAddress: string): string | null {
+  const fields = candidate.split(" ");
+  if (fields[2]?.toLowerCase() !== "udp" || fields[7] !== "host" || !fields[4]?.endsWith(".local")) return null;
+  if (!isLanAddress(lanAddress)) return null;
+  fields[4] = lanAddress;
+  return fields.join(" ");
+}
+
+export function isLanAddress(address: string): boolean {
+  return /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))(\.\d{1,3}){2,3}$/u.test(address);
+}
+
+export interface PathCandidate {
+  candidateType?: string;
+  address?: string | null;
+}
+
+export function isHomeNetworkPath(
+  local: PathCandidate | null | undefined,
+  remote: PathCandidate | null | undefined,
+  roundTripSeconds: number | undefined,
+): boolean {
+  if (roundTripSeconds === undefined || roundTripSeconds > HOME_ROUND_TRIP_SECONDS) return false;
+  return [local, remote].every(
+    (candidate) =>
+      (candidate?.candidateType === "host" || candidate?.candidateType === "prflx") &&
+      (!candidate.address || candidate.address.endsWith(".local") || isLanAddress(candidate.address)),
+  );
+}
+
+const HOME_ROUND_TRIP_SECONDS = 0.05;

@@ -121,6 +121,9 @@ function StreamChoice<K extends RemoteStreamChoiceField>(props: {
                 <DropdownMenu.RadioItem value={option}>
                   <MenuMark on={props.menu.settings[props.field] === option} />
                   <span>{t(label(option))}</span>
+                  <Show when={option === "ultra"}>
+                    <span class="ui-menu-trailing">{t("remoteDesktop.stream.quality.ultraHint")}</span>
+                  </Show>
                 </DropdownMenu.RadioItem>
               )}
             </For>

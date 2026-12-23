@@ -35,7 +35,8 @@ node rig.mjs --bench <target folder>/release/remote-screen-bench --frames <folde
 
 Options of `rig.mjs`: `--mode direct|rtc`, `--size`, `--content model|scroll|still|cad`, `--seconds`,
 `--viewers`, `--rtt` (ms), `--jitter` (ms), `--loss` (%), `--mbit`, `--change <second>:<mbit>`,
-`--cut <second>`, `--fps`, `--bitrate`, `--click-every` (ms), `--shot <png>`, `--out <json>`, `--expect`.
+`--cut <second>`, `--stall <every ms>:<ms>` (the network holds all packets),
+`--burst <every ms>:<ms>` (the network loses all packets), `--fps`, `--bitrate`, `--click-every` (ms), `--shot <png>`, `--out <json>`, `--expect`.
 
 In the `rtc` mode the video goes over the media track of the app (`docs/codebot/remote-desktop-video.md`). `bun` must
 be in the path: it bundles the app's track code. `--lane off` uses the reliable data channel only, as an older app

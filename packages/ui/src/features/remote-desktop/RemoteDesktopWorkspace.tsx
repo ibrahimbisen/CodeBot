@@ -73,6 +73,12 @@ const viewerStatsSchema = z.object({
   encoder: z.string().max(200).optional(),
 });
 type ViewerStats = z.infer<typeof viewerStatsSchema>;
+const viewerNetworkSchema = z.object({
+  source: z.literal("codebot-moonlight"),
+  type: z.literal("viewer-network"),
+  sessionId: z.string().min(1),
+  home: z.boolean(),
+});
 /** The other computer shows its lock screen (`locked`), or it is unlocked again. The viewer streams again by itself. */
 const viewerLockedSchema = z.object({
   source: z.literal("codebot-moonlight"),
@@ -114,6 +120,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
   const [soundAvailable, setSoundAvailable] = createSignal(false);
   const [viewerStats, setViewerStats] = createSignal<ViewerStats | null>(null);
   const [viewerInput, setViewerInput] = createSignal<ViewerInput | null>(null);
+  const [homeNetwork, setHomeNetwork] = createSignal(false);
   let workspaceElement: HTMLElement | undefined;
   let viewerFrame: HTMLIFrameElement | undefined;
   let activeSessionId = "";
@@ -159,6 +166,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
         setSoundAvailable(false);
         setViewerStats(null);
         setViewerInput(null);
+        setHomeNetwork(false);
         setHostLocked(false);
         setViewerError(null);
         setViewerState(
@@ -273,6 +281,11 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
       if (stats.data.sessionId === session.id) setViewerStats(stats.data);
       return;
     }
+    const network = viewerNetworkSchema.safeParse(event.data);
+    if (network.success) {
+      if (network.data.sessionId === session.id) setHomeNetwork(network.data.home);
+      return;
+    }
     const lock = viewerLockedSchema.safeParse(event.data);
     if (lock.success) {
       if (lock.data.sessionId === session.id) {
@@ -323,7 +336,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
           : t("remoteDesktop.stats.roundTrip", { ms: String(stats.rttMs) }),
       path:
         stats.path === "p2p"
-          ? t("remoteDesktop.stats.direct")
+          ? t(homeNetwork() ? "remoteDesktop.stats.directHome" : "remoteDesktop.stats.direct")
           : stats.path === "relay"
             ? t("remoteDesktop.stats.relay")
             : t("remoteDesktop.stats.pathUnknown"),
