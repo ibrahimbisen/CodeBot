@@ -1478,6 +1478,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "codebot-page-preview-windows"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "png",
+ "serde_json",
+ "webview2-com",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
 name = "codebot-provider-admin"
 version = "0.1.0"
 dependencies = [
@@ -1655,6 +1667,7 @@ dependencies = [
  "codebot-messaging",
  "codebot-migrate",
  "codebot-os",
+ "codebot-page-preview-windows",
  "codebot-remote",
  "codebot-runtime",
  "codebot-screen-windows",

@@ -505,6 +505,10 @@
   border-radius: 0;
   background: var(--codebot-bg-surface);
 }
+.guest-ask-notice > span {
+  flex: 1;
+  min-width: 0;
+}
 .guest-chat-offline > svg {
   margin-top: 0;
   color: var(--codebot-text-muted);
