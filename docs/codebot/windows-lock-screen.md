@@ -144,8 +144,8 @@ The part that is installed before this change does not know signed lists. It nee
 Windows does not protect a program from other programs of the same user. A harmful program that already runs as
 the user can put its own code into the CodeBot app while the app runs, or make Windows load its code into the app
 with settings of the user. The service then sees the correct app. Such a program can press Yes in an admin prompt of an
-administrator account and thus get administrator rights without a question. It cannot pass the lock screen or a
-prompt that asks for a password, because it does not know the password. The agents that run on that PC are programs of
+administrator account and thus get administrator rights without a question. It does not know the password, but the
+keys that the owner types from the Mac go through the app, so it can read a password that is typed in this way. The agents that run on that PC are programs of
 the same user too.
 
 The checks of the path, the hash and the signature stop simple misuse. They do not stop such a program.
@@ -156,7 +156,8 @@ harmful program could change the file just before the admin prompt. Later update
 To make the risk smaller:
 
 - Windows can ask for the password in each admin prompt, not only for Yes: registry value
-  `ConsentPromptBehaviorAdmin` = 1. Then the risk above is closed, because the password is not known to the program.
+  `ConsentPromptBehaviorAdmin` = 1. Then the program cannot answer a prompt until the owner types the password from the
+  Mac in a session.
 - A signed app in a folder that only administrators can change closes the simple attacks on files.
 - A full answer needs a key in the viewer on the Mac that signs each input, and a service that checks it. The app on the
   PC then only passes the messages on. This is not built: it needs a new version of the viewer too.
