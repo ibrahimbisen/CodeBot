@@ -7,9 +7,12 @@ and control it from a terminal.
 
 To run it in a container, see [Docker](docker.md).
 
+The current CodeBot app for Linux is a desktop app with no server mode. The install script installs
+0.80.327, the last version that can run as a server. This server gets no newer versions.
+
 ## Install
 
-On Ubuntu 24.04 or 26.04 (x86_64 or arm64) with systemd:
+On Ubuntu 24.04 or 26.04 (x86_64) with systemd:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ibrahimbisen/CodeBot/main/scripts/install-server.sh | sudo bash
@@ -25,8 +28,8 @@ Then connect a provider from the app, as on a hosted server (see
 ### Install from the app
 
 In the desktop app, select Add a server, then New server on another computer. It works for a Linux computer
-(Ubuntu or Debian, x86-64, systemd); the install downloads the newest Linux release of `ibrahimbisen/CodeBot` from
-GitHub, and the server updates itself from there. A Mac, Windows or ARM computer cannot be added this way yet.
+(Ubuntu or Debian, x86-64, systemd); the install downloads the last Linux server release of
+`ibrahimbisen/CodeBot` from GitHub. A Mac, Windows or ARM computer cannot be added this way yet.
 The app shows one command with a one-time claim of your account:
 
 ```sh
@@ -310,11 +313,17 @@ The server stays in the server list of the account, offline. Remove it there.
 
 ## How it works
 
-`install-server.sh` only downloads the release. It reads `latest-linux.yml`
-(`latest-linux-arm64.yml` on arm64) of the latest GitHub release, checks the SHA-512 of the
-AppImage, unpacks it and runs `resources/hosting/codebot-server-setup` from that release. So the
-install steps always match the build that they install. A release before this feature has no setup
-file, and the install stops with a message.
+`install-server.sh` only downloads the release. It reads `latest-linux.yml` of the latest GitHub
+release, downloads the AppImage from the address in that file, checks its SHA-512, unpacks it and
+runs `resources/hosting/codebot-server-setup` from that release. So the install steps always match
+the build that they install. A build with no setup file has no server mode, and the install stops
+with a message before it installs.
+
+Each new release carries `latest-linux.yml` of the last server release, with the full address of its
+AppImage (`scripts/release/tauri-feed.ts carry-manifests`). Do not delete the release v0.80.327. Do
+not put a desktop build in this file: servers and old Linux apps update from it.
+
+A server older than 0.80.327 cannot download that update by itself. Run the install command again.
 
 `codebot-server-setup` uses the install steps of a hosted server (`codebot-hosted-update`): it
 installs the packages in `packages.txt` and `optional-packages.txt`, copies the release to

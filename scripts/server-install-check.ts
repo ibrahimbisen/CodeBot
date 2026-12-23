@@ -70,7 +70,6 @@ check("The Linux target is an AppImage for x64 and arm64, named as the install s
   assert.equal(builder.productName, "OpenBot Code");
   assert.match(installScript, /CodeBot-\$version-\$architecture\.AppImage/u);
   assert.match(installScript, /latest-linux\.yml/u);
-  assert.match(installScript, /latest-linux-arm64\.yml/u);
 });
 
 check("The Dockerfile starts the container script as user codebot with tini and keeps its data in /data", () => {
@@ -134,7 +133,7 @@ check("No upstream address is in the Docker files, the install script or the hos
     ...hostingFiles().filter((path) => !path.endsWith("release-boat-template.sh")),
   ];
   const found = files.filter((file) =>
-    /your-org|codebot\.example|raw\.githubusercontent/iu.test(readFileSync(file, "utf8")),
+    /your-org|codebot\.example|raw\.githubusercontent\.com\/(?!ibrahimbisen\/)/iu.test(readFileSync(file, "utf8")),
   );
   assert.deepEqual(found, []);
 });

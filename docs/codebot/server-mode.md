@@ -56,6 +56,7 @@ Limits on a joined server:
 ## Home server engine setup (18.1)
 
 The engine on the server is the Linux build of CodeBot (AppImage) in server mode. There are two ways.
+The current Linux app has no server mode: the last release that has it is 0.80.327 (Electron, x86_64).
 
 ### A. Linux install (systemd)
 

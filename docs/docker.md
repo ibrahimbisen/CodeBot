@@ -5,6 +5,9 @@ container. It is a normal Remote host of your account. You use it from the deskt
 app or `codebot.example/app`. The image is `ghcr.io/ibrahimbisen/codebot`, for `linux/amd64` and
 `linux/arm64`.
 
+The current CodeBot app for Linux has no server mode, and no release publishes this image now. The
+last server release is 0.80.327 (x86_64).
+
 ## Run
 
 With Docker Compose:
