@@ -213,7 +213,7 @@ export function createThreadComposerActions(deps: ThreadComposerActionsDeps) {
       );
       return addFiles(key, target.serverId, imported, { before, selection }) ?? fallback(before);
     } catch (error) {
-      actionToast.error(errorMessage(error, t("composer.error.keepAttachments")));
+      actionToast.error(errorMessage(error, t("composer.error.attachFailed")));
       return fallback(before);
     } finally {
       previews.stop();

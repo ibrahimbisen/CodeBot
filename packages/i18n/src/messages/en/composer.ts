@@ -136,6 +136,7 @@ export const messages = defineMessages("composer", {
   "composer.error.openLink": "Could not open the link in the external browser.",
   "composer.error.saveEditLocally": "Could not save this edit on this computer.",
   "composer.error.editEnded": "The queue edit has ended.",
+  "composer.error.attachFailed": "The file could not be attached. Try again.",
   "composer.error.keepAttachments": "Could not keep these attachments with the edit.",
   "composer.error.attachmentLimit": "You can attach at most {limit} files.",
   "composer.error.queuedUnavailable": "This queued message is no longer available.",

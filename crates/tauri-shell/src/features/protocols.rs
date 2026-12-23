@@ -19,8 +19,8 @@
 //! `codebot-visual` and `codebot-remote-visual` need the port of `chatVisualDocument` (`packages/contracts/src/
 //! chat-visual.ts`) and the core's preview page store (`FilePreviewPages`, REV-BD); `codebot-video`; `codebot-app` (the Tauri app serves its page itself).
 //!
-//! On Windows WebView2 serves a custom scheme at `http://<scheme>.localhost/`; the renderer's `codebot-*://`
-//! addresses need that mapping there (open, see the status doc).
+//! On Windows WebView2 serves a custom scheme at `http://<scheme>.localhost/<host>/...` only. The page writes that form
+//! there (`web/src/app-schemes.ts`), and wry hands it on as `<scheme>://localhost/<host>/...` ([`Asked::of`]).
 use std::path::Path;
 
 use base64::Engine;
@@ -206,11 +206,13 @@ pub struct Asked<'a> {
 }
 
 impl<'a> Asked<'a> {
-    /// The URL of a request; on Windows (`http://<scheme>.localhost/<host>/...`) it becomes the `codebot-*://` form.
+    /// The URL of a request; on Windows (`http://<scheme>.localhost/<host>/...`, which wry gives as
+    /// `<scheme>://localhost/<host>/...`) it becomes the `codebot-*://<host>/...` form. No address of the app has the
+    /// host `localhost`.
     pub fn of(scheme: &str, request: &'a Request<Vec<u8>>) -> Option<Self> {
         let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok());
         let mut url = url::Url::parse(&request.uri().to_string()).ok()?;
-        if url.scheme() != scheme {
+        if url.scheme() != scheme || url.host_str() == Some("localhost") {
             let rest = url.path().trim_start_matches('/');
             let query = url.query().map(|query| format!("?{query}")).unwrap_or_default();
             url = url::Url::parse(&format!("{scheme}://{rest}{query}")).ok()?;
@@ -504,16 +506,33 @@ mod tests {
 
     #[test]
     fn windows_addresses_become_the_app_scheme() {
-        let request = Request::builder()
-            .uri("http://codebot-attachment.localhost/file/abc?x=1")
-            .header("Range", "bytes=0-1")
-            .body(Vec::new())
-            .unwrap();
-        let asked = Asked::of("codebot-attachment", &request).unwrap();
-        assert_eq!(asked.url.as_str(), "codebot-attachment://file/abc?x=1");
-        assert_eq!(asked.range, Some("bytes=0-1"));
-        let request = Request::builder().uri("codebot-avatar://agent/a1?v=2").body(Vec::new()).unwrap();
-        assert_eq!(Asked::of("codebot-avatar", &request).unwrap().url.as_str(), "codebot-avatar://agent/a1?v=2");
+        // wry turns WebView2's `http://codebot-attachment.localhost/...` back into `codebot-attachment://localhost/...`.
+        let of = |scheme: &'static str, uri: &str| {
+            let request = Request::builder().uri(uri).header("Range", "bytes=0-1").body(Vec::new()).unwrap();
+            let asked = Asked::of(scheme, &request).unwrap();
+            assert_eq!(asked.range, Some("bytes=0-1"));
+            asked.url.as_str().to_owned()
+        };
+        for uri in ["codebot-attachment://localhost/file/abc?x=1", "http://codebot-attachment.localhost/file/abc?x=1"] {
+            assert_eq!(of("codebot-attachment", uri), "codebot-attachment://file/abc?x=1");
+        }
+        assert_eq!(
+            of("codebot-remote-attachment", "codebot-remote-attachment://localhost/srv%201/a1?size=3"),
+            "codebot-remote-attachment://srv%201/a1?size=3"
+        );
+        assert_eq!(of("codebot-server-logo", "codebot-server-logo://localhost/local/logo?v=1"), "codebot-server-logo://local/logo?v=1");
+        assert_eq!(of("codebot-avatar", "codebot-avatar://agent/a1?v=2"), "codebot-avatar://agent/a1?v=2");
+    }
+
+    #[test]
+    fn the_page_maps_the_same_schemes_on_windows() {
+        let ts = source("crates/tauri-shell/web/src/app-schemes.ts");
+        let listed: Vec<&str> = ts
+            .split_once("APP_SCHEMES = [")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .map(|(list, _)| list.split(',').map(|item| item.trim().trim_matches('"')).filter(|item| !item.is_empty()).collect())
+            .unwrap_or_default();
+        assert_eq!(listed, SCHEMES);
     }
 
     #[test]

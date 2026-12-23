@@ -8,6 +8,7 @@
 // ?mode=compat: WKWebView probe table. All modes report to Rust `spike_report` for measurement.
 import { render } from "@solidjs/web";
 
+import { installAppSchemes } from "./app-schemes";
 import { installDropPaths } from "./drop-paths";
 import { installEyeDropper } from "./eye-dropper";
 import { installLocalPeople } from "./local-people";
@@ -24,6 +25,8 @@ import { installWindowControls } from "./window-controls";
 import { installWindowDrag } from "./window-drag";
 
 // requestIdleCallback is guarded in the renderer now (completion-sound.ts), so no polyfill here.
+// First: the Windows form of the picture and file addresses, before any element exists.
+installAppSchemes();
 markWebKitEngine();
 installImeKeyNormalization();
 installWindowDrag();

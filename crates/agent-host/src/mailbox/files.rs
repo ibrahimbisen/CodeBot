@@ -846,6 +846,19 @@ mod tests {
     }
 
     #[test]
+    fn a_pasted_picture_is_stored_under_a_user_folder_with_a_space_and_an_umlaut() {
+        let root = tempfile::tempdir().expect("temp");
+        let home = root.path().join("J\u{fc}rgen Test");
+        let files = AttachmentFiles::new(&home.join("AppData"), &home.join("CodeBot").join("Shared"));
+        files.initialize().expect("initialize");
+        // A name of another system (a Mac client of a Windows host), with characters that Windows refuses.
+        let data = [AttachmentData { name: "Foto 10:00 <\u{e4}>?.png".into(), mime_type: "image/png".into(), bytes: vec![1, 2, 3] }];
+        let drafts = files.prepare_drafts(&[], &data, false).expect("drafts");
+        let resolved = files.resolve_draft(&drafts[0]).expect("resolved");
+        assert_eq!(std::fs::read(&resolved.path).expect("read"), vec![1, 2, 3]);
+    }
+
+    #[test]
     fn drafts_transfers_and_generated_files() {
         let dir = tempfile::tempdir().unwrap();
         let files = AttachmentFiles::new(&dir.path().join("user"), &dir.path().join("shared"));

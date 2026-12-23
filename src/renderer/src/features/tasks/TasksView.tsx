@@ -239,7 +239,7 @@ export function TasksView(props: TasksViewProps) {
       return result;
     } catch (error) {
       if (current !== generation) return;
-      toastError(error, "composer.error.keepAttachments");
+      toastError(error, "composer.error.attachFailed");
       return fallback();
     } finally {
       previews.stop();

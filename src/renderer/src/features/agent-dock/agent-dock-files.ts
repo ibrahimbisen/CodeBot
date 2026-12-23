@@ -66,7 +66,7 @@ export function createAgentDockFiles(
         return {
           result: fallback(),
           accepted: [],
-          error: errorMessage(error, t("composer.error.keepAttachments")),
+          error: errorMessage(error, t("composer.error.attachFailed")),
         };
       } finally {
         previews.stop();

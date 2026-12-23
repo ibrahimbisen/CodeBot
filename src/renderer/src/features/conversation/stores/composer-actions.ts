@@ -356,7 +356,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
       deps.setConversationError(target, t("error.agent.messageTooLong"));
       return;
     } catch (error) {
-      deps.setConversationError(target, errorMessage(error, t("composer.error.keepAttachments")));
+      deps.setConversationError(target, errorMessage(error, t("composer.error.attachFailed")));
       return fallback();
     } finally {
       previews.stop();
