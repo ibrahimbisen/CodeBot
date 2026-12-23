@@ -2,6 +2,7 @@ import { defineMessages } from "../../message";
 
 export const messages = defineMessages("shortcut", {
   "shortcut.command.newChat": "New chat",
+  "shortcut.command.stashDraft": "Stash the draft",
   "shortcut.command.findNext": "Next or previous search result",
   "shortcut.command.closeWindow": "Close tab or window",
   "shortcut.command.reload": "Reload",

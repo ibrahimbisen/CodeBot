@@ -1,7 +1,7 @@
 ### Added
 
 - ⌘N starts a new chat. ⌃Tab and ⌘⇧] open the next thread. ⌃⇧Tab and ⌘⇧[ open the previous thread.
-- Settings > Keyboard now also shows New chat, Quote the selected text, Next search result, Close tab or
+- Settings > Keyboard now also shows New chat, Stash the draft, Quote the selected text, Next search result, Close tab or
   window, Reload, Full screen and Quit.
 - The Window menu on a Mac has Close Window (⌘W).
 

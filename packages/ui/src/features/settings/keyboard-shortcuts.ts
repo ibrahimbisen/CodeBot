@@ -136,6 +136,7 @@ export type FixedShortcut =
   | "nextThread"
   | "openSettings"
   | "steerQueued"
+  | "stashDraft"
   | "findNext"
   | "quoteSelection"
   | "closeWindow"
@@ -158,6 +159,7 @@ export const FIXED_SHORTCUT_TITLES: Record<FixedShortcut, AppTextKey> = {
   quit: "shortcut.command.quit",
   openSettings: "settings.shortcuts.command.openSettings",
   steerQueued: "settings.shortcuts.command.steerQueued",
+  stashDraft: "shortcut.command.stashDraft",
   stopAllAgents: "settings.shortcuts.command.stopAllAgents",
   switchServer: "settings.shortcuts.command.switchServer",
   zoom: "settings.shortcuts.command.zoom",
@@ -169,6 +171,7 @@ export function fixedShortcuts(environment: ShortcutEnvironment): readonly Fixed
     "nextThread",
     "openSettings",
     "steerQueued",
+    "stashDraft",
     "findNext",
     "quoteSelection",
   ];
@@ -198,6 +201,7 @@ export function fixedShortcutChords(fixed: FixedShortcut, environment: ShortcutE
   if (fixed === "reload") return [primary("KeyR")];
   if (fixed === "fullScreen") return [mac ? chord("KeyF", { ctrl: true, meta: true }, mac) : chord("F11", {}, mac)];
   if (fixed === "quit") return [primary("KeyQ")];
+  if (fixed === "stashDraft") return [primary("KeyS")];
   if (fixed === "openSettings") return [primary("Comma")];
   if (fixed === "steerQueued") return [chord("Enter", { alt: true }, mac)];
   if (fixed === "stopAllAgents") return [primary("Period")];
