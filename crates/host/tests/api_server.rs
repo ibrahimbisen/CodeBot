@@ -389,6 +389,8 @@ impl Values {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_answers_match_the_typescript_recording() {
+    // One change after the recording: a member gets no email address of another person, so the presence frames of
+    // the member in the recording show the name. The frames of the owner are as recorded.
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/team-api.json")).expect("the recording of tools/record-team-api.ts");
     let folder = tempfile::tempdir().expect("a folder");

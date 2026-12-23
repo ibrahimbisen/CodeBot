@@ -976,7 +976,9 @@ impl Inner {
             if crate::client_use::is_client_use(request.method, &path) {
                 self.routes.session_use().record(&session.session_id, &session.member.id);
             }
-            if let Some(answer) = crate::api_routes::push::route_push(&request, self.routes.push()).await? {
+            if crate::guest_door::notification_route(request.method, &path)
+                && let Some(answer) = crate::api_routes::push::route_push(&request, self.routes.push()).await?
+            {
                 return Ok(answer.into());
             }
         }

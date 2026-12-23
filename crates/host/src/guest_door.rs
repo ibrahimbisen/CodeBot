@@ -51,6 +51,15 @@ const FRONT_ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/auth/logout"),
 ];
 
+/// What the phone and the computer of a guest send for notifications. `api_server` gives these to the push service.
+const NOTIFICATION_ROUTES: &[(&str, &str)] = &[
+    ("POST", "/v1/push-notifications/registration"),
+    ("POST", "/v1/push-notifications/registration/remove"),
+    ("POST", "/v1/push-notifications/android-registration"),
+    ("POST", "/v1/push-notifications/android-registration/remove"),
+    ("POST", "/v1/client/activity"),
+];
+
 const DRAFT_LIMIT: usize = 40;
 const NAME_LIMIT: usize = 120;
 const LEVEL_NAMES: [&str; 3] = ["all", "needs-me", "nothing"];
@@ -133,8 +142,12 @@ pub fn front_route(method: &str, path: &str) -> bool {
     FRONT_ROUTES.contains(&(method, path))
 }
 
+pub fn notification_route(method: &str, path: &str) -> bool {
+    NOTIFICATION_ROUTES.contains(&(method, path))
+}
+
 pub fn open_route(method: &str, path: &str) -> bool {
-    front_route(method, path) || guest_route(method, path).is_some()
+    front_route(method, path) || notification_route(method, path) || guest_route(method, path).is_some()
 }
 
 pub fn event_capabilities(declared: HashSet<String>) -> HashSet<String> {

@@ -47,6 +47,7 @@ pub async fn group_listens(leaders: &[u32]) -> bool {
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(",");
+    // No console flag: macOS and Linux only.
     let mut command = tokio::process::Command::new("lsof");
     command
         .args(["-nP", "-a", "-g", &groups, "-iTCP", "-sTCP:LISTEN", "-t"])

@@ -713,7 +713,7 @@ mod tests {
         assert_eq!(repaired, ["model", "additionalFolders", "hiddenAt", "name", "title", "description", "notifications", "reasoningEffort", "preview", "updatedAt"]);
         assert_eq!(
             Value::Object(agent).to_string(),
-            r#"{"id":"a1","name":"A1","title":"","description":"","notifications":true,"model":"claude-opus-5-5","reasoningEffort":"low","threadId":null,"workspacePath":"/w","preview":"No messages yet","updatedAt":null,"avatarSeed":"a1","avatarHue":30,"avatarUrl":null,"provider":"claude","additionalFolders":["/x"],"fastMode":false,"hiddenAt":"2026-01-01T00:00:00.000Z"}"#
+            r#"{"id":"a1","name":"A1","title":"","description":"","notifications":true,"model":"claude-opus-5-6","reasoningEffort":"low","threadId":null,"workspacePath":"/w","preview":"No messages yet","updatedAt":null,"avatarSeed":"a1","avatarHue":30,"avatarUrl":null,"provider":"claude","additionalFolders":["/x"],"fastMode":false,"hiddenAt":"2026-01-01T00:00:00.000Z"}"#
         );
         assert_eq!(
             read_stored_agent(&json!({ "id": "a1", "workspacePath": 3 }), ""),

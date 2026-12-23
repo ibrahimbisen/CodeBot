@@ -106,7 +106,7 @@ fn each_route_has_a_decision_for_the_guests_of_a_chat() {
         let open: Vec<_> = METHODS.iter().filter(|method| open_route(method, &path.replace(":p", "x"))).collect();
         assert_eq!(word == "open", !open.is_empty(), "{path} is decided {word}, the door opens {open:?}");
     }
-    assert_eq!(decided.values().filter(|word| *word == "open").count(), 21, "a route for guests was opened or closed");
+    assert_eq!(decided.values().filter(|word| *word == "open").count(), 27, "a route for guests was opened or closed");
 }
 
 #[test]
