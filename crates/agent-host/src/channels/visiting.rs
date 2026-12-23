@@ -156,6 +156,14 @@ fn hidden_character(character: char) -> bool {
         || matches!(character, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2028}' | '\u{2029}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
 }
 
+pub fn marked(entry: &Value) -> Value {
+    let mut shown = entry.clone();
+    if written_by_visiting(entry) {
+        shown["author"]["kind"] = json!("visitingAgent");
+    }
+    shown
+}
+
 pub fn clean_text(text: &str, limit: usize) -> String {
     let plain: String = text.chars().filter(|character| !hidden_character(*character)).collect();
     plain.trim().chars().take(limit).collect::<String>().trim_end().to_string()
@@ -569,6 +577,58 @@ pub fn named(host: &AgentHost, channel: &Value, text: &str, recipient: Option<&s
     out
 }
 
+pub fn roster(host: &AgentHost, channel_id: &str) -> Vec<Value> {
+    let chat = with_book(host, |book| Ok(book.get(channel_id).cloned())).ok().flatten().unwrap_or_default();
+    let now = now();
+    chat.agents
+        .iter()
+        .map(|agent| json!({ "name": agent.name, "owner": agent.owner_name, "state": state_of(host, &chat, agent, now) }))
+        .collect()
+}
+
+pub fn names(host: &AgentHost) -> Vec<(String, String)> {
+    with_book(host, |book| Ok(book.values().flat_map(|chat| &chat.agents).map(|agent| (agent.agent_id.clone(), agent.name.clone())).collect())).unwrap_or_default()
+}
+
+fn addressed_at_line_start(host: &AgentHost, channel: &Value, chat: &Chat, text: &str) -> Vec<String> {
+    let mut members = super::builders::member_names(host, &super::commands::eligible_members(host, channel));
+    members.extend(chat.agents.iter().map(|agent| (agent.agent_id.clone(), agent.name.clone())));
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines().map(str::trim_start) {
+        let (mentions, _, end) = super::builders::leading_address(line);
+        let typed = super::builders::typed_names(&members, &super::builders::slice_from(line, end));
+        for id in mentions.into_iter().map(|mention| mention.id).chain(typed) {
+            if out.len() < NAMED_LIMIT && !out.contains(&id) && chat.agents.iter().any(|agent| agent.agent_id == id) {
+                out.push(id);
+            }
+        }
+    }
+    out
+}
+
+pub fn asked_by_agent_turn(host: &Arc<AgentHost>, channel_id: &str, agent_id: &str, turn_id: &str) -> AgentResult<()> {
+    let Some(chat) = with_book(host, |book| Ok(book.get(channel_id).cloned()))?.filter(|chat| !chat.agents.is_empty()) else { return Ok(()) };
+    let channels = store(host);
+    let channel = channels.channel(channel_id)?;
+    if channel["archived"] == true || !people::is_people_chat(&channel) {
+        return Ok(());
+    }
+    for entry in channels.messages(channel_id, None, Some(CONTEXT_MESSAGES))? {
+        if entry["author"]["kind"] != "agent"
+            || entry["author"]["id"] != agent_id
+            || entry["message"]["turnId"] != turn_id
+            || entry["message"]["itemType"] == "commentary"
+            || entry["superseded"] == true
+            || !super::packet::answers_turn(&entry)
+        {
+            continue;
+        }
+        let asked = addressed_at_line_start(host, &channel, &chat, field(&entry["message"], "text"));
+        create(host, channel_id, asked, field(&entry, "id"), field(&entry["author"], "name"), 1)?;
+    }
+    Ok(())
+}
+
 pub fn asked(host: &Arc<AgentHost>, channel_id: &str, agents: Vec<String>, message_id: &str, asked_by: &str) {
     if let Err(error) = create(host, channel_id, agents, message_id, asked_by, 0) {
         tracing::warn!(error = %error.message, "A question for another person's agent was not kept.");
@@ -585,7 +645,7 @@ fn create(host: &Arc<AgentHost>, channel_id: &str, agents: Vec<String>, message_
         expire(host, chat, time);
         for agent_id in agents {
             let waiting = chat.asks.iter().filter(|ask| ask.agent_id == agent_id).count();
-            if waiting >= WAITING_OF_AGENT || chat.asks.len() >= WAITING_OF_CHAT {
+            if chat.asks.iter().any(|ask| ask.agent_id == agent_id && ask.message_id == message_id) || waiting >= WAITING_OF_AGENT || chat.asks.len() >= WAITING_OF_CHAT {
                 continue;
             }
             chat.asks.push(Ask {

@@ -104,5 +104,10 @@ pub fn complete(host: &Arc<AgentHost>, channel_id: &str, turn_id: &str, status: 
     channels.update(&channels.channel(channel_id)?, ChannelChange { assignments: vec![finished], tasks: updated, ..ChannelChange::default() }, None)?;
     host.channels().dispatch.resolve_assignment_terminal(assignment["id"].as_str().unwrap_or_default());
     publish(host, channel_id)?;
+    if state == "completed"
+        && let Err(error) = super::visiting::asked_by_agent_turn(host, channel_id, &agent_id, turn_id)
+    {
+        tracing::warn!(error = %error.message, "A question of an agent for another person's agent was not kept.");
+    }
     release_held_agents(host, &[agent_id])
 }

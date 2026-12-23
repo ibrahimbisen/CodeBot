@@ -141,7 +141,14 @@ pub fn member_names(host: &AgentHost, eligible: &[String]) -> Vec<(String, Strin
 
 /// `#typedAddress(eligible, text)`: the members that the text names with `@name`, in order.
 pub fn typed_address(host: &AgentHost, eligible: &[String], text: &str) -> Vec<String> {
-    typed_names(&member_names(host, eligible), text)
+    let mut members = member_names(host, eligible);
+    let visiting: Vec<(String, String)> = super::visiting::names(host)
+        .into_iter()
+        .filter(|(_, name)| !members.iter().any(|(_, local)| local.to_lowercase() == name.to_lowercase()))
+        .collect();
+    let mut seen = HashSet::new();
+    members.extend(visiting.into_iter().filter(|(_, name)| seen.insert(name.to_lowercase())));
+    typed_names(&members, text).into_iter().filter(|id| eligible.contains(id)).collect()
 }
 
 pub fn typed_names(members: &[(String, String)], text: &str) -> Vec<String> {

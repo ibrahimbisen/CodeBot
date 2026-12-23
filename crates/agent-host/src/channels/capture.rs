@@ -291,5 +291,6 @@ pub fn capture_late(host: &Arc<AgentHost>, channel_id: &str, agent_id: &str, tur
         return Ok(());
     }
     channels.update(&channel, ChannelChange { messages, ..ChannelChange::default() }, None)?;
-    publish(host, channel_id)
+    publish(host, channel_id)?;
+    super::visiting::asked_by_agent_turn(host, channel_id, agent_id, turn_id)
 }
