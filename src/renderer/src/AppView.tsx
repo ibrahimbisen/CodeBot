@@ -2,7 +2,7 @@ import { LOCAL_PROFILE_USER } from "@codebot/contracts/ipc";
 import { AppLoadingScreen } from "@codebot/ui/features/account/AppLoadingScreen";
 import { UpdateRequiredScreen } from "@codebot/ui/features/updates/UpdateRequiredScreen";
 import { useText } from "@codebot/ui/text";
-import { createEffect, createMemo, createSignal, Loading, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Loading, onSettled, Show } from "solid-js";
 import { appPort } from "./app-port";
 import { useAuth } from "./features/account/account-context";
 import { useProviderDetection } from "./features/custom-providers/provider-detection-context";
@@ -26,6 +26,8 @@ import { startupLoadingScene } from "./startup-animation-preference";
 import { WorkspaceShell } from "./WorkspaceShell";
 
 let startupSplashPlayed = false;
+
+const STARTUP_LIMIT_MS = 15_000;
 
 export function skipStartupSplash(): void {
   startupSplashPlayed = true;
@@ -63,12 +65,23 @@ export function AppAccessGate() {
   const [splashOpen, setSplashOpen] = createSignal(false);
   const splashMoving = () => splashShown() && !splashOpen();
   const [workspaceReady, setWorkspaceReady] = createSignal(false);
-  const accountResolved = createMemo<boolean>((was) => was === true || auth.centralAuth().status !== "loading");
+  const [startupOverdue, setStartupOverdue] = createSignal(false);
+  onSettled(() => {
+    const limit = setTimeout(() => setStartupOverdue(true), STARTUP_LIMIT_MS);
+    return () => clearTimeout(limit);
+  });
+  const accountStatus = () => {
+    const status = auth.centralAuth().status;
+    return status === "loading" && startupOverdue() ? "signed_out" : status;
+  };
+  const accountResolved = createMemo<boolean>((was) => was === true || accountStatus() !== "loading");
   const shownAccount = () => (accountResolved() ? (auth.signedInAccount() ?? LOCAL_PROFILE_USER) : null);
   const workspaceShown = () =>
     !!shownAccount() && (setup.setupState()?.completed === true || !scope.connection.hasContent);
   const splashReady = () =>
-    started() && auth.centralAuth().status !== "loading" && (!workspaceShown() || workspaceReady() || updateRequired());
+    started() &&
+    accountStatus() !== "loading" &&
+    (!workspaceShown() || workspaceReady() || updateRequired() || startupOverdue());
   const assembleWindow = () =>
     assembleWindowOnce(
       !startupSplashPlayed &&
@@ -116,7 +129,7 @@ export function AppAccessGate() {
                       when={setup.pendingInviteUrl().trim()}
                       fallback={
                         <Show
-                          when={platform.landingPreview || !firstRunSignInWanted(auth.centralAuth().status)}
+                          when={platform.landingPreview || !firstRunSignInWanted(accountStatus())}
                           fallback={<FirstRunSignIn />}
                         >
                           <Loading fallback={<LoadingScreen />}>

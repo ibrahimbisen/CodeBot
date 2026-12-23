@@ -447,7 +447,7 @@ fn init_logging() {
     use tracing_subscriber::Layer as _;
     use tracing_subscriber::layer::SubscriberExt as _;
     use tracing_subscriber::util::SubscriberInitExt as _;
-    let filter = tracing_subscriber::EnvFilter::try_from_env("CODEBOT_SHELL_LOG").unwrap_or_else(|_| "info".into());
+    let filter = tracing_subscriber::EnvFilter::try_from_env("CODEBOT_SHELL_LOG").unwrap_or_else(|_| "info,webrtc=error,webrtc_ice=error,webrtc_sctp=error,webrtc_mdns=error,webrtc_util=error,webrtc_data=error,dtls=error,turn=error".into());
     let stderr = tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_filter(filter);
     let _ = tracing_subscriber::registry().with(stderr).with(features::logs::layer()).try_init();
 }

@@ -37,7 +37,11 @@ function readChoices(): MotionChoices {
   return { backgroundBlur: readChoice("backgroundBlur"), movingFaces: readChoice("movingFaces") };
 }
 
-let drawsOnCpu = false;
+export function hostDrawsOnCpu(): boolean {
+  return typeof window !== "undefined" && "__CODEBOT_DRAWS_ON_CPU__" in window;
+}
+
+let drawsOnCpu = hostDrawsOnCpu();
 let choices = readChoices();
 
 function effectOn(effect: MotionEffect): boolean {

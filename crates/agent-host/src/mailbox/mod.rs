@@ -11,6 +11,7 @@ pub mod files;
 pub mod gate;
 pub mod names;
 pub mod ops;
+pub mod peers;
 pub mod ports;
 pub mod queries;
 pub mod queue_controls;

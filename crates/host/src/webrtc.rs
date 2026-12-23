@@ -159,6 +159,12 @@ impl HostHooks for AppHooks {
         }
     }
 
+    fn link_failed(&self, failed: bool) {
+        if let Some(host) = self.host() {
+            host.link_failed(failed);
+        }
+    }
+
     fn on_signal_lost(&self, lost: bool) {
         if let Some(host) = self.host() {
             host.signal_lost(lost);

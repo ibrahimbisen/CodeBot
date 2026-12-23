@@ -6,6 +6,7 @@ mod desktop;
 pub mod host;
 mod install;
 mod link;
+mod package;
 mod people;
 mod pipe;
 mod service;
@@ -13,6 +14,7 @@ mod setup;
 mod sign;
 mod signature;
 mod spawn;
+mod update;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -20,10 +22,11 @@ use std::process::ExitCode;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 
+use crate::release::{RELEASE_KEY, key_of};
 use crate::rules::{ALLOWED_FILE, Allowed, FOLDER_NAME, SERVICE_PROGRAM};
 
 pub use link::{Failure, Link};
-pub use setup::{SetupError, State, change, state};
+pub use setup::{SetupError, State, change, state, wake};
 
 pub(crate) struct Handle(pub HANDLE);
 
@@ -75,6 +78,8 @@ pub fn program() -> ExitCode {
         ["desktop"] => desktop::run(),
         ["install"] => install::run(install::install),
         ["remove"] => install::run(install::remove),
+        ["check"] if key_of(RELEASE_KEY).is_some() => ExitCode::SUCCESS,
+        ["verify", folder] => setup::verify(std::path::Path::new(folder)),
         _ => ExitCode::from(2),
     }
 }

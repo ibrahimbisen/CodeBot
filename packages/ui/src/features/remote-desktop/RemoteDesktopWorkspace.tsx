@@ -90,6 +90,12 @@ const viewerLockedSchema = z.object({
   locked: z.boolean(),
   detail: z.string().max(300).optional(),
 });
+const viewerLockPartSchema = z.object({
+  source: z.literal("codebot-moonlight"),
+  type: z.literal("viewer-lock-part"),
+  sessionId: z.string().min(1),
+  message: z.string().max(300).optional(),
+});
 const viewerInputSchema = z.object({
   source: z.literal("codebot-moonlight"),
   type: z.literal("viewer-input"),
@@ -120,6 +126,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
   const [actionBusy, setActionBusy] = createSignal<"retry" | "disconnect" | "display" | null>(null);
   const [hostLocked, setHostLocked] = createSignal(false);
   const [lockedDetail, setLockedDetail] = createSignal<string | null>(null);
+  const [lockPartNotice, setLockPartNotice] = createSignal<string | null>(null);
   const [soundAvailable, setSoundAvailable] = createSignal(false);
   const [viewerStats, setViewerStats] = createSignal<ViewerStats | null>(null);
   const [viewerInput, setViewerInput] = createSignal<ViewerInput | null>(null);
@@ -169,6 +176,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
         setSoundAvailable(false);
         setViewerStats(null);
         setViewerInput(null);
+        setLockPartNotice(null);
         setHomeNetwork(false);
         setHostLocked(false);
         setViewerError(null);
@@ -359,6 +367,11 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
         setLockedDetail(lock.data.locked ? (lock.data.detail ?? null) : null);
         setHostLocked(lock.data.locked);
       }
+      return;
+    }
+    const lockPart = viewerLockPartSchema.safeParse(event.data);
+    if (lockPart.success) {
+      if (lockPart.data.sessionId === session.id) setLockPartNotice(lockPart.data.message ?? null);
       return;
     }
     const input = viewerInputSchema.safeParse(event.data);
@@ -654,6 +667,13 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                   props.onViewerState?.("error");
                 }}
               />
+            )}
+          </Show>
+          <Show when={notice() === null ? lockPartNotice() : null}>
+            {(message) => (
+              <div class="remote-desktop-part-notice" role="status">
+                {message()}
+              </div>
             )}
           </Show>
           <Show when={props.streamSettings?.stats && effectiveState() === "connected" ? viewerStats() : null}>

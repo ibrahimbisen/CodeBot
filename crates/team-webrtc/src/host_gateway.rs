@@ -197,6 +197,7 @@ impl HostGateway {
                 BridgeEvent::Error { peer_id, code, terminal, .. } => gateway.on_error(peer_id, code, *terminal),
                 BridgeEvent::SignalClosed { peer_id, code, terminal } => gateway.on_signal_closed(peer_id, code, *terminal),
                 BridgeEvent::SignalReady { peer_id } => gateway.on_signal_ready(peer_id),
+                BridgeEvent::Connected { peer_id, .. } => gateway.on_device_connected(peer_id),
                 _ => {}
             }
         }));
@@ -579,6 +580,12 @@ impl HostGateway {
     }
 
     /// `#onDisconnected(peerId)`.
+    fn on_device_connected(&self, peer_id: &str) {
+        if self.state().peers.contains_key(peer_id) {
+            self.hooks().link_failed(false);
+        }
+    }
+
     fn on_disconnected(&self, peer_id: &str) {
         let mut state = self.state();
         if state.host_id.as_deref() == Some(peer_id) {
@@ -779,6 +786,9 @@ impl HostGateway {
 
     /// `#onError(peerId, code, message, terminal)`.
     fn on_error(&self, peer_id: &str, code: &str, terminal: bool) {
+        if code == "webrtc_error" && self.state().host_id.as_deref() == Some(peer_id) {
+            self.hooks().link_failed(true);
+        }
         let recover = {
             let mut state = self.state();
             let host = state.host_id.as_deref() == Some(peer_id);

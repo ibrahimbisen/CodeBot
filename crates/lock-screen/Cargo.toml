@@ -21,9 +21,14 @@ host = ["dep:codebot-host", "dep:tokio", "dep:tracing"]
 workspace = true
 
 [dependencies]
+base64 = "0.22"
 codebot-screen-windows = { path = "../screen-windows" }
+minisign-verify = "0.3"
 serde_json = "1"
 sha2 = "0.10"
+
+[dev-dependencies]
+minisign = "0.7"
 
 [target.'cfg(windows)'.dependencies]
 codebot-host = { path = "../host", optional = true }
@@ -46,6 +51,7 @@ windows = { version = "0.61", features = [
   "Win32_System_JobObjects",
   "Win32_System_LibraryLoader",
   "Win32_System_Pipes",
+  "Win32_System_ProcessStatus",
   "Win32_System_Power",
   "Win32_System_Registry",
   "Win32_System_RemoteDesktop",

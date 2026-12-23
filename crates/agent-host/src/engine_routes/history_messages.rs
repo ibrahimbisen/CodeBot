@@ -298,6 +298,7 @@ pub fn incoming_agent_exchange(delivery: &Value, sender_agent_id: &str, sender_t
     if let Some(task) = sender_task_id.filter(|task| !task.is_empty()) {
         exchange.insert("senderTaskId".into(), json!(task));
     }
+    put(&mut exchange, "peers", delivery.get("peers").cloned());
     Value::Object(exchange)
 }
 

@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { hostDrawsOnCpu } from "./motion-preference";
 
 const STARTUP_ANIMATION_STORAGE_KEY = "codebot:startup-animation";
 
@@ -27,7 +28,7 @@ if (typeof window !== "undefined") {
 }
 
 export function startupLoadingScene(): "pile" | "quiet" {
-  return startupAnimation() ? "pile" : "quiet";
+  return startupAnimation() && !hostDrawsOnCpu() ? "pile" : "quiet";
 }
 
 export function useStartupAnimation(): () => boolean {

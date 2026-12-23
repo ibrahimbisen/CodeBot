@@ -25,6 +25,10 @@ pub struct HostEnv {
 }
 
 impl HostEnv {
+    pub(crate) fn without_client(host: &Arc<AgentHost>) -> Self {
+        Self { host: Arc::clone(host), client: None }
+    }
+
     pub fn new(host: &Arc<AgentHost>, client: &SharedClient) -> Self {
         Self { host: Arc::clone(host), client: Some(SharedClient::clone(client)) }
     }
@@ -540,6 +544,18 @@ impl ToolEnv for HostEnv {
 
     fn enqueue<'a>(&'a self, input: &'a Value) -> Fut<'a, Value> {
         Box::pin(self.enqueue_message(input))
+    }
+
+    fn peer_directory<'a>(&'a self) -> Fut<'a, Vec<Value>> {
+        Box::pin(async move { Ok(crate::peers::directory(&self.host).await) })
+    }
+
+    fn peer_recipients<'a>(&'a self, addresses: &'a [String]) -> Fut<'a, Vec<Value>> {
+        Box::pin(async move { crate::peers::recipients(&self.host, addresses).await.map_err(ToolError::Failed) })
+    }
+
+    fn peer_sent_count(&self, sender: &str) -> Res<usize> {
+        Ok(crate::peers::sent_count(&self.host, sender))
     }
 
     fn steer_agent_message<'a>(&'a self, recipient_agent_id: &'a str, delivery_id: &'a str) -> Fut<'a, Option<String>> {

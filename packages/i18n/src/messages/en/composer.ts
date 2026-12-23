@@ -57,6 +57,7 @@ export const messages = defineMessages("composer", {
   "composer.picker.everyone": "Everyone",
   "composer.picker.everyoneDescription": "Each agent in this channel answers",
   "composer.picker.badge.agent": "Agent",
+  "composer.picker.badge.offline": "Offline",
   "composer.picker.badge.file": "File",
   "composer.picker.badge.custom": "Custom",
   "composer.picker.badge.system": "System",

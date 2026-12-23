@@ -315,6 +315,24 @@
   transition-delay: 0s;
 }
 
+.remote-desktop-part-notice {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 3;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border: 1px solid var(--codebot-border);
+  border-radius: var(--codebot-radius-md);
+  background: var(--codebot-bg-surface);
+  color: var(--codebot-text-primary);
+  font-size: var(--codebot-text-sm);
+  text-align: center;
+  pointer-events: none;
+}
+
 .remote-desktop-fullscreen-hint {
   position: absolute;
   bottom: 48px;

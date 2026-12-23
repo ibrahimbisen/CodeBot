@@ -392,6 +392,10 @@ impl codebot_app_services::HostService for SharedHost {
         self.service.get_mobile_connect_host()
     }
 
+    async fn peer_account_host_id(&self) -> Option<String> {
+        self.service.peer_account_host_id().await
+    }
+
     /// `checkRemoteDesktopSetup()`: the setup state of this computer, from the remote screen of its host.
     async fn check_remote_desktop_setup(&self) -> Result<Value, ServiceError> {
         let Some(screen) = self.api.routes().remote_screen() else {

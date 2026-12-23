@@ -14,7 +14,10 @@ use windows::core::PCWSTR;
 use super::{text_of, wide};
 
 pub(crate) fn hash_of(path: &Path) -> Option<String> {
-    let mut file = File::open(path).ok()?;
+    hash_of_file(&File::open(path).ok()?)
+}
+
+pub(crate) fn hash_of_file(mut file: &File) -> Option<String> {
     let mut hasher = Sha256::new();
     std::io::copy(&mut file, &mut hasher).ok()?;
     Some(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())

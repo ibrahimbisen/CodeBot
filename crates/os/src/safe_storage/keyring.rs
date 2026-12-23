@@ -18,6 +18,7 @@ pub const KEY_NAME: &str = "Chromium Safe Storage";
 pub const LIBSECRET_SCHEMA: &str = "chrome_libsecret_os_crypt_password_v2";
 /// `kBackendPreferenceFileName`, read with `--enable-encryption-selection`.
 pub const BACKEND_PREFERENCE_FILE: &str = "Disable Local Encryption";
+pub const NO_ANSWER: &str = "The system password store did not answer.";
 
 /// `os_crypt::SelectedLinuxBackend`, with the names of `safeStorage.getSelectedStorageBackend()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -286,8 +287,11 @@ pub fn system_password(backend: LinuxBackend, app_name: &str, create: bool) -> R
 mod dbus {
     //! The D-Bus side, on a thread of its own with a one-thread tokio runtime (the callers are plain threads, a tokio
     //! blocking thread or the probe's main thread). Chromium waits 25 s for a KWallet answer (the D-Bus default).
-    use super::{KWalletCalls, KWalletError, LinuxBackend, SecretServiceCalls};
+    use super::{KWalletCalls, KWalletError, LinuxBackend, NO_ANSWER, SecretServiceCalls};
+    use crate::secret_bus::{self, ANSWER_LIMIT, PROMPT_LIMIT};
+    use std::cell::Cell;
     use std::collections::HashMap;
+    use std::future::Future;
     use std::time::Duration;
 
     const TIMEOUT: Duration = Duration::from_secs(25);
@@ -298,9 +302,10 @@ mod dbus {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
             match backend {
                 LinuxBackend::GnomeLibsecret => {
-                    let service = runtime
-                        .block_on(secret_service::SecretService::connect(secret_service::EncryptionType::Dh))
-                        .map_err(|e| format!("The Secret Service is not available: {e}"))?;
+                    let service = runtime.block_on(secret_bus::connect()).map_err(|refusal| match refusal {
+                        secret_bus::Refusal::Silent => NO_ANSWER.to_owned(),
+                        secret_bus::Refusal::Failed(e) => format!("The Secret Service is not available: {e}"),
+                    })?;
                     super::libsecret_key(&Libsecret { runtime: &runtime, service }, &app_name, create)
                 }
                 _ => {
@@ -313,7 +318,9 @@ mod dbus {
                     let connection = runtime
                         .block_on(async { zbus::connection::Builder::session()?.method_timeout(TIMEOUT).build().await })
                         .map_err(|e| format!("The D-Bus session bus is not available: {e}"))?;
-                    super::kwallet_key(&KWallet { runtime: &runtime, connection, service, path, daemon }, &app_name, create)
+                    let wallet = KWallet { runtime: &runtime, connection, service, path, daemon, silent: Cell::new(false) };
+                    let key = super::kwallet_key(&wallet, &app_name, create);
+                    if wallet.silent.get() { Err(NO_ANSWER.to_owned()) } else { key }
                 }
             }
         })
@@ -326,22 +333,28 @@ mod dbus {
         service: secret_service::SecretService<'a>,
     }
 
+    impl Libsecret<'_> {
+        fn answered<T, E: std::fmt::Display>(&self, limit: Duration, call: impl Future<Output = Result<T, E>>) -> Result<T, String> {
+            self.runtime
+                .block_on(secret_bus::within(limit, call))
+                .map_err(|_| NO_ANSWER.to_owned())?
+                .map_err(|error| error.to_string())
+        }
+    }
+
     impl SecretServiceCalls for Libsecret<'_> {
         fn find_first(&self, attributes: &[(&str, &str)]) -> Result<Option<Vec<u8>>, String> {
-            self.runtime.block_on(async {
-                let found = self.service.search_items(attributes.iter().copied().collect::<HashMap<_, _>>()).await.map_err(|e| e.to_string())?;
-                let Some(item) = found.unlocked.first().or(found.locked.first()) else { return Ok(None) };
-                item.ensure_unlocked().await.map_err(|e| e.to_string())?;
-                item.get_secret().await.map(Some).map_err(|e| e.to_string())
-            })
+            let attributes: HashMap<&str, &str> = attributes.iter().copied().collect();
+            let found = self.answered(ANSWER_LIMIT, self.service.search_items(attributes))?;
+            let Some(item) = found.unlocked.first().or(found.locked.first()) else { return Ok(None) };
+            self.answered(PROMPT_LIMIT, item.ensure_unlocked())?;
+            self.answered(ANSWER_LIMIT, item.get_secret()).map(Some)
         }
         fn store(&self, label: &str, attributes: &[(&str, &str)], secret: &str) -> Result<(), String> {
-            self.runtime.block_on(async {
-                let collection = self.service.get_default_collection().await.map_err(|e| e.to_string())?;
-                collection.ensure_unlocked().await.map_err(|e| e.to_string())?;
-                let attributes: HashMap<&str, &str> = attributes.iter().copied().collect();
-                collection.create_item(label, attributes, secret.as_bytes(), true, "text/plain").await.map(|_| ()).map_err(|e| e.to_string())
-            })
+            let collection = self.answered(ANSWER_LIMIT, self.service.get_default_collection())?;
+            self.answered(PROMPT_LIMIT, collection.ensure_unlocked())?;
+            let attributes: HashMap<&str, &str> = attributes.iter().copied().collect();
+            self.answered(PROMPT_LIMIT, collection.create_item(label, attributes, secret.as_bytes(), true, "text/plain")).map(|_| ())
         }
     }
 
@@ -351,6 +364,7 @@ mod dbus {
         service: &'static str,
         path: &'static str,
         daemon: &'static str,
+        silent: Cell<bool>,
     }
 
     impl KWallet<'_> {
@@ -359,12 +373,14 @@ mod dbus {
             B: serde::Serialize + zbus::zvariant::DynamicType,
             R: for<'d> zbus::zvariant::DynamicDeserialize<'d>,
         {
+            let limit = if matches!(method, "isEnabled" | "networkWallet") { ANSWER_LIMIT } else { TIMEOUT };
             self.runtime.block_on(async {
-                let reply = self
-                    .connection
-                    .call_method(Some(self.service), self.path, Some("org.kde.KWallet"), method, body)
-                    .await
-                    .map_err(|_| KWalletError::CannotContact)?;
+                let call = self.connection.call_method(Some(self.service), self.path, Some("org.kde.KWallet"), method, body);
+                let Ok(reply) = secret_bus::within(limit, call).await else {
+                    self.silent.set(true);
+                    return Err(KWalletError::CannotRead);
+                };
+                let reply = reply.map_err(|_| KWalletError::CannotContact)?;
                 reply.body().deserialize::<R>().map_err(|_| KWalletError::CannotRead)
             })
         }

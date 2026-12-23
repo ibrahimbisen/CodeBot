@@ -147,6 +147,8 @@ export const messages = defineMessages("account", {
   "account.service.signIn.action": "Sign in",
   "account.service.signIn.cancel": "Cancel",
   "account.service.signInFailed": "Could not start the sign-in.",
+  "account.service.storeSilent":
+    "The password store of your system did not answer, so CodeBot cannot keep your sign-in. Restart the password store, or sign out of your desktop session and in again. Then start CodeBot again.",
   "account.password.title": "Sign in to CodeBot",
   "account.password.description": "Use your email to sign in or create an account.",
   "account.password.createTitle": "Create your CodeBot account",

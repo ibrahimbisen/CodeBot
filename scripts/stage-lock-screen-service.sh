@@ -11,4 +11,6 @@ fi
 folder=.codebot-build/tauri-resources/lock-screen
 mkdir -p "$folder"
 cp "$program" "$folder/"
+: > "$folder/app-release.json"
+: > "$folder/app-release.json.sig"
 bash scripts/release/check-windows-subsystem.sh "$folder/codebot-lock-screen-service.exe"

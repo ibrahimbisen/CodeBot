@@ -43,6 +43,7 @@ export type PickerOption =
 export interface PickerSection {
   id: string;
   title: AppTextKey | null;
+  heading?: string;
   options: PickerOption[];
 }
 
@@ -74,7 +75,7 @@ export function pickerOptionText(option: PickerOption, t: TextValue["t"]): strin
 }
 
 export function pickerOptionName(option: PickerOption, t: TextValue["t"]): string {
-  if (option.type === "agent") return option.agent.name;
+  if (option.type === "agent") return option.agent.peer?.name ?? option.agent.name;
   if (option.type === "everyone") return t("composer.picker.everyone");
   if (option.type === "person") return option.person.name;
   if (option.type === "skill") return option.skill.name;
@@ -148,7 +149,11 @@ export function pickerOptionBadge(
 ): { label: string; icon?: typeof Puzzle } | null {
   if (option.type === "tab" || option.type === "person") return null;
   if (option.type === "thread") return { label: t(THREAD_STATE_LABELS[threadStateLabel(option.thread)]) };
-  if (option.type === "agent") return { label: t("composer.picker.badge.agent"), icon: Bot };
+  if (option.type === "agent") {
+    return option.agent.peer?.online === false
+      ? { label: t("composer.picker.badge.offline") }
+      : { label: t("composer.picker.badge.agent"), icon: Bot };
+  }
   if (option.type === "everyone") return { label: t("composer.picker.badge.channel"), icon: UsersRound };
   if (option.type === "attachment") return { label: t("composer.picker.badge.file"), icon: File };
   if (option.type === "mcp") return { label: MCP_BADGE, icon: Plug };

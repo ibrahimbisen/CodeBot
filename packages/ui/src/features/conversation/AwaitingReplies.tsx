@@ -23,6 +23,8 @@ export interface AwaitingReplyItem {
   deliveryId?: string | undefined;
   wait?: SidebarAgentWait | undefined;
   stoppable?: boolean | undefined;
+  label?: string | undefined;
+  stopLabel?: string | undefined;
 }
 
 export interface AwaitingReplyListProps {
@@ -85,7 +87,7 @@ function AwaitingReplyList(props: AwaitingReplyListProps) {
       const reset = sidebarUsageResetTime(wait.resetsAt, format);
       return reset ? t("sidebar.state.usageLimitResets", { reset }) : t("sidebar.state.usageLimit");
     }
-    return t(STATE_LABEL[item.state]);
+    return item.label ?? t(STATE_LABEL[item.state]);
   };
   const preview = (item: AwaitingReplyItem): string | undefined =>
     (item.wait?.kind === "waiting" ? item.wait.detail : null) ?? item.preview;
@@ -188,12 +190,12 @@ function AwaitingReplyList(props: AwaitingReplyListProps) {
                       <span class="task-list-item-mark" aria-hidden="true">
                         <TaskMark state={markState(item())} />
                       </span>
-                      <Show when={stopIcon() && stopAction(item())}>
+                      <Show when={stopIcon() && !item().stopLabel && stopAction(item())}>
                         {(stop) => (
                           <IconButton
                             id={`${rowId}-stop`}
                             class="awaiting-replies-stop-icon"
-                            label={t("chat.awaiting.stop")}
+                            label={item().stopLabel ?? t("chat.awaiting.stop")}
                             aria-labelledby={`${rowId}-stop ${rowId}-name`}
                             variant="ghost"
                             size="icon-xs"
@@ -233,7 +235,7 @@ function AwaitingReplyList(props: AwaitingReplyListProps) {
                       </Button>
                     )}
                   </Show>
-                  <Show when={!stopIcon() && stopAction(item())}>
+                  <Show when={(!stopIcon() || item().stopLabel !== undefined) && stopAction(item())}>
                     {(stop) => (
                       <Button
                         id={`${rowId}-stop`}
@@ -243,7 +245,7 @@ function AwaitingReplyList(props: AwaitingReplyListProps) {
                         aria-labelledby={`${rowId}-stop ${rowId}-name`}
                         onClick={() => stop()()}
                       >
-                        {t("chat.awaiting.stop")}
+                        {item().stopLabel ?? t("chat.awaiting.stop")}
                       </Button>
                     )}
                   </Show>

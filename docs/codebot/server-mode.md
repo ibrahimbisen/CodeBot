@@ -331,6 +331,14 @@ The provider sign-in on the host (`provider-host-sign-in-v1`) also works for Pi 
 for `/login`), Muse (the device code of `muse serve`; also through the relay and the sign-in codes) and the custom
 agents (`acp`, a new check of the agents), as in the Electron app.
 
+### The WebRTC peer of the Linux app
+
+WebKitGTK has no WebRTC (`RTCPeerConnection`), in the AppImage and in Debian 13. Thus the Linux app
+does not use the hidden page. `crates/team-webrtc-native` runs the same page protocol in Rust, for
+the host and the client role. It needs no more system packages and no window. It does not send a
+video track, so the remote screen uses the data channel. `scripts/linux-host-link-e2e.ts` is the
+proof with the packaged app.
+
 ### The Mac as a client
 
 The Mac joins a server with an invitation link over HTTP(S), and the servers of the account and the home
