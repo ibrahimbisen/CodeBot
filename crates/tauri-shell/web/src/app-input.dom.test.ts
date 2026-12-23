@@ -282,4 +282,23 @@ describe("the app input script", () => {
     scope.__codebotReplaceMisspelling("the");
     expect(commands).toEqual([["insertText", false, "the"]]);
   });
+
+  it("asks for the terminal menu, with the terminal's own selection", async () => {
+    const p = page(true, '<div class="terminal-host"><span>output</span></div>');
+    const host = p.document.querySelector(".terminal-host") as HTMLElement;
+    let selected = false;
+    Object.assign(host, { codebotHasSelection: () => selected });
+    const target = p.document.querySelector("span") as HTMLElement;
+    p.rightClick(target);
+    selected = true;
+    await p.settle();
+    expect(p.sent.at(-1)).toMatchObject({
+      kind: "context-menu",
+      params: { terminal: true, editFlags: { canCopy: true } },
+    });
+    selected = false;
+    p.rightClick(target);
+    await p.settle();
+    expect(p.sent.at(-1)).toMatchObject({ params: { editFlags: { canCopy: false } } });
+  });
 });

@@ -65,6 +65,8 @@ pub struct EditFlags {
 pub struct Params {
     pub selection_text: String,
     pub is_editable: bool,
+    /// The click was in a terminal, which has its own selection and menu.
+    pub terminal: bool,
     /// The element checks its spelling (`spellcheck`); Chromium has no misspelled word otherwise.
     pub spellcheck: bool,
     #[serde(rename = "linkURL")]
@@ -128,10 +130,43 @@ pub enum Item {
     Separator,
     Spelling(String),
     Edit(EditAction, bool),
+    /// Select All and Clear of a terminal: the page does them (the keys would go to the program).
+    Terminal(TerminalCommand),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminalCommand {
+    SelectAll,
+    Clear,
+}
+
+impl TerminalCommand {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SelectAll => text::SELECT_ALL,
+            Self::Clear => text::CLEAR,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::SelectAll => "selectAll",
+            Self::Clear => "clear",
+        }
+    }
 }
 
 /// `chatContextMenuItems`; `suggestions` are the `dictionarySuggestions` of a misspelled word (empty otherwise).
 pub fn context_menu_items(params: &Params, suggestions: &[String], paste_and_match_style: bool) -> Vec<Item> {
+    if params.terminal {
+        return vec![
+            Item::Edit(EditAction::Copy, params.edit_flags.can_copy),
+            Item::Edit(EditAction::Paste, true),
+            Item::Terminal(TerminalCommand::SelectAll),
+            Item::Separator,
+            Item::Terminal(TerminalCommand::Clear),
+        ];
+    }
     let mut items = Vec::new();
     let separate = |items: &mut Vec<Item>| {
         if !items.is_empty() {
@@ -232,6 +267,11 @@ pub fn handle(app: &AppHandle, label: &str, value: &Value) -> Result<Value, Stri
             })
             .map_err(|error| error.to_string())?;
         }
+        "clipboard-files" => return Ok(Value::from(clipboard::file_paths())),
+        "terminal-paste" => {
+            let window = app.get_webview_window(label).ok_or("no window")?;
+            app.run_on_main_thread(move || edit(&window, EditAction::Paste)).map_err(|error| error.to_string())?;
+        }
         "context-image" => {
             let Some(png) = value.get("data").and_then(Value::as_str).and_then(clipboard::png_of_data_url) else {
                 tracing::warn!("Copy Image: the page could not give the image (an image of another site)");
@@ -286,6 +326,10 @@ fn run_item(app: &AppHandle, index: usize) {
             let _ = window.eval(format!("window.__codebotReplaceMisspelling && window.__codebotReplaceMisspelling({word})"));
         }
         Item::Edit(action, _) => edit(&window, action),
+        Item::Terminal(command) => {
+            let name = command.name();
+            let _ = window.eval(format!("window.__codebotTerminalCommand && window.__codebotTerminalCommand('{name}')"));
+        }
         Item::Separator => {}
     }
 }
@@ -328,6 +372,7 @@ fn popup(window: &WebviewWindow, items: &[Item]) -> tauri::Result<()> {
             Item::CopyImage => Box::new(MenuItem::with_id(app, id, text::COPY_IMAGE, true, None::<&str>)?),
             Item::Spelling(word) => Box::new(MenuItem::with_id(app, id, word, true, None::<&str>)?),
             Item::Edit(action, enabled) => Box::new(MenuItem::with_id(app, id, action.label(), *enabled, action.accelerator(windows))?),
+            Item::Terminal(command) => Box::new(MenuItem::with_id(app, id, command.label(), true, None::<&str>)?),
         };
         entries.push(entry);
     }
@@ -464,7 +509,9 @@ mod mac {
         APP.with(|slot| *slot.borrow_mut() = Some(app.clone()));
         let target: Retained<Target> = unsafe { msg_send![Target::alloc(mtm), init] };
         let menu = NSMenu::new(mtm);
-        menu.setAutoenablesItems(true);
+        // A terminal's Copy follows the terminal's selection; AppKit cannot see it.
+        let terminal = items.iter().any(|item| matches!(item, Item::Terminal(_)));
+        menu.setAutoenablesItems(!terminal);
         for (index, item) in items.iter().enumerate() {
             let own = |title: &str| {
                 let entry = unsafe {
@@ -484,7 +531,8 @@ mod mac {
                 Item::CopyLink => own(text::COPY_LINK),
                 Item::CopyImage => own(text::COPY_IMAGE),
                 Item::Spelling(word) => own(word),
-                Item::Edit(action, _) => {
+                Item::Terminal(command) => own(command.label()),
+                Item::Edit(action, enabled) => {
                     let (selector, key, modifiers) = edit_item(*action);
                     let entry = unsafe {
                         NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -498,6 +546,9 @@ mod mac {
                     let answers: bool = unsafe { msg_send![webview, respondsToSelector: selector] };
                     if answers {
                         unsafe { entry.setTarget(Some(webview)) };
+                    }
+                    if terminal {
+                        entry.setEnabled(*enabled);
                     }
                     entry
                 }
@@ -593,6 +644,24 @@ mod tests {
         let items = context_menu_items(&params(true), &["receive".into(), "relieve".into()], false);
         assert_eq!(&items[..3], &[Item::Spelling("receive".into()), Item::Spelling("relieve".into()), Item::Separator]);
         assert!(!items.contains(&Item::Edit(PasteAndMatchStyle, true)), "only macOS has Paste and Match Style");
+    }
+
+    #[test]
+    fn a_terminal_gets_its_own_items() {
+        let terminal = Params { terminal: true, is_editable: true, ..Params::default() };
+        let items = context_menu_items(&terminal, &[], true);
+        assert_eq!(
+            items,
+            vec![
+                Item::Edit(EditAction::Copy, false),
+                Item::Edit(EditAction::Paste, true),
+                Item::Terminal(TerminalCommand::SelectAll),
+                Item::Separator,
+                Item::Terminal(TerminalCommand::Clear),
+            ]
+        );
+        let selected = Params { edit_flags: EditFlags { can_copy: true, ..EditFlags::default() }, ..terminal };
+        assert_eq!(context_menu_items(&selected, &[], true)[0], Item::Edit(EditAction::Copy, true));
     }
 
     #[test]

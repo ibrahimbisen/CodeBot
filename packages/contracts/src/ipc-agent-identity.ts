@@ -96,6 +96,24 @@ export function isAvatarHue(value: unknown): value is AvatarHue {
   return isOneOf(AVATAR_HUES, value);
 }
 
+export interface AgentLook {
+  avatarSeed: string;
+  avatarHue: AvatarHue | null;
+  avatarColor?: AvatarColor;
+  avatarUrl?: string;
+}
+
+export function decodeAgentLook(value: unknown): AgentLook | null {
+  if (!isDynamicRecord(value) || !isAvatarSeed(value.avatarSeed)) return null;
+  const { avatarSeed, avatarHue, avatarColor, avatarUrl } = value;
+  return {
+    avatarSeed,
+    avatarHue: isAvatarHue(avatarHue) ? avatarHue : null,
+    ...(isAvatarColor(avatarColor) ? { avatarColor } : {}),
+    ...(isString(avatarUrl) && avatarUrl.length <= INPUT_LIMITS.avatarUrl ? { avatarUrl } : {}),
+  };
+}
+
 export const AGENT_MODEL_LISTINGS = ["new", "older", "kept"] as const;
 export type AgentModelListing = (typeof AGENT_MODEL_LISTINGS)[number];
 

@@ -1,5 +1,6 @@
 import {
   AudioLines,
+  Bot,
   CircleDot,
   DropdownMenu,
   File,
@@ -23,6 +24,7 @@ export interface ComposerAddMenuProps {
   onTeach?: (() => void) | undefined;
   onSideQuestion?: (() => void) | undefined;
   onVoice?: (() => void) | undefined;
+  onBringAgent?: (() => void) | undefined;
   newChat?:
     | {
         agent: Pick<AgentProfile, "name" | "avatarSeed" | "avatarHue" | "avatarUrl">;
@@ -74,6 +76,18 @@ export function ComposerAddMenu(props: ComposerAddMenuProps) {
                 <File aria-hidden="true" />
                 <span>{t("composer.add.files")}</span>
               </DropdownMenu.Item>
+            </Show>
+            <Show when={props.onBringAgent}>
+              {(bring) => (
+                <DropdownMenu.Item
+                  onSelectAfterClose={() => {
+                    requestAnimationFrame(() => bring()());
+                  }}
+                >
+                  <Bot aria-hidden="true" />
+                  <span>{t("guest-chat.bring")}</span>
+                </DropdownMenu.Item>
+              )}
             </Show>
             <Show when={props.onPickSkill}>
               <DropdownMenu.Item

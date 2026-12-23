@@ -68,6 +68,7 @@ struct Door {
     store: SharedTeamStore,
     service: Arc<HostService>,
     api: Arc<LoopbackTeamApi>,
+    gate: Arc<GuestGate>,
 }
 
 #[derive(Default)]
@@ -236,8 +237,12 @@ impl GuestChats {
 
     pub fn agent_event(&self, event: &Value) {
         let doors: Vec<Arc<Door>> = self.state().doors.values().cloned().collect();
+        let roster = event.get("agents").and_then(Value::as_array).filter(|_| event["type"] == "agents-changed");
         for door in doors {
             door.api.agent_event(event, None);
+            if roster.is_some_and(|agents| door.gate.looks_changed(agents)) {
+                door.api.agent_event(&json!({ "type": "channel-people-changed", "channelId": door.gate.channel_id() }), None);
+            }
         }
     }
 
@@ -262,7 +267,7 @@ impl GuestChats {
             store.clone(),
             self.config.app_version.clone(),
             Some(Arc::new(move |_| events.host_events().publish(GUESTS_EVENT, &json!([channel_id])))),
-            gate,
+            Arc::clone(&gate),
         ));
         let (gateway, attach) = factory(&root, &store).ok_or_else(unavailable)?;
         let service = HostService::new(HostConfig {
@@ -298,7 +303,7 @@ impl GuestChats {
         }
         attach(&service);
         service.apply_signed_in_account(Some(user.clone())).await?;
-        let door = Arc::new(Door { store, service, api });
+        let door = Arc::new(Door { store, service, api, gate });
         self.state().doors.insert(folder.to_string(), Arc::clone(&door));
         Ok(door)
     }

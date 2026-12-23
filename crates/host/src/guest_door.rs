@@ -100,6 +100,7 @@ enum GuestRoute {
     View,
     Levels,
     SetLevel,
+    AgentPicture,
 }
 
 fn guest_route(method: &str, path: &str) -> Option<GuestRoute> {
@@ -120,6 +121,7 @@ fn guest_route(method: &str, path: &str) -> Option<GuestRoute> {
         ("POST", "/v1/channels/guest-view") => GuestRoute::View,
         ("POST", "/v1/agent-notification-levels") => GuestRoute::Levels,
         ("POST", "/v1/agent-notification-levels/set") => GuestRoute::SetLevel,
+        ("GET", path) if agent_of_picture(path).is_some() => GuestRoute::AgentPicture,
         _ => {
             let rest = path.strip_prefix("/v1/attachments/")?;
             let (id, preview) = match rest.strip_suffix("/preview") {
@@ -136,6 +138,26 @@ fn guest_route(method: &str, path: &str) -> Option<GuestRoute> {
             }
         }
     })
+}
+
+fn agent_of_picture(path: &str) -> Option<&str> {
+    path.strip_prefix("/v1/agents/")?.strip_suffix("/avatar").filter(|id| !id.is_empty() && !id.contains('/'))
+}
+
+fn agent_look(agent: &Value) -> Option<Value> {
+    let text = |key: &str, limit: usize| agent.get(key).and_then(Value::as_str).filter(|value| !value.is_empty() && value.len() <= limit);
+    let mut look = json!({
+        "id": text("id", 128)?,
+        "avatarSeed": text("avatarSeed", 128)?,
+        "avatarHue": agent.get("avatarHue").filter(|hue| hue.is_number()).cloned().unwrap_or(Value::Null),
+    });
+    if let Some(color) = text("avatarColor", 7).filter(|color| color.starts_with('#')) {
+        look["avatarColor"] = json!(color);
+    }
+    if let Some(url) = text("avatarUrl", 2_048).filter(|url| url.starts_with("codebot-avatar://agent/")) {
+        look["avatarUrl"] = json!(url);
+    }
+    Some(look)
 }
 
 pub fn front_route(method: &str, path: &str) -> bool {
@@ -186,6 +208,7 @@ pub struct GuestGate {
     port: Arc<dyn GuestChatPort>,
     drafts: Mutex<HashMap<String, String>>,
     people: Mutex<HashSet<String>>,
+    looks: Mutex<HashMap<String, Value>>,
 }
 
 impl GuestGate {
@@ -196,6 +219,7 @@ impl GuestGate {
             port,
             drafts: Mutex::default(),
             people: Mutex::default(),
+            looks: Mutex::default(),
         })
     }
 
@@ -233,6 +257,51 @@ impl GuestGate {
             .flatten()
             .ok_or_else(no_chat)?;
         Ok((channel, since))
+    }
+
+    pub fn looks_changed(&self, agents: &[Value]) -> bool {
+        let mut shown = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut changed = false;
+        for look in agents.iter().filter_map(agent_look) {
+            let Some(before) = look.get("id").and_then(Value::as_str).and_then(|id| shown.get_mut(id)) else { continue };
+            if *before != look {
+                *before = look;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    async fn known_agents(&self, channel: &Value, caller: &Caller, since: i64, may_ask: bool) -> HashSet<String> {
+        let mut known: HashSet<String> = HashSet::new();
+        if may_ask {
+            let members = channel.get("members").and_then(Value::as_array).into_iter().flatten();
+            known.extend(members.filter_map(|member| member.get("agentId").and_then(Value::as_str)).map(str::to_string));
+        }
+        let messages = self.chats.channels("message-authors", json!(self.channel_id), caller).await.unwrap_or(Value::Null);
+        known.extend(
+            messages
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|message| message["author"]["kind"] == "agent" && message["sequence"].as_i64().is_some_and(|sequence| sequence >= since))
+                .filter_map(|message| message["author"]["id"].as_str().map(str::to_string)),
+        );
+        known
+    }
+
+    async fn agent_picture(&self, request: &RouteRequest<'_>, channel: &Value, caller: &Caller, since: i64, may_ask: bool) -> Result<RouteAnswer, HttpError> {
+        let none = || HttpError::new(404, text("error.team.avatarNotFound"));
+        let id = path_identifier(agent_of_picture(request.path).unwrap_or_default(), "agentId")?;
+        if !self.known_agents(channel, caller, since, may_ask).await.contains(&id) {
+            return Err(none());
+        }
+        let wanted = request.query.iter().find(|(key, _)| key == "v").map(|(_, value)| value.as_str());
+        let file = self.chats.resolve_avatar(id).await.ok_or_else(none)?;
+        if file.get("version").and_then(Value::as_str) != wanted {
+            return Err(none());
+        }
+        picture_answer(&file).await
     }
 
     pub fn presence_for(&self, mut snapshot: Value, member_id: &str) -> Value {
@@ -333,12 +402,13 @@ impl GuestGate {
                 Ok(RouteAnswer::Json(200, json!({ "people": people })))
             }
             GuestRoute::Image => self.image(request, &caller).await,
+            GuestRoute::AgentPicture => self.agent_picture(request, &channel, &caller, since, may_ask).await,
             GuestRoute::Upload => self.upload(request).await,
             GuestRoute::Attachment => self.attachment(request, &caller, since).await,
             GuestRoute::Preview => self.preview(request, &caller, since).await,
             GuestRoute::View => {
                 let _ = request.body()?;
-                Ok(RouteAnswer::Json(200, self.view(&channel, &member.id, may_ask).await))
+                Ok(RouteAnswer::Json(200, self.view(&channel, &caller, since, may_ask).await))
             }
             GuestRoute::Levels => {
                 let _ = request.body()?;
@@ -374,12 +444,23 @@ impl GuestGate {
         json!({ "server": null, "agents": agents })
     }
 
-    async fn view(&self, channel: &Value, member_id: &str, may_ask: bool) -> Value {
+    async fn view(&self, channel: &Value, caller: &Caller, since: i64, may_ask: bool) -> Value {
+        let known = self.known_agents(channel, caller, since, may_ask).await;
+        let listed = if known.is_empty() { Value::Null } else { self.chats.call("agent:list", Value::Null).await.unwrap_or(Value::Null) };
+        let looks: Vec<Value> = listed
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|agent| agent.get("id").and_then(Value::as_str).is_some_and(|id| known.contains(id)))
+            .filter_map(agent_look)
+            .take(100)
+            .collect();
+        *self.looks.lock().unwrap_or_else(PoisonError::into_inner) =
+            looks.iter().filter_map(|look| Some((look["id"].as_str()?.to_string(), look.clone()))).collect();
         let mut agents = Vec::new();
         if may_ask {
             let members: HashSet<&str> =
                 channel.get("members").and_then(Value::as_array).into_iter().flatten().filter_map(|member| member.get("agentId").and_then(Value::as_str)).collect();
-            let listed = self.chats.call("agent:list", Value::Null).await.unwrap_or(Value::Null);
             agents = listed
                 .as_array()
                 .into_iter()
@@ -394,11 +475,12 @@ impl GuestGate {
         }
         json!({
             "channelId": self.channel_id,
-            "memberId": member_id,
+            "memberId": caller.id,
             "chatName": js_slice(channel.get("name").and_then(Value::as_str).unwrap_or_default(), 200),
             "hostName": js_slice(&self.port.host_name(), NAME_LIMIT),
             "mayAskAgents": may_ask,
             "agents": agents,
+            "looks": looks,
         })
     }
 
@@ -508,15 +590,7 @@ impl GuestGate {
         if file.is_null() || file.get("version").and_then(Value::as_str) != query("v") {
             return Err(none());
         }
-        let bytes = tokio::fs::read(file.get("path").and_then(Value::as_str).unwrap_or_default()).await.map_err(|_| none())?;
-        let mime_type = file.get("mimeType").and_then(Value::as_str).unwrap_or("image/png").to_string();
-        let headers = vec![
-            ("content-type".to_string(), mime_type),
-            ("content-length".to_string(), bytes.len().to_string()),
-            ("cache-control".to_string(), "private, max-age=31536000, immutable".to_string()),
-            ("x-content-type-options".to_string(), "nosniff".to_string()),
-        ];
-        Ok(RouteAnswer::Raw(HttpResponse { status: 200, headers, body: bytes, accept: None }))
+        picture_answer(&file).await
     }
 
     async fn upload(&self, request: &RouteRequest<'_>) -> Result<RouteAnswer, HttpError> {
@@ -597,6 +671,19 @@ impl GuestGate {
             .collect();
         Some((clean, to))
     }
+}
+
+async fn picture_answer(file: &Value) -> Result<RouteAnswer, HttpError> {
+    let none = || HttpError::new(404, text("error.team.avatarNotFound"));
+    let bytes = tokio::fs::read(file.get("path").and_then(Value::as_str).unwrap_or_default()).await.map_err(|_| none())?;
+    let mime_type = file.get("mimeType").and_then(Value::as_str).unwrap_or("image/png").to_string();
+    let headers = vec![
+        ("content-type".to_string(), mime_type),
+        ("content-length".to_string(), bytes.len().to_string()),
+        ("cache-control".to_string(), "private, max-age=31536000, immutable".to_string()),
+        ("x-content-type-options".to_string(), "nosniff".to_string()),
+    ];
+    Ok(RouteAnswer::Raw(HttpResponse { status: 200, headers, body: bytes, accept: None }))
 }
 
 fn guest_event(event: &Value) -> Option<Value> {
@@ -747,6 +834,10 @@ mod tests {
             assert!(!open_route(method, path), "{method} {path}");
         }
         assert!(open_route("GET", "/v1/attachments/a/preview"));
+        assert!(open_route("GET", "/v1/agents/a/avatar"));
+        for (method, path) in [("PUT", "/v1/agents/a/avatar"), ("DELETE", "/v1/agents/a/avatar"), ("GET", "/v1/agents/a"), ("GET", "/v1/agents/a/b/avatar"), ("GET", "/v1/agents//avatar")] {
+            assert!(!open_route(method, path), "{method} {path}");
+        }
     }
 
     #[test]
@@ -801,16 +892,23 @@ mod tests {
             assert_eq!(channel, "agent:list");
             Box::pin(async {
                 Ok(json!([
-                    { "id": "planner", "name": "Planner", "title": "secret title", "workspacePath": "/Users/owner", "threadId": "t" },
-                    { "id": "other", "name": "Other agent" },
+                    { "id": "planner", "name": "Planner", "title": "secret title", "workspacePath": "/Users/owner", "threadId": "t",
+                      "avatarSeed": "plan:1", "avatarHue": 30, "avatarColor": "#aa3300", "avatarUrl": "codebot-avatar://agent/planner?v=1", "provider": "claude" },
+                    { "id": "other", "name": "Other agent", "avatarSeed": "other" },
                 ]))
             })
         }
         fn call_as<'a>(&'a self, _: &'a str, _: Value, _: &'a Caller) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
             unimplemented!()
         }
-        fn channels<'a>(&'a self, _: &'a str, _: Value, _: &'a Caller) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
-            unimplemented!()
+        fn channels<'a>(&'a self, channel: &'a str, _: Value, _: &'a Caller) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+            assert_eq!(channel, "message-authors");
+            Box::pin(async {
+                Ok(json!([
+                    { "id": "m1", "sequence": 1, "author": { "kind": "agent", "id": "other" } },
+                    { "id": "m2", "sequence": 5, "author": { "kind": "member", "id": "planner" } },
+                ]))
+            })
         }
         fn agent_for_request(&self, _: Value) -> BoxFuture<'_, Option<String>> {
             unimplemented!()
@@ -859,8 +957,21 @@ mod tests {
     async fn a_guest_gets_the_names_of_the_agents_of_the_chat_only_when_the_owner_allows_it() {
         let gate = GuestGate::new("c", Arc::new(OneList), Arc::new(Closed));
         let channel = json!({ "id": "c", "name": "Trip", "members": [{ "agentId": "planner" }] });
-        assert_eq!(gate.view(&channel, "g", false).await["agents"], json!([]));
-        assert_eq!(gate.view(&channel, "g", true).await["agents"], json!([{ "id": "planner", "name": "Planner" }]), "no other agent and no other field");
+        let guest = Caller { id: "g".into(), name: None, sender: None, role: TeamRole::Member, from_chrome: false };
+        let off = gate.view(&channel, &guest, 2, false).await;
+        assert_eq!((&off["agents"], &off["looks"]), (&json!([]), &json!([])), "nothing of an agent that the guest cannot see");
+        let look = json!({ "id": "planner", "avatarSeed": "plan:1", "avatarHue": 30, "avatarColor": "#aa3300", "avatarUrl": "codebot-avatar://agent/planner?v=1" });
+        let on = gate.view(&channel, &guest, 2, true).await;
+        assert_eq!(on["agents"], json!([{ "id": "planner", "name": "Planner" }]), "no other agent and no other field");
+        assert_eq!(on["looks"], json!([look]), "only the look");
+        assert_eq!(gate.view(&channel, &guest, 0, false).await["looks"][0]["id"], "other", "an agent that wrote in the part that the guest reads");
+
+        gate.view(&channel, &guest, 2, true).await;
+        let mut changed = json!({ "id": "planner", "avatarSeed": "plan:1", "avatarHue": 30, "avatarColor": "#aa3300", "avatarUrl": "codebot-avatar://agent/planner?v=1", "preview": "p" });
+        assert!(!gate.looks_changed(std::slice::from_ref(&changed)), "the same look");
+        changed["avatarColor"] = json!("#00aa33");
+        assert!(gate.looks_changed(std::slice::from_ref(&changed)));
+        assert!(!gate.looks_changed(&[changed, json!({ "id": "other", "avatarSeed": "new" })]), "an agent that the guest did not get");
     }
 
     #[test]

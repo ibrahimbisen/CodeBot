@@ -151,6 +151,7 @@
     }
   };
   let contextImage = null;
+  let contextTerminal = null;
   const paramsOf = (event) => {
     const element = elementOf(event);
     const editable = editableOf(element);
@@ -159,7 +160,9 @@
     const selectionText = selectedText(editable);
     const hasSelection = selectionText.length > 0;
     contextImage = image;
+    contextTerminal = element?.closest(".terminal-host") ?? null;
     return {
+      terminal: contextTerminal !== null,
       selectionText,
       isEditable: editable !== null,
       spellcheck:
@@ -187,7 +190,11 @@
     menu.suppress();
     setTimeout(() => {
       if (pending === menu) pending = null;
-      if (!menu.pagePrevented) send({ kind: "context-menu", params: menu.params });
+      if (menu.pagePrevented) return;
+      // Asked late: a right click can select the word under the pointer.
+      if (menu.params.terminal)
+        menu.params.editFlags.canCopy = contextTerminal?.codebotHasSelection?.() === true;
+      send({ kind: "context-menu", params: menu.params });
     }, 0);
   };
   window.addEventListener(
@@ -244,6 +251,16 @@
       }
     },
   });
+  Object.defineProperty(window, "__codebotTerminalCommand", {
+    value(command) {
+      contextTerminal?.dispatchEvent(new CustomEvent("codebot-terminal-command", { detail: String(command) }));
+    },
+  });
+  const ask = (kind) =>
+    Promise.resolve(window.__TAURI_INTERNALS__?.invoke("ipc_invoke", { channel: "shell:app-input", args: [{ kind }] }));
+  // The paths of the files (or of a saved picture) on the clipboard: the page itself gets no path.
+  Object.defineProperty(window, "__codebotClipboardFiles", { value: () => ask("clipboard-files") });
+  Object.defineProperty(window, "__codebotTerminalPaste", { value: () => send({ kind: "terminal-paste" }) });
   Object.defineProperty(window, "__codebotReplaceMisspelling", {
     value(word) {
       document.execCommand("insertText", false, String(word));

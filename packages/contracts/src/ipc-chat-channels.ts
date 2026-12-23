@@ -1,4 +1,5 @@
 import { INPUT_LIMITS } from "./input-limits";
+import { type AgentLook, decodeAgentLook } from "./ipc-agent-identity";
 import type { AvatarImageInput } from "./ipc-agents";
 import { isBoundedString, isIdentifier } from "./ipc-bounded-values";
 import { isChannelFolderPaths } from "./ipc-channel-folders";
@@ -762,7 +763,10 @@ export interface ChatGuestView {
   hostName: string;
   mayAskAgents: boolean;
   agents: { id: string; name: string }[];
+  looks?: GuestAgentLook[];
 }
+
+export type GuestAgentLook = AgentLook & { id: string };
 
 export interface TeamPerson {
   memberId: string;
@@ -905,6 +909,11 @@ function isGuestAgent(value: unknown): value is { id: string; name: string } {
   return isDynamicRecord(value) && isIdentifier(value.id) && isBoundedString(value.name, 200);
 }
 
+function guestAgentLook(value: unknown): GuestAgentLook[] {
+  const look = decodeAgentLook(value);
+  return look && isDynamicRecord(value) && isIdentifier(value.id) ? [{ id: value.id, ...look }] : [];
+}
+
 export function decodeChatGuestView(value: unknown): ChatGuestView {
   if (
     !isDynamicRecord(value) ||
@@ -924,5 +933,6 @@ export function decodeChatGuestView(value: unknown): ChatGuestView {
     hostName: value.hostName,
     mayAskAgents: value.mayAskAgents,
     agents: value.agents,
+    ...(Array.isArray(value.looks) ? { looks: value.looks.flatMap(guestAgentLook) } : {}),
   };
 }

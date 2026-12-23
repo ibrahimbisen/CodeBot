@@ -206,7 +206,9 @@ function scopeHarness() {
       reconnect,
       onChannelsChanged: (listener) =>
         recorded.api.agent.onScopedEvent(({ serverId, event }) => {
-          if (serverId === HOST && event.type === "channels-changed") listener(event.channelId);
+          if (serverId !== HOST) return;
+          if (event.type === "channels-changed" || event.type === "channel-people-changed")
+            listener(event.channelId, event.type);
         }),
       presence: { read: async () => EMPTY_TEAM_PRESENCE, subscribe: () => () => undefined },
     }),
@@ -232,6 +234,9 @@ function scopeHarness() {
     },
     neverAnswer: () => {
       viewAnswer = () => new Promise<ChatGuestView>(() => undefined);
+    },
+    answerWith: (next: ChatGuestView) => {
+      viewAnswer = () => next;
     },
     answer: () => {
       viewAnswer = () => view;
@@ -324,6 +329,29 @@ describe("a guest chat scope", () => {
     chat.emit(changed(HOST));
     await settle();
     expect(reads()).toBe(before + 1);
+    chat.dispose();
+  });
+
+  it("keeps the look of an agent when a later view does not have it, and takes a new look", async () => {
+    const chat = scopeHarness();
+    const look = (avatarHue: 30 | 150) => ({ id: "host-agent", avatarSeed: "max", avatarHue });
+    const people = {
+      serverId: HOST,
+      event: { type: "channel-people-changed", channelId: "c1" },
+    } satisfies ScopedAgentEvent;
+    chat.answerWith({ ...view, looks: [look(30)] });
+    chat.emit(people);
+    await settle();
+    expect(chat.scope.looks().get("host-agent")?.avatarHue).toBe(30);
+    chat.answerWith({ ...view, mayAskAgents: false, agents: [] });
+    chat.emit(people);
+    await settle();
+    expect(chat.scope.view()?.mayAskAgents).toBe(false);
+    expect(chat.scope.looks().get("host-agent")?.avatarHue).toBe(30);
+    chat.answerWith({ ...view, looks: [look(150)] });
+    chat.emit(people);
+    await settle();
+    expect(chat.scope.looks().get("host-agent")?.avatarHue).toBe(150);
     chat.dispose();
   });
 

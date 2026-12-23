@@ -257,7 +257,7 @@ pub async fn act(host: &Arc<AgentHost>, server_id: &str, channel_id: &str, wish:
             if status == "ready" {
                 call(host, server_id, channel_id, visiting::Action::List).await?
             } else {
-                call(host, server_id, channel_id, visiting::Action::Work { agent_id, status }).await?
+                call(host, server_id, channel_id, visiting::Action::Work { agent_id, status, look: None }).await?
             }
         }
     };
@@ -310,7 +310,7 @@ async fn bring(host: &Arc<AgentHost>, server_id: &str, channel_id: &str, local_a
         return Err(AgentError::text("error.chat.visitingTwice"));
     }
     let name = clean_name(field(&agent, "name"), NAME_LIMIT);
-    let answer = call(host, server_id, channel_id, visiting::Action::Add { name: name.clone() }).await?;
+    let answer = call(host, server_id, channel_id, visiting::Action::Add { name: name.clone(), look: visiting::Look::read(&agent) }).await?;
     let agent_id = field(&answer, "agentId").to_string();
     if !visiting::is_visiting(&agent_id) || agent_id.len() > 128 {
         return Err(AgentError::text("error.chat.remoteFailed"));
@@ -422,7 +422,8 @@ async fn visit(host: &Arc<AgentHost>, agent_id: &str) {
             return;
         }
         let status = record.status(&today());
-        let action = visiting::Action::Work { agent_id: agent_id.to_string(), status: status.to_string() };
+        let look = local_agent(host, &record.local_agent_id).and_then(|agent| visiting::Look::read(&Value::Object(agent)));
+        let action = visiting::Action::Work { agent_id: agent_id.to_string(), status: status.to_string(), look };
         let answer = match request(host, &record.server_id, &record.channel_id, &action).await {
             Ok(answer) => answer,
             Err(error) => {

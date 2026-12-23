@@ -191,11 +191,11 @@ export function SidebarPinnedGroup() {
                               <>
                                 <span class="agent-row-avatar sidebar-pinned-avatar">
                                   <ChannelAvatar
-                                    members={channel().members}
+                                    members={guest()?.members ?? channel().members}
                                     people={guest()?.people ?? channel().people}
                                     profiles={guest()?.profiles ?? props.channelPeople}
                                     host={guest()?.host}
-                                    agents={props.agents}
+                                    agents={guest()?.agents ?? props.agents}
                                     layout="cluster"
                                     icon={channel().icon}
                                     imageUrl={channel().imageUrl}
