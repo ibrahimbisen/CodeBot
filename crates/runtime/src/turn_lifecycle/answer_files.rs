@@ -64,8 +64,8 @@ pub fn answer_file_paths(text: &str) -> Vec<String> {
     for m in file_url.captures_iter(text).flatten() {
         let path = m.get(1).map_or("", |g| g.as_str());
         match decode_uri_component(path) {
-            Some(decoded) => add(&decoded),
-            None => add(path),
+            Some(decoded) => add(codebot_bridge::paths::file_link_path(&decoded)),
+            None => add(codebot_bridge::paths::file_link_path(path)),
         }
     }
     for m in code_span.captures_iter(text).flatten() {

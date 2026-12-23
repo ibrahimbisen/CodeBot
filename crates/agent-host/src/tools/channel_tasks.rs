@@ -287,7 +287,7 @@ async fn history(host: &Arc<AgentHost>, channel_id: &str, args: &Value) -> Res<V
 
 /// `canonicalWorkspace(path)`: the real path, or the real path of the nearest existing parent with the rest.
 fn canonical_workspace(path: &std::path::Path) -> Res<String> {
-    match std::fs::canonicalize(path) {
+    match codebot_bridge::paths::real_path(path) {
         Ok(real) => Ok(real.to_string_lossy().into_owned()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {

@@ -24,4 +24,5 @@ jobs:
           shared-key: app
           cache-bin: "false"
           save-if: "false"
+      - run: cargo test -p codebot-bridge --lib -- paths
       - run: cargo test -p codebot-agent-host --test windows_paths -- --nocapture

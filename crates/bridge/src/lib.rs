@@ -15,6 +15,8 @@ pub mod framing;
 pub mod handlers;
 /// Lenient reading of lines that JavaScript wrote (crate `codebot-line-json`).
 pub use codebot_line_json as line_json;
+pub mod node_path;
+pub mod paths;
 pub mod process;
 pub mod protocol;
 pub mod runtime;

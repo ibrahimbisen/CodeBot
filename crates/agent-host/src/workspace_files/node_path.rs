@@ -5,10 +5,12 @@
 //! (checked against a recording of Node there); `relative` and `basename` follow Node's `lib/path.js`. Node reads UTF-16
 //! code units, but only looks at `/` and `.`, so working on UTF-8 bytes gives the same text.
 //!
-//! The Windows rules (`path.win32`, drive letters, `\`) come with the Windows port of the host.
+//! On Windows each function follows `path.win32` (`codebot_bridge::node_path` and `codebot_bridge::paths`), with drive
+//! letters, `\` and `\\?\` paths.
+use codebot_bridge::{node_path as node, paths};
 
 /// `path.sep`.
-pub const SEP: &str = "/";
+pub const SEP: &str = if cfg!(windows) { "\\" } else { "/" };
 
 /// `normalizeString(path, allowAboveRoot, "/", isPosixPathSeparator)`.
 fn normalize_string(path: &str, allow_above_root: bool) -> String {
@@ -67,11 +69,19 @@ fn normalize_string(path: &str, allow_above_root: bool) -> String {
 
 /// `path.isAbsolute(path)`.
 pub fn is_absolute(path: &str) -> bool {
-    path.starts_with('/')
+    path.starts_with('/') || (cfg!(windows) && (path.starts_with('\\') || windows_drive(path)))
+}
+
+fn windows_drive(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'/' | b'\\')
 }
 
 /// `path.normalize(path)`.
 pub fn normalize(path: &str) -> String {
+    if cfg!(windows) {
+        return node::win32_normalize(&paths::plain(path));
+    }
     if path.is_empty() {
         return ".".to_owned();
     }
@@ -92,6 +102,9 @@ pub fn normalize(path: &str) -> String {
 
 /// `path.join(...parts)`.
 pub fn join(parts: &[&str]) -> String {
+    if cfg!(windows) {
+        return node::win32_join(parts);
+    }
     let kept: Vec<&str> = parts.iter().copied().filter(|part| !part.is_empty()).collect();
     if kept.is_empty() {
         return ".".to_owned();
@@ -106,6 +119,9 @@ fn cwd() -> String {
 
 /// `path.resolve(path)`, in the current folder of the process.
 pub fn resolve(path: &str) -> String {
+    if cfg!(windows) {
+        return node::resolve(path);
+    }
     resolve_in(&cwd(), path)
 }
 
@@ -135,6 +151,9 @@ fn resolve_in(cwd: &str, path: &str) -> String {
 
 /// `path.relative(from, to)`.
 pub fn relative(from: &str, to: &str) -> String {
+    if cfg!(windows) {
+        return paths::win32_relative(from, to);
+    }
     relative_in(&cwd(), from, to)
 }
 
@@ -196,6 +215,9 @@ fn relative_in(cwd: &str, from: &str, to: &str) -> String {
 
 /// `path.dirname(path)`.
 pub fn dirname(path: &str) -> String {
+    if cfg!(windows) {
+        return node::win32_dirname(path);
+    }
     let bytes = path.as_bytes();
     if bytes.is_empty() {
         return ".".to_owned();
@@ -222,6 +244,10 @@ pub fn dirname(path: &str) -> String {
 
 /// `path.basename(path)`.
 pub fn basename(path: &str) -> String {
+    if cfg!(windows) {
+        let trimmed = path.trim_end_matches(['/', '\\']);
+        return trimmed.rsplit(['/', '\\', ':']).next().unwrap_or_default().to_owned();
+    }
     let bytes = path.as_bytes();
     let mut start = 0;
     let mut end: Option<usize> = None;

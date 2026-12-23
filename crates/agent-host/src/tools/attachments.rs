@@ -27,7 +27,7 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 fn realpath(path: &str) -> std::io::Result<String> {
-    std::fs::canonicalize(path).map(|resolved| resolved.display().to_string())
+    codebot_bridge::paths::real_path(path).map(|resolved| resolved.display().to_string())
 }
 
 /// `sourceFailureReason(error)`.

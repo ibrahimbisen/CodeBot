@@ -1633,7 +1633,7 @@ async fn muse_prompt(params: &Value) -> Result<Vec<Value>, ClientFailure> {
 fn workspace_roots(paths: impl Iterator<Item = String>) -> Vec<String> {
     let mut roots: Vec<String> = Vec::new();
     for path in paths {
-        let root = std::fs::canonicalize(&path).map(|real| real.to_string_lossy().into_owned()).unwrap_or(path);
+        let root = codebot_bridge::paths::real_path(&path).map(|real| real.to_string_lossy().into_owned()).unwrap_or(path);
         if !roots.contains(&root) {
             roots.push(root);
         }

@@ -397,7 +397,7 @@ impl Reader {
         let directory = folder.0.clone();
         let executable = self.yt_dlp().await?;
         let folders = launch_folders().await;
-        let path = (!folders.is_empty()).then(|| folders.join(":"));
+        let path = codebot_bridge::paths::search_path(&folders);
         let run = |args: Vec<String>, timeout: Duration| {
             let mut command = Command::new(&executable);
             command

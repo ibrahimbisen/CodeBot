@@ -10,7 +10,7 @@ pub mod hidden_reload;
 pub mod local_servers;
 pub mod inputs;
 pub mod mac_automation;
-pub mod node_path;
+pub use codebot_bridge::node_path;
 pub mod ports;
 pub mod remote;
 pub mod serial;

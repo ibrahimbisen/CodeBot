@@ -158,6 +158,11 @@ jobs:
       - name: Test the remote screen rules of the host
         run: cargo test -p codebot-host --lib remote_screen
 
+      - name: Test the Windows path forms and the dev servers
+        run: |
+          cargo test -p codebot-bridge --lib -- paths
+          cargo test -p codebot-agent-host --test windows_paths
+
   velm:
     name: Build Velm for the installer
     if: ${{ inputs.installer }}

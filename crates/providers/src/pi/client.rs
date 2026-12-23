@@ -452,8 +452,11 @@ fn set_env(environment: &mut Vec<(String, String)>, key: &str, value: &str) {
     }
 }
 
-/// Node's `path.resolve(base, path)` for POSIX paths.
+/// Node's `path.resolve(base, path)`.
 fn node_resolve(base: &str, path: &str) -> String {
+    if cfg!(windows) {
+        return codebot_bridge::node_path::win32_resolve(base, path, &|_| None);
+    }
     let joined = if path.starts_with('/') { path.to_string() } else { format!("{base}/{path}") };
     let mut parts: Vec<&str> = Vec::new();
     for part in joined.split('/') {

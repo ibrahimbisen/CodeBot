@@ -132,7 +132,7 @@ fn resolve(base: &Path, path: &str) -> PathBuf {
 
 /// `isPathInside(parent, child)`: the child is the parent or below it.
 fn inside(parent: &Path, child: &Path) -> bool {
-    child.starts_with(parent)
+    codebot_bridge::paths::is_inside(parent, child)
 }
 
 /// `memberFolder(root, memberId, path)`: the real folder of `path` inside the member's own folder (made when needed).
@@ -143,6 +143,7 @@ async fn member_folder(root: &Path, member_id: &str, path: &str) -> Result<Strin
     let base = root.join(member_id);
     tokio::fs::create_dir_all(&base).await.map_err(|error| HttpError::new(400, error.to_string()))?;
     let real_base = tokio::fs::canonicalize(&base).await.map_err(|error| HttpError::new(400, error.to_string()))?;
+    let real_base = codebot_bridge::paths::simplified(&real_base);
     let target = resolve(&real_base, path);
     if !inside(&real_base, &target) {
         return Err(member_folder_refused());
@@ -150,7 +151,7 @@ async fn member_folder(root: &Path, member_id: &str, path: &str) -> Result<Strin
     if !Path::new(path).is_absolute() {
         tokio::fs::create_dir_all(&target).await.map_err(|error| HttpError::new(400, error.to_string()))?;
     }
-    let real = tokio::fs::canonicalize(&target).await.unwrap_or(target);
+    let real = tokio::fs::canonicalize(&target).await.map(|real| codebot_bridge::paths::simplified(&real)).unwrap_or(target);
     if !inside(&real_base, &real) {
         return Err(member_folder_refused());
     }

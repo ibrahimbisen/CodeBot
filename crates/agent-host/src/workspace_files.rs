@@ -112,7 +112,7 @@ fn fs_failure(error: io::Error, call: &str, path: &str) -> FileFailure {
 
 /// `realpath(path)` of `node:fs/promises`.
 fn realpath(path: &str) -> Result<String, FileFailure> {
-    std::fs::canonicalize(path)
+    codebot_bridge::paths::real_path(path)
         .map(|found| found.to_string_lossy().into_owned())
         .map_err(|error| fs_failure(error, "realpath", path))
 }

@@ -78,6 +78,10 @@ bytes = "1"
 # `kill` and `getuid` of the background processes, without `unsafe` (AGENT-ATTN).
 nix = { version = "0.30", features = ["signal", "user", "fs"] }
 
+[target.'cfg(windows)'.dependencies]
+# The process tree of a dev server: its ports and its stop.
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tempfile = "3"

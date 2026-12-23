@@ -1,4 +1,5 @@
 use crate::background_processes::AGENT_PROCESS_VARIABLE;
+use codebot_bridge::paths;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -146,7 +147,7 @@ fn now_ms() -> u64 {
 }
 
 fn within(cwd: &str, folder: &str) -> bool {
-    Path::new(cwd).starts_with(Path::new(folder))
+    paths::is_inside(Path::new(folder), Path::new(cwd))
 }
 
 fn default_name(command: &str) -> String {
@@ -708,12 +709,13 @@ impl DevServers {
 
     async fn spawn(&'static self, id: &str, generation: u64) {
         let Some(launch) = self.lock().get(id).map(|server| server.launch.clone()) else { return };
-        let path = crate::providers::cli::login_search_path().await.join(":");
-        let mut command = tokio::process::Command::new("/bin/sh");
+        let path = paths::search_path(&crate::providers::cli::login_search_path().await);
+        let command = paths::shell_command(&launch.command, Path::new(&launch.cwd));
+        let mut command = match command {
+            Ok(command) => tokio::process::Command::from(command),
+            Err(error) => return self.fail_start(id, generation, &error),
+        };
         command
-            .arg("-c")
-            .arg(&launch.command)
-            .current_dir(&launch.cwd)
             .env(AGENT_PROCESS_VARIABLE, "1")
             .env("BROWSER", "none")
             .env("NO_COLOR", "1")
@@ -722,21 +724,17 @@ impl DevServers {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(false);
-        if !path.is_empty() {
+        if let Some(path) = path {
             command.env("PATH", path);
         }
+        // Python holds back the output to a pipe, and on Windows a server's first lines stay unseen.
+        #[cfg(windows)]
+        command.env("PYTHONUNBUFFERED", "1");
         #[cfg(unix)]
         command.process_group(0);
         let mut child = match command.spawn() {
             Ok(child) => child,
-            Err(error) => {
-                if let Some(server) = self.lock().get_mut(id).filter(|server| server.generation == generation) {
-                    server.status = "failed";
-                    server.append(&format!("Could not start: {error}\n"));
-                }
-                self.changed();
-                return;
-            }
+            Err(error) => return self.fail_start(id, generation, &error),
         };
         let pid = child.id();
         if let Some(server) = self.lock().get_mut(id).filter(|server| server.generation == generation) {
@@ -784,6 +782,14 @@ impl DevServers {
             }
             self.changed();
         });
+    }
+
+    fn fail_start(&self, id: &str, generation: u64, error: &std::io::Error) {
+        if let Some(server) = self.lock().get_mut(id).filter(|server| server.generation == generation) {
+            server.status = "failed";
+            server.append(&format!("Could not start: {error}\n"));
+        }
+        self.changed();
     }
 
     async fn pump(&'static self, id: &str, generation: u64, mut stream: Box<dyn AsyncRead + Send + Unpin>) {
@@ -897,9 +903,18 @@ impl DevServers {
                 }
             }
         }
-        #[cfg(not(unix))]
+        // Windows has no signal that a console server takes: `taskkill /T /F` stops the tree at once. It also gets each
+        // known member, for a child whose parent ended before it.
+        #[cfg(windows)]
         {
-            let _ = (pid, tree, hard);
+            let _ = hard;
+            let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+            let mut command = std::process::Command::new(Path::new(&root).join("System32").join("taskkill.exe"));
+            for member in std::iter::once(&pid).chain(tree.iter().filter(|member| **member != pid)) {
+                command.arg("/pid").arg(member.to_string());
+            }
+            command.args(["/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
+            let _ = codebot_bridge::process::hide_console(&mut command).status();
         }
     }
 
@@ -1187,6 +1202,23 @@ async fn run_probe(program: &str, args: &[&str]) -> Option<(Option<i32>, String)
     Some((output.status.code(), String::from_utf8_lossy(&output.stdout).into_owned()))
 }
 
+#[cfg(windows)]
+async fn process_tree(root: u32) -> Vec<u32> {
+    let rows = tokio::task::spawn_blocking(|| {
+        let mut system = sysinfo::System::new();
+        system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        system
+            .processes()
+            .iter()
+            .filter_map(|(pid, process)| Some((pid.as_u32(), process.parent()?.as_u32(), 0)))
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    descendants(root, &rows)
+}
+
+#[cfg(not(windows))]
 async fn process_tree(root: u32) -> Vec<u32> {
     let Some((_, table)) = run_probe("ps", &["-A", "-o", "pid=,ppid=,pgid="]).await else { return vec![root] };
     let rows: Vec<(u32, u32, u32)> = table
@@ -1196,9 +1228,14 @@ async fn process_tree(root: u32) -> Vec<u32> {
             Some((parts.next()??, parts.next()??, parts.next()??))
         })
         .collect();
+    descendants(root, &rows)
+}
+
+/// `root`, its process group and all their children. `rows` is `(pid, parent, group)`.
+fn descendants(root: u32, rows: &[(u32, u32, u32)]) -> Vec<u32> {
     let mut tree: Vec<u32> = vec![root];
     let mut seen: HashSet<u32> = HashSet::from([root]);
-    for (pid, _, group) in &rows {
+    for (pid, _, group) in rows {
         if *group == root && seen.insert(*pid) {
             tree.push(*pid);
         }
@@ -1206,7 +1243,7 @@ async fn process_tree(root: u32) -> Vec<u32> {
     let mut index = 0;
     while index < tree.len() {
         let parent = tree[index];
-        for (pid, ppid, _) in &rows {
+        for (pid, ppid, _) in rows {
             if *ppid == parent && seen.insert(*pid) {
                 tree.push(*pid);
             }
@@ -1216,6 +1253,34 @@ async fn process_tree(root: u32) -> Vec<u32> {
     tree
 }
 
+/// The listening TCP ports of `tree` in the text of `netstat -ano`. A listening row has no peer (`0.0.0.0:0` or
+/// `[::]:0`); the word of the state is in the language of Windows, so it is not read.
+#[cfg(any(windows, test))]
+fn netstat_ports(text: &str, tree: &[u32]) -> Vec<u16> {
+    let ports: BTreeSet<u16> = text
+        .lines()
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            let [protocol, local, peer, .., pid] = parts.as_slice() else { return None };
+            if *protocol != "TCP" || !matches!(*peer, "0.0.0.0:0" | "[::]:0") || !tree.contains(&pid.parse().ok()?) {
+                return None;
+            }
+            local.rsplit(':').next()?.parse().ok()
+        })
+        .collect();
+    ports.into_iter().collect()
+}
+
+#[cfg(windows)]
+async fn listening_ports(root: u32) -> Option<Vec<u16>> {
+    let tree = process_tree(root).await;
+    match run_probe("netstat", &["-ano"]).await? {
+        (Some(0), text) => Some(netstat_ports(&text, &tree)),
+        _ => None,
+    }
+}
+
+#[cfg(not(windows))]
 async fn listening_ports(root: u32) -> Option<Vec<u16>> {
     let tree = process_tree(root).await;
     let pids = tree.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
@@ -1229,4 +1294,18 @@ async fn listening_ports(root: u32) -> Option<Vec<u16>> {
         .filter_map(|name| name.rsplit(':').next()?.parse::<u16>().ok())
         .collect();
     Some(ports.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn netstat_rows_give_the_listening_ports_of_the_tree() {
+        let text = "\r\n  Proto  Local Address          Foreign Address        State           PID\r\n  \
+            TCP    0.0.0.0:8000           0.0.0.0:0              LISTENING       12\r\n  \
+            TCP    [::1]:5173             [::]:0                 ABHÖREN         13\r\n  \
+            TCP    127.0.0.1:50000        127.0.0.1:8000         ESTABLISHED     12\r\n  \
+            TCP    0.0.0.0:445            0.0.0.0:0              LISTENING       4\r\n  \
+            UDP    0.0.0.0:5353           *:*                                    12\r\n";
+        assert_eq!(super::netstat_ports(text, &[12, 13]), [5173, 8000]);
+    }
 }

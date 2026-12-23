@@ -495,7 +495,10 @@ fn is_bundle(path: &Path) -> bool {
 /// The absolute path of a chat link as written: `/...`, `~/...` or `file:///...`; `None` for a relative path.
 fn absolute_link_path(written: &str) -> Option<PathBuf> {
     let written = written.trim();
-    let written = written.strip_prefix("file://localhost").or_else(|| written.strip_prefix("file://")).unwrap_or(written);
+    let written = written
+        .strip_prefix("file://localhost")
+        .or_else(|| written.strip_prefix("file://"))
+        .map_or(written, codebot_bridge::paths::file_link_path);
     let path = if let Some(rest) = written.strip_prefix("~/") {
         let home = if cfg!(windows) { std::env::var_os("USERPROFILE") } else { std::env::var_os("HOME") };
         PathBuf::from(home.filter(|home| !home.is_empty())?).join(rest)
