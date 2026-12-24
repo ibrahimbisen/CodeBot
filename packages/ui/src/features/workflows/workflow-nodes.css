@@ -3272,6 +3272,10 @@ fieldset.wfn-picker-group {
   white-space: nowrap;
 }
 
+.wfn-row[data-static] .wfn-row-text {
+  white-space: normal;
+}
+
 .wfn-row-arrow {
   width: var(--codebot-icon-xs);
   height: var(--codebot-icon-xs);

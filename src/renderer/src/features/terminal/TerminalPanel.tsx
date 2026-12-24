@@ -59,7 +59,10 @@ export function TerminalPanel(props: { scope: string; cwd: string | null }) {
   createEffect(
     () => (state()?.open ? state()?.activeTab : undefined),
     () => {
-      tabList?.querySelector("[data-active]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const frame = requestAnimationFrame(() =>
+        tabList?.querySelector("[data-active]")?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+      );
+      return () => cancelAnimationFrame(frame);
     },
   );
   const maxHeight = () => Math.max(HEIGHT_MIN, Math.min(HEIGHT_MAX, window.innerHeight - 160));
