@@ -65,3 +65,4 @@
 - An agent that you make for a chat app stands in the "Integrations" section of the sidebar again.
 - The routines of a group chat open again on a computer that you connect to: you can see, change, run and delete them,
   and a webhook starts them.
+- The Dock icon has the color that you choose under "Logo color".

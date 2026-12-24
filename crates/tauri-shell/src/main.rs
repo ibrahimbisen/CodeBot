@@ -358,6 +358,9 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
             if channel == codebot_core::appearance::APPEARANCE_EVENT {
                 shell::apply_appearance(&events, &value);
             }
+            if channel == codebot_core::app_prefs::LOGO_COLOR_EVENT {
+                features::app_icon::apply(&events, &value);
+            }
             overlays::app_event(&events, &channel, &value);
             // An event for one window (`explorer:changed` to the watching window), without the field that names it.
             let mut value = value;
@@ -377,12 +380,16 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
     if let Err(error) = core.configure_velm(velm::configure(user_data_dir(handle), resources, cfg!(debug_assertions))) {
         tracing::warn!(%error, "velm: the app's folders were refused; the host keeps its defaults");
     }
-    // The system look of the saved appearance (`setWindowAppearance` at the start of the Electron app).
+    // The system look of the saved appearance (`setWindowAppearance` at the start of the Electron app) and the app icon
+    // in the saved logo color.
     if let Some(preferences) = core.app_preferences() {
         let handle = handle.clone();
         tauri::async_runtime::spawn(async move {
             let preference = preferences.appearance.preference().await;
             shell::apply_appearance(&handle, &preference);
+            if let Ok(color) = preferences.logo_color.get() {
+                features::app_icon::apply(&handle, &color);
+            }
         });
     }
     // The link opener and the shell's effects, before the renderer or a group can ask for them.
