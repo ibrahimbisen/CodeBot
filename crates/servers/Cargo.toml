@@ -39,6 +39,7 @@ sha2 = "0.10"
 ring = "0.17"
 uuid = { version = "1", features = ["v4"] }
 regex = "1"
+psl = "2"
 tracing = "0.1"
 # Blocking HTTP client (as messaging, services and browser use it), run on the blocking pool.
 ureq = "3.6"

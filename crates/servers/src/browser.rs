@@ -7,6 +7,7 @@ use crate::decode::{decoder, nullable_string, record, required_boolean, required
 use crate::error::{Failure, Outcome};
 use crate::events::open_socket;
 use crate::manager::{RemoteServerManager, RequestInit, lock};
+use crate::sign_in::{SIGN_IN, SIGN_IN_STORAGE, SignIn, is_signed_in_page};
 use crate::texts::text;
 use codebot_team::js::{is_safe_integer, utf16_len};
 use codebot_team_webrtc::codec::browser_view_stream_session_id;
@@ -172,6 +173,32 @@ impl JoinedBrowser {
             "browser:capture-preview" => self.post(server_id, "/v1/browser/preview", preview, input).await,
             _ => Err(Failure::plain(format!("The browser of a server has no request {channel}."))),
         }
+    }
+
+    /// `finishLocalSignIn`: what a sign-in on this computer brought goes to the tab, which loads its page again. Gives how
+    /// much the tab took, and whether it is signed in: with `check`, whether it left the sign-in page of the site.
+    pub async fn import_sign_in(&self, server_id: &str, tab_id: &str, sign_in: &SignIn, check: bool) -> Outcome<(u64, bool)> {
+        self.require(server_id, SIGN_IN, "error.backend.browserSignInUnsupported")?;
+        let mut body = json!({ "tabId": tab_id, "cookies": sign_in.cookies });
+        let mut route = "/v1/browser/sign-in";
+        if self.supports(server_id, SIGN_IN_STORAGE) {
+            body["storage"] = sign_in.storage.clone().unwrap_or_default();
+            route = "/v1/browser/sign-in/storage";
+        }
+        let taken = self.post(server_id, route, sign_in_result, body).await?.as_u64().unwrap_or(0);
+        if taken == 0 || !check || self.is_signed_in(server_id, tab_id, &sign_in.host).await? {
+            return Ok((taken, taken > 0));
+        }
+        let page = sign_in.page.as_deref().filter(|page| is_signed_in_page(page, &sign_in.host));
+        let (Some(page), true) = (page, self.supports(server_id, NAVIGATION)) else { return Ok((taken, false)) };
+        self.post(server_id, "/v1/browser/load", nothing, json!({ "tabId": tab_id, "url": page })).await?;
+        Ok((taken, self.is_signed_in(server_id, tab_id, &sign_in.host).await?))
+    }
+
+    async fn is_signed_in(&self, server_id: &str, tab_id: &str, host: &str) -> Outcome<bool> {
+        let listed = self.get(server_id, TABS_ROUTE, tabs).await?;
+        let shown = listed.as_array().into_iter().flatten().find(|tab| tab["id"] == tab_id);
+        Ok(shown.and_then(|tab| tab["url"].as_str()).is_some_and(|url| is_signed_in_page(url, host)))
     }
 
     async fn display_state(&self, server_id: &str) -> Outcome<Value> {
@@ -481,6 +508,13 @@ fn identifier(value: &Value, field: &str) -> Res {
 
 fn nothing(_: &Value) -> Res {
     Ok(Value::Null)
+}
+
+/// `decodeBrowserSignInStorageResult(value)` and `decodeBrowserSignInResult(value)`: the cookies and entries together.
+fn sign_in_result(value: &Value) -> Res {
+    let taken = |field: &str| value.get(field).and_then(Value::as_u64);
+    let cookies = taken("cookies").ok_or("Invalid browser sign-in result.")?;
+    Ok(json!(cookies + taken("storage").unwrap_or(0)))
 }
 
 /// `isBrowserTabValue(value)`.

@@ -8,7 +8,8 @@
 //!   of another group to a joined server goes.
 //! - [`rpc`] answers the renderer channels of `servers` with the payloads ([`inputs`]), results, errors and events of
 //!   `team-handlers.ts`.
-//! - [`browser`] is the agents' browser of a joined server: the requests of the browser panel and the live view of a tab.
+//! - [`browser`] is the agents' browser of a joined server: the requests of the browser panel, the live view of a tab and
+//!   the sign-in of a site on this computer for a tab ([`sign_in`]).
 //! - [`remote_desktop`] is `remote-desktop-manager.ts` with the `remoteDesktop` handlers of `team-handlers.ts`, and
 //!   [`host_borrow`] is `host-borrow-service.ts` with `host-borrow-handlers.ts` (owner SRV1-B).
 //!
@@ -37,6 +38,7 @@ pub mod refresh;
 pub mod remote_desktop;
 pub mod rpc;
 pub mod service;
+pub mod sign_in;
 pub(crate) mod session_cache;
 pub mod status;
 pub mod store;

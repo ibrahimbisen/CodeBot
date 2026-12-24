@@ -89,6 +89,10 @@ fn http_sign_in(answer: inputs::HttpSignInInput) -> Value {
     }
 }
 
+pub(super) fn app_error(failure: Failure) -> AppError {
+    AppError { message: failure.message(), reference: failure.reference() }
+}
+
 /// The checked input of a live view as the wire has it (`BrowserViewInput`).
 fn view_input(input: ViewInput) -> Value {
     match input {
@@ -123,7 +127,6 @@ impl Browser {
         channel: &str,
         value: &Value,
     ) -> Option<AppResult<Value>> {
-        let failure = |failure: Failure| AppError { message: failure.message(), reference: failure.reference() };
         match channel {
             "browser:stop-live-view" => {
                 joined.browser().stop_view(Some(sender)).await;
@@ -158,10 +161,10 @@ impl Browser {
                 service.stop_live_view(sender).await;
             }
             let started = joined.browser().start_view(&server, &tab, sender).await;
-            return Some(started.map(|()| Value::Null).map_err(failure));
+            return Some(started.map(|()| Value::Null).map_err(app_error));
         }
         match input {
-            Some(Ok(body)) => Some(joined.browser().call(&server, channel, body).await.map_err(failure)),
+            Some(Ok(body)) => Some(joined.browser().call(&server, channel, body).await.map_err(app_error)),
             Some(Err(error)) => Some(Err(error)),
             None => Some(Ok(Value::Null)),
         }

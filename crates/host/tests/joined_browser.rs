@@ -12,6 +12,7 @@ use codebot_host::ports::{IdleRemoteScreen, TeamApi};
 use codebot_servers::browser::{JoinedBrowser, ViewFrame, ViewWindows};
 use codebot_servers::error::Outcome;
 use codebot_servers::manager::{ManagerConfig, RemoteServerManager};
+use codebot_servers::sign_in::SignIn;
 use codebot_servers::store::TokenCipher;
 use codebot_team::store::{SharedTeamStore, TeamStore};
 use futures_util::future::BoxFuture;
@@ -38,6 +39,7 @@ impl TokenCipher for Cipher {
 struct Browser {
     asked: Mutex<Vec<String>>,
     held: Mutex<bool>,
+    page: Mutex<Option<String>>,
     view: Mutex<Option<mpsc::UnboundedSender<ViewEvent>>>,
 }
 
@@ -68,7 +70,8 @@ fn tab(id: &str, url: &str) -> Value {
 impl TeamBrowser for Browser {
     fn list_tabs(&self) -> BoxFuture<'_, Value> {
         Box::pin(async {
-            let mut shown = tab("t1", "https://example.test/");
+            let page = self.page.lock().unwrap().clone();
+            let mut shown = tab("t1", page.as_deref().unwrap_or("https://example.test/"));
             shown["userControl"] = json!(*self.held.lock().unwrap());
             shown["canGoBack"] = json!(true);
             shown["canGoForward"] = json!(false);
@@ -87,6 +90,9 @@ impl TeamBrowser for Browser {
     }
     fn tab_action(&self, tab: String, action: TabAction) -> Answer<'_, Value> {
         self.note(format!("{tab} {action:?}"));
+        if let TabAction::Load(url) = action {
+            *self.page.lock().unwrap() = Some(url);
+        }
         Box::pin(async { Ok(Value::Null) })
     }
     fn start_view(&self, tab: String, options: ViewOptions) -> Answer<'_, StartedView> {
@@ -124,8 +130,9 @@ impl TeamBrowser for Browser {
     fn answer_http_sign_in(&self, _: Value) -> Answer<'_, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn import_sign_in(&self, _: String, _: Vec<Value>, _: Option<Value>) -> Answer<'_, (u64, u64)> {
-        Box::pin(async { Ok((0, 0)) })
+    fn import_sign_in(&self, tab: String, cookies: Vec<Value>, storage: Option<Value>) -> Answer<'_, (u64, u64)> {
+        self.note(format!("{tab} sign-in {} {}", json!(cookies), storage.unwrap_or_default()));
+        Box::pin(async move { Ok((cookies.len() as u64, 1)) })
     }
     fn set_visible(&self, _: Value) -> Answer<'_, ()> {
         Box::pin(async { Ok(()) })
@@ -266,6 +273,32 @@ async fn the_browser_panel_of_a_joined_computer_uses_the_browser_of_the_host() {
     setup.call("browser:teach-start", json!({ "tabId": "t1" })).await;
     let steps = setup.call("browser:teach-stop", json!({ "tabId": "t1", "save": true })).await;
     assert_eq!(steps, json!([{ "kind": "page", "host": "example.test", "path": "/" }]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_on_this_computer_goes_to_the_tab_of_the_host() {
+    let setup = setup().await;
+    let send = async |sign_in: &SignIn, check: bool| setup.browser.import_sign_in(&setup.server, "t1", sign_in, check).await.unwrap();
+    let show = |page: &str| *setup.host.page.lock().unwrap() = Some(page.to_string());
+    let cookie = json!({
+        "name": "sid", "value": "1", "domain": ".example.test", "path": "/", "secure": true, "httpOnly": true, "sameSite": "lax",
+        "expirationDate": null,
+    });
+    let storage = json!({ "origin": "https://example.test", "entries": [{ "name": "token", "value": "x" }] });
+    let sign_in = SignIn {
+        host: "example.test".into(),
+        cookies: vec![cookie.clone()],
+        storage: Some(storage.clone()),
+        page: Some("https://example.test/home".into()),
+    };
+    show("https://example.test/login");
+    assert_eq!(send(&sign_in, false).await, (2, true));
+    setup.host.wait(&format!("t1 sign-in {} {storage}", json!([cookie]))).await;
+    assert_eq!(send(&sign_in, true).await, (2, true), "the tab opens the page that the site showed here");
+    setup.host.wait("t1 Load(\"https://example.test/home\")").await;
+    show("https://example.test/login");
+    let refused = SignIn { page: Some("https://example.test/login?again=1".into()), ..sign_in };
+    assert_eq!(send(&refused, true).await, (2, false), "the site still asks for the sign-in");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -1,5 +1,6 @@
 // The browser panel of a joined computer, with a hidden host app and a hidden client app over the real WebRTC path:
-// the tabs of the host, their live view, its input, and the end of a view. It also looks at the tabs of the own computer.
+// the tabs of the host, their live view, its input, the end of a view, and a sign-in on the client computer for a tab of
+// the host. It also looks at the tabs of the own computer.
 //
 //   CODEBOT_CHROME_PATH=<a Chrome or headless shell> bun scripts/joined-browser-e2e.ts
 //
@@ -29,6 +30,14 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>Page of the test</titl
 <button onclick="fetch('/clicked')">Click</button>
 <input oninput="fetch('/typed?'+encodeURIComponent(this.value))">`;
 
+const LOGIN = `<!doctype html><meta charset="utf-8"><title>Sign in to the test</title>
+<form method="post" action="/login"><input type="password" name="password" value="secret"></form>
+<script>if (!navigator.userAgent.includes("Chrome")) setTimeout(() => document.forms[0].submit(), 3000)</script>`;
+const HOME = `<!doctype html><meta charset="utf-8"><title>Home of the test</title>
+<script>localStorage.setItem("token", localStorage.getItem("token") ?? "of the window")</script>
+<p>Signed in</p>`;
+const SESSION = "sid=of-the-window";
+
 const ownOnly = process.env.JB_OWN_ONLY === "1";
 const chrome = process.env.CODEBOT_CHROME_PATH ?? chromium.executablePath();
 const checks = new Checks();
@@ -37,9 +46,18 @@ const world = new World({
 });
 const asked: string[] = [];
 const site = createServer((request, response) => {
-  asked.push(decodeURIComponent(request.url ?? ""));
+  const url = decodeURIComponent(request.url ?? "");
+  asked.push(url);
   response.setHeader("Content-Type", "text/html");
-  response.end(PAGE);
+  const signedIn = request.headers.cookie?.includes(SESSION) === true;
+  if (url === "/login" && request.method === "POST") {
+    response.setHeader("Set-Cookie", `${SESSION}; Path=/; HttpOnly; SameSite=Lax`);
+    response.writeHead(303, { Location: "/home" }).end();
+  } else if ((url === "/login" && signedIn) || (url === "/home" && !signedIn)) {
+    response.writeHead(303, { Location: signedIn ? "/home" : "/login" }).end();
+  } else {
+    response.end(url === "/login" ? LOGIN : url === "/home" ? HOME : PAGE);
+  }
 });
 const port = await freePort();
 await new Promise<void>((ready) => site.listen(port, "127.0.0.1", ready));
@@ -109,6 +127,39 @@ async function ownComputer(app: AppHandle): Promise<void> {
     async () => (await seen(app)).changes.at(-1)?.tabs.includes(tab.id) === false,
     async () => (await seen(app)).changes,
   );
+}
+
+async function signInHere(client: AppHandle): Promise<void> {
+  const tab = await open(client, `${address}login`);
+  await client.call(
+    `async (tab) => {
+      window.browserSignIn = null;
+      window.codebot.browser.openLocalSignIn({ tabId: tab.id, url: tab.url }).then(
+        (answer) => { window.browserSignIn = answer; },
+        (error) => { window.browserSignIn = { error: String(error) }; },
+      );
+      return true;
+    }`,
+    tab,
+  );
+  const answer = () => client.call<{ signedIn?: boolean; error?: string } | null>(`async () => window.browserSignIn`);
+  await reached(
+    "the app sees that the person signed in to the site on this computer",
+    async () => (await answer())?.signedIn === true,
+    async () => ({ answer: await answer(), asked }),
+  );
+  const finish = (input: { send: boolean; check: boolean }) =>
+    client.call<{ cookies: number; signedIn: boolean } | null>(
+      `async (input) => window.codebot.browser.finishLocalSignIn(input)`,
+      input,
+    );
+  const sent = await finish({ send: true, check: true });
+  checks.add("the sign-in goes to the tab of the host", sent?.signedIn === true && sent.cookies === 2, sent);
+  const onHost = (await listTabs(world.host)).find((item) => item.id === tab.id);
+  checks.add("the tab of the host shows the page after the sign-in", onHost?.url === `${address}home`, onHost);
+  const again = await finish({ send: true, check: true });
+  checks.add("the app keeps nothing of the sign-in after it was sent", again === null, again);
+  await client.call(`async (id) => window.codebot.browser.close(id)`, tab.id);
 }
 
 async function joinedComputer(client: AppHandle): Promise<void> {
@@ -186,6 +237,7 @@ async function joinedComputer(client: AppHandle): Promise<void> {
     async () => (await seen(client)).views.some((view) => view.type === "stopped" && Boolean(view.reason)),
     async () => (await seen(client)).views.slice(-5),
   );
+  await signInHere(client);
   await client.call(`async () => { await window.codebot.servers.select("local"); return true; }`);
   await ownComputer(client);
 }

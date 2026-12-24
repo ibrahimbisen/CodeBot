@@ -1,7 +1,7 @@
 //! The browser channels of the renderer (`browser` and `browserInput` of `src/main/ipc/browser-handlers.ts`), answered by
 //! the agents' browser in this process (`codebot_browser::app`, the Rust host), or by the browser of the joined server
-//! that is open (`joined`). `browser:local-sign-in-open` refuses, and `browser:local-sign-in-finish` has no sign-in to
-//! finish. The Picture in Picture channels are the overlays' (`overlays/`).
+//! that is open (`joined`). A sign-in on this computer goes to a tab of that server (`local_sign_in`). The Picture in
+//! Picture channels are the overlays' (`overlays/`).
 //!
 //! Also here: the detached browser window (`DetachedBrowserWindow`, src/main/detached-browser-window.ts) and the live
 //! view events of each window. A window gets them on its own Tauri channel (command `browser_frames`, opened by the shim
@@ -29,6 +29,7 @@ use crate::shell;
 
 mod agents;
 mod joined;
+mod local_sign_in;
 mod sessions;
 mod team;
 
@@ -321,6 +322,7 @@ pub struct Browser {
     detached: Mutex<Detached>,
     /// The windows whose end stops their live view or changes the panel.
     watched: Mutex<HashSet<String>>,
+    sign_in: Arc<local_sign_in::SignInWindows>,
 }
 
 impl Browser {
@@ -435,12 +437,12 @@ impl Browser {
                 Ok(Value::Null)
             }
             "browser:local-sign-in-open" => {
-                inputs::parse_local_sign_in(value)?;
-                Err(AppError::text("error.backend.browserSignInUnsupported", &[]))
+                let (tab, address) = inputs::parse_local_sign_in(value)?;
+                self.open_local_sign_in(&tab, &address).await
             }
             "browser:local-sign-in-finish" => {
-                inputs::parse_local_sign_in_finish(value)?;
-                Ok(Value::Null)
+                let (send, check) = inputs::parse_local_sign_in_finish(value)?;
+                self.finish_local_sign_in(send, check).await
             }
             "browser:window-open" => {
                 let bounds = match payload.filter(|value| !value.is_null()) {
@@ -786,6 +788,7 @@ pub fn start(app: &AppHandle, user_data: PathBuf) {
         service: tokio::sync::OnceCell::new(),
         detached: Mutex::default(),
         watched: Mutex::default(),
+        sign_in: Arc::default(),
     });
     app.manage(browser.clone());
     // `options.browser` and `options.browserView` of the Team API: the server's peers see and use this browser.
