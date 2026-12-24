@@ -125,3 +125,15 @@
   Before, the export left these out and did not say so.
 - When you remove a member from a server, the notification choices and the pinned chats of this member are removed too.
 - The windows to save and to choose a transfer file have correct titles. Before, they showed internal names.
+- A slider in the reminder of Usage and in the alerts of Storage keeps its new value when you move it with the mouse.
+  Before, only the arrow keys saved it. The handle of a voice or video player also moves the place when you drag it.
+- A video in a chat shows its first picture. Before, it was an empty box until you played it.
+- Server settings > Local servers shows the GPU, the memory, the loaded models and the last error of each machine.
+  Before, these values showed nowhere.
+- A Hermes agent with "_" in its name can be imported.
+- Storage > All files goes back to the overview when you click "Storage" again.
+- The window that links a Telegram chat and the pages of the connectors show their complete texts and buttons.
+- Settings > Appearance gives each theme its own name. Before, "Dark" and "Light" were there two times.
+- A long instruction of an agent no longer pushes the title out of a new chat.
+- Texts with a number say "1 file" and "Every hour", not "1 files" and "Every 1 hours".
+- Server settings > Transfer says which parts stay on the old server.
