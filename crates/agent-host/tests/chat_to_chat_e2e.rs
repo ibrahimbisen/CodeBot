@@ -519,6 +519,30 @@ async fn main_is_idle(client: &mut Client) {
     }
 }
 
+/// Each save of a chat writes its new messages, not all messages of the chat again. The copies that older versions
+/// saved go while the app runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_saves_only_the_messages_that_changed() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, _factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    for number in 1..=6 {
+        chat_until(&mut client, &format!("question {number}"), "hello").await;
+    }
+    let sizes = "SELECT json_array_length(payload_json, '$.changedMessages') FROM orchestration_events WHERE payload_json LIKE '%changedMessages%'";
+    let sizes: Vec<i64> = host
+        .with_db(|db| {
+            let mut rows = db.connection().prepare(sizes)?;
+            rows.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()
+        })
+        .expect("the database")
+        .expect("the events of the chat");
+    assert!(sizes.len() >= 6 && sizes.iter().all(|size| *size <= 2), "the messages in each save: {sizes:?}");
+    assert!(host.engine_routes().history().compacts_thread_events());
+}
+
 /// The thread asks the main chat for a reply; the main chat answers once; the thread gets the reply and stays quiet.
 async fn one_exchange(client: &mut Client, factory: &Arc<FakeFactory>, task_id: &str) {
     let log = &factory.log;

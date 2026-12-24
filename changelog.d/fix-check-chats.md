@@ -222,3 +222,6 @@
   that it must only plan.
 - When CodeBot closed, restarted or crashed while an agent worked on your message, the chat says that the work
   stopped. Before, the message stood there without an answer and without a word.
+- CodeBot saves only the new messages of a chat after each turn. Before, it saved all your recent messages of
+  the chat again two or three times for each turn, so its database grew fast in long chats. CodeBot removes
+  the old copies in the background.
