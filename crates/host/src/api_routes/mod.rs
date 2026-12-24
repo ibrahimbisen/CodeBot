@@ -16,7 +16,7 @@ use codebot_team::store::MemberSummary;
 use codebot_team::support;
 use serde_json::{Map, Value};
 
-use crate::texts::{is_fixed_source_text, text};
+use crate::texts::{is_fixed_source_text, is_source_text, text};
 
 pub mod admin_tools;
 pub mod agent_access;
@@ -30,6 +30,7 @@ pub mod channels;
 pub mod chat_extras;
 pub mod client_browser;
 pub mod chat_more;
+pub mod features;
 pub mod files;
 pub mod folders;
 pub mod hidden_view;
@@ -93,6 +94,21 @@ impl ServiceFailure {
 }
 
 impl ServiceFailure {
+    /// A refusal of the app with `status`: a text of the app, also with names or numbers in it, goes to the client. Any
+    /// other error stays in the log.
+    pub fn own_text(self, status: u16) -> HttpError {
+        match self {
+            Self::Failed(message) if is_source_text(&message) => HttpError::new(status, message),
+            other => other.into_http(),
+        }
+    }
+
+    /// The refusal of a route for owners and admins: each text, without its secrets.
+    pub fn any_text(self, status: u16) -> HttpError {
+        let (Self::Input(message) | Self::Failed(message) | Self::Conflict(message)) = self;
+        HttpError::new(status, codebot_runtime::redaction::redact_text(&message))
+    }
+
     /// An error no route catch handles (the catch of `#handle` only): a refused input is 400 with its text, a fixed
     /// source text is 500 with it, any other error 500 `error.team.requestFailed`.
     pub fn into_http_unhandled(self) -> HttpError {
@@ -584,6 +600,7 @@ impl RouteServices {
                 served.insert(files::WORKSPACE_DIRECTORY_CAPABILITY.to_string());
             }
             served.extend(routines::served(app.as_ref()).into_iter().map(str::to_string));
+            served.extend(features::served(app.as_ref()).into_iter().map(str::to_string));
         }
         if self.providers.get().is_some() {
             served.extend(providers::CAPABILITIES.iter().map(|name| (*name).to_string()));
@@ -647,7 +664,10 @@ impl RouteServices {
             served.insert(member_prefs::ARCHIVE_CAPABILITY.to_string());
         }
         if let Some(workflows) = self.workflows.get() {
-            served.extend(workflows::capabilities(workflows.as_ref(), false).into_iter().map(str::to_string));
+            served.extend(workflows::capabilities(workflows.as_ref()).into_iter().map(str::to_string));
+            if served.contains(features::ROUTINE_RESULTS_CAPABILITY) {
+                served.insert(workflows::CHATS.to_string());
+            }
         }
         if self.browser.get().is_some() {
             served.extend(browser::CAPABILITIES.iter().map(|name| (*name).to_string()));
@@ -862,6 +882,9 @@ impl RouteServices {
         if let Some(answer) = routines::route_routines(request, app, self.chat_agents.get(), view).await? {
             return Ok(Some(answer));
         }
+        if let Some(answer) = features::route_features(request, app).await? {
+            return Ok(Some(answer));
+        }
         if let Some(answer) = member_prefs::route_sidebar_folders(request, self.chat_agents.get(), view).await? {
             return Ok(Some(answer));
         }
@@ -891,7 +914,7 @@ impl RouteServices {
         }
         if path.starts_with("/v1/workflow") {
             let workflows = self.workflows.get();
-            if let Some(answer) = workflows::route_workflows(request, workflows, view, false).await? {
+            if let Some(answer) = workflows::route_workflows(request, workflows, view).await? {
                 return Ok(Some(answer));
             }
             if let Some(answer) = workflows::route_workflow_folders(request, workflows, view).await? {

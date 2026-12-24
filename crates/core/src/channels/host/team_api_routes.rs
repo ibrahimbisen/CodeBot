@@ -18,6 +18,7 @@ use codebot_host::api_routes::{RouteServices, ServiceFailure};
 use std::collections::HashSet;
 use codebot_host::ports::BoxFuture;
 use codebot_host::api_routes::push::{PushViewer, TeamLiveActivity, TeamPush};
+use codebot_team::store::MemberSummary;
 use codebot_agent_host::live_activity::{LiveActivityPorts, LiveActivityPush, LiveActivityShowsOf, LiveViewer};
 use codebot_agent_host::push_notifications::{DESKTOP_USE_MS, GuestChat, GuestDoor, Later, PushNotifications, PushPorts, Sent, Viewer};
 use codebot_agent_host::reply_notifications::content::Levels;
@@ -773,6 +774,19 @@ impl TeamAppCalls for AppCalls {
         matches!(channel, "projects:get-sharing" | "projects:set-sharing" | "projects:list-share-chats" | "projects:leave")
             // The explorer's channels have no group module (`routes_remote`).
             || crate::channels::renderer_may_call(channel) || codebot_workspace::handlers::SCOPED_EXPLORER.contains(&channel)
+    }
+
+    fn call_for<'a>(
+        &'a self,
+        member: &'a MemberSummary,
+        channel: &'a str,
+        payload: Value,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(super::member_calls::call(&self.context, member, channel, payload))
+    }
+
+    fn has_for_member(&self, channel: &str) -> bool {
+        super::member_calls::has(channel)
     }
 
     fn workspace_file<'a>(

@@ -12,13 +12,11 @@ use super::capability_guard::{sources, test_context};
 
 /// Paths, or the start of paths, that this host does not answer in a test, each with the reason.
 const NOT_SERVED: &[(&str, &str)] = &[
-    ("/v1/admin/acp-registry/", "the host does not have acp-registry-v1"),
+    ("/v1/account", "a path of Stripe"),
     ("/v1/admin/connectors/", "the host does not have connectors-v1"),
     ("/v1/admin/host/audit", "the host does not have server-audit-v1"),
     ("/v1/admin/host/machine/", "the host does not have machine-resources-v1"),
     ("/v1/admin/password-managers/", "the host does not have password-managers-v1"),
-    ("/v1/admin/routine-recovery/", "the host does not have routine-recovery-v1"),
-    ("/v1/admin/routine-results/", "the host does not have routine-results-v1"),
     ("/v1/admin/sign-in-relay/provider/v2/", "the host does not have provider-sign-in-relay-v2"),
     ("/v1/admin/vault", "the start of the vault paths"),
     ("/v1/agent-import/", "the host does not have agent-import-v1"),
@@ -26,11 +24,15 @@ const NOT_SERVED: &[(&str, &str)] = &[
     ("/v1/browser/", "the shell gives the host its browser; crates/host/tests/joined_browser.rs asks for each of these paths"),
     ("/v1/channels/guest-view", "only the door of the chat guests answers it"),
     ("/v1/client/focus", "the host does not have focus-use-v1"),
+    ("/v1/customers", "a path of Stripe"),
     ("/v1/github/", "a path of the account service"),
-    ("/v1/host/update/", "the host does not have host-member-update-v1"),
+    ("/v1/hermes-import/", "the host does not have hermes-import-v1"),
     ("/v1/instance-transfer", "the host does not have instance-transfer-v1"),
+    ("/v1/invoices", "a path of Stripe"),
+    ("/v1/live-voice/", "the host does not have live-voice-v1"),
     ("/v1/remote-screen", "the start of the session paths"),
     ("/v1/server/safe-mode", "only a server in safe mode answers it"),
+    ("/v1/subscriptions", "a path of Stripe"),
     ("/v1/webhooks", "a path of the relay for events"),
 ];
 
@@ -38,6 +40,10 @@ const ENDS_THE_SESSION: &[&str] = &["/v1/auth/logout", "/v1/team/leave"];
 
 /// The code that sends requests to joined servers.
 const CLIENT_CODE: &[&str] = &[
+    "crates/app-catalog/src/crm",
+    "crates/app-catalog/src/custom_agents",
+    "crates/app-catalog/src/import",
+    "crates/app-catalog/src/leftover",
     "crates/connectors/src",
     "crates/core/src/agent_groups",
     "crates/core/src/channels",
@@ -45,8 +51,10 @@ const CLIENT_CODE: &[&str] = &[
     "crates/host-admin/src",
     "crates/host/src/events",
     "crates/instance-transfer/src",
+    "crates/messaging-app/src",
     "crates/provider-admin/src",
     "crates/servers/src",
+    "crates/voice/src",
     "crates/workflow-app/src",
     "crates/workspace-app/src",
 ];

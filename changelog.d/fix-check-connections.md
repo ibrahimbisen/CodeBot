@@ -141,3 +141,18 @@
   to another person. Before, an error came up in the chat each time you opened the panel.
 - Owners and admins can set the page Permissions of a joined computer: who can see, use or manage each agent. A member
   who can manage an agent there can also delete its messages. Before, both were missing on another computer.
+- Programs that your agents or the terminal start no longer get the settings of CodeBot itself. Before, a development
+  version of CodeBot that an agent started could open the data of the installed app.
+- When another computer refuses something, for example a sign-in or a change of a setting, CodeBot shows its reason.
+  Before, it often only said "Request failed.".
+- "Everyone's leftover" on the page Usage works for each member of a joined computer, with their own reminder and jobs.
+  Before, it was missing there.
+- Owners and admins can now use these parts of a joined computer: the page Customers, custom agents, the ACP registry,
+  and "Send answers to" of a routine. Before, all of them were missing there or gave an error.
+- "If the account is at its limit" and "If CodeBot was closed at the scheduled time" of a routine with a web address are
+  saved on a joined computer, and its runs show. Before, both were missing there.
+- You can save a workflow of a joined computer as a file, and start one with a chat message. Before, both were missing.
+- A member can ask a joined computer to update CodeBot when its agents are idle, if its owner permits it. Before, the
+  setting "Allow updates from server members" had no effect.
+- An installation from the agent registry shows its progress until it ends, and "Cancel" stops it. Before, both went
+  away after one second.

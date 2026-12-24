@@ -15,6 +15,8 @@ use codebot_host::api_routes::vault::TeamApiVault;
 use codebot_host::api_routes::{ServiceFailure, agents, chat_extras};
 use codebot_host::app::{HostApp, open_team_store};
 use codebot_host::ports::BoxFuture;
+use codebot_host::texts::{text, text_with};
+use codebot_team::store::MemberSummary;
 use codebot_team::auth::TeamRole;
 use codebot_team::support::{CapabilityLists, expand_capabilities_v10};
 use serde_json::{Map, Value, json};
@@ -148,7 +150,23 @@ const APP_CHANNELS: &[&str] = &[
     "events:give-secret-to-agent",
     "events:send-test-event",
     "events:list-activity",
+    "events:list-routine-runs",
+    "acp-registry:search",
+    "acp-registry:installed",
+    "acp-registry:status",
+    "acp-registry:install",
+    "acp-registry:cancel",
+    "acp-registry:remove",
+    "custom-agents:list",
+    "custom-agents:save",
+    "custom-agents:delete",
+    "routine-results:options",
+    "routine-results:destination",
+    "routine-results:set-destination",
 ];
+
+/// The channels that the app runs for a member.
+const MEMBER_CHANNELS: &[&str] = &["leftover:", "crm:"];
 
 const AT: &str = "2026-12-01T10:00:00.000Z";
 
@@ -189,6 +207,21 @@ fn event_routines() -> Value {
     json!([paused, hook("hook"), event_routine("later", json!({ "kind": "schedule", "schedule": once() }))])
 }
 
+fn custom_agent() -> Value {
+    json!({ "id": "agent-one", "name": "One", "command": "one", "args": [], "envNames": ["KEY"], "resolvedCommand": "/w/one" })
+}
+
+fn place(platform: &str) -> Value {
+    json!({
+        "connectionId": platform, "platform": platform, "connectionName": "Studio", "placesFailed": false,
+        "places": [{ "id": "c-1", "name": "general" }]
+    })
+}
+
+fn leftover_settings() -> Value {
+    json!({ "hidden": false, "minLeftPercent": 20, "resetWithinHours": 5, "jobMode": "ask", "floorPercent": 20 })
+}
+
 /// `page.html` of each agent is the file of the second field; every other path is refused.
 struct App(Calls, std::path::PathBuf);
 
@@ -217,7 +250,25 @@ impl TeamAppCalls for App {
             "events:rotate-secret" => json!({ "secret": "whsec_new" }),
             "events:give-secret-to-agent" => json!({ "name": "WEBHOOK_SECRET_1" }),
             "events:send-test-event" => json!({ "eventType": "order", "status": "started", "reason": null, "runId": "run-1" }),
-            "events:list-activity" => json!([]),
+            "events:list-activity" | "events:list-routine-runs" => json!([]),
+            "acp-registry:search" | "acp-registry:installed" => json!([]),
+            "acp-registry:status" => json!([{ "registryId": "one", "state": "installing", "message": null }]),
+            "acp-registry:remove" => {
+                let reason = "spawn /w/one: API_KEY=\"0123456789abcdef\"".to_owned();
+                return Box::pin(async { Err(ServiceFailure::Failed(reason)) });
+            }
+            "custom-agents:list" => json!([custom_agent()]),
+            "acp-registry:install" | "custom-agents:save" | "custom-agents:delete" => {
+                json!({ "agents": [custom_agent()], "restart": "restarted" })
+            }
+            "routine-results:options" => json!([place("slack"), place("whatsapp")]),
+            "routine-results:destination" => {
+                let place = place("slack");
+                json!({
+                    "connectionId": place["connectionId"], "platform": "slack", "connectionName": "Studio",
+                    "placeId": "c-1", "placeName": "general"
+                })
+            }
             "events:delete-routine" | "events:test-routine" | "events:set-secret" => Value::Null,
             _ => json!({}),
         };
@@ -225,6 +276,21 @@ impl TeamAppCalls for App {
     }
     fn has(&self, channel: &str) -> bool {
         channel.starts_with("servers:mcp:") || APP_CHANNELS.contains(&channel)
+    }
+    fn call_for<'a>(&'a self, member: &'a MemberSummary, channel: &'a str, payload: Value) -> Answer<'a, Value> {
+        self.0.lock().unwrap().push((channel.into(), json!([member.username, payload])));
+        let answer = match channel {
+            "leftover:start-job" => Err(ServiceFailure::Failed(text_with("error.team.leftoverBelowFloor", &[("floor", "20".into())]))),
+            "leftover:remove-job" => Err(ServiceFailure::Failed("EACCES: permission denied, open '/w/file'".into())),
+            "leftover:add-job" => Err(ServiceFailure::Input("Invalid leftover job.".into())),
+            "crm:apply" => Ok(json!({ "ok": true, "id": null })),
+            "crm:settings" => Ok(json!({ "enabled": true })),
+            _ => Ok(json!({ "people": [], "settings": leftover_settings(), "jobs": [], "started": [] })),
+        };
+        Box::pin(async move { answer })
+    }
+    fn has_for_member(&self, channel: &str) -> bool {
+        MEMBER_CHANNELS.iter().any(|group| channel.starts_with(group))
     }
     fn workspace_file<'a>(&'a self, agent: &'a str, path: &'a str, exact: bool) -> Answer<'a, std::path::PathBuf> {
         self.0.lock().unwrap().push(("file".into(), json!([agent, path, exact])));
@@ -566,6 +632,13 @@ async fn a_joined_server_advertises_the_names_that_its_routes_serve() {
         "routines-once-v1",
         "attachment-preview-v1",
         "workspace-directory-v1",
+        "routine-recovery-v1",
+        "acp-registry-v1",
+        "custom-agents-v1",
+        "routine-results-v1",
+        "routine-results-whatsapp-v1",
+        "leftover-limits-v1",
+        "crm-v1",
     ]) {
         assert!(names.contains(name), "advertises {name}");
     }
@@ -792,6 +865,8 @@ async fn only_an_owner_or_admin_uses_the_webhooks_and_their_secrets() {
         ("/v1/admin/events/routines/set-secret", secret, "events:set-secret", ""),
         ("/v1/admin/events/routines/give-secret-to-agent", hook.clone(), "events:give-secret-to-agent", "name"),
         ("/v1/admin/webhook-tests/send", hook.clone(), "events:send-test-event", "status"),
+        ("/v1/admin/routine-recovery/routines/save", save.clone(), "events:save-routine", "secret"),
+        ("/v1/admin/routine-recovery/runs", json!({ "owner": owner, "routineId": "hook" }), "events:list-routine-runs", ""),
     ];
     for (route, body, _, _) in &routes {
         assert_eq!(world.member.post(route, body.clone()).await.0, 403, "{route}");
@@ -970,4 +1045,80 @@ async fn only_an_owner_or_admin_opens_a_file_of_the_shared_folder() {
     assert!(head.contains("x-content-type-options: nosniff"), "{head}");
     assert_eq!(world.owner.get(&route("Shared/folder")).await.0, 400);
     assert_eq!(world.owner.get(&route("../codebot.db")).await.0, 404);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_has_their_own_leftover_limits_and_only_an_admin_the_customers() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    let (status, overview) = world.member.post("/v1/leftover-limits", json!({})).await;
+    assert_eq!((status, &overview["settings"]), (200, &leftover_settings()));
+    assert_eq!(world.last("leftover:overview"), json!(["member.one", null]));
+    let settings = leftover_settings();
+    assert_eq!(world.member.post("/v1/leftover-limits/settings", settings.clone()).await.0, 200);
+    assert_eq!(world.last("leftover:save-settings"), json!(["member.one", settings]));
+    let job = json!({ "jobId": "job-1" });
+    let refused = text_with("error.team.leftoverBelowFloor", &[("floor", "20".into())]);
+    assert_eq!(world.member.post("/v1/leftover-limits/jobs/start", job.clone()).await, (409, json!({ "error": refused })));
+    let hidden = json!({ "error": text("error.team.requestFailed") });
+    assert_eq!(world.member.post("/v1/leftover-limits/jobs/remove", job).await, (500, hidden), "a path stays in the log");
+    let empty = json!({ "prompt": " ", "agentId": "open" });
+    let invalid = json!({ "error": "Invalid leftover job." });
+    assert_eq!(world.member.post("/v1/leftover-limits/jobs/add", empty).await, (400, invalid));
+
+    let before = world.count();
+    let change = json!({ "kind": "customer-delete", "customerId": "c-1" });
+    for (route, body) in [("/v1/crm/settings", json!({})), ("/v1/crm/apply", change.clone())] {
+        assert_eq!(world.member.post(route, body).await.0, 403, "{route}");
+    }
+    assert_eq!(world.count(), before, "a refused request reaches no service");
+    assert_eq!(world.owner.post("/v1/crm/settings", json!({})).await, (200, json!({ "enabled": true })));
+    assert_eq!(world.owner.post("/v1/crm/apply", change.clone()).await, (200, json!({ "ok": true, "id": null })));
+    assert_eq!(world.last("crm:apply"), json!(["owner", change]), "the change has the name of the person");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_owner_or_admin_uses_the_agent_programs_and_the_places_for_results() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = world(folder.path()).await;
+    let routine = json!({ "agentId": "open", "routineId": "daily" });
+    let save = json!({ "id": "agent-one", "name": "One", "command": "one", "args": [], "env": [], "usagePrompt": null });
+    let registry = json!({ "registryId": "one" });
+    let routes = [
+        ("/v1/admin/custom-agents/list", json!({}), "custom-agents:list", Value::Null),
+        ("/v1/admin/custom-agents/save", save.clone(), "custom-agents:save", save),
+        ("/v1/admin/custom-agents/delete", json!({ "id": "agent-one" }), "custom-agents:delete", json!({ "id": "agent-one" })),
+        ("/v1/admin/acp-registry/search", json!({ "query": "co" }), "acp-registry:search", json!("co")),
+        ("/v1/admin/acp-registry/installed", json!({}), "acp-registry:installed", Value::Null),
+        ("/v1/admin/acp-registry/status", json!({}), "acp-registry:status", Value::Null),
+        (
+            "/v1/admin/acp-registry/install",
+            json!({ "registryId": "one", "customAgentId": "agent-one" }),
+            "acp-registry:install",
+            json!({ "registryId": "one", "customAgentId": "agent-one" }),
+        ),
+        ("/v1/admin/acp-registry/cancel", registry.clone(), "acp-registry:cancel", json!("one")),
+        ("/v1/admin/routine-results/options", json!({}), "routine-results:options", Value::Null),
+        ("/v1/admin/routine-results/destination", routine.clone(), "routine-results:destination", routine),
+    ];
+    for (route, body, _, _) in &routes {
+        assert_eq!(world.member.post(route, body.clone()).await.0, 403, "{route}");
+    }
+    assert_eq!(world.count(), 0, "a refused request reaches no service");
+    for (route, body, channel, payload) in routes {
+        let (status, answer) = world.owner.post(route, body).await;
+        assert_eq!(status, 200, "{route}: {answer}");
+        assert_eq!(world.last(channel), payload, "{route}");
+    }
+    let (_, agents) = world.owner.post("/v1/admin/custom-agents/list", json!({})).await;
+    assert_eq!((&agents[0]["resolvedCommand"], &agents[0]["usagePrompt"]), (&json!("/w/one"), &Value::Null));
+    let (_, places) = world.owner.post("/v1/admin/routine-results/options", json!({})).await;
+    assert_eq!(places["connections"].as_array().map(Vec::len), Some(2));
+    let without_whatsapp = world.owner.capabilities.split(',').filter(|name| *name != "routine-results-whatsapp-v1");
+    world.owner.capabilities = without_whatsapp.collect::<Vec<_>>().join(",");
+    let (_, places) = world.owner.post("/v1/admin/routine-results/options", json!({})).await;
+    assert_eq!(places["connections"].as_array().map(Vec::len), Some(1), "an older app does not know WhatsApp here");
+    let (status, refused) = world.owner.post("/v1/admin/acp-registry/remove", registry).await;
+    let reason = refused["error"].as_str().unwrap_or_default();
+    assert!(status == 409 && reason.starts_with("spawn /w/one") && !reason.contains("0123456789abcdef"), "{status} {refused}");
 }
