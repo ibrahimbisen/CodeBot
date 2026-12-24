@@ -32,6 +32,7 @@ import { useAdvancedFeatures } from "./features/advanced/advanced-features-conte
 import { useAgents } from "./features/agents/agents-context";
 import { desktopBrowserProfileCalls } from "./features/browser/browser-profiles-port";
 import { createBrowserProfilesStore } from "./features/browser/stores/browser-profiles-store";
+import { useDesktopChannelPeople } from "./features/channels/ChannelCreateDialog";
 import { useConnectors } from "./features/connectors/connectors-context";
 import { desktopCrmHost } from "./features/crm/crm-port";
 import { useCustomAgents } from "./features/custom-agents/custom-agents-context";
@@ -118,7 +119,7 @@ export function WorkspaceOverlays(props: AccountProps) {
       <AppSettings account={props.account} />
       <GlobalMessageSearch />
       <RemoteDesktop />
-      <ChannelCreateOverlay />
+      <ChannelCreateOverlay usePeople={useDesktopChannelPeople} />
       <OwnerTransfers />
       <PoolOrderQuestion />
     </>

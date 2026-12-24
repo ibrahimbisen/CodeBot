@@ -712,6 +712,7 @@ export const messages = defineMessages("workflow", {
   "workflow.canvas.none.handoff": "Each step sends its result to the next.",
   "workflow.canvas.none.open": "Open {name}",
   "workflow.page.failed": "CodeBot could not do this. Try again.",
+  "workflow.page.loadFailed": "Workflows could not load",
   "workflow.page.needsNewerApp": "This workflow has steps from a newer CodeBot. Update CodeBot to change it.",
   "workflow.page.manageOnly": "To change this workflow, you need “Can manage” on each of its agents.",
 });

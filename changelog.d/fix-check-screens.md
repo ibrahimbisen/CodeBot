@@ -162,3 +162,11 @@
 - Schedule shows the complete time in each day of the week view. Before, a time such as "12:59 AM" lost its end.
 - The page "Permissions" of an agent names the switch for Computer Use only when this switch is there.
 - The line between the chat and the side panel goes to the bottom in the tab of a file too.
+- "New channel" works again in the web app. Before, the whole page stopped.
+- The web app fits a phone better: the bars of Workflows no longer cover each other, "Run workflow" stays in the window,
+  the template cards show their text, an open thread uses the full width, and Vault, Providers and the settings keep
+  their buttons and names in the window.
+- On a phone, a new group chat opens after you make it.
+- When Workflows or Threads cannot load, the page says why and has "Try again". Before, the page stayed empty.
+- When Schedule cannot load, the message is a small bar. Before, it filled the page.
+- An error message of the server settings has a full background, so that you can read it.

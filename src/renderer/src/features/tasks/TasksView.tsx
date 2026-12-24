@@ -134,6 +134,7 @@ interface TasksViewState {
   draft: string;
   focusRequest: number;
   startError: string | null;
+  loadError: string | null;
   took: { taskId: string; pending: boolean } | null;
   selectedId: string | null;
   sideWidth: number;
@@ -160,6 +161,7 @@ export function TasksView(props: TasksViewProps) {
     draft: "",
     focusRequest: 0,
     startError: null,
+    loadError: null,
     took: null,
     selectedId: null,
     focusRequests: {},
@@ -358,8 +360,12 @@ export function TasksView(props: TasksViewProps) {
       });
     });
     void Promise.allSettled(loads).then((results) => {
+      if (current !== generation) return;
       const failed = results.find((result) => result.status === "rejected");
-      if (failed && current === generation) toastError(failed.reason, "conversation.tasks.error.load");
+      const { t, errorMessage } = currentText();
+      setState((draft) => {
+        draft.loadError = failed ? errorMessage(failed.reason, t("conversation.tasks.error.load")) : null;
+      });
     });
   }
 
@@ -697,6 +703,7 @@ export function TasksView(props: TasksViewProps) {
         draft.selectedId = null;
         draft.took = null;
         draft.agentId = "";
+        draft.loadError = null;
       });
       listRequests.clear();
       readRequests.clear();
@@ -910,6 +917,8 @@ export function TasksView(props: TasksViewProps) {
       agents={props.agents}
       tasks={tasks()}
       loaded={props.agents.length > 0 && props.agents.every((agent) => state.snapshots[agent.id] !== undefined)}
+      loadError={state.loadError}
+      onRetryLoad={() => loadLists(props.agents.map((agent) => agent.id))}
       agentId={agentId()}
       onAgentChange={(id) => {
         writeAgentSelection(TASK_AGENT_STORAGE_KEY, props.serverId, id);

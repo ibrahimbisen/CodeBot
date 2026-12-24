@@ -630,6 +630,10 @@
     padding: var(--codebot-space-4) var(--codebot-space-6) var(--codebot-space-6);
   }
 
+  .app-window > .app-frame-edge > .window-page .routine-planner-error {
+    margin: var(--codebot-space-4) var(--codebot-space-6);
+  }
+
   .app-window > .app-frame-edge > .window-page .routine-planner-empty {
     min-height: 0;
     overflow-y: auto;
@@ -748,6 +752,11 @@
 
   .app-frame-edge[data-window-page-kind="titled"] > .window-page {
     pointer-events: none;
+  }
+
+  .app-frame-edge[data-window-page-kind="titled"] > .window-page.workflows-notice > *,
+  .app-frame-edge[data-window-page-kind="titled"] > .window-page > .workflows-notice > * {
+    pointer-events: auto;
   }
 
   .app-frame-edge > .window-page > .window-page-portal {

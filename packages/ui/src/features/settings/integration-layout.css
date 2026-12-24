@@ -403,6 +403,11 @@
   transition: background-color var(--codebot-duration-hover) var(--codebot-ease-out);
 }
 
+.settings-modal-row.integrations-hub-row .ui-item-description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .integrations-hub-row:has(> .integrations-hub-hitarea:hover) {
   background: var(--codebot-hover);
 }

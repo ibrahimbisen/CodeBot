@@ -49,6 +49,10 @@
   font-size: var(--codebot-text-sm);
 }
 
+.routine-planner-error.ui-alert {
+  align-self: start;
+}
+
 .routine-planner-body {
   display: grid;
   min-width: 0;

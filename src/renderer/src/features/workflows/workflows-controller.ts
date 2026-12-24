@@ -207,7 +207,7 @@ export function createWorkflowsController(
   const [folders, setFolders] = createSignal<WorkflowFoldersSnapshot>();
   const [build, setBuild] = createSignal<WorkflowBuild>();
   const [opening, setOpening] = createSignal<string>();
-  const [failed, setFailed] = createSignal(false);
+  const [failed, setFailed] = createSignal<string>();
   const playBuild = (workflowId: string, agentId: string, before: WorkflowGraph | null) =>
     setBuild((last) => ({ key: (last?.key ?? 0) + 1, workflowId, agentId, before }));
 
@@ -669,7 +669,7 @@ export function createWorkflowsController(
     readGitHubCatalog();
     readFolders();
   });
-  void queued(async () => {
+  const openFirst = async () => {
     const asked = untrack(() => requested?.workflowId());
     const remembered = hostKey === undefined ? undefined : readLastWorkflow(hostKey);
     const known = asked ?? (current === "" ? remembered : current);
@@ -692,7 +692,18 @@ export function createWorkflowsController(
     }
     const created = await host.workflows.create({ title: t("workflow.canvas.untitled") });
     if (!disposed) await load(created.summary.id);
-  }).catch(() => setFailed(true));
+  };
+  const openPage = () =>
+    write(async () => {
+      try {
+        await openFirst();
+      } catch (error) {
+        if (disposed) return;
+        if (stored()) report(error);
+        else setFailed(errorMessage(error, t("workflow.page.failed")));
+      }
+    });
+  openPage();
   createEffect(
     () => requested?.workflowId(),
     (workflowId) => {
@@ -929,6 +940,10 @@ export function createWorkflowsController(
   return {
     detail: () => stored()?.detail,
     failed,
+    retry: () => {
+      setFailed(undefined);
+      openPage();
+    },
     places,
     channels,
     discord,

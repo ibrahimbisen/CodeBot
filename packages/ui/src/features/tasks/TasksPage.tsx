@@ -8,6 +8,7 @@ import {
   taskTone,
 } from "@codebot/team-client/agent-tasks";
 import { ArrowUp, Button, LoaderCircle, Mic, X } from "@codebot/ui";
+import { LoadFailed } from "@codebot/ui/components/LoadFailed";
 import { PanelResizer } from "@codebot/ui/components/PanelResizer";
 import type { AgentProfile } from "@codebot/ui/data";
 import { AgentAvatar } from "@codebot/ui/features/agents/AgentAvatar";
@@ -62,6 +63,8 @@ interface TasksPageProps {
   agents: AgentProfile[];
   tasks: readonly AgentTask[];
   loaded?: boolean | undefined;
+  loadError?: string | null | undefined;
+  onRetryLoad?: (() => void) | undefined;
   agentId: string;
   onAgentChange: (agentId: string) => void;
   draft: string;
@@ -523,6 +526,15 @@ export function TasksPage(props: TasksPageProps) {
             <Show when={props.took}>{(took) => <TaskTookLine {...props} took={took()} />}</Show>
           </div>
           <TasksList {...props} />
+          <Show when={props.loadError}>
+            {(message) => (
+              <LoadFailed
+                title={t("conversation.tasks.error.loadTitle")}
+                description={message()}
+                onRetry={props.onRetryLoad}
+              />
+            )}
+          </Show>
           <Show when={empty()}>
             <TasksEmptyBoard agents={props.agents} />
           </Show>

@@ -232,6 +232,13 @@
     .side-panel-docked:not(.side-panel-maximized)
     > .conversation-header {
     width: 100%;
+    padding-inline-end: calc(
+      var(--codebot-space-2) +
+      var(--codebot-space-1) +
+      var(--codebot-control-sm) +
+      var(--codebot-space-4) +
+      1px
+    );
   }
 
   .web-app-frame[data-web-mobile-pane="conversation"]
