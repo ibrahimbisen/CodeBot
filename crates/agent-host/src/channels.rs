@@ -71,6 +71,7 @@ pub const METHODS: &[&str] = renderer::METHODS;
 
 pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
     install_folder_hook(host);
+    host.compaction().on_compacted(Arc::new(delivery::context_compacted));
     renderer::register(registry, host);
 }
 
@@ -99,6 +100,8 @@ pub struct Channels {
     pub commands: commands::CommandState,
     /// The task dispatch (`wake`, the pumps).
     pub dispatch: dispatch::DispatchState,
+    /// The packets of the deliveries, and what each session has.
+    pub deliveries: delivery::DeliveryState,
     /// The people of group chats who type now.
     pub typing: people::TypingState,
     pub invites: invites::InviteState,

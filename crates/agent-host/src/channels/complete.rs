@@ -25,6 +25,9 @@ pub fn complete(host: &Arc<AgentHost>, channel_id: &str, turn_id: &str, status: 
         return wake(host, None);
     }
     let agent_id = assignment["agentId"].as_str().unwrap_or_default().to_string();
+    if !matches!(status, "completed" | "interrupted") {
+        super::delivery::forget_context(host, channel_id, &agent_id);
+    }
     let written = super::capture::capture_turn(host, channel_id, &agent_id, turn_id)?;
     if !assignment["pendingRevision"].is_null() {
         assignment["pendingOutcome"] = json!(status);

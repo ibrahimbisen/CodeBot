@@ -244,7 +244,7 @@
 }
 
 ::highlight(codebot-quote-target) {
-  background: var(--codebot-warning);
+  background: var(--message-plain-warning, var(--codebot-warning));
   color: var(--codebot-paper-text);
 }
 

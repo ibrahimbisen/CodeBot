@@ -20,7 +20,7 @@ use codebot_app_services::{AgentBrowser, AgentBrowserCall, AgentChat, AgentServi
 use codebot_bridge::server::{Registry, ServerConfig, serve};
 use codebot_db::endpoints::MainDb;
 use codebot_db::memory::{AgentMemoryStore, SaveInput};
-use codebot_runtime::agent_client::{Capabilities, ClientMembers};
+use codebot_runtime::agent_client::{Capabilities, ClientMembers, ContextCompaction};
 use codebot_runtime::attention_approvals::registry::PortError;
 use codebot_runtime::tools::net::browser::client::{ClientAgent, ClientBrowser, ClientBrowserFailed, ClientBrowserResult, SharedChrome};
 use codebot_runtime::tools::net::BoxFuture as VaultFuture;
@@ -89,6 +89,8 @@ pub struct Log {
     history: Mutex<Option<Vec<Value>>>,
     /// The models are not ready yet, so a start of the provider goes on.
     slow_start: AtomicBool,
+    /// The provider tells when it compacts a session.
+    tells_compactions: AtomicBool,
     next_call: AtomicU64,
     next_turn: AtomicU64,
     next_thread: AtomicU64,
@@ -173,7 +175,8 @@ impl RuntimeClient for FakeCodex {
         &self.provider
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { provider: self.provider.clone(), ..Capabilities::default() }
+        let context_compaction = self.log.tells_compactions.load(Ordering::SeqCst).then_some(ContextCompaction::Events);
+        Capabilities { provider: self.provider.clone(), context_compaction, ..Capabilities::default() }
     }
     fn running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
@@ -214,6 +217,9 @@ impl RuntimeClient for FakeCodex {
             }
             "turn/steer" => {
                 lock(&self.log.steers).push(input_text(&params));
+                if input_text(&params).contains("please refuse") {
+                    return Err(ClientFailure::Rpc { code: -32600, message: "The turn takes no more messages.".into(), data: None });
+                }
                 json!({ "turnId": params["expectedTurnId"] })
             }
             "turn/interrupt" => {
@@ -1315,6 +1321,36 @@ async fn turn_runs(client: &mut Client) -> String {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_chat_shows_a_message_that_the_running_turn_refused_as_waiting() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+    turn_runs(&mut client).await;
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please refuse" })).await.expect("queued");
+    until("the provider refuses", || lock(&factory.log.steers).len() == 1).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let queue = client.call("agent:list-queue", json!("agent-1")).await.expect("the queue");
+        let row = queue["deliveries"].as_array().into_iter().flatten().find(|row| row["text"] == "please refuse").cloned();
+        let shown = client.events.iter().rev().filter(|event| event["type"] == "conversation").find_map(|event| {
+            let messages = event["snapshot"]["messages"].as_array()?;
+            messages.iter().find(|message| message["text"] == "please refuse").cloned()
+        });
+        if row.as_ref().is_some_and(|row| row["steerFallback"] == "steer-failed")
+            && shown.as_ref().is_some_and(|message| message["delivery"]["status"] == "queued" && message.get("turnId").is_none())
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "queue {row:?}, chat {shown:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 const SECOND_ACCOUNT: &str = "a0123456789abcdef";
 
 fn add_second_account(folder: &Path) {
@@ -1518,6 +1554,56 @@ async fn the_work_in_a_channel_does_not_stay_open_after_its_process_ended() {
 }
 
 /// Sends a line in the channel "c1", waits for the turn of its agent and for the end of the work; gives the turn.
+async fn said_in_the_room(client: &mut Client, host: &Arc<AgentHost>, log: &Log, text: &str) -> (String, String, String) {
+    let line = json!({ "type": "send", "operationId": text, "channelId": "c1", "text": text, "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [] });
+    client.call("agent:channels:command", line).await.expect("a message");
+    until("the turn starts", || !turns_with_any(log, text).is_empty()).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let tasks = host.run(|host| async move { codebot_agent_host::channels::store::store(&host).tasks("c1").expect("the tasks") });
+        let tasks = tasks.await.expect("the host runs");
+        if tasks.iter().all(|task| task["state"] == "completed") {
+            return turns_with_any(log, text)[0].clone();
+        }
+        assert!(Instant::now() < deadline, "the work in the room does not end: {tasks:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_gets_the_messages_of_its_group_chat_once_and_again_after_a_compaction() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    factory.log.tells_compactions.store(true, Ordering::SeqCst);
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let draft = json!({ "name": "room", "title": "Room", "instructions": "", "members": [{ "agentId": "agent-1" }], "leadAgentId": "agent-1" });
+    client
+        .call("agent:channels:command", json!({ "type": "save", "operationId": "s1", "channelId": "c1", "draft": draft }))
+        .await
+        .expect("a channel");
+    let first = said_in_the_room(&mut client, &host, &factory.log, "the code word is plum").await;
+    assert!(first.2.starts_with("You have one assignment") && first.2.contains("Do the assignment yourself."), "{}", first.2);
+    let second = said_in_the_room(&mut client, &host, &factory.log, "what comes second").await;
+    assert_eq!(second.0, first.0, "the channel has another session");
+    assert!(second.2.starts_with("You have a new assignment in the same shared CodeBot channel chat."), "{}", second.2);
+    assert!(second.2.contains("what comes second"), "{}", second.2);
+    for old in ["plum", "Do the assignment yourself.", "\"channel\":{"] {
+        assert!(!second.2.contains(old), "the session gets \"{old}\" twice: {}", second.2);
+    }
+
+    use codebot_runtime::context_budget::{CompactionStatus, TokenComparison};
+    let runner = host.compaction().runner().expect("the runner");
+    runner.observe_compaction(&second.0, CompactionStatus::Completed, TokenComparison::None);
+    let context = || codebot_agent_host::channels::store::store(&host).context("c1", "agent-1").expect("the context");
+    until("the context starts again", || context().through_sequence == 0).await;
+    let third = said_in_the_room(&mut client, &host, &factory.log, "what comes third").await;
+    assert!(third.2.contains("plum"), "the compacted session does not get the old messages: {}", third.2);
+}
+
 fn codex_row(status: &Value) -> Value {
     status["providers"].as_array().into_iter().flatten().find(|row| row["id"] == "codex").cloned().unwrap_or_default()
 }

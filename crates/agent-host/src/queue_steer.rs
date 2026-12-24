@@ -46,7 +46,8 @@ pub async fn steer_queued_message(host: &Arc<AgentHost>, input: &Value) -> Agent
     steer(host, input, false).await.map_err(|failure| AgentError::new(failure.message))
 }
 
-/// `QueueControls.steer(input, busyModeSteer)`.
+/// `QueueControls.steer(input, busyModeSteer)`. The chat shows a message that the provider refuses as waiting again
+/// (the old app left it in the running turn until the next change of the chat).
 pub async fn steer(host: &Arc<AgentHost>, input: &Value, busy_mode_steer: bool) -> Result<(), SteerFailure> {
     if crate::access_end::holds_delivery(host, input["deliveryId"].as_str().unwrap_or_default()) {
         return Err(failure(crate::texts::text("error.project.chatNotShared")));
@@ -62,7 +63,12 @@ pub async fn steer(host: &Arc<AgentHost>, input: &Value, busy_mode_steer: bool) 
     }
     let prepared = steer_prepare(&mut ports, input, busy_mode_steer)?;
     let response = send(host, &prepared.client, &prepared.params).await;
-    steer_finish(&mut ports, prepared, response)
+    let finished = steer_finish(&mut ports, prepared, response);
+    if finished.is_err() {
+        let thread = ports.task_thread_id(delivery_id);
+        ports.emit_snapshot(agent_id, thread.as_deref(), None, None);
+    }
+    finished
 }
 
 fn failure(message: String) -> SteerFailure {

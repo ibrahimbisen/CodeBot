@@ -199,8 +199,10 @@ async fn a_turn_may_work_for_hours() {
     let mut world = world(Flavor::Custom, false, answers(json!({})));
     let thread = world.thread().await;
     world.turn(&thread).await;
-    tokio::time::sleep(Duration::from_secs(5 * 60 * 60)).await;
-    world.update(text("All done."));
+    for part in 0..75 {
+        tokio::time::sleep(Duration::from_secs(4 * 60)).await;
+        world.update(text(&format!("part {part}")));
+    }
     world.end_prompt("s1", json!({"result": {"stopReason": "end_turn"}})).await;
     assert_eq!(world.ended().await, ("completed".into(), Value::Null));
 }

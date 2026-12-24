@@ -87,3 +87,17 @@
   turn that the provider lost.
 - An agent can use the Chrome tabs that a person shares with a message.
 - When a model of your own endpoint is too small for OpenCode, the chat says so.
+- In a group chat, an agent gets only the new messages with each task. Before, each task brought the whole
+  recent chat again, which used up the usage limit faster.
+- A message that you send while an agent works, and that the running turn does not take, shows in the queue at
+  once, so you can change or delete it. Before, the chat showed it like a sent message.
+- The usage page shows the cost of Claude Opus 5.6, Claude Sonnet 5.6 and Claude Fable 5.2.
+- CodeBot sees when you sign in to Grok or Pi in a terminal, and then connects it by itself.
+- When CodeBot cannot start, the download button opens the page of the release. Before, the browser showed
+  "404 Not Found".
+- When the agents of a routine are connected, the answer of one agent goes on to the next one. Before, the
+  connection was saved, but the next agent never got work.
+- A search hit in your own message is readable. Before, the word was a black box.
+- When you send a message while an old part of the chat is open, the chat goes to the newest messages. Before, the
+  answer showed above your question, right after the old messages.
+- "Rewind to here" is there after a search in the newest part of a chat.

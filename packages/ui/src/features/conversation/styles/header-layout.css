@@ -167,7 +167,7 @@
 }
 
 ::highlight(codebot-chat-search-current) {
-  background: var(--codebot-warning);
+  background: var(--message-plain-warning, var(--codebot-warning));
   color: var(--codebot-paper-text);
 }
 

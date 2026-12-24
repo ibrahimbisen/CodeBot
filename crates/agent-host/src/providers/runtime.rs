@@ -444,38 +444,24 @@ fn sign_in_file_version(paths: &[String]) -> String {
         .join("|")
 }
 
-/// `driver.signInFiles?.()` for the drivers whose files the runtime can name.
+/// `driver.signInFiles?.()`: the files that a sign-in outside of the app changes.
 fn sign_in_files(provider: &str) -> Vec<String> {
-    match provider {
+    use super::confinement as folders;
+    let env = folders::Env(&[]);
+    let (folder, names): (String, &[&str]) = match provider {
+        "pi" => (folders::pi_agent_directory(&env), &["auth.json", "models.json"]),
         "codex" => {
-            let home = std::env::var("CODEX_HOME")
-                .ok()
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| {
-                    cli::home().join(".codex")
-                });
-            vec![home.join("auth.json").display().to_string()]
+            let home = std::env::var("CODEX_HOME").ok().map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
+            (home.unwrap_or_else(|| cli::home().join(".codex").display().to_string()), &["auth.json"])
         }
-        "devin" => {
-            let data = std::path::PathBuf::from(super::confinement::devin_data_directory(&super::confinement::Env(&[])));
-            vec![data.join("credentials.toml").display().to_string()]
-        }
-        "copilot" => {
-            let home = std::path::PathBuf::from(super::confinement::copilot_home(&super::confinement::Env(&[])));
-            vec![home.join("config.json").display().to_string()]
-        }
-        "mistral" => {
-            let home = std::path::PathBuf::from(super::confinement::mistral_home(&super::confinement::Env(&[])));
-            [".env", "config.toml"].iter().map(|name| home.join(name).display().to_string()).collect()
-        }
-        "hermes" => {
-            let home = std::path::PathBuf::from(super::confinement::hermes_home(&super::confinement::Env(&[])));
-            ["auth.json", ".env", "config.yaml"].iter().map(|name| home.join(name).display().to_string()).collect()
-        }
-        _ => Vec::new(),
-    }
+        "grok" => (folders::grok_home(&env), &["auth.json"]),
+        "devin" => (folders::devin_data_directory(&env), &["credentials.toml"]),
+        "copilot" => (folders::copilot_home(&env), &["config.json"]),
+        "mistral" => (folders::mistral_home(&env), &[".env", "config.toml"]),
+        "hermes" => (folders::hermes_home(&env), &["auth.json", ".env", "config.yaml"]),
+        _ => return Vec::new(),
+    };
+    names.iter().map(|name| std::path::Path::new(&folder).join(name).display().to_string()).collect()
 }
 
 /// The options of `#connect`.
@@ -4429,4 +4415,31 @@ fn has_zero_realtime_limit() -> bool {
 /// `providerForAgent(agent)`.
 pub fn provider_for_agent(agent: &Value) -> String {
     agent.get("provider").and_then(Value::as_str).unwrap_or("codex").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_outside_of_the_app_is_seen_for_each_provider_that_has_a_file_for_it() {
+        let names = |provider: &str| -> Vec<String> {
+            sign_in_files(provider)
+                .iter()
+                .map(|file| std::path::Path::new(file).file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        for (provider, files) in [
+            ("pi", vec!["auth.json", "models.json"]),
+            ("codex", vec!["auth.json"]),
+            ("grok", vec!["auth.json"]),
+            ("devin", vec!["credentials.toml"]),
+            ("copilot", vec!["config.json"]),
+            ("mistral", vec![".env", "config.toml"]),
+            ("hermes", vec!["auth.json", ".env", "config.yaml"]),
+        ] {
+            assert_eq!(names(provider), files, "{provider}");
+        }
+        assert!(names("claude").is_empty());
+    }
 }

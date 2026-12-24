@@ -537,6 +537,16 @@ pub fn compact_command(text: &str, has_files: bool) -> bool {
     !has_files && js_trim(text).eq_ignore_ascii_case("/compact")
 }
 
+/// `#reportsCompactions(agentId)`: the app hears of each compaction of the agent's session.
+pub(crate) fn reports_compactions(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+    let Some(agent) = host.store().ok().and_then(|store| store.get(agent_id)) else { return false };
+    host.providers().client_for_agent(&Value::Object(agent)).is_some_and(|client| {
+        let guard = client.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        use ContextCompaction::{Events, Handoff, Native};
+        matches!(guard.capabilities().context_compaction, Some(Events | Handoff | Native))
+    })
+}
+
 /// False for a provider with no compaction of the app: its own `/compact` command gets the text.
 pub(crate) fn host_compacts(host: &Arc<AgentHost>, agent_id: &str) -> bool {
     let Some(agent) = host.store().ok().and_then(|store| store.get(agent_id)) else { return false };
