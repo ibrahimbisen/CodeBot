@@ -99,3 +99,6 @@
   older version, open again. Before, only a message box came, or nothing. It also says when your data file is damaged.
 - The mark of the chosen AI provider in the first setup is easy to see.
 - The "Blank canvas" card of a new workflow has its picture again, and the templates show times as the rest of the app.
+- Picture in Picture of the Browser tab shows the page again. Before, the small window stayed black.
+- The small window that helps with a macOS permission for Computer Use shows its steps again. Before, it showed the
+  complete app. The frame around the window that an agent uses shows again too.

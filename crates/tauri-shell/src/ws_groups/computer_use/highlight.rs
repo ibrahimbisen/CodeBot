@@ -26,7 +26,7 @@ use tokio::sync::oneshot;
 
 /// `IPC_ENDPOINTS.computerUse.highlightPlacement`.
 pub const PLACEMENT_EVENT: &str = "computer-use:highlight-placement";
-const LABEL_PREFIX: &str = "computer-use-highlight-";
+pub(super) const LABEL_PREFIX: &str = "computer-use-highlight-";
 const DEFAULT_POLL: Duration = Duration::from_millis(33);
 const SEARCH_POLL: Duration = Duration::from_millis(250);
 const IDLE_OVERLAY: Duration = Duration::from_secs(60);
@@ -417,13 +417,16 @@ async fn covering_window_ids(app: &AppHandle) -> HashSet<u64> {
     }
 }
 
+pub(super) fn page() -> String {
+    format!("index.html?mode={}&surface=computer-use-highlight", shell::render_mode())
+}
+
 /// `createComputerUseHighlightWindow(bounds)` with `loadComputerUseHighlightRenderer`'s page; the receiver ends when
 /// the page has loaded (dropped when the window goes first).
 fn create_window(app: &AppHandle, label: &str, bounds: Rect) -> Result<(WebviewWindow, oneshot::Receiver<()>), String> {
     let (sender, receiver) = oneshot::channel::<()>();
     let sender = Mutex::new(Some(sender));
-    let page = format!("index.html?mode={}&surface=computer-use-highlight", shell::render_mode());
-    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page().into()))
         .title("CodeBot")
         .visible(false)
         .transparent(true)
@@ -452,6 +455,7 @@ fn create_window(app: &AppHandle, label: &str, bounds: Rect) -> Result<(WebviewW
     let builder = crate::web_data::apply(app, builder);
     let builder = crate::features::app_window_builder(builder);
     let window = builder.build().map_err(|e| e.to_string())?;
+    crate::test_render::order_in(&window);
     crate::features::navigation::guard(&window);
     let _ = window.set_ignore_cursor_events(true);
     #[cfg(target_os = "macos")]

@@ -185,7 +185,7 @@ const starters = {
 // `?surface=` pages are overlay windows; `&window=browser` is the detached browser window.
 const surface = params.get("surface");
 const start = isOverlaySurface(surface)
-  ? () => startOverlaySurface(surface, root)
+  ? () => startOverlaySurface(surface, root, mode === "app")
   : params.get("window") === "browser"
     ? startBrowserWindow
     : (Object.entries(starters).find(([name]) => name === mode)?.[1] ?? startMock);
