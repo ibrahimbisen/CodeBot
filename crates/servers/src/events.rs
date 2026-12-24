@@ -78,7 +78,7 @@ impl LinkCheck {
     }
 }
 
-fn route_address() -> Option<std::net::IpAddr> {
+pub fn route_address() -> Option<std::net::IpAddr> {
     let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
     socket.connect(("1.1.1.1", 53)).ok()?;
     socket.local_addr().ok().map(|address| address.ip())
