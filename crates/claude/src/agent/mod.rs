@@ -4,6 +4,8 @@ mod host_wait;
 mod idle_release;
 pub use idle_release::IdleRelease;
 mod lock_gate;
+mod mcp_servers;
+mod plan;
 mod private_files;
 mod probe;
 mod processes;
@@ -19,6 +21,7 @@ pub mod texts;
 mod turn;
 
 use crate::cloud_config::{self, CloudFiles, StartFolders, SystemCloud};
+use crate::history_scan::{HistoryRequest, ScanOptions, scan_claude_history};
 use crate::launch::Launch;
 use crate::slash::{ClaudeSessionCommands, HostPlugins};
 use crate::spawn_plan::{self, J};
@@ -27,6 +30,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use codebot_runtime::prompts::turn_context::TurnContext;
 use codebot_runtime::redaction::Redactor;
+use codebot_runtime::tool_catalog::claude_bridged_tool_name;
 use options::{ThreadConfig, env_get, env_set};
 use private_files::PrivateFile;
 use query::Query;
@@ -352,6 +356,7 @@ pub(crate) struct Runtime {
     pub background_tasks: usize,
     pub background_roster: Vec<BackgroundTask>,
     pub unreported_tasks: Vec<BackgroundTask>,
+    pub plan: plan::Plan,
     pub awaits_result_turn: bool,
     pub takes_own_turns: bool,
     pub task_turns: HashMap<String, Option<String>>,
@@ -732,6 +737,34 @@ impl ClaudeAgentClient {
         self.inner.lock().threads.values().any(|runtime| runtime.background_tasks > 0)
     }
 
+    /// `claudeHistoryReader(historyOptions)`: the saved turns of a chat, newest first, until `consume` answers false.
+    pub async fn read_history(&self, request: &Value, consume: &mut (dyn FnMut(Value) -> bool + Send)) -> Result<(), ClaudeFailure> {
+        let environment = self.inner.host.agent_environment().unwrap_or_default();
+        let options = ScanOptions {
+            config_directory: Some(self.inner.config_directory()),
+            project_directory_name: env_get(&environment, "CLAUDE_CODE_PROJECT_DIR_NAME").map(str::to_string),
+            index_directory: Some(self.inner.host.private_file_directory()),
+            tool_name: claude_bridged_tool_name,
+        };
+        let request = HistoryRequest {
+            thread_id: options::str_param(request, "threadId").unwrap_or_default().to_string(),
+            cwd: options::str_param(request, "cwd").map(str::to_string),
+            items_full: options::str_param(request, "items") == Some("full"),
+            resume_key: options::str_param(request, "resumeKey").map(str::to_string),
+        };
+        let (sender, mut fragments) = mpsc::channel(1);
+        let scan = tokio::task::spawn_blocking(move || {
+            let mut send = |fragment| Ok(sender.blocking_send(fragment).is_ok());
+            scan_claude_history(&request, &mut send, &options, &|| sender.is_closed())
+        });
+        while let Some(fragment) = fragments.recv().await {
+            if !consume(fragment) {
+                return Ok(());
+            }
+        }
+        scan.await.map_err(|error| other(error.to_string()))?.map_err(other)
+    }
+
     pub fn holds_background_work(&self, thread_id: &str) -> bool {
         let state = self.inner.lock();
         state.threads.get(thread_id).is_some_and(|runtime| runtime.background_tasks > 0 || runtime.awaits_result_turn)
@@ -813,7 +846,11 @@ impl ClaudeAgentClient {
                     return Err(ClaudeFailure::MissingSession(thread_id));
                 }
                 let config = options::read_thread_config(&params, self.inner.host.chrome()).map_err(other)?;
-                self.inner.lock().turn_context.set(&thread_id, &params, true);
+                {
+                    let mut state = self.inner.lock();
+                    state.turn_context.set(&thread_id, &params, true);
+                    state.subagent_cards.entry(thread_id.clone()).or_default().restore(params.get("subagentCards"));
+                }
                 self.resume_thread(&thread_id, config).await?;
                 Ok(json!({"thread": {"id": thread_id}}))
             }
@@ -967,6 +1004,7 @@ impl ClaudeAgentClient {
         } else {
             Vec::new()
         };
+        mcp_servers::clear_needs_auth_marks(&config_directory, &user_servers);
         if handoff && private_folder.is_none() {
             let taken: Vec<String> = sdk_servers.iter().chain(user_servers.iter()).map(|(name, _)| name.clone()).collect();
             let setup_servers = inner.claude_setup_mcp_servers(config, &taken).await;
@@ -1286,6 +1324,7 @@ impl ClaudeAgentClient {
                 background_tasks: 0,
                 background_roster: Vec::new(),
                 unreported_tasks: Vec::new(),
+                plan: plan::Plan::default(),
                 awaits_result_turn: false,
                 takes_own_turns: false,
                 task_turns: HashMap::new(),
@@ -1601,12 +1640,16 @@ impl ClaudeAgentClient {
 
     async fn subagent_transcript(&self, params: &Value) -> Result<Value, ClaudeFailure> {
         let task_id = options::str_param(params, "taskId").ok_or_else(|| other("taskId is required."))?.to_string();
-        let (thread_id, _, cwd) = self.thread_of_task(&task_id).ok_or_else(|| other("This subagent is not known any more."))?;
+        let known = self.thread_of_task(&task_id);
         let config = self.inner.config_directory();
         tokio::task::spawn_blocking(move || {
-            let session = crate::history_scan::find_transcript(&thread_id, cwd.as_deref(), Some(&config), None)
+            let session = known.and_then(|(thread_id, _, cwd)| {
+                crate::history_scan::find_transcript(&thread_id, cwd.as_deref(), Some(&config), None)
+            });
+            let file = session
+                .and_then(|session| subagent_transcript::path_of(&session, &task_id))
+                .or_else(|| subagent_transcript::find(&config, &task_id))
                 .ok_or_else(|| "The saved chat of this subagent was not found.".to_string())?;
-            let file = subagent_transcript::path_of(&session, &task_id).ok_or_else(|| "Invalid subagent.".to_string())?;
             subagent_transcript::read(&file).map_err(|error| format!("The transcript of this subagent is not saved ({error})."))
         })
         .await

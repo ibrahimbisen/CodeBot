@@ -4,6 +4,7 @@ use super::subagent_cards::{RESUME_SUBAGENT_TOOL, SUBAGENTS_UPDATED_METHOD, Suba
 use super::subagent_transcript;
 use super::closing::{End, close_runtime, end_failed_query};
 use super::host_wait::HostWait;
+use super::plan::PLAN_UPDATED_METHOD;
 use super::texts::source_text;
 use super::{
     ActiveTurn, BackgroundTask, Emitter, Inner, Runtime, State, UsageLimit, is_uuid, new_uuid, now_ms, prompt_uuid, take_prompt,
@@ -415,6 +416,7 @@ pub(crate) fn begin_turn(em: &Emitter, rt: &mut Runtime, turn_id: &str, unprompt
     rt.next_turn_id = None;
     rt.awaits_result_turn = false;
     rt.unreported_tasks.clear();
+    rt.plan.start_turn();
     let mut params = json!({"threadId": rt.id, "turn": {"id": turn_id, "status": "inProgress"}});
     if unprompted {
         params["unprompted"] = json!(true);
@@ -1017,6 +1019,7 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
         if refetch {
             tracing::debug!(thread_id, "Claude lists commands that its initialize answer did not list.");
         }
+        super::mcp_servers::report_failed(inner, &rt.query, message);
     }
     if kind == "system" && subtype == Some("commands_changed") {
         rt.slash_commands.fold_command_list(message.get("commands").unwrap_or(&Value::Null));
@@ -1302,6 +1305,9 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
             let turn_id = turn.id.clone();
             processes.entry(thread_id.to_string()).or_default().note_command(&id, &raw_name, &input);
             emit_tool_call(em, rt, &id, &name, false, Some(&input), None, None, None);
+            if let Some(plan) = rt.plan.fold_call(&id, &raw_name, &input) {
+                em.notify(PLAN_UPDATED_METHOD, json!({"threadId": thread_id, "turnId": turn_id, "explanation": null, "plan": plan}));
+            }
             let change = subagent_cards.entry(thread_id.to_string()).or_default().fold_call(&turn_id, &id, &raw_name, &input, &now_iso());
             emit_subagents(em, thread_id, change);
         }
@@ -1315,6 +1321,9 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
         }
         for (id, text, is_error) in message_tool_results(body) {
             let result = message.get("tool_use_result");
+            if parent.is_none() {
+                rt.plan.fold_result(&id, result, &text);
+            }
             let change = subagent_cards.get_mut(thread_id).and_then(|cards| cards.fold_result(&id, result, is_error, &text, &now_iso()));
             emit_subagents(em, thread_id, change);
             let Some(turn) = rt.active_turn.as_mut() else { break };
@@ -1703,6 +1712,19 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
                 (other, _) => Err(format!("No hook callback found for ID: {}", if other.is_empty() { "undefined" } else { other })),
             }
         }
+        "elicitation" if !config.profile_generation => {
+            let inner = inner.clone();
+            let thread_id = thread_id.to_string();
+            let request_id = call.request_id.clone();
+            let request = request.clone();
+            tokio::spawn(async move {
+                let wait = HostWait::new(&inner, &thread_id, turn_id.as_deref(), true);
+                let answer = super::mcp_servers::elicit(&inner, &thread_id, turn_id.as_deref(), &request_id, &request).await;
+                drop(wait);
+                query.respond(&request_id, Ok(answer));
+            });
+            return;
+        }
         "elicitation" => Ok(json!({"action": "decline"})),
         "mcp_message" => {
             let config = inner.lock().threads.get(thread_id).map(|rt| rt.config.clone());
@@ -1783,6 +1805,11 @@ async fn plan_approval(inner: &Arc<Inner>, thread_id: &str, control_id: &str, re
         .and_then(Value::as_array)
         .and_then(|list| list.iter().filter_map(Value::as_str).map(str::trim).find(|text| !text.is_empty()))
         .map(str::to_string);
+    let note = answer.as_ref().and_then(|answer| s(answer, "note")).filter(|note| !note.is_empty());
+    let unanswered = match note {
+        Some(note) => format!("The plan is not approved yet. {note}"),
+        None => "The user did not answer the plan approval. Do not edit files yet. Show the plan to the user and wait for their reply.".into(),
+    };
     let set_mode = |mode: &str| {
         if let Some(rt) = inner.lock().threads.get_mut(thread_id) {
             rt.permission_mode = mode.to_string();
@@ -1805,7 +1832,7 @@ async fn plan_approval(inner: &Arc<Inner>, thread_id: &str, control_id: &str, re
         }),
         None => json!({
             "behavior": "deny",
-            "message": "The user did not answer the plan approval. Do not edit files yet. Show the plan to the user and wait for their reply.",
+            "message": unanswered,
             "toolUseID": tool_use_id,
         }),
     }
