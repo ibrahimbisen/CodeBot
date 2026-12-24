@@ -28,11 +28,11 @@
 }
 
 :where(.ui-text, .ui-heading)[data-tone="success"] {
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 :where(.ui-text, .ui-heading)[data-tone="warning"] {
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 :where(.ui-text)[data-variant="caption"] {
@@ -384,7 +384,7 @@
 
 :where(.z-badge-variant-default) {
   background: var(--codebot-accent);
-  color: var(--codebot-text-primary);
+  color: var(--codebot-text-on-accent);
 }
 
 :where(.z-badge-variant-secondary) {
@@ -417,12 +417,12 @@
 
 :where(.z-badge-variant-success-light) {
   background: var(--codebot-success-soft);
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 :where(.z-badge-variant-warning-light) {
   background: var(--codebot-warning-soft);
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 :where(.z-badge-variant-destructive),
@@ -452,13 +452,13 @@
 :where(.z-badge-variant-success-outline) {
   border-color: var(--codebot-border-strong);
   background: transparent;
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 :where(.z-badge-variant-warning-outline) {
   border-color: var(--codebot-border-strong);
   background: transparent;
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 :where(.z-badge-variant-destructive-outline) {
@@ -509,7 +509,7 @@
   height: 100%;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--codebot-border-strong);
+  border: 1px solid var(--codebot-text-dim);
   border-radius: var(--codebot-radius-xs);
   background: var(--codebot-bg-control);
   color: transparent;
@@ -518,7 +518,7 @@
 .ui-checkbox-input:checked + .ui-checkbox-visual {
   border-color: var(--codebot-accent);
   background: var(--codebot-accent);
-  color: var(--codebot-text-primary);
+  color: var(--codebot-text-on-accent);
 }
 
 .ui-checkbox-input:focus-visible + .ui-checkbox-visual {
@@ -1570,13 +1570,13 @@ html.ui-textarea-resizing {
 .ui-alert[data-tone="success"] {
   border-color: var(--codebot-success-soft);
   background: var(--codebot-success-wash);
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 .ui-alert[data-tone="warning"] {
   border-color: var(--codebot-warning-soft);
   background: var(--codebot-warning-soft);
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 .ui-alert[data-tone="danger"] {

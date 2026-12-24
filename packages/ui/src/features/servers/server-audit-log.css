@@ -23,11 +23,11 @@
 }
 
 .server-audit-key[data-level="chat"] {
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 .server-audit-key[data-level="manage"] {
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 .server-audit-arrow svg {

@@ -34,6 +34,7 @@ export const messages = defineMessages("webClient", {
   "webClient.notice.connecting": "Connecting to your server",
   "webClient.notice.findingHosts": "Finding your servers",
   "webClient.notice.hostsFailed": "Could not load your servers",
+  "webClient.notice.hostsFailedHint": "Check your connection, then try again.",
   "webClient.notice.connectComputer": "Connect a server",
   "webClient.connect.description":
     "Run CodeBot on your computer to chat with your agents from this browser. You can also join a server with an invitation.",

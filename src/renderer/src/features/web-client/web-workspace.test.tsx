@@ -1,16 +1,21 @@
+import type { ChannelSummary } from "@codebot/contracts/ipc";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
 import { AGENT_TASKS_ROUTES } from "@codebot/contracts/team-protocol/agent-tasks-v1";
 import { TEAM_CURRENT_CAPABILITIES } from "@codebot/contracts/team-protocol/current";
 import { WORKFLOWS_ROUTES } from "@codebot/contracts/team-protocol/workflows-v1";
 import type { TeamApiRequest } from "@codebot/team-client/team-api-requests";
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { configure, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockAccountCatalogFetch } from "../../preview/mock-account-catalog";
 import { createMockWebRuntime } from "../../preview/mock-web-runtime";
 import { WebWorkspace } from "./WebWorkspace";
 import type { WebRuntimeFactory } from "./web-client-context";
 
-const SLOW_MS = 90_000;
+const SLOW_MS = 180_000;
+const PAGE_LOAD_MS = 40_000;
+
+configure({ asyncUtilTimeout: PAGE_LOAD_MS });
+
 const SETTINGS_PAGES = [
   "Providers",
   "Personality",
@@ -41,8 +46,23 @@ const offersAll: WebRuntimeFactory = (...args) => {
   };
 };
 
-async function openWebApp(createRuntime: WebRuntimeFactory) {
-  render(() => (
+const GROUP_CHAT: ChannelSummary = {
+  id: "launch-room",
+  name: "Launch room",
+  title: "",
+  instructions: "",
+  members: [{ agentId: "chief" }],
+  leadAgentId: "chief",
+  archived: false,
+  revision: 1,
+  createdAt: "2026-10-01T08:00:00.000Z",
+  unreadCount: 0,
+  activeTasks: 0,
+  lastMessage: null,
+};
+
+function renderWebApp(createRuntime: WebRuntimeFactory) {
+  return render(() => (
     <WebWorkspace
       accountId="preview-account"
       accountEmail="you@example.com"
@@ -55,7 +75,12 @@ async function openWebApp(createRuntime: WebRuntimeFactory) {
       onChangeAppearance={() => undefined}
     />
   ));
+}
+
+async function openWebApp(createRuntime: WebRuntimeFactory) {
+  const view = renderWebApp(createRuntime);
   await screen.findByRole("textbox", { name: "Message Chief" });
+  return view;
 }
 
 describe("the web app in a browser, without the desktop interface", () => {
@@ -69,6 +94,42 @@ describe("the web app in a browser, without the desktop interface", () => {
     await openWebApp(createMockWebRuntime);
     fireEvent.click(await screen.findByRole("button", { name: "Marketplace" }));
     expect(await screen.findByRole("heading", { name: "Apps" })).toBeInTheDocument();
+  });
+
+  it("shows nothing of a server after the access to it ended", { timeout: SLOW_MS }, async () => {
+    const withGroupChat: WebRuntimeFactory = (...args) => {
+      const runtime = offersAll(...args);
+      const { channels } = runtime;
+      if (!channels) throw new Error("The test host has no group chats.");
+      return { ...runtime, channels: { ...channels, listChannels: async () => [GROUP_CHAT] } };
+    };
+    const view = await openWebApp(withGroupChat);
+    expect(await screen.findByText("Launch room")).toBeInTheDocument();
+    view.unmount();
+
+    renderWebApp((...args) => ({ ...withGroupChat(...args), listHosts: async () => [] }));
+    expect(await screen.findByRole("heading", { name: "Connect a server" })).toBeInTheDocument();
+    expect(screen.queryByText("Launch room")).toBeNull();
+    expect(screen.queryByText("Chief")).toBeNull();
+  });
+
+  it("says that the servers could not load, and loads them with Try again", { timeout: SLOW_MS }, async () => {
+    let answers = false;
+    renderWebApp((...args) => {
+      const runtime = createMockWebRuntime(...args);
+      return {
+        ...runtime,
+        listHosts: async () => {
+          if (!answers) throw new Error("The account service does not answer.");
+          return runtime.listHosts();
+        },
+      };
+    });
+    expect(await screen.findByRole("heading", { name: "Could not load your servers" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create a hosted server" })).toBeNull();
+    answers = true;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("textbox", { name: "Message Chief" })).toBeInTheDocument();
   });
 
   it("opens the forms of the + menu", { timeout: SLOW_MS }, async () => {

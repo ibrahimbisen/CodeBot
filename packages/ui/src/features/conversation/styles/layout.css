@@ -118,7 +118,7 @@
 }
 
 .direct-conversation-person div > span.online {
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 .direct-conversation-person div > span.online i {
@@ -272,7 +272,7 @@
   border: 0;
   border-radius: var(--codebot-radius-md);
   background: var(--codebot-success);
-  color: var(--codebot-success);
+  color: var(--codebot-text-on-status);
   font-size: var(--codebot-text-xl);
   font-weight: 650;
 }

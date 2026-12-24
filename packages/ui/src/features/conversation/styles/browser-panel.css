@@ -110,7 +110,7 @@
 
 .browser-diagnostic-status {
   background: var(--codebot-warning-soft);
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 .browser-profile-status {

@@ -930,13 +930,13 @@
 
 [data-code-token="str"],
 [data-code-token="insert"] {
-  color: var(--codebot-code-string, var(--codebot-success));
+  color: var(--codebot-code-string, var(--codebot-success-text));
 }
 
 [data-code-token="num"],
 [data-code-token="bool"],
 [data-code-token="class"] {
-  color: var(--codebot-code-number, var(--codebot-warning));
+  color: var(--codebot-code-number, var(--codebot-warning-text));
 }
 
 [data-code-token="func"],
@@ -951,7 +951,7 @@
 
 [data-code-token="err"],
 [data-code-token="deleted"] {
-  color: var(--codebot-code-error, var(--codebot-danger));
+  color: var(--codebot-code-error, var(--codebot-danger-text));
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,12 +1,36 @@
 import { AppLogo } from "@codebot/brand";
 import { Button, buttonVariants, Download, ErrorReference, Heading, Link2, RefreshCw, Server, Text } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
+import type { UserErrorDetails } from "@codebot/user-errors";
 import { Show } from "solid-js";
+
+export function WebServersFailed(props: { failure: UserErrorDetails; onRetry: () => void }) {
+  const { t } = useText();
+  return (
+    <section class="conversation-panel web-connect" aria-labelledby="web-servers-failed-title">
+      <div class="web-connect-card">
+        <div class="web-connect-header" role="alert">
+          <AppLogo variant="production" class="web-connect-logo" />
+          <Heading as="h2" size="lg" id="web-servers-failed-title">
+            {t("webClient.notice.hostsFailed")}
+          </Heading>
+          <Text tone="muted">
+            {props.failure.message === t("webClient.error.hostsFailed")
+              ? t("webClient.notice.hostsFailedHint")
+              : props.failure.message}
+          </Text>
+          <ErrorReference reference={props.failure.reference} />
+        </div>
+        <footer class="web-connect-actions">
+          <Button onClick={() => props.onRetry()}>{t("common.tryAgain")}</Button>
+        </footer>
+      </div>
+    </section>
+  );
+}
 
 export function WebConnectComputer(props: {
   loading: boolean;
-  failed: boolean;
-  reference?: string | null;
   onJoin: () => void;
   onCreateServer?: (() => void) | undefined;
   onRefresh: () => void;
@@ -18,12 +42,11 @@ export function WebConnectComputer(props: {
         <header class="web-connect-header">
           <AppLogo variant="production" class="web-connect-logo" />
           <Heading as="h2" size="lg" id="web-connect-title">
-            {props.failed ? t("webClient.notice.hostsFailed") : t("webClient.notice.connectComputer")}
+            {t("webClient.notice.connectComputer")}
           </Heading>
           <Text tone="muted">
             {props.onCreateServer ? t("webClient.connect.descriptionHosted") : t("webClient.connect.description")}
           </Text>
-          <ErrorReference reference={props.failed ? props.reference : null} />
         </header>
 
         <Show when={props.onCreateServer}>

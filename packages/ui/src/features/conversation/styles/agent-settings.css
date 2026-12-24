@@ -506,7 +506,7 @@
 
 .agent-routine-delivery-failed,
 .agent-routine-delivery-uncertain {
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 @media (hover: hover) and (pointer: fine) {
