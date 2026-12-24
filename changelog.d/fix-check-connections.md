@@ -82,3 +82,5 @@
   them at once. Before, they were gone until the list of the agents was read again.
 - A side question (BTW) to an agent on a joined computer gets its answer. Before, it always said that the agent did not
   reply.
+- The Files panel knows a new agent, and a folder that you just added, at once. Before, it could give an error for up to
+  5 seconds, also on a joined computer.
