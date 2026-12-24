@@ -81,4 +81,5 @@ node scripts/remote-desktop-input-e2e.mjs --legacy-ref codebot/main
 ```
 
 `--legacy-ref` also loads the viewer page of that commit, to check that an old viewer still works
-with the new host. The report is `.codebot-build/remote-desktop-input-e2e/report.json`.
+with the new host. A viewer that has `viewer_input.js` (from v0.81.8) must pass all the checks. The
+report is `.codebot-build/remote-desktop-input-e2e/report.json`.
