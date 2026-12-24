@@ -190,6 +190,49 @@ impl AcpFacade {
         self.abandon_turn(session, held, serial, "failed", Some(message), Some("stalled"));
     }
 
+    /// `#endIfUnresponsive`: a silent agent that does not answer a small request either is ended.
+    pub(super) async fn end_if_unresponsive(&self) -> bool {
+        if self.inner.probing.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        let asked = json!({"cwd": self.inner.options.discovery_cwd});
+        let answer = self.inner.client.request_with_timeout("session/list", asked, self.inner.options.request_timeout).await;
+        self.inner.probing.store(false, Ordering::SeqCst);
+        if !matches!(answer, Err(ClientError::Rpc(RpcError::Timeout { .. } | RpcError::TimedOut(_)))) || self.inner.closed.is_cancelled() {
+            return false;
+        }
+        self.emit(FacadeEvent::Diagnostic(format!("{} did not answer session/list in time.", self.inner.label)));
+        self.end_agent_process(text::with_provider(text::UNRESPONSIVE, &self.inner.label));
+        true
+    }
+
+    /// `#endSilentTurn`: the agent lives, but the turn is silent for longer than any work takes.
+    pub(super) fn end_silent_turn(&self, session: &str, held: &Arc<Mutex<Thread>>, serial: u64, turn: &str, started: std::time::SystemTime) -> bool {
+        let limit = Duration::from_millis(flavor_value(self.inner.flavor, "silentTurnLimitMs").as_u64().unwrap_or(u64::MAX));
+        let (silent, logged) = {
+            let guard = held.lock().unwrap();
+            let Some(mapper) = guard.mapper.as_ref().filter(|m| guard.turn_serial == serial && !m.is_completing() && !m.is_stopped()) else {
+                return true;
+            };
+            let silent = guard.last_activity.elapsed();
+            if self.silence_limit(guard.waiting, mapper.open_tool_count(), guard.bridge_calls, limit).is_none_or(|limit| silent < limit) {
+                return false;
+            }
+            (silent, mapper.silent_failure(started))
+        };
+        let Some(failure) = logged else {
+            self.end_stalled_turn(session, held, serial, turn, silent);
+            return true;
+        };
+        self.emit(FacadeEvent::Diagnostic(format!("{} sent nothing for {} ms; ending turn {turn}.", self.inner.label, silent.as_millis())));
+        if let Some(line) = failure.logged {
+            self.emit(FacadeEvent::Diagnostic(line));
+        }
+        let _ = self.inner.client.cancel(session);
+        self.abandon_turn(session, held, serial, "failed", Some(failure.message), Some(failure.cause));
+        true
+    }
+
     pub(super) async fn discards_lost_turn(&self, result: &Result<Value, ClientError>, session: &str, held: &Arc<Mutex<Thread>>, serial: u64) -> bool {
         let Err(error) = result else { return false };
         if !has_lost_turns(self.inner.flavor) || !Self::turn_running(held, serial) {

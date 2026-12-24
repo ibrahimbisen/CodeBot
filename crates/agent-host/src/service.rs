@@ -1115,36 +1115,12 @@ impl AgentService for AgentHost {
         &self,
         provider: &str,
         install: codebot_app_services::ProviderCliInstall,
-        mut cancelled: codebot_app_services::Cancelled,
+        cancelled: codebot_app_services::Cancelled,
         on_wait: Box<dyn Fn() + Send + Sync>,
     ) -> Result<(), ServiceError> {
-        let mut shown = false;
-        loop {
-            let name = provider.to_string();
-            let (stopping, busy) = on_agent_thread(self, move |host| async move {
-                Ok((host.providers().app_stopping(), host.providers().provider_busy(&name)))
-            })
-            .await?;
-            if stopping {
-                return Err(ServiceError::new(crate::texts::text("error.provider.closing")));
-            }
-            if !busy {
-                break;
-            }
-            if !shown {
-                shown = true;
-                on_wait();
-            }
-            tokio::select! {
-                () = &mut cancelled => return Err(ServiceError::new("The update was cancelled.")),
-                () = tokio::time::sleep(std::time::Duration::from_millis(500)) => {}
-            }
-        }
-        tokio::task::spawn_blocking(install).await.map_err(|error| ServiceError::new(error.to_string()))?;
-        let name = provider.to_string();
+        let provider = provider.to_string();
         Ok(on_agent_thread(self, move |host| async move {
-            host.providers().cli_installed(&name).await;
-            Ok(())
+            Ok(host.providers().update_provider_cli(&provider, install, cancelled, on_wait).await?)
         })
         .await?)
     }

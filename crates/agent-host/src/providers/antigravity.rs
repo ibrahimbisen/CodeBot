@@ -3,8 +3,8 @@
 //! of `readAntigravityEmail` (`antigravity-usage.ts`). The ACP session itself runs on the Rust facade with the
 //! `antigravity` flavor ([`codebot_providers::acp_flavor::Flavor::Antigravity`]); see `acp_client::facade_spec`.
 //!
-//! Not here: the quota read (`readRateLimits`), the verification link read, the private temp folder, and key redaction
-//! in the CLI output.
+//! The usage limits and the page of the account check are in [`codebot_providers::antigravity_usage`]. Not here: the
+//! private temp folder.
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
