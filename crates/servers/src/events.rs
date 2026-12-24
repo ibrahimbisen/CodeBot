@@ -845,6 +845,11 @@ impl Inner {
         codebot_team::capabilities::registry().for_protocol(protocol).iter().any(|name| name == capability)
     }
 
+    /// The main window or a chat window shows this server: its host sends the messages as they come.
+    pub(crate) fn wants_conversations(&self, server_id: &str) -> bool {
+        lock(&self.store).active_server_id == server_id || self.stream().chat_window_servers.contains(server_id)
+    }
+
     /// `#sendEventScope(serverId, socket)`.
     fn send_event_scope(&self, server_id: &str, socket: &Socket) {
         let app_version = self.config.app_version.as_deref().is_some_and(|version| !version.is_empty());
@@ -856,8 +861,7 @@ impl Inner {
         if !applies {
             return;
         }
-        let include_conversations = lock(&self.store).active_server_id == server_id
-            || self.stream().chat_window_servers.contains(server_id);
+        let include_conversations = self.wants_conversations(server_id);
         let capabilities = app_version.then(|| {
             let protocol =
                 lock(&self.connections).compatibility_for(server_id).and_then(|compatibility| compatibility.negotiated_protocol);

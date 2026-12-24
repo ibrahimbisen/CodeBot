@@ -14,7 +14,7 @@
 //!
 //! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group, MAC_SECURE_STORAGE_UNAVAILABLE};
-use codebot_app_services::MAIN_WINDOW_FOCUS;
+use codebot_app_services::{APP_FOCUS, CHAT_WINDOWS};
 use codebot_bridge::server::{Call, Registry};
 use codebot_servers::browser::JoinedBrowser;
 use codebot_servers::levels::AgentNotificationLevelStore;
@@ -22,6 +22,7 @@ use codebot_servers::manager::{ManagerConfig, RemoteServerManager};
 use codebot_servers::ports::AppTokenCipher;
 use codebot_servers::{LOCAL_SERVER_ID, REMOTE_SERVERS_FILE, invite, rpc};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
 
@@ -291,15 +292,24 @@ fn forward_events(context: &Context, manager: &RemoteServerManager) {
             }
         });
     }
+    let chat_windows = manager.clone();
     context
         .services
         .shell_events()
-        .subscribe(move |name, args| {
-            if name == MAIN_WINDOW_FOCUS {
+        .subscribe(move |name, args| match name {
+            APP_FOCUS => {
                 focus.send_replace(args.get(0).and_then(Value::as_bool).unwrap_or(false));
             }
+            CHAT_WINDOWS => chat_windows.set_chat_window_servers(servers_of_chat_windows(args)),
+            _ => {}
         })
         .keep();
+}
+
+/// `new Set(targets.map((target) => target.serverId))` of the `chatWindows` event.
+fn servers_of_chat_windows(args: &Value) -> HashSet<String> {
+    let targets = args.get(0).and_then(Value::as_array);
+    targets.into_iter().flatten().filter_map(|target| target.get("serverId")?.as_str().map(str::to_string)).collect()
 }
 
 fn register(registry: &mut Registry, context: &Context) {
@@ -339,13 +349,28 @@ mod tests {
             let focused = turn % 2 == 1;
             let window = Arc::clone(&events);
             let publish = move || {
-                window.publish(MAIN_WINDOW_FOCUS, &serde_json::json!([!focused]));
-                window.publish(MAIN_WINDOW_FOCUS, &serde_json::json!([focused]));
+                window.publish(APP_FOCUS, &serde_json::json!([!focused]));
+                window.publish(APP_FOCUS, &serde_json::json!([focused]));
             };
             std::thread::spawn(publish).join().unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             assert_eq!(manager.app_focused(), focused, "turn {turn}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_server_with_an_open_chat_window_sends_its_conversations() {
+        crate::channels::use_test_keys(None);
+        let data = tempfile::tempdir().unwrap();
+        let config = crate::ServicesConfig::with_shared_folders(vec![]).with_user_data(data.path().to_path_buf());
+        let context = crate::Services::register_with(config).context.expect("the context of the groups");
+        let manager = app_servers(&context).manager.clone();
+        let window = |server_id: &str| serde_json::json!({ "serverId": server_id, "agentId": "a1" });
+        assert!(!manager.wants_conversations("studio"));
+        context.services.shell_events().publish(CHAT_WINDOWS, &serde_json::json!([[window("studio"), window("office")]]));
+        assert!(manager.wants_conversations("studio") && manager.wants_conversations("office"));
+        context.services.shell_events().publish(CHAT_WINDOWS, &serde_json::json!([[window("office")]]));
+        assert!(!manager.wants_conversations("studio") && manager.wants_conversations("office"));
     }
 
     /// The renderer waits for `servers:list` before it leaves "Connecting…" (`servers-context.tsx`), and reads the

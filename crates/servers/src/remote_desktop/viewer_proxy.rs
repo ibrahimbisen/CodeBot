@@ -117,7 +117,8 @@ impl ViewerProxy {
         }))
     }
 
-    pub(crate) fn on_desktop(&self, event: DesktopEvent<'_>) {
+    #[cfg(test)]
+    fn on_desktop(&self, event: DesktopEvent<'_>) {
         self.0.on_desktop(event);
     }
 

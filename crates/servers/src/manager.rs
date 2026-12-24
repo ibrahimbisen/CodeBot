@@ -129,12 +129,14 @@ pub(crate) type SharedCompatibility = Shared<BoxFuture<'static, Outcome<Compatib
 
 const DIRECTORY_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 const DIRECTORY_READ_AFTER_FAILURE: std::time::Duration = std::time::Duration::from_secs(60);
+const DIRECTORY_READS_AFTER_SIGNAL: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[derive(Default)]
 struct DirectoryRefresh {
     running: bool,
     again: bool,
     next_read_at: Option<tokio::time::Instant>,
+    signal_read_at: Option<tokio::time::Instant>,
 }
 
 pub(crate) struct Inner {
@@ -1277,7 +1279,12 @@ impl RemoteServerManager {
         }
         let weak = Arc::downgrade(inner);
         bridge.on(Arc::new(move |event: &codebot_team_webrtc::messages::BridgeEvent| {
-            if !matches!(event, codebot_team_webrtc::messages::BridgeEvent::AccountServersChanged { .. }) {
+            use codebot_team_webrtc::messages::BridgeEvent;
+            if matches!(event, BridgeEvent::SignalReady { .. } | BridgeEvent::HostWaiting { .. }) {
+                runtime.spawn(read_directory_after_signal(weak.clone()));
+                return;
+            }
+            if !matches!(event, BridgeEvent::AccountServersChanged { .. }) {
                 return;
             }
             let Some(inner) = weak.upgrade() else { return };
@@ -1333,6 +1340,10 @@ impl RemoteServerManager {
     /// `setChatWindowServers(serverIds)`.
     pub fn set_chat_window_servers(&self, server_ids: HashSet<String>) {
         self.0.set_chat_window_servers(server_ids);
+    }
+
+    pub fn wants_conversations(&self, server_id: &str) -> bool {
+        self.0.wants_conversations(server_id)
     }
 
     /// `stop()`.
@@ -1494,6 +1505,26 @@ fn summaries(
         out.push(Value::Object(summary));
     }
     out
+}
+
+/// Signal tells a change of the account's servers only to the sockets that are open at that moment. A socket that opened
+/// can have missed one, so the list is read again: at once, and then one time in a minute for all sockets.
+async fn read_directory_after_signal(inner: std::sync::Weak<Inner>) {
+    let now = tokio::time::Instant::now();
+    let read_at = {
+        let Some(inner) = inner.upgrade() else { return };
+        let mut refresh = lock(&inner.directory_refresh);
+        if refresh.signal_read_at.is_some_and(|planned| planned > now) {
+            return;
+        }
+        let read_at = refresh.signal_read_at.map_or(now, |last| now.max(last + DIRECTORY_READS_AFTER_SIGNAL));
+        refresh.signal_read_at = Some(read_at);
+        read_at
+    };
+    tokio::time::sleep_until(read_at).await;
+    if let Some(inner) = inner.upgrade() {
+        RemoteServerManager(inner).read_directory_again();
+    }
 }
 
 impl Inner {

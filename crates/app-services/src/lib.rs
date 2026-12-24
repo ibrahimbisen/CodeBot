@@ -46,7 +46,7 @@ pub use events::{Events, Subscription};
 pub use host::{HostService, NotReadyHost};
 pub use parent::{AccountSession, LocalServerChild, MarketplaceAccount, ParentApp, ParentSession, marketplace_account};
 pub use servers::{Decoder, NoRemoteServers, RemoteDesktopFailure, RemoteRequestInit, RemoteServers};
-pub use shell::{MAIN_WINDOW_FOCUS, NoShell, ShellEffects};
+pub use shell::{APP_FOCUS, CHAT_WINDOWS, MAIN_WINDOW_FOCUS, NoShell, ShellEffects};
 pub use skills::{NotReadySkills, SkillService};
 
 use std::sync::{Arc, PoisonError, RwLock};

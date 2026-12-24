@@ -49,3 +49,7 @@
   Before, it waited until you restarted CodeBot.
 - When you sign out, or sign in with another account, the connections to the computers of the old account end at once.
   Before, they stayed open, and the app went on to show those computers as online.
+- A chat in its own window with an agent of another computer gets new messages also while the main window shows your own
+  computer. Before, the window stayed as it was until you opened that computer in the main window.
+- A computer that is added, renamed or removed in the first seconds after CodeBot starts, or while the connection is
+  down for a moment, shows in the server menu. Before, that change could stay out of the menu for up to 15 minutes.

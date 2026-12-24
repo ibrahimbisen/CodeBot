@@ -247,6 +247,9 @@ pub fn chat_window_targets(app: &AppHandle) -> Vec<Value> {
 /// to the main window only).
 pub fn announce_chat_windows(app: &AppHandle) {
     let targets = chat_window_targets(app);
+    if let Some(core) = app.try_state::<std::sync::Arc<crate::core::Core>>() {
+        core.publish_shell_event(codebot_app_services::CHAT_WINDOWS, &json!([targets]));
+    }
     let _ = emit_to_main_window(app, "app:chat-windows", json!(targets));
 }
 
