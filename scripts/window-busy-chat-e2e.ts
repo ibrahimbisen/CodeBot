@@ -128,8 +128,8 @@ try {
   await world.host.call(COUNT_EVENTS);
   const working = ids.at(-1) ?? "";
   const opened = await world.host.call<boolean>(
-    `async (id) => { const row = [...document.querySelectorAll("[data-chat-id]")].find((row) => row.getAttribute("data-chat-id").includes(id)); (row?.querySelector("button") ?? row)?.click(); return !!row; }`,
-    working,
+    `async (name) => { const row = [...document.querySelectorAll(".agent-row")].find((row) => row.textContent.includes(name)); row?.click(); return !!row; }`,
+    `Busy ${AGENTS}`,
   );
   if (!opened) throw new Error("the chat of the working agent did not open");
   const pid = mainPage(others);
