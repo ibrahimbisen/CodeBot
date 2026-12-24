@@ -211,6 +211,27 @@ async fn sign_in_then_the_member_routes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_with_silent_agents_refuses_at_once_and_still_takes_a_restart() {
+    let setup = setup(None, true);
+    let port = setup.api.start().await.unwrap().unwrap();
+    let bearer = format!("Bearer {}", login(port).await);
+    let ask = |method: &'static str, target: &'static str| {
+        let bearer = bearer.clone();
+        async move { send(port, method, target, &[("Authorization", &bearer)], None).await }
+    };
+    setup.api.set_agents_silent(true);
+    let chats = ask("GET", "/v1/agents").await;
+    let words = "The agents on that computer do not answer now. Restart CodeBot on that computer.";
+    assert_eq!((chats.status, chats.json()), (503, json!({ "error": words })));
+    assert_eq!(ask("GET", "/v1/me").await.status, 200);
+    assert_eq!(ask("GET", "/v1/team/members").await.status, 200);
+    assert_ne!(ask("POST", "/v1/admin/host/restart").await.status, 503);
+    setup.api.set_agents_silent(false);
+    assert_ne!(ask("GET", "/v1/agents").await.status, 503);
+    setup.api.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refusals_401_400_413() {
     let setup = setup(None, true);
     let port = setup.api.start().await.unwrap().unwrap();

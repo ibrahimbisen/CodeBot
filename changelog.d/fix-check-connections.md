@@ -90,3 +90,6 @@
   another computer. Before, they showed the old value until you opened them again.
 - A link to a page of another computer, for example http://localhost:3000 from an agent on a joined computer, opens in
   the browser of that agent. Before, it opened a dead page on your own computer.
+- When the agents of a computer do not answer any more, your other computers say so at once, and you can restart or
+  update that computer from them. Before, a message to it waited for up to 10 minutes, and the restart and the update
+  waited without an end.

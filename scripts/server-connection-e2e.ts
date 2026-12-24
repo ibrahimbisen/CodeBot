@@ -7,7 +7,7 @@
 // Environment: CODEBOT_E2E_SHELL_BIN (the app), CODEBOT_REMOTE_API_DIR (the Signal code), SC_NO_CLIENT=1 (no second app),
 // CODEBOT_TEAM_CLIENT_SOURCE (the `packages/team-client/src` of another release, for the page of the peers).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
 import type { TeamProtocolV2Json } from "@codebot/contracts/team-protocol/v2";
@@ -802,6 +802,52 @@ async function signOutAndIn(): Promise<void> {
   );
 }
 
+/** The agent service of the host stands still (it reads a pipe that nobody writes): the other computers hear it. */
+async function agentsThatStandStill(): Promise<void> {
+  const who = "Ann Admin";
+  const pipe = join(world.host.dir, "user-data", "slash-commands.json");
+  const agents = async () =>
+    Promise.race([
+      world.ask(who, "GET", "/v1/agents").then((answer) => answer.status ?? 0),
+      sleep(8_000).then(() => -1),
+    ]);
+  const reaches = (what: string, status: number, ms: number) =>
+    until(what, agents, (found) => found === status, ms).then(
+      () => true,
+      () => false,
+    );
+  await world.online(who);
+  const select = `async (id) => { await window.codebot.servers.select(id); return true; }`;
+  await world.client?.call(select, await remoteId());
+  rmSync(pipe, { force: true });
+  execFileSync("mkfifo", [pipe]);
+  void world.host
+    .call(
+      `async () => window.codebot.agent.createAgent({ name: "Still", description: "Test", avatarSeed: "still", avatarHue: null, avatarColor: null, initialMessage: "hello", provider: "claude", model: "claude-haiku-5-5" }, "local")`,
+    )
+    .catch(() => undefined);
+  checks.add("the agents of the host stand still", await reaches("no answer", -1, 60_000));
+  checks.add("the other computers get a refusal at once", await reaches("the refusal", 503, 180_000));
+  const refused = await world.ask(who, "GET", "/v1/agents");
+  checks.add("the refusal names the restart", JSON.stringify(refused).includes("Restart CodeBot"), refused);
+  const people = await world.ask(who, "GET", "/v1/team/members");
+  checks.add("the people of the host still load", people.status === 200, people.status);
+  if (world.client) {
+    const seen = await until(
+      "the Mac client says it",
+      () => world.client?.call<string>(`async () => document.body.innerText`) ?? Promise.resolve(""),
+      (text) => text.includes("do not answer now"),
+      60_000,
+    ).catch(() => "");
+    await world.client
+      .call(`async () => window.__TAURI__.core.invoke("shell_test_snapshot", { name: "still-agents" })`)
+      .catch(() => undefined);
+    checks.add("the Mac client says that the agents do not answer", seen !== "");
+  }
+  writeFileSync(pipe, "{}");
+  checks.add("the agents answer again, and so does the host", await reaches("the answer", 200, 120_000));
+}
+
 async function soak(): Promise<void> {
   const who = "Ada Owner";
   await world.online(who);
@@ -841,6 +887,7 @@ try {
     ["agents", "an agent that another person asked", agentOfAnotherPerson],
     ["resilience", "the network, Signal, account service and host", resilience],
     ["afterwards", "the Mac client after the host restart", macClientAfterwards],
+    ["standstill", "agents that stand still", agentsThatStandStill],
     ["removal", "removal of a member", removal],
     ["account", "sign-out and sign-in of the Mac client", signOutAndIn],
   ];

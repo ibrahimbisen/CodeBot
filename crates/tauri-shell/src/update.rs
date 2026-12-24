@@ -271,6 +271,18 @@ pub fn check_restart_readiness(input: ReadinessInput) -> Readiness {
     Readiness { safe_to_restart: reasons.is_empty(), reasons }
 }
 
+/// How long a restart waits until the agents tell their work.
+const WORK_ANSWER_LIMIT: Duration = Duration::from_secs(60);
+
+/// The work that the agents tell. An agent service that stands still tells nothing, and the restart is what ends that:
+/// without the limit no restart and no update came through on such a computer.
+async fn answered_work(work: impl Future<Output = Vec<String>>) -> Vec<String> {
+    tokio::time::timeout(WORK_ANSWER_LIMIT, work).await.unwrap_or_else(|_| {
+        tracing::warn!("The agents do not answer. The restart does not wait for their work.");
+        Vec::new()
+    })
+}
+
 /// `[...new Set(reasons)]`.
 fn unique(reasons: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(reasons.len());
@@ -2423,7 +2435,7 @@ impl Host for ShellHost {
                 return ReadinessInput { initialization_pending: true, ..ReadinessInput::default() };
             };
             let agents = services.agents();
-            let mut agent_work = agents.work_before_restart().await;
+            let mut agent_work = answered_work(agents.work_before_restart()).await;
             if crate::features::workflow_working(&self.app) {
                 agent_work.push("routine-run".to_owned());
             }
