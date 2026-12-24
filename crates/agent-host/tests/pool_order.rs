@@ -76,9 +76,8 @@ impl FakeCodex {
                     note("item/started", json!({ "threadId": thread, "turnId": turn, "item": command }));
                     note("item/completed", json!({ "threadId": thread, "turnId": turn, "item": command }));
                 }
-                // As Codex does: the reading that is used up comes before the error.
-                let used = json!({ "usedPercent": 100.0, "windowDurationMins": 10_080, "resetsAt": limit });
-                note("account/rateLimits/updated", json!({ "rateLimits": { "limitId": "codex", "primary": null, "secondary": used } }));
+                // As the Claude adapter does: the limit names its reset.
+                note("codebot/usageLimit", json!({ "threadId": thread, "turnId": turn, "resetsAt": limit }));
                 let error = json!({ "message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded" });
                 note("error", json!({ "threadId": thread, "turnId": turn, "willRetry": false, "error": error }));
                 note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "failed", "error": error } }));
@@ -498,6 +497,35 @@ async fn a_used_up_account_and_one_that_needs_a_sign_in_are_skipped() {
     wait("the reset", || codebot_db::schema::now_millis() as f64 / 1000.0 > reset + 0.5).await;
     world.send(agent, "two").await;
     assert_eq!(world.answered(agent, 2).await, vec!["default".to_string(), second.clone()]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_goes_back_to_the_first_account_after_the_reset_that_its_turn_named() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = open(folder.path());
+    world.start().await;
+    let second = world.add().await;
+    world.set(true, &[], Some(&[&second, "default"])).await;
+    let agent = &world.agent().await;
+
+    let reset = codebot_db::schema::now_millis() as f64 / 1000.0 + 5.0;
+    lock(&world.provider.limited).insert(second.clone(), reset);
+    world.send(agent, "one").await;
+    assert_eq!(world.answered(agent, 1).await, vec!["default".to_string()]);
+    lock(&world.provider.limited).clear();
+
+    // The gate releases a limit 30 seconds after its reset.
+    wait_long("the reset", || codebot_db::schema::now_millis() as f64 / 1000.0 > reset + 33.0).await;
+    world.send(agent, "two").await;
+    assert_eq!(world.answered(agent, 2).await, vec!["default".to_string(), second.clone()]);
+}
+
+async fn wait_long(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out: {what}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }
 
 fn reading(used: f64, resets: f64) -> Option<Value> {
