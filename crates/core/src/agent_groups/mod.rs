@@ -17,7 +17,7 @@ use codebot_db::endpoints::MainDb;
 use codebot_db::schema::DbError;
 use codebot_db::store::CodeBotDb;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod channel_memories;
@@ -263,11 +263,21 @@ pub fn open_db(db: &MainDb, app_version: Option<&str>) {
     }
 }
 
-/// `<home>/CodeBot`, the root of the agents' folders (`AgentStore`: `join(homedir(), "CodeBot")`; Node's `homedir()`
-/// reads `USERPROFILE` on Windows and `HOME` elsewhere).
-pub fn codebot_root() -> PathBuf {
-    let home = if cfg!(windows) { std::env::var_os("USERPROFILE") } else { std::env::var_os("HOME") };
-    home.filter(|home| !home.is_empty()).map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("CodeBot")
+/// `os.homedir()`, the folder of `~/CodeBot`, and whether it is the account's own. A development run (not packaged:
+/// a test, a QA run of the shell) whose `HOME` is the account's own keeps its agent folder in the data folder
+/// (`<userData>/home`) and starts no provider by itself, so it never writes the user's `~/CodeBot` nor starts the
+/// user's own CLIs. Such a run sets `HOME` (and `CODEX_HOME`, `CODEBOT_CODEX_PATH`) to test folders, as
+/// `e2e/harness/tauri-session.ts` does. The packaged app uses the home of Electron.
+pub fn agent_home(user_data: &Path, packaged: bool) -> (PathBuf, bool) {
+    let home = PathBuf::from(codebot_workspace_app::folders::home_dir());
+    if !packaged && codebot_agent_host::startup::is_account_home(&home) {
+        return (user_data.join("home"), true);
+    }
+    (home, false)
+}
+
+pub fn codebot_root(user_data: &Path, packaged: bool) -> PathBuf {
+    agent_home(user_data, packaged).0.join("CodeBot")
 }
 
 /// The local server only (see the module text). `parse` is the payload check of the channel.
