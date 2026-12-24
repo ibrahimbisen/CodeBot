@@ -1242,8 +1242,14 @@ impl AgentService for AgentHost {
         Ok(crate::providers::service::remove_provider_account(self, provider, account_id).await?)
     }
 
-    async fn set_provider_account_pool(&self, provider: &str, enabled: bool, left_out: Vec<String>) -> Result<Value, ServiceError> {
-        Ok(crate::providers::service::set_provider_account_pool(self, provider, enabled, left_out).await?)
+    async fn set_provider_account_pool(
+        &self,
+        provider: &str,
+        enabled: bool,
+        left_out: Vec<String>,
+        order: Option<Vec<String>>,
+    ) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::set_provider_account_pool(self, provider, enabled, left_out, order).await?)
     }
 
     async fn set_live_voice_account(&self, account_id: Option<&str>) -> Result<Value, ServiceError> {

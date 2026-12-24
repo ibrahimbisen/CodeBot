@@ -282,6 +282,9 @@ async fn handle(context: &Context, channel: &str, params: &Value) -> Result<Valu
                     input["provider"].as_str().unwrap_or_default(),
                     input["enabled"] == json!(true),
                     left_out,
+                    input["order"]
+                        .as_array()
+                        .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
                 )
                 .await
                 .map_err(service)

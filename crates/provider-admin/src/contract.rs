@@ -203,6 +203,10 @@ pub fn is_provider_account_pool(value: &Value) -> bool {
     pool.get("leftOut").and_then(Value::as_array).is_some_and(|left| {
         left.len() <= MAX_PROVIDER_ACCOUNTS && left.iter().all(is_provider_account_id)
     }) && (pool.get("inUse") == Some(&Value::Null) || account_id(pool.get("inUse")))
+        && optional(pool.get("order"), |order| {
+            order.as_array().is_some_and(|order| order.len() <= MAX_PROVIDER_ACCOUNTS && order.iter().all(is_provider_account_id))
+        })
+        && optional(pool.get("ask"), Value::is_boolean)
 }
 
 /// `isProviderModelSource`.
@@ -412,7 +416,12 @@ pub fn decode_host_provider_account_pools(value: &Value) -> Decoded {
     let mut pools = Vec::new();
     for row in rows {
         let row = row.as_object().ok_or_else(invalid)?;
-        let pool = json!({ "leftOut": row.get("leftOut"), "inUse": row.get("inUse") });
+        let mut pool = json!({ "leftOut": row.get("leftOut"), "inUse": row.get("inUse") });
+        for key in ["order", "ask"] {
+            if let Some(value) = row.get(key) {
+                pool[key] = value.clone();
+            }
+        }
         if !row.contains_key("inUse") || !is_provider_account_pool(&pool) {
             return Err(invalid());
         }

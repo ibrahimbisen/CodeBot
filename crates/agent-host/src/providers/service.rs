@@ -341,11 +341,17 @@ pub async fn remove_provider_account(host: &AgentHost, provider: &str, account_i
     .await
 }
 
-pub async fn set_provider_account_pool(host: &AgentHost, provider: &str, enabled: bool, left_out: Vec<String>) -> AgentResult<Value> {
+pub async fn set_provider_account_pool(
+    host: &AgentHost,
+    provider: &str,
+    enabled: bool,
+    left_out: Vec<String>,
+    order: Option<Vec<String>>,
+) -> AgentResult<Value> {
     let provider = provider.to_string();
     on_agent_thread(host, move |host| async move {
         let runtime = host.providers();
-        runtime.set_provider_account_pool(&provider, enabled, &left_out)?;
+        runtime.set_provider_account_pool(&provider, enabled, &left_out, order.as_deref())?;
         super::failover::refresh_pool_in_use(&host, &provider);
         Ok(runtime.status())
     })

@@ -14,6 +14,7 @@ import {
 } from "@codebot/contracts/ipc";
 import { Toaster, toast } from "@codebot/ui";
 import type { ProviderAccountActions } from "@codebot/ui/components/provider-accounts";
+import { accountUsageProviderRows } from "@codebot/ui/features/account/account-usage-view";
 import type { ProviderDetection } from "@codebot/ui/features/custom-providers/detected-providers";
 import type { ProviderDetectionSettingsValue } from "@codebot/ui/features/custom-providers/ProviderDetectionSettings";
 import type { ProviderKeyApi } from "@codebot/ui/features/settings/OpenCodeKeyDialog";
@@ -189,6 +190,70 @@ function createPoolAccounts() {
   return { actions, agentStatus };
 }
 
+type PoolOrderStory = "ask-two" | "ask-three" | "ordered" | "offer";
+
+function createOrderedPoolAccounts(kind: PoolOrderStory) {
+  const all = [
+    { id: "default", label: "Private", email: "ada@example.com" },
+    { id: "a0123456789abcdef", label: "Work", email: "ada@work.example.com" },
+    { id: "b0123456789abcdef", label: "Team", email: "team@example.com" },
+  ].map((account) => ({ ...account, state: "connected" as const, message: null }));
+  const accounts = kind === "ask-two" ? all.slice(0, 2) : all;
+  const order = accounts.map((account) => account.id);
+  const initial: ProviderAccountPool | undefined =
+    kind === "offer"
+      ? undefined
+      : { leftOut: [], inUse: "default", order, ...(kind === "ordered" ? {} : { ask: true }) };
+  const [pool, setPool] = createSignal(initial);
+  const actions: ProviderAccountActions = {
+    connect: fn(async () => undefined),
+    cancel: fn(async () => undefined),
+    rename: fn(async () => undefined),
+    remove: fn(async () => undefined),
+    orderSupported: true,
+    setPool: fn(async (_provider, enabled, leftOut, next) => {
+      setPool(
+        enabled ? { leftOut: [...leftOut], inUse: "default", order: next?.length ? [...next] : order } : undefined,
+      );
+    }),
+  };
+  const agentStatus = (): AgentStatus => {
+    const current = pool();
+    return {
+      ...providerUpdateAgentStatus,
+      providers: [
+        ...(providerUpdateAgentStatus.providers ?? []).filter((provider) => provider.id !== "claude"),
+        {
+          id: "claude",
+          state: "available",
+          version: "2.1.246",
+          message: null,
+          accounts,
+          ...(current ? { accountPool: current } : {}),
+        },
+      ],
+    };
+  };
+  const resetsIn = (hours: number) => Math.floor(Date.now() / 1000) + hours * 3600 + 60;
+  const usage = () =>
+    accountUsageProviderRows(
+      {
+        limits: accounts.map((account, index) => ({
+          id: "claude",
+          ...(account.id === "default" ? {} : { accountId: account.id }),
+          primary: { usedPercent: [38, 4, 12][index] ?? 0, windowDurationMins: 300, resetsAt: resetsIn(2 + index) },
+          secondary: {
+            usedPercent: [71, 22, 9][index] ?? 0,
+            windowDurationMins: 10_080,
+            resetsAt: resetsIn(30 + index * 48),
+          },
+        })),
+      },
+      agentStatus().providers,
+    );
+  return { actions, agentStatus, usage };
+}
+
 const codeSignInAgentStatus: AgentStatus = {
   ...providerUpdateAgentStatus,
   providers: (providerUpdateAgentStatus.providers ?? []).map((provider) =>
@@ -276,6 +341,7 @@ function ServerProvidersStory(props: {
   providerUsers?: Partial<Record<AgentProviderId, readonly string[]>>;
   usageReset?: boolean;
   accountPool?: boolean;
+  poolOrder?: PoolOrderStory;
   accountCode?: boolean;
   hermes?: ProviderRuntimeStatus | null;
   hostCodexKey?: "missing" | "saved";
@@ -283,7 +349,8 @@ function ServerProvidersStory(props: {
   devinModels?: boolean;
 }) {
   const usageResetAccounts = props.usageReset ? createUsageResetAccounts() : undefined;
-  const poolAccounts = props.accountPool ? createPoolAccounts() : undefined;
+  const orderedPool = props.poolOrder ? createOrderedPoolAccounts(props.poolOrder) : undefined;
+  const poolAccounts = orderedPool ?? (props.accountPool ? createPoolAccounts() : undefined);
   const hermes = props.hermes;
   const hermesAgentStatus: AgentStatus | undefined =
     hermes === undefined
@@ -455,6 +522,9 @@ function ServerProvidersStory(props: {
         : props.providerDownloads || hermes !== undefined
           ? fn()
           : undefined,
+      get usage() {
+        return orderedPool?.usage();
+      },
       accountActions: props.accountCode
         ? {
             connect: fn(async () => undefined),
@@ -687,6 +757,22 @@ export const CodexUsageReset: Story = {
 
 export const AccountPool: Story = {
   render: () => <ServerProvidersStory accountPool />,
+};
+
+export const PoolOrderTwoAccounts: Story = {
+  render: () => <ServerProvidersStory poolOrder="ask-two" initialProvider="claude" />,
+};
+
+export const PoolOrderThreeAccounts: Story = {
+  render: () => <ServerProvidersStory poolOrder="ask-three" initialProvider="claude" />,
+};
+
+export const PoolOrderSettings: Story = {
+  render: () => <ServerProvidersStory poolOrder="ordered" initialProvider="claude" />,
+};
+
+export const PoolOrderOffer: Story = {
+  render: () => <ServerProvidersStory poolOrder="offer" initialProvider="claude" />,
 };
 
 export const AccountCodeSignIn: Story = {

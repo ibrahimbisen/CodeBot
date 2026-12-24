@@ -266,6 +266,23 @@ export const messages = defineMessages("provider", {
   "provider.account.pool": "Pool accounts",
   "provider.account.poolDescription":
     "Agents use one account until it nears a usage limit, then the account whose limit resets first.",
+  "provider.account.poolOrderDescription":
+    "Agents use account 1 until it is used up, then account 2. When account 1 has room again, new work goes back to it.",
+  "provider.account.poolOfferDescription":
+    "Use these accounts one after another? Turn this on and choose which is first.",
+  "provider.account.setOrder": "Set the order",
+  "provider.account.changeOrder": "Change order",
+  "provider.account.orderTitle": "Which account should be used first?",
+  "provider.account.orderDescription":
+    "Agents use account 1 until it is used up, then account 2, and so on. When account 1 has room again, new work goes back to it.",
+  "provider.account.orderSave": "Save order",
+  "provider.account.orderSkip": "Don't pool",
+  "provider.account.orderLeft": "{percent}% left",
+  "provider.account.orderLeftResets": "{percent}% left · resets in {time}",
+  "provider.account.orderSignIn": "Needs sign-in. Skipped until then.",
+  "provider.account.moveUp": "Move {name} up",
+  "provider.account.moveDown": "Move {name} down",
+  "provider.account.position": "Number {number} in the order",
   "provider.account.inUse": "In use",
   "provider.account.notInPool": "Not in pool",
   "provider.account.leaveOutOfPool": "Leave out of pool",

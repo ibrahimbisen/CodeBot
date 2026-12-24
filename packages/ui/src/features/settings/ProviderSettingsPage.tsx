@@ -82,6 +82,7 @@ import {
 import { copyText } from "@codebot/ui/clipboard";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createStore, For, onCleanup, Show } from "solid-js";
+import { PoolOrderPrompt } from "../../components/PoolOrderPrompt";
 import { ProviderAccountRenameField } from "../../components/ProviderAccountList";
 import type { ProviderPickerOption } from "../../components/ProviderPicker";
 import {
@@ -91,6 +92,7 @@ import {
   isApiKeyAccount,
   isProviderKeyAccount,
   type ProviderPickerAccount,
+  poolAccounts,
   providerAccountName,
 } from "../../components/provider-accounts";
 import {
@@ -855,6 +857,31 @@ function AccountsSection(props: SectionProps) {
   const pool = () => (props.accountActions?.setPool ? props.option.accountPool : undefined);
   const planAccounts = () => accounts().filter((account) => !isApiKeyAccount(account.id, props.option.id));
   const poolOffered = () => Boolean(props.accountActions?.setPool) && (planAccounts().length > 1 || Boolean(pool()));
+  const orderable = () => Boolean(props.accountActions?.setPool && props.accountActions.orderSupported);
+  const [ordering, setOrdering] = createSignal(false);
+  const order = () => (orderable() ? pool()?.order : undefined);
+  const numbered = () =>
+    order() ? poolAccounts(accounts(), pool(), props.option.id).map((account) => account.id) : [];
+  // With an order, the accounts are listed in it; those that are not in the pool follow.
+  const listed = () => {
+    const ids = numbered();
+    const rank = (id: string) => (ids.includes(id) ? ids.indexOf(id) : ids.length);
+    return ids.length > 0 ? [...accounts()].sort((left, right) => rank(left.id) - rank(right.id)) : accounts();
+  };
+  const poolText = () => {
+    if (order()) return "provider.account.poolOrderDescription";
+    return orderable() && !pool() ? "provider.account.poolOfferDescription" : "provider.account.poolDescription";
+  };
+  const switchPool = (enabled: boolean) => {
+    const leftOut = pool()?.leftOut ?? [];
+    if (!enabled || !orderable()) return setPool(enabled, leftOut);
+    // Turned on by the person: the listed order, older account first, until they choose another one.
+    run(props.option.name, async () => {
+      const first = poolAccounts(accounts(), undefined, props.option.id).map((account) => account.id);
+      await props.accountActions?.setPool?.(props.option.id, true, leftOut, first);
+      setOrdering(true);
+    });
+  };
   const poolLabelId = `provider-settings-${props.option.id}-pool-label`;
   const maxAccounts = () => props.accountActions?.maxAccounts ?? MAX_PROVIDER_ACCOUNTS;
   const setPool = (enabled: boolean, leftOut: readonly string[]) =>
@@ -914,24 +941,36 @@ function AccountsSection(props: SectionProps) {
           <Item class="settings-modal-row">
             <ItemContent>
               <ItemTitle id={poolLabelId}>{t("provider.account.pool")}</ItemTitle>
-              <ItemDescription>{t("provider.account.poolDescription")}</ItemDescription>
+              <ItemDescription>{t(poolText())}</ItemDescription>
             </ItemContent>
             <ItemActions>
+              <Show when={orderable() && pool() && poolAccounts(accounts(), pool(), props.option.id).length > 1}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={props.disabled}
+                  onClick={() => setOrdering(true)}
+                >
+                  {t(order() ? "provider.account.changeOrder" : "provider.account.setOrder")}
+                </Button>
+              </Show>
               <Switch
                 checked={Boolean(pool())}
                 disabled={props.disabled === true}
                 aria-labelledby={poolLabelId}
-                onChange={(enabled: boolean) => setPool(enabled, pool()?.leftOut ?? [])}
+                onChange={(enabled: boolean) => switchPool(enabled)}
               />
             </ItemActions>
           </Item>
         </Show>
-        <For each={accounts()} keyed={(account) => account.id}>
+        <For each={listed()} keyed={(account) => account.id}>
           {(account) => (
             <AccountRow
               {...props}
               account={account()}
               accounts={accounts()}
+              position={numbered().indexOf(account().id) + 1}
               pool={pool()}
               onTogglePool={() => {
                 const current = pool();
@@ -981,6 +1020,18 @@ function AccountsSection(props: SectionProps) {
           <OpenCodeKeyDialog api={keyApi(keyTarget() ?? null)} text={text()} onClose={() => setKeyTarget(undefined)} />
         )}
       </Show>
+      <PoolOrderPrompt
+        provider={props.option.id}
+        accounts={accounts()}
+        pool={pool()}
+        actions={props.accountActions}
+        usage={props.usage}
+        open={ordering()}
+        onClose={() => setOrdering(false)}
+        onError={(failure) =>
+          setError(errorMessage(failure, t("provider.account.actionFailed", { name: props.option.name })))
+        }
+      />
       <ConfirmDialog
         open={removing() !== null}
         tone="destructive"
@@ -1075,6 +1126,8 @@ function AccountRow(
   props: SectionProps & {
     account: ProviderPickerAccount;
     accounts: readonly ProviderPickerAccount[];
+    /** Its number in the order of the pool; 0 without one. */
+    position: number;
     run: (name: string, action: () => Promise<void> | undefined) => void;
     onRemove: () => void;
     onDisconnect: (() => void) | undefined;
@@ -1133,7 +1186,19 @@ function AccountRow(
   return (
     <Item class="settings-modal-row provider-settings-account">
       <ItemContent>
-        <Show when={renaming()} fallback={<ItemTitle>{name()}</ItemTitle>}>
+        <Show
+          when={renaming()}
+          fallback={
+            <ItemTitle class="provider-settings-account-title">
+              <Show when={props.position > 0}>
+                <span class="pool-order-number" title={t("provider.account.position", { number: props.position })}>
+                  {props.position}
+                </span>
+              </Show>
+              {name()}
+            </ItemTitle>
+          }
+        >
           <ProviderAccountRenameField
             value={props.account.label ?? ""}
             placeholder={name()}
