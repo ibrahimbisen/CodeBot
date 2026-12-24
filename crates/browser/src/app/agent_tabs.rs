@@ -324,9 +324,16 @@ impl BrowserApp {
         OtherChats { thread_id: call.thread_id.clone(), turns: turns.collect() }
     }
 
+    /// The marks of all agents. The calls are locked first, as in `drop_leftover_turns`: in the other order the two wait
+    /// for each other and never end.
+    pub(super) fn all_sessions(&self) -> Vec<Value> {
+        let calls = lock(&self.calls);
+        let held = lock(&self.held_turns);
+        sessions_json(&held, &calls)
+    }
+
     pub(super) fn sessions_of(&self, keep: impl Fn(&str) -> bool) -> Vec<Value> {
-        let sessions = sessions_json(&lock(&self.held_turns), &lock(&self.calls));
-        sessions.into_iter().filter(|session| session["threadId"].as_str().is_some_and(&keep)).collect()
+        self.all_sessions().into_iter().filter(|session| session["threadId"].as_str().is_some_and(&keep)).collect()
     }
 
     /// `endControl(threadId, turnId)`: the turn ended, so its mark goes.

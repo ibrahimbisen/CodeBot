@@ -65,3 +65,5 @@
   were missing there.
 - The settings of an agent on a joined computer show the shared data tables, and an owner or admin can delete one.
   Before, they were missing there.
+- CodeBot does not stop any more when an agent uses the browser at the moment when CodeBot looks for browser tabs that
+  nobody uses. Before, the two could wait for each other without an end, and the app answered nothing after that.

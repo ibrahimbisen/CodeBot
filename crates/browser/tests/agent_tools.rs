@@ -695,16 +695,17 @@ async fn a_group_chat_uses_its_own_tabs_and_the_tabs_that_a_person_gives_it() {
 async fn the_agent_hears_where_a_download_is() {
     let Some(agent) = Agent::start("agent-download").await else { return };
     let (tab, _) = agent.open("/files").await;
-    agent.ok("click", json!({ "tabId": tab, "target": css("#save") })).await;
+    let (clicked, mut items) = agent.call("click", json!({ "tabId": tab, "target": css("#save") })).await;
+    assert!(clicked, "{items:?}");
     let started = Instant::now();
     let note = loop {
-        let (_, items) = agent.call("list_tabs", json!({})).await;
         let note = items.iter().filter_map(|item| item["text"].as_str()).find(|text| text.contains("Download complete"));
         if let Some(note) = note {
             break note.to_string();
         }
         assert!(started.elapsed() < Duration::from_secs(10), "no note: {items:?}");
         tokio::time::sleep(Duration::from_millis(100)).await;
+        items = agent.call("list_tabs", json!({})).await.1;
     };
     let path = note.split("saved at ").nth(1).and_then(|text| text.split(" (").next()).unwrap_or_default();
     assert!(note.starts_with(&format!("Browser download in tab {tab}: ")) && path.ends_with("report.txt"), "{note}");
@@ -712,4 +713,34 @@ async fn the_agent_hears_where_a_download_is() {
     let (_, items) = agent.call("list_tabs", json!({})).await;
     assert_eq!(items.len(), 1, "a note comes once: {items:?}");
     agent.end().await;
+}
+
+/// The list of the working agents and the sweep of their old marks read the same two lists. Both must end, also when they
+/// run at the same moment.
+#[test]
+fn the_marks_of_the_agents_and_their_sweep_never_wait_for_each_other() {
+    let root = temp_dir("agent-marks");
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let app = runtime.block_on(BrowserApp::start(config(&root), Arc::new(TestShell::default())));
+    let (done, ended) = std::sync::mpsc::channel();
+    for worker in 0..4 {
+        let (app, done, handle) = (app.clone(), done.clone(), runtime.handle().clone());
+        std::thread::spawn(move || {
+            for _ in 0..20_000 {
+                if worker % 2 == 0 {
+                    app.control_state();
+                } else {
+                    handle.block_on(app.apply_agent_tab_limit());
+                }
+            }
+            let _ = done.send(());
+        });
+    }
+    let all_ended = (0..4).all(|_| ended.recv_timeout(Duration::from_secs(60)).is_ok());
+    if all_ended {
+        runtime.block_on(app.shutdown());
+    }
+    runtime.shutdown_background();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(all_ended, "the list and the sweep wait for each other");
 }

@@ -851,7 +851,7 @@ impl BrowserApp {
 
     /// `getControlState`: the agents' running browser actions.
     pub fn control_state(&self) -> Value {
-        json!({"sessions": agent_tabs::sessions_json(&lock(&self.held_turns), &lock(&self.calls))})
+        json!({"sessions": self.all_sessions()})
     }
 
     /// `#emitChanged`: `browser:display-state-event` to every window. `privateTabIds` is for the Team API only; the
