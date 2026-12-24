@@ -21,7 +21,6 @@ const NOT_SERVED: &[(&str, &str)] = &[
     ("/v1/admin/routine-results/", "the host does not have routine-results-v1"),
     ("/v1/admin/sign-in-relay/provider/v2/", "the host does not have provider-sign-in-relay-v2"),
     ("/v1/admin/vault", "the start of the vault paths"),
-    ("/v1/agent-access", "the host does not have agent-access-v1"),
     ("/v1/agent-import/", "the host does not have agent-import-v1"),
     ("/v1/agents/profile/", "the host does not have agent-profile-generation, and no window asks for it"),
     ("/v1/browser/", "the shell gives the host its browser; crates/host/tests/joined_browser.rs asks for each of these paths"),

@@ -22,6 +22,7 @@ const NOT_ON_A_JOINED_COMPUTER: Record<string, RegExp> = {
   "computer: app version": /not supported by this connection/u,
   "computer: the vault starts again": /can be read, so it was not reset/u,
 };
+const { "settings: voice model": _voiceModel, ...NOT_ON_A_SECOND_SERVER } = NOT_ON_A_JOINED_COMPUTER;
 const SAVED_FILES = ["attachments.zip", "team plan.md", "plan 2.txt"];
 const ONLY_ON_A_JOINED_COMPUTER: Record<string, RegExp> = {
   "group chat: typing": /You are not in this chat/u,
@@ -33,6 +34,7 @@ const ONLY_ON_A_JOINED_COMPUTER: Record<string, RegExp> = {
   "provider: default": /not supported by this connection/u,
   "provider: on and off": /not supported by this connection/u,
   "computer: the order of the accounts": /not supported by this connection/u,
+  "computer: the roles of the agents": /not supported by this connection/u,
   "computer: app version": /not supported by this connection/u,
 };
 
@@ -170,7 +172,7 @@ try {
     await client.call(`async (id) => { await window.codebot.servers.select(id); return true; }`, server);
     await features(client, server);
     const joined = await runAll(client, server, "joined");
-    addResults("joined computer", joined, NOT_ON_A_JOINED_COMPUTER);
+    addResults("joined computer", joined, second ? NOT_ON_A_SECOND_SERVER : NOT_ON_A_JOINED_COMPUTER);
     await checkPage(client, "joined computer");
     checkSavedFiles(client, "joined");
     for (const [name, answer] of joined) {

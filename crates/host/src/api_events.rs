@@ -359,6 +359,12 @@ impl Inner {
                 if inner.events.is_empty() {
                     return;
                 }
+                if let Some(event) = inner.routes.access_event() {
+                    let capability = crate::api_routes::agent_access::CAPABILITY;
+                    let everyone = |_: &str, _: bool, _: &HashSet<String>| Some(event.clone());
+                    let target = crate::api_routes::app_calls::EventTarget::Members { capability, event_for: &everyone };
+                    inner.send_route_event(&target, &event);
+                }
                 let agents = inner.routes.learn_agents().await;
                 inner.broadcast_agent_event(&json!({ "type": "agents-changed", "agents": agents }), None);
                 let ids: Vec<u64> = inner.events.lock().iter().map(|client| client.id).collect();

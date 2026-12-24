@@ -139,3 +139,5 @@
   "Retry" tries again. Before, it showed the loading sign without an end.
 - The browser panel now says itself why it cannot open a page, for example when the agent of a joined computer belongs
   to another person. Before, an error came up in the chat each time you opened the panel.
+- Owners and admins can set the page Permissions of a joined computer: who can see, use or manage each agent. A member
+  who can manage an agent there can also delete its messages. Before, both were missing on another computer.

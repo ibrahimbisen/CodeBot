@@ -19,6 +19,7 @@ use serde_json::{Map, Value};
 use crate::texts::{is_fixed_source_text, text};
 
 pub mod admin_tools;
+pub mod agent_access;
 pub mod agent_settings;
 pub mod agent_view;
 pub mod agents;
@@ -653,6 +654,9 @@ impl RouteServices {
         }
         served.extend(chat_more::capabilities(self).into_iter().map(str::to_string));
         served.extend(host_more::capabilities(self).into_iter().map(str::to_string));
+        if self.agents.get().is_some_and(|agents| agents.keeps_roles()) {
+            served.insert(agent_access::CAPABILITY.to_string());
+        }
         if self.screen.get().is_some_and(|screen| screen.served()) {
             served.insert(crate::remote_screen::CAPABILITY.to_string());
             served.insert(crate::remote_screen::SETUP_CAPABILITY.to_string());
@@ -722,6 +726,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = host_more::route_host_more(request, self).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = agent_access::route_agent_access(request, self.agents.get(), view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = client_browser::route_client_browser(request, &self.client_browser).await? {

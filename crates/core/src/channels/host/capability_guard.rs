@@ -14,7 +14,6 @@ use crate::channels::{App, Context, MainDb, Renderer};
 /// The names that the app looks for and this host does not serve: the feature stays hidden on a joined server.
 const KNOWN_GAPS: &[(&str, &str)] = &[
     ("acp-registry-v1", "no route for the list of ACP agents"),
-    ("agent-access-v1", "not proven with a test on this host yet"),
     ("agent-import-v1", "no route for the import of agents"),
     ("agent-import-v2", "no route for the import of agents"),
     ("bitwarden-connector-v1", "no connector routes"),
