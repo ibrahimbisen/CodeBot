@@ -379,6 +379,13 @@ pub fn agents_of_other_servers(app: &AppHandle) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// `workflowRuntime.working()`: a restart would stop a step of a workflow.
+pub fn workflow_working(app: &AppHandle) -> bool {
+    app.try_state::<Arc<crate::core::Core>>()
+        .and_then(|core| core.context().map(codebot_core::channels::workflows::working))
+        .unwrap_or_default()
+}
+
 /// Stop all agents (`service.interruptAll()`): every running turn of this computer stops.
 pub fn interrupt_all_agents(app: &AppHandle) {
     let Some(core) = app.try_state::<Arc<crate::core::Core>>().map(|core| Arc::clone(core.inner())) else {

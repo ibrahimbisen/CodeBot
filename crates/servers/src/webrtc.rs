@@ -403,6 +403,7 @@ impl Transport {
         trace: ConnectTrace,
         sessions: Option<SessionCache>,
     ) -> Self {
+        codebot_team_webrtc::files::remove_left_files(&transfer_directory);
         Self(Arc::new_cyclic(|this| TInner {
             services,
             transfer_directory,

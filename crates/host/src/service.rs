@@ -986,6 +986,7 @@ impl HostService {
             });
             self.ports.api.refresh_identity();
         }
+        self.services.servers().request_directory_refresh().await;
         Ok(public_key)
     }
 

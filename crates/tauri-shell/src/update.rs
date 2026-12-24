@@ -2424,6 +2424,9 @@ impl Host for ShellHost {
             };
             let agents = services.agents();
             let mut agent_work = agents.work_before_restart().await;
+            if crate::features::workflow_working(&self.app) {
+                agent_work.push("routine-run".to_owned());
+            }
             if !crate::features::agents_of_other_servers(&self.app).is_empty() {
                 agent_work.push("agent-turn".to_owned());
             }

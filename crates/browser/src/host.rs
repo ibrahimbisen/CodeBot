@@ -241,10 +241,15 @@ impl Host {
 
     /// The running browser (the host's own parts, and tests that look at its connection).
     pub async fn browser(&self) -> Res<Browser> {
-        match self.browser.lock().await.clone() {
+        match self.running_browser().await {
             Some(b) => Ok(b),
             None => err("The browser is not launched."),
         }
+    }
+
+    /// The running browser, if any. The lock is free when this answers: `launch` takes it after `launch_params`.
+    async fn running_browser(&self) -> Option<Browser> {
+        self.browser.lock().await.clone()
     }
 
     /// The tab handle without waking, thawing or counting a use (internal bookkeeping).
@@ -757,7 +762,7 @@ impl Host {
                 .await??;
                 Ok(json!({"program": exe.display().to_string()}))
             } }).await,
-            "tabs" => arm(move || async move { match self.browser.lock().await.clone() {
+            "tabs" => arm(move || async move { match self.running_browser().await {
                 Some(b) => Ok(json!(b.tabs().iter().map(|t| json!({"tabId": t.target_id, "url": t.url, "title": t.title, "openerId": t.opener_id})).collect::<Vec<_>>())),
                 // Launched, but not running now (lazy, idle close, crash): no tabs.
                 None if self.launch_params.lock().await.is_some() => Ok(json!([])),
@@ -1208,7 +1213,7 @@ impl Host {
                 Ok(r?.to_json())
             } }).await,
             "recordingActive" => arm(move || async move { Ok(json!({"recording": self.recorder().await?.is_recording(need(&p, "tabId")?)})) }).await,
-            "downloads" => arm(move || async move { match self.browser.lock().await.clone() {
+            "downloads" => arm(move || async move { match self.running_browser().await {
                 Some(b) => Ok(json!(b.downloads().iter().map(|d| json!({"guid": d.guid, "url": d.url, "filename": d.suggested_filename, "state": d.state, "path": d.path})).collect::<Vec<_>>())),
                 // Launched, but not running now (lazy, idle close, crash): no downloads.
                 None if self.launch_params.lock().await.is_some() => Ok(json!([])),

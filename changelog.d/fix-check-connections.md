@@ -56,3 +56,6 @@
 - A computer that is added, renamed or removed in the first seconds after CodeBot starts, or while the connection is
   down for a moment, shows in the server menu. Before, that change could stay out of the menu for up to 15 minutes.
 - The message about an update that cannot be verified names a download page that exists.
+- "Restart when idle" and an update that installs by itself wait for a workflow that makes something now, for example a
+  picture or a video. Before, the restart stopped the workflow in the middle.
+- After a crash during a file transfer, CodeBot removes the parts of the file that were left on the disk.

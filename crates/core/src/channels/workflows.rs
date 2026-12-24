@@ -64,6 +64,11 @@ pub fn shared(context: &Context) -> Arc<Workflows> {
     Arc::clone(&holder.0)
 }
 
+/// `workflowRuntime.working()`: a step of a workflow makes something now, and a restart would stop it.
+pub fn working(context: &Context) -> bool {
+    shared(context).working()
+}
+
 /// The key of the shared instance.
 struct WorkflowsService(Arc<Workflows>);
 
