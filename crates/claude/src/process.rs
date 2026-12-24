@@ -120,6 +120,7 @@ pub fn spawn(command: &ProcessCommand, inherit_env: bool) -> std::io::Result<Spa
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    codebot_bridge::process::leave_out_own_variables(cmd.as_std_mut());
     let mut child = cmd.spawn()?;
     let pid = child.id();
     let stdin = child.stdin.take().ok_or_else(|| std::io::Error::other("no stdin pipe"))?;
