@@ -90,7 +90,7 @@ export const messages = defineMessages("server", {
   "server.install.description":
     "Run this command on a Linux computer or VPS that you own. It installs CodeBot and adds the server to this account.",
   "server.install.requirements":
-    "Works on Ubuntu or Debian with systemd, on an x86-64 processor. A Mac, a Windows computer or an ARM computer cannot be added this way yet.",
+    "Works on Ubuntu or Debian with systemd, on an x86-64 processor. A Mac, a Windows computer or an ARM computer cannot be added this way yet. The server runs the last version of CodeBot for Linux servers and gets no newer versions for now.",
   "server.install.making": "Making a command for this account…",
   "server.install.failed":
     "CodeBot could not make a command. Make sure that you are signed in to your CodeBot account (Settings > Profile), then try again.",

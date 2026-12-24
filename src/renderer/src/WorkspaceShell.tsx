@@ -18,6 +18,7 @@ import { useChannels } from "./features/channels/channels-context";
 import { GuestChatPane } from "./features/channels/GuestChatPane";
 import { useGuestChats } from "./features/channels/guest-chats-context";
 import { WorkspaceChannelConversation } from "./features/channels/WorkspaceChannelConversation";
+import { followComputerUpdates } from "./features/computers/computer-update";
 import { ConnectorsProvider } from "./features/connectors/connectors-context";
 import { useConversation } from "./features/conversation/conversation-context";
 import { useDirectMessages } from "./features/conversation/direct-messages-context";
@@ -282,6 +283,7 @@ export function WorkspaceShell(props: {
     if (serversLoaded() && scope.connection.synced) workspaceShownOnce = true;
   });
   if (!chatWindow) {
+    createEffect(servers, (list) => followComputerUpdates(list));
     onCleanup(showWorkspaceForHiddenReload());
     onCleanup(holdHiddenReload("workspace", () => connectionShown() || loadingCover()));
   }

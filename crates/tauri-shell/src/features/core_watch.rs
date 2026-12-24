@@ -1,5 +1,6 @@
 //! Its own thread that asks the core a small question that goes through the core runtime and the agent thread. No
-//! answer for a minute: the thread samples are written to the log folder and the connections of other computers close.
+//! answer for a minute: the thread samples are written to the log folder, the connections of other computers close, and
+//! after they connect again, each question about agents gets a refusal at once until the core answers.
 //! Every five minutes it writes the health record ([`super::health`]).
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -39,9 +40,16 @@ pub fn start(app: &AppHandle) {
     let Some(core) = app.try_state::<Arc<crate::core::Core>>().map(|core| Arc::clone(core.inner())) else { return };
     let (services, runtime) = (core.app_services(), core.runtime_handle());
     let logs = crate::user_data_dir(app).join("logs").join("main");
+    let agents_silent = core.context().map(codebot_core::channels::host::agents_silent_teller);
     let app = app.clone();
     let started = std::thread::Builder::new().name("codebot-core-watch".into()).spawn(move || {
         let mut notice = low_memory::Notice::default();
+        let tell = |silent: bool| {
+            if let Some(agents_silent) = &agents_silent {
+                agents_silent(silent);
+            }
+            crate::team_webrtc::page_gone(&app);
+        };
         for check in 0_u64.. {
             std::thread::sleep(CHECK_EVERY);
             let asked = Instant::now();
@@ -82,11 +90,12 @@ pub fn start(app: &AppHandle) {
             }
             tracing::error!("The core gave no answer for 60 seconds.");
             sample(&logs);
-            crate::team_webrtc::page_gone(&app);
+            tell(true);
             if answer.recv().is_err() {
                 return;
             }
             tracing::warn!("The core answers again.");
+            tell(false);
         }
     });
     if let Err(error) = started {

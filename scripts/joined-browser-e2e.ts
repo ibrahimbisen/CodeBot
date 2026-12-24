@@ -162,6 +162,45 @@ async function signInHere(client: AppHandle): Promise<void> {
   await client.call(`async (id) => window.codebot.browser.close(id)`, tab.id);
 }
 
+async function linkOfTheAgent(client: AppHandle): Promise<void> {
+  const url = `http://localhost:${port}/from-chat`;
+  await client.call(`async () => {
+    const agent = await window.codebot.agent.createAgent({
+      name: "Linda", description: "Makes pages", avatarSeed: "linda", avatarHue: null, avatarColor: null,
+      initialMessage: "Hello Linda.", provider: "codex", model: "gpt-5.5",
+    });
+    window.agentOfTheLink = agent.id;
+  }`);
+  const press = (label: string, find: string) =>
+    until(
+      label,
+      () => client.call<boolean>(`async () => { const found = ${find}; found?.click(); return Boolean(found); }`),
+      (done) => done,
+    );
+  await press(
+    "the chat of the agent",
+    `[...document.querySelectorAll(".agent-row")].find((row) => row.innerText.includes("Linda"))`,
+  );
+  await client.call(
+    `async (url) => window.codebot.agent.sendMessage({ agentId: window.agentOfTheLink, text: "your page is " + url })`,
+    url,
+  );
+  await press(
+    "the link in the chat",
+    `document.querySelector('a.message-link[href^="http://localhost:${port}/from-chat"]')`,
+  );
+  await reached(
+    "a link to a page of the other computer opens in the browser of the agent there",
+    async () => (await listTabs(world.host)).some((item) => item.url === url) && asked.includes("/from-chat"),
+    async () => ({ tabs: await listTabs(world.host), asked }),
+  );
+  await reached(
+    "the browser panel shows that page",
+    () => client.call<boolean>(`async () => Boolean(document.querySelector(".browser-panel"))`),
+    () => client.call<string>(`async () => document.body.innerText.slice(-600)`),
+  );
+}
+
 async function joinedComputer(client: AppHandle): Promise<void> {
   const servers = await until(
     "the client app lists the host",
@@ -238,6 +277,7 @@ async function joinedComputer(client: AppHandle): Promise<void> {
     async () => (await seen(client)).views.slice(-5),
   );
   await signInHere(client);
+  await linkOfTheAgent(client);
   await client.call(`async () => { await window.codebot.servers.select("local"); return true; }`);
   await ownComputer(client);
 }
