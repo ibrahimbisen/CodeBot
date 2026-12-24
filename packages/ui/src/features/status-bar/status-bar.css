@@ -445,6 +445,21 @@
   font-size: var(--codebot-text-xs);
 }
 
+.local-servers-row:has(.local-servers-status) {
+  align-items: flex-start;
+}
+
+.local-servers-row:has(.local-servers-status) .local-servers-dot {
+  margin-top: var(--codebot-space-1-5);
+}
+
+.local-servers-status {
+  display: grid;
+  min-width: 0;
+  gap: var(--codebot-space-1-5);
+  margin-top: var(--codebot-space-1-5);
+}
+
 .local-servers-scan {
   display: flex;
   align-items: flex-end;
