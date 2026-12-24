@@ -888,6 +888,11 @@ async fn a_member_gets_no_storage_totals_and_no_usage_limits_of_the_owner() {
         let (status, body) = setup.send(who, "POST", "/v1/storage/usage", Some(json!({ "scope": "host" }))).await;
         assert_eq!(status, 200, "{who}: {body}");
         assert_eq!((body.contains("7777"), body.contains("6666")), (admin, admin), "{who}: {body}");
+        let (status, body) = setup.send(who, "POST", "/v1/storage/usage", Some(json!({ "scope": "agent", "agentId": OPEN }))).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        assert_eq!((body.contains("7777"), body.contains("6666")), (admin, true), "{who}: {body}");
+        let (status, body) = setup.send(who, "POST", "/v1/storage/usage", Some(json!({ "scope": "agent", "agentId": CLOSED }))).await;
+        assert_eq!((status, body.contains("6666")), if who == "outsider" { (404, false) } else { (200, true) }, "{who}: {body}");
         let (status, body) = setup.send(who, "GET", "/v1/agents/usage", None).await;
         assert_eq!(status, 200, "{who}: {body}");
         let limits = serde_json::from_str::<Value>(&body).unwrap()["limits"].as_array().unwrap().len();

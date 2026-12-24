@@ -16,6 +16,7 @@ import type {
   PromptAnswerOptions,
   SideThread,
 } from "../conversation/conversation-types";
+import { viewOnlyAgent } from "../conversation/project-scope";
 import type { AgentThreadTabsState } from "./agent-thread-tabs";
 
 type PromptEvent = Extract<AgentEvent, { type: "prompt" }>;
@@ -121,7 +122,7 @@ export function conversationThreads(input: ConversationThreadsInput): Conversati
     header: {
       ...lists,
       activeId,
-      canStartNew: true,
+      canStartNew: !viewOnlyAgent(agentId),
       onOpen: (id) => tabs.open(agentId, id),
       onOpenInBackground: (id) => tabs.openInBackground(agentId, id),
       onNew: () => tabs.startNew(agentId),

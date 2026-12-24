@@ -556,7 +556,7 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
                 <SettingsLinkRow
                   icon={<Folder aria-hidden="true" />}
                   label={t("agentSettings.links.files")}
-                  value={storage.state.usage ? agentFilesLinkValue(storage.state.usage.breakdown) : undefined}
+                  value={agentFilesLinkValue(storage.state.usage)}
                   onClick={() =>
                     setDraft((state) => {
                       state.files.open = true;

@@ -46,6 +46,7 @@ export function MediaFilePreview(props: {
             src={url()}
             aria-label={props.name}
             onPlay={() => props.onPlay?.()}
+            onError={() => props.onError?.()}
           >
             <track kind="captions" />
           </audio>

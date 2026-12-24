@@ -1,10 +1,10 @@
 import type { AgentAccessLevel, AgentAccessLevels, AgentAccessSnapshot, ServerSummary } from "@codebot/contracts/ipc";
 import { AGENT_ACCESS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-access-v1";
-import { MESSAGE_DELETE_CAPABILITY } from "@codebot/contracts/team-protocol/message-delete-v1";
 import type { AgentMessage } from "@codebot/ui/data";
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import { serverRoleCanAdminister, serverSupportsCapability } from "../servers/server-capabilities";
 import { conversationPort } from "./conversation-port";
+import { memberAgentLevel, publishMemberLevels } from "./project-scope";
 import { PENDING_SEND_ID_PREFIX } from "./stores/pending-send-store";
 
 export function readerCanDeleteMessage(
@@ -21,10 +21,6 @@ export interface AgentLevelsSource {
   levelsServerId: () => string | null;
   readLevels: (serverId: string) => Promise<AgentAccessSnapshot>;
   onLevelsChanged: (serverId: string, listener: () => void) => () => void;
-}
-
-export interface AgentMessageDeleteAccessSource extends AgentLevelsSource {
-  deletesAny: () => boolean;
 }
 
 export function createAgentLevels(source: AgentLevelsSource) {
@@ -57,10 +53,8 @@ export function createAgentLevels(source: AgentLevelsSource) {
   };
 }
 
-export function createAgentMessageDeleteAccess(source: AgentMessageDeleteAccessSource) {
-  const level = createAgentLevels(source);
-  return (agentId: string | undefined): boolean =>
-    source.deletesAny() || (agentId !== undefined && level(agentId) === "manage");
+export function createMemberLevels(source: AgentLevelsSource): void {
+  onCleanup(publishMemberLevels(createAgentLevels(source)));
 }
 
 export const desktopAgentLevels: Pick<AgentLevelsSource, "readLevels" | "onLevelsChanged"> = {
@@ -71,23 +65,20 @@ export const desktopAgentLevels: Pick<AgentLevelsSource, "readLevels" | "onLevel
     }),
 };
 
-export function desktopAgentMessageDeleteAccess(
-  server: () => ServerSummary | undefined,
-): AgentMessageDeleteAccessSource {
+export function desktopMemberLevels(server: () => ServerSummary | undefined): AgentLevelsSource {
   return {
-    deletesAny: () => {
-      const current = server();
-      return current?.kind !== "remote" || serverRoleCanAdminister(current);
-    },
     levelsServerId: () => {
       const current = server();
       return current?.kind === "remote" &&
         !serverRoleCanAdminister(current) &&
-        serverSupportsCapability(current, MESSAGE_DELETE_CAPABILITY) &&
         serverSupportsCapability(current, AGENT_ACCESS_CAPABILITY)
         ? current.id
         : null;
     },
     ...desktopAgentLevels,
   };
+}
+
+export function deletesAnyMessageOf(server: ServerSummary | undefined, agentId: string | undefined): boolean {
+  return server?.kind !== "remote" || serverRoleCanAdminister(server) || memberAgentLevel(agentId) === "manage";
 }

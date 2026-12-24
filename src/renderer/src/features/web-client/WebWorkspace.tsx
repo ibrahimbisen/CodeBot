@@ -287,9 +287,10 @@ import type {
 } from "../conversation/conversation-types";
 import {
   type AgentLevelsSource,
-  createAgentMessageDeleteAccess,
+  createMemberLevels,
   readerCanDeleteMessage,
 } from "../conversation/message-delete-access";
+import { memberAgentLevel, viewOnlyAgent } from "../conversation/project-scope";
 import { webEventRoutinesApi } from "../conversation/routine-webhooks-api";
 import { trackUsageLimitShown, usageLimitAskFrom } from "../conversation/usage-limit-ask";
 import { createCrmEnabled } from "../crm/crm-enabled";
@@ -358,6 +359,7 @@ import {
   SettingsSearchField,
 } from "../window/SettingsPageFrame";
 import { WindowBackdrop } from "../window/WindowBackdrop";
+import { WindowPageLoading } from "../window/WindowPageLoading";
 import type { SettingsKind, WindowPage } from "../window/window-page-context";
 import { useWorkspaceShortcuts } from "../window/workspace-shortcuts";
 import { workflowAgentProgress } from "../workflows/workflow-agent-progress";
@@ -1788,16 +1790,17 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
       }),
   };
   const messageDeleteSupported = () => workspace.state.capabilities.includes(MESSAGE_DELETE_CAPABILITY);
-  const deletesAnyAgentMessage = createAgentMessageDeleteAccess({
-    deletesAny: () => canAdministerServer(workspace.state.host?.role),
+  createMemberLevels({
     levelsServerId: () => {
       const hostId = server()?.id;
       if (!hostId || workspace.state.status !== "online" || canAdministerServer(workspace.state.host?.role))
         return null;
-      return messageDeleteSupported() && workspace.state.capabilities.includes(AGENT_ACCESS_CAPABILITY) ? hostId : null;
+      return workspace.state.capabilities.includes(AGENT_ACCESS_CAPABILITY) ? hostId : null;
     },
     ...hostAgentLevels,
   });
+  const deletesAnyAgentMessage = (agentId: string | undefined) =>
+    canAdministerServer(workspace.state.host?.role) || memberAgentLevel(agentId) === "manage";
   const canDeleteAgentMessage = (message: AgentMessage) =>
     readerCanDeleteMessage(message, {
       deleteAny: deletesAnyAgentMessage(workspace.state.selectedId ?? undefined),
@@ -2276,16 +2279,16 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
   });
   const clearSelectedAgentContext = createMemo(() => {
     const agent = workspace.selected();
-    if (!agent || !workspace.runtime.admin || !workspace.state.capabilities.includes(CONTEXT_RESET_CAPABILITY))
-      return undefined;
+    if (!agent || !workspace.runtime.admin || viewOnlyAgent(agent.id)) return undefined;
+    if (!workspace.state.capabilities.includes(CONTEXT_RESET_CAPABILITY)) return undefined;
     return () =>
       Effect.runPromise(clearAgentContext(hostRequest(), agent.id).pipe(Effect.mapError((error) => error.cause)));
   });
   const compactSelectedAgentContext = createMemo(() => {
     const agent = workspace.selected();
     const compactContext = workspace.runtime.compactContext;
-    if (!agent || !compactContext || !workspace.state.capabilities.includes(CONTEXT_COMPACT_CAPABILITY))
-      return undefined;
+    if (!agent || !compactContext || viewOnlyAgent(agent.id)) return undefined;
+    if (!workspace.state.capabilities.includes(CONTEXT_COMPACT_CAPABILITY)) return undefined;
     return () => compactContext(agent.id);
   });
   const changeSelectedContextLimit = createMemo(() => {
@@ -2348,8 +2351,8 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
   const compactSelectedTaskContext = createMemo(() => {
     const agent = workspace.selected();
     const compactContext = workspace.runtime.compactContext;
-    if (!agent || !compactContext || !workspace.state.capabilities.includes(CONTEXT_COMPACT_CAPABILITY))
-      return undefined;
+    if (!agent || !compactContext || viewOnlyAgent(agent.id)) return undefined;
+    if (!workspace.state.capabilities.includes(CONTEXT_COMPACT_CAPABILITY)) return undefined;
     return (taskId: string) => compactContext(agent.id, taskId);
   });
   const agentDeleteAllowed = () =>
@@ -3177,7 +3180,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                     {(target) => (
                       <Switch
                         fallback={
-                          <Loading>
+                          <Loading fallback={<WindowPageLoading />}>
                             <AgentUsagePanel
                               port={usageCalls}
                               serverId={target().id}
@@ -3190,7 +3193,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                         <Match when={page() === "workflows"}>
                           <Show when={target().id} keyed>
                             {(serverId) => (
-                              <Loading>
+                              <Loading fallback={<WindowPageLoading />}>
                                 <WorkflowsCanvas
                                   host={workflowHost}
                                   serverId={serverId}
@@ -3215,7 +3218,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                         <Match when={page() === "library"}>
                           <Show when={target().id} keyed>
                             {(serverId) => (
-                              <Loading>
+                              <Loading fallback={<WindowPageLoading />}>
                                 <ServerLibrary
                                   serverId={serverId}
                                   server={server()}
@@ -3233,7 +3236,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                         <Match when={page() === "crm"}>
                           <Show when={target().id} keyed>
                             {(serverId) => (
-                              <Loading>
+                              <Loading fallback={<WindowPageLoading />}>
                                 <CrmScreen
                                   serverId={serverId}
                                   host={crmHost}
@@ -3248,7 +3251,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                           </Show>
                         </Match>
                         <Match when={page() === "schedule"}>
-                          <Loading>
+                          <Loading fallback={<WindowPageLoading />}>
                             <ScheduleView
                               serverId={target().id}
                               hostName={target().name}
@@ -3656,7 +3659,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
               >
                 <Show when={tasksOpen() ? server() : undefined}>
                   {(target) => (
-                    <Loading>
+                    <Loading fallback={<WindowPageLoading />}>
                       <TasksView
                         serverId={target().id}
                         hostName={target().name}

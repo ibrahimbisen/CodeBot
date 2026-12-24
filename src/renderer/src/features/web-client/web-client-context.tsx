@@ -1732,7 +1732,7 @@ export function createWebWorkspace(
           if (!item) return;
           item.loading = false;
           if (older) item.olderError = currentText().errorMessage(error, currentText().t("chat.history.olderFailed"));
-          else item.error = currentText().t("webClient.error.requestFailed");
+          else item.error = currentText().errorMessage(error, currentText().t("webClient.error.requestFailed"));
         });
       throw error;
     } finally {
@@ -1891,7 +1891,7 @@ export function createWebWorkspace(
     try {
       await load(id);
     } catch (error) {
-      if (disposed || current !== generation) return;
+      if (disposed || current !== generation || state.conversations[id]?.error) return;
       report(error);
     }
   }

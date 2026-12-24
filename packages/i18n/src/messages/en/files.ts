@@ -124,6 +124,7 @@ export const messages = defineMessages("files", {
   "files.storage.allFilesOn": "All files on {host}",
   "files.storage.allFilesDescription": "Files of all agents and chats",
   "files.storage.codeBotOn": "CodeBot on {host}",
+  "files.storage.agentsOn": "Agents that you can use on {host}",
   "files.storage.measuring": "Measuring…",
   "files.storage.measureAgain": "Measure again",
   "files.storage.measuringStorage": "Measuring storage",
