@@ -1,6 +1,7 @@
 import {
   isOpenTerminalInput,
   isResizeTerminalInput,
+  isShownTerminalInput,
   isTerminalSessionRef,
   isWriteTerminalInput,
 } from "@codebot/contracts/ipc";
@@ -22,6 +23,7 @@ export function terminalIpcHandlers(): Pick<IpcGroupHandlers, "terminal"> {
         throw new Error(sourceText("error.project.terminalUnavailable"));
       }),
       write: payloadHandler(decoded(isWriteTerminalInput), nothingOpen),
+      shown: payloadHandler(decoded(isShownTerminalInput), nothingOpen),
       resize: payloadHandler(decoded(isResizeTerminalInput), nothingOpen),
       kill: payloadHandler(decoded(isTerminalSessionRef), nothingOpen),
       reset: handler(nothingOpen),

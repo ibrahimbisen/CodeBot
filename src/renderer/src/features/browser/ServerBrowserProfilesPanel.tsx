@@ -1,8 +1,9 @@
 import type { AgentSummary } from "@codebot/contracts/ipc";
+import { LoadFailed } from "@codebot/ui/components/LoadFailed";
 import { BrowserProfilesPanel } from "@codebot/ui/features/browser/BrowserProfilesPanel";
 import type { BrowserProfileProxies } from "@codebot/ui/features/browser/BrowserProxies";
 import { useText } from "@codebot/ui/text";
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
 import { actionToast } from "../../action-toast";
 import type { BrowserProfilesStore } from "./stores/browser-profiles-store";
 
@@ -16,15 +17,28 @@ export function ServerBrowserProfilesPanel(
 ) {
   const { t, errorMessage } = useText();
   const [agentNames, setAgentNames] = createSignal<ReadonlyMap<string, string>>(new Map());
+  const [loadError, setLoadError] = createSignal<string | null>(null);
   let request = 0;
+  const load = (store: ServerBrowserProfilesOptions["store"], current: number) => {
+    store.refresh().then(
+      () => {
+        if (current === request) setLoadError(null);
+      },
+      (error: unknown) => {
+        if (current !== request) return;
+        const message = errorMessage(error, t("browser.profiles.loadFailed"));
+        if (store.state.profiles) actionToast.error(message);
+        else setLoadError(message);
+      },
+    );
+  };
   createEffect(
     () => props.store,
     (store) => {
       const current = ++request;
       setAgentNames(new Map());
-      store
-        .refresh()
-        .catch((error: unknown) => actionToast.error(errorMessage(error, t("browser.profiles.loadFailed"))));
+      setLoadError(null);
+      load(store, current);
       props.listAgents().then(
         (agents) => {
           if (current === request) setAgentNames(new Map(agents.map((agent) => [agent.id, agent.name])));
@@ -47,20 +61,34 @@ export function ServerBrowserProfilesPanel(
       onSetSharing: props.store.setSharing,
     };
   };
+  const missing = () => (props.store.state.profiles ? null : loadError());
   return (
-    <BrowserProfilesPanel
-      profiles={props.store.state.profiles}
-      sharedAgentCount={props.store.state.sharedAgentIds?.length}
-      agentName={(agentId) => agentNames().get(agentId)}
-      onCreate={async (name) => {
-        await props.store.create(name);
-      }}
-      onRename={props.store.rename}
-      onRecolor={props.store.recolor}
-      onClear={props.store.clear}
-      onDelete={props.store.remove}
-      menuMount={props.menuMount}
-      proxies={proxies()}
-    />
+    <Show
+      when={missing()}
+      fallback={
+        <BrowserProfilesPanel
+          profiles={props.store.state.profiles}
+          sharedAgentCount={props.store.state.sharedAgentIds?.length}
+          agentName={(agentId) => agentNames().get(agentId)}
+          onCreate={async (name) => {
+            await props.store.create(name);
+          }}
+          onRename={props.store.rename}
+          onRecolor={props.store.recolor}
+          onClear={props.store.clear}
+          onDelete={props.store.remove}
+          menuMount={props.menuMount}
+          proxies={proxies()}
+        />
+      }
+    >
+      {(message) => (
+        <LoadFailed
+          title={t("browser.profiles.loadFailedTitle")}
+          description={message()}
+          onRetry={() => load(props.store, request)}
+        />
+      )}
+    </Show>
   );
 }

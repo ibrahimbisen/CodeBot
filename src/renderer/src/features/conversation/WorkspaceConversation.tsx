@@ -50,12 +50,14 @@ import { useAgents } from "../agents/agents-context";
 import { agentsPort } from "../agents/agents-port";
 import { runningProcessCounts } from "../agents/background-activity";
 import { withHostAccountUsage } from "../agents/host-provider-accounts";
+import { createKeptAgent } from "../agents/kept-agent";
 import { createRemoteAgentAdmin, updateRemoteAgent } from "../agents/remote-agent-admin";
 import { useBrowserTabs } from "../browser/browser-context";
 import { useChannels } from "../channels/channels-context";
 import { useConnectors } from "../connectors/connectors-context";
 import { useCustomAgents } from "../custom-agents/custom-agents-context";
 import { useCustomProviders } from "../custom-providers/custom-providers-context";
+import { newChatStarted } from "../dev-servers/new-chats";
 import { explorerPort } from "../explorer/explorer-port";
 import { useProjects } from "../projects/projects-context";
 import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
@@ -274,7 +276,10 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     const server = activeServer();
     if (!agent || !server || memberBelowManage(agent.id) || !serverSupportsCapability(server, "context-reset-v1"))
       return undefined;
-    return () => turnsPort().agent.clearContext(agent.id, server.id);
+    return async () => {
+      await turnsPort().agent.clearContext(agent.id, server.id);
+      newChatStarted({ serverId: server.id, agentId: agent.id });
+    };
   });
 
   const deletesAnyAgentMessage = createAgentMessageDeleteAccess(desktopAgentMessageDeleteAccess(activeServer));
@@ -318,7 +323,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     return (taskId: string) => turnsPort().agent.compactTaskContext({ agentId: agent.id, taskId }, server.id);
   });
 
-  const conversationAgent = createMemo(() => {
+  const conversationAgent = createKeptAgent(() => {
     const agent = activeAgent();
     const settings = remoteAgentSettings();
     const automation = remoteAgentAdmin.automation();

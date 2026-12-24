@@ -5,6 +5,7 @@ import { currentText } from "@codebot/ui/text";
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import { createScopeGuard } from "../../scope-lifetime";
 import type { AgentTasks } from "../agent-tasks/agent-tasks-state";
+import { newChatStarted } from "../dev-servers/new-chats";
 import {
   type AgentThreadTabs,
   addPendingThreadDelete,
@@ -341,6 +342,7 @@ export function createAgentThreadTabs(options: AgentThreadTabsOptions) {
   async function sendDraft(agentId: string, text: string, attachmentDraftIds: string[]): Promise<boolean> {
     const started = await tasks.startTask(agentId, text, attachmentDraftIds);
     if (!started) return false;
+    newChatStarted({ serverId: ownServerId, agentId });
     if (!scopeIsCurrent()) {
       const stored = readThreadTabs();
       const tabs = stored[ownServerId]?.[agentId] ?? NO_TABS;

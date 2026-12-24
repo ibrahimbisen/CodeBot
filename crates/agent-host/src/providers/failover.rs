@@ -4,11 +4,9 @@
 //! (`#usageLimitReady`, `#modelChoiceReady`). The turn engine asks them through the `hooks.*` ports of
 //! [`super::ports::register_ports`].
 //!
-//! Sources that other owners keep:
-//! - the usage-limit gate (`host.usage_limits()`, RT-WIRE3);
-//! - the person accounts (`personPoolOn`, RT-WIRE3) and the provider account pools (`ProviderAccounts`, not in the Rust
-//!   runtime yet). Until they are, no agent is in a pool (`#pooled` is false), as in TS with no account pool;
-//! - the project of an agent (`agentProjectContext`, RT-WIRE3): none yet, so `lockEnforced` is the agent's own access.
+//! Sources that other modules keep: the usage-limit gate (`host.usage_limits()`), the person accounts
+//! (`personPoolOn`), the provider account pools ([`super::accounts`]) and the folder lock of the agent or its project
+//! ([`crate::engine_routes::workspace::lock_enforced`]).
 //!
 //! Each function runs on the agent thread.
 use crate::host::AgentHost;
@@ -125,9 +123,10 @@ pub fn workspace_only_unavailable(provider: &str) -> bool {
     crate::status::workspace_only_unavailable(provider)
 }
 
-/// `lockEnforced(agent)`: with no project for the agent, its own workspace access.
-pub fn lock_enforced(agent: &Value) -> bool {
-    text(agent, "access") == Some("workspace")
+/// The provider cannot hold the folder lock of the agent or its project on this computer.
+fn cannot_hold_lock(host: &AgentHost, agent: &Value, choice: &Value) -> bool {
+    crate::engine_routes::workspace::lock_enforced(host, agent)
+        && workspace_only_unavailable(text(choice, "provider").unwrap_or_default())
 }
 
 /// `#agentModels(choice)`: the available models and the models of the choice's account.
@@ -202,7 +201,7 @@ pub(crate) fn ready_backup(host: &AgentHost, agent: &Value, order: &[Value]) -> 
         .find(|choice| {
             !same_model_choice(choice, &current)
                 && usage_limit_ready(host, choice)
-                && !(lock_enforced(agent) && workspace_only_unavailable(text(choice, "provider").unwrap_or_default()))
+                && !cannot_hold_lock(host, agent, choice)
         })
         .cloned()
 }
@@ -541,7 +540,7 @@ pub fn backup_ready_at(host: &AgentHost, agent_id: &str) -> Option<f64> {
             !same_model_choice(choice, &current)
                 && (Some(*index) == return_index || !is_haiku_model(text(choice, "model").unwrap_or_default()))
                 && model_choice_ready(host, choice)
-                && !(lock_enforced(&agent) && workspace_only_unavailable(text(choice, "provider").unwrap_or_default()))
+                && !cannot_hold_lock(host, &agent, choice)
         })
         .map(|(_, choice)| usage_limit_of(choice))
         .collect();

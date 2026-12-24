@@ -125,9 +125,39 @@ fn sha(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// `digests.signature(message)`: what the store would hold for the message.
+/// `digests.signature(message)`: what the store would hold for the message. The order of the keys does not count: a
+/// message that was read from the store and its copy from the mailbox can differ only there, and TS compares them by
+/// value (`changedConversationMessages`).
 pub fn message_signature(message: &Value) -> String {
-    sha(&json_text(&without_queue_positions(message)))
+    let mut text = String::new();
+    write_in_key_order(&without_queue_positions(message), &mut text);
+    sha(&text)
+}
+
+fn write_in_key_order(value: &Value, out: &mut String) {
+    match value {
+        Value::Object(fields) => {
+            let mut fields: Vec<(&String, &Value)> = fields.iter().collect();
+            fields.sort_unstable_by_key(|(key, _)| *key);
+            out.push('{');
+            for (key, value) in fields {
+                out.push_str(&serde_json::to_string(key).unwrap_or_default());
+                out.push(':');
+                write_in_key_order(value, out);
+                out.push(',');
+            }
+            out.push('}');
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for item in items {
+                write_in_key_order(item, out);
+                out.push(',');
+            }
+            out.push(']');
+        }
+        other => out.push_str(&json_text(other)),
+    }
 }
 
 /// `conversationContentSignature(snapshot)` (hex here, base64 in the TS; only equality matters).

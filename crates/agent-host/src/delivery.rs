@@ -696,8 +696,8 @@ async fn send_user_message(
     };
     let delivery_id = delivery.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
     crate::live_voice::record_relayed(host, &delivery_id, input.relayed.as_ref()); // RT-WIRE3-B
-    if input.plan_mode {
-        crate::plan_mode::mark(&delivery_id);
+    if input.plan_mode && provider == "claude" {
+        crate::plan_mode::mark(host, std::slice::from_ref(&delivery_id));
     }
     if let Some(task) = &task
         && tasks::thread_id(host, &task.task_id)?.is_none()

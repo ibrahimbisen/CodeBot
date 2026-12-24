@@ -96,9 +96,10 @@ export function UiBlockPrompt(props: UiBlockPromptProps) {
     return outcome.trim() ? { ...current, outcome } : current;
   };
 
-  async function send(answers: Record<string, string[]>, frozen: UiBlockState): Promise<void> {
+  /** `false`: the answer did not reach the agent, and the card stays open when it is still there. */
+  async function send(answers: Record<string, string[]>, frozen: UiBlockState): Promise<boolean> {
     const answer = props.onAnswer;
-    if (!answer || busy() || state().status !== "pending") return;
+    if (!answer || busy() || state().status !== "pending") return true;
     setBusy(true);
     setError(undefined);
     let failure: string | undefined;
@@ -114,17 +115,16 @@ export function UiBlockPrompt(props: UiBlockPromptProps) {
     setBusy(false);
     if (!completed) {
       setError(failure ?? t("uiBlock.error.answerFailed"));
-      return;
+      return false;
     }
     setSent(frozen);
     props.onAnswered?.();
+    return true;
   }
 
   let previewDraft: string | undefined;
-  const unsentPreview = () => {
-    const spec = props.block.spec;
-    return spec.type === "confirm" && previewDraft?.trim() && previewDraft !== spec.preview ? previewDraft : undefined;
-  };
+  const unsentPreview = (spec = props.block.spec) =>
+    spec.type === "confirm" && previewDraft?.trim() && previewDraft !== spec.preview ? previewDraft : undefined;
 
   function changePreviewDraft(draft: string | undefined): void {
     previewDraft = draft;
@@ -139,8 +139,8 @@ export function UiBlockPrompt(props: UiBlockPromptProps) {
       status: "answered",
       response,
       ...(outcome.trim() ? { outcome } : {}),
-    }).then(() => {
-      if (state().status === "pending") props.onUnsentPreviewChange?.(unsentPreview());
+    }).then((arrived) => {
+      if (!arrived) props.onUnsentPreviewChange?.(unsentPreview(spec));
     });
   }
 

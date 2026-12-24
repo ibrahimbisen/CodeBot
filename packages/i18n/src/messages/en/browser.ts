@@ -217,6 +217,7 @@ export const messages = defineMessages("browser", {
   "browser.profiles.deleteAgents": "These agents change to the shared profile: {agents}.",
   "browser.profiles.failed": "CodeBot could not change the browser profiles.",
   "browser.profiles.loadFailed": "CodeBot could not load the browser profiles.",
+  "browser.profiles.loadFailedTitle": "Browser profiles could not load",
   "browser.profiles.tabLabel": "Profile: {name}",
   "browser.profiles.tabLabelProxy": "Profile: {name} · Proxy: {proxy}",
   "browser.profiles.agentTabLabel": "Own profile of the agent",

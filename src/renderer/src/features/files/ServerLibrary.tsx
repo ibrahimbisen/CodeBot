@@ -6,7 +6,18 @@ import type { AttachmentMediaSource } from "@codebot/ui/features/conversation/At
 import type { StoredFileAction, StoredFileRow } from "@codebot/ui/features/files/files-view";
 import { LibraryPage } from "@codebot/ui/features/files/LibraryPage";
 import { useText } from "@codebot/ui/text";
-import { createEffect, createMemo, createSignal, flush, Loading, lazy, onCleanup, Show, untrack } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  flush,
+  Loading,
+  lazy,
+  onCleanup,
+  onSettled,
+  Show,
+  untrack,
+} from "solid-js";
 import { actionToast } from "../../action-toast";
 import { usePlatform } from "../../platform";
 import {
@@ -30,6 +41,7 @@ import { escapeClosesViewer } from "./viewer-escape";
 const FilePreviewPanel = lazy(() => import("../conversation/FilePreviewPanel"));
 
 const VIEWER_WIDTH = 4000;
+const LOADING_DELAY_MS = 300;
 
 function thumbnailUrl(file: StoredFileRow): string | null {
   if (file.previewUrl === null || file.previewKind !== "image") return file.previewUrl;
@@ -88,6 +100,12 @@ export function ServerLibrary(props: ServerLibraryProps) {
       if (was === true && !loading) folders.reload();
     },
   );
+  const [waitsLong, setWaitsLong] = createSignal(false);
+  onSettled(() => {
+    const timer = setTimeout(() => setWaitsLong(true), LOADING_DELAY_MS);
+    return () => clearTimeout(timer);
+  });
+  const loading = () => !folders.ready() || (storage.scanState() === "scanning" && !storage.state.usage);
   const hasFolders = () => (folders.snapshot() ? "" : undefined);
   const canDelete = () => {
     const current = props.server;
@@ -142,11 +160,11 @@ export function ServerLibrary(props: ServerLibraryProps) {
   return (
     <div class="library-panel">
       <div class="library-panel-content" data-folders={hasFolders()} inert={viewing() !== null}>
-        <Show when={folders.ready()}>
+        <Show when={folders.ready() || waitsLong()}>
           <LibraryPage
             files={storage.state.usage?.files ?? []}
             agents={agents()}
-            loading={storage.scanState() === "scanning" && !storage.state.usage}
+            loading={loading()}
             error={storage.error()}
             onRetry={() => void storage.refresh(true)}
             canDelete={canDelete()}

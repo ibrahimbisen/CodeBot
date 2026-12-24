@@ -31,6 +31,10 @@ export interface WriteTerminalInput extends TerminalSessionRef {
   data: string;
 }
 
+export interface ShownTerminalInput extends TerminalSessionRef {
+  length: number;
+}
+
 export interface ResizeTerminalInput extends TerminalSessionRef, TerminalSize {}
 
 export interface TerminalData extends TerminalSessionRef {
@@ -85,6 +89,10 @@ export function isOpenTerminalInput(value: unknown): value is OpenTerminalInput 
 
 export function isWriteTerminalInput(value: unknown): value is WriteTerminalInput {
   return isDynamicRecord(value) && isTerminalId(value.id) && isString(value.data);
+}
+
+export function isShownTerminalInput(value: unknown): value is ShownTerminalInput {
+  return isDynamicRecord(value) && isTerminalId(value.id) && integerInRange(value.length, 0, Number.MAX_SAFE_INTEGER);
 }
 
 export function isResizeTerminalInput(value: unknown): value is ResizeTerminalInput {

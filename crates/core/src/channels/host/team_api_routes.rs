@@ -805,11 +805,15 @@ impl TeamAppCalls for AppCalls {
                 if error.message == not_file { ServiceFailure::Conflict(error.message) } else { ServiceFailure::Failed(error.message) }
             })?;
             let agents_folder = agents.shared_root().await.ok().and_then(|root| root.parent().map(std::path::Path::to_path_buf));
+            // An agent in a project keeps its private folder: its skills and its older files.
+            let private = crate::channels::agent::host(&self.context).store().ok().and_then(|store| store.get(agent_id));
+            let private = private.and_then(|agent| agent.get("workspacePath").and_then(Value::as_str).map(str::to_owned));
             let (user_data, agent_id) = (self.context.user_data.clone(), agent_id.to_owned());
             tokio::task::spawn_blocking(move || {
                 let mut folders =
                     crate::app_config::load_agent_folders(&user_data.join("codebot.db")).map_err(|error| error.to_string())?;
-                let folders = folders.remove(&agent_id).unwrap_or_default();
+                let mut folders = folders.remove(&agent_id).unwrap_or_default();
+                folders.extend(private);
                 let path = file["path"].as_str().unwrap_or_default();
                 super::workspace_file::readable_file(&folders, &user_data, agents_folder.as_deref(), path)
                     .map_err(|error| codebot_bridge::protocol::RpcError::from(error).message)

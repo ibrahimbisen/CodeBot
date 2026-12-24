@@ -109,7 +109,7 @@ export function ServerRoutineFeedPanel(
   return (
     <SettingsSection title={t("server.routineFeed.title")}>
       <Show when={state.loading}>
-        <div class="server-settings-routine-feed-loading">
+        <div class="server-settings-loading">
           <Spinner label={t("server.routineFeed.loading")} />
         </div>
       </Show>

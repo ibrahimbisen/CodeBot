@@ -50,6 +50,7 @@ export const messages = defineMessages("vault", {
   "vault.copyAddress": "Copy address",
   "vault.copied": "Copied",
   "vault.loadFailed": "Could not open the Vault.",
+  "vault.loadFailedTitle": "Vault could not load",
   "vault.failed": "Could not change the Vault.",
   "vault.revealFailed": "Could not show the saved value.",
   "vault.copyFailed": "Could not copy the value.",

@@ -3,6 +3,7 @@ import { HostFolderPicker } from "@codebot/ui/features/conversation/HostFolderPi
 import { useText } from "@codebot/ui/text";
 import { Show } from "solid-js";
 import { SetupScriptQuestion } from "../dev-servers/SetupScriptQuestion";
+import { runSetupScriptsOfNewChats } from "../terminal/terminal-scope";
 import { ProjectChatPicker } from "./ProjectChatPicker";
 import { ProjectColumn } from "./ProjectColumn";
 import { ProjectCreateDialog } from "./ProjectCreateDialog";
@@ -48,6 +49,7 @@ export function ProjectsWorkspace() {
 
 export function ProjectDialogsHost() {
   const projects = useProjects();
+  runSetupScriptsOfNewChats();
   return (
     <>
       <Show when={projects.createOpen()}>

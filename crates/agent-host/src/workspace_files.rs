@@ -7,17 +7,14 @@
 //! the error that `runCauseEffect` throws in Electron: the cause (a Node file error with its `code`, or an `Error` with a
 //! catalog text), so the dependent shows the same message and reference.
 //!
-//! Stand-ins (the parts of the TS app that the Rust host does not have yet, each with the TS answer of an app without
-//! it): the project of an agent (`agentProjectContext`: none, as before the projects set their source; so the working
-//! folder is the agent workspace and the lock follows `access`), and the file history of the turns
-//! (`fileHistory.paths` / `folders`: none, as for a thread with no shell steps yet). The channel folders of an agent
-//! (`ChannelStore.memberFolders`) come from the app database (`codebot_workspace::channel_folders`).
+//! The folders of an agent are the ones of its sessions ([`crate::engine_routes::workspace`]): an agent in a project works
+//! in the folder of the project, so a relative path in its answer starts there.
 pub mod node_path;
 
+use crate::engine_routes::workspace::{agent_working_directory, effective_agent_folders};
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::texts::{Param, text, text_with};
-use codebot_db::endpoints::MainDb;
 use codebot_runtime::js_text::js_trim;
 use icu_collator::options::CollatorOptions;
 use icu_collator::{Collator, CollatorBorrowed};
@@ -27,7 +24,7 @@ use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::fs::Metadata;
 use std::io;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use std::time::UNIX_EPOCH;
 
 /// `WORKSPACE_DIRECTORY_LIMIT` of `packages/contracts/src/ipc-attachments.ts`.
@@ -682,11 +679,11 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> AgentResult<T> + Sen
     tokio::task::spawn_blocking(work).await.map_err(|error| AgentError::new(error.to_string()))?
 }
 
-/// The agent of a local workspace call (`#agentForFile(agentId)`) and what `localWorkspaceAccess(agent)` needs.
+/// The agent of a local workspace call (`#agentForFile(agentId)`) with `localWorkspaceAccess(agent)`.
 struct LocalAgent {
     agent: WorkspaceAgent,
-    additional_folders: Vec<String>,
-    db: Arc<MainDb>,
+    thread_id: Option<String>,
+    access: PathOptions,
     home: String,
 }
 
@@ -694,36 +691,18 @@ impl LocalAgent {
     /// `#agentForFile(agentId)`: `Unknown agent: <id>` when the store does not have it.
     fn find(host: &AgentHost, agent_id: &str) -> AgentResult<Self> {
         let store = host.store()?;
-        let Some(agent) = store.get(agent_id) else {
+        let Some(agent) = store.get(agent_id).map(Value::Object) else {
             return Err(AgentError::new(text_with("error.agent.unknown", &[("id", Param::Text(agent_id))])));
         };
-        let string = |key: &str| agent.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
-        let workspace_path = string("workspacePath");
-        let additional_folders = agent
-            .get("additionalFolders")
-            .and_then(Value::as_array)
-            .map(|folders| folders.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-            .unwrap_or_default();
+        let workspace_path = agent["workspacePath"].as_str().unwrap_or_default().to_owned();
+        let working_directory = agent_working_directory(host, &agent).as_str().unwrap_or(&workspace_path).to_owned();
+        let folders = effective_agent_folders(host, &agent).iter().filter_map(Value::as_str).map(str::to_owned).collect();
         Ok(Self {
-            // `agentWorkingDirectory(agent)` without a project: the workspace.
-            agent: WorkspaceAgent { id: string("id"), working_directory: workspace_path.clone(), workspace_path },
-            additional_folders,
-            db: Arc::clone(host.main_db()),
+            agent: WorkspaceAgent { id: agent_id.to_owned(), workspace_path, working_directory },
+            thread_id: agent["threadId"].as_str().map(str::to_owned),
+            access: renderer_options(folders),
             home: host.home().to_string_lossy().into_owned(),
         })
-    }
-
-    /// `localWorkspaceAccess(agent)`: `{ allowOutside: !lockEnforced(agent), allowedRoots: effectiveAgentFolders(agent) }`,
-    /// where the folders are the project folders (none), the extra folders and the channel folders. Blocks.
-    fn access(&self) -> PathOptions {
-        let mut folders: Vec<String> = Vec::new();
-        let channel = channel_folders_of(&self.db, &self.agent.id);
-        for folder in self.additional_folders.iter().cloned().chain(channel) {
-            if !folders.contains(&folder) {
-                folders.push(folder);
-            }
-        }
-        renderer_options(folders)
     }
 }
 
@@ -732,19 +711,6 @@ impl LocalAgent {
 /// !lockEnforced`; the agent's own file tools keep that). An agent's file that lies elsewhere is not shown by path.
 fn renderer_options(allowed_roots: Vec<String>) -> PathOptions {
     PathOptions { allow_outside: false, allowed_roots, ..PathOptions::default() }
-}
-
-/// `ChannelStore.memberFolders(agentId)`, read from the app database (the agent store opened it at its start). A
-/// database that is not open gives none, as a channel store with no channels.
-fn channel_folders_of(db: &MainDb, agent_id: &str) -> Vec<String> {
-    match db.with_db(|db| codebot_workspace::channel_folders::channel_member_folders(db.connection())) {
-        Some(Ok(mut folders)) => folders.remove(agent_id).unwrap_or_default(),
-        Some(Err(error)) => {
-            tracing::warn!(%error, "Could not read the channel folders of an agent.");
-            Vec::new()
-        }
-        None => Vec::new(),
-    }
 }
 
 /// `AgentService.resolveSharedFile(inputPath, { allowDirectory, followLinks })`.
@@ -771,13 +737,19 @@ pub async fn local_workspace_file(
     input_path: &str,
     exact_path: bool,
 ) -> AgentResult<Value> {
-    let local = LocalAgent::find(host, agent_id)?;
+    let LocalAgent { agent, thread_id, access, home } = LocalAgent::find(host, agent_id)?;
+    let options = if exact_path {
+        PathOptions { exact_path, ..access }
+    } else {
+        PathOptions {
+            file_history: host.file_history().paths(agent_id, thread_id.as_deref()),
+            work_folders: host.file_history().folders(agent_id, thread_id.as_deref()),
+            ..access
+        }
+    };
     let input_path = input_path.to_owned();
     blocking(move || {
-        // Not exact: also the files and folders of the thread's shell steps (`fileHistory`: none yet, see the module
-        // docs).
-        let options = PathOptions { exact_path, ..local.access() };
-        resolve_workspace_file(&local.agent, &input_path, &options, &local.home)
+        resolve_workspace_file(&agent, &input_path, &options, &home)
             .map(|file| file.to_value())
             .map_err(AgentError::from)
     })
@@ -789,7 +761,7 @@ pub async fn local_workspace_directory(host: &AgentHost, agent_id: &str, input_p
     let local = LocalAgent::find(host, agent_id)?;
     let input_path = input_path.to_owned();
     blocking(move || {
-        list_workspace_directory(&local.agent, &input_path, &local.access(), &local.home).map_err(AgentError::from)
+        list_workspace_directory(&local.agent, &input_path, &local.access, &local.home).map_err(AgentError::from)
     })
     .await
 }

@@ -170,3 +170,10 @@
 - When Workflows or Threads cannot load, the page says why and has "Try again". Before, the page stayed empty.
 - When Schedule cannot load, the message is a small bar. Before, it filled the page.
 - An error message of the server settings has a full background, so that you can read it.
+- While an agent replies, its open settings stay as they are. Before, the app read the storage, the browser profile and
+  the permissions again at each step of the reply, and these rows could go away and come back.
+- When the Vault, the browser profiles or the members of a server cannot load, the page says so and has "Try again".
+  Before, it looked empty, or it said "No members match this search".
+- On a slow connection, the Library and the server settings show that they load. Before, they looked empty.
+- With "Reduce motion" on, the next date of a routine shows completely. Before, its end could be cut.
+- After you delete a routine, no error message shows. The history of a routine shows only its own runs.

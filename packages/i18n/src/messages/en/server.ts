@@ -523,6 +523,7 @@ export const messages = defineMessages("server", {
   "server.members.limitCount": { other: "{count} of {limit} members" },
   "server.members.search": "Search members",
   "server.members.noMatch": "No members match this search.",
+  "server.members.loadFailed": "The members could not load.",
   "server.members.inactiveTitle": "Inactive members",
   "server.members.inactiveDescription": "Remove an inactive member before inviting them again.",
   "server.members.actionsFor": "Actions for {name}",

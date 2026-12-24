@@ -657,6 +657,7 @@ fn register_hooks(host: &Arc<AgentHost>) {
         let start = request.arg(1);
         let picked_at = start.get("pickedAt").and_then(Value::as_f64).unwrap_or(0.0) as i64;
         let provider_start_ms = start.get("providerStartMs").and_then(Value::as_f64).map(|ms| ms as i64);
+        crate::plan_mode::turn_starts(host, &ids);
         host.turns().deliveries_starting(host, &ids, picked_at, provider_start_ms);
         Ok(Value::Null)
     }));

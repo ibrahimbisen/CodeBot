@@ -129,7 +129,7 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
             let params = request.arg(first + 1).clone();
             Ok((client, method, params, timeout_of(request.arg(first + 2))))
         });
-        let (client, method, params, timeout) = match read {
+        let (client, method, mut params, timeout) = match read {
             Ok(read) => read,
             Err(error) => return Answer::Now(Err(error)),
         };
@@ -137,6 +137,9 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
             Ok(runtime) => runtime,
             Err(error) => return Answer::Now(Err(error)),
         };
+        if method == "turn/start" {
+            crate::plan_mode::prepare_turn(host, runtime.provider(), &mut params);
+        }
         Answer::Later(Box::pin(async move {
             working_folder_check(&method, &params).await?;
             runtime.request(&method, params, timeout).await.map_err(|failure| failure.port_text(runtime.provider()))

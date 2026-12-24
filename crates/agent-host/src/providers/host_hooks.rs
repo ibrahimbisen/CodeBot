@@ -8,8 +8,8 @@
 //! The hooks that ask the state answer at once from any thread. The hooks that change the state run their work on the
 //! agent thread ([`AgentHost::spawn`], or [`AgentHost::run`] when the runtime waits for them).
 //!
-//! Not in the host yet (each step logs nothing and is skipped; the owners are in `status/agent-prov.md`):
-//! `#boot.backfillProviderHistory()` and `compactThreadEvents()` (AGENT-ENGINES), `#warmGenerations.ownerStopped`
+//! Not in the host (each step logs nothing and is skipped; the owners are in `status/agent-prov.md`):
+//! `#boot.backfillProviderHistory()` ([`crate::engine_routes::backfill`]), `#warmGenerations.ownerStopped`
 //! (RT-WIRE3) and `#profileClients.usesProvider` (none: no profile client in the host). The custom endpoint hooks
 //! (`captureConfigRevision`, `endpointsPending`, `onModelsRelisted`, `onProviderActivated`) are
 //! [`crate::custom_endpoints`].
@@ -116,6 +116,7 @@ async fn providers_ready(host: &Arc<AgentHost>) -> AgentResult<()> {
         tracing::warn!(error = %failure.message, "The open channel work could not be settled.");
     }
     crate::channel_routines::reconcile_all(host);
+    crate::engine_routes::backfill::start_event_compaction(host);
     let ids: Vec<String> = agents(host).iter().map(id_of).collect();
     crate::engine_routes::drain::schedule_drains(host, &ids);
     for agent_id in host.mailbox().with(|store| store.agents_with_edit_holds()) {
