@@ -86,3 +86,5 @@
   5 seconds, also on a joined computer.
 - When you restart another computer while it works, the message names the work in plain words. Before, it showed
   internal names like "agent-turn".
+- "Provider settings" in the settings of an agent stay up to date while they are open, for example after a change on
+  another computer. Before, they showed the old value until you opened them again.
