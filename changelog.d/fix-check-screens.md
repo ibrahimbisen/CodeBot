@@ -56,7 +56,7 @@
 - "Show all" no longer appears below a text that is already complete.
 - The text of small buttons has its small size again, for example in the CRM, the Library, the Marketplace and
   My computers.
-- You can drag files from the Finder into a chat again, files into a page of the browser, and folders into the folders
-  of an agent. Before, the app showed an error.
+- You can drag files from the Finder into a chat again, also into a side chat and a workflow, files into a page of the
+  browser, and folders into the folders of an agent. Before, the app showed an error or took an empty file.
 - A file of more than about 12 MB that you add to a chat with the + button gets in. Before, the app said that the
   frame was too large.

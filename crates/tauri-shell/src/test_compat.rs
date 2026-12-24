@@ -4,7 +4,7 @@
 //! - `shell_test_drag`: a drag that comes from outside the app, with files or a plain text, given to the calling web
 //!   view's drag destination methods with a test `NSDraggingInfo` on a private pasteboard. No drag session starts and
 //!   the pointer is not used, so a run never moves anything on the user's screen. A file drop goes the real way (wry's
-//!   handler, the `tauri://drag-*` events, the shim and `shell_drop_path_kinds`); a text goes to WebKit.
+//!   handler, the `tauri://drag-*` events, the shim and `shell_drop_entries`); a text goes to WebKit.
 //! - `shell_test_appearance`: the app's appearance (dark, light or the system's), for the walk's dark screens.
 //! - [`pick_answer`]: the answer of `shell_pick_color` in the test mode (`CODEBOT_SHELL_TEST_PICK_COLOR`).
 use std::path::PathBuf;

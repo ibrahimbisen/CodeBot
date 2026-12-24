@@ -173,6 +173,7 @@ void (async () => {
         type: event.type,
         inPanel: panel.contains(event.target),
         names: [...(event.dataTransfer?.files ?? [])].map((file) => file.name).join(),
+        sizes: [...(event.dataTransfer?.files ?? [])].map((file) => file.size).join(),
         kinds: [...(event.dataTransfer?.items ?? [])].map((item) => item.kind).join(),
         folders:
           event.type === "drop"
@@ -204,6 +205,7 @@ void (async () => {
         drops.length !== 1 ||
         !drops[0].inPanel ||
         drops[0].names !== "notes.md,pic.png" ||
+        drops[0].sizes !== "5,5" ||
         drops[0].kinds !== "file,file"
       )
         throw new Error(`drop events: ${JSON.stringify(drops)}`);
@@ -219,7 +221,7 @@ void (async () => {
       const folderDrop = seen.filter((event) => event.type === "drop")[1];
       if (folderDrop?.names !== "project,notes.md" || folderDrop.folders !== "true,false")
         throw new Error(`a folder drop reads as ${JSON.stringify(folderDrop)}`);
-      const asked = tauri.invokes.filter((entry) => entry.cmd === "shell_drop_path_kinds");
+      const asked = tauri.invokes.filter((entry) => entry.cmd === "shell_drop_entries");
       if (asked.length !== 2 || asked[1].args.paths.join() !== mixed.join())
         throw new Error(`folder questions to the shell: ${JSON.stringify(asked)}`);
       if (active()) throw new Error("the drop overlay stayed after the folder drop");
