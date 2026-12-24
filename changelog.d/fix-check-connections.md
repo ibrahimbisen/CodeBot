@@ -84,3 +84,5 @@
   reply.
 - The Files panel knows a new agent, and a folder that you just added, at once. Before, it could give an error for up to
   5 seconds, also on a joined computer.
+- When you restart another computer while it works, the message names the work in plain words. Before, it showed
+  internal names like "agent-turn".
