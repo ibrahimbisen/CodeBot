@@ -74,6 +74,36 @@ describe("pointer forwarding of the Windows overlay windows", () => {
     expect(seen).toEqual(["span:pointerleave", "span:mouseleave"]);
   });
 
+  it("applies the hover rules of the page, also when its window is not the active one", () => {
+    const { outer, inner, other } = tree();
+    const style = document.createElement("style");
+    style.textContent = "@media all { div:hover button { cursor: pointer } }";
+    document.head.append(style);
+    const media = style.sheet?.cssRules[0];
+    const applies = () => {
+      const rule = media instanceof CSSMediaRule ? media.cssRules[0] : undefined;
+      return rule instanceof CSSStyleRule && inner.matches(rule.selectorText);
+    };
+    const at = vi.fn<(x: number, y: number) => Element | null>(() => inner);
+    document.elementFromPoint = at;
+    installPointerForward();
+    expect(applies()).toBe(false);
+
+    window.__codebotOverlayPointer?.(10, 12, true);
+    expect(applies()).toBe(true);
+
+    at.mockReturnValue(other);
+    window.__codebotOverlayPointer?.(40, 12, true);
+    expect(applies()).toBe(false);
+
+    at.mockReturnValue(outer);
+    window.__codebotOverlayPointer?.(12, 12, true);
+    expect(applies()).toBe(true);
+    window.__codebotOverlayPointer?.(-1, -1, false);
+    expect(applies()).toBe(false);
+    style.remove();
+  });
+
   it("gives the events client coordinates", () => {
     const { inner } = tree();
     document.elementFromPoint = () => inner;
