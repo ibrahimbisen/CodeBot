@@ -48,6 +48,13 @@ describe("the Electron shim of the Tauri shell", () => {
     expect(invoke).toHaveBeenCalledWith("ipc_invoke", { channel: "explorer:list", args: [{ serverId: "local" }, 2] });
   });
 
+  it("gives a dropped file the id that the shell made for it, without a call to a channel", async () => {
+    const invoke = vi.fn(() => Promise.reject("channel not implemented in the Rust shell: app:grant-file"));
+    installTauri(invoke);
+    await expect(ipcRenderer.invoke("app:grant-file", "obc-file:1a2b")).resolves.toBe("obc-file:1a2b");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("rejects like Electron, so the renderer's error text rules keep working", async () => {
     installTauri(() => Promise.reject("serverId is required."));
     const error = await ipcRenderer.invoke("storage:get-machine-load", {}).catch((e: unknown) => e);
@@ -280,6 +287,32 @@ describe("the Electron shim of the Tauri shell", () => {
         { name: "image.png", mimeType: "image/png", size: big.length },
         { name: "b.png", mimeType: "image/png", size: 3 },
       ],
+    });
+  });
+
+  it("sends a big chosen file to attachment_import_data too, and a dropped file by its id", async () => {
+    const answer = [{ id: "a1", name: "film.mov", size: BIG_IMPORT_BYTES + 1 }];
+    const invoke = vi.fn<Invoke>(() => Promise.resolve(answer));
+    installTauri(invoke);
+    const bytes = new Uint8Array(BIG_IMPORT_BYTES + 1).fill(7);
+    const film = { name: "film.mov", mimeType: "video/quicktime", bytes };
+    const chosen = { serverId: "server-2", payload: { paths: [], data: [film], requestId: "r1" } };
+    await expect(ipcRenderer.invoke("agent:import-attachments", chosen)).resolves.toEqual(answer);
+    const [command, body, options] = invoke.mock.calls[0] ?? [];
+    expect(command).toBe("attachment_import_data");
+    if (!(body instanceof Uint8Array)) throw new Error("the body must be the raw bytes");
+    expect(body.length).toBe(bytes.length);
+    const header =
+      isDynamicRecord(options) && isDynamicRecord(options.headers) ? options.headers["x-codebot-import"] : "";
+    expect(JSON.parse(decodeURIComponent(String(header)))).toEqual({
+      serverId: "server-2",
+      files: [{ name: "film.mov", mimeType: "video/quicktime", size: bytes.length }],
+    });
+    const dropped = { serverId: "local", payload: { paths: ["obc-file:1"], data: [], requestId: "r2" } };
+    await ipcRenderer.invoke("agent:import-attachments", dropped);
+    expect(invoke).toHaveBeenLastCalledWith("ipc_invoke", {
+      channel: "agent:import-attachments",
+      args: encodeBytes([dropped]),
     });
   });
 

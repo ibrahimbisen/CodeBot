@@ -223,7 +223,7 @@ async fn run(env: &HostEnv, params: &Value, sender: &str) -> Result<Value, Strin
         "uninstall_skill" => {
             let target = target_agent(env, input.get("agentId").and_then(Value::as_str), sender)?;
             let skill_id = input.get("skillId").and_then(Value::as_str).unwrap_or_default().to_string();
-            let installed = app(env, "skills:list-installed", json!({ "agentId": target })).await?;
+            let installed = app(env, "skills:list-installed", json!(target)).await?;
             let installed = installed.as_array().cloned().unwrap_or_default();
             keep_skill_ids_readable(&installed);
             let found = installed.iter().any(|skill| {
