@@ -1,7 +1,7 @@
+import { PoolOrderPrompt } from "@codebot/ui/components/PoolOrderPrompt";
 import type { ProviderAccountActions } from "@codebot/ui/components/provider-accounts";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
-import { PoolOrderPrompt } from "../../../../../packages/ui/src/components/PoolOrderPrompt";
 
 const accounts = [
   { id: "default", label: "Private", email: "ada@example.com", state: "connected" as const, message: null },

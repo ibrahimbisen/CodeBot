@@ -19,8 +19,13 @@ export interface PoolOrderPromptProps {
   /** The person opened it to change the order. */
   open?: boolean | undefined;
   onClose?: (() => void) | undefined;
+  /** The one of the whole window: it asks only while no page with the accounts shows its own. */
+  fallback?: boolean | undefined;
   onError: (error: unknown) => void;
 }
+
+// How many prompts of pages are mounted.
+const [inPlace, setInPlace] = createSignal(0);
 
 /**
  * "Which account should be used first?". It opens by itself while the server asks (after a further account was added),
@@ -37,7 +42,15 @@ export function PoolOrderPrompt(props: PoolOrderPromptProps) {
       if (!ask) setAnswered(false);
     },
   );
-  const open = () => Boolean(props.open) || (asked() && !answered());
+  createEffect(
+    () => Boolean(props.fallback),
+    (fallback) => {
+      if (fallback) return;
+      setInPlace((count) => count + 1);
+      return () => setInPlace((count) => count - 1);
+    },
+  );
+  const open = () => Boolean(props.open) || (asked() && !answered() && !(props.fallback && inPlace() > 0));
   const answer = (enabled: boolean, order?: readonly string[]) => {
     setAnswered(true);
     props.onClose?.();

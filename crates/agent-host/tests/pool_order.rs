@@ -41,6 +41,8 @@ struct Provider {
     readings: Mutex<HashMap<String, (f64, f64)>>,
     /// The accounts whose next turns fail at a usage limit, with the reset time that the limit names.
     limited: Mutex<HashMap<String, f64>>,
+    /// The accounts whose turns run a command before they reach their limit.
+    works_first: Mutex<HashSet<String>>,
     signed_out: Mutex<HashSet<String>>,
     /// The account of each turn that was started, in order.
     turns: Mutex<Vec<String>>,
@@ -60,6 +62,7 @@ impl FakeCodex {
         let sender = self.sender.clone();
         let account = self.account.clone();
         let limit = lock(&self.provider.limited).get(&account).copied();
+        let works_first = lock(&self.provider.works_first).contains(&account);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
             let note = |method: &str, params: Value| {
@@ -67,6 +70,15 @@ impl FakeCodex {
             };
             note("turn/started", json!({ "threadId": thread, "turn": { "id": turn } }));
             if limit.is_some() {
+                if works_first {
+                    let command = json!({ "type": "commandExecution", "id": format!("cmd-{turn}"), "command": "ls",
+                        "status": "completed", "exitCode": 0, "aggregatedOutput": "" });
+                    note("item/started", json!({ "threadId": thread, "turnId": turn, "item": command }));
+                    note("item/completed", json!({ "threadId": thread, "turnId": turn, "item": command }));
+                }
+                // As Codex does: the reading that is used up comes before the error.
+                let used = json!({ "usedPercent": 100.0, "windowDurationMins": 10_080, "resetsAt": limit });
+                note("account/rateLimits/updated", json!({ "rateLimits": { "limitId": "codex", "primary": null, "secondary": used } }));
                 let error = json!({ "message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded" });
                 note("error", json!({ "threadId": thread, "turnId": turn, "willRetry": false, "error": error }));
                 note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "failed", "error": error } }));
@@ -430,8 +442,9 @@ async fn a_turn_at_a_limit_goes_on_with_the_next_account() {
     assert_eq!(world.answered(agent, 2).await, vec![second.clone(), "default".to_string()]);
     assert_eq!(*lock(&world.provider.turns), vec![second.clone(), second.clone(), "default".to_string()]);
 
-    // Also the second: the third takes it. The account that needs a sign-in is skipped.
+    // Also the second, after its turn already ran a command: the third goes on with the message.
     lock(&world.provider.limited).insert("default".into(), SOON_RESET);
+    lock(&world.provider.works_first).insert("default".into());
     world.send(agent, "three").await;
     assert_eq!(world.answered(agent, 3).await.last(), Some(&third));
 
@@ -444,6 +457,8 @@ async fn a_turn_at_a_limit_goes_on_with_the_next_account() {
     assert_eq!(world.answers(agent).await.len(), 3);
     let waiting = world.host.mailbox().with(|mailbox| mailbox.next_queued(agent, None)).ok().flatten();
     assert!(waiting.is_some(), "the message stays queued");
+    let snapshot = world.client.call("agent:get-runtime-snapshot", Value::Null).await;
+    assert_eq!(snapshot["usageLimits"][0]["resetsAt"].as_f64(), Some(SOON_RESET), "the first reset: {snapshot}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
