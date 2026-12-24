@@ -119,3 +119,4 @@
   cover them.
 - When an agent sends a form, the chat list and the notification show the title of the form, not only the name of its
   first field.
+- In a long chat, no empty space or covered message shows near a question or an approval after the start of the app.
