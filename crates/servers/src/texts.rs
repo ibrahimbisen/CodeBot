@@ -73,6 +73,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("error.storage.unreadableFile", "CodeBot cannot read {path}. The file is damaged."),
     ("error.team.agentNotificationLevelsUnsupported", "This server cannot keep your own notification level for each agent. Update CodeBot on the computer that runs it."),
     ("error.team.agentSettingsUnsupported", "Agent settings are not supported by this connection."),
+    ("error.team.avatarType", "Choose a PNG, JPEG, or WebP image."),
     ("error.team.channelPictureUnsupported", "Channel pictures are not supported by this connection."),
     ("error.team.hostUpdateRequired", "Update CodeBot on the host before connecting."),
     ("error.team.ownerTransferUnsupported", "Transferring ownership is not supported by this server."),
