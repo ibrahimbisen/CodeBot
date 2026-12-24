@@ -101,3 +101,5 @@
   still showed "Restarting…".
 - "New server on another computer" now says that a Linux server runs an older version of CodeBot that gets no newer
   versions for now. Before, you only saw this after the installation.
+- When the computer wakes from sleep, messages from Slack, Telegram, Discord and WhatsApp reach your agents at once.
+  Before, the app first had to notice that the old connections were dead, which could take a minute or more.
