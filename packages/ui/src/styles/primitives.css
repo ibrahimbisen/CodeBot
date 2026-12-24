@@ -130,12 +130,15 @@
 :where(.ui-button-size-xs) {
   height: var(--codebot-control-xs);
   padding-inline: var(--codebot-space-2);
-  font-size: var(--codebot-text-sm);
 }
 
 :where(.ui-button-size-sm) {
   height: var(--codebot-control-md);
   padding-inline: var(--codebot-space-3);
+}
+
+.ui-button-size-xs,
+.ui-button-size-sm {
   font-size: var(--codebot-text-sm);
 }
 

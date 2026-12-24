@@ -123,6 +123,7 @@ export { default as LogIn } from "lucide-solid/icons/log-in";
 export { default as LogOut } from "lucide-solid/icons/log-out";
 export { default as Mail } from "lucide-solid/icons/mail";
 export { default as MapIcon } from "lucide-solid/icons/map";
+export { default as MapPin } from "lucide-solid/icons/map-pin";
 export { default as Maximize2 } from "lucide-solid/icons/maximize-2";
 export { default as Megaphone } from "lucide-solid/icons/megaphone";
 export { default as MemoryStick } from "lucide-solid/icons/memory-stick";
