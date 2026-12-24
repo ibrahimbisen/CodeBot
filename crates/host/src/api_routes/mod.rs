@@ -199,7 +199,7 @@ impl<'a> RouteRequest<'a> {
 
     /// The raw body (an upload); `None` when it was larger than the server reads.
     pub fn raw_body(&self) -> Option<&[u8]> {
-        self.request.body.as_deref()
+        self.request.body.as_deref().filter(|_| !self.request.too_large)
     }
 
     /// `readJson(request)`.

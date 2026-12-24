@@ -751,6 +751,11 @@ async fn the_chat_of_a_joined_server_takes_pages_files_message_ids_and_previews(
         assert_eq!((status, &draft["name"], &draft["mimeType"], &draft["size"]), (201, &json!(name), &json!(mime), &json!(4)));
     }
 
+    let too_large = vec![0_u8; 100 * 1024 * 1024 + 1];
+    let refused = json!({ "error": text("error.remote.fileTooLarge") });
+    assert_eq!(member.send("POST", "/v1/attachments?name=film.mp4", &too_large).await, (413, refused), "no other file in its place");
+    drop(too_large);
+
     let message = json!({ "text": "Hi", "clientMessageId": "client-1" });
     assert_eq!(member.post("/v1/agents/quiet/messages", message.clone()).await.0, 202, "a hidden agent still works");
     assert_eq!(world.last("agent:send-message")["clientMessageId"], "client-1");
