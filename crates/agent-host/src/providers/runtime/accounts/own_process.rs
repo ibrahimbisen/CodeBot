@@ -33,10 +33,6 @@ fn folder_inside(root: &str, path: &str) -> bool {
     path.strip_prefix(trimmed).is_some_and(|rest| rest.starts_with(['/', '\\']))
 }
 
-fn texts(values: Vec<Value>) -> Vec<String> {
-    values.into_iter().filter_map(|value| value.as_str().map(str::to_string)).filter(|value| !value.is_empty()).collect()
-}
-
 impl ProviderRuntime {
     fn agent_host(&self) -> Option<Arc<AgentHost>> {
         self.host.read().unwrap_or_else(PoisonError::into_inner).upgrade()
@@ -63,19 +59,9 @@ impl ProviderRuntime {
                 ..ProcessConfinement::default()
             };
         };
-        use crate::engine_routes::workspace as ws;
-        let lock = ws::agent_folder_lock(&host, agent, &shared);
         ProcessConfinement {
-            writable_roots: texts(ws::workspace_writable_roots(&host, agent, &shared)),
-            excluded_folders: texts(ws::workspace_excluded_folders(&host, agent)),
-            strict: lock.as_ref().and_then(|lock| lock.get("level")).and_then(Value::as_str) == Some("strict"),
-            readable_folders: lock.as_ref().map(|lock| strings(lock.get("readOnlyFolders"))).unwrap_or_default(),
             container: self.provider_lock(agent).and_then(|lock| lock.container),
-            private_temporary_folder: lock
-                .as_ref()
-                .and_then(|lock| lock.get("privateTemporaryFolder"))
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            ..ProcessConfinement::of_agent(&host, agent, &shared)
         }
     }
 

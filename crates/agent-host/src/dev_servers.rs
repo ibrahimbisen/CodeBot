@@ -1,5 +1,7 @@
 use crate::background_processes::AGENT_PROCESS_VARIABLE;
-use codebot_bridge::paths;
+use crate::providers::confinement::{ProcessConfinement, StatePaths, confine_spawn_target};
+use codebot_bridge::{paths, process};
+use codebot_providers::process::SpawnTarget;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -40,6 +42,8 @@ pub struct Launch {
     pub script_id: Option<String>,
     /// The page to open, such as `/server-plan/`. `None` infers it from the command and the folder.
     pub path: Option<String>,
+    /// The sandbox of a command that an agent with limits started, also when somebody restarts it.
+    pub confinement: Option<ProcessConfinement>,
 }
 
 struct Server {
@@ -76,6 +80,8 @@ struct SavedServer {
     pid: u32,
     ports: Vec<u16>,
     started_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    confinement: Option<ProcessConfinement>,
 }
 
 /// Where the page of a server comes from, weakest first.
@@ -95,6 +101,10 @@ enum PathSource {
 impl Server {
     fn running(&self) -> bool {
         matches!(self.status, "starting" | "running")
+    }
+
+    fn runs(&self, command: &str, cwd: &str) -> bool {
+        self.running() && self.launch.cwd == cwd && self.launch.command == command
     }
 
     fn info(&self, id: &str) -> Value {
@@ -144,6 +154,16 @@ pub fn dev_servers() -> &'static DevServers {
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| u64::try_from(time.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// The shell command of an agent with limits, in the sandbox of its folders.
+fn confined_shell(launch: &Launch, confinement: &ProcessConfinement) -> std::io::Result<std::process::Command> {
+    let shell = SpawnTarget { command: "/bin/sh".into(), args: vec!["-c".into(), launch.command.clone()], windows_verbatim: false };
+    let target = confine_spawn_target(shell, confinement, &StatePaths::default()).map_err(std::io::Error::other)?;
+    let mut command = std::process::Command::new(target.command);
+    process::hide_console(&mut command);
+    command.args(target.args).current_dir(paths::simplified(Path::new(&launch.cwd)));
+    Ok(command)
 }
 
 fn within(cwd: &str, folder: &str) -> bool {
@@ -508,6 +528,7 @@ impl DevServers {
                     pid: server.pid?,
                     ports: server.ports.clone(),
                     started_at: server.started_at,
+                    confinement: server.launch.confinement.clone(),
                 })
             })
             .collect();
@@ -558,6 +579,7 @@ impl DevServers {
                     agent_id: entry.agent_id,
                     script_id: entry.script_id,
                     path: None,
+                    confinement: entry.confinement,
                 };
                 let path_source = match (&entry.path, entry.pinned) {
                     (None, _) => PathSource::None,
@@ -652,6 +674,23 @@ impl DevServers {
         Some(log[cut..].to_string())
     }
 
+    /// How a server was started, `None` for an unknown one.
+    pub fn launch_of(&self, id: &str) -> Option<Launch> {
+        self.lock().get(id).map(|server| server.launch.clone())
+    }
+
+    /// Sets the sandbox that the next start of a server gets.
+    pub fn confine(&self, id: &str, confinement: Option<ProcessConfinement>) {
+        if let Some(server) = self.lock().get_mut(id) {
+            server.launch.confinement = confinement;
+        }
+    }
+
+    /// True when `command` runs in `cwd` already, so that [`DevServers::start`] starts nothing.
+    pub fn runs(&self, command: &str, cwd: &str) -> bool {
+        self.lock().values().any(|server| server.runs(command, cwd))
+    }
+
     pub async fn start(&'static self, launch: Launch) -> Result<Value, String> {
         let launch = validate_launch(launch)?;
         let explicit = launch.path.clone();
@@ -659,9 +698,7 @@ impl DevServers {
             let mut servers = self.lock();
             servers
                 .iter_mut()
-                .find(|(_, server)| {
-                    server.running() && server.launch.cwd == launch.cwd && server.launch.command == launch.command
-                })
+                .find(|(_, server)| server.runs(&launch.command, &launch.cwd))
                 .map(|(id, server)| {
                     if explicit.is_some() {
                         server.path.clone_from(&explicit);
@@ -710,7 +747,10 @@ impl DevServers {
     async fn spawn(&'static self, id: &str, generation: u64) {
         let Some(launch) = self.lock().get(id).map(|server| server.launch.clone()) else { return };
         let path = paths::search_path(&crate::providers::cli::login_search_path().await);
-        let command = paths::shell_command(&launch.command, Path::new(&launch.cwd));
+        let command = match &launch.confinement {
+            Some(confinement) => confined_shell(&launch, confinement),
+            None => paths::shell_command(&launch.command, Path::new(&launch.cwd)),
+        };
         let mut command = match command {
             Ok(command) => tokio::process::Command::from(command),
             Err(error) => return self.fail_start(id, generation, &error),
@@ -1298,6 +1338,22 @@ async fn listening_ports(root: u32) -> Option<Vec<u16>> {
 
 #[cfg(test)]
 mod tests {
+    use super::{ProcessConfinement, SavedServer};
+    use serde_json::json;
+
+    #[test]
+    fn a_saved_server_keeps_the_sandbox_of_its_agent() {
+        let old = json!({ "id": "dev-1", "name": "web", "command": "npm run dev", "cwd": "/shop", "agentId": "a1", "scriptId": null,
+            "path": null, "pinned": false, "pid": 7, "ports": [], "startedAt": 1 });
+        let mut server: SavedServer = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(server.confinement, None);
+        assert_eq!(serde_json::to_value(&server).unwrap(), old);
+        let confinement = ProcessConfinement { writable_roots: vec!["/shop".into()], strict: true, ..ProcessConfinement::default() };
+        server.confinement = Some(confinement.clone());
+        let saved: SavedServer = serde_json::from_value(serde_json::to_value(&server).unwrap()).unwrap();
+        assert_eq!(saved.confinement, Some(confinement));
+    }
+
     #[test]
     fn netstat_rows_give_the_listening_ports_of_the_tree() {
         let text = "\r\n  Proto  Local Address          Foreign Address        State           PID\r\n  \

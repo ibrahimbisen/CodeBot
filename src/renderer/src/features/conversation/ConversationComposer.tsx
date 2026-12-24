@@ -237,15 +237,18 @@ export function ConversationComposer() {
     return agentId && !channel ? { agentId, serverId: props.server?.id ?? LOCAL_SERVER_ID } : undefined;
   });
   const terminalTarget = useConversationTerminal();
-  const scriptsFolder = () => (devServersPort() ? (terminalTarget()?.cwd ?? null) : null);
-  const [editingScripts, setEditingScripts] = createSignal<string | null>(null);
+  const scriptsTarget = () => {
+    const target = devServersPort() ? terminalTarget() : null;
+    return target?.cwd ? { scope: target.scope, folder: target.cwd } : null;
+  };
+  const [editingScripts, setEditingScripts] = createSignal<{ scope: string; folder: string } | null>(null);
   const runScriptsCommand = (text: string): boolean => {
-    const folder = scriptsFolder();
-    if (!folder || editingDeliveryId() || currentDraft().attachments.length > 0 || !isScriptsCommand(text))
+    const target = scriptsTarget();
+    if (!target || editingDeliveryId() || currentDraft().attachments.length > 0 || !isScriptsCommand(text))
       return false;
     updateCurrentDraft({ text: "" });
-    void loadProjectScripts(folder).then(
-      () => setEditingScripts(folder),
+    void loadProjectScripts(target.folder).then(
+      () => setEditingScripts(target),
       (error) => {
         updateCurrentDraft({ text });
         refuseCommand(errorMessage(error, t("panel.devServers.failed")));
@@ -256,7 +259,7 @@ export function ConversationComposer() {
   const slashCommands = createMemo(() => {
     const listed = slash.commands();
     if (listed === undefined) return listed;
-    const commands = scriptsFolder()
+    const commands = scriptsTarget()
       ? withScriptsCommand(listed, scriptsCommandEntry({ description: t("slash.scripts.description") }))
       : listed;
     const withGoal = agentGoal.available()
@@ -839,10 +842,11 @@ export function ConversationComposer() {
     >
       <ComposerBody />
       <Show when={editingScripts()} keyed>
-        {(folder) => (
+        {(target) => (
           <ProjectScriptsDialog
-            folder={folder}
-            scripts={projectScriptsOf(folder)}
+            scope={target.scope}
+            folder={target.folder}
+            scripts={projectScriptsOf(target.folder)}
             onClose={() => setEditingScripts(null)}
           />
         )}
@@ -971,7 +975,9 @@ export function ConversationComposer() {
           <ComposerStackCard when={providerWaitNotice()}>
             {(notice) => <ComposerNotice title={notice().title} body={notice().body} />}
           </ComposerStackCard>
-          <MemberWorkNotice server={props.server} />
+          <Show when={!props.runtime}>
+            <MemberWorkNotice server={props.server} />
+          </Show>
           <ConversationBrowserTabNotice />
           <ComposerStackCard when={textOnlyCustomModel()}>
             {(shown) => (

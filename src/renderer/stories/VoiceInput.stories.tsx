@@ -16,7 +16,7 @@ import {
 } from "../src/features/conversation/conversation-scope";
 import type { ConversationProps } from "../src/features/conversation/conversation-types";
 import { VOICE_LEVEL_COUNT } from "../src/features/conversation/stores/voice-store";
-import { CONVERSATION_STORY_ARGS, StoryAppProviders } from "./conversation-story-support";
+import { CONVERSATION_STORY_ARGS, StoryAppProviders, storyConversationApi } from "./conversation-story-support";
 import { STORY_AGENT_STATUS } from "./fixtures";
 import { createMockCodeBot } from "./mock-codebot";
 
@@ -113,7 +113,7 @@ function VoiceInputComposer(props: { state: VoiceInputState }) {
 function useMockCodeBot() {
   const previousApi = window.codebot;
   const mock = createMockCodeBot();
-  window.codebot = mock.api;
+  window.codebot = storyConversationApi(mock.api);
   onCleanup(() => {
     mock.dispose();
     window.codebot = previousApi;

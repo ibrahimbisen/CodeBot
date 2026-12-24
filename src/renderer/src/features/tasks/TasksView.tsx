@@ -100,6 +100,7 @@ interface TasksViewProps {
   onBack?: (() => void) | undefined;
   source: TasksSource;
   agents: AgentProfile[];
+  hiddenAgentIds?: ReadonlySet<string> | undefined;
   voice?: ((controls: TasksVoiceControls) => TasksVoiceAdapter) | undefined;
   onOpenLink: (url: string) => void;
   onAttachmentAction: (attachment: AttachmentSummary, action: "open" | "reveal" | "download") => void;
@@ -277,8 +278,9 @@ export function TasksView(props: TasksViewProps) {
 
   const savedAgentId = createMemo(() => readAgentSelection(TASK_AGENT_STORAGE_KEY)[props.serverId] ?? "");
   const isListed = (id: string) => props.agents.some((agent) => agent.id === id);
+  const firstAgent = () => props.agents.find((agent) => !props.hiddenAgentIds?.has(agent.id)) ?? props.agents[0];
   const agentId = () =>
-    isListed(state.agentId) ? state.agentId : isListed(savedAgentId()) ? savedAgentId() : (props.agents[0]?.id ?? "");
+    isListed(state.agentId) ? state.agentId : isListed(savedAgentId()) ? savedAgentId() : (firstAgent()?.id ?? "");
   const agentOf = (id: string) => props.agents.find((agent) => agent.id === id);
 
   const tasks = createMemo<AgentTask[]>(() => {

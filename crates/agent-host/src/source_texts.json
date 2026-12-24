@@ -2411,6 +2411,8 @@
  "status.agent.claudeWriteOutside": "Write {path}, outside the agent's workspace, the shared folder and the temporary folders.",
  "status.agent.commandRunning": "Running the {program} command…",
  "status.agent.commandRunningUnnamed": "Running a command…",
+ "status.agent.commandStart": "The command runs in the background until you stop it.",
+ "status.agent.commandStartWithoutLimits": "The command runs in the background until you stop it. This computer has no sandbox for commands, so the folder limits of this agent do not stop it.",
  "status.agent.commitCoAuthorOff": "Stop adding CodeBot as a co-author to the commits of all agents.",
  "status.agent.commitCoAuthorOn": "Add CodeBot as a co-author to the commits of all agents again.",
  "status.agent.compactionContinues": "The connection stopped while the agent compacted its context. The agent continues.",

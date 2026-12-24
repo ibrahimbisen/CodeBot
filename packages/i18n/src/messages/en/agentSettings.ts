@@ -234,8 +234,8 @@ export const messages = defineMessages("agentSettings", {
   "agentSettings.runtime.workspaceEnforcedCommand": "A command that must write outside asks you first.",
   "agentSettings.runtime.workspaceEnforcedClaude":
     "A file edit outside asks you first. A command cannot write outside.",
-  "agentSettings.runtime.workspaceUnlimited":
-    "Computer Use and the CodeBot browser are not limited; you can turn Computer Use off below.",
+  "agentSettings.runtime.workspaceUnlimited": "Computer Use and the CodeBot browser are not limited.",
+  "agentSettings.runtime.workspaceComputerUse": "You can turn Computer Use off below.",
   "agentSettings.computerUse.title": "Computer Use",
   "agentSettings.computerUse.description": "Let this agent control apps on this computer",
   "agentSettings.automation.title": "Local scripts",

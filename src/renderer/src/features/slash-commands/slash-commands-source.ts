@@ -21,9 +21,10 @@ function slashCommandsAffect(change: SlashCommandsChanged, target: SlashCommandT
 function createSlashCommands(target: () => SlashCommandTarget | undefined) {
   const [commands, setCommands] = createSignal<SlashCommandEntry[] | undefined>(undefined);
   let request = 0;
+  const api = window.codebot?.slashCommands;
   const load = (current: SlashCommandTarget) => {
     const own = ++request;
-    window.codebot.slashCommands
+    api
       .list(
         { agentId: current.agentId, ...(current.taskId === undefined ? {} : { taskId: current.taskId }) },
         current.serverId,
@@ -39,13 +40,13 @@ function createSlashCommands(target: () => SlashCommandTarget | undefined) {
   };
   createEffect(target, (current) => {
     request += 1;
-    if (!current) {
+    if (!current || !api) {
       setCommands(undefined);
       return undefined;
     }
     load(current);
     if (current.serverId !== LOCAL_SERVER_ID) return undefined;
-    return window.codebot.slashCommands.onChanged((change) => {
+    return api.onChanged((change) => {
       if (slashCommandsAffect(change, current)) load(current);
     });
   });

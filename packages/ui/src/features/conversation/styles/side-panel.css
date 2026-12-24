@@ -456,6 +456,10 @@
   visibility: hidden;
 }
 
+.side-panel-docked .file-preview-content {
+  background: transparent;
+}
+
 .side-panel-docked > .file-preview-panel.t-panel-slide {
   transition: none;
 }

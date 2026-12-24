@@ -149,3 +149,14 @@
   the list could be empty.
 - The cards on "Where will CodeBot run?" have room for their text. Before, a long text ran out of the card.
 - On the page "Local servers", the bars for load and memory have the same length.
+- The web app opens chats, the Marketplace and all pages of the server settings again. Before, the page stopped, because
+  it called parts that only the desktop app has.
+- In the web app, Schedule, the group chats, the Marketplace and the chat apps follow the switches of the server
+  ("Advanced features").
+- Server settings > Sharing: the sign-in with your own account shows a window where you open the page, copy its address,
+  paste the answer or cancel. Before, you could not cancel or paste. Each switch for a member has a visible name.
+- In the web app, "Duplicate agent" opens the copy, also over a group chat. A new agent stays open after a reload.
+- When your last chat is gone, the web app does not open an agent that you have hidden. The Threads page does not choose
+  such an agent for a new thread.
+- The page "Permissions" of an agent names the switch for Computer Use only when this switch is there.
+- The line between the chat and the side panel goes to the bottom in the tab of a file too.

@@ -1,4 +1,4 @@
-import type { PeerMessagesSettings } from "@codebot/contracts/ipc";
+import type { CodeBotDesktopApi, PeerMessagesSettings } from "@codebot/contracts/ipc";
 import {
   Item,
   ItemActions,
@@ -10,14 +10,23 @@ import {
   Switch,
 } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
-import { createEffect, createSignal, Show } from "solid-js";
+import { createEffect, createSignal, Show, untrack } from "solid-js";
 
-export function ServerPeerMessagesSetting(props: {
-  serverId: string;
-  disabled: boolean;
-  run: (key: string, action: () => Promise<void>) => Promise<boolean>;
-}) {
+export type PeerMessagesCalls = Pick<CodeBotDesktopApi["agent"], "getPeerMessages" | "setPeerMessages">;
+
+export interface ServerPeerMessagesOptions {
+  calls?: PeerMessagesCalls;
+}
+
+export function ServerPeerMessagesSetting(
+  props: ServerPeerMessagesOptions & {
+    serverId: string;
+    disabled: boolean;
+    run: (key: string, action: () => Promise<void>) => Promise<boolean>;
+  },
+) {
   const { t, errorMessage } = useText();
+  const calls = (): PeerMessagesCalls => props.calls ?? window.codebot.agent;
   const [settings, setSettings] = createSignal<PeerMessagesSettings | null>(null);
   const [loadError, setLoadError] = createSignal<string | null>(null);
 
@@ -27,14 +36,16 @@ export function ServerPeerMessagesSetting(props: {
       let current = true;
       setSettings(null);
       setLoadError(null);
-      window.codebot.agent.getPeerMessages(serverId).then(
-        (next) => {
-          if (current) setSettings(next);
-        },
-        (error: unknown) => {
-          if (current) setLoadError(errorMessage(error, t("server.settings.peerMessagesUnavailable")));
-        },
-      );
+      untrack(calls)
+        .getPeerMessages(serverId)
+        .then(
+          (next) => {
+            if (current) setSettings(next);
+          },
+          (error: unknown) => {
+            if (current) setLoadError(errorMessage(error, t("server.settings.peerMessagesUnavailable")));
+          },
+        );
       return () => {
         current = false;
       };
@@ -50,7 +61,7 @@ export function ServerPeerMessagesSetting(props: {
   function change(enabled: boolean): void {
     const serverId = props.serverId;
     void props.run("peerMessages", async () => {
-      const next = await window.codebot.agent.setPeerMessages({ enabled }, serverId);
+      const next = await calls().setPeerMessages({ enabled }, serverId);
       if (serverId === props.serverId) setSettings(next);
     });
   }
