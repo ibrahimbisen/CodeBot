@@ -234,6 +234,7 @@
         "@codebot/brand": "workspace:*",
         "@codebot/contracts": "workspace:*",
         "@codebot/i18n": "workspace:*",
+        "@codebot/logging": "workspace:*",
         "@codebot/team-client": "workspace:*",
         "@codebot/telemetry": "workspace:*",
         "@codebot/user-errors": "workspace:*",

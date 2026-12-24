@@ -4,6 +4,7 @@
 //! `CODEBOT_CHROME_ROOT`, no cookie import, no download).
 mod common;
 use base64::Engine;
+use codebot_browser::app::agent::AgentToolCall;
 use codebot_browser::app::inputs;
 use codebot_browser::app::text::source_text;
 use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, WindowMetrics};
@@ -101,24 +102,6 @@ async fn until_tab(app: &BrowserApp, ms: u64, id: &str, check: impl Fn(&Value) -
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-}
-
-fn jpeg_size(bytes: &[u8]) -> Option<(u16, u16)> {
-    let mut at = 2;
-    while at + 9 < bytes.len() {
-        if bytes[at] != 0xff {
-            return None;
-        }
-        let marker = bytes[at + 1];
-        let length = u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]) as usize;
-        if (0xc0..=0xc3).contains(&marker) {
-            let height = u16::from_be_bytes([bytes[at + 5], bytes[at + 6]]);
-            let width = u16::from_be_bytes([bytes[at + 7], bytes[at + 8]]);
-            return Some((width, height));
-        }
-        at += 2 + length;
-    }
-    None
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -313,6 +296,205 @@ async fn control_questions_and_refusals() {
     let unsupported = app.start_live_view("nope", "main").await.unwrap_err();
     assert_eq!(unsupported.message, source_text("error.backend.browserViewUnsupported", &[]));
     assert_eq!(app.control_state(), json!({"sessions": []}));
+    app.shutdown().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_reaches_the_page_while_its_dialog_hides_the_panel() {
+    if chrome().is_none() {
+        eprintln!("SKIP: no Chrome install found");
+        return;
+    }
+    let (port, _server) = serve().await;
+    let root = temp_dir("app-dialog-input");
+    let shell = Arc::new(TestShell::default());
+    let app = BrowserApp::start(config(&root), shell.clone()).await;
+    let page = format!("http://127.0.0.1:{port}/app-page.html");
+    let tab = app.open(inputs::parse_open(&json!({"url": page, "ownerThreadId": "thread-1"})).unwrap()).await.unwrap();
+    let id = tab["id"].as_str().unwrap().to_string();
+    let panel = |visible: bool| {
+        let mut value = json!({"visible": visible, "target": "main"});
+        if visible {
+            value["bounds"] = json!({"x": 10, "y": 20, "width": 800, "height": 600});
+        }
+        inputs::parse_visibility(&value).unwrap()
+    };
+    app.set_visible(panel(true)).await;
+    app.start_live_view(&id, "main").await.unwrap();
+    let dialogs = || shell.with(|r| r.events.iter().filter(|(_, e)| e["type"] == "dialog").map(|(_, e)| e["dialog"].clone()).collect::<Vec<_>>());
+    for round in 1..=2 {
+        click(&app, &shell, &id, 100.0, 250.0).await;
+        assert!(until(10_000, || dialogs().len() == round * 2 - 1).await, "the alert of round {round} reaches the pane");
+        app.set_visible(panel(false)).await;
+        assert!(until(5_000, || app.list_tabs()[0].get("shown").is_none()).await);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let answer = json!({"type": "dialog", "id": dialogs().last().unwrap()["id"], "accept": true});
+        app.send_live_view_input(inputs::decode_view_input(&answer).unwrap());
+        assert!(until(5_000, || dialogs().len() == round * 2 && dialogs().last().unwrap().is_null()).await, "the answered dialog of round {round} closes");
+        let seen = shell.with(|r| r.frames.len());
+        app.set_visible(panel(true)).await;
+        assert!(until(5_000, || shell.with(|r| r.frames.len()) > seen).await, "the panel shows the page again");
+    }
+    app.shutdown().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+async fn tool(app: &Arc<BrowserApp>, turn: &str, name: &str, args: Value) -> (bool, Value) {
+    let call = AgentToolCall {
+        tool: name.into(),
+        args,
+        thread_id: "thread-1".into(),
+        turn_id: turn.into(),
+        owner_agent_id: Some("agent-1".into()),
+        parse_step: Arc::new(|step| Ok(step.clone())),
+        cards: None,
+        site_memories: None,
+    };
+    let answer = app.handle_agent_tool(call).await;
+    let text = answer["contentItems"][0]["text"].as_str().unwrap_or_default();
+    (answer["success"] == json!(true), serde_json::from_str(text).unwrap_or_else(|_| json!(text)))
+}
+
+async fn agent_page(app: &Arc<BrowserApp>, url: &str) -> String {
+    let (opened, page) = tool(app, "turn-1", "open", json!({"url": url})).await;
+    assert!(opened, "{page}");
+    page["tabId"].as_str().unwrap().to_string()
+}
+
+fn css(selector: &str) -> Value {
+    json!({"kind": "css", "selector": selector})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_gets_the_dialog_of_its_action_and_answers_it() {
+    if chrome().is_none() {
+        eprintln!("SKIP: no Chrome install found");
+        return;
+    }
+    let (port, _server) = serve().await;
+    let root = temp_dir("app-agent-dialogs");
+    let shell = Arc::new(TestShell::default());
+    let app = BrowserApp::start(config(&root), shell.clone()).await;
+    let id = agent_page(&app, &format!("http://127.0.0.1:{port}/app-dialogs.html")).await;
+    let read = |selector: &str| json!({"tabId": id, "expression": format!("document.querySelector('{selector}').textContent")});
+
+    let (done, opened) = tokio::time::timeout(Duration::from_secs(5), tool(&app, "turn-1", "click", json!({"tabId": id, "target": css("#one")}))).await.expect("the click answers at once");
+    assert!(done, "{opened}");
+    assert_eq!((opened["dialog"]["type"].clone(), opened["dialog"]["message"].clone()), (json!("confirm"), json!("Delete the file?")));
+    let dialog = opened["dialog"]["id"].as_str().expect("the agent can answer its own dialog").to_string();
+    let (_, blocked) = tool(&app, "turn-1", "snapshot", json!({"tabId": id})).await;
+    assert_eq!(blocked, json!(format!("A confirm dialog is open in this tab: \"Delete the file?\". Answer it first with handle_dialog, dialogId {dialog}.")));
+    let (_, other) = tool(&app, "turn-2", "snapshot", json!({"tabId": id})).await;
+    assert_eq!(other, json!("A dialog is open in this tab, and only a person can answer it. Ask the user to answer it, then try again."));
+    let (_, refused) = tool(&app, "turn-2", "handle_dialog", json!({"tabId": id, "dialogId": dialog, "accept": true})).await;
+    assert_eq!(refused, json!("Only a person can answer this dialog in the tab. Ask the user to answer it."));
+    let (done, status) = tool(&app, "turn-1", "handle_dialog", json!({"tabId": id, "dialogId": dialog, "accept": false})).await;
+    assert!(done && status["answered"] == "dismissed" && status["title"] == "Dialogs", "{status}");
+    assert_eq!(tool(&app, "turn-1", "evaluate", read("#one")).await, (true, json!("one false")));
+    let (_, closed) = tool(&app, "turn-1", "handle_dialog", json!({"tabId": id, "dialogId": dialog, "accept": true})).await;
+    assert_eq!(closed, json!("This dialog is closed. A person answered it, or the page closed it. Read the tab again."));
+
+    let (_, first) = tool(&app, "turn-1", "click", json!({"tabId": id, "target": css("#two")})).await;
+    let (_, second) = tool(&app, "turn-1", "handle_dialog", json!({"tabId": id, "dialogId": first["dialog"]["id"], "accept": true})).await;
+    assert_eq!((second["answered"].clone(), second["dialog"]["message"].clone()), (json!("accepted"), json!("Second true")), "{second}");
+    let (done, _) = tool(&app, "turn-1", "handle_dialog", json!({"tabId": id, "dialogId": second["dialog"]["id"], "accept": true})).await;
+    assert!(done);
+    assert_eq!(tool(&app, "turn-1", "evaluate", read("#two")).await, (true, json!("two done")));
+
+    let script = "await click({ kind: 'css', selector: '#name' }); return 'after';";
+    let (done, run) = tool(&app, "turn-1", "run_script", json!({"tabId": id, "script": script})).await;
+    assert!(!done && run["status"] == "dialog" && run["dialog"]["message"] == "Your name?", "{run}");
+    let (done, _) = tool(&app, "turn-1", "handle_dialog", json!({"tabId": id, "dialogId": run["dialog"]["id"], "accept": true})).await;
+    assert!(done);
+    assert_eq!(tool(&app, "turn-1", "evaluate", read("#name")).await, (true, json!("name Ann")));
+
+    let (done, _) = tool(&app, "turn-1", "click", json!({"tabId": id, "target": css("#later")})).await;
+    assert!(done);
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(tool(&app, "turn-1", "evaluate", read("#later")).await, (true, json!("later done")), "nobody waits for a late message box");
+
+    let (_, left) = tool(&app, "turn-1", "click", json!({"tabId": id, "target": css("#one")})).await;
+    app.end_agent_control("thread-1", "turn-1");
+    let (_, person) = tool(&app, "turn-1", "handle_dialog", json!({"tabId": id, "dialogId": left["dialog"]["id"], "accept": true})).await;
+    assert_eq!(person, json!("Only a person can answer this dialog in the tab. Ask the user to answer it."));
+    app.set_visible(inputs::parse_visibility(&json!({"visible": true, "bounds": {"x": 10, "y": 20, "width": 800, "height": 600}, "target": "main"})).unwrap()).await;
+    let started = tokio::spawn({
+        let (app, id) = (app.clone(), id.clone());
+        async move { app.start_live_view(&id, "main").await }
+    });
+    let shown = || shell.with(|r| r.events.iter().rev().find(|(_, e)| e["type"] == "dialog").map(|(_, e)| e["dialog"].clone()));
+    assert!(until(5_000, || shown().is_some_and(|d| d["message"] == "Delete the file?")).await, "a person who opens the tab sees the open dialog");
+    let answer = json!({"type": "dialog", "id": shown().unwrap()["id"], "accept": true});
+    app.send_live_view_input(inputs::decode_view_input(&answer).unwrap());
+    assert!(until(5_000, || shown() == Some(Value::Null)).await, "the answered dialog closes");
+    started.await.unwrap().unwrap();
+    assert_eq!(tool(&app, "turn-3", "evaluate", read("#one")).await, (true, json!("one true")));
+
+    app.shutdown().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+async fn endless_page() -> (u16, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else { break };
+            tokio::spawn(async move {
+                let _ = socket.read(&mut vec![0u8; 4096]).await;
+                let part = format!("<!doctype html><title>Endless</title><h1>First part</h1>{}", " ".repeat(4_000));
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 90000\r\n\r\n";
+                let _ = socket.write_all(format!("{head}{part}").as_bytes()).await;
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            });
+        }
+    });
+    (port, server)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_page_shows_while_it_loads() {
+    if chrome().is_none() {
+        eprintln!("SKIP: no Chrome install found");
+        return;
+    }
+    let (port, _server) = serve().await;
+    let (endless, _endless) = endless_page().await;
+    let root = temp_dir("app-loading");
+    let shell = Arc::new(TestShell::default());
+    let app = BrowserApp::start(config(&root), shell.clone()).await;
+    app.set_visible(inputs::parse_visibility(&json!({"visible": true, "bounds": {"x": 10, "y": 20, "width": 800, "height": 600}, "target": "main"})).unwrap()).await;
+    let load = |url: String| {
+        let app = app.clone();
+        tokio::spawn(async move { app.open(inputs::parse_open(&json!({"url": url, "ownerThreadId": "thread-1"})).unwrap()).await })
+    };
+
+    let slow = load(format!("http://127.0.0.1:{endless}/"));
+    assert!(until(10_000, || app.list_tabs()[0]["title"] == "Endless").await);
+    let id = app.list_tabs()[0]["id"].as_str().unwrap().to_string();
+    tokio::time::timeout(Duration::from_secs(5), app.start_live_view(&id, "main")).await.expect("the view does not wait for the end of the load").unwrap();
+    frame(&app, &shell, &id).await;
+    assert!(!slow.is_finished());
+    app.close(&id).await.unwrap();
+    slow.abort();
+
+    let greets = load(format!("http://127.0.0.1:{port}/app-greets.html"));
+    assert!(until(10_000, || app.list_tabs()[0]["url"].as_str().is_some_and(|url| url.ends_with("/app-greets.html"))).await, "{}", app.list_tabs());
+    let id = app.list_tabs()[0]["id"].as_str().unwrap().to_string();
+    let shown = || shell.with(|r| r.events.iter().rev().find(|(_, e)| e["type"] == "dialog" && e["tabId"] == id.as_str()).map(|(_, e)| e["dialog"].clone()));
+    let view = tokio::spawn({
+        let (app, id) = (app.clone(), id.clone());
+        async move { app.start_live_view(&id, "main").await }
+    });
+    assert!(until(5_000, || shown().is_some_and(|d| d["message"] == "Go on?")).await, "the question of the page shows at once");
+    let answer = json!({"type": "dialog", "id": shown().unwrap()["id"], "accept": true});
+    app.send_live_view_input(inputs::decode_view_input(&answer).unwrap());
+    let opened = tokio::time::timeout(Duration::from_secs(5), greets).await.expect("the load ends after the answer").unwrap().unwrap();
+    assert_eq!(opened["title"], "Went on");
+    view.await.unwrap().unwrap();
+
     app.shutdown().await;
     let _ = std::fs::remove_dir_all(&root);
 }

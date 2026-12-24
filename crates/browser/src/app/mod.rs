@@ -128,6 +128,7 @@ const BROWSER_PAGE_CRASH_RELOADED: &str = "The page crashed and CodeBot loaded i
 const BROWSER_PAGE_CRASH_KEPT: &str = "The page crashed. CodeBot did not reload it.";
 const CRASH_WINDOW_MS: u64 = 60_000;
 const CRASH_RELOADS: usize = 3;
+const PAGE_POLL: Duration = Duration::from_millis(50);
 const LOAD_TIMEOUT_TEXT: &str = "Navigation timed out waiting for the page to load.";
 
 /// `systemBrowsersAllowed`.
@@ -475,7 +476,7 @@ impl PaneHooks for Hooks {
 
     fn user_input(&self, tab_id: &str) {
         if let Some(app) = self.app.upgrade() {
-            app.note_use(tab_id);
+            app.note_person_input(tab_id);
         }
     }
 
@@ -504,6 +505,20 @@ impl PaneHooks for Hooks {
 
     fn error(&self, what: &str, error: &str) {
         self.shell.log(what, error);
+    }
+}
+
+struct PendingOperation {
+    app: Weak<BrowserApp>,
+    tab_id: String,
+}
+
+impl Drop for PendingOperation {
+    fn drop(&mut self) {
+        let Some(app) = self.app.upgrade() else { return };
+        if let Some(t) = lock(&app.state).tab_mut(&self.tab_id) {
+            t.pending_operations = t.pending_operations.saturating_sub(1);
+        }
     }
 }
 
@@ -1030,8 +1045,9 @@ impl BrowserApp {
             }
         };
         self.apply_environment(tab_id, &host_id).await;
-        let _ = self.hosts.handle("navigate", json!({"tabId": host_id, "url": url, "waitUntil": "load", "timeoutMs": NAVIGATION_MS})).await;
+        let loaded = self.hosts.handle("navigate", json!({"tabId": host_id, "url": url, "waitUntil": "load", "timeoutMs": NAVIGATION_MS})).await;
         let _ = self.hosts.handle("historyClear", json!({"tabId": host_id})).await;
+        self.load_ended(tab_id, loaded.err().map(|e| e.to_string()).as_deref()).await;
         self.refresh_history(tab_id).await;
         Ok(())
     }
@@ -1154,8 +1170,8 @@ impl BrowserApp {
     {
         self.require_tab(tab_id).await?;
         let queue = lock(&self.state).tab(tab_id).map(|t| t.queue.clone()).ok_or_else(|| unknown_tab(tab_id))?;
-        let _pending = PendingOperation::start(self, tab_id);
-        let _guard = queue.lock().await;
+        let _pending = self.pending_operation(tab_id);
+        let _turn = queue.lock().await;
         let host_id = lock(&self.state).tab_mut(tab_id).and_then(|t| {
             t.operations += 1;
             t.host_id.clone()
@@ -1167,10 +1183,39 @@ impl BrowserApp {
         }
     }
 
+    fn pending_operation(&self, tab_id: &str) -> PendingOperation {
+        if let Some(t) = lock(&self.state).tab_mut(tab_id) {
+            t.pending_operations += 1;
+        }
+        PendingOperation { app: self.me.clone(), tab_id: tab_id.to_string() }
+    }
+
+    async fn page_of(&self, tab_id: &str) -> Option<String> {
+        let queue = lock(&self.state).tab(tab_id).map(|t| t.queue.clone())?;
+        let page = || lock(&self.state).tab(tab_id).and_then(|t| t.host_id.clone());
+        let idle = queue.lock();
+        tokio::pin!(idle);
+        loop {
+            if let Some(host_id) = page() {
+                return Some(host_id);
+            }
+            tokio::select! {
+                _ = &mut idle => return page(),
+                _ = tokio::time::sleep(PAGE_POLL) => {}
+            }
+        }
+    }
+
+    fn note_person_input(&self, tab_id: &str) {
+        self.note_use(tab_id);
+        if let Some(t) = lock(&self.state).tab_mut(tab_id) {
+            t.person_input_at = now_ms();
+        }
+    }
+
     fn note_use(&self, tab_id: &str) {
         if let Some(t) = lock(&self.state).tab_mut(tab_id) {
             t.last_used_at = now_ms();
-            t.person_input_at = t.last_used_at;
         }
     }
 
@@ -1229,6 +1274,7 @@ impl BrowserApp {
             }
             None => Ok(Value::Null),
         };
+        let failure = self.load_ended(&tab_id, navigated.as_ref().err().map(|e| e.to_string()).as_deref()).await;
         self.refresh_history(&tab_id).await;
         match navigated {
             Ok(_) => {
@@ -1245,6 +1291,9 @@ impl BrowserApp {
                 }
                 self.emit_changed();
                 self.persist().await?;
+                if let Some(failure) = failure {
+                    return Err(failure);
+                }
                 let reason = AppError::new(e.to_string()).as_reason();
                 return Err(AppError::text("error.backend.browserOpenFailed", &[("url", &url), ("reason", &reason)]));
             }
@@ -1255,7 +1304,6 @@ impl BrowserApp {
     /// `openPrivate`: a tab with its own private browser context (a sign-in page of the host). It has no owner, is not
     /// saved, and closes when its page does not load.
     pub async fn open_private(&self, url: &str) -> AppResult<Value> {
-        self.require_enabled()?;
         let url = normalize_browser_url(url)?;
         let mut tab = AppTab::new(random_uuid(), url.clone(), None, None);
         tab.private = Some(tab.id.clone());
@@ -1380,10 +1428,11 @@ impl BrowserApp {
             };
             params["tabId"] = json!(host_id);
             let outcome = self.host_call(method, params).await;
+            let failure = self.load_ended(tab_id, outcome.as_ref().err().map(|e| e.message.as_str())).await;
             let stopped = lock(&self.state).tab(tab_id).is_none_or(|t| t.load_generation != generation);
             match outcome {
                 Err(_) if stopped => Ok(()),
-                Err(e) => Err(e),
+                Err(e) => Err(failure.unwrap_or(e)),
                 Ok(_) => {
                     if let Some(t) = lock(&self.state).tab_mut(tab_id) {
                         t.documents += 1;
@@ -1472,13 +1521,24 @@ impl BrowserApp {
         })
     }
 
-    /// Every tab closes (the browser switch was turned off).
+    /// Every tab closes, but not a private one (the browser switch was turned off).
     pub async fn close_all(&self) -> AppResult<()> {
-        let ids: Vec<String> = lock(&self.state).tabs.iter().map(|t| t.id.clone()).collect();
+        let ids: Vec<String> = {
+            let mut s = lock(&self.state);
+            s.tabs
+                .iter_mut()
+                .filter(|t| t.private.is_none())
+                .map(|t| {
+                    t.pending_restore = false;
+                    t.id.clone()
+                })
+                .collect()
+        };
+        let mut closed = Ok(());
         for id in ids {
-            self.close(&id).await?;
+            closed = closed.and(self.close(&id).await);
         }
-        Ok(())
+        closed
     }
 
     // ---------- the person controls a tab ----------
@@ -1879,12 +1939,7 @@ impl BrowserApp {
             return Err(AppError::text("error.backend.browserViewUnsupported", &[]));
         }
         self.wake(tab_id).await;
-        let queue = lock(&self.state).tab(tab_id).map(|t| t.queue.clone());
-        if let Some(queue) = queue {
-            drop(queue.lock().await);
-        }
-        let host_id = lock(&self.state).tab(tab_id).and_then(|t| t.host_id.clone());
-        let Some(host_id) = host_id else { return Err(AppError::new("This tab is not shown by the Rust browser.")) };
+        let Some(host_id) = self.page_of(tab_id).await else { return Err(AppError::new("This tab is not shown by the Rust browser.")) };
         self.pane.start(tab_id, &host_id, owner, self.open_dialog_text(tab_id)).await
     }
 
@@ -2182,29 +2237,6 @@ impl BrowserApp {
 
 fn crash_message(text: &str) -> page_log::PageMessage {
     page_log::PageMessage { kind: "load", level: "error", text: text.to_string(), url: None }
-}
-
-struct PendingOperation {
-    app: Weak<BrowserApp>,
-    tab_id: String,
-}
-
-impl PendingOperation {
-    fn start(app: &BrowserApp, tab_id: &str) -> PendingOperation {
-        if let Some(tab) = lock(&app.state).tab_mut(tab_id) {
-            tab.pending_operations += 1;
-        }
-        PendingOperation { app: app.me.clone(), tab_id: tab_id.to_string() }
-    }
-}
-
-impl Drop for PendingOperation {
-    fn drop(&mut self) {
-        let Some(app) = self.app.upgrade() else { return };
-        if let Some(tab) = lock(&app.state).tab_mut(&self.tab_id) {
-            tab.pending_operations = tab.pending_operations.saturating_sub(1);
-        }
-    }
 }
 
 fn page_step(host: String, path: String, title: String) -> Value {

@@ -86,9 +86,9 @@ fn plan(s: &State, tab: &AppTab, kind: &str, now: u64) -> Plan {
     let agent_runs = owned && !person;
     match kind {
         "beforeunload" if agent_runs => Plan::Answer { accept: true, note: None },
-        "prompt" if agent_runs => Plan::Answer { accept: false, note: Some(PROMPT_CANCELLED) },
+        "prompt" if agent_runs && tab.dialog_watches.is_empty() => Plan::Answer { accept: false, note: Some(PROMPT_CANCELLED) },
         "alert" if agent_runs && tab.dialog_watches.is_empty() => Plan::Answer { accept: true, note: Some(ALERT_ACCEPTED) },
-        "alert" | "confirm" => Plan::Keep(tab.dialog_watches.last().cloned()),
+        "alert" | "confirm" | "prompt" => Plan::Keep(tab.dialog_watches.last().cloned()),
         _ => Plan::Keep(None),
     }
 }
@@ -155,7 +155,7 @@ impl BrowserApp {
     }
 
     pub(super) async fn dialog_of_input(&self, tab_id: &str, outcome: &Value) {
-        if matches!(outcome["dialog"]["type"].as_str(), Some("alert" | "confirm")) {
+        if matches!(outcome["dialog"]["type"].as_str(), Some("alert" | "confirm" | "prompt")) {
             let _ = tokio::time::timeout(EVENT_WAIT, self.until_dialog(tab_id)).await;
         }
     }
@@ -276,6 +276,7 @@ mod tests {
         let s = state(tab);
         assert_eq!(plan(&s, &s.tabs[0], "confirm", 100_000), Plan::Keep(Some(owner())));
         assert_eq!(plan(&s, &s.tabs[0], "alert", 100_000), Plan::Keep(Some(owner())));
+        assert_eq!(plan(&s, &s.tabs[0], "prompt", 100_000), Plan::Keep(Some(owner())));
     }
 
     #[test]

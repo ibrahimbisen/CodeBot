@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 mod channel_memories;
 pub mod attachments;
+pub mod chat_visual;
 pub mod claude_mcp;
 pub mod inputs;
 pub mod mcp_access;

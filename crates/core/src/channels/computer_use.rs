@@ -28,9 +28,10 @@ use codebot_remote::cua;
 use codebot_remote::daemon::DaemonClient;
 use codebot_remote::highlight::{self, Target, TargetChoice};
 use codebot_remote::mcp::{McpPermissionReader, PermissionReader};
-use codebot_remote::permissions::ComputerUseState;
+use codebot_remote::permissions::{ComputerUseState, MacPermissionId};
 use codebot_remote::process::{RealSpawner, Spawner};
 use codebot_remote::supervisor::{Event, Options, Supervisor};
+use codebot_runtime::tools::net::mcp::McpServerConfig;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::io::Write as _;
@@ -100,7 +101,10 @@ pub struct ComputerUse {
     reads: DaemonClient,
     /// `computerUseWindows`: the last `list_windows` answer (for the pointer).
     windows: Mutex<Value>,
+    server_listeners: ServerListeners,
 }
+
+type ServerListeners = Arc<Mutex<Vec<Arc<dyn Fn() + Send + Sync>>>>;
 
 impl ComputerUse {
     /// The one driver of the core (`Context::shared`), with the app's options.
@@ -126,7 +130,25 @@ impl ComputerUse {
             supervisor: OnceCell::new(),
             reads: DaemonClient::new(move || Some(socket.clone())),
             windows: Mutex::new(Value::Null),
+            server_listeners: ServerListeners::default(),
         }
+    }
+
+    pub fn mcp_server(&self) -> Option<McpServerConfig> {
+        let server = self.supervisor.get()?.mcp_server_for_providers()?;
+        McpServerConfig::from_json(&serde_json::to_value(server).ok()?)
+    }
+
+    pub fn missing_permissions(&self) -> Vec<MacPermissionId> {
+        self.supervisor.get().map(Supervisor::missing_permissions).unwrap_or_default()
+    }
+
+    pub async fn warm_up(&self) {
+        self.supervisor().await.warm_up().await;
+    }
+
+    pub fn on_mcp_server_changed(&self, listener: Arc<dyn Fn() + Send + Sync>) {
+        self.server_listeners.lock().unwrap_or_else(PoisonError::into_inner).push(listener);
     }
 
     /// The supervisor, made at the first call (its diagnostics go to `logs/remote/cua-driver.log`).
@@ -135,14 +157,22 @@ impl ComputerUse {
             .get_or_init(|| async {
                 let (events, mut received) = mpsc::channel::<Event>(256);
                 let directory = self.log_directory.clone();
+                let listeners = Arc::clone(&self.server_listeners);
                 tokio::spawn(async move {
                     while let Some(event) = received.recv().await {
-                        if let Event::Diagnostic(message) = event {
-                            let directory = directory.clone();
-                            let write = move || append_diagnostic(&directory, "cua-driver", &message);
-                            if let Ok(Err(error)) = tokio::task::spawn_blocking(write).await {
-                                tracing::debug!(%error, "The Computer Use diagnostics were not written.");
+                        match event {
+                            Event::Diagnostic(message) => {
+                                let directory = directory.clone();
+                                let write = move || append_diagnostic(&directory, "cua-driver", &message);
+                                if let Ok(Err(error)) = tokio::task::spawn_blocking(write).await {
+                                    tracing::debug!(%error, "The Computer Use diagnostics were not written.");
+                                }
                             }
+                            Event::McpServer(_) => {
+                                let listeners = listeners.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                                listeners.iter().for_each(|listener| listener());
+                            }
+                            _ => {}
                         }
                     }
                 });
@@ -417,7 +447,7 @@ pub fn append_diagnostic(directory: &Path, name: &str, message: &str) -> std::io
 mod tests {
     use super::*;
     use codebot_remote::mcp::PermissionRead;
-    use codebot_remote::permissions::{ComputerUsePermission, ComputerUseStatus, MacPermissionId};
+    use codebot_remote::permissions::{ComputerUsePermission, ComputerUseStatus};
     use codebot_remote::process::SpawnSpec;
     use serde_json::json;
     use std::future::Future;

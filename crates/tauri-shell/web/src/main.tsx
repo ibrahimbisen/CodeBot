@@ -11,6 +11,7 @@ import { render } from "@solidjs/web";
 import { installAppSchemes } from "./app-schemes";
 import { installDropPaths } from "./drop-paths";
 import { installEyeDropper } from "./eye-dropper";
+import { installFileSaver } from "./file-saver";
 import { installLocalPeople } from "./local-people";
 import { handOverFirst } from "./mock-handover";
 // Overlay windows (Dynamic Island, agent dock, Picture in Picture) when the shell has them on.
@@ -34,6 +35,7 @@ installWindowControls();
 installDropPaths();
 installScrollFloor();
 installEyeDropper();
+installFileSaver();
 installLocalPeople();
 
 const params = new URLSearchParams(location.search);

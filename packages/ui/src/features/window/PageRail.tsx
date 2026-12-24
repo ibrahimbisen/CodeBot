@@ -31,6 +31,7 @@ import { AccountUsageDetails, AccountUsageWindowList } from "@codebot/ui/feature
 import {
   type AccountUsageProviderRow,
   accountUsageRowKey,
+  accountUsageRowLabel,
   type ComputersUsage,
   computersUsageFor,
 } from "@codebot/ui/features/account/account-usage-view";
@@ -38,6 +39,7 @@ import { useText } from "@codebot/ui/text";
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 import { createScrollFades } from "../../components/createScrollFades";
+import { type UsageRing, usageRingLayout, usageRings } from "./usage-rings";
 import { VelmRailIcon } from "./VelmRailIcon";
 
 export interface RailMenuItem {
@@ -89,6 +91,8 @@ function RailButton(props: {
   label: string;
   hint?: string | undefined;
   card?: () => JSX.Element;
+  /** A click or a key press on the button opens its card. */
+  cardOnPress?: boolean | undefined;
   current?: boolean;
   class?: string;
   menu?: readonly RailMenuItem[] | undefined;
@@ -123,7 +127,7 @@ function RailButton(props: {
               ref={(trigger: HTMLElement) => {
                 element = trigger;
               }}
-              class={`${buttonVariants({ variant: "ghost" })} window-rail-button`}
+              class={[buttonVariants({ variant: "ghost" }), "window-rail-button", props.class]}
               aria-label={props.label}
               aria-current={props.current ? "page" : undefined}
               onPointerEnter={() => props.onPreload?.()}
@@ -156,6 +160,8 @@ function RailButton(props: {
           placement="right-end"
           openDelay={250}
           closeDelay={75}
+          suppressed={menuOpen() && props.menu !== undefined}
+          openOnPress={props.cardOnPress}
         >
           {button()}
         </MotionTooltip>
@@ -164,8 +170,18 @@ function RailButton(props: {
   );
 }
 
+function cardRows(
+  rows: AccountUsageProviderRow[],
+  accounts: readonly AccountUsageProviderRow[] | undefined,
+): AccountUsageProviderRow[] {
+  const providers = new Set(rows.map((row) => row.provider));
+  const listed = accounts?.filter((row) => providers.has(row.provider)) ?? [];
+  return listed.length > 0 ? listed : rows;
+}
+
 function UsageCard(props: {
   rows: AccountUsageProviderRow[];
+  focus?: string | undefined;
   onSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
   computers?: ComputersUsage | undefined;
   onOpen?: (() => void) | undefined;
@@ -183,6 +199,7 @@ function UsageCard(props: {
       onRefresh={() => undefined}
       onSignIn={props.onSignIn}
       computers={computers()}
+      focus={props.focus}
       title={<h2 class="account-usage-popover-title">{t("account.usage.title")}</h2>}
     />
   );
@@ -191,8 +208,10 @@ function UsageCard(props: {
 const RING = { size: 34, stroke: 2.25, spacing: 4.5 };
 
 function UsageRings(props: {
+  accounts?: readonly AccountUsageProviderRow[] | undefined;
   row: AccountUsageProviderRow;
   shared: readonly AccountUsageProviderRow[];
+  letter?: string | undefined;
   onOpen: (button: HTMLElement) => void;
   menu?: readonly RailMenuItem[] | undefined;
   onSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
@@ -203,7 +222,9 @@ function UsageRings(props: {
   const rows = () => [props.row, ...props.shared];
   const label = () =>
     unavailable()
-      ? t("app.rail.usageUnavailable", { name: format.list(rows().map((row) => row.name)) })
+      ? props.row.signInRequired
+        ? accountUsageRowLabel(props.row)
+        : t("app.rail.usageUnavailable", { name: format.list(rows().map((row) => row.name)) })
       : t("app.rail.usageRings", {
           name: format.list(rows().map((row) => row.name)),
           windows: rows()
@@ -218,17 +239,25 @@ function UsageRings(props: {
     );
   };
   const windows = () => [...ringRow().ringWindows].reverse().slice(0, 2);
-  const unavailable = () => props.row.readFailed && windows().length === 0;
+  const unavailable = () => windows().length === 0 && props.row.windows.length === 0;
   const outerRadius = (RING.size - RING.stroke) / 2;
   return (
     <RailButton
       label={label()}
       card={() => (
-        <UsageCard rows={rows()} onSignIn={props.onSignIn} computers={props.computers} onOpen={props.onCardOpen} />
+        <UsageCard
+          rows={cardRows(rows(), props.accounts)}
+          focus={props.letter ? accountUsageRowKey(props.row) : undefined}
+          onSignIn={props.onSignIn}
+          computers={props.computers}
+          onOpen={props.onCardOpen}
+        />
       )}
       class="window-rail-usage"
       menu={props.menu && props.menu.length > 0 ? props.menu : undefined}
-      onClick={props.onOpen}
+      // The ring of one account opens the pop-up on that account. Each other ring opens the usage page.
+      onClick={props.letter ? () => undefined : props.onOpen}
+      cardOnPress={props.letter !== undefined}
     >
       <svg class="window-rail-usage-ring" viewBox={`0 0 ${RING.size} ${RING.size}`} fill="none" aria-hidden="true">
         <For each={windows()} keyed={false}>
@@ -270,32 +299,22 @@ function UsageRings(props: {
         </Show>
       </svg>
       <ProviderLogo provider={props.row.provider} class="window-rail-usage-logo" />
+      <Show when={props.letter}>
+        {(letter) => (
+          <span class="window-rail-usage-letter" aria-hidden="true">
+            {letter()}
+          </span>
+        )}
+      </Show>
     </RailButton>
   );
 }
 
-interface UsageRing {
-  row: AccountUsageProviderRow;
-  shared: AccountUsageProviderRow[];
-}
-
-function ringLeft(ring: UsageRing): number {
-  return Math.min(...[ring.row, ...ring.shared].map((row) => row.remainingPercent ?? 100));
-}
-
-function providerRings(rings: readonly UsageRing[]): UsageRing[] {
-  const byProvider = new Map<AccountUsageProviderRow["provider"], UsageRing>();
-  for (const ring of rings) {
-    const first = byProvider.get(ring.row.provider);
-    if (first) first.shared.push(ring.row, ...ring.shared);
-    else byProvider.set(ring.row.provider, { row: ring.row, shared: [...ring.shared] });
-  }
-  return [...byProvider.values()];
-}
-
 function MoreUsageRings(props: {
+  accounts?: readonly AccountUsageProviderRow[] | undefined;
   rings: readonly UsageRing[];
   onOpen: (button: HTMLElement) => void;
+  onSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
   computers?: ComputersUsage | undefined;
   onCardOpen?: (() => void) | undefined;
 }) {
@@ -304,9 +323,17 @@ function MoreUsageRings(props: {
   return (
     <RailButton
       label={t("app.rail.moreUsage", { count: rows().length })}
-      card={() => <UsageCard rows={rows()} computers={props.computers} onOpen={props.onCardOpen} />}
+      card={() => (
+        <UsageCard
+          rows={cardRows(rows(), props.accounts)}
+          onSignIn={props.onSignIn}
+          computers={props.computers}
+          onOpen={props.onCardOpen}
+        />
+      )}
       class="window-rail-usage window-rail-usage-more"
-      onClick={props.onOpen}
+      onClick={props.rings.some((ring) => ring.letter) ? () => undefined : props.onOpen}
+      cardOnPress={props.rings.some((ring) => ring.letter)}
     >
       <svg class="window-rail-usage-ring" viewBox={`0 0 ${RING.size} ${RING.size}`} fill="none" aria-hidden="true">
         <circle
@@ -481,6 +508,8 @@ export interface PageRailProps {
   pinned: readonly PageRailPinnablePage[];
   onPinChange: (page: PageRailPinnablePage, pinned: boolean) => void;
   usageRows: readonly AccountUsageProviderRow[];
+  /** Each account of this computer, for the pop-up of a ring. Without it, the pop-up shows the rows of the ring. */
+  usageAccounts?: readonly AccountUsageProviderRow[] | undefined;
   usageMenu?: ((row: AccountUsageProviderRow) => readonly RailMenuItem[]) | undefined;
   onUsageSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
   computersUsage?: ComputersUsage | undefined;
@@ -683,21 +712,9 @@ function RailLogo(props: { variant: AppLogoVariant; href: string | undefined }) 
 
 export function PageRail(props: PageRailProps) {
   const { t } = useText();
-  const rings = createMemo((): UsageRing[] => {
-    const rows = props.usageRows.filter((row) => row.reportsUsage && (row.windows.length > 0 || row.readFailed));
-    const owner = (row: AccountUsageProviderRow) =>
-      rows.find((other) => other.accountId === null && other.provider === row.sharedQuotaWith);
-    return rows
-      .filter((row) => !owner(row))
-      .map((row) => ({ row, shared: rows.filter((other) => owner(other) === row) }));
-  });
+  const rings = createMemo(() => usageRings(props.usageRows, props.usageAccounts));
   const [ringSlots, setRingSlots] = createSignal(START_RING_PLACES);
-  const ringLayout = createMemo(() => {
-    const all = providerRings(rings());
-    if (all.length <= ringSlots()) return { shown: all, more: [] };
-    const kept = new Set([...all].sort((a, b) => ringLeft(a) - ringLeft(b)).slice(0, ringSlots() - 1));
-    return { shown: all.filter((ring) => kept.has(ring)), more: all.filter((ring) => !kept.has(ring)) };
-  });
+  const ringLayout = createMemo(() => usageRingLayout(rings(), ringSlots()));
   const stacked = () => props.serverStackRows !== undefined;
   const pageFades = createScrollFades();
   onCleanup(pageFades.stop);
@@ -931,6 +948,8 @@ export function PageRail(props: PageRailProps) {
             <For each={ringLayout().shown} keyed={(ring) => accountUsageRowKey(ring.row)}>
               {(ring) => (
                 <UsageRings
+                  letter={ring().letter}
+                  accounts={props.usageAccounts}
                   row={ring().row}
                   shared={ring().shared}
                   onOpen={props.onUsage}
@@ -943,8 +962,10 @@ export function PageRail(props: PageRailProps) {
             </For>
             <Show when={ringLayout().more.length > 0}>
               <MoreUsageRings
+                accounts={props.usageAccounts}
                 rings={ringLayout().more}
                 onOpen={props.onUsage}
+                onSignIn={props.onUsageSignIn}
                 computers={props.computersUsage}
                 onCardOpen={props.onUsageCardOpen}
               />

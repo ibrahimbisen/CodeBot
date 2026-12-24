@@ -280,13 +280,8 @@ impl BrowserApp {
             return Err(AppError::text("error.backend.browserTabNotFound", &[]));
         }
         self.wake(tab_id).await;
-        let queue = lock(&self.state).tab(tab_id).map(|t| t.queue.clone());
-        if let Some(queue) = queue {
-            drop(queue.lock().await);
-        }
+        let Some(host_id) = self.page_of(tab_id).await else { return Err(AppError::new("This tab is not shown by the Rust browser.")) };
         self.require_no_shown_secret(tab_id, "Browser view")?;
-        let host_id = lock(&self.state).tab(tab_id).and_then(|t| t.host_id.clone());
-        let Some(host_id) = host_id else { return Err(AppError::new("This tab is not shown by the Rust browser.")) };
         let (tx, events) = mpsc::unbounded_channel();
         let id = {
             let mut s = lock(&self.remote.state);
@@ -410,7 +405,7 @@ impl BrowserApp {
         };
         let Some(value) = pane_input_value(&input, frame) else { return Ok(()) };
         if user_action {
-            self.note_use(&tab_id);
+            self.note_person_input(&tab_id);
         }
         self.host_call("paneInput", json!({"tabId": host_tab_id, "input": value})).await.map(|_| ())
     }

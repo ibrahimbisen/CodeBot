@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use codebot_agent_host::AgentHost;
 use codebot_agent_host::attention::vault::{AgentVault, VaultKey};
+use codebot_agent_host::engine_routes::thread_ports::set_option_source;
 use codebot_agent_host::member_rules::MemberRules as _;
 use codebot_catalog::password::{VaultAutofill, VaultWebsite, website_matches_origin};
 use codebot_connectors::Connectors;
@@ -45,6 +46,12 @@ pub fn connect(host: &Arc<AgentHost>, context: &Context) {
         return;
     };
     let vault = Arc::new(open(context, runtime));
+    let managers = Arc::clone(&vault);
+    set_option_source(host, "passwordVaultConnected", Arc::new(move |_| json!(managers.password_connected())));
+    let items = Arc::clone(&vault);
+    set_option_source(host, "vaultItems", Arc::new(move |args| {
+        vault_items(items.as_ref(), args.first().and_then(Value::as_str).unwrap_or_default())
+    }));
     host.attention().set_vault(Some(Arc::clone(&vault) as Arc<dyn AgentVault>));
     let weak = Arc::downgrade(host);
     vault.connectors.vault().set_change_hook(Arc::new(move || {
@@ -52,6 +59,12 @@ pub fn connect(host: &Arc<AgentHost>, context: &Context) {
             codebot_agent_host::tools::api_keys::sync_vault_later(&host);
         }
     }));
+}
+
+fn vault_items(vault: &dyn AgentVault, agent_id: &str) -> Value {
+    let items = vault.list_for_agent(agent_id).unwrap_or_default();
+    let has = |kind: &str| items[kind].as_array().is_some_and(|list| !list.is_empty());
+    json!({ "available": vault.ready(), "cards": has("cards"), "contacts": has("contacts") })
 }
 
 fn vault_key(key: AgentApiKey) -> VaultKey {

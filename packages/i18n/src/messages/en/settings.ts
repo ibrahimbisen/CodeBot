@@ -484,6 +484,7 @@ export const messages = defineMessages("settings", {
   "settings.profile.share.copied": "Image copied",
   "settings.profile.share.copyFailed": "Could not copy the image.",
   "settings.profile.share.createFailed": "Could not make the image.",
+  "settings.profile.share.saveFailed": "Could not save the image.",
   "settings.profile.share.fileName": "codebot-activity.png",
   "settings.profile.share.caption": "My last six months with CodeBot",
   "settings.profile.activity.title": "Activity on this computer",

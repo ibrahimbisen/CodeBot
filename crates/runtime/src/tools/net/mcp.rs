@@ -21,7 +21,7 @@ use std::sync::{Arc, OnceLock};
 use tokio_util::sync::CancellationToken;
 
 pub const COMPUTER_USE_MCP_SERVER_ID: &str = "codebot-computer-use";
-const COMPUTER_USE_MCP_SERVER_NAME: &str = "computer_use";
+pub const COMPUTER_USE_MCP_SERVER_NAME: &str = "computer_use";
 const GITHUB_CONNECTOR_MCP_SERVER_ID: &str = "codebot-github";
 /// The names of the app's own MCP servers, as the provider sees them. One list for the whole host.
 pub const RESERVED_MCP_SERVER_NAMES: [&str; 2] = ["codebot", "codebot_browser"];

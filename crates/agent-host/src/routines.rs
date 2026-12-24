@@ -538,19 +538,12 @@ fn linked_run_for_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> AgentRes
     Ok(run.filter(|run| text(run, "ownerId") != text(&delivery, "recipientAgentId")))
 }
 
-fn local_timezone() -> String {
-    jiff::tz::TimeZone::system()
-        .iana_name()
-        .and_then(codebot_workflows::zone::resolved_name)
-        .unwrap_or_else(|| "UTC".to_owned())
-}
-
 /// `timezoneForDelivery(deliveryId)`.
 fn timezone_for_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<String> {
     let zone_of = |record: Option<Value>| record.as_ref().map(|record| text(record, "timezone").to_owned()).filter(|zone| !zone.is_empty());
     if let Some(run) = run_for_delivery(host, delivery_id)? {
         let record = routines(host, |store| store.get_record(text(&run, "ownerId"), text(&run, "routineId")))?;
-        return Ok(zone_of(record).unwrap_or_else(local_timezone));
+        return Ok(zone_of(record).unwrap_or_else(|| host.tools().timezone()));
     }
     if let Some(delivery) = delivery_of(host, delivery_id)
         && delivery.pointer("/sender/kind").and_then(Value::as_str) == Some("routine")
@@ -559,11 +552,11 @@ fn timezone_for_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResul
         for agent in host.store()?.list() {
             let agent_id = crate::store::agent::id(&agent).to_owned();
             if let Some(record) = routines(host, |store| store.get_record(&agent_id, &routine_id))? {
-                return Ok(zone_of(Some(record)).unwrap_or_else(local_timezone));
+                return Ok(zone_of(Some(record)).unwrap_or_else(|| host.tools().timezone()));
             }
         }
     }
-    Ok(local_timezone())
+    Ok(host.tools().timezone())
 }
 
 /// `continuesWait(deliveryId)`.

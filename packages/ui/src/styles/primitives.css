@@ -2455,6 +2455,10 @@ html.ui-textarea-resizing {
   }
 }
 
+:root[data-codebot-no-blur] {
+  --codebot-bg-glass: var(--codebot-bg-surface-raised) !important;
+}
+
 :root[data-codebot-no-blur] *,
 :root[data-codebot-no-blur] *::before,
 :root[data-codebot-no-blur] *::after {

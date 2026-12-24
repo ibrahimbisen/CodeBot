@@ -445,46 +445,43 @@ impl Pane {
             }
             return;
         }
+        let (host_tab_id, owner, tab_id) = (view.host_tab_id.clone(), view.owner.clone(), view.tab_id.clone());
+        if let ViewInput::Dialog { id, accept } = &input {
+            if view.dialog_id.as_deref() != Some(id.as_str()) || view.dialog_answered {
+                return;
+            }
+            view.dialog_answered = true;
+            let accept = *accept;
+            drop(s);
+            let me = self.me.clone();
+            self.rt.spawn(async move {
+                let Some(pane) = me.upgrade() else { return };
+                if let Err(e) = pane.call("handleDialog", json!({"tabId": host_tab_id, "accept": accept})).await {
+                    pane.hooks.error("handleDialog", &e.message);
+                }
+            });
+            return;
+        }
         if !view.running {
             return;
         }
-        let (host_tab_id, owner, tab_id) = (view.host_tab_id.clone(), view.owner.clone(), view.tab_id.clone());
-        match &input {
-            ViewInput::Copy => {
-                drop(s);
-                let me = self.me.clone();
-                self.rt.spawn(async move {
-                    let Some(pane) = me.upgrade() else { return };
-                    match pane.call("selectionText", json!({"tabId": host_tab_id, "max": VIEW_MAX_CLIPBOARD_TEXT})).await {
-                        Ok(v) => {
-                            let event = match v["text"].as_str() {
-                                None => json!({"type": "copyTooLarge", "tabId": tab_id}),
-                                Some(text) => json!({"type": "copied", "tabId": tab_id, "text": text}),
-                            };
-                            pane.hooks.emit(&owner, event);
-                        }
-                        Err(e) => pane.hooks.error("selectionText", &e.message),
+        if matches!(input, ViewInput::Copy) {
+            drop(s);
+            let me = self.me.clone();
+            self.rt.spawn(async move {
+                let Some(pane) = me.upgrade() else { return };
+                match pane.call("selectionText", json!({"tabId": host_tab_id, "max": VIEW_MAX_CLIPBOARD_TEXT})).await {
+                    Ok(v) => {
+                        let event = match v["text"].as_str() {
+                            None => json!({"type": "copyTooLarge", "tabId": tab_id}),
+                            Some(text) => json!({"type": "copied", "tabId": tab_id, "text": text}),
+                        };
+                        pane.hooks.emit(&owner, event);
                     }
-                });
-                return;
-            }
-            ViewInput::Dialog { id, accept } => {
-                if view.dialog_id.as_deref() != Some(id.as_str()) || view.dialog_answered {
-                    return;
+                    Err(e) => pane.hooks.error("selectionText", &e.message),
                 }
-                view.dialog_answered = true;
-                let accept = *accept;
-                drop(s);
-                let me = self.me.clone();
-                self.rt.spawn(async move {
-                    let Some(pane) = me.upgrade() else { return };
-                    if let Err(e) = pane.call("handleDialog", json!({"tabId": host_tab_id, "accept": accept})).await {
-                        pane.hooks.error("handleDialog", &e.message);
-                    }
-                });
-                return;
-            }
-            _ => {}
+            });
+            return;
         }
         let named = match &input {
             ViewInput::Pointer { sequence: Some(seq), .. } => view.frames.get(seq).copied(),

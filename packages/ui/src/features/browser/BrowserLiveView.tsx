@@ -446,7 +446,7 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
                     : t("browser.liveView.dialog.page")}
                 </AlertDialog.Title>
                 <AlertDialog.Description class="browser-live-view-dialog-message">
-                  {open().message}
+                  {open().message || (open().type === "confirm" ? t("browser.liveView.dialog.leave") : "")}
                 </AlertDialog.Description>
                 <div class="browser-live-view-dialog-actions">
                   <Show when={open().type === "confirm"}>

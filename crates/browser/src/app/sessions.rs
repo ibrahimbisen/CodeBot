@@ -80,6 +80,28 @@ pub fn proxy_launch(params: &mut Value, proxy: Option<&Value>) {
     }
 }
 
+const PROXY_ERRORS: [(&str, &str); 8] = [
+    ("ERR_PROXY_CONNECTION_FAILED", "unreachable"),
+    ("ERR_SOCKS_CONNECTION_FAILED", "unreachable"),
+    ("ERR_TUNNEL_CONNECTION_FAILED", "unreachable"),
+    ("ERR_PROXY_CERTIFICATE_INVALID", "unreachable"),
+    ("ERR_MANDATORY_PROXY_CONFIGURATION_FAILED", "unreachable"),
+    ("ERR_PROXY_AUTH_UNSUPPORTED", "signIn"),
+    ("ERR_PROXY_AUTH_REQUESTED", "signIn"),
+    ("ERR_PROXY_AUTH_REQUESTED_WITH_NO_CONNECTION", "signIn"),
+];
+const PAGE_END: &str = "location.protocol === 'chrome-error:' ? document.documentElement.textContent : String(performance.getEntriesByType('navigation')[0]?.responseStatus ?? '')";
+
+fn network_error(text: &str) -> Option<&str> {
+    let name = &text[text.find("ERR_")?..];
+    Some(&name[..name.find(|c: char| !c.is_ascii_uppercase() && c != '_').unwrap_or(name.len())])
+}
+
+fn proxy_error(text: &str) -> Option<&'static str> {
+    let name = network_error(text)?;
+    PROXY_ERRORS.iter().find(|(known, _)| *known == name).map(|(_, failure)| *failure)
+}
+
 /// The Chrome of one session.
 pub(crate) struct SessionHost {
     pub host: Arc<Host>,
@@ -378,6 +400,87 @@ impl super::BrowserApp {
         Ok(())
     }
 
+    fn tab_proxy(&self, tab_id: &str) -> Option<(Value, Arc<Host>, String)> {
+        let (session, host_id) = {
+            let state = super::lock(&self.state);
+            let tab = state.tab(tab_id)?;
+            (Self::tab_session(tab)?, tab.host_id.clone()?)
+        };
+        let host = self.hosts.session(&partition(&session))?;
+        let proxy: Value = serde_json::from_str(&host.proxy_key).ok()?;
+        proxy.is_object().then(|| (proxy, host.host.clone(), host_id))
+    }
+
+    pub(super) async fn load_ended(&self, tab_id: &str, error: Option<&str>) -> Option<AppError> {
+        let Some((proxy, host, host_id)) = self.tab_proxy(tab_id) else {
+            let error = error?;
+            return match network_error(error) {
+                Some(_) if proxy_error(error).is_some() => Some(AppError::text("error.backend.browserSystemProxyFailed", &[])),
+                Some(name) if name.starts_with("ERR_CERT") => Some(AppError::text("error.backend.browserCertificateUntrusted", &[])),
+                _ => None,
+            };
+        };
+        let page = match error {
+            Some(error) => error.to_string(),
+            None => {
+                let end = host.handle("eval", json!({"tabId": host_id, "expression": PAGE_END})).await;
+                end.ok().and_then(|answer| answer["value"].as_str().map(String::from)).unwrap_or_default()
+            }
+        };
+        let reported = host.handle("relayFailure", json!({})).await.ok().and_then(|answer| answer["failure"].as_str().map(String::from));
+        let computer = proxy["kind"] == json!("computer");
+        if let Some(named) = proxy_error(&page) {
+            let failure = reported.unwrap_or_else(|| named.to_string());
+            self.note_proxy_load(&proxy, Some(failure.as_str()).filter(|failure| *failure != "address")).await;
+            let name = proxy["host"].as_str().unwrap_or_default();
+            return Some(match (computer, failure.as_str()) {
+                (true, "address") => AppError::text("error.backend.browserProxyComputerLocalAddress", &[]),
+                (true, _) => AppError::text("error.backend.browserProxyComputerUnreachable", &[]),
+                (false, "signIn") => AppError::text("error.backend.browserProxySignInRefused", &[("name", name)]),
+                (false, _) => AppError::text("error.backend.browserProxyUnreachable", &[("name", name)]),
+            });
+        }
+        match network_error(&page) {
+            Some("ERR_EMPTY_RESPONSE") => Some(AppError::text("error.backend.browserProfileProxyOrSiteClosed", &[])),
+            Some(name) if name.starts_with("ERR_CERT") => Some(AppError::text("error.backend.browserCertificateUntrusted", &[])),
+            None if error.is_none() => {
+                let failure = match (reported.as_deref(), page.as_str()) {
+                    (Some("signIn"), _) | (_, "407") => Some("signIn"),
+                    (Some("unreachable"), "502") => Some("unreachable"),
+                    _ => None,
+                };
+                self.note_proxy_load(&proxy, failure).await;
+                None
+            }
+            _ => None,
+        }
+    }
+
+    async fn note_proxy_load(&self, proxy: &Value, failure: Option<&str>) {
+        let Some(proxy_id) = proxy["proxyId"].as_str() else { return };
+        {
+            let mut failures = super::lock(&self.proxy_failures);
+            if failures.get(proxy_id).map(|(known, _)| known.as_str()) == failure {
+                return;
+            }
+            match failure {
+                Some(failure) => {
+                    let member = proxy["memberId"].as_str().filter(|_| proxy["kind"] == json!("computer")).map(String::from);
+                    failures.insert(proxy_id.to_string(), (failure.to_string(), member));
+                }
+                None => {
+                    failures.remove(proxy_id);
+                }
+            }
+        }
+        let _ = self
+            .ask(|options| {
+                options.proxy_status_changed();
+                Ok(())
+            })
+            .await;
+    }
+
     /// `proxyFailure(proxyId)`: `"unreachable"`, `"signIn"`, or none.
     pub fn proxy_failure(&self, proxy_id: &str) -> Option<String> {
         super::lock(&self.proxy_failures).get(proxy_id).map(|(failure, _)| failure.clone())
@@ -412,6 +515,16 @@ mod tests {
         assert_eq!(stored_session(session.as_deref(), saved.as_deref()), Some(profile));
         assert_eq!(stored_fields(None), (None, None));
         assert_eq!(stored_session(None, None), None);
+    }
+
+    #[test]
+    fn a_proxy_error_is_known_by_its_name() {
+        assert_eq!(proxy_error("Navigation failed: net::ERR_PROXY_CONNECTION_FAILED"), Some("unreachable"));
+        assert_eq!(proxy_error("Navigation failed: net::ERR_PROXY_AUTH_REQUESTED_WITH_NO_CONNECTION"), Some("signIn"));
+        assert_eq!(proxy_error("net::ERR_TUNNEL_CONNECTION_FAILED at https://a.test/"), Some("unreachable"));
+        assert_eq!(proxy_error("Navigation failed: net::ERR_NAME_NOT_RESOLVED"), None);
+        assert_eq!(proxy_error("Navigation timed out waiting for the page to load."), None);
+        assert_eq!(network_error("Navigation failed: net::ERR_CERT_DATE_INVALID"), Some("ERR_CERT_DATE_INVALID"));
     }
 
     #[test]

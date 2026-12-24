@@ -11,14 +11,22 @@ import { SidebarAgentContextMenu } from "./SidebarAgentContextMenu";
 import { SidebarAgentIndicator, SidebarWaitChip, SidebarWaitTooltip } from "./SidebarAgentIndicator";
 import { SidebarAgentThreads } from "./SidebarAgentThreads";
 import { SidebarNameTooltip } from "./SidebarNameTooltip";
-import { sidebarAgentStateLabel, sidebarMessageTime, sidebarUsageResetTime } from "./sidebar-filtering";
+import { sidebarAgentAttention, sidebarMessageLine, sidebarRelativeTime, sidebarRunTime } from "./sidebar-attention";
+import {
+  SIDEBAR_WAIT_TITLE,
+  sidebarAgentStateLabel,
+  sidebarMessageTime,
+  sidebarUsageResetTime,
+} from "./sidebar-filtering";
 import { useSidebarScope } from "./sidebar-scope";
 
 export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boolean; userHidden?: boolean }) {
   const {
     dragOffset,
+    chatExpanded,
     draggedChatId,
     endChatDragging,
+    now,
     chatDropPlacement,
     chatsDraggable,
     props,
@@ -56,8 +64,34 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
     const current = state();
     return rowProps.waiting && current?.kind === "waiting" ? current : undefined;
   };
-  const detail = () => hiddenDetail() || wait()?.detail || rowProps.agent.preview;
+  const attention = () => sidebarAgentAttention(props, rowProps.agent.id);
+  const expanded = () => !props.compact && !rowProps.userHidden && chatExpanded(rowProps.agent.id);
+  const attentionLine = () => {
+    const current = state();
+    if (current?.kind === "waiting") {
+      const question = current.reason === "question" ? sidebarMessageLine(current.detail ?? "") : "";
+      return question || t(SIDEBAR_WAIT_TITLE[current.reason]);
+    }
+    return current?.kind === "unread" && current.count === 0 && !current.muted ? t("sidebar.state.unreadThreads") : "";
+  };
+  const detail = () => hiddenDetail() || attentionLine() || rowProps.agent.preview;
   const labelDetail = () => (wait()?.detail ? "" : `. ${hiddenLabel()}${detail()}`);
+  const runTime = () => (working() ? sidebarRunTime(props.agentRunStarts?.[rowProps.agent.id], now(), t) : "");
+  const unreadLabel = () => {
+    const current = state();
+    return current?.kind === "unread" ? `. ${sidebarAgentStateLabel(current, t, format)}` : "";
+  };
+  const workingLabel = () =>
+    working() && !attention() ? `. ${[t("sidebar.state.working"), runTime()].filter(Boolean).join(" ")}` : "";
+  const ringed = () => !props.compact && (attention() === "unread" || state()?.kind === "working");
+  const badgeState = () => (ringed() ? undefined : state());
+  const timeText = () => {
+    if (runTime()) return runTime();
+    if (!rowProps.agent.updatedAt) return rowProps.agent.time;
+    return attention() === "unread"
+      ? sidebarRelativeTime(rowProps.agent.updatedAt, now(), t, format)
+      : sidebarMessageTime(rowProps.agent.updatedAt, format);
+  };
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [rowElement, setRowElement] = createSignal<HTMLElement>();
   const [threadCardOpen, setThreadCardOpen] = createSignal(false);
@@ -96,10 +130,13 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
             "sidebar-agent-row-dragging": draggedChatId() === rowProps.agent.id,
           },
         ]}
-        aria-label={`${rowProps.agent.name}${title() ? `, ${title()}` : ""}${archivedPeek() ? `, ${t("sidebar.archived.badge")}` : ""}${accessLabel()}${windowLabel()}${mutedLabel()}${labelDetail()}${stateLabel() ? `. ${stateLabel()}` : ""}${subagentLabel() ? `. ${subagentLabel()}` : ""}`}
+        aria-label={`${rowProps.agent.name}${title() ? `, ${title()}` : ""}${archivedPeek() ? `, ${t("sidebar.archived.badge")}` : ""}${accessLabel()}${windowLabel()}${mutedLabel()}${labelDetail()}${unreadLabel()}${workingLabel()}${stateLabel() ? `. ${stateLabel()}` : ""}${subagentLabel() ? `. ${subagentLabel()}` : ""}`}
         title={props.compact ? undefined : routineLabel() || undefined}
         aria-pressed={props.activeAgentId === rowProps.agent.id ? "true" : "false"}
         data-cuelume-navigate=""
+        data-attention={attention()}
+        data-expanded={expanded() ? "" : undefined}
+        data-working={working() ? "" : undefined}
         onClick={(event: MouseEvent) => {
           if (sidebarClickIsSuppressed(event)) return;
           if (opensActivity(event)) setActivityOpen(true);
@@ -108,7 +145,7 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
       >
         <span class="agent-row-avatar" data-working={working() ? "" : undefined}>
           <AgentAvatar agent={rowProps.agent} motion="idle" mood={mood()} workingFaces />
-          <SidebarAgentIndicator state={state} />
+          <SidebarAgentIndicator state={badgeState} />
         </span>
         <span class="agent-row-copy">
           <span class="agent-row-heading">
@@ -149,11 +186,7 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
                   when={limit()}
                   fallback={
                     <Show when={!paused()}>
-                      <span class="agent-row-time">
-                        {rowProps.agent.updatedAt
-                          ? sidebarMessageTime(rowProps.agent.updatedAt, format)
-                          : rowProps.agent.time}
-                      </span>
+                      <span class="agent-row-time">{timeText()}</span>
                     </Show>
                   }
                 >

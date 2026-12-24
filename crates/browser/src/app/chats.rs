@@ -146,8 +146,15 @@ impl BrowserApp {
 
     pub(super) async fn reuse_agent_tab(&self, call: &AgentToolCall, url: &str) -> AppResult<Option<serde_json::Value>> {
         let url = super::normalize_browser_url(url)?;
+        let session = match &call.owner_agent_id {
+            Some(agent) => match self.agent_tab_session(agent).await {
+                Ok(session) => session,
+                Err(_) => return Ok(None),
+            },
+            None => None,
+        };
         let others = self.other_chats(call);
-        let found = super::agent_tabs::reusable(&lock(&self.state), &others, call.owner_agent_id.as_deref(), &url);
+        let found = super::agent_tabs::reusable(&lock(&self.state), &others, call.owner_agent_id.as_deref(), session.as_ref(), &url);
         let id = {
             let chats = self.chats_of(call);
             found.into_iter().find(|(_, owner)| chats.may_use(owner)).map(|(id, _)| id)

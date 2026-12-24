@@ -200,6 +200,7 @@ pub fn on_page_load(webview: &tauri::Webview, payload: &PageLoadPayload<'_>) {
     let Some(early) = webview.app_handle().try_state::<Early>() else { return };
     match payload.event() {
         PageLoadEvent::Started => {
+            protocols::forget_preview_pages(webview.app_handle());
             early.main_loading.store(true, Ordering::SeqCst);
             early.links.lock().unwrap_or_else(|e| e.into_inner()).renderer_reset();
         }
@@ -219,6 +220,7 @@ pub fn renderer_gone(webview: &tauri::Webview) {
 
 /// `onRendererGone` of the main page: links wait for the next main page.
 pub fn main_renderer_reset(app: &AppHandle) {
+    protocols::forget_preview_pages(app);
     if let Some(early) = app.try_state::<Early>() {
         early.links.lock().unwrap_or_else(|e| e.into_inner()).renderer_reset();
     }

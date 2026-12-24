@@ -176,6 +176,7 @@ pub(crate) struct TabState {
     viewport: Mutex<Option<(u32, u32, f64)>>,
     /// A remote viewer wants the cursor shape under the pointer (`cursor` events from pane pointer input).
     cursor_watch: std::sync::atomic::AtomicBool,
+    kept_visible: std::sync::atomic::AtomicBool,
     last_cursor: Mutex<String>,
     /// What the person typed for a site's HTTP sign-in; used by the next challenge of that origin and realm, then gone.
     site_answer: Mutex<Option<signin::SiteAnswer>>,
@@ -330,6 +331,7 @@ struct Inner {
     /// Only with `LaunchOpts::debug_port` (developer tools).
     ws_url: Option<String>,
     proxy_sign_in: Option<(String, String)>,
+    proxy_sign_in_refused: std::sync::atomic::AtomicBool,
     /// Sign-in answers per session and request id (a proxy that keeps refusing gets `PROXY_SIGN_IN_ANSWERS` tries).
     auth_answers: Mutex<HashMap<String, u32>>,
     /// Tabs attached from now on answer the sign-in of sites (`Fetch.authRequired`, see `signin`): off until `enable_site_sign_in`.
@@ -478,6 +480,7 @@ impl Browser {
             download_dir: o.download_dir.clone(),
             ws_url: ws_url.clone(),
             proxy_sign_in: o.proxy_sign_in.clone(),
+            proxy_sign_in_refused: std::sync::atomic::AtomicBool::new(false),
             auth_answers: Mutex::default(),
             site_sign_in: false.into(),
             attach_commands: Mutex::default(),
@@ -512,6 +515,10 @@ impl Browser {
     /// to this process for each document request, so it is off until asked for.
     pub fn enable_site_sign_in(&self) {
         self.inner.site_sign_in.store(true, Ordering::Relaxed);
+    }
+
+    pub fn take_proxy_sign_in_refusal(&self) -> bool {
+        self.inner.proxy_sign_in_refused.swap(false, Ordering::Relaxed)
     }
 
     /// The target id of an attached tab session.
@@ -711,6 +718,7 @@ impl Browser {
             guard: Mutex::new(None),
             viewport: Mutex::new(None),
             cursor_watch: false.into(),
+            kept_visible: false.into(),
             last_cursor: Mutex::new(String::new()),
             site_answer: Mutex::new(None),
             site_challenge: Mutex::new(None),
@@ -755,10 +763,14 @@ impl Browser {
         if let Some(params) = self.inner.fetch_baseline() {
             c.send("Fetch.enable", params, s).await?;
         }
-        Ok(Tab {
+        let tab = Tab {
             b: self.clone(),
             st,
-        })
+        };
+        if let Err(e) = tab.keep_visible(true).await {
+            eprintln!("browser: a new tab is not kept visible: {e}");
+        }
+        Ok(tab)
     }
 
     /// Stop everything in order: pump, browser (polite), process tree.
@@ -1120,7 +1132,10 @@ async fn pump(
                     (Some((user, pass)), _) if from_proxy && answers <= PROXY_SIGN_IN_ANSWERS => {
                         json!({"response": "ProvideCredentials", "username": user, "password": pass})
                     }
-                    (Some(_), _) if from_proxy => json!({"response": "CancelAuth"}),
+                    (Some(_), _) if from_proxy => {
+                        inner.proxy_sign_in_refused.store(true, Ordering::Relaxed);
+                        json!({"response": "CancelAuth"})
+                    }
                     (_, Some(tab)) if !from_proxy
                         && inner.site_sign_in.load(Ordering::Relaxed)
                         && signin::is_main_document_challenge(p, &tab.target_id) =>
@@ -1512,6 +1527,21 @@ impl Tab {
             features.push(json!({"name": "prefers-reduced-motion", "value": "reduce"}));
         }
         self.call("Emulation.setEmulatedMedia", json!({"features": features})).await.map(|_| ())
+    }
+
+    pub async fn keep_visible(&self, on: bool) -> Res<()> {
+        if self.st.kept_visible.swap(on, Ordering::Relaxed) == on {
+            return Ok(());
+        }
+        let set = self.call("Emulation.setFocusEmulationEnabled", json!({"enabled": on})).await;
+        if set.is_err() {
+            self.st.kept_visible.store(!on, Ordering::Relaxed);
+        }
+        set.map(|_| ())
+    }
+
+    pub fn kept_visible(&self) -> bool {
+        self.st.kept_visible.load(Ordering::Relaxed)
     }
 
     /// Watch (or stop watching) the cursor shape under the pointer of pane input.
@@ -1961,8 +1991,9 @@ impl Tab {
     }
 
     pub async fn handle_dialog(&self, accept: bool, prompt_text: Option<&str>) -> Res<()> {
+        let proposed = self.pending_dialog().filter(|d| accept && d.kind == "prompt").map(|d| d.default_prompt);
         let mut p = json!({"accept": accept});
-        if let Some(t) = prompt_text {
+        if let Some(t) = prompt_text.map(str::to_owned).or(proposed) {
             p["promptText"] = json!(t);
         }
         self.call("Page.handleJavaScriptDialog", p).await?;

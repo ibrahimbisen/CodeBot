@@ -54,6 +54,7 @@ impl UserMcpServer {
 pub struct UserMcpChoice {
     pub switches: HashMap<String, bool>,
     pub app_names: Vec<String>,
+    pub locations: Option<Locations>,
 }
 
 impl UserMcpChoice {

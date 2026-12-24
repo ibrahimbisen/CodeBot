@@ -64,11 +64,13 @@ pub mod instructions;
 pub mod lifecycle;
 // VOICE-B: `#liveVoiceRelayed` and its port `hooks.liveVoiceRelayed`.
 pub mod live_voice;
+pub mod local_scripts;
 pub mod agent_processes;
 pub mod member_files;
 pub mod member_rules;
 pub mod memories;
 pub mod memory_review;
+pub mod messaging_threads;
 pub mod peers;
 pub mod people;
 pub mod pins;
@@ -211,6 +213,7 @@ pub(crate) fn install_parts(host: &Arc<AgentHost>) {
     // The stages of `#emit` (`channels.event`, `messaging.event`, `tasks.event`), the task hook of the turn route and
     // the task, channel, lane and wait ports of the turn engine (AGENT-TASKS).
     channels::events::install(host);
+    messaging_threads::install(host);
     threads::install(host);
     threads::register_ports(host, "turns");
     // The agent store's ports (`store.*`) and `hooks.listAgents` of the turn engine (AGENT-STORE).
@@ -230,6 +233,8 @@ pub(crate) fn install_parts(host: &Arc<AgentHost>) {
     // MCP (AGENT-ATTN): the thread lifecycle's MCP options, its `mcpShapes.*`, `toolRuntimes.catalogCommand` and
     // `hooks.reportMcpDrops` ports (after `engine_routes`, whose log-only `reportMcpDrops` it replaces), the redactor.
     service_parts::mcp::install(host);
+    memory_review::install(host);
+    admin::install(host);
     // The mailbox (AGENT-MAILBOX): the app's redactor for its texts, and its `mailbox.*` and `mailboxSync.*` ports.
     mailbox::install(host);
     mailbox::ports::register_ports(host, turns::SCOPE);

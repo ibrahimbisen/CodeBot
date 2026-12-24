@@ -1,0 +1,131 @@
+(()=>{
+const parentWindow=window.parent,root=document.documentElement,marker="#codebot-theme=";
+const apply=(theme)=>{if(!theme||typeof theme!=="object")return;for(const [name,value] of Object.entries(theme)){if(name.startsWith("--")&&typeof value==="string")root.style.setProperty(name,value);}};
+if(location.hash.startsWith(marker)){
+try{apply(JSON.parse(decodeURIComponent(location.hash.slice(marker.length))));}catch{}
+try{history.replaceState(null,"",location.href.split("#")[0]);}catch{}
+}
+const send=(message)=>parentWindow.postMessage(Object.assign({jsonrpc:"2.0"},message),"*");
+let nextId=1,displayMode="inline";
+const pending=new Map();
+const request=(method,params)=>new Promise((resolve,reject)=>{const id=nextId++;pending.set(id,{resolve,reject});send({id,method,params});});
+addEventListener("message",(event)=>{
+const data=event.data;
+if(event.source!==parentWindow||!data||data.jsonrpc!=="2.0")return;
+if(data.method==="ui/notifications/host-context-changed"){
+const params=data.params||{};
+apply(params.styles&&params.styles.variables);
+if(params.displayMode==="inline"||params.displayMode==="fullscreen")displayMode=params.displayMode;
+return;
+}
+const waiting=data.method===undefined&&pending.get(data.id);
+if(!waiting)return;
+pending.delete(data.id);
+if(data.error)waiting.reject(new Error(String(data.error.message||"Refused")));else waiting.resolve(data.result);
+});
+const text=(value)=>value===undefined||value===null||value===""?[]:[{type:"text",text:String(value)}];
+window.codebotPage=Object.freeze({
+sendMessage:(value)=>request("ui/message",{role:"user",content:text(value)}),
+setContext:(value)=>request("ui/update-model-context",{content:text(value)}),
+requestFullscreen:()=>request("ui/request-display-mode",{mode:"fullscreen"}),
+exitFullscreen:()=>request("ui/request-display-mode",{mode:"inline"}),
+get displayMode(){return displayMode;}
+});
+let lastHeight=-1;
+const report=()=>{const height=Math.ceil(root.getBoundingClientRect().height);if(height===lastHeight)return;lastHeight=height;send({method:"ui/notifications/size-changed",params:{height}});};
+new ResizeObserver(report).observe(root);
+addEventListener("DOMContentLoaded",report);
+addEventListener("load",report);
+addEventListener("focus",(event)=>{if(event.isTrusted)send({method:"codebot/notifications/focused",params:{}});});
+const fields=new Set(["INPUT","TEXTAREA","SELECT"]);
+addEventListener("keydown",(event)=>{
+if(!event.isTrusted||event.isComposing)return;
+const escape=event.key==="Escape"&&displayMode==="fullscreen";
+if(!escape&&!event.metaKey&&!event.ctrlKey)return;
+const target=event.composedPath()[0];
+if(!escape&&target instanceof Element&&(fields.has(target.tagName)||target.isContentEditable))return;
+const late=(next)=>{
+removeEventListener("keydown",late);
+if(next!==event||event.defaultPrevented)return;
+send({method:"codebot/notifications/keydown",params:{key:event.key,code:event.code,metaKey:event.metaKey,ctrlKey:event.ctrlKey,shiftKey:event.shiftKey,altKey:event.altKey}});
+};
+addEventListener("keydown",late);
+setTimeout(()=>removeEventListener("keydown",late));
+},true);
+document.addEventListener("click",(event)=>{
+if(!event.isTrusted||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||!(event.target instanceof Element))return;
+const image=event.target.closest("img");
+if(!image||image.closest("a[href],button,label"))return;
+setTimeout(()=>{
+const src=image.currentSrc||image.src;
+if(!event.defaultPrevented&&src)send({method:"codebot/notifications/open-image",params:{src,name:image.alt||image.title||""}});
+});
+});
+const jump=(fragment)=>{
+const target=document.getElementById(decodeURIComponent(fragment.slice(1)));
+if(target)target.scrollIntoView();
+else if(fragment.length>1)location.replace(location.href.split("#")[0]+fragment);
+};
+document.addEventListener("click",(event)=>{
+if(event.button!==0||!(event.target instanceof Element))return;
+const link=event.target.closest("a[href],area[href]");
+if(!link)return;
+const href=link.getAttribute("href")||"";
+if(href.startsWith("#")){
+event.preventDefault();
+jump(href);
+return;
+}
+if(!event.isTrusted)return;
+let url;
+try{url=new URL(link.getAttribute("href"),document.baseURI);}catch{return;}
+if(url.hash&&url.href.split("#")[0]===location.href.split("#")[0]){
+event.preventDefault();
+jump(url.hash);
+return;
+}
+if(url.protocol!=="http:"&&url.protocol!=="https:")return;
+event.preventDefault();
+send({id:nextId++,method:"ui/open-link",params:{url:url.href}});
+},true);
+let selected="",reported="",selectionFrame=0;
+const reportSelection=()=>{
+selectionFrame=0;
+const selection=getSelection();
+let value="",box={top:0,left:0,bottom:0,right:0};
+if(selection&&selection.rangeCount>0&&!selection.isCollapsed){
+value=selection.toString().replace(/\u00a0/g," ").trim().slice(0,2000);
+const rect=selection.getRangeAt(0).getBoundingClientRect();
+if(value)box={top:rect.top,left:rect.left,bottom:rect.bottom,right:rect.right};
+}
+const report=value&&[value,box.top,box.left,box.bottom,box.right].join("|");
+if(report===reported)return;
+reported=report;
+selected=value;
+send({method:"codebot/notifications/selection-changed",params:Object.assign({text:value},box)});
+};
+const scheduleSelection=()=>{if(!selectionFrame)selectionFrame=requestAnimationFrame(reportSelection);};
+document.addEventListener("selectionchange",scheduleSelection);
+addEventListener("scroll",()=>{if(selected)scheduleSelection();},true);
+addEventListener("resize",()=>{if(selected)scheduleSelection();});
+const unasked=new WeakSet(),chosen=new WeakSet(),resumed=new WeakSet(),held=new Set(),shown=new WeakMap();
+const away=(media)=>{const own=media instanceof HTMLVideoElement?shown.get(media):null;return document.hidden||(own==null?shown.get(root):own)===false;};
+const rest=()=>{
+for(const media of held)if(!media.isConnected)held.delete(media);
+for(const media of document.querySelectorAll("video,audio")){
+if(!unasked.has(media))continue;
+if(away(media)){if(!media.paused){held.add(media);media.pause();}}
+else if(held.delete(media)&&media.paused){resumed.add(media);media.play().catch(()=>resumed.delete(media));}
+}
+};
+const watcher=new IntersectionObserver((entries)=>{for(const entry of entries){const box=entry.boundingClientRect;shown.set(entry.target,box.width||box.height?entry.isIntersecting:null);}rest();});
+watcher.observe(root);
+document.addEventListener("play",(event)=>{
+const media=event.target;
+if(!(media instanceof HTMLMediaElement)||resumed.delete(media)||chosen.has(media))return;
+if(navigator.userActivation&&navigator.userActivation.isActive){chosen.add(media);unasked.delete(media);held.delete(media);return;}
+if(!unasked.has(media)){unasked.add(media);if(media instanceof HTMLVideoElement)watcher.observe(media);}
+if(away(media)){held.add(media);media.pause();}
+},true);
+document.addEventListener("visibilitychange",rest);
+})();

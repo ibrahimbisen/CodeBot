@@ -9,7 +9,7 @@ import { useText } from "@codebot/ui/text";
 import { type Accessor, createMemo, createStore, onCleanup } from "solid-js";
 import { serverCanAdminister } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
-import { computerName, computerUsageRows, ownOtherComputers } from "./computers-usage-model";
+import { computerName, computerUsageRows, ownOtherComputers, unreadComputerStatus } from "./computers-usage-model";
 
 const COMPUTERS_USAGE_REFRESH_MS = 5 * 60_000;
 const COMPUTERS_USAGE_OPEN_REFRESH_MS = 60_000;
@@ -77,7 +77,7 @@ export function createComputersUsage(port: ComputersUsagePort = computersUsagePo
 
   function refresh(): void {
     lastReadAt = Date.now();
-    for (const server of others()) void read(server);
+    for (const server of others()) if (unreadComputerStatus(server) === null) void read(server);
   }
 
   const timer = window.setInterval(() => {
@@ -91,17 +91,28 @@ export function createComputersUsage(port: ComputersUsagePort = computersUsagePo
     const active = activeServer();
     return {
       thisComputer: active ? computerName(active, servers()) : text.t("app.host.thisComputer"),
-      others: list.map(
-        (server) =>
-          readings[server.id] ?? { id: server.id, name: computerName(server, servers()), rows: [], status: "loading" },
-      ),
+      ...(active?.kind === "remote"
+        ? { thisRemote: { platform: active.platform, online: active.state === "online" } }
+        : {}),
+      others: list.map((server): ComputerUsageGroup => {
+        const reading = readings[server.id];
+        return {
+          id: server.id,
+          name: computerName(server, servers()),
+          rows: reading?.rows ?? [],
+          status: unreadComputerStatus(server) ?? reading?.status ?? "loading",
+          platform: server.platform,
+        };
+      }),
     };
   });
 
   return {
     usage,
     opened() {
-      const missing = others().some((server) => readings[server.id] === undefined);
+      const missing = others().some(
+        (server) => unreadComputerStatus(server) === null && readings[server.id] === undefined,
+      );
       if (missing || Date.now() - lastReadAt >= COMPUTERS_USAGE_OPEN_REFRESH_MS) refresh();
     },
   };
