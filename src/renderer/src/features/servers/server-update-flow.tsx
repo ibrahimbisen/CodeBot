@@ -213,6 +213,7 @@ function apply(id: string, status: HostUpdateStatus, stored: Flow | undefined = 
     status,
     version: stored.wentDown ? stored.version : (status.availableVersion ?? stored.version),
   };
+  const refused = stored.status.restart?.mode === "now" && !status.restart && stored.busy !== "cancel";
   if (flow.wentDown && (status.restart || status.phase === "installing")) {
     flow.wentDown = false;
     if (runtime?.limit !== undefined && !flow.restarting) {
@@ -244,8 +245,16 @@ function apply(id: string, status: HostUpdateStatus, stored: Flow | undefined = 
     return;
   }
   const started = flow.startedAt !== null;
-  if (status.phase === "error" && started) {
+  if (status.phase === "error" && started && !status.restart) {
     finish(id, "failed", "download");
+    return;
+  }
+  if (started && refused && status.phase === "ready") {
+    finish(id, "failed", "install");
+    return;
+  }
+  if (started && !running(flow) && openId() !== id) {
+    end(id);
     return;
   }
   if (!running(flow) && !offerable(status) && status.phase !== "error") {
@@ -471,11 +480,11 @@ async function act(id: string, busy: ServerUpdateBusy, call: (runtime: Runtime) 
   try {
     const status = await call(runtime);
     if (runtimes.get(id) !== runtime) return;
+    if (runtime.generation === generation) apply(id, status);
     setFlows((draft) => {
       const current = draft[id];
       if (current) current.busy = null;
     });
-    if (runtime.generation === generation) apply(id, status);
   } catch (error) {
     if (runtimes.get(id) !== runtime) return;
     const { t, errorMessage } = currentText();

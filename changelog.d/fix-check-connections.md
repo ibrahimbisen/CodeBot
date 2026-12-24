@@ -95,3 +95,7 @@
   waited without an end.
 - When the connection breaks for a moment while another computer installs an update, the update window now waits for that
   computer. Before, it said that the update had failed.
+- The page My computers and the update window now say why another computer did not install an update, and give the button
+  back. Before, the page showed "Restarting…" without an end or a code such as "download_failed".
+- The page My computers shows the normal state of a computer that restarted while you were on another page. Before, it
+  still showed "Restarting…".
