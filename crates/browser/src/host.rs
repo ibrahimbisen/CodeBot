@@ -960,6 +960,8 @@ impl Host {
                 let r = self.tab(&p).await?.navigate(need(&p, "url")?, wait(&p), timeout(&p)).await?;
                 Ok(json!({"url": r.url, "sameDocument": r.same_document, "aborted": r.aborted, "elapsedMs": r.elapsed_ms as u64}))
             } }).await,
+            "pageAnswers" => arm(move || async move { Ok(json!({"answers": self.tab_raw(need(&p, "tabId")?).await?.answers().await})) }).await,
+            "leaveSilentPage" => arm(move || async move { Ok(json!({"left": self.tab_raw(need(&p, "tabId")?).await?.leave_silent().await})) }).await,
             "reload" => arm(move || async move { {
                 self.tab(&p).await?.reload(wait(&p), timeout(&p)).await?;
                 Ok(json!({"ok": true}))
@@ -970,7 +972,7 @@ impl Host {
             } }).await,
             "url" => arm(move || async move { {
                 let t = self.tab(&p).await?;
-                Ok(json!({"url": t.url().await?, "title": t.title().await?}))
+                Ok(json!({"url": t.url().await?, "title": t.known_title().await?}))
             } }).await,
             "pageStatus" => arm(move || async move { {
                 let t = self.tab(&p).await?;

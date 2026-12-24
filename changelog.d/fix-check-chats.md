@@ -194,3 +194,8 @@
 - When the balance of your Claude account is empty, the chat says what to do.
 - When you delete a routine that a webhook starts, its signing secret also leaves the keys of the agent.
 - The write check of agents with Claude and "Workspace only" covers more kinds of paths.
+- When a script on a web page never ends, the Browser tab can load the page again or open another address.
+  Before, Reload did nothing for 30 seconds and then failed, and the tab stayed stuck.
+- An agent hears in its time limit that a web page hangs, and what to do. Before, one click could take 2
+  minutes.
+- An agent leaves a browser tab alone as soon as you take it over.

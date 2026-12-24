@@ -160,6 +160,12 @@ pub(crate) struct TabState {
     target_id: String,
     session: String,
     alive: std::sync::atomic::AtomicBool,
+    /// `leave_silent` ends the process of the page now, so its end is not a crash.
+    ending: std::sync::atomic::AtomicBool,
+    /// The process of the page ended through `leave_silent`; the next document starts a new one.
+    ended: std::sync::atomic::AtomicBool,
+    /// One `leave_silent` at a time: a second `Page.crash` would end the next page.
+    leaving: tokio::sync::Mutex<()>,
     dialog: watch::Sender<Option<DialogInfo>>,
     inputs: watch::Sender<usize>,
     token: CancellationToken,
@@ -197,7 +203,28 @@ pub(crate) struct TabState {
     baseline_fetch: bool,
 }
 
+/// Ends the input when nobody waits for it any more, but not an input that waits for a dialog of the page.
+struct InputTask {
+    task: JoinHandle<Res<()>>,
+    tab: Arc<TabState>,
+}
+
+impl Drop for InputTask {
+    fn drop(&mut self) {
+        if self.tab.dialog.borrow().is_none() {
+            self.task.abort();
+        }
+    }
+}
+
 struct RunningInput(Arc<TabState>);
+
+async fn until(end: Option<Instant>) {
+    match end {
+        Some(end) => tokio::time::sleep_until(end.into()).await,
+        None => std::future::pending().await,
+    }
+}
 
 impl RunningInput {
     fn start(tab: &Arc<TabState>) -> RunningInput {
@@ -391,6 +418,13 @@ const TITLE_SCRIPT: &str = r#"(() => {
 
 const TITLE_READS: usize = 8;
 const PAGE_START_WAIT: Duration = Duration::from_secs(1);
+const PAGE_ANSWER_WAIT: Duration = Duration::from_secs(2);
+const PAGE_ANSWER_RETRY: Duration = Duration::from_millis(100);
+const SILENT_PAGE_END: Duration = Duration::from_secs(5);
+/// How long an input may go on after the deadline of its action.
+const INPUT_GRACE: Duration = Duration::from_millis(250);
+/// TS `runTabAction`: the end of the text of an action whose input was sent, but not taken in time.
+pub const INPUT_LATE: &str = "timed out after its input reached the page.";
 
 /// Chrome keeps at most this many characters of a title (`content::kMaxTitleChars`).
 const MAX_TITLE_CHARS: usize = 4 * 1024;
@@ -717,6 +751,9 @@ impl Browser {
             target_id: target_id.into(),
             session: session.clone(),
             alive: true.into(),
+            ending: false.into(),
+            ended: false.into(),
+            leaving: Default::default(),
             dialog,
             inputs: watch::channel(0).0,
             token: self.inner.token.child_token(),
@@ -1039,10 +1076,15 @@ async fn pump(
                     .as_deref()
                     .and_then(|s| inner.by_session.lock().unwrap().get(s).cloned())
                 {
-                    st.alive.store(false, Ordering::Relaxed);
-                    let _ = inner.events.send(BrowserEvent::TabCrashed {
-                        target_id: st.target_id.clone(),
-                    });
+                    if st.ending.swap(false, Ordering::Relaxed) {
+                        st.ended.store(true, Ordering::Relaxed);
+                    } else {
+                        st.alive.store(false, Ordering::Relaxed);
+                        let _ = inner.events.send(BrowserEvent::TabCrashed {
+                            target_id: st.target_id.clone(),
+                        });
+                    }
+                    inner.cdp.end_calls(&st.session, "Target crashed");
                 }
             }
             "Page.javascriptDialogOpening" => {
@@ -1088,6 +1130,7 @@ async fn pump(
                     .and_then(|s| inner.by_session.lock().unwrap().get(s).cloned())
                 {
                     st.nav.fetch_add(1, Ordering::Relaxed);
+                    st.ended.store(false, Ordering::Relaxed);
                     let _ = inner.events.send(BrowserEvent::TabNavigated {
                         target_id: st.target_id.clone(),
                     });
@@ -1332,6 +1375,34 @@ impl Tab {
         }
     }
 
+    /// TS `pageAnswers`: false when a script keeps the page busy, so that it takes no command and no navigation.
+    pub async fn answers(&self) -> bool {
+        let end = Instant::now() + PAGE_ANSWER_WAIT;
+        while self.is_alive() && !self.st.ended.load(Ordering::Relaxed) && self.pending_dialog().is_none() {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            if self.cdp().send_timeout("Runtime.evaluate", json!({"expression": "0"}), Some(self.session()), left).await.is_ok() {
+                return true;
+            }
+            tokio::time::sleep(PAGE_ANSWER_RETRY.min(left)).await;
+        }
+        true
+    }
+
+    /// TS `#leaveSilentPage`: ends the process of a page that does not answer; the next load starts a new one.
+    pub async fn leave_silent(&self) -> bool {
+        let _one = self.st.leaving.lock().await;
+        if self.answers().await {
+            return false;
+        }
+        self.st.ending.store(true, Ordering::Relaxed);
+        let _ = self.cdp().send_timeout("Page.crash", json!({}), Some(self.session()), SILENT_PAGE_END).await;
+        self.st.ending.store(false, Ordering::Relaxed);
+        true
+    }
+
     async fn call(&self, m: &str, p: Value) -> Res<Value> {
         self.live()?;
         self.b.inner.cdp.send(m, p, Some(&self.st.session)).await
@@ -1375,6 +1446,14 @@ impl Tab {
             .as_str()
             .unwrap_or("")
             .to_string())
+    }
+
+    /// The title, also of a page that does not answer: then the one that the browser saw last.
+    pub async fn known_title(&self) -> Res<String> {
+        match tokio::time::timeout(PAGE_ANSWER_WAIT, self.title()).await {
+            Ok(title) => title,
+            Err(_) => Ok(self.info().map(|info| info.title).unwrap_or_default()),
+        }
     }
 
     /// Navigate and wait. Same-document navigations (fragment, pushState) return at once.
@@ -1730,17 +1809,20 @@ impl Tab {
             let _ = tokio::time::timeout(PAGE_START_WAIT, requested_page_starts(&sess, &frame, events)).await;
             Res::Ok(())
         };
-        let mut task = tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let _running = running;
             tokio::select! { _ = token.cancelled() => Ok(()), r = input => r }
         });
+        let mut running = InputTask { task, tab: self.st.clone() };
+        let end = current_deadline().map(|deadline| deadline + INPUT_GRACE);
         loop {
             if let Some(d) = dialog_rx.borrow_and_update().clone() {
                 return Ok(ActionOutcome::DialogOpened(d));
             }
             tokio::select! {
-                r = &mut task => return match r { Ok(Ok(())) => Ok(ActionOutcome::Done), Ok(Err(e)) => Err(e), Err(e) => err(format!("input task failed: {e}")) },
+                r = &mut running.task => return match r { Ok(Ok(())) => Ok(ActionOutcome::Done), Ok(Err(e)) => Err(e), Err(e) => err(format!("input task failed: {e}")) },
                 c = dialog_rx.changed() => { if c.is_err() { return err("tab closed"); } }
+                () = until(end) => return err(INPUT_LATE),
             }
         }
     }

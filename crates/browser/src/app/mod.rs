@@ -129,6 +129,9 @@ const BROWSER_PAGE_CRASH_KEPT: &str = "The page crashed. CodeBot did not reload 
 const CRASH_WINDOW_MS: u64 = 60_000;
 const CRASH_RELOADS: usize = 3;
 const PAGE_POLL: Duration = Duration::from_millis(50);
+const QUEUE_WAITS: &str = "An earlier action on this tab did not finish, so this call did not run. Open the page in a new tab, or try again later.";
+/// `TOOL_QUEUE_WAIT_MS`: how long an agent tool waits for the actions before it on the same tab.
+const TOOL_QUEUE_WAIT: Duration = Duration::from_secs(120);
 const LOAD_TIMEOUT_TEXT: &str = "Navigation timed out waiting for the page to load.";
 
 /// `systemBrowsersAllowed`.
@@ -408,6 +411,19 @@ impl State {
 
     fn tab_mut(&mut self, id: &str) -> Option<&mut AppTab> {
         self.tabs.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Why no agent tool can use this tab now.
+    fn held_from_agents(&self, tab_id: &str) -> Option<String> {
+        if self.tab(tab_id)?.secret_running {
+            return Some(agent::PROTECTED.to_string());
+        }
+        if self.takeover.contains_key(tab_id) {
+            return Some(format!("Browser tab is under user takeover: {tab_id}"));
+        }
+        self.user_control
+            .contains_key(tab_id)
+            .then(|| format!("A person controls the browser tab {tab_id} now. Wait until they give it back, then take a fresh snapshot."))
     }
 
     fn by_host(&self, host_id: &str) -> Option<&AppTab> {
@@ -1176,16 +1192,42 @@ impl BrowserApp {
         F: FnOnce(String) -> Fut,
         Fut: Future<Output = AppResult<T>>,
     {
+        self.queued(tab_id, None, operation).await
+    }
+
+    /// `#enqueue` of an agent tool: its wait has a limit, and a person who took the tab meanwhile keeps it.
+    async fn enqueue_tool<T, F, Fut>(&self, tab_id: &str, operation: F) -> AppResult<T>
+    where
+        F: FnOnce(String) -> Fut,
+        Fut: Future<Output = AppResult<T>>,
+    {
+        self.queued(tab_id, Some(TOOL_QUEUE_WAIT), operation).await
+    }
+
+    async fn queued<T, F, Fut>(&self, tab_id: &str, tool_wait: Option<Duration>, operation: F) -> AppResult<T>
+    where
+        F: FnOnce(String) -> Fut,
+        Fut: Future<Output = AppResult<T>>,
+    {
         self.require_tab(tab_id).await?;
         let queue = lock(&self.state).tab(tab_id).map(|t| t.queue.clone()).ok_or_else(|| unknown_tab(tab_id))?;
         let _pending = self.pending_operation(tab_id);
-        let _turn = queue.lock().await;
-        let host_id = lock(&self.state).tab_mut(tab_id).and_then(|t| {
-            t.operations += 1;
-            t.host_id.clone()
-        });
+        let _turn = match tool_wait {
+            Some(wait) => tokio::time::timeout(wait, queue.lock()).await.map_err(|_| AppError::new(QUEUE_WAITS))?,
+            None => queue.lock().await,
+        };
+        let host_id = {
+            let mut s = lock(&self.state);
+            if let Some(held) = s.held_from_agents(tab_id).filter(|_| tool_wait.is_some()) {
+                return Err(AppError::new(held));
+            }
+            s.tab_mut(tab_id).and_then(|t| {
+                t.operations += 1;
+                t.host_id.clone()
+            })
+        };
         match host_id {
-            Some(h) => operation(h).await,
+            Some(h) => Box::pin(operation(h)).await,
             None if lock(&self.state).tab(tab_id).is_some_and(|tab| tab.crash_kept) => Err(AppError::new(BROWSER_PAGE_CRASH_KEPT)),
             None => Err(AppError::new(format!("Browser tab was closed: {tab_id}"))),
         }
@@ -1394,20 +1436,29 @@ impl BrowserApp {
 
     /// `navigate` (back, forward) and `loadUrl` (an address).
     pub async fn navigate(&self, input: NavigateInput) -> AppResult<()> {
+        self.navigate_within(input, NAVIGATION_MS, None).await
+    }
+
+    /// A navigation with a time limit; `tool_wait` is the queue limit of an agent tool.
+    async fn navigate_within(&self, input: NavigateInput, limit_ms: u64, tool_wait: Option<Duration>) -> AppResult<()> {
         match input {
             NavigateInput::Url { tab_id, url } => {
                 let url = normalize_browser_url(&url)?;
-                self.load(&tab_id, move |t| {
+                self.load(&tab_id, tool_wait, move |t| {
                     t.requested_url = url.clone();
-                    ("navigate", json!({"url": url, "waitUntil": "load", "timeoutMs": NAVIGATION_MS}))
+                    ("navigate", json!({"url": url, "waitUntil": "load", "timeoutMs": limit_ms}))
                 })
                 .await
             }
             NavigateInput::Direction { tab_id, back } => {
                 let method = if back { "back" } else { "forward" };
                 let id = tab_id.clone();
-                self.enqueue(&tab_id, |host_id| async move {
-                    self.host_call(method, json!({"tabId": host_id})).await?;
+                let entry = lock(&self.state).tab(&tab_id).is_some_and(|t| if back { t.can_go_back } else { t.can_go_forward });
+                if entry {
+                    self.leave_silent_page(&tab_id).await;
+                }
+                self.queued(&tab_id, tool_wait, |host_id| async move {
+                    self.host_call(method, json!({"tabId": host_id, "timeoutMs": limit_ms})).await?;
                     if let Some(t) = lock(&self.state).tab_mut(&id) {
                         t.documents += 1;
                     }
@@ -1418,15 +1469,27 @@ impl BrowserApp {
         }
     }
 
+    /// `#leaveSilentPage`: a page whose script keeps running takes no navigation, so its process ends first. The page
+    /// ends before the load waits in the queue: an action on that page can hold the queue.
+    async fn leave_silent_page(&self, tab_id: &str) {
+        let host_id = lock(&self.state).tab(tab_id).filter(|t| !t.secret_running && !t.pending_restore).and_then(|t| t.host_id.clone());
+        let Some(host_id) = host_id else { return };
+        let left = self.host_call("leaveSilentPage", json!({"tabId": host_id})).await;
+        if left.is_ok_and(|left| left["left"] == json!(true)) {
+            self.shell.log("browser", "The page did not answer, so its process ended before the navigation.");
+        }
+    }
+
     /// A load in the tab's queue; a load that the person stopped (`stop`) ends without an error (`untilStopped`).
-    async fn load(&self, tab_id: &str, prepare: impl FnOnce(&mut AppTab) -> (&'static str, Value)) -> AppResult<()> {
+    async fn load(&self, tab_id: &str, tool_wait: Option<Duration>, prepare: impl FnOnce(&mut AppTab) -> (&'static str, Value)) -> AppResult<()> {
         if let Some(tab) = lock(&self.state).tab_mut(tab_id).filter(|tab| tab.crash_kept) {
             tab.crash_kept = false;
             tab.pending_restore = true;
         }
+        self.leave_silent_page(tab_id).await;
         self.require_tab(tab_id).await?;
         let mut prepare = Some(prepare);
-        self.enqueue(tab_id, |host_id| async move {
+        self.queued(tab_id, tool_wait, |host_id| async move {
             let (generation, method, mut params) = {
                 let mut s = lock(&self.state);
                 let t = s.tab_mut(tab_id).ok_or_else(|| unknown_tab(tab_id))?;
@@ -1454,7 +1517,11 @@ impl BrowserApp {
 
     /// `reload`.
     pub async fn reload(&self, tab_id: &str) -> AppResult<()> {
-        self.load(tab_id, |_| ("reload", json!({"waitUntil": "load"}))).await
+        self.reload_within(tab_id, NAVIGATION_MS, None).await
+    }
+
+    async fn reload_within(&self, tab_id: &str, limit_ms: u64, tool_wait: Option<Duration>) -> AppResult<()> {
+        self.load(tab_id, tool_wait, |_| ("reload", json!({"waitUntil": "load", "timeoutMs": limit_ms}))).await
     }
 
     /// `stop`: ends the load of a loading page.
