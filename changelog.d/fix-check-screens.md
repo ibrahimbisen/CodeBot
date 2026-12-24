@@ -115,3 +115,7 @@
 - The install of Hermes no longer says that it failed when it worked.
 - CodeBot no longer downloads OpenCode or Pi for your own model or an API key when the program is already on the
   computer.
+- When an agent asks for an approval, the chat moves so that the buttons are visible. Before, the message field could
+  cover them.
+- When an agent sends a form, the chat list and the notification show the title of the form, not only the name of its
+  first field.
