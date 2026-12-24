@@ -497,7 +497,8 @@ fn invalid() -> AgentError {
     AgentError::invalid("Invalid checker request.")
 }
 
-fn agent_id_of(payload: &Value) -> AgentResult<String> {
+/// The `agentId` of a checker input (a list has no other field).
+pub fn parse_agent(payload: &Value) -> AgentResult<String> {
     let record = object(payload).ok_or_else(invalid)?;
     require_string(record.get("agentId"), "agentId", IDENTIFIER_LIMIT)
 }
@@ -525,7 +526,7 @@ pub struct StartInput {
 }
 
 pub fn parse_start(payload: &Value) -> AgentResult<StartInput> {
-    let agent_id = agent_id_of(payload)?;
+    let agent_id = parse_agent(payload)?;
     let record = object(payload).ok_or_else(invalid)?;
     let message = record.get("message").and_then(Value::as_str).map(js_trim).filter(|message| !message.is_empty());
     let message = message.ok_or_else(|| AgentError::invalid("message is required."))?;
@@ -604,7 +605,7 @@ pub struct ControlInput {
 }
 
 pub fn parse_control(payload: &Value) -> AgentResult<ControlInput> {
-    let agent_id = agent_id_of(payload)?;
+    let agent_id = parse_agent(payload)?;
     let record = object(payload).ok_or_else(invalid)?;
     let checker_id = require_string(record.get("checkerId"), "checkerId", IDENTIFIER_LIMIT)?;
     let action = match record.get("action").and_then(Value::as_str) {
@@ -655,7 +656,7 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         let host = Arc::clone(&listing);
         async move {
             host.remember(&call);
-            let agent_id = agent_id_of(&scoped_payload(&call.params)?)?;
+            let agent_id = parse_agent(&scoped_payload(&call.params)?)?;
             Ok(host.run(move |host| async move { view(&host, &agent_id) }).await?)
         }
     });

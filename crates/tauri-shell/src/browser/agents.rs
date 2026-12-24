@@ -92,10 +92,14 @@ impl AgentBrowser for AgentPort {
         }
     }
 
-    fn end_takeover(&self, tab_id: &str) {
+    fn end_takeover(&self, tab_id: &str, completed: bool) {
         if let Some(service) = self.0.service.get() {
-            service.end_agent_takeover(tab_id);
+            service.end_agent_takeover(tab_id, completed);
         }
+    }
+
+    fn takeover_sign_in_arrived(&self, tab_id: &str) -> Option<bool> {
+        self.0.service.get().map(|service| service.agent_takeover_sign_in_arrived(tab_id))
     }
 
     fn user_control_tab_for(&self, tool: &str, args: &Value, thread_id: &str, owner_agent_id: Option<&str>) -> Option<String> {

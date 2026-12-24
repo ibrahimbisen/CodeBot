@@ -135,7 +135,7 @@ impl BrowserApp {
     pub(super) fn page_said(&self, tab_id: &str, message: PageMessage) {
         let held = {
             let s = lock(&self.state);
-            s.takeover.contains(tab_id) || s.user_control.contains_key(tab_id)
+            s.takeover.contains_key(tab_id) || s.user_control.contains_key(tab_id)
         };
         if !held {
             self.note_page(tab_id, message);

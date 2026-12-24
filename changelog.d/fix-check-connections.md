@@ -72,3 +72,19 @@
 - The picture of a remote computer is good again soon after a short break of the network. Before, it stayed poor for a
   long time.
 - On a network that loses some packets, the picture of a remote computer no longer stops for one or two seconds.
+- You can add a folder to a project on a joined computer. Before, this always gave the error "File not granted. Drop or
+  choose the file again."
+- The Checker works for an agent on a joined computer. Before, its list stayed empty, and "Start checker" gave an
+  error.
+- An agent on another computer hears when you press "I’m done" but no sign-in reached that computer. Before, it went
+  on as if you were signed in.
+- An agent on a joined computer keeps its avatar color and chat color when you change its picture, and a copy of it has
+  them at once. Before, they were gone until the list of the agents was read again.
+- A side question (BTW) to an agent on a joined computer gets its answer. Before, it always said that the agent did not
+  reply.
+- The Files panel knows a new agent, and a folder that you just added, at once. Before, it could give an error for up to
+  5 seconds, also on a joined computer.
+- When you restart another computer while it works, the message names the work in plain words. Before, it showed
+  internal names like "agent-turn".
+- "Provider settings" in the settings of an agent stay up to date while they are open, for example after a change on
+  another computer. Before, they showed the old value until you opened them again.

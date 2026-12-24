@@ -244,9 +244,9 @@ export function isAgentEvent(value: unknown): value is AgentEvent {
       return isString(value.agentId) && value.agentId.length > 0 && value.agentId.length <= INPUT_LIMITS.identifier;
     case "routines-changed":
       return isString(value.agentId) && value.agentId.length > 0 && value.agentId.length <= INPUT_LIMITS.identifier;
-    case "agent-session-settings-changed":
     case "goal-changed":
       return isIdentifier(value.agentId) && isAgentGoalOrNull(value.goal);
+    case "agent-session-settings-changed":
     case "message-pins-changed":
     case "skills-changed":
     case "routine-flows-changed":

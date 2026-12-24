@@ -416,16 +416,18 @@ impl AgentBrowser for OneTab {
     fn begin_takeover(&self, _tab_id: &str) -> Result<(), String> {
         Ok(())
     }
+    fn takeover_sign_in_arrived(&self, _tab_id: &str) -> Option<bool> {
+        Some(false)
+    }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_closed_browser_tab_ends_the_question_to_take_control_of_it() {
-    let folder = tempfile::tempdir().unwrap();
+/// An agent that asked a person to take its only tab.
+fn asked_to_take_the_tab(folder: &std::path::Path, reason: &str) -> (Arc<AgentHost>, Vec<Waiting>) {
     let services = AppServices::not_ready();
     services.install_browser(Arc::new(OneTab));
     let host = AgentHost::new(AgentHostConfig {
-        user_data: folder.path().to_path_buf(),
-        home: folder.path().to_path_buf(),
+        user_data: folder.to_path_buf(),
+        home: folder.to_path_buf(),
         app_version: "0.0.0".into(),
         db: Arc::new(MainDb::new(None)),
         services,
@@ -439,17 +441,37 @@ async fn a_closed_browser_tab_ends_the_question_to_take_control_of_it() {
     let browser = attention::browser(&host);
     let request = json!({ "id": 20, "method": "item/tool/call", "params": {
         "threadId": "t1", "turnId": "turn-1", "callId": "call-t", "namespace": "codebot_browser", "tool": "request_takeover",
-        "arguments": { "tabId": "tab-1", "reason": "captcha" },
+        "arguments": { "tabId": "tab-1", "reason": reason },
     } });
     let mut waiting: Vec<Waiting> =
         vec![("T".into(), Box::pin(async move { browser.surface_browser_takeover(&client, &request).await }))];
     assert_eq!(poll_waiting(&mut waiting), Vec::<Value>::new(), "the agent waits for the person");
+    (host, waiting)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_browser_tab_ends_the_question_to_take_control_of_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let (host, mut waiting) = asked_to_take_the_tab(folder.path(), "captcha");
     host.browser_tabs_closed(vec![json!({ "id": "tab-1" })]).await;
     assert_eq!(poll_waiting(&mut waiting), Vec::<Value>::new(), "another tab closed");
     host.browser_tabs_closed(vec![json!({ "id": "tab-2" })]).await;
     let settled = poll_waiting(&mut waiting);
     assert_eq!(settled.len(), 1, "the agent goes on");
     assert_eq!(settled[0]["value"]["contentItems"][0]["text"], r#"{"status":"cancelled"}"#, "{settled:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_hears_that_no_sign_in_came_from_another_computer() {
+    for (from_member, sign_in) in [(true, json!("not-received")), (false, Value::Null)] {
+        let folder = tempfile::tempdir().unwrap();
+        let (host, mut waiting) = asked_to_take_the_tab(folder.path(), "sign-in-blocked");
+        let done = attention::parse_browser_takeover_response(&json!({ "requestId": 20, "decision": "complete" })).unwrap();
+        attention::respond_to_browser_takeover(&host, &done, from_member).unwrap();
+        let settled = poll_waiting(&mut waiting);
+        let answer: Value = serde_json::from_str(settled[0]["value"]["contentItems"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!((&answer["status"], &answer["signIn"]), (&json!("completed"), &sign_in), "{answer}");
+    }
 }
 
 /// The browser tools take [`attention::browser`] as their `BrowserAttention`.
