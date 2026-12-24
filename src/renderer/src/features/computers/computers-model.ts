@@ -4,14 +4,26 @@ import { ADVANCED_FEATURES_CAPABILITY } from "@codebot/contracts/team-protocol/a
 import { MACHINE_LOAD_CAPABILITY } from "@codebot/contracts/team-protocol/machine-load-v1";
 import { MACHINE_RESOURCES_CAPABILITY } from "@codebot/contracts/team-protocol/machine-resources-v1";
 import type { AppTextKey } from "@codebot/i18n";
-import { serverCanAdminister, serverRoleCanAdminister, serverSupportsCapability } from "../servers/server-capabilities";
+import {
+  hostIsOlder,
+  serverCanAdminister,
+  serverRoleCanAdminister,
+  serverSupportsCapability,
+} from "../servers/server-capabilities";
 import type { ComputerUpdate } from "./computer-update";
 
 export const COMPUTER_STATS_REFRESH_MS = 5_000;
 
 export type ComputerPlatform = NonNullable<ServerSummary["platform"]>;
 
-export type RemoteDesktopBlock = "this-computer" | "feature-off" | "offline" | "sign-in" | "update" | "not-ready";
+export type RemoteDesktopBlock =
+  | "this-computer"
+  | "feature-off"
+  | "offline"
+  | "sign-in"
+  | "update"
+  | "not-offered"
+  | "not-ready";
 
 export const REMOTE_DESKTOP_BLOCK_TEXT = {
   "this-computer": "remoteDesktop.computers.block.thisComputer",
@@ -19,6 +31,7 @@ export const REMOTE_DESKTOP_BLOCK_TEXT = {
   offline: "remoteDesktop.computers.block.offline",
   "sign-in": "remoteDesktop.computers.block.signIn",
   update: "remoteDesktop.computers.block.update",
+  "not-offered": "remoteDesktop.computers.block.notOffered",
   "not-ready": "remoteDesktop.computers.block.notReady",
 } as const satisfies Record<RemoteDesktopBlock, AppTextKey>;
 
@@ -68,7 +81,7 @@ export function remoteDesktopBlock(server: ServerSummary, featureOn: boolean): R
   )
     return "update";
   if (server.state !== "online") return "offline";
-  if (!serverSupportsCapability(server, "remote-desktop")) return "update";
+  if (!serverSupportsCapability(server, "remote-desktop")) return hostIsOlder(server) ? "update" : "not-offered";
   return server.remoteDesktopAvailable ? null : "not-ready";
 }
 

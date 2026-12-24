@@ -199,3 +199,9 @@
 - An agent hears in its time limit that a web page hangs, and what to do. Before, one click could take 2
   minutes.
 - An agent leaves a browser tab alone as soon as you take it over.
+- Dev servers, projects and pictures that an agent works with follow the access level of the agent. An agent
+  that asks before it runs a command also asks before it starts a dev server.
+- CodeBot asks you before the setup script of a project runs by itself for the first time, and again after its
+  command changes.
+- Agents with Claude work as usual when another Claude Code session started CodeBot. Before, they ran as a part
+  of that session.

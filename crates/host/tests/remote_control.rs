@@ -16,7 +16,10 @@ use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-struct Screen;
+#[derive(Default)]
+struct Screen {
+    asked: Mutex<Vec<String>>,
+}
 
 impl ScreenPort for Screen {
     fn displays(&self) -> BoxFuture<'_, Vec<Value>> {
@@ -50,8 +53,9 @@ impl ScreenPort for Screen {
     fn input(&self, _display_id: String, _input: Value) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async { Ok(()) })
     }
-    fn confirm(&self, _who: String) -> BoxFuture<'_, bool> {
-        Box::pin(async { true })
+    fn confirm(&self, who: String) -> BoxFuture<'_, bool> {
+        self.asked.lock().unwrap().push(who);
+        Box::pin(async { false })
     }
 }
 
@@ -72,6 +76,7 @@ type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStre
 struct Host {
     _dir: tempfile::TempDir,
     gateway: Arc<RemoteScreenGateway>,
+    screen: Arc<Screen>,
     service: Arc<HostService>,
     server: LoopbackServer,
     events: Arc<Mutex<Vec<(String, Value)>>>,
@@ -111,10 +116,11 @@ impl Host {
             options: HostOptions::default(),
             on_status: Some(on_status),
         });
-        gateway.set_port(Arc::new(Screen));
+        let screen = Arc::new(Screen::default());
+        gateway.set_port(screen.clone());
         gateway.attach(&service);
         let server = listen_loopback(Arc::new(Upgrades(Arc::clone(&gateway))), None).await.expect("a server");
-        Self { _dir: dir, gateway, service, server, events, active }
+        Self { _dir: dir, gateway, screen, service, server, events, active }
     }
 
     async fn allow(&self, access: &str) {
@@ -122,17 +128,7 @@ impl Host {
     }
 
     async fn watch(&self, device: &str) -> Socket {
-        let member = MemberSummary {
-            id: "m1".into(),
-            username: "ada@example.test".into(),
-            email: None,
-            name: Some("Ada".into()),
-            avatar_url: None,
-            chat_color: None,
-            role: TeamRole::Admin,
-            created_at: "2026-01-02T03:04:05.000Z".into(),
-            disabled: false,
-        };
+        let member = person("Ada", TeamRole::Admin);
         let session = self.gateway.create_session(&member, device, Some("server".into()), "http://host").await.expect("a session");
         let id = session["id"].as_str().expect("an id");
         let mut request = format!("ws://127.0.0.1:{}/v1/remote-screen/sessions/{id}/stream", self.server.port()).into_client_request().expect("a request");
@@ -159,6 +155,32 @@ impl Host {
         }
         panic!("the host did not get there in time: {:?} {}", self.events.lock().unwrap(), self.sessions());
     }
+}
+
+fn person(name: &str, role: TeamRole) -> MemberSummary {
+    MemberSummary {
+        id: name.into(),
+        username: format!("{}@example.test", name.to_lowercase()),
+        email: None,
+        name: Some(name.into()),
+        avatar_url: None,
+        chat_color: None,
+        role,
+        created_at: "2026-01-02T03:04:05.000Z".into(),
+        disabled: false,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_question_at_the_computer_is_for_other_people_only() {
+    let host = Host::new().await;
+    let policy = json!({ "access": "admins", "askOnHost": true });
+    rpc::handle(&host.service, "host:set-remote-control-policy", &policy).await.expect("saved");
+    let gateway = &host.gateway;
+    let open = |member: MemberSummary| async move { gateway.create_session(&member, "laptop", Some("server".into()), "http://host").await.is_ok() };
+    assert!(!open(person("Ada", TeamRole::Admin)).await, "nobody at the computer allowed it");
+    assert!(open(person("Owen", TeamRole::Owner)).await);
+    assert_eq!(*host.screen.asked.lock().unwrap(), ["Ada"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

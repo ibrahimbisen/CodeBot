@@ -763,7 +763,7 @@ impl RemoteScreenGateway {
 
     /// `POST /v1/remote-screen/test` (`test(sessionId, memberId, action)`): the live test of a session. The test
     /// shows a code; the mouse and the keyboard are marked when the viewer's pointer press and key press reach this
-    /// computer.
+    /// computer, which does nothing else with them ([`Self::keep_for_test`]).
     pub async fn test(&self, session_id: &str, member_id: &str, action: &str) -> Result<Value, ScreenError> {
         let owned = self.sessions().get(session_id).is_some_and(|session| session.member_id == member_id);
         if !owned {
@@ -797,17 +797,23 @@ impl RemoteScreenGateway {
         Ok(status)
     }
 
-    /// The viewer's input reached this computer: the live test of the session notes it.
-    fn note_test_input(&self, session_id: &str, input: &Value) {
+    /// The viewer's input reached this computer while its session has a live test: the test notes it, and this
+    /// computer clicks and types nothing. False without a live test.
+    fn keep_for_test(&self, session_id: &str, job: &Job) -> bool {
         let mut test = self.test.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(live) = test.as_mut().filter(|live| live.session_id == session_id) else { return };
-        let action = input.get("action").and_then(Value::as_str);
+        let Some(live) = test.as_mut().filter(|live| live.session_id == session_id) else { return false };
+        let Job::Input(input) = job else {
+            live.keyboard = true;
+            return true;
+        };
+        let down = input.get("action").and_then(Value::as_str) == Some("down");
         match input.get("type").and_then(Value::as_str) {
-            Some("pointer") if action == Some("down") => live.mouse = true,
-            Some("key") if action == Some("down") => live.keyboard = true,
+            Some("pointer") if down => live.mouse = true,
+            Some("key") if down => live.keyboard = true,
             Some("text") => live.keyboard = true,
             _ => {}
         }
+        true
     }
 
     /// `PUT /v1/remote-screen/display` (`selectDisplay`).
@@ -1515,6 +1521,9 @@ async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
         let player = secure::Player { port: &port, owner, display: gateway.display_id().await };
         let mut held_move: Option<Value> = None;
         for job in batch {
+            if gateway.keep_for_test(&id, &job) {
+                continue;
+            }
             let input = match job {
                 Job::Input(input) => input,
                 Job::Paste(text, sync) => {
@@ -1538,7 +1547,6 @@ async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
                             let _ = player.play(json!({ "type": "text", "text": typed })).await;
                         }
                     }
-                    gateway.note_test_input(&id, &json!({ "type": "text" }));
                     continue;
                 }
             };
@@ -1551,9 +1559,7 @@ async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
             if let Some(moving) = held_move.take() {
                 let _ = player.play(moving).await;
             }
-            if player.play(input.clone()).await.is_ok() {
-                gateway.note_test_input(&id, &input);
-            }
+            let _ = player.play(input).await;
         }
         if let Some(moving) = held_move {
             let _ = player.play(moving).await;

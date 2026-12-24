@@ -116,10 +116,11 @@ function fakeController(scenario: Scenario): ChannelsController {
     visiting: {
       supported: () => scenario.visiting !== undefined,
       tooOld: () => false,
+      loaded: () => true,
       of: () => visiting.chat,
-      profile: (_channelId: string, agentId: string) => {
-        const agent = visiting.chat.agents.find((entry) => entry.agentId === agentId);
-        return lookProfile(agentId, agent?.name ?? "", agent?.look);
+      profile: (_channel: string, id: string, name?: string) => {
+        const agent = visiting.chat.agents.find((item) => item.agentId === id);
+        return lookProfile(id, name ?? agent?.name ?? "", agent?.look);
       },
       load: async () => {},
       ownAgents: async () => [

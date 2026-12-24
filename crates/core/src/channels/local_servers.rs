@@ -100,6 +100,7 @@ fn build(context: &Context) -> Arc<LocalServers> {
         spawn: Arc::new(process::ProcessSpawn),
         log: Arc::new(Log),
         system: Arc::new(process::OsSystem { trash: Arc::new(trash) }),
+        pages: Arc::new(|| Box::pin(codebot_team_webrtc::relay::app_address())),
     })
 }
 

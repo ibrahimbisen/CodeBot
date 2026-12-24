@@ -215,8 +215,12 @@ fn roots_of(host: &Arc<AgentHost>, agent_id: &str) -> Result<(Value, String, Roo
     let agent = Value::Object(store.existing(agent_id).map_err(|error| error.message)?);
     let shared_root = store.shared_root().display().to_string();
     let workspace = realpath(text(&agent, "workspacePath")).map_err(|error| reason(&error, "realpath"))?;
+    let hides_files = super::limits::of(host, agent_id)?.is_some_and(|limits| limits.hides_files());
     let shared = if host.member_of_agent(agent_id).is_some() {
         workspace.clone()
+    } else if hides_files {
+        // The agent of a locked project has no shared folder, only the files that somebody sent.
+        realpath(&store.shared_root().join("Transfers").display().to_string()).unwrap_or_else(|_| workspace.clone())
     } else {
         realpath(&shared_root).map_err(|error| reason(&error, "realpath"))?
     };
@@ -246,6 +250,9 @@ pub(super) fn open_sources_in(
     let mut sources = Vec::new();
     for path in paths {
         let source = open_source(host, &agent, &shared_root, &roots, path, any_readable)?;
+        if any_readable {
+            super::limits::readable(host, agent_id, &source.path)?;
+        }
         if of_member && has_other_names(&source.file) {
             return Err("The file has more than one name (a hard link). Make a copy of it first.".to_string());
         }

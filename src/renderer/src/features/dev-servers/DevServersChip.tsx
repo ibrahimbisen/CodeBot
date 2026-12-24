@@ -319,7 +319,12 @@ export function DevServersChip(props: { scope: string; folder: string; agentId?:
         </Popover.Root>
       </Show>
       <Show when={editing()}>
-        <ProjectScriptsDialog folder={props.folder} scripts={scripts()} onClose={() => setEditing(false)} />
+        <ProjectScriptsDialog
+          scope={props.scope}
+          folder={props.folder}
+          scripts={scripts()}
+          onClose={() => setEditing(false)}
+        />
       </Show>
     </>
   );

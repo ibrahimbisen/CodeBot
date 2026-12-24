@@ -86,4 +86,9 @@ export const messages = defineMessages("panel", {
   "panel.projectScripts.saving": "Saving",
   "panel.projectScripts.failed": "The scripts could not be saved.",
   "panel.projectScripts.empty": "No scripts yet. Add Setup, Dev, Test or Build.",
+  "panel.projectScripts.setupQuestion.title": "Run the setup script of this project?",
+  "panel.projectScripts.setupQuestion.description":
+    "The file {file} in the project folder starts this command with each new chat. Run it only if you know what it does.",
+  "panel.projectScripts.setupQuestion.run": "Run",
+  "panel.projectScripts.setupQuestion.skip": "Do not run",
 });

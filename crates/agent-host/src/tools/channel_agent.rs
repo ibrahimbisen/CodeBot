@@ -317,7 +317,7 @@ pub async fn handle(env: &HostEnv, params: &Value, sender: &str, task_channel_id
         match path {
             None => Ok(None),
             Some(Value::Null) => Ok(Some(None)),
-            Some(path) => super::profile::load_avatar(path.as_str().unwrap_or_default(), &workspace)
+            Some(path) => super::profile::load_avatar(host, sender, path.as_str().unwrap_or_default(), &workspace)
                 .map(|(mime_type, bytes)| Some(Some(AvatarImage { mime_type, bytes })))
                 .map_err(failed),
         }

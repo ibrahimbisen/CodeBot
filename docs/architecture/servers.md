@@ -2207,6 +2207,17 @@ the server as a joined server with `thisComputer: true`. `kind` stays `"remote"`
   stays on loopback for the desktop app. A device ticket names the child's owner member, so the
   owner's phone acts as the owner. A sign-out or another account sends `unpublish`. A sign-in, and
   each start, registers again. A start on this computer does not wait for the account service.
+- **Connections.** The child has no window, so it cannot open the hidden page that owns the peer
+  connections. The desktop app lends it one (`crates/team-webrtc/src/relay.rs`): the `publish` line
+  also has `pages`, the loopback port and the secret of the page relay. A child that connects with
+  the secret gets a hidden page of its own in the desktop app (`team-webrtc-1`, `team-webrtc-2`), and
+  its bridge sends the page messages over that connection. The secret is 32 random bytes, new at each
+  start of the app. It goes only over the control pipe and is registered for redaction. The page
+  closes when the connection ends, so also when the child stops. After a failed `publish` the child
+  tries again (5 s, 15 s, 1 min, then every 5 min) until it works, the account refuses it, or a
+  newer command comes. The child has its own watch of the agent thread, as the desktop app
+  (`features/core_watch.rs`): when the thread does not answer for 60 s, the connections close and
+  each question about agents gets a refusal at once.
 - **Members and invitations.** The child has no account session, so the desktop app sends the member
   and invitation calls of a registered server to the account service with its own session
   (`RemoteTeamDirectory`, `isRegisteredThisComputer`), as for a WebRTC server. Before the

@@ -1,0 +1,160 @@
+//! The folder limits of an agent hold in CodeBot's own tools too, on a real host with one saved agent.
+#[path = "support/agent_world.rs"]
+mod agent_world;
+
+use agent_world::{World, world_in};
+use codebot_agent_host::dev_servers::{Launch, dev_servers};
+use codebot_agent_host::engine_routes::workspace::{ProjectContextSource, check_agent_folders, set_project_context_source};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+struct OneProject(Value);
+
+impl ProjectContextSource for OneProject {
+    fn context_of(&self, _agent_id: &str) -> Option<Value> {
+        Some(self.0.clone())
+    }
+}
+
+/// A host with an agent, the folder of its project and a folder that nobody gave it.
+struct Place {
+    world: World,
+    project: PathBuf,
+    other: PathBuf,
+}
+
+impl Place {
+    async fn new() -> Self {
+        // The temporary folders are open to each agent, so the files of this host are in the build folder.
+        let world = world_in(tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()).await;
+        let base = world.host.home().parent().unwrap().canonicalize().unwrap();
+        let (project, other) = (base.join("shop"), base.join("other"));
+        for folder in [&project, &other] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        Self { world, project, other }
+    }
+
+    /// The agent works in the project with the folder lock `level`.
+    async fn lock(&self, level: &str) {
+        let folder = self.project.display().to_string();
+        let context = json!({ "projectId": "p1", "projectName": "Shop", "mainFolder": folder, "workspace": folder,
+            "folders": [folder], "accessLevel": level, "replyRule": "", "instructions": "" });
+        set_project_context_source(&self.world.host, Some(Arc::new(OneProject(context))));
+        let agent = Value::Object(self.world.host.store().unwrap().existing(&self.world.agent).unwrap());
+        check_agent_folders(&self.world.host, &agent).await;
+    }
+
+    fn shared(&self) -> PathBuf {
+        self.world.host.store().unwrap().shared_root().to_path_buf()
+    }
+}
+
+fn picture(file: &Path) {
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    image::RgbImage::from_pixel(8, 8, image::Rgb([200, 30, 30])).save(file).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_locked_project_hides_the_other_files_from_every_tool() {
+    let place = Place::new().await;
+    let world = &place.world;
+    let files = [
+        place.other.join("a.png"),
+        place.project.join("b.png"),
+        place.shared().join("Transfers").join("transfer-1").join("c.png"),
+        place.shared().join("d.png"),
+    ];
+    files.iter().for_each(|file| picture(file));
+    for (level, open) in [
+        ("normal", [false, true, true, false]),
+        ("strict", [false, true, true, false]),
+        ("edit", [true; 4]),
+        ("open", [true; 4]),
+    ] {
+        place.lock(level).await;
+        for (file, open) in files.iter().zip(open) {
+            let what = format!("{level} {}", file.display());
+            let read = world.tool("read_image", json!({ "path": file })).await;
+            assert_eq!(read.contains("sourceWidth"), open, "{what}: {read}");
+            let avatar = world.tool("update_profile", json!({ "agentId": world.agent, "avatarPath": file })).await;
+            assert_eq!(avatar.contains("Folder lock"), !open, "{what}: {avatar}");
+            let upload = world.tool_of("codebot_browser", "upload_files", json!({ "target": { "ref": "e1" }, "paths": [file] })).await;
+            assert_eq!(upload.contains("Folder lock"), !open, "{what}: {upload}");
+        }
+        let shared = world.tool("attach_files_to_response", json!({ "paths": ["Shared/d.png"] })).await;
+        assert_eq!(shared.contains("\"attached\""), open[3], "{level}: {shared}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_does_not_lead_out_of_a_locked_project() {
+    let place = Place::new().await;
+    picture(&place.other.join("a.png"));
+    std::os::unix::fs::symlink(&place.other, place.project.join("link")).unwrap();
+    place.lock("normal").await;
+    let read = place.world.tool("read_image", json!({ "path": "link/a.png" })).await;
+    assert!(read.contains("Folder lock"), "{read}");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_of_a_strict_project_does_not_see_other_folders() {
+    let place = Place::new().await;
+    std::fs::write(place.other.join("notes.txt"), "private words").unwrap();
+    std::fs::write(place.project.join("own.txt"), "words of the project").unwrap();
+    place.lock("strict").await;
+    let command = format!("cat own.txt; cat '{}'; echo ended", place.other.join("notes.txt").display());
+    let started = place.world.tool_json("dev_server_start", json!({ "command": command, "waitSeconds": 5 })).await;
+    let output = started["output"].as_str().unwrap();
+    assert!(output.contains("words of the project") && output.contains("ended"), "{started}");
+    assert!(!output.contains("private words"), "{started}");
+    assert!(started["sandbox"].as_str().unwrap().contains(&place.project.display().to_string()), "{started}");
+}
+
+async fn by_the_person(cwd: &Path) -> String {
+    let launch = Launch {
+        name: String::new(),
+        command: "echo private words".into(),
+        cwd: cwd.display().to_string(),
+        agent_id: None,
+        script_id: None,
+        path: None,
+        confinement: None,
+    };
+    let id = dev_servers().start(launch).await.unwrap()["id"].as_str().unwrap().to_string();
+    dev_servers().wait_for_port(&id, Duration::from_secs(10)).await;
+    id
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_of_a_locked_project_sees_only_the_dev_servers_of_its_folders() {
+    let place = Place::new().await;
+    let world = &place.world;
+    let (own, other) = (by_the_person(&place.project).await, by_the_person(&place.other).await);
+    place.lock("open").await;
+    let listed = world.tool("dev_server_list", json!({ "all": true })).await;
+    assert!(listed.contains(&own) && listed.contains(&other), "{listed}");
+
+    place.lock("normal").await;
+    let listed = world.tool("dev_server_list", json!({ "all": true })).await;
+    assert!(listed.contains(&own) && !listed.contains(&other), "{listed}");
+    let read = world.tool("dev_server_logs", json!({ "id": own })).await;
+    assert!(read.contains("private words"), "{read}");
+    for tool in ["dev_server_logs", "dev_server_stop", "dev_server_restart"] {
+        let answer = world.tool(tool, json!({ "id": other })).await;
+        assert!(answer.contains("There is no dev server"), "{tool}: {answer}");
+    }
+    let restarted = world.tool("dev_server_restart", json!({ "id": own })).await;
+    assert!(restarted.contains("you did not start this dev server"), "{restarted}");
+    for (tool, arguments) in [
+        ("dev_server_start", json!({ "command": "ls", "folder": place.other })),
+        ("project_scripts", json!({ "folder": place.other })),
+    ] {
+        let answer = world.tool(tool, arguments).await;
+        assert!(answer.contains("Folder lock"), "{tool}: {answer}");
+    }
+}

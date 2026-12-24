@@ -74,7 +74,8 @@ export function RemoteDesktopSetup(props: { server: ServerSummary; platform: "da
   });
   const local = () => props.server.id === LOCAL_SERVER_ID;
   const supported = () => local() || serverSupportsCapability(props.server, REMOTE_DESKTOP_SETUP_CAPABILITY);
-  const shown = () => !local() || props.platform === "darwin";
+  const hostPlatform = () => (local() ? props.platform : (props.server.platform ?? state.result?.platform));
+  const shown = () => (hostPlatform() ?? "darwin") === "darwin";
   let disposed = false;
   let returnFromSettings = false;
   let polling = false;
@@ -268,8 +269,8 @@ export function RemoteDesktopSetup(props: { server: ServerSummary; platform: "da
     !state.result.restartRequired;
 
   return (
-    <Show when={supported()} fallback={<Text>{t("remoteDesktop.setup.hostUpdateRequired")}</Text>}>
-      <Show when={shown()}>
+    <Show when={shown()}>
+      <Show when={supported()} fallback={<Text>{t("remoteDesktop.setup.hostUpdateRequired")}</Text>}>
         <ItemGroup class="settings-modal-card">
           <Item>
             <ItemContent>
@@ -349,7 +350,9 @@ export function RemoteDesktopSetup(props: { server: ServerSummary; platform: "da
           </For>
           <Item>
             <ItemContent>
-              <ItemDescription>{t("remoteDesktop.setup.grantHelp")}</ItemDescription>
+              <ItemDescription>
+                {local() ? t("remoteDesktop.setup.grantHelpLocal") : t("remoteDesktop.setup.grantHelpRemote")}
+              </ItemDescription>
               <Show when={state.result?.restartRequired}>
                 <ItemDescription>{t("remoteDesktop.setup.restartRequired")}</ItemDescription>
               </Show>
@@ -474,7 +477,7 @@ export function RemoteDesktopSetup(props: { server: ServerSummary; platform: "da
                       ? t("remoteDesktop.setup.pictureConfirmed")
                       : state.videoOnly
                         ? t("remoteDesktop.setup.seeDesktop")
-                        : t("remoteDesktop.setup.seeTestPanel")}
+                        : t("remoteDesktop.setup.seeOtherDesktop")}
                   </Button>
                   <Button size="sm" onClick={() => void finish()}>
                     {t("remoteDesktop.setup.finishTest")}

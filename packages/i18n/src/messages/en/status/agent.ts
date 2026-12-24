@@ -39,6 +39,9 @@ export const messages = defineMessages("status.agent", {
   "status.agent.channelRoutineUpdated": "{agent} changed the routine {routine}. {person} asked for it.",
   "status.agent.channelRoutineDeleted": "{agent} deleted the routine {routine}. {person} asked for it.",
   "status.agent.channelTaskCancelled": "{agent} cancelled the task “{task}” and its subtasks. {person} asked for it.",
+  "status.agent.commandStart": "The command runs in the background until you stop it.",
+  "status.agent.commandStartWithoutLimits":
+    "The command runs in the background until you stop it. This computer has no sandbox for commands, so the folder limits of this agent do not stop it.",
   "status.agent.screenCaptureScreen": "Capture the main screen and send the image to the agent's model.",
   "status.agent.screenCaptureChannel":
     "The image shows in the channel {channel}, and each member of this server who reads the channel can see it.",

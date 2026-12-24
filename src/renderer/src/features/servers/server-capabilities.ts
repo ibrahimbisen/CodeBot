@@ -338,6 +338,14 @@ export function olderAppSide(clientVersion: string, hostVersion: string): "clien
   return null;
 }
 
+/** The other computer runs an older version than this app. */
+export function hostIsOlder(server: ServerSummary): boolean {
+  const versions = server.compatibility;
+  return Boolean(
+    versions?.hostAppVersion && olderAppSide(versions.localAppVersion, versions.hostAppVersion) === "host",
+  );
+}
+
 export function remoteUpdateServer(server: ServerSummary | undefined): ServerSummary | undefined {
   if (server?.kind !== "remote") return undefined;
   return serverSupportsCapability(server, "host-member-update-v1")

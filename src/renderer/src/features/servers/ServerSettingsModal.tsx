@@ -325,8 +325,7 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
 
   const local = () => props.server.kind === "local";
   const hostName = () => (local() ? undefined : props.server.name);
-  // Screen capture of this computer and the remote desktop viewer are macOS-only (src-tauri `remote_screen`).
-  const remoteDesktopSection = () => props.remoteDesktopSupported !== false && props.platform === "darwin";
+  const remoteDesktopSection = () => props.remoteDesktopSupported !== false && props.platform !== "linux";
   const configured = () => (local() ? Boolean(props.hostStatus?.configured) : true);
   const actionsAvailable = () => local() || props.server.state === "online";
   const hermesFolderPlace = (): HermesFolderPlace | undefined => {

@@ -640,6 +640,7 @@ export const messages = defineMessages("server", {
   "server.desktop.clientUpdateRequired": "Client update required",
   "server.desktop.hostUpdateRequired": "Host update required",
   "server.desktop.connectionUnavailable": "Connection unavailable",
+  "server.desktop.notOffered": "Not available",
   "server.desktop.hostOffline": "Host is offline",
   "server.desktop.hostOfflineDescription": "Reconnect to the host before you open its desktop.",
   "server.desktop.hostUpdateDescription": "Update CodeBot on the host to use remote control.",
@@ -650,7 +651,8 @@ export const messages = defineMessages("server", {
   "server.desktop.serviceNotReadyDescription":
     "Start Remote Control to check the host components and permissions. The host will report any setup error.",
   "server.desktop.remoteControl": "Remote control",
-  "server.desktop.startHint": "Start Remote Control from the monitor button in the server header.",
+  "server.desktop.startHint":
+    "To control it, use the monitor button at the top of a chat of this server, or open My computers.",
   "server.desktop.accessLabel": "Who can control this computer",
   "server.desktop.accessDescription": "The members who can open the desktop of this computer from another device.",
   "server.desktop.accessOwner": "Only the owner",
@@ -658,7 +660,7 @@ export const messages = defineMessages("server", {
   "server.desktop.accessMembers": "All members",
   "server.desktop.askLabel": "Ask on this computer",
   "server.desktop.askDescription":
-    "Each session waits until a person at this computer allows it. With no answer in 30 seconds, CodeBot refuses it.",
+    "A session of another person waits until somebody at this computer allows it. With no answer in 30 seconds, CodeBot refuses it. The owner is not asked.",
   "server.desktop.activeTitle": "Active remote desktop sessions: {active}",
   "server.desktop.activeDescription": "Ends each session now. Members can ask again.",
   "server.desktop.stopAll": "Stop all remote control",
