@@ -7,13 +7,11 @@
 //!
 //! The store is `codebot_db::routines::RoutineStore` on the channel tables. A stored run has `ownerId` (the channel)
 //! and `handleId` (the request message); the contract names are `channelId` and `requestMessageId` ([`ts_run`]).
-//!
-//! Not here: the webhook calls of channel routines.
 use crate::channels::commands::committed;
 use crate::channels::store::store;
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
-use crate::routine_crud::{assert_once_ahead, limit_policy_for, now_ms, validate_fields, validate_schedule, with_owner, AGENT_ROUTINE_LIMIT};
+use crate::routine_crud::{assert_once_ahead, delivery_to_receive, event_run, limit_policy_for, now_ms, record_to_save, validate_fields, validate_schedule, with_owner, AGENT_ROUTINE_LIMIT};
 use codebot_db::routines::RoutineStore;
 use codebot_workflows::schedule::{self, to_iso};
 use serde_json::{Value, json};
@@ -76,7 +74,7 @@ fn arm(host: &AgentHost) {
 }
 
 /// `hooks.changed(channelId)`: the event, then the timer reads the next due time again.
-fn changed(host: &AgentHost, channel_id: &str) {
+pub fn changed(host: &AgentHost, channel_id: &str) {
     if let Some(host) = host.arc() {
         host.emit(json!({ "type": "channel-routines-changed", "channelId": channel_id }));
     }
@@ -108,6 +106,13 @@ pub fn list(host: &AgentHost, channel_id: &str) -> AgentResult<Vec<Value>> {
     Ok(routines(host, |store| store.list(channel_id))?.iter().map(ts_routine).collect())
 }
 
+fn require_room(host: &AgentHost, channel_id: &str) -> AgentResult<()> {
+    if routines(host, |store| store.list_records(channel_id))?.len() >= AGENT_ROUTINE_LIMIT {
+        return Err(failed(crate::texts::text_with("error.backend.channelRoutineLimit", &[("limit", crate::texts::Param::Number(AGENT_ROUTINE_LIMIT as f64))])));
+    }
+    Ok(())
+}
+
 pub fn create(host: &AgentHost, input: &Value) -> AgentResult<Value> {
     let channel_id = text(input, "channelId").to_owned();
     require_channel(host, &channel_id)?;
@@ -116,9 +121,7 @@ pub fn create(host: &AgentHost, input: &Value) -> AgentResult<Value> {
     let now = now_ms();
     let new_schedule = schedule::normalize_schedule(&input["schedule"], now);
     validate_schedule(&new_schedule, timezone, None)?;
-    if routines(host, |store| store.list_records(&channel_id))?.len() >= AGENT_ROUTINE_LIMIT {
-        return Err(failed(crate::texts::text_with("error.backend.channelRoutineLimit", &[("limit", crate::texts::Param::Number(AGENT_ROUTINE_LIMIT as f64))])));
-    }
+    require_room(host, &channel_id)?;
     let active = input.get("active").and_then(Value::as_bool).unwrap_or(false);
     if active {
         assert_once_ahead(&new_schedule, timezone, now)?;
@@ -205,11 +208,74 @@ pub fn list_runs(host: &AgentHost, input: &Value, with_skipped: bool) -> AgentRe
     Ok(routines(host, |store| store.list_runs(channel_id, routine_id, limit, with_skipped))?.iter().map(ts_run).collect())
 }
 
-/// `delete(input)`: the queued requests of the routine's runs leave the channel, then the routine goes.
-pub fn delete(host: &Arc<AgentHost>, input: &Value) -> AgentResult<()> {
+pub fn list_records(host: &AgentHost, channel_id: &str) -> AgentResult<Vec<Value>> {
+    require_channel(host, channel_id)?;
+    routines(host, |store| store.list_records(channel_id))
+}
+
+pub fn get_record(host: &AgentHost, channel_id: &str, routine_id: &str) -> AgentResult<Option<Value>> {
+    require_channel(host, channel_id)?;
+    routines(host, |store| store.get_record(channel_id, routine_id))
+}
+
+pub fn owner_exists(host: &AgentHost, channel_id: &str) -> AgentResult<bool> {
+    store(host).exists(channel_id)
+}
+
+pub fn list_record_runs(host: &AgentHost, channel_id: &str, routine_id: &str, limit: u32) -> AgentResult<Vec<Value>> {
+    let input = json!({ "channelId": channel_id, "routineId": routine_id, "limit": limit });
+    Ok(list_runs(host, &input, true)?.iter().map(|run| event_run(run, "requestMessageId")).collect())
+}
+
+pub fn save_record(host: &AgentHost, channel_id: &str, routine_id: Option<&str>, input: &Value) -> AgentResult<Value> {
+    require_channel(host, channel_id)?;
+    validate_fields(text(input, "name"), text(input, "instruction"))?;
+    let current = match routine_id {
+        Some(id) => Some(routines(host, |store| store.get_record(channel_id, id))?.ok_or_else(|| AgentError::text("error.backend.routineGone"))?),
+        None => None,
+    };
+    if current.is_none() {
+        require_room(host, channel_id)?;
+    }
+    let record = record_to_save(channel_id, current.as_ref(), input)?;
+    let saved = routines(host, |store| store.save(&record))?;
+    changed(host, channel_id);
+    Ok(saved)
+}
+
+pub async fn receive_webhook(host: &Arc<AgentHost>, channel_id: &str, routine_id: &str, event: &Value) -> AgentResult<Value> {
+    if !store(host).exists(channel_id)? || store(host).archived_ids()?.contains(channel_id) {
+        return Ok(json!({ "kind": "unavailable" }));
+    }
+    let input = delivery_to_receive(channel_id, routine_id, event);
+    let result = routines(host, |store| store.receive_webhook(&input))?;
+    let run = match (text(&result, "kind"), result.get("run")) {
+        ("started", Some(run)) => run,
+        (kind, _) => {
+            if kind == "ignored" {
+                changed(host, channel_id);
+            }
+            return Ok(result);
+        }
+    };
+    let skips = routines(host, |store| store.get_record(channel_id, routine_id))?.is_some_and(|record| text(&record, "limitPolicy") == "skip");
+    if skips && usage_limited(host, channel_id) {
+        settle(host, run, "cancelled", None)?;
+    } else {
+        issue_run(host, run).await?;
+    }
+    changed(host, channel_id);
+    Ok(json!({ "kind": "started", "run": ts_run(run) }))
+}
+
+/// `delete(input, access)`: the queued requests of the routine's runs leave the channel, then the routine goes. Only the
+/// host events (`webhook_access`) delete a webhook routine.
+pub fn delete(host: &Arc<AgentHost>, input: &Value, webhook_access: bool) -> AgentResult<()> {
     let (channel_id, routine_id) = (text(input, "channelId").to_owned(), text(input, "routineId").to_owned());
     require_channel(host, &channel_id)?;
-    if routines(host, |store| store.get_record(&channel_id, &routine_id))?.is_some_and(|record| record.pointer("/trigger/kind").and_then(Value::as_str) == Some("webhook")) {
+    if !webhook_access
+        && routines(host, |store| store.get_record(&channel_id, &routine_id))?.is_some_and(|record| record.pointer("/trigger/kind").and_then(Value::as_str) == Some("webhook"))
+    {
         return Err(AgentError::text("error.backend.routineGone"));
     }
     let requests: HashSet<String> = routines(host, |store| store.active_runs(&channel_id, &routine_id))?.iter().filter_map(|run| handle(run).map(str::to_owned)).collect();
@@ -220,12 +286,12 @@ pub fn delete(host: &Arc<AgentHost>, input: &Value) -> AgentResult<()> {
     Ok(())
 }
 
-/// `test(input)`: a manual run that starts now.
-pub async fn test(host: &Arc<AgentHost>, input: &Value) -> AgentResult<Value> {
+/// `test(input, access)`: a manual run that starts now. Only the host events (`webhook_access`) run a webhook routine.
+pub async fn test(host: &Arc<AgentHost>, input: &Value, webhook_access: bool) -> AgentResult<Value> {
     let (channel_id, routine_id) = (text(input, "channelId").to_owned(), text(input, "routineId").to_owned());
     require_channel(host, &channel_id)?;
     let record = routines(host, |store| store.get_record(&channel_id, &routine_id))?;
-    let Some(record) = record.filter(|record| record.pointer("/trigger/kind").and_then(Value::as_str) != Some("webhook")) else {
+    let Some(record) = record.filter(|record| webhook_access || record.pointer("/trigger/kind").and_then(Value::as_str) != Some("webhook")) else {
         return Err(AgentError::text("error.backend.routineGone"));
     };
     let now = codebot_db::schema::now_iso();

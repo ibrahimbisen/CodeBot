@@ -290,6 +290,7 @@ impl ClaudeSession {
                 windows_verbatim: target.windows_verbatim,
                 own_group: platform != Platform::Windows,
                 tree_kill: platform == Platform::Windows,
+                refuse_cloud_downloads: false,
             },
             inherit_env: true,
             initialize: opts.initialize_request(),

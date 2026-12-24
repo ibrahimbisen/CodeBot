@@ -137,9 +137,8 @@ const IMPORT_ATTACHMENT_DATA = "agent:import-attachment-data";
 const IMPORT_ATTACHMENTS = "agent:import-attachments";
 /**
  * Imports whose files hold more bytes than this go to the shell command `attachment_import_data`
- * (src/attachment_import.rs, `THRESHOLD_BYTES`): every app call reaches the core as one JSON frame of at most 16 MiB,
- * and bytes travel in it as base64, so a pasted picture of about 12 MiB or more failed ("The frame is ... bytes, over
- * the 16777216 byte limit."). Smaller imports stay one app call as before.
+ * (src/attachment_import.rs, `THRESHOLD_BYTES`): every app call reaches the core as one JSON frame, and bytes travel in
+ * it as base64, which is slow for a big file. Smaller imports stay one app call as before.
  */
 export const BIG_IMPORT_BYTES = 8 * 1024 * 1024;
 
