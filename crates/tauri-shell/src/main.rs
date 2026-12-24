@@ -66,6 +66,7 @@ mod remote_screen;
 mod remote_screen_windows;
 // The deep links that go to a service of the core (Slack and Discord installs).
 mod service_links;
+mod session_environment;
 mod shell;
 // The hidden page of the team WebRTC transport and its two commands (off unless CODEBOT_RUST_TEAM_WEBRTC=1).
 mod team_webrtc;
@@ -495,6 +496,7 @@ fn run_local_server_child(child: codebot_local_server::Child, package: &tauri::P
 }
 
 fn main() {
+    session_environment::remove();
     // The packaged release turns its switches on (nothing in development, tests or e2e), before anything reads one.
     release_defaults::apply();
     features::health::raise_file_limit();

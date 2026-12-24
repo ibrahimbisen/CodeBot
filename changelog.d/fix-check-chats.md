@@ -203,3 +203,5 @@
   that asks before it runs a command also asks before it starts a dev server.
 - CodeBot asks you before the setup script of a project runs by itself for the first time, and again after its
   command changes.
+- Agents with Claude work as usual when another Claude Code session started CodeBot. Before, they ran as a part
+  of that session.
