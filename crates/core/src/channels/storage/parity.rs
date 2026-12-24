@@ -194,6 +194,36 @@ fn unmask(value: &Value, root: &str) -> Value {
 }
 
 #[tokio::test]
+async fn a_new_file_is_in_the_list_at_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    let root_text = root.to_string_lossy().into_owned();
+    let recorded = fixture();
+    let mut stored = unmask(&recorded["stored"], &root_text).as_array().unwrap().clone();
+    let new = stored.pop().unwrap();
+    let agents = unmask(&recorded["agents"], &root_text).as_array().unwrap().clone();
+    let fake = Arc::new(Fake { stored: Mutex::new(stored), agents });
+    let services = AppServices::not_ready();
+    services.install_agents(Arc::<Fake>::clone(&fake));
+    let roots = Roots {
+        database: root.join("codebot.db"),
+        downloads: root.join("downloads"),
+        caches: Vec::new(),
+        logs: Vec::new(),
+        runtimes: None,
+        data: root.clone(),
+    };
+    let service = Service::new(Sources { roots, db: database(&recorded), services }, std::collections::HashSet::new);
+    let input = parse::parse_get_usage(&json!({ "scope": "host" })).unwrap();
+    let names = |usage: &Value| -> Vec<Value> { usage["files"].as_array().unwrap().iter().map(|file| file["id"].clone()).collect() };
+    let first = service.usage(&input).await.unwrap();
+    assert!(!names(&first).contains(&new["attachment"]["id"]), "{first}");
+    assert_eq!(service.usage(&input).await.unwrap()["scannedAt"], first["scannedAt"]);
+    fake.stored.lock().unwrap().push(new.clone());
+    assert!(names(&service.usage(&input).await.unwrap()).contains(&new["attachment"]["id"]));
+}
+
+#[tokio::test]
 async fn the_scan_delete_and_clear_match_ts() {
     let recorded = fixture();
     // The tests make their folders under the OBC data folder through `TMPDIR` (`tools/env.sh`).

@@ -417,10 +417,11 @@ function FileRow(props: {
     }
     if (!selecting()) props.onPreview();
   }
+  const chatName = () => (props.showConversation ? props.file.conversation?.title : null);
   const meta = () =>
     [
       format.fileSize(props.file.size),
-      props.showConversation ? props.file.conversation?.title : null,
+      chatName() === props.agentName ? null : chatName(),
       props.agentName,
       props.folderLabel?.(props.file),
       props.dateLabel,

@@ -256,6 +256,9 @@ impl ProviderContext for AccountContext {
     fn claude_user_setup(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         self.inner.claude_user_setup()
     }
+    fn claude_user_mcp(&self) -> super::super::ClaudeUserMcpSource {
+        self.inner.claude_user_mcp()
+    }
     fn claude_chrome(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         self.inner.claude_chrome()
     }
@@ -264,6 +267,24 @@ impl ProviderContext for AccountContext {
     }
     fn saved_custom_agents(&self) -> usize {
         self.inner.saved_custom_agents()
+    }
+    fn custom_providers(&self, harness: &str) -> Vec<Value> {
+        self.inner.custom_providers(harness)
+    }
+    fn custom_agent_configs(&self) -> Vec<Value> {
+        self.inner.custom_agent_configs()
+    }
+    fn custom_provider_summaries(&self) -> Option<Vec<Value>> {
+        self.inner.custom_provider_summaries()
+    }
+    fn custom_agent_summaries(&self) -> Option<Vec<Value>> {
+        self.inner.custom_agent_summaries()
+    }
+    fn resolve_agent_command(&self, command: &str) -> Result<Option<String>, String> {
+        self.inner.resolve_agent_command(command)
+    }
+    fn agent_launch_path(&self) -> Option<String> {
+        self.inner.agent_launch_path()
     }
     fn redact_mcp(&self, text: &str) -> String {
         self.inner.redact_mcp(text)
@@ -294,6 +315,15 @@ impl ProviderContext for AccountContext {
     }
     fn mcp_servers(&self) -> Option<Arc<dyn super::super::McpServerSource>> {
         self.inner.mcp_servers()
+    }
+    fn external_tool_gate(&self) -> Option<Arc<dyn super::super::ExternalToolGate>> {
+        self.inner.external_tool_gate()
+    }
+    fn confinement(&self) -> Option<super::super::confinement::ProcessConfinement> {
+        self.inner.confinement()
+    }
+    fn serves_model(&self) -> Option<Arc<dyn Fn(&str) -> bool + Send + Sync>> {
+        self.inner.serves_model()
     }
     fn history(&self, provider: &str) -> Option<Arc<dyn super::super::ProviderHistory>> {
         self.inner.history(provider)

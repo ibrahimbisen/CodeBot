@@ -14,6 +14,8 @@ export const APP_SCHEMES = [
   "codebot-remote-avatar",
   "codebot-server-logo",
   "codebot-remote-server-logo",
+  "codebot-visual",
+  "codebot-remote-visual",
 ] as const;
 
 const APP_ADDRESS = new RegExp(`^(${APP_SCHEMES.join("|")})://`, "u");

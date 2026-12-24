@@ -126,7 +126,10 @@ export function WorkflowCanvasHeader(props: {
   people?: JSX.Element;
 }) {
   const { t, format } = useText();
-  const duration = (seconds: number) => t("workflow.node.runTime", { seconds: format.number(Math.max(1, seconds)) });
+  const duration = (seconds: number) =>
+    t("workflow.node.runTime", {
+      seconds: format.number(Math.max(1, seconds), { maximumFractionDigits: seconds < 10 ? 1 : 0 }),
+    });
   const outcome = (run: HudRun) => {
     if (run.seconds === null) return t("workflow.node.running");
     const time = duration(run.seconds);

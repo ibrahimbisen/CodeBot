@@ -19,11 +19,12 @@ use codebot_host::events::ports::{WebhookDelivery, WebhookHandler, WebhookIngres
 use codebot_messaging::ingress::Ingress;
 use codebot_messaging::relay::ingress::{RelayIngress, WebhookDelivery as RelayWebhookDelivery};
 use codebot_messaging::service::engine::PostOutcome;
-use codebot_messaging::types::MessageTarget;
+use codebot_messaging::types::{MessageTarget, Platform};
 use codebot_messaging_app::github::GitHubToken;
 use codebot_messaging_app::{MessagingApp, MessagingAppConfig, RELAY_TEARDOWN_ORDER, TEARDOWN_ORDER};
 use codebot_workflow_app::routine_results::Posted;
 use codebot_workflow_app::routine_results::links::Outbound;
+use codebot_workflow_app::workflows::WorkflowMessaging;
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
@@ -182,6 +183,7 @@ fn register(registry: &mut Registry, context: &Context) {
             catalog: std::sync::OnceLock::new(),
         })),
     );
+    super::workflows::shared(context).set_messaging(Arc::new(WorkflowChats(Arc::clone(&app))));
     // Electron's `createMessagingServices` starts the service at launch.
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         // The routine results post through the running messaging (`messagingThreads.setOutbound(...)`).
@@ -296,6 +298,30 @@ impl codebot_agent_host::tools::messaging::AppMessaging for AgentToolsMessaging 
         })
     }
 
+    fn prompt_context(&self, link: Value, origin: Value) -> ToolFuture<Result<Value, String>> {
+        let app = Arc::clone(&self.app);
+        Box::pin(async move {
+            let link: codebot_messaging::store::Link = serde_json::from_value(link).map_err(|error| error.to_string())?;
+            let origin: codebot_messaging::service::ports::Origin =
+                serde_json::from_value(origin).map_err(|error| error.to_string())?;
+            app.engine().prompt_context(&link, &origin).await.map_err(|error| error.to_string())
+        })
+    }
+
+    fn posts_as_owner(&self, connection_id: &str, platform_channel_id: &str) -> bool {
+        self.app.posts_as_owner(connection_id, platform_channel_id)
+    }
+
+    fn mention(&self, mention: Value) -> ToolFuture<String> {
+        let workflows = super::workflows::shared(&self.context);
+        Box::pin(async move {
+            workflows.receive_mention(&mention).await.map(str::to_owned).unwrap_or_else(|error| {
+                tracing::warn!(error = %error.message, "A chat app message could not reach the workflows.");
+                "none".to_owned()
+            })
+        })
+    }
+
     fn github_connected(&self) -> bool {
         super::vault::connectors(&self.context).github().mcp_server().is_some()
     }
@@ -319,6 +345,68 @@ impl codebot_agent_host::tools::messaging::AppMessaging for AgentToolsMessaging 
                     .unwrap_or_default()
             })
             .clone()
+    }
+}
+
+struct WorkflowChats(Arc<MessagingApp>);
+
+impl WorkflowChats {
+    fn on(&self, connection_id: &str, platform: Option<Platform>) -> bool {
+        self.0
+            .connection(connection_id)
+            .is_some_and(|record| record.enabled && platform.is_none_or(|platform| record.platform == platform))
+    }
+
+    async fn send(&self, platform: Platform, connection_id: &str, send: &Value) -> Value {
+        if !self.on(connection_id, Some(platform)) {
+            return failure("gone");
+        }
+        let sent = match serde_json::from_value(send.clone()) {
+            Ok(send) => self.0.engine().send(platform, connection_id, send).await.map_err(|error| error.to_string()),
+            Err(error) => Err(error.to_string()),
+        };
+        sent.unwrap_or_else(|error| {
+            tracing::warn!(%error, "A workflow output could not be sent to the chat app.");
+            failure("unknown")
+        })
+    }
+}
+
+fn failure(reason: &str) -> Value {
+    serde_json::json!({ "failure": reason })
+}
+
+#[async_trait::async_trait]
+impl WorkflowMessaging for WorkflowChats {
+    fn connection_on(&self, connection_id: &str) -> bool {
+        self.on(connection_id, None)
+    }
+
+    async fn post(&self, connection_id: &str, place_id: &str, markdown: &str) -> Value {
+        if !self.connection_on(connection_id) {
+            return failure("gone");
+        }
+        let target = MessageTarget { platform_channel_id: place_id.to_owned(), reply_thread_id: None };
+        match self.0.engine().post(connection_id, &target, markdown, &[], Vec::new()).await {
+            Ok(PostOutcome::Posted { .. }) => serde_json::json!({ "posted": true }),
+            Ok(PostOutcome::Failed { failure: reason, .. }) => failure(&reason),
+            Err(error) => {
+                tracing::warn!(%error, "A workflow output could not be posted.");
+                failure("unknown")
+            }
+        }
+    }
+
+    async fn discord_send(&self, connection_id: &str, send: &Value) -> Value {
+        self.send(Platform::Discord, connection_id, send).await
+    }
+
+    async fn telegram_send(&self, connection_id: &str, send: &Value) -> Value {
+        self.send(Platform::Telegram, connection_id, send).await
+    }
+
+    async fn slack_send(&self, connection_id: &str, send: &Value) -> Value {
+        self.send(Platform::Slack, connection_id, send).await
     }
 }
 

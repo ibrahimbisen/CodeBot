@@ -2,11 +2,8 @@
 //! the shared registry (`codebot_app_services`), read at each call (their owners install them later than this
 //! group registers).
 //!
-//! The registry has no method yet for some calls of the TypeScript service (asked in
-//! `69bec9a41:docs/rust-migration/status/integration-health.md`, MSG3). Until the owner adds them, these calls answer what the
-//! registry answers for a service that is not ready: the agent calls fail with `error.app.notReady`, and there is no
-//! sidebar layout store (as a TypeScript service without one: an orchestrator is not placed in a section). Each such
-//! call is marked "Not in the registry yet". The account's relay calls (routes, unlinks, the Telegram link) are
+//! The registry has no sidebar layout store (as a TypeScript service without one: an orchestrator is not placed in a
+//! section). That call is marked "Not in the registry yet". The account's relay calls (routes, unlinks, the Telegram link) are
 //! `CentralAuth` methods: signed out (`error.auth.hostCredentialUnavailable`) until AUTH implements them. Unit tests
 //! set their answers with [`Bindings::test`].
 use codebot_app_services::{AppServices, AuthRequest, ServiceError};
@@ -151,15 +148,13 @@ impl Bindings {
 
     /// A call of the agent service's messaging threads (`service.messaging`): `receive`, `stop`, `mention`,
     /// `received`, `isPending`, `runningOrigin`, `teammateRequest`, `awaitsTeammate` or `noteUndelivered`, with the
-    /// arguments as one JSON object (the names of `codebot_messaging::service::bridge`). Not in the registry yet: not
-    /// ready.
+    /// arguments as one JSON object (the names of `codebot_messaging::service::bridge`).
     pub(crate) async fn threads(&self, call: &str, input: Value) -> AppResult<Value> {
         #[cfg(test)]
         if let Some(answer) = self.test.threads(call, &input) {
             return answer;
         }
-        let _ = (call, input);
-        Err(AppError::not_ready())
+        self.services.agents().messaging_threads(call, input).await.map_err(service_error)
     }
 
     // The host and the account.

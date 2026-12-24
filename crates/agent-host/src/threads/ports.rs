@@ -243,7 +243,7 @@ fn delivery_thread_id(host: &Arc<AgentHost>, request: &mut PortRequest<'_>) -> P
     Ok(json!(deps::lane_thread_for_delivery(host, &delivery_id).map_err(failed)?))
 }
 
-/// `this.messaging.deliverySettled(deliveryId, status)` (no lanes yet: nothing to settle).
+/// `this.messaging.deliverySettled(deliveryId, status)`.
 fn delivery_settled(host: &Arc<AgentHost>, request: &mut PortRequest<'_>) -> PortResult {
     let delivery_id = text_arg(request, 0).unwrap_or_default();
     let status = text_arg(request, 1).unwrap_or_default();

@@ -18,7 +18,7 @@ const MAX_WIDTH: f64 = 1_600.0;
 const DEFAULT_WIDTH: u32 = 728;
 const NO_PREVIEW: &str = "This CodeBot cannot draw a page. Call html_render without a preview.";
 
-const BASE_STYLE: &str = concat!(
+pub const BASE_STYLE: &str = concat!(
     ":root{color-scheme:dark;--background:transparent;--foreground:CanvasText;--muted-foreground:GrayText;",
     "--border:rgba(127,127,127,.3);--card:rgba(127,127,127,.12);--radius:12px;",
     "--font-sans:system-ui,sans-serif;--font-mono:ui-monospace,monospace;scrollbar-width:none}",
@@ -89,7 +89,7 @@ fn preamble(appearance: &str) -> String {
 
 /// `chatVisualDocument(html, options)`: the preamble goes into the page's own `<head>` (or a new one), before any
 /// script or style of the page.
-fn chat_visual_document(html: &str, head: &str) -> String {
+pub fn chat_visual_document(html: &str, head: &str) -> String {
     let find = |pattern: &str| regex::Regex::new(pattern).expect("a document pattern").find(html);
     let opening = find(r"(?i)<(?:!--|script\b|style\b|template\b|textarea\b|title\b)").map_or(html.len(), |found| found.start());
     let standards = match find(r"(?i)<!doctype\b[^>]*>") {

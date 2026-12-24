@@ -13,6 +13,8 @@ use codebot_agent_host::ports::SharedClient;
 use codebot_agent_host::request::scoped_payload;
 use codebot_agent_host::{AgentHost, AgentHostConfig};
 use codebot_app_services::AppServices;
+use codebot_app_services::agents::AgentService;
+use codebot_app_services::browser::AgentBrowser;
 use codebot_db::endpoints::MainDb;
 use codebot_runtime::agent_client::{
     AgentClient, Capabilities, ClientError, ClientEvent, RequestId, RpcError, ServerRequest,
@@ -400,6 +402,54 @@ async fn the_end_of_a_thread_ends_the_questions_that_outlive_their_turn() {
     assert_eq!(open(), Some(1), "a question of another thread stays");
     codebot_agent_host::threads::deps::expire_detached(&host, "a1", "pub-t1");
     assert_eq!(open(), Some(0));
+}
+
+struct OneTab;
+
+impl AgentBrowser for OneTab {
+    fn list_tabs(&self) -> Vec<Value> {
+        vec![json!({ "id": "tab-1", "url": "https://example.com/", "ownerAgentId": "a1" })]
+    }
+    fn tool_can_use_tab(&self, _thread_id: &str, _owner_agent_id: Option<&str>, _tab_id: &str) -> bool {
+        true
+    }
+    fn begin_takeover(&self, _tab_id: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_browser_tab_ends_the_question_to_take_control_of_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let services = AppServices::not_ready();
+    services.install_browser(Arc::new(OneTab));
+    let host = AgentHost::new(AgentHostConfig {
+        user_data: folder.path().to_path_buf(),
+        home: folder.path().to_path_buf(),
+        app_version: "0.0.0".into(),
+        db: Arc::new(MainDb::new(None)),
+        services,
+    });
+    host.conversation().set_identity(Arc::new(Identity));
+    host.conversation().with(&host, |runtime| runtime.registry.bind_thread("t1", "a1", Some("pub-t1"))).unwrap();
+    let world = Arc::new(Mutex::new(World { running: true, ..World::default() }));
+    let capabilities = Capabilities { provider: "codex".into(), ..Capabilities::default() };
+    let client: SharedClient = Arc::new(Mutex::new(Box::new(FakeClient { label: "c1", capabilities, world })));
+    let client = attention::client_id(&host, &client);
+    let browser = attention::browser(&host);
+    let request = json!({ "id": 20, "method": "item/tool/call", "params": {
+        "threadId": "t1", "turnId": "turn-1", "callId": "call-t", "namespace": "codebot_browser", "tool": "request_takeover",
+        "arguments": { "tabId": "tab-1", "reason": "captcha" },
+    } });
+    let mut waiting: Vec<Waiting> =
+        vec![("T".into(), Box::pin(async move { browser.surface_browser_takeover(&client, &request).await }))];
+    assert_eq!(poll_waiting(&mut waiting), Vec::<Value>::new(), "the agent waits for the person");
+    host.browser_tabs_closed(vec![json!({ "id": "tab-1" })]).await;
+    assert_eq!(poll_waiting(&mut waiting), Vec::<Value>::new(), "another tab closed");
+    host.browser_tabs_closed(vec![json!({ "id": "tab-2" })]).await;
+    let settled = poll_waiting(&mut waiting);
+    assert_eq!(settled.len(), 1, "the agent goes on");
+    assert_eq!(settled[0]["value"]["contentItems"][0]["text"], r#"{"status":"cancelled"}"#, "{settled:?}");
 }
 
 /// The browser tools take [`attention::browser`] as their `BrowserAttention`.
