@@ -164,8 +164,15 @@ impl ShellEffects for Effects {
             eprintln!("[shell-effect] {}", json!({ "effect": "clipboard" }));
             return Ok(());
         }
+        // On the main thread: GTK panics on another one, and then nothing is copied on Linux.
         let text = text.to_owned();
-        blocking(move || crate::features::clipboard::write_text(&text).map_err(|error| error.to_string())).await
+        let (done, result) = tokio::sync::oneshot::channel();
+        self.app
+            .run_on_main_thread(move || {
+                let _ = done.send(crate::features::clipboard::write_text(&text).map_err(|error| error.to_string()));
+            })
+            .map_err(failed)?;
+        result.await.map_err(failed)?.map_err(failed)
     }
 
     async fn show_open_dialog(&self, options: Value) -> Result<Value, ServiceError> {
