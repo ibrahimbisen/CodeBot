@@ -863,6 +863,15 @@ impl Skills {
         self.library_read(move |library| library.bundle(&id, revision)).await
     }
 
+    pub async fn library_add(&self, bytes: Vec<u8>) -> Outcome<Value> {
+        self.library_write(move |library| library.create_from_bundle(&bytes, None)).await
+    }
+
+    pub async fn locked_skill_ids(&self, agent_id: &str) -> Outcome<Vec<String>> {
+        let agent = self.require_agent(agent_id).await?;
+        Ok(self.locked(&agent).await?.0.into_iter().map(|(id, _)| id).collect())
+    }
+
     /// `library.withdraw(id, revision)`.
     pub async fn library_withdraw(&self, id: &str, revision: i64) -> Outcome<()> {
         let id = id.to_owned();
@@ -889,7 +898,7 @@ impl Skills {
         let creating = draft["action"] == "create";
         let saved = if creating {
             let bytes = learned_bundle(&[("name", text("name")), ("description", description)], &instructions, None)?;
-            self.library_write(move |library| library.create_from_bundle(&bytes, None)).await?
+            self.library_add(bytes).await?
         } else {
             let (id, expected) = (text("skillId"), draft["expectedRevision"].as_i64().unwrap_or(0));
             let old = self.library_bundle(&id, expected).await?;

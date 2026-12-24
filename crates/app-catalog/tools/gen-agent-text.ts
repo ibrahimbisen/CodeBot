@@ -14,9 +14,13 @@ const KEYS = [
   "dialog.filter.agentExports",
   "dialog.filter.skillPackages",
   "dialog.saveExportSkill",
+  "dialog.saveTransfer",
+  "dialog.chooseTransfer",
+  "dialog.filter.transfer",
   "error.app.notReady",
   "error.team.agentImportUnsupported",
   "error.team.hermesImportUnsupported",
+  "error.team.instanceTransferUnsupported",
   "error.team.logoInvalid",
   "error.storage.unreadableFile",
 ] as const;

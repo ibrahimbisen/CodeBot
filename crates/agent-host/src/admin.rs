@@ -228,7 +228,7 @@ fn pins_changed(host: &AgentHost, key: &str) -> AgentResult<()> {
 }
 
 /// `sidebarPins.set(OWNER_PIN_KEY, items)` (`seed` when `seed`): the owner's pins.
-fn save_owner_pins(host: &AgentHost, items: &[sidebar_pins::Pin], seed: bool) -> AgentResult<Value> {
+pub fn save_owner_pins(host: &AgentHost, items: &[sidebar_pins::Pin], seed: bool) -> AgentResult<Value> {
     let none = HashSet::new();
     let changed = with_pins(host, |pins| if seed { pins.seed(OWNER_PIN_KEY, items, &none) } else { pins.set(OWNER_PIN_KEY, items, &none) })?;
     if changed {

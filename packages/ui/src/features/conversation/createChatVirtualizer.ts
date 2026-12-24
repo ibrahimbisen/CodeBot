@@ -119,11 +119,31 @@ export function createChatVirtualizer<TScrollElement extends Element, TItemEleme
   };
 
   const unmeasuredRows = new Set<TItemElement>();
+  const rowsNotOnPage = new WeakMap<Element, TItemElement>();
+  let pageArrivals: ResizeObserver | undefined;
   let measureQueued = false;
+
+  const measureArrivedRows = (entries: readonly ResizeObserverEntry[]): void => {
+    const arrived = entries.flatMap(({ target }) => (target.isConnected && rowsNotOnPage.get(target)) || []);
+    if (arrived.length === 0) return;
+    for (const element of arrived) pageArrivals?.unobserve(element);
+    requestAnimationFrame(() => {
+      for (const element of arrived) if (element.isConnected) virtualizer.measureElement(element);
+    });
+  };
+
+  const measureOnArrival = (element: TItemElement): void => {
+    rowsNotOnPage.set(element, element);
+    pageArrivals ??= new ResizeObserver(measureArrivedRows);
+    pageArrivals.observe(element, { box: "border-box" });
+  };
 
   const measureNewRows = (): void => {
     measureQueued = false;
-    for (const element of unmeasuredRows) if (element.isConnected) virtualizer.measureElement(element);
+    for (const element of unmeasuredRows) {
+      if (element.isConnected) virtualizer.measureElement(element);
+      else measureOnArrival(element);
+    }
     unmeasuredRows.clear();
   };
 
@@ -321,6 +341,7 @@ export function createChatVirtualizer<TScrollElement extends Element, TItemEleme
   };
 
   onCleanup(stopDrawingEarlierRows);
+  onCleanup(() => pageArrivals?.disconnect());
 
   onSettled(() => {
     const cleanup = virtualizer._didMount();

@@ -300,17 +300,12 @@ fn config(context: &Context) -> AgentHostConfig {
     }
 }
 
-/// `os.homedir()`, the folder of `~/CodeBot`, and whether it is the account's own. A development run (not packaged:
-/// a test, a QA run of the shell) whose `HOME` is the account's own keeps its agent folder in the data folder
-/// (`<userData>/home`) and starts no provider by itself, so it never writes the user's `~/CodeBot` nor starts the
-/// user's own CLIs. Such a run sets `HOME` (and `CODEX_HOME`, `CODEBOT_CODEX_PATH`) to test folders, as
-/// `e2e/harness/tauri-session.ts` does. The packaged app uses the home of Electron.
 fn agent_home(context: &Context) -> (PathBuf, bool) {
-    let home = PathBuf::from(codebot_workspace_app::folders::home_dir());
-    if !context.packaged && codebot_agent_host::startup::is_account_home(&home) {
-        return (context.user_data.join("home"), true);
-    }
-    (home, false)
+    crate::agent_groups::agent_home(&context.user_data, context.packaged)
+}
+
+pub(super) fn codebot_folder(context: &Context) -> PathBuf {
+    crate::agent_groups::codebot_root(&context.user_data, context.packaged)
 }
 
 /// The provider settings of the start: `offProviders` and `installedCliProviders` (`providerUse`), the preferred

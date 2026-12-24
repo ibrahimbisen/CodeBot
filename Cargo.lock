@@ -1432,6 +1432,8 @@ dependencies = [
  "codebot-cloud-sync",
  "codebot-db",
  "codebot-services",
+ "codebot-workflow-app",
+ "codebot-workflows",
  "icu_collator",
  "regex",
  "serde_json",
