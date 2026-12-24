@@ -1,5 +1,9 @@
 ### Fixed
 
+- CodeBot does not stop any more when a person on another computer asks one of your agents, and that agent looks for
+  other agents, writes to one of them or changes a group chat. Before, every other computer then waited without an end,
+  your own app could stop too, and the computer still looked online. Only a restart helped.
+- The models of a custom agent show. Before, their list never came, and CodeBot could stop.
 - The server menu shows a new, changed or removed computer without a restart. After sleep, a network change, a lost
   connection or a time without the account service, CodeBot reads your list of computers again, and it also does this
   every 15 minutes while you use the app. Before, a change that happened in that time stayed out of the menu until the

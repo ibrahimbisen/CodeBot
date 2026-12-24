@@ -14,7 +14,8 @@ use codebot_host::api_routes::app_calls::TeamAppCalls;
 use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewOptions};
 use codebot_host::api_server::LoopbackTeamApi;
 use codebot_host::browser_view::TeamBrowserControl;
-use codebot_host::ports::{BoxFuture, IdleRemoteScreen, TeamApi};
+use codebot_host::ports::{BoxFuture, IdleRemoteScreen, NoBrowser, NoMemberStores, TeamApi};
+use codebot_host::service::{HostConfig, HostOptions, HostPorts, HostService};
 use codebot_team::auth::TeamRole;
 use codebot_team::store::{SharedTeamStore, TeamStore};
 use futures_util::{SinkExt, StreamExt};
@@ -800,4 +801,32 @@ async fn a_member_gets_no_storage_totals_and_no_usage_limits_of_the_owner() {
         let limits = serde_json::from_str::<Value>(&body).unwrap()["limits"].as_array().unwrap().len();
         assert_eq!(limits, usize::from(admin), "{who}: {body}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_host_does_not_wait_for_itself_when_an_agent_asks_for_the_level_of_a_person() {
+    let setup = setup().await;
+    let service = HostService::new(HostConfig {
+        store: setup.api.store(),
+        services: codebot_app_services::AppServices::not_ready(),
+        policy: None,
+        ports: HostPorts {
+            screen: Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
+            api: setup.api.clone(),
+            webrtc: None,
+            browser: Arc::new(NoBrowser),
+            locked: None,
+            members: Arc::new(NoMemberStores),
+        },
+        options: HostOptions::default(),
+        on_status: None,
+    });
+    let people = ["admin", "chatter", "viewer", "outsider"].map(|who| setup.ids[who].clone());
+    let (answer, levels) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let levels = people.map(|id| [service.channel_person_agent_level(&id, CLOSED), service.member_agent_level(&id, CLOSED)]);
+        let _ = answer.send(levels);
+    });
+    let levels = levels.recv_timeout(Duration::from_secs(10)).expect("the host answers");
+    assert_eq!(levels, ["manage", "chat", "view", "none"].map(|level| [level.to_string(), level.to_string()]));
 }

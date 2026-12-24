@@ -2081,7 +2081,8 @@ impl HostService {
         if !self.channel_person_is_remote(person_id) {
             return "manage".to_owned();
         }
-        match self.store.lock().member(person_id) {
+        let member = self.store.lock().member(person_id);
+        match member {
             Some(member) if !member.disabled => self.ports.api.agent_level(&member, agent_id),
             _ => "none".to_owned(),
         }
@@ -2202,7 +2203,8 @@ impl HostService {
 
     /// `memberAgentLevel(memberId, agentId)`: `"none"` for a person who is not a member of the team.
     pub fn member_agent_level(&self, member_id: &str, agent_id: &str) -> String {
-        match self.store.lock().member(member_id) {
+        let member = self.store.lock().member(member_id);
+        match member {
             Some(member) => self.ports.api.agent_level(&member, agent_id),
             None => "none".to_owned(),
         }
