@@ -415,7 +415,7 @@ async fn a_local_server_child_has_its_own_folder_and_the_programs_of_the_app() {
     let db = codebot_db::endpoints::MainDb::new(Some(data.path().to_path_buf()));
     db.call("db:init", &json!({ "userData": data.path().display().to_string(), "appVersion": "0.0.0" })).unwrap();
     let agent = "INSERT INTO projection_agents (agent_id, model, sort_order, agent_json, last_event_sequence)
-        VALUES ('mine', 'm', 0, '{\"id\":\"mine\",\"workspacePath\":\"/w1\"}', 0)";
+        VALUES ('mine', 'm', 0, '{\"id\":\"mine\",\"threadId\":null,\"workspacePath\":\"/w1\"}', 0)";
     db.with_db(|db| db.connection().execute(agent, [])).unwrap().unwrap();
     drop(db);
     let child = codebot_app_services::LocalServerChild {
