@@ -452,25 +452,24 @@ pub fn has_open_wait(host: &Arc<AgentHost>, agent_id: &str, delivery_ids: &[Stri
 
 // ---- the routines (REV-BD) ----
 
-/// The parts of the `changed` hook of `ChannelService` before its event: `#channelRoutines.reconcile(channelId)` and
-/// `#routineTimer.arm()` (REV-BD's channel routines) and `#returnChannelResults(channelId)` (`ChannelRequestReturns`,
-/// AGENT-TASKS, not ported yet). The channel routines settle their runs and the timer reads its due time again;
-/// `#returnChannelResults` is not ported.
+/// The parts of the `changed` hook of `ChannelService` before its event: `#channelRoutines.reconcile(channelId)`,
+/// `#returnChannelResults(channelId)` and `#routineTimer.arm()`.
 pub fn channel_changed(host: &Arc<AgentHost>, channel_id: &str) {
     crate::channel_routines::reconcile(host, channel_id);
+    crate::channels::returns::reconcile(host, channel_id);
     if let Some(timer) = host.routine_timer() {
         timer.arm();
     }
 }
 
 /// `this.#routines.getRecord(agentId, routineId) !== null`.
-pub fn owns_routine(_host: &Arc<AgentHost>, _agent_id: &str, _routine_id: &str) -> bool {
-    false
+pub fn owns_routine(host: &Arc<AgentHost>, agent_id: &str, routine_id: &str) -> bool {
+    crate::routine_crud::get_record(host, agent_id, routine_id).is_ok_and(|record| record.is_some())
 }
 
 /// `this.#routines.listRecordsFor(agentId).length > 0`.
-pub fn has_routine(_host: &Arc<AgentHost>, _agent_id: &str) -> bool {
-    false
+pub fn has_routine(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+    crate::routine_crud::list_records(host, agent_id).is_ok_and(|records| !records.is_empty())
 }
 
 /// `#forgetExecutionThread(threadId)`.
@@ -522,7 +521,13 @@ pub fn conversation_sender(_host: &Arc<AgentHost>) -> AgentResult<Value> {
 // ---- attention, memory review, browser ----
 
 /// `#attention.expireDetached(agentId, threadId)` (AGENT-ATTN).
-pub fn expire_detached(_host: &Arc<AgentHost>, _agent_id: &str, _thread_id: &str) {}
+pub fn expire_detached(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) {
+    let ended =
+        crate::attention::step(host, |registry, ports| registry.expire_detached(ports, Some(agent_id), Some(thread_id)));
+    if let Err(error) = ended {
+        tracing::warn!(agent_id, thread_id, error = %error.message, "Could not end the questions of a closed thread.");
+    }
+}
 
 /// `#memoryReview.threadClosed(agentId, threadId)`.
 pub async fn memory_thread_closed(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) -> AgentResult<()> {

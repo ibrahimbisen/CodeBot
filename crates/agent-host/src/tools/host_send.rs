@@ -26,7 +26,7 @@ fn owned_by(deliveries: &[Value], caller: &str) -> bool {
 
 impl HostEnv {
     /// `mailbox.enqueue(input)`: the receipt.
-    pub(super) async fn enqueue_message(&self, input: &Value) -> Res<Value> {
+    pub(crate) async fn enqueue_message(&self, input: &Value) -> Res<Value> {
         let receipt = self.host.mailbox().enqueue(EnqueueInput::from_value(input), Io::Spawn).await.map_err(failed)?;
         // An agent wrote to other agents: a Message trigger of a workflow can listen to them.
         if input.pointer("/sender/kind").and_then(Value::as_str) == Some("agent") && input.get("channelId").is_none_or(Value::is_null) {

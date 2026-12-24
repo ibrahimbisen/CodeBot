@@ -425,6 +425,34 @@ async fn a_takeover_ends_when_its_tab_closes() {
     assert!(text(&ended).contains("cancelled"), "{ended}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_of_a_thread_ends_the_questions_that_outlive_their_turn() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = AgentHost::new(AgentHostConfig {
+        user_data: folder.path().to_path_buf(),
+        home: folder.path().to_path_buf(),
+        app_version: "0.0.0".into(),
+        db: Arc::new(MainDb::new(None)),
+        services: AppServices::not_ready(),
+    });
+    host.conversation().set_identity(Arc::new(Identity));
+    host.conversation().with(&host, |runtime| runtime.registry.bind_thread("t1", "a1", Some("pub-t1"))).unwrap();
+    let world = Arc::new(Mutex::new(World { running: true, ..World::default() }));
+    let capabilities = Capabilities { provider: "claude".into(), ..Capabilities::default() };
+    let client: SharedClient = Arc::new(Mutex::new(Box::new(FakeClient { label: "c1", capabilities, world })));
+    let request = server_request(&json!({ "id": 7, "method": "item/tool/call", "subagent": true, "params": {
+        "threadId": "t1", "turnId": "turn-1", "callId": "call-1", "namespace": "codebot", "tool": "ask_user",
+        "arguments": { "questions": [{ "question": "Which one?" }] },
+    } }));
+    attention::surface_dynamic_prompt(&host, &client, &request).unwrap();
+    let open = || attention::list_pending_prompts(&host).unwrap().as_array().map(Vec::len);
+    assert_eq!(open(), Some(1));
+    codebot_agent_host::threads::deps::expire_detached(&host, "a1", "pub-other");
+    assert_eq!(open(), Some(1), "a question of another thread stays");
+    codebot_agent_host::threads::deps::expire_detached(&host, "a1", "pub-t1");
+    assert_eq!(open(), Some(0));
+}
+
 /// The browser tools take [`attention::browser`] as their `BrowserAttention`.
 #[allow(dead_code)]
 fn browser_attention_is_the_router_trait(host: &Arc<AgentHost>) -> Arc<dyn BrowserAttention> {

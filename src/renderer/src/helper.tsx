@@ -1,4 +1,5 @@
 import { installPointerFocusGuard } from "@codebot/ui/pointer-focus";
+import { installAnimationRelease } from "@codebot/ui/release-animations";
 import "./dev-worktree";
 
 interface HelperSurface {
@@ -20,6 +21,7 @@ if (!root) {
 }
 
 installPointerFocusGuard();
+installAnimationRelease();
 
 const query = new URLSearchParams(window.location.search);
 const surface = query.get("surface");

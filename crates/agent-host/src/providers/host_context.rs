@@ -71,7 +71,7 @@ impl ProviderContext for HostContext {
         self.inner.has_provider_account(provider, account_id)
     }
     fn tool_gate(&self) -> codebot_runtime::tool_catalog::Gate {
-        self.inner.tool_gate()
+        self.host.upgrade().map_or_else(|| self.inner.tool_gate(), |host| host.tools().gate())
     }
     fn provider_environment(&self, provider: &str) -> Vec<(String, String)> {
         self.inner.provider_environment(provider)

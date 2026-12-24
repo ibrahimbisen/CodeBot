@@ -7,11 +7,17 @@ import {
   sidebarFolderHeight,
   sidebarFolderParents,
 } from "@codebot/contracts/ipc";
-import { createMemo, createSignal } from "solid-js";
+import { createMemo, createSignal, onCleanup } from "solid-js";
 import type { AgentProfile } from "../../../data";
 import { currentText } from "../../../text";
 import { teamMemberName } from "../../team/TeamPersonAvatar";
 import { sidebarSectionResolver, sortByLayoutOrder } from "../sidebar-agent-order";
+import {
+  sidebarAgentAttention,
+  sidebarChannelAttention,
+  sidebarNextTarget,
+  sidebarNextTargets,
+} from "../sidebar-attention";
 import {
   type SidebarFolderTree,
   sidebarFolderChatIds,
@@ -28,6 +34,8 @@ import {
 } from "../sidebar-list-filter";
 import { sidebarPinnedItemKey } from "../sidebar-pins";
 import type { ResolvedPinnedItem, SidebarChatItem, SidebarProps } from "../sidebar-types";
+
+const CLOCK_TICK = 30_000;
 
 function sidebarChatActivity(at: string | null | undefined): number {
   const time = at ? Date.parse(at) : Number.NaN;
@@ -423,16 +431,6 @@ export function createSidebarDataStore(deps: {
     return sectionChatIdsDeep(sectionId).length;
   }
 
-  function sectionUnreadCount(sectionId: string): number {
-    let count = 0;
-    for (const chatId of sectionChatIdsDeep(sectionId)) {
-      const state = props.agentStates[chatId];
-      if (state?.kind === "unread") count += state.count;
-      count += channelById().get(chatId)?.unreadCount ?? 0;
-    }
-    return count;
-  }
-
   function sectionWorkingCount(sectionId: string): number {
     return sidebarFolderWorkingCount(folderTree, sectionId, props.agentStates);
   }
@@ -519,6 +517,56 @@ export function createSidebarDataStore(deps: {
     return count;
   }
 
+  const [now, setNow] = createSignal(Date.now());
+  const clock = setInterval(() => setNow(Date.now()), CLOCK_TICK);
+  onCleanup(() => clearInterval(clock));
+
+  const nextTargets = createMemo(() => sidebarNextTargets(props));
+
+  function openNextChat(): boolean {
+    const current = props.activeChannelId || props.activeDirectMemberId || props.activeAgentId;
+    const target = sidebarNextTarget(nextTargets(), current);
+    if (!target) return false;
+    if (target.kind === "agent") props.onSelectAgent(target.id);
+    else if (target.kind === "channel") props.onSelectChannel?.(target.id);
+    else props.onSelectPerson(target.id);
+    return true;
+  }
+
+  let heldExpandedKey = "";
+  const expandedKey = createMemo(() => {
+    const next = [
+      ...props.agents.filter((agent) => sidebarAgentAttention(props, agent.id)).map((agent) => agent.id),
+      ...channels()
+        .filter((channel) => sidebarChannelAttention(props, channel))
+        .map((channel) => channel.id),
+      ...props.directThreads.filter((thread) => thread.unreadCount > 0).map((thread) => thread.otherMemberId),
+    ]
+      .sort()
+      .join("\n");
+    if (!deps.pointerInList() && !deps.dragActive()) heldExpandedKey = next;
+    return heldExpandedKey;
+  });
+  const expandedIds = createMemo(() => new Set(expandedKey() ? expandedKey().split("\n") : []));
+  const chatExpanded = (chatId: string) => expandedIds().has(chatId);
+
+  function sectionAttention(sectionId: string) {
+    let count = 0;
+    let muted = 0;
+    let agent: AgentProfile | undefined;
+    for (const chatId of sectionChatIdsDeep(sectionId)) {
+      const state = props.agentStates[chatId];
+      const unread = state?.kind === "unread" || (channelById().get(chatId)?.unreadCount ?? 0) > 0;
+      if (!unread) continue;
+      if (props.mutedAgentIds?.has(chatId)) muted += 1;
+      else {
+        count += 1;
+        agent ??= agentById().get(chatId);
+      }
+    }
+    return { count: count || muted, muted: count === 0 && muted > 0, agent };
+  }
+
   function userHiddenSince(agentId: string): string | undefined {
     return userHiddenAt().get(agentId);
   }
@@ -527,6 +575,7 @@ export function createSidebarDataStore(deps: {
     assignedSectionId,
     agentById,
     channelById,
+    chatExpanded,
     chatIsUnread,
     chatKind,
     chatName,
@@ -541,10 +590,14 @@ export function createSidebarDataStore(deps: {
     listFilter,
     listFilterCount,
     listFiltered,
+    nextTargets,
+    now,
+    openNextChat,
     orderedPeople,
     personById,
     resolvedPinnedItems: shownPinnedItems,
     sectionAcceptsChat,
+    sectionAttention,
     sectionCanNest,
     sectionChatCount,
     sectionChildren,
@@ -553,7 +606,6 @@ export function createSidebarDataStore(deps: {
     sectionParent,
     sectionLabel,
     sectionPosition,
-    sectionUnreadCount,
     sectionWorkingCount,
     setListFilter,
     shownPeople,

@@ -55,6 +55,7 @@ pub mod invites;
 pub mod people;
 pub mod recover;
 pub mod renderer;
+pub mod returns;
 pub mod routing;
 pub mod service;
 pub mod steer;
@@ -107,6 +108,7 @@ pub struct Channels {
     pub visiting_home: visiting_home::HomeState,
     /// The messages of group chats that wait for the check of [`decide`].
     pub decide: decide::DecideState,
+    pub returns: returns::ReturnState,
     /// The hooks a test installed ([`set_hooks`]); none: [`hooks::ServiceHooks`].
     hooks: Mutex<Option<Arc<dyn hooks::ChannelHooks>>>,
 }

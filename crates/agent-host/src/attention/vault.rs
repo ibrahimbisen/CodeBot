@@ -7,6 +7,12 @@
 use codebot_runtime::attention_approvals::registry::PortError;
 use serde_json::Value;
 
+pub struct VaultKey {
+    pub name: String,
+    pub value: String,
+    pub own: bool,
+}
+
 pub trait AgentVault: Send + Sync {
     /// `vaultItems.ready()`.
     fn ready(&self) -> bool;
@@ -26,6 +32,15 @@ pub trait AgentVault: Send + Sync {
     fn save_login(&self, login: &Value, agent: &Value) -> Result<Value, PortError>;
     /// `vaultItems.saveApiKey(apiKey, agent, only)`: `{ id, kind, name, created }`.
     fn save_api_key(&self, api_key: &Value, agent: &Value, only: bool) -> Result<Value, PortError>;
+    fn api_keys(&self, _agent_id: &str) -> Vec<VaultKey> {
+        Vec::new()
+    }
+    fn shared_api_keys(&self) -> Vec<VaultKey> {
+        Vec::new()
+    }
+    fn remove_api_key(&self, _agent_id: &str, _name: &str) -> Result<bool, PortError> {
+        Ok(false)
+    }
     /// `vaultItems.addEntered(item, agent)`: `{ id, kind, name }`.
     fn add_entered(&self, item: &Value, agent: &Value) -> Result<Value, PortError>;
     /// `vaultItems.delete(id, agentId)`: the deleted item, or `None` (no such item, or an API key).

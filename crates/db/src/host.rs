@@ -5,21 +5,26 @@ use crate::protocol::{Limits, Mode, Param, Request, Statement};
 use rusqlite::config::DbConfig;
 use rusqlite::fallible_iterator::FallibleIterator;
 use rusqlite::hooks::AuthContext;
+use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
 use rusqlite::{Batch, Connection, OpenFlags};
 use serde_json::{Number, Value, json};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const SCHEMA_VERSION: i64 = 1;
 const MAX_OPEN_DATABASES: usize = 8;
 const SQLITE_BUSY: i64 = 5;
+const SQLITE_INTERRUPT: i64 = 9;
 const SQLITE_FULL: i64 = 13;
 const SQLITE_READONLY: i64 = 8;
 const SQLITE_READONLY_ROLLBACK: i64 = 776;
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+const DEADLINE_CHECK_STEPS: i32 = 10_000;
+const DEADLINE_MAX_VALUE_BYTES: i32 = 64 * 1024 * 1024;
+const DEADLINE_MAX_PATTERN_BYTES: i32 = 1_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
@@ -89,9 +94,23 @@ struct OpenDatabase {
     last_used: Instant,
 }
 
+#[derive(Default)]
+struct Deadline(Mutex<Option<Instant>>);
+
+impl Deadline {
+    fn set(&self, at: Option<Instant>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = at;
+    }
+
+    fn passed(&self) -> bool {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|at| Instant::now() >= at)
+    }
+}
+
 pub struct Host {
     open: HashMap<String, OpenDatabase>,
     auth: Arc<AuthState>,
+    deadline: Arc<Deadline>,
 }
 
 impl Default for Host {
@@ -159,6 +178,13 @@ fn to_failure(error: &rusqlite::Error, mode: Mode, path: &str) -> Failure {
             kind: FailureKind::Busy,
             message: "The shared database was busy with another statement. Try the call again."
                 .into(),
+            sqlite_code: code,
+        };
+    }
+    if code == Some(SQLITE_INTERRUPT) {
+        return Failure {
+            kind: FailureKind::Internal,
+            message: "That statement ran longer than allowed and was stopped. Nothing it was writing was saved. Narrow the query, add an index, or work in smaller batches.".into(),
             sqlite_code: code,
         };
     }
@@ -238,6 +264,7 @@ impl Host {
         Host {
             open: HashMap::new(),
             auth: Arc::new(AuthState::default()),
+            deadline: Arc::new(Deadline::default()),
         }
     }
 
@@ -259,6 +286,7 @@ impl Host {
     fn run_statement(&mut self, request: &Statement) -> Result<Rows, Failure> {
         self.auth
             .begin(request.provision, &request.protected_tables);
+        self.deadline.set(request.limits.deadline_ms.map(|ms| Instant::now() + Duration::from_millis(ms)));
         let mut result = self.attempt(request);
         if request.mode == Mode::Read
             && result
@@ -278,6 +306,7 @@ impl Host {
             result = self.attempt(request);
         }
         self.auth.end();
+        self.deadline.set(None);
         result
     }
 
@@ -383,6 +412,16 @@ impl Host {
                 limits.max_page_count
             ))
             .map_err(fail)?;
+        if limits.deadline_ms.is_some() {
+            for (limit, value) in [
+                (Limit::SQLITE_LIMIT_LENGTH, DEADLINE_MAX_VALUE_BYTES),
+                (Limit::SQLITE_LIMIT_LIKE_PATTERN_LENGTH, DEADLINE_MAX_PATTERN_BYTES),
+            ] {
+                connection.set_limit(limit, value).map_err(fail)?;
+            }
+            let deadline = Arc::clone(&self.deadline);
+            connection.progress_handler(DEADLINE_CHECK_STEPS, Some(move || deadline.passed())).map_err(fail)?;
+        }
         let state = Arc::clone(&self.auth);
         connection
             .authorizer(Some(move |ctx: AuthContext<'_>| authorize(&state, ctx)))

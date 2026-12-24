@@ -25,7 +25,7 @@ const CHANNEL_ICON_NAMES: &[&str] = &[
 ];
 const UNKNOWN_CHANNEL: &str = "No channel has that channelId. Call codebot.list_channels.";
 const OWN_CHANNEL_IN_TASK: &str = "update_channel does not change the channel of your current task. For this channel, use channel_add_member, channel_remove_member and channel_set_instructions.";
-const HANDOFF_AUTHOR_PREFIX: &str = "agent:";
+pub(crate) const HANDOFF_AUTHOR_PREFIX: &str = "agent:";
 
 fn failed(message: impl Into<String>) -> ToolError {
     ToolError::Failed(message.into())

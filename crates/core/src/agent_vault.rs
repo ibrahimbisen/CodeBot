@@ -10,11 +10,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use codebot_agent_host::AgentHost;
-use codebot_agent_host::attention::vault::AgentVault;
+use codebot_agent_host::attention::vault::{AgentVault, VaultKey};
 use codebot_agent_host::member_rules::MemberRules as _;
 use codebot_catalog::password::{VaultAutofill, VaultWebsite, website_matches_origin};
 use codebot_connectors::Connectors;
-use codebot_connectors::vault::service::{VaultStatus, card_brand};
+use codebot_connectors::vault::service::{AgentApiKey, VaultStatus, card_brand};
 use codebot_connectors::vault::store::StoredLogin;
 use codebot_connectors::vault::totp::{parse_two_step_key, two_step_code};
 use codebot_runtime::attention_approvals::registry::PortError;
@@ -39,12 +39,23 @@ const WRITE_WAIT: Duration = Duration::from_secs(30);
 type LoginsCache = Mutex<HashMap<(&'static str, String), (Instant, Option<Vec<Value>>)>>;
 
 /// Gives the agent host the Vault and the password managers of the app.
-pub fn connect(host: &AgentHost, context: &Context) {
+pub fn connect(host: &Arc<AgentHost>, context: &Context) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         tracing::warn!("The Vault is not given to the agents: no runtime.");
         return;
     };
-    host.attention().set_vault(Some(Arc::new(open(context, runtime))));
+    let vault = Arc::new(open(context, runtime));
+    host.attention().set_vault(Some(Arc::clone(&vault) as Arc<dyn AgentVault>));
+    let weak = Arc::downgrade(host);
+    vault.connectors.vault().set_change_hook(Arc::new(move || {
+        if let Some(host) = weak.upgrade() {
+            codebot_agent_host::tools::api_keys::sync_vault_later(&host);
+        }
+    }));
+}
+
+fn vault_key(key: AgentApiKey) -> VaultKey {
+    VaultKey { name: key.name, value: key.value, own: key.own }
 }
 
 fn open(context: &Context, runtime: tokio::runtime::Handle) -> AppVault {
@@ -357,6 +368,20 @@ impl AgentVault for AppVault {
         let vault = Arc::clone(self.connectors.vault());
         let api_key = api_key.clone();
         self.write(async move { vault.agent_save_api_key(api_key, id, name, only).await })
+    }
+
+    fn api_keys(&self, agent_id: &str) -> Vec<VaultKey> {
+        self.connectors.vault().agent_api_keys(agent_id).into_iter().map(vault_key).collect()
+    }
+
+    fn shared_api_keys(&self) -> Vec<VaultKey> {
+        self.connectors.vault().shared_api_keys().into_iter().map(vault_key).collect()
+    }
+
+    fn remove_api_key(&self, agent_id: &str, name: &str) -> Result<bool, PortError> {
+        let vault = Arc::clone(self.connectors.vault());
+        let (agent_id, name) = (agent_id.to_string(), name.to_string());
+        self.write(async move { vault.agent_remove_api_key(agent_id, name).await })
     }
 
     fn add_entered(&self, item: &Value, agent: &Value) -> Result<Value, PortError> {
