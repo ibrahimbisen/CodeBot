@@ -149,7 +149,7 @@ pub fn spec(
     }
     Some(FacadeSpec {
         provider: provider.into(),
-        label: provider.into(),
+        label: super::drivers::provider_name(provider).into(),
         flavor: provider.into(),
         executable: cli.executable.clone(),
         args,
@@ -188,7 +188,7 @@ fn opencode_remote_spec(
     };
     FacadeSpec {
         provider: "opencode".into(),
-        label: "opencode".into(),
+        label: super::drivers::provider_name("opencode").into(),
         flavor: "opencode".into(),
         executable: cli.executable.clone(),
         args: Vec::new(),

@@ -658,21 +658,6 @@ pub trait AgentService: Send + Sync {
         not_ready()
     }
 
-    /// `updateMemory(input: UpdateAgentMemoryInput): AgentMemory`.
-    async fn update_memory(&self, input: Value) -> Result<Value, ServiceError> {
-        not_ready()
-    }
-
-    /// `deleteMemory(input: DeleteAgentMemoryInput)`.
-    async fn delete_memory(&self, input: Value) -> Result<(), ServiceError> {
-        not_ready()
-    }
-
-    /// `clearMemories(agentId)`.
-    async fn clear_memories(&self, agent_id: &str) -> Result<(), ServiceError> {
-        not_ready()
-    }
-
     /// `setMemoryInclusion(input: SetAgentMemoryInclusionInput): AgentMemorySelectionState`.
     async fn set_memory_inclusion(&self, input: Value) -> Result<Value, ServiceError> {
         not_ready()
@@ -680,18 +665,6 @@ pub trait AgentService: Send + Sync {
 
     /// `getMemorySelection(agentId): AgentMemorySelectionState`.
     async fn get_memory_selection(&self, agent_id: &str) -> Result<Value, ServiceError> {
-        not_ready()
-    }
-
-    // Shared tables (REV-BD `sharedTables`).
-
-    /// `listTables(): SharedTable[]`. Not ready: none.
-    async fn list_tables(&self) -> Result<Vec<Value>, ServiceError> {
-        Ok(Vec::new())
-    }
-
-    /// `deleteTable(input: DeleteSharedTableInput)`.
-    async fn delete_table(&self, input: Value) -> Result<(), ServiceError> {
         not_ready()
     }
 
@@ -719,21 +692,6 @@ pub trait AgentService: Send + Sync {
 
     /// `createChannelMemory(input: CreateChannelMemoryInput): ChannelMemory`.
     async fn create_channel_memory(&self, input: Value) -> Result<Value, ServiceError> {
-        not_ready()
-    }
-
-    /// `updateChannelMemory(input: UpdateChannelMemoryInput): ChannelMemory`.
-    async fn update_channel_memory(&self, input: Value) -> Result<Value, ServiceError> {
-        not_ready()
-    }
-
-    /// `deleteChannelMemory(input: DeleteChannelMemoryInput)`.
-    async fn delete_channel_memory(&self, input: Value) -> Result<(), ServiceError> {
-        not_ready()
-    }
-
-    /// `clearChannelMemories(channelId)`.
-    async fn clear_channel_memories(&self, channel_id: &str) -> Result<(), ServiceError> {
         not_ready()
     }
 

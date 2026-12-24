@@ -181,7 +181,7 @@ pub struct StatePaths {
 pub struct Env<'a>(pub &'a [(String, String)]);
 
 impl Env<'_> {
-    fn var(&self, name: &str) -> Option<String> {
+    pub(super) fn var(&self, name: &str) -> Option<String> {
         self.0
             .iter()
             .rev()

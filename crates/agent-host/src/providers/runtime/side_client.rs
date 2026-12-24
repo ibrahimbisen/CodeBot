@@ -24,7 +24,10 @@ impl ProviderRuntime {
                 _ => return Err(ProviderError::Other(text("error.provider.connectBeforeProfile"))),
             }
         };
-        let context = self.client_context(provider, account_id)?;
+        let (context, cli) = match self.stored_account(provider, account_id) {
+            Some(account) => (self.account_context(&account)?, self.account_cli(&account, cli)),
+            None => (self.context(), cli),
+        };
         let created =
             read(&self.factory).create_profile(provider, &cli, self.request_timeout, &*context).map_err(ProviderError::Other)?;
         let client = ClientHandle::new(created, Some(self.io.clone()));

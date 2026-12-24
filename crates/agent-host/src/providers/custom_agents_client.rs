@@ -1,4 +1,4 @@
-use super::acp_client::{AcpFacadeRuntimeClient, FacadeSpec};
+use super::acp_client::FacadeSpec;
 use super::client::{ClientFailure, ClientProcess, RequestOptions, RuntimeClient, RuntimeEvent};
 use super::model_choice::custom_agent_id_of_model;
 use super::{McpServerSource, ProviderContext, ProviderHistory};
@@ -310,6 +310,14 @@ impl Inner {
         self.configs.iter().find(|config| config.id == agent_id)
     }
 
+    /// `#flavorOf(agentId)?.[name] === true`.
+    fn flavor_has(&self, agent_id: Option<&str>, name: &str) -> bool {
+        agent_id.and_then(|agent_id| self.config(agent_id)).is_some_and(|config| {
+            let flavor = codebot_providers::acp_flavor::custom_agent_flavor(&config.command);
+            codebot_providers::acp_flavor::flavor_flag(flavor, name) == Value::Bool(true)
+        })
+    }
+
     fn redact(&self, text: &str) -> String {
         let mut result = text.to_string();
         for config in &self.configs {
@@ -325,6 +333,7 @@ impl Inner {
     fn redact_failure(&self, failure: ClientFailure) -> ClientFailure {
         match failure {
             ClientFailure::Other(message) => ClientFailure::Other(self.redact(&message)),
+            ClientFailure::TimedOut(message) => ClientFailure::TimedOut(self.redact(&message)),
             ClientFailure::ProcessExit { message, detail } => {
                 ClientFailure::ProcessExit { message: self.redact(&message), detail: detail.map(|detail| self.redact(&detail)) }
             }
@@ -477,8 +486,7 @@ impl Inner {
         let history = self.history.clone().map(|inner| {
             Arc::new(RoutedHistory { inner, owner: Arc::downgrade(self), prefix: prefix.clone() }) as Arc<dyn ProviderHistory>
         });
-        let facade = AcpFacadeRuntimeClient::new(self.spec(&config, executable, folder)).with_sources(self.mcp.clone(), history);
-        let client: Arc<dyn RuntimeClient> = Arc::new(facade);
+        let client = super::acp_client::client(self.spec(&config, executable, folder), self.mcp.clone(), history);
         let child = Arc::new(Child { client: Arc::clone(&client), agent_id: agent_id.to_string(), prefix });
         let events = client.take_events();
         client.start().map_err(|message| self.redact_failure(ClientFailure::Other(message)))?;
@@ -808,18 +816,36 @@ impl Inner {
                 let Some((child, session_id)) = self.held(thread_id) else { return Ok(json!({})) };
                 child.client.request(method, for_child(&params, Some(&session_id)), timeout).await
             }
+            "codebot/sessionSettings/read" | "codebot/sessionSettings/set" => {
+                let held = self.held(text_of(&params, "threadId").unwrap_or_default());
+                let (child, session_id) = held.ok_or_else(|| ClientFailure::Other(text("error.provider.sessionSettingUnavailable")))?;
+                child.client.request(method, for_child(&params, Some(&session_id)), timeout).await
+            }
+            "codebot/usageText" => {
+                let agent_id = self.model_agent(&params)?;
+                self.child(&agent_id, None).await?.client.request(method, params, timeout).await
+            }
             other => Err(ClientFailure::Other(format!("ACP adapter does not implement {other}."))),
         }
     }
 
     async fn read_history(self: &Arc<Self>, request: Value) -> Result<Value, ClientFailure> {
         let thread_id = text_of(&request, "threadId").unwrap_or_default().to_string();
-        let Some(agent_id) = session_agent(&thread_id) else { return Ok(json!([])) };
-        let Some(cwd) = text_of(&request, "cwd").filter(|cwd| !cwd.is_empty()).map(str::to_string) else {
-            return Ok(json!([]));
-        };
+        let provider_only = request.get("providerOnly") == Some(&Value::Bool(true));
+        let agent_id = session_agent(&thread_id);
+        let cwd = text_of(&request, "cwd").filter(|cwd| !cwd.is_empty()).map(str::to_string);
+        if let Some(history) = &self.history {
+            // The app's own store answers without a process of the agent when it is complete, or when nothing says where
+            // the agent ran.
+            let complete = history.complete(request.clone()).await.map_err(ClientFailure::Other)?;
+            if complete || agent_id.is_none() || cwd.is_none() {
+                let stored = if provider_only { Vec::new() } else { history.read(request).await.map_err(ClientFailure::Other)? };
+                return Ok(Value::Array(stored));
+            }
+        }
+        let (Some(agent_id), Some(cwd)) = (agent_id, cwd) else { return Ok(json!([])) };
         let key = child_key(&agent_id, Some(&cwd));
-        let for_import = request.get("providerOnly") == Some(&Value::Bool(true)) && !lock(&self.state).children.contains_key(&key);
+        let for_import = provider_only && !lock(&self.state).children.contains_key(&key);
         let child = self.child(&agent_id, Some(&cwd)).await?;
         let mut forwarded = request.as_object().cloned().unwrap_or_default();
         forwarded.insert("threadId".into(), json!(own_session_id(&thread_id, &agent_id, &cwd)));
@@ -881,9 +907,9 @@ impl RuntimeClient for CustomAgentsClient {
         let mut processes: Vec<ClientProcess> = state
             .sessions
             .iter()
-            .flat_map(|(thread, (child, _))| {
-                let running = child.client.processes().into_iter();
-                running.map(|process| ClientProcess { pid: process.pid, thread: Some(thread.clone()) })
+            .flat_map(|(thread, (child, session))| {
+                let own = child.client.processes().into_iter().filter(move |process| process.thread.as_ref().is_none_or(|held| held == session));
+                own.map(|process| ClientProcess { pid: process.pid, thread: Some(thread.clone()) })
             })
             .collect();
         processes.sort_by(|a, b| (a.pid, &a.thread).cmp(&(b.pid, &b.thread)));
@@ -949,11 +975,16 @@ impl RuntimeClient for CustomAgentsClient {
     }
 
     fn mcp_tools_fixed_at_start(&self, external_thread_id: &str) -> bool {
-        let Some(agent_id) = session_agent(external_thread_id) else { return false };
-        self.inner.config(&agent_id).is_some_and(|config| {
-            let flavor = codebot_providers::acp_flavor::custom_agent_flavor(&config.command);
-            codebot_providers::acp_flavor::flavor_flag(flavor, "mcpToolsFixedAtStart") == Value::Bool(true)
-        })
+        self.inner.flavor_has(session_agent(external_thread_id).as_deref(), "mcpToolsFixedAtStart")
+    }
+
+    fn catalog_as_mcp_tools(&self, model: &str) -> bool {
+        self.inner.flavor_has(custom_agent_id_of_model(model), "catalogAsMcpTools")
+    }
+
+    fn runs_turn(&self, external_thread_id: &str, turn_id: &str) -> Option<bool> {
+        let (child, session_id) = self.inner.held(external_thread_id)?;
+        child.client.runs_turn(&session_id, turn_id)
     }
 
     async fn release_thread(&self, thread_id: &str, resumes: bool) -> Result<(), ClientFailure> {
@@ -963,5 +994,85 @@ impl RuntimeClient for CustomAgentsClient {
 
     async fn read_history(&self, request: Value) -> Result<Value, ClientFailure> {
         self.inner.read_history(request).await.map_err(|failure| self.inner.public_failure(failure))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// The app's store of the finished turns: complete, with one stored turn.
+    struct Stored;
+
+    impl ProviderHistory for Stored {
+        fn read(&self, request: Value) -> super::super::BoxFuture<Result<Vec<Value>, String>> {
+            Box::pin(async move { Ok(vec![json!({ "of": request["threadId"] })]) })
+        }
+        fn complete(&self, _request: Value) -> super::super::BoxFuture<Result<bool, String>> {
+            Box::pin(async { Ok(true) })
+        }
+        fn append(&self, _thread_id: String, _fragment: Value) -> super::super::BoxFuture<Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// One custom agent "fake": the fake agent of `tests/support`.
+    struct Agents {
+        command: String,
+        log: String,
+    }
+
+    impl ProviderContext for Agents {
+        fn custom_agent_configs(&self) -> Vec<Value> {
+            vec![json!({ "id": "fake", "name": "Fake", "command": self.command, "args": [], "env": [{ "name": "FAKE_LOG", "value": self.log }] })]
+        }
+        fn resolve_agent_command(&self, command: &str) -> Result<Option<String>, String> {
+            Ok(Some(command.to_string()))
+        }
+        fn history(&self, _provider: &str) -> Option<Arc<dyn ProviderHistory>> {
+            Some(Arc::new(Stored))
+        }
+    }
+
+    fn agents(folder: &Path) -> Option<CustomAgentsClient> {
+        use std::os::unix::fs::PermissionsExt;
+        if !std::process::Command::new("node").arg("--version").output().is_ok_and(|output| output.status.success()) {
+            eprintln!("SKIPPED: the fake agent needs Node on PATH.");
+            return None;
+        }
+        let command = folder.join("fake-agent");
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake-acp-agent.cjs"), &command).unwrap();
+        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let log = folder.join("agent.log").to_string_lossy().into_owned();
+        let client = CustomAgentsClient::create(Duration::from_secs(20), &Agents { command: command.to_string_lossy().into_owned(), log });
+        client.start().unwrap();
+        Some(client)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_custom_agent_gives_its_session_settings_and_its_usage() {
+        let folder = tempfile::tempdir().unwrap();
+        let Some(client) = agents(folder.path()) else { return };
+        client.request("initialize", json!({}), None).await.unwrap();
+        let cwd = folder.path().to_string_lossy().into_owned();
+        let started = client.request("thread/start", json!({ "cwd": cwd, "model": "fake/default" }), None).await.unwrap();
+        let settings = client.request("codebot/sessionSettings/read", json!({ "threadId": started["thread"]["id"] }), None).await;
+        assert!(settings.as_ref().is_ok_and(Value::is_object), "{settings:?}");
+        let unknown = client.request("codebot/sessionSettings/read", json!({ "threadId": "fake:none" }), None).await;
+        assert_eq!(unknown.unwrap_err().message(), text("error.provider.sessionSettingUnavailable"));
+        let usage = client.request("codebot/usageText", json!({ "model": "fake/default", "prompt": "/usage" }), None).await.unwrap();
+        assert_eq!(usage, json!({ "text": "Done." }));
+        client.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_stored_history_of_a_custom_agent_needs_no_process() {
+        let folder = tempfile::tempdir().unwrap();
+        let Some(client) = agents(folder.path()) else { return };
+        let request = json!({ "threadId": "fake:old", "cwd": folder.path().to_string_lossy() });
+        assert_eq!(client.read_history(request).await.unwrap(), json!([{ "of": "fake:old" }]));
+        assert!(!folder.path().join("agent.log").exists(), "a process of the agent started for a read of the store");
+        client.stop().await;
     }
 }

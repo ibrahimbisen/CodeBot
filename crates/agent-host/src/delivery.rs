@@ -118,11 +118,18 @@ struct State {
     failed_stops: HashMap<String, String>,
     /// `#fromChrome`: the deliveries sent from the app's browser bar (oldest first, at most [`FROM_CHROME_LIMIT`]).
     from_chrome: VecDeque<String>,
+    /// `#deliveryTimezones`: the time zone of the person who sent a delivery from another computer.
+    timezones: codebot_runtime::routine_scheduler::DeliveryTimezones,
 }
 
 impl Delivery {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `#deliveryTimezones.get(deliveryId)`.
+    pub fn timezone(&self, delivery_id: &str) -> Option<String> {
+        self.state().timezones.get(delivery_id).map(str::to_string)
     }
 
     /// `#fromChrome.has(deliveryId)`.
@@ -475,6 +482,28 @@ fn turn_runs_only_in_snapshot(host: &Arc<AgentHost>, agent_id: &str, turn_id: &s
         .map_err(AgentError::new)
 }
 
+/// `#endDroppedTurns(provider)`: a restart of the provider waits for its turns. A turn that the app never saw start and
+/// that the provider's client does not run ends as interrupted.
+pub(crate) async fn end_dropped_turns(host: &Arc<AgentHost>, provider: &str) -> AgentResult<()> {
+    let active = host.conversation().with(host, |runtime| runtime.active_snapshots()).map_err(AgentError::new)?;
+    for (agent_id, snapshot) in active {
+        let Some(turn_id) = codebot_runtime::snapshot_cache::active_turn_id(&snapshot) else { continue };
+        let Some(agent) = host.store()?.get(&agent_id) else { continue };
+        if agent.get("provider").and_then(Value::as_str) != Some(provider) || !turn_runs_only_in_snapshot(host, &agent_id, turn_id)? {
+            continue;
+        }
+        let thread_id = snapshot.get("threadId").and_then(Value::as_str);
+        let Some(session) = running_session(host, &agent, thread_id)? else { continue };
+        let client = host.providers().client_for_agent(&Value::Object(agent)).and_then(|client| host.providers().runtime_client(&client));
+        if client.and_then(|client| client.runs_turn(&session, turn_id)) != Some(false) {
+            continue;
+        }
+        tracing::warn!(agent_id, turn_id, "A provider restart found a turn that its provider does not run. It ends as interrupted.");
+        host.turns().settle_orphaned_turn(host, &agent_id, thread_id, turn_id, "interrupted").await;
+    }
+    Ok(())
+}
+
 /// `AgentService.sendMessage(input, sender, timezone, fromChrome)`: the receipt of the queued message.
 pub async fn send_message(
     host: &Arc<AgentHost>,
@@ -602,7 +631,7 @@ async fn send_user_message(
     host: &Arc<AgentHost>,
     input: &SendMessageInput,
     sender: Option<&Value>,
-    _timezone: Option<&str>,
+    timezone: Option<&str>,
     idempotency_key: Option<&str>,
 ) -> AgentResult<Value> {
     let agent_ids = [input.agent_id.clone()];
@@ -669,6 +698,9 @@ async fn send_user_message(
             host.mailbox().with(|mailbox| mailbox.forget_idempotency_key(key));
         }
         return Err(AgentError::text("error.backend.threadArchived"));
+    }
+    if let Some(timezone) = timezone {
+        host.delivery().state().timezones.note(&delivery_id, timezone);
     }
     let target_thread_id = match &task {
         Some(task) => Some(task.thread_id.clone()),

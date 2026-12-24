@@ -5,11 +5,6 @@
 //! app), so the TS order of state changes and events holds. Method names keep the TS names in snake case.
 //!
 //! The sign-in flows (`CodexLoginFlow`, `CliLoginFlow`) are in [`sign_in`].
-//!
-//! Not here yet (each keeps the answer of a runtime without the part): the person accounts (`ProviderAccounts`: no
-//! `accounts` rows), the usage reads (`usage`, `#refreshUsage`),
-//! the Workspace only processes of locked agents (`#confined`), the restarts and CLI updates that wait for idle, and the
-//! model source of Codex (`modelSource`).
 mod usage;
 pub use usage::{OwnUsageReads, OwnUsageRequest, UsageScope, default_usage_model, normalize_account_usage};
 use super::catalog::{self, ModelCatalog};
@@ -279,6 +274,10 @@ struct State {
     replacing_cli: HashSet<String>,
     /// `#restartsWhenIdle`: the providers whose restart waits for the end of their turns, with the timer of the next look.
     idle_restarts: HashMap<String, Option<Timer>>,
+    /// `#restartsKeepingTurns` with `#restartWaitsSince`: the waiting restarts that do not hold new turns.
+    restarts_keeping_turns: HashMap<String, Instant>,
+    /// The start settings of a provider's process (its handle id), as [`catalog::read_source`] read them last.
+    start_settings: HashMap<String, (u64, String)>,
     /// `#removingCustomRuntime`.
     removing_custom_runtime: bool,
     released: OrderedSet,
@@ -520,6 +519,7 @@ pub trait CliLookup: Send + Sync {
 }
 
 mod accounts;
+mod custom_usage;
 mod side_client;
 mod sign_in;
 mod sign_out;
@@ -577,6 +577,7 @@ pub struct ProviderRuntime {
     /// The kept usage readings (`usage.rs`) and the direct reads of OpenCode and Kimi.
     usage: Mutex<usage::UsageState>,
     own_reads: RwLock<Arc<dyn usage::OwnUsageReads>>,
+    custom_usage: custom_usage::CustomAgentUsage,
     /// The sign-ins that run now (`#codexLogin`, `#cliLogin`).
     sign_ins: sign_in::SignIns,
     accounts: accounts::Accounts,
@@ -603,6 +604,8 @@ impl ProviderRuntime {
                 connection_commands: HashMap::new(),
                 replacing_cli: HashSet::new(),
                 idle_restarts: HashMap::new(),
+                restarts_keeping_turns: HashMap::new(),
+                start_settings: HashMap::new(),
                 removing_custom_runtime: false,
                 released: OrderedSet::default(),
                 environment_reload_pending: HashSet::new(),
@@ -663,6 +666,7 @@ impl ProviderRuntime {
             described: Mutex::new(Vec::new()),
             usage: Mutex::new(usage::UsageState::default()),
             own_reads: RwLock::new(Arc::new(usage::NetworkUsageReads)),
+            custom_usage: custom_usage::CustomAgentUsage::default(),
             sign_ins: sign_in::SignIns::default(),
             accounts: accounts::Accounts::default(),
         })
@@ -970,10 +974,13 @@ impl ProviderRuntime {
         state.provider_starts.len() + state.connection_commands.len() + state.replacing_cli.len() > 0
     }
 
-    /// `activeProcessCount()`.
+    /// `activeProcessCount()`: the sign-ins, starts and changes of a CLI that a restart of the app would cut off.
     pub fn active_process_count(&self) -> usize {
-        let state = self.state();
-        state.provider_starts.len() + state.connection_commands.len() + state.replacing_cli.len()
+        let operations = {
+            let state = self.state();
+            state.provider_starts.len() + state.connection_commands.len() + state.replacing_cli.len()
+        };
+        operations + self.sign_in_count() + self.account_sign_in_count()
     }
 
     /// `accountKind(provider)`.
@@ -1003,19 +1010,14 @@ impl ProviderRuntime {
         self.listed_account_models(provider, account_id).unwrap_or_default()
     }
 
-    /// `accountPool(provider)`: the account pool of a provider. The accounts (`ProviderAccounts`) are not in the Rust
-    /// runtime yet: no provider has a pool.
+    /// `accountPool(provider)`.
     pub fn account_pool(&self, provider: &str) -> Option<Value> {
         self.account_pool_value(provider)
     }
 
-    /// The account ids of `poolMembers(provider, model, personPool)`: none, as [`ProviderRuntime::account_pool`].
-    pub fn pool_members(&self, provider: &str) -> Vec<String> {
-        self.pool_candidates(provider, false).into_iter().map(|(account, _)| account).collect()
-    }
-
-    pub fn pool_readings(&self, provider: &str, personal: bool) -> Vec<(String, Option<Value>)> {
-        self.pool_candidates(provider, personal)
+    /// `poolMembers(provider, model, personal)`.
+    pub fn pool_readings(&self, provider: &str, model: Option<&str>, personal: bool) -> Vec<(String, Option<Value>)> {
+        self.pool_candidates(provider, model.unwrap_or_default(), personal)
     }
 
     /// `setPoolInUse(provider, accountId)`: the account of the pool that the agents use now (it shows in the status).
@@ -1066,7 +1068,8 @@ impl ProviderRuntime {
     /// `isReplacingCli(provider)`.
     pub fn is_replacing_cli(&self, provider: &str) -> bool {
         let state = self.state();
-        state.replacing_cli.contains(provider) || state.idle_restarts.contains_key(provider)
+        state.replacing_cli.contains(provider)
+            || (state.idle_restarts.contains_key(provider) && !state.restarts_keeping_turns.contains_key(provider))
     }
 
     /// `reloadPending(provider)`.
@@ -2885,13 +2888,15 @@ impl ProviderRuntime {
             let request_timeout = self.request_timeout;
             reads.spawn(async move {
                 let started = Instant::now();
-                let read = catalog::read(&client, request_timeout, None).await;
-                (provider, read, started.elapsed())
+                let (read, source) = tokio::join!(catalog::read(&client, request_timeout, None), catalog::read_source(&client));
+                (provider, client, read, source, started.elapsed())
             });
         }
         let mut results = HashMap::new();
+        let mut source_changed = false;
         while let Some(joined) = reads.join_next().await {
-            let Ok((provider, read, elapsed)) = joined else { continue };
+            let Ok((provider, client, read, source, elapsed)) = joined else { continue };
+            source_changed |= self.note_model_source(&provider, &client, source);
             match &read {
                 Ok(read) => tracing::info!(
                     provider = provider.as_str(),
@@ -2929,7 +2934,7 @@ impl ProviderRuntime {
                 }
             }
         }
-        if changed || refresh.source_changed {
+        if changed || source_changed {
             self.touch_status();
         }
         for provider in drivers::BUILT_IN_PROVIDERS.iter().filter(|provider| refresh.timed_out.contains_key(**provider)) {
@@ -2993,7 +2998,32 @@ impl ProviderRuntime {
             duration_ms = started.elapsed().as_millis() as u64,
             "A provider listed its models."
         );
-        (self.state().catalog.apply_relist(provider, read, quiet), false)
+        if !self.state().catalog.apply_relist(provider, read, quiet) {
+            return (false, false);
+        }
+        let source = catalog::read_source(&client).await;
+        self.note_model_source(provider, &client, source);
+        (self.catalog_client(provider).is_some_and(|current| current.id == client.id), false)
+    }
+
+    /// `ModelCatalog.#readSource(provider, client, catalog)`, with the read of the caller: true when the source that the
+    /// app shows is another one. A process whose start settings changed starts again when it is idle.
+    fn note_model_source(&self, provider: &str, client: &Arc<ClientHandle>, read: Option<catalog::SourceRead>) -> bool {
+        let Some(read) = read else { return false };
+        let mut state = self.state();
+        if state.off.contains(provider) || !state.is_current(provider, client) {
+            return false;
+        }
+        let shown = state.catalog.set_source(provider, read.source);
+        let Some(settings) = read.start_settings else { return shown };
+        let before = state.start_settings.insert(provider.to_string(), (client.id, settings.clone()));
+        drop(state);
+        if before.is_some_and(|(id, before)| id == client.id && before != settings) {
+            tracing::info!(provider, "A provider's model settings changed while it ran.");
+            let (runtime, provider) = (self.arc(), provider.to_string());
+            self.fork(async move { runtime.start_settings_changed(&provider).await });
+        }
+        shown
     }
 
     /// `#relistModels(provider)`.
@@ -3273,7 +3303,10 @@ impl ProviderRuntime {
     /// The next item of a bound client's stream for the host's reader: the engine's events and the request
     /// cancellations in the order the provider produced them ([`super::client::ClientHandle::next_reader_event`]).
     pub fn next_reader_event(&self, client: &SharedClient) -> Option<ReaderEvent> {
-        self.bound_handle(client)?.next_reader_event()
+        match self.bound_handle(client) {
+            Some(handle) => handle.next_reader_event(),
+            None => client.lock().unwrap_or_else(PoisonError::into_inner).next_event().map(ReaderEvent::Event),
+        }
     }
 
     pub fn client_processes(&self) -> Vec<(String, String, ClientProcess)> {
@@ -4144,6 +4177,11 @@ impl ProviderRuntime {
             (state.has_client(provider), state.released.contains(provider), state.idle_restarts.contains_key(provider))
         };
         if waits {
+            let kept_turns = self.state().restarts_keeping_turns.remove(provider).is_some();
+            if kept_turns {
+                self.hooks().on_provider_held(provider);
+                self.touch_status();
+            }
             return Ok(self.status());
         }
         if !has_client {
@@ -4165,6 +4203,23 @@ impl ProviderRuntime {
         self.run_provider_connection_command(provider, true, move || runtime.reprobe_provider(&key, false)).await
     }
 
+    /// `startSettingsChanged(provider)`: the provider's process starts again when it is idle, and new turns do not wait
+    /// for that.
+    async fn start_settings_changed(&self, provider: &str) {
+        self.count_activation(provider);
+        {
+            let mut state = self.state();
+            if state.idle_restarts.contains_key(provider) || !state.has_client(provider) {
+                return;
+            }
+            state.start_failures.remove(provider);
+            state.idle_restarts.insert(provider.to_string(), None);
+            state.restarts_keeping_turns.insert(provider.to_string(), Instant::now());
+        }
+        self.touch_status();
+        self.check_idle_restart(provider).await;
+    }
+
     /// `#checkRestartWhenIdle(provider)`: looks again each second until the provider is idle, then restarts it.
     fn check_idle_restart(&self, provider: &str) -> BoxFuture<()> {
         let runtime = self.arc();
@@ -4174,20 +4229,28 @@ impl ProviderRuntime {
                 return;
             }
             let busy = runtime.hooks().is_provider_busy(&provider);
-            let starting = {
+            let (starting, waits_since, client) = {
                 let state = runtime.state();
-                state.provider_starts.contains_key(&provider)
+                let starting = state.provider_starts.contains_key(&provider)
                     || state.connection_commands.contains_key(&provider)
-                    || state.replacing_cli.contains(&provider)
+                    || state.replacing_cli.contains(&provider);
+                (starting, state.restarts_keeping_turns.get(&provider).copied(), state.client(&provider))
             };
-            if busy || starting || runtime.signs_in(&provider) || !runtime.is_ready() {
-                if busy {
+            let background = waits_since.is_some_and(|since| since.elapsed() < PROVIDER_BACKGROUND_WORK_WAIT)
+                && client.is_some_and(|client| client.client.runs_background_work());
+            if busy || background || starting || runtime.signs_in(&provider) || !runtime.is_ready() {
+                if busy && waits_since.is_none() {
                     runtime.hooks().release_person_waits(&provider);
+                    runtime.hooks().end_dropped_turns(&provider);
                 }
                 runtime.look_again_for_restart(&provider);
                 return;
             }
             runtime.state().idle_restarts.insert(provider.clone(), None);
+            let kept_turns = runtime.state().restarts_keeping_turns.remove(&provider);
+            if kept_turns.is_some() {
+                runtime.hooks().on_provider_held(&provider);
+            }
             let disposals = runtime.state().disposals;
             let (command, key) = (Arc::clone(&runtime), provider.clone());
             let result = runtime
@@ -4203,6 +4266,10 @@ impl ProviderRuntime {
             if result.is_ok() || !runtime.hooks().is_provider_busy(&provider) {
                 runtime.end_idle_restart(&provider);
             } else {
+                if let Some(since) = kept_turns {
+                    runtime.state().restarts_keeping_turns.insert(provider.clone(), since);
+                    runtime.hooks().on_provider_resumed(&provider);
+                }
                 runtime.look_again_for_restart(&provider);
             }
         })
@@ -4220,7 +4287,11 @@ impl ProviderRuntime {
 
     /// `#endRestartWhenIdle(provider)`.
     fn end_idle_restart(&self, provider: &str) {
-        let ended = self.state().idle_restarts.remove(provider);
+        let ended = {
+            let mut state = self.state();
+            state.restarts_keeping_turns.remove(provider);
+            state.idle_restarts.remove(provider)
+        };
         let Some(timer) = ended else { return };
         if let Some(timer) = timer {
             timer.clear();
@@ -4268,6 +4339,7 @@ impl ProviderRuntime {
         for timer in state.idle_restarts.drain().filter_map(|(_, timer)| timer) {
             timer.clear();
         }
+        state.restarts_keeping_turns.clear();
         for (_, recheck) in state.sign_in_rechecks.drain() {
             if let Some(timer) = recheck.timer {
                 timer.clear();
@@ -4329,6 +4401,7 @@ fn error_record(error: &ProviderError) -> Value {
             json!({ "name": "AppServerError", "message": message, "code": code, "data": data })
         }
         ProviderError::Client(ClientFailure::Timeout { .. }) => json!({ "name": "RequestTimeoutError", "message": error.message() }),
+        ProviderError::Client(ClientFailure::TimedOut(message)) => json!({ "name": "TimeoutError", "message": message }),
         ProviderError::Client(ClientFailure::ProcessExit { .. }) => {
             json!({ "name": "AgentProcessExitError", "message": error.message() })
         }

@@ -201,7 +201,7 @@ async fn codebot_namespace(cx: &Cx<'_>, request: &ToolRequest, tool: &str) -> Re
         if !answer_success(&result) {
             cx.state.failures.remember(param(params, "threadId"), tool, &result, cx.env.now_ms());
         }
-        client.respond(&request.id, result);
+        respond_if_waiting(client, request, result);
         Ok(())
     };
     if tool == "web_search" || tool == "read_video" {

@@ -9,11 +9,12 @@
 //! the engine lock that boot recovery shares.
 //!
 //! Owner: AGENT-ENGINES.
+use super::workspace::session_working_folder;
 use super::{InlinePorts, port_now, reply_result, start_engines};
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::ports::Answer;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 /// One `runtime:boot.<method>` request.
@@ -53,19 +54,15 @@ pub async fn orphan_deliveries_of_agent(host: &Arc<AgentHost>, agent_id: &str) -
 
 /// `reconcileUnresolvedDeliveries(ownChatAgentId?)`.
 pub async fn reconcile_unresolved_deliveries(host: &Arc<AgentHost>, own_chat_agent: Option<&str>) -> AgentResult<()> {
-    request(host, "reconcileUnresolvedDeliveries", json!({ "ownChatAgent": own_chat_agent, "now": now_ms() }))
-        .await
-        .map(drop)
-}
-
-/// The display name of a provider (`agentProviderDescriptor(provider).displayName`), for the texts of boot recovery.
-pub async fn set_provider_name(host: &Arc<AgentHost>, provider: &str, name: &str) -> AgentResult<()> {
-    request(host, "setProviderName", json!({ "provider": provider, "name": name })).await.map(drop)
-}
-
-/// The project workspace of an agent (`agentProjectContext(agentId)?.workspace`), `None` for none.
-pub async fn set_project_workspace(host: &Arc<AgentHost>, agent_id: &str, workspace: Option<&str>) -> AgentResult<()> {
-    request(host, "setProjectWorkspace", json!({ "agentId": agent_id, "workspace": workspace })).await.map(drop)
+    let mut folders = Map::new();
+    for agent in host.store()?.list() {
+        let agent = Value::Object(agent);
+        if let (Some(id), Some(folder)) = (agent["id"].as_str(), session_working_folder(host, &agent)) {
+            folders.insert(id.to_string(), json!(folder));
+        }
+    }
+    let params = json!({ "ownChatAgent": own_chat_agent, "now": now_ms(), "workingFolders": folders });
+    request(host, "reconcileUnresolvedDeliveries", params).await.map(drop)
 }
 
 /// `hasOrphanedOwnChatDelivery(agentId)`, at once (on the agent thread; from another thread it waits for it).

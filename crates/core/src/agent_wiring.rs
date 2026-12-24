@@ -259,6 +259,26 @@ impl ProviderContext for AppProviderContext {
         crate::channels::host_admin::host_admin(&self.0).resolve_provider_environment(provider)
     }
 
+    /// `providerInstances.resolve(provider, accountId)`: the setup of an added account, read at each start of its CLI.
+    fn account_setup(&self, provider: &str, account_id: &str) -> Option<codebot_agent_host::providers::AccountSetup> {
+        let setup = crate::channels::host_admin::host_admin(&self.0).resolve_provider_instance(provider, account_id)?;
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        let variables = setup["variables"].as_object().into_iter().flatten();
+        Some(codebot_agent_host::providers::AccountSetup {
+            variables: variables.filter_map(|(name, value)| Some((name.clone(), text(value)?))).collect(),
+            cli_path: text(&setup["cliPath"]),
+            launch_arguments: setup["launchArguments"].as_array().into_iter().flatten().filter_map(text).collect(),
+            revision: text(&setup["revision"]).unwrap_or_default(),
+        })
+    }
+
+    /// `providerInstances.remove(provider, accountId)`.
+    fn account_removed(&self, provider: &str, account_id: &str) -> codebot_agent_host::providers::BoxFuture<()> {
+        let admin = crate::channels::host_admin::host_admin(&self.0);
+        let (provider, account_id) = (provider.to_owned(), account_id.to_owned());
+        Box::pin(async move { admin.remove_provider_instance(&provider, &account_id).await })
+    }
+
     fn bundled_executable(&self, cli_provider: &str) -> Option<String> {
         let admin = crate::channels::provider_admin::provider_admin(&self.0);
         admin.runtimes().agent_executable(cli_provider).map(|path| path.to_string_lossy().into_owned())
@@ -470,6 +490,38 @@ mod tests {
     use crate::{Services, ServicesConfig};
     use codebot_agent_host::engine_routes::thread_ports::{DEFAULT_WORKING_STYLE, reply_rule, working_style};
     use codebot_db::endpoints::MainDb;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_added_account_has_the_setup_of_the_settings_until_it_is_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = folder.path().to_path_buf();
+        let account = "a0123456789abcdef";
+        let file = data.join("codebot-provider-instances-v1.json");
+        let setup = serde_json::json!({
+            "variables": [{ "name": "TEAM", "value": "blue", "sensitive": false }],
+            "cliPath": "/own/claude", "launchArguments": ["--own"],
+        });
+        std::fs::write(&file, serde_json::json!({ "version": 1, "instances": { format!("claude:{account}"): setup } }).to_string()).unwrap();
+        let services =
+            Services::register_with(ServicesConfig::with_shared_folders(Vec::new()).with_user_data(data.clone()));
+        let context = Context::new(
+            App { user_data: data.clone(), ..App::default() },
+            Arc::new(MainDb::new(Some(data))),
+            services.background.app.clone().expect("the app's preference files"),
+            services.background.clone(),
+            Renderer::default(),
+        );
+        let provider = AppProviderContext(context);
+        let given = provider.account_setup("claude", account).expect("the setup");
+        assert_eq!(given.variables, [("TEAM".to_owned(), "blue".to_owned())]);
+        assert_eq!((given.cli_path.as_deref(), given.launch_arguments), (Some("/own/claude"), vec!["--own".to_owned()]));
+        assert_eq!(provider.account_setup("claude", "a1111111111111111"), None);
+
+        provider.account_removed("claude", account).await;
+        assert_eq!(provider.account_setup("claude", account), None);
+        assert!(!std::fs::read_to_string(&file).unwrap().contains(account));
+        tokio::time::timeout(std::time::Duration::from_secs(10), services.background.shutdown()).await.unwrap();
+    }
 
     /// `options.replyRule` and `options.workingStyle` of the thread lifecycle read the app's two preference files once
     /// connected, as Electron's `replyRule.rule()` and `workingStyle.get().style`.

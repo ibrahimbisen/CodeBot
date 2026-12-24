@@ -242,7 +242,7 @@ fn ready_pool_readings(host: &AgentHost, provider: &str, model: Option<&str>, ag
     let agent = agent_of_id(agent_id);
     let personal = person_pool_on(agent_id, provider) == Some(true);
     host.providers()
-        .pool_readings(provider, personal)
+        .pool_readings(provider, model, personal)
         .into_iter()
         .filter(|(account, _)| crate::providers::person_accounts::account_allowed(agent, Some(account)))
         .filter(|(account, _)| agent.is_none_or(|agent| crate::providers::project_use::account_on(agent, provider, account)))

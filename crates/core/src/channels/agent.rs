@@ -192,6 +192,17 @@ impl codebot_agent_host::lifecycle::removal::AgentPlaces for AppAgentPlaces {
             tracing::warn!(error = %failure, "The approval rule of a deleted agent was not removed.");
         }
     }
+
+    fn workflows_of_agent(&self, agent_id: &str) -> Vec<String> {
+        super::workflows::shared(&self.0).workflows_of_agent(agent_id).unwrap_or_default()
+    }
+
+    fn workflows_changed(&self, workflow_ids: &[String]) {
+        let workflows = super::workflows::shared(&self.0);
+        for workflow_id in workflow_ids {
+            workflows.changed(workflow_id, None);
+        }
+    }
 }
 
 /// The app's agent host (one per app, [`Context::shared`]).

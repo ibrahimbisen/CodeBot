@@ -986,8 +986,11 @@ async fn agent_admin(
     let call = |channel: &'static str, payload: Value| async move { agents.call(channel, payload).await.map_err(http) };
     let answer = match (method, action) {
         ("POST", "duplicate") => {
-            request.body()?;
-            let duplicated = call("agent:duplicate", json!(agent_id)).await?;
+            let mut input = json!(agent_id);
+            if let Some(operation_id) = create_operation_id(&mut request.body()?)? {
+                input = json!({ "agentId": agent_id, "operationId": operation_id });
+            }
+            let duplicated = call("agent:duplicate", input).await?;
             if let Some(copy_id) = duplicated.pointer("/agent/id").and_then(Value::as_str) {
                 routes.claim_agents(&caller.id, &[copy_id.to_string()]);
             }

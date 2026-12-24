@@ -6,9 +6,8 @@
 //! (recorded from the TS client with a scripted agent, `tests/ts/record-acp-updates.ts`).
 //!
 //! Subagent cards (`#foldSubagentTool`, `endSubagentTurn`) go through the client's [`SubagentHook`].
-//! Not modelled (stay with the caller or in TS): sdk harness flavors (Antigravity), wake and echo
-//! turns, media tools, approved edit sweeps, retry progress lines, steering,
-//! background task watching, secret redaction of failure text, ending the agent process.
+//! The caller does steering, the watch of background tasks and the end of the agent process. Not here: sdk harness
+//! flavors (Antigravity), wake and echo turns, media tools and approved edit sweeps.
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -17,8 +16,8 @@ use std::sync::OnceLock;
 use crate::acp_config::{EFFORT_CATEGORIES, js_trim, session_settings_snapshot};
 use crate::acp_failure::{acp_failure_cause, failure_text};
 use crate::acp_flavor::{
-    Flavor, FlavorError, RequestError, empty_answer_failure, flavor_flag, flavor_regex, flavor_value, prompt_usage, text,
-    turn_failure,
+    Flavor, FlavorError, ReplyEvent, RequestError, RetryNotice, empty_answer_failure, flavor_flag, flavor_regex, flavor_value,
+    model_retry_text, prompt_usage, retry_update, text, turn_failure,
 };
 use crate::acp_slash::decode_acp_available_commands;
 use crate::acp_subagents::{SubagentHook, ToolCall};
@@ -80,6 +79,13 @@ const STATE_UPDATES: [&str; 4] = ["available_commands_update", "current_mode_upd
 const COMPACTION_RATIO: f64 = 0.6;
 const REPEATED_TOOL_FAILURES: u32 = 5;
 
+/// Who tries again now (`turn.retrying`): the agent asks its own server, or the server of the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Retrying {
+    Agent,
+    Model,
+}
+
 fn harness_error_chunk() -> &'static Regex {
     static CELL: OnceLock<Regex> = OnceLock::new();
     CELL.get_or_init(|| Regex::new(r"^\s*API Error: [^\n]*The response above may be incomplete\.\s*$").expect("regex"))
@@ -130,6 +136,12 @@ pub struct TurnMapper {
     opencode: Option<crate::acp_opencode::OpenCodeTurnFacts>,
     opencode_account: Option<crate::opencode_usage::OpenCodeAccount>,
     diagnostics: Vec<String>,
+    retrying: Option<Retrying>,
+    /// Texts that the agent announced as events and also sends as normal answers (`eventReplies`), with the failure.
+    event_replies: Vec<(String, Option<String>)>,
+    event_retries: i64,
+    /// A failure that the agent sent as an answer: it is one only when the turn ends after it (`replyFailure`).
+    reply_failure: Option<(String, String)>,
 }
 
 impl TurnMapper {
@@ -171,6 +183,10 @@ impl TurnMapper {
             opencode: None,
             opencode_account: None,
             diagnostics: Vec::new(),
+            retrying: None,
+            event_replies: Vec::new(),
+            event_retries: 0,
+            reply_failure: None,
         }
     }
 
@@ -287,11 +303,78 @@ impl TurnMapper {
             }
             _ => {}
         }
-        if self.completing {
+        if self.completing || self.takes_event_reply(update, kind, &mut out) {
             return out;
+        }
+        if !self.stopped
+            && let Some((attempt, cause)) = retry_update(self.options.flavor, update)
+        {
+            self.retrying = Some(Retrying::Model);
+            out.push(self.progress(model_retry_text(cause, &self.options.label, attempt)));
+        }
+        if !STATE_UPDATES.contains(&kind)
+            && let Some(retrying) = self.retrying.take()
+        {
+            out.push(self.progress(match retrying {
+                Retrying::Agent => text::with_provider(text::RETRY_RECOVERED, &self.options.label),
+                Retrying::Model => text::MODEL_RETRY_RECOVERED.into(),
+            }));
         }
         self.apply_turn_update(update, kind, &mut out);
         out
+    }
+
+    /// `#emitTurnProgress`: a short note about the running turn.
+    fn progress(&self, detail: String) -> Notification {
+        note("codebot/turn-progress", json!({"threadId": self.thread(), "turnId": self.turn(), "detail": detail}))
+    }
+
+    /// Grok `retryNotice`: the agent asks its server again.
+    pub fn retry_noticed(&mut self, notice: &RetryNotice) -> Vec<Notification> {
+        if self.completing || self.stopped {
+            return Vec::new();
+        }
+        self.retrying = Some(Retrying::Agent);
+        vec![self.progress(notice.text(&self.options.label))]
+    }
+
+    /// Copilot `replyEvent`: the agent sends this text next as if it was its answer.
+    pub fn expect_event_reply(&mut self, event: ReplyEvent) {
+        if !self.completing && !self.stopped {
+            self.event_replies.push((event.reply, event.failure));
+        }
+    }
+
+    /// `#isEventReply`: an answer text that is only the agent's note about a retry or a failure is not shown as an answer.
+    /// A failure is shown after all when the agent goes on.
+    fn takes_event_reply(&mut self, update: &Value, kind: &str, out: &mut Vec<Notification>) -> bool {
+        if !STATE_UPDATES.contains(&kind)
+            && let Some((reply, failure)) = self.reply_failure.take()
+        {
+            if self.provider_error.as_deref() == Some(failure.as_str()) {
+                self.provider_error = None;
+            }
+            let chunk = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}});
+            self.apply_turn_update(&chunk, "agent_message_chunk", out);
+        }
+        let shown = (kind == "agent_message_chunk")
+            .then(|| update.get("content"))
+            .flatten()
+            .filter(|content| content.get("type").and_then(Value::as_str) == Some("text"))
+            .and_then(|content| content.get("text"))
+            .and_then(Value::as_str);
+        let Some(at) = shown.and_then(|shown| self.event_replies.iter().position(|(reply, _)| reply == shown)) else { return false };
+        let (reply, failure) = self.event_replies.remove(at);
+        let Some(failure) = failure else {
+            self.retrying = Some(Retrying::Model);
+            self.event_retries += 1;
+            out.push(self.progress(model_retry_text("serverError", &self.options.label, self.event_retries)));
+            return true;
+        };
+        self.received_output = true;
+        self.provider_error.get_or_insert_with(|| failure.clone());
+        self.reply_failure = Some((reply, failure));
+        true
     }
 
     fn compacted(&mut self, out: &mut Vec<Notification>) {

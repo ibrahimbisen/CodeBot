@@ -143,8 +143,6 @@ pub const ENGINE_METHODS: &[&str] = &[
     "runtime:turns.backgroundProcesses",
     "runtime:turns.probe",
     "runtime:turns.stats",
-    "runtime:boot.setProviderName",
-    "runtime:boot.setProjectWorkspace",
     "runtime:boot.recoverPersistedTurns",
     "runtime:boot.orphanDeliveriesOf",
     "runtime:boot.orphanDeliveriesOfAgent",
@@ -623,14 +621,6 @@ impl Engines {
     fn boot_operation(boot: &mut BootRecovery, parts: PortsParts, name: String, p: Value) -> Result<Value, EngineError> {
         let mut ports = parts.make();
         let outcome: Outcome = match name.as_str() {
-            "setProviderName" => {
-                boot.set_provider_name(s(&p, "provider")?, s(&p, "name")?);
-                Outcome::Ok(Value::Null)
-            }
-            "setProjectWorkspace" => {
-                boot.set_project_workspace(s(&p, "agentId")?, opt_s(&p, "workspace"));
-                Outcome::Ok(Value::Null)
-            }
             "recoverPersistedTurns" => {
                 boot.recover_persisted_turns(&mut ports, i(&p, "now")?).map(|()| Value::Null).into()
             }
@@ -649,10 +639,12 @@ impl Engines {
             "hasOrphanedOwnChatDelivery" => {
                 boot.has_orphaned_own_chat_delivery(&mut ports, s(&p, "agentId")?).map(Value::Bool).into()
             }
-            "reconcileUnresolvedDeliveries" => boot
-                .reconcile_unresolved_deliveries(&mut ports, opt_s(&p, "ownChatAgent"), i(&p, "now")?)
-                .map(|()| Value::Null)
-                .into(),
+            "reconcileUnresolvedDeliveries" => {
+                boot.set_working_folders(string_map(&p, "workingFolders"));
+                boot.reconcile_unresolved_deliveries(&mut ports, opt_s(&p, "ownChatAgent"), i(&p, "now")?)
+                    .map(|()| Value::Null)
+                    .into()
+            }
             other => {
                 return Err(EngineError {
                     code: METHOD_NOT_FOUND,
@@ -1009,6 +1001,11 @@ fn strings(p: &Value, key: &str) -> Vec<String> {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
         .unwrap_or_default()
+}
+
+fn string_map(p: &Value, key: &str) -> HashMap<String, String> {
+    let entries = p.get(key).and_then(Value::as_object).into_iter().flatten();
+    entries.filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string()))).collect()
 }
 
 fn ctx_of(p: &Value) -> Option<String> {

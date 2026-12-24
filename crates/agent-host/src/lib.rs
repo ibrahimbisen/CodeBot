@@ -29,6 +29,7 @@ pub mod agent_thread;
 pub mod attachment_previews;
 pub mod attention;
 pub mod background_processes;
+pub mod captured_steps;
 pub mod checkers;
 pub mod channels;
 pub mod channel_compact;

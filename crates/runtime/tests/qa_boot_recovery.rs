@@ -69,8 +69,6 @@ fn replay_scenario(all: &Value, name: &str) {
     let scenario = all["scenarios"].as_array().unwrap().iter().find(|s| s["name"] == json!(name)).unwrap();
     assert!(scenario["error"].is_null(), "{name}: the recorder failed: {}", scenario["error"]);
     let mut recovery = BootRecovery::new();
-    recovery.set_provider_name("codex", "ChatGPT");
-    recovery.set_provider_name("claude", "Claude");
     let mut replay = Replay { blobs: &blobs, expected: &[], at: 0, label: String::new(), snapshots: HashMap::new() };
     for (key, snapshot) in scenario["setup"]["snapshots"].as_object().unwrap() {
         let resolved = replay.resolve(snapshot);

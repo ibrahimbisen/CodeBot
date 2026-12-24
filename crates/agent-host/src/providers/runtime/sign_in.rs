@@ -761,6 +761,11 @@ impl ProviderRuntime {
         self.cli_login(provider).is_some() || (provider == "codex" && self.codex_login().is_some())
     }
 
+    /// How many sign-ins run now.
+    pub(super) fn sign_in_count(&self) -> usize {
+        lock(&self.sign_ins.cli).len() + usize::from(self.codex_login().is_some())
+    }
+
     fn cli_login(&self, provider: &str) -> Option<Arc<CliLogin>> {
         lock(&self.sign_ins.cli).get(provider).cloned()
     }

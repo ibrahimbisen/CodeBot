@@ -2,6 +2,7 @@
 //! `create_routine`, `update_routine`, `delete_routine`, `test_routine`, `create_webhook_routine` and
 //! `update_webhook_routine`. The checks of the arguments are the TS ones; the work is the host's routine store
 //! ([`crate::routine_crud`]). A webhook routine is saved through the app's host events (`events:save-routine`).
+use super::env::ToolEnv;
 use super::host_env::HostEnv;
 use crate::host::AgentHost;
 use crate::routine_crud;
@@ -276,6 +277,11 @@ fn record_webhook_event(host: &Arc<AgentHost>, agent_id: &str, action: &str, rou
     }
 }
 
+/// `turnSenderTimezone(senderAgentId, turnId) ?? timezone()`: the zone of the person who asks, else of this computer.
+fn new_routine_timezone(env: &HostEnv, sender: &str, turn_id: &str) -> String {
+    env.turn_sender_timezone(sender, turn_id).ok().flatten().unwrap_or_else(|| env.host().tools().timezone())
+}
+
 async fn run_tool(env: &HostEnv, params: &Value, sender: &str, by_person: &dyn Fn() -> super::env::Res<bool>) -> T<Option<Value>> {
     let host = env.host();
     let tool = text(params, "tool");
@@ -344,7 +350,7 @@ async fn run_tool(env: &HostEnv, params: &Value, sender: &str, by_person: &dyn F
             let agent_id = agent_arg(host, args, sender)?;
             let active = active_arg(args, json!(true))?;
             let timezone = match args.get("timezone") {
-                None => host.tools().timezone(),
+                None => new_routine_timezone(env, sender, turn_id),
                 some => tool_string(some, "timezone", 128, "A routine timezone is required.")?,
             };
             let name = tool_string(args.get("name"), "name", limit("routineName"), "A routine name is required.")?;
@@ -391,7 +397,7 @@ async fn run_tool(env: &HostEnv, params: &Value, sender: &str, by_person: &dyn F
                 json!(tool_string(args.get("instruction"), "instruction", limit("routineInstruction"), "A routine instruction is required.")?),
             );
             body.insert("active".into(), active);
-            body.insert("timezone".into(), json!(host.tools().timezone()));
+            body.insert("timezone".into(), json!(new_routine_timezone(env, sender, turn_id)));
             let (event_type, filters) = webhook_trigger(args, None)?;
             body.insert("eventType".into(), event_type);
             body.insert("filters".into(), filters);

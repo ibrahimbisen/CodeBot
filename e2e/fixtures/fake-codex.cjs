@@ -149,7 +149,7 @@ function emitText(turn, turnId, delta) {
 
 function startTurn(threadId, turnId, prompt) {
   const itemId = `message-${turnId}`;
-  const turn = { threadId, itemId, text: "", timer: undefined };
+  const turn = { threadId, itemId, text: "", timer: undefined, steers: directive(prompt, "steers") !== null };
   running.set(turnId, turn);
   log({ turnStarted: turnId, threadId, prompt: prompt.slice(0, 300) });
   const tools = directive(prompt, "tools");
@@ -296,6 +296,15 @@ function answer(message) {
         method: "turn/completed",
         params: { threadId: params.threadId, turn: { id: turnId, status: "completed" } },
       });
+    }
+    case "turn/steer": {
+      const turn = running.get(params.expectedTurnId);
+      if (!turn?.steers)
+        return write({ id: message.id, error: { code: -32601, message: "Method not found: turn/steer" } });
+      const text = (params.input || []).map((item) => item.text || "").join("\n");
+      log({ steered: params.expectedTurnId, text: text.slice(0, 300) });
+      write({ id: message.id, result: { turnId: params.expectedTurnId } });
+      return emitText(turn, params.expectedTurnId, " [steered]");
     }
     case "turn/interrupt": {
       if (!running.has(params.turnId))

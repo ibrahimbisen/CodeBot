@@ -1,6 +1,8 @@
 use codebot_agent_host::error::AgentError;
 use codebot_app_services::RemoteRequestInit;
 use serde_json::{Map, Value, json};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use super::agents::wait;
 use super::fail::{Failure, Outcome};
@@ -541,6 +543,28 @@ fn update_agent(remote: &Remote<'_>, payload: &Value) -> Outcome<Value> {
     Ok(with_account(patched, Some(&account)))
 }
 
+/// `RETRY_WINDOW_MS` of `packages/team-client/src/retry-operation-id.ts`.
+const RETRY_WINDOW: Duration = Duration::from_secs(600);
+
+/// `#duplicateIds`: the agent, the operation id and the time of the last duplication whose answer did not come.
+static UNANSWERED_DUPLICATE: Mutex<Option<(String, String, Instant)>> = Mutex::new(None);
+
+/// `duplicateAgent(agentId, serverId)`: a request without an answer keeps its operation id, so that the next try gets
+/// the copy that the server may have made.
+fn duplicate_agent(remote: &Remote<'_>, agent_id: &str) -> Outcome<Value> {
+    let unanswered = || UNANSWERED_DUPLICATE.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = format!("{}/{agent_id}", remote.server);
+    let retry = unanswered().take().filter(|(failed, _, at)| *failed == key && at.elapsed() < RETRY_WINDOW);
+    let id = retry.map_or_else(|| uuid::Uuid::new_v4().to_string(), |(_, id, _)| id);
+    let body = json!({ "operationId": id });
+    let answer = send(remote, "POST", &route::agent(agent_id, "/duplicate"), Some(body), decode_duplicate, Some(120_000));
+    let refused = |failure: &Failure| failure.reference.as_deref().is_some_and(|reference| reference.starts_with("http/4"));
+    if answer.as_ref().is_err_and(|failure| !refused(failure)) {
+        *unanswered() = Some((key, id, Instant::now()));
+    }
+    answer
+}
+
 fn create_agent(remote: &Remote<'_>, payload: &Value) -> Outcome<Value> {
     checked(codebot_agent_host::lifecycle::inputs::parse_create_agent, payload)?;
     let mut input = payload.as_object().cloned().unwrap_or_default();
@@ -865,10 +889,7 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
             }
             get(remote, &route::agent(&agent_id, "/skills"), array)
         }),
-        "agent:duplicate" => agent_id_of(payload).and_then(|agent_id| {
-            let body = json!({ "operationId": uuid::Uuid::new_v4().to_string() });
-            send(remote, "POST", &route::agent(&agent_id, "/duplicate"), Some(body), decode_duplicate, Some(120_000))
-        }),
+        "agent:duplicate" => agent_id_of(payload).and_then(|agent_id| duplicate_agent(remote, &agent_id)),
         "agent:save-profile" => checked(codebot_agent_host::lifecycle::profile_save::parse, payload)
             .and_then(|_| remote.post(route::SAVE_PROFILE, payload.clone(), decode_save_profile)),
         "agent:generate-profile" => checked(codebot_agent_host::profile::service::parse_generate, payload)

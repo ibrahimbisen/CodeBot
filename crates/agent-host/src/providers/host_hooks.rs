@@ -257,6 +257,16 @@ impl ProviderHooks for HostProviderHooks {
         });
     }
 
+    fn end_dropped_turns(&self, provider: &str) {
+        let Some(host) = self.host() else { return };
+        let provider = provider.to_string();
+        host.spawn(move |host| async move {
+            if let Err(error) = crate::delivery::end_dropped_turns(&host, &provider).await {
+                tracing::warn!(error = %error.message, "The turns that a provider does not run could not end.");
+            }
+        });
+    }
+
     fn unload_client_threads(&self, client: &Arc<ClientHandle>) {
         let Some(host) = self.host() else { return };
         registry_step(&host, client, |registry, name| registry.unload_client_threads(name));

@@ -1,4 +1,5 @@
 use super::sign_in::{self as si, CliProcess, CodeFlow, LoginChild, OpenPage, PasteInput};
+use super::usage::{limit_for_model, names_models, no_limits, read_rate_limits, usage_of_client};
 use super::*;
 use crate::providers::account_store::{AccountPool, AccountStore, DEFAULT_ACCOUNT, MAX_PROVIDER_ACCOUNTS, StoredAccount};
 use crate::providers::failover::CLAUDE_API_KEY_ACCOUNT_ID;
@@ -69,6 +70,11 @@ fn home_support(provider: &str) -> Option<HomeSupport> {
         Support::Home(home) => Some(home),
         Support::Key(_) => None,
     }
+}
+
+/// The usage of the provider can be read without a running agent process.
+pub(super) fn usage_stays_in_session(provider: &str) -> bool {
+    home_support(provider).is_some_and(|support| !support.usage_leaves_session)
 }
 
 fn key_support(provider: &str) -> Option<KeySupport> {
@@ -226,6 +232,8 @@ struct AccountContext {
     inner: Arc<dyn ProviderContext>,
     provider: String,
     env: Vec<(String, String)>,
+    variables: Vec<(String, String)>,
+    launch_arguments: Vec<String>,
 }
 
 impl ProviderContext for AccountContext {
@@ -242,7 +250,10 @@ impl ProviderContext for AccountContext {
         self.inner.tool_gate()
     }
     fn provider_environment(&self, provider: &str) -> Vec<(String, String)> {
-        self.inner.provider_environment(provider)
+        let mut variables = self.inner.provider_environment(provider);
+        variables.retain(|(name, _)| !self.variables.iter().any(|(own, _)| own == name));
+        variables.extend(self.variables.iter().cloned());
+        variables
     }
     fn account_environment(&self) -> Vec<(String, String)> {
         self.env.clone()
@@ -252,6 +263,15 @@ impl ProviderContext for AccountContext {
     }
     fn set_account_key(&self, provider: &str, account_id: &str, key: Option<&str>) -> Result<(), String> {
         self.inner.set_account_key(provider, account_id, key)
+    }
+    fn account_setup(&self, provider: &str, account_id: &str) -> Option<super::super::AccountSetup> {
+        self.inner.account_setup(provider, account_id)
+    }
+    fn account_removed(&self, provider: &str, account_id: &str) -> BoxFuture<()> {
+        self.inner.account_removed(provider, account_id)
+    }
+    fn launch_arguments(&self) -> Vec<String> {
+        self.launch_arguments.clone()
     }
     fn claude_user_setup(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         self.inner.claude_user_setup()
@@ -433,8 +453,33 @@ impl ProviderRuntime {
         self.account_store()?.get(provider, account_id)
     }
 
-    /// `environment(account)`: the account's own CLI folder (and the saved Claude key for the Claude API key
-    /// account), or the key variables of a key account.
+    /// `#instance(account)`: the setup that the user gave the account.
+    fn account_setup(&self, account: &StoredAccount) -> Option<super::super::AccountSetup> {
+        self.context().account_setup(&account.provider, &account.id)
+    }
+
+    /// `cliFor(account, cli)`: the account's own CLI, when the user chose one.
+    pub(super) fn account_cli(&self, account: &StoredAccount, cli: CliInfo) -> CliInfo {
+        match self.account_setup(account).and_then(|setup| setup.cli_path) {
+            Some(executable) => CliInfo { executable, launch_path: None, incomplete: false, ..cli },
+            None => cli,
+        }
+    }
+
+    /// `#accountContext(environment(account), variables(account))`.
+    pub(super) fn account_context(&self, account: &StoredAccount) -> Result<Arc<dyn ProviderContext>, ProviderError> {
+        let setup = self.account_setup(account).unwrap_or_default();
+        Ok(Arc::new(AccountContext {
+            inner: self.context(),
+            provider: account.provider.clone(),
+            env: self.account_environment(account)?,
+            variables: setup.variables,
+            launch_arguments: setup.launch_arguments,
+        }))
+    }
+
+    /// `environment(account)`: the account's own variables and CLI folder (and the saved Claude key for the Claude API
+    /// key account), or the key variables of a key account.
     fn account_environment(&self, account: &StoredAccount) -> Result<Vec<(String, String)>, ProviderError> {
         let unsupported = || named("error.provider.accountsUnsupported", &account.provider);
         match support(&account.provider).ok_or_else(unsupported)? {
@@ -445,7 +490,8 @@ impl ProviderRuntime {
             Support::Home(home_support) => {
                 let store = self.account_store().ok_or_else(unsupported)?;
                 let home = store.home(account).map_err(failure)?;
-                let mut env = vec![(home_support.home_variable.to_string(), home.display().to_string())];
+                let mut env = self.account_setup(account).map(|setup| setup.variables).unwrap_or_default();
+                env.push((home_support.home_variable.to_string(), home.display().to_string()));
                 if account.provider == "claude"
                     && account.id == CLAUDE_API_KEY_ACCOUNT_ID
                     && let Some(key) = self.context().api_key("claude")
@@ -566,6 +612,7 @@ impl ProviderRuntime {
         let Some(account) = self.ensure_key_account(provider) else { return };
         self.interrupt_account(&account.id).await;
         self.accounts.forget_usage(&account.id);
+        lock(&self.accounts.models).remove(&account.id);
         self.start_account_check(account);
         self.touch_status();
     }
@@ -631,8 +678,10 @@ impl ProviderRuntime {
     }
 
     pub(super) fn client_context(&self, provider: &str, account_id: Option<&str>) -> Result<Arc<dyn ProviderContext>, ProviderError> {
-        let Some(account) = self.stored_account(provider, account_id) else { return Ok(self.context()) };
-        Ok(Arc::new(AccountContext { inner: self.context(), provider: account.provider.clone(), env: self.account_environment(&account)? }))
+        match self.stored_account(provider, account_id) {
+            Some(account) => self.account_context(&account),
+            None => Ok(self.context()),
+        }
     }
 
     pub(super) fn connected_accounts(&self, provider: &str) -> Vec<String> {
@@ -694,12 +743,8 @@ impl ProviderRuntime {
         cli: &CliInfo,
         start_timeout: Option<Duration>,
     ) -> Result<(Arc<ClientHandle>, Map<String, Value>), ProviderError> {
-        let context: Arc<dyn ProviderContext> = Arc::new(AccountContext {
-            inner: self.context(),
-            provider: account.provider.clone(),
-            env: self.account_environment(account)?,
-        });
-        self.authenticate_client_in(&account.provider, cli, start_timeout, context).await
+        let context = self.account_context(account)?;
+        self.authenticate_client_in(&account.provider, &self.account_cli(account, cli.clone()), start_timeout, context).await
     }
 
     fn require_account_cli(&self, provider: &str) -> Result<CliInfo, ProviderError> {
@@ -764,6 +809,11 @@ impl ProviderRuntime {
         }
         self.accounts.forget(&account.id);
         self.touch_status();
+    }
+
+    /// How many sign-ins of added accounts run now.
+    pub(super) fn account_sign_in_count(&self) -> usize {
+        lock(&self.accounts.sign_ins).len()
     }
 
     fn track_sign_in(
@@ -863,7 +913,7 @@ impl ProviderRuntime {
             }
             return Err(error);
         }
-        let env = self.account_environment(&account)?;
+        let (cli, env) = (self.account_cli(&account, cli), self.account_environment(&account)?);
         let spawned = if acp {
             // `startAcpAuthentication(...)` with the account's folder; an account that signs in again signs out first.
             let page = (provider == "antigravity").then_some(open);
@@ -1001,7 +1051,7 @@ impl ProviderRuntime {
             }
             return Err(error);
         }
-        let env = self.account_environment(&account)?;
+        let (cli, env) = (self.account_cli(&account, cli), self.account_environment(&account)?);
         let started = si::start_cli_code_login(&self.io, provider, &cli, flow, piped, false, &env).await;
         let mut process = match started {
             Ok(process) => process,
@@ -1178,6 +1228,7 @@ impl ProviderRuntime {
         {
             tracing::warn!(provider, message = shorten(&self.redact_mcp(&message)).as_str(), "Could not remove the key of a removed account.");
         }
+        self.context().account_removed(provider, account_id).await;
         self.accounts.forget(account_id);
         self.touch_status();
         Ok(())
@@ -1433,6 +1484,32 @@ impl ProviderRuntime {
         limits
     }
 
+    fn running_account_client(&self, account_id: &str) -> Option<Arc<ClientHandle>> {
+        lock(&self.accounts.clients).values().find(|client| client.account_id == account_id).map(|client| Arc::clone(&client.client))
+    }
+
+    fn account_read_waits(&self, account_id: &str) -> bool {
+        lock(&self.accounts.usage_failures).get(account_id).is_some_and(|failed| failed.elapsed() < ACCOUNT_USAGE_RETRY)
+    }
+
+    /// `usageFor(provider, accountId, model)`: the running process of the account answers, else its last reading.
+    pub(super) async fn account_usage_for(&self, account: &StoredAccount, model: &str) -> Result<Value, ProviderError> {
+        let Some(client) = self.running_account_client(&account.id) else {
+            let kept = self.kept_account_usage(&account.id).and_then(|kept| limit_for_model(&kept, model));
+            return Ok(json!({ "limits": kept.into_iter().collect::<Vec<_>>() }));
+        };
+        if self.account_read_waits(&account.id) {
+            return Ok(no_limits());
+        }
+        let read = read_rate_limits(&client, &account.provider, Some(model)).await;
+        let mut failures = lock(&self.accounts.usage_failures);
+        match &read {
+            Ok(_) => failures.remove(&account.id),
+            Err(_) => failures.insert(account.id.clone(), Instant::now()),
+        };
+        Ok(usage_of_client(&read?, &account.provider, Some(model)))
+    }
+
     async fn read_account_usage(&self, account: &StoredAccount) -> Option<Value> {
         let kept = lock(&self.accounts.usage).get(&account.id).cloned();
         if let Some((limit, read_at)) = &kept
@@ -1443,12 +1520,9 @@ impl ProviderRuntime {
         if !lock(&self.accounts.usage_reads).insert(account.id.clone()) {
             return kept.map(|(limit, _)| limit);
         }
-        let running = lock(&self.accounts.clients)
-            .values()
-            .find(|client| client.account_id == account.id)
-            .map(|client| Arc::clone(&client.client));
-        let leaves_session = home_support(&account.provider).is_some_and(|support| support.usage_leaves_session);
-        let waiting = lock(&self.accounts.usage_failures).get(&account.id).is_some_and(|failed| failed.elapsed() < ACCOUNT_USAGE_RETRY);
+        let running = self.running_account_client(&account.id);
+        let leaves_session = !usage_stays_in_session(&account.provider);
+        let waiting = self.account_read_waits(&account.id);
         // Not in the `match`: the state lock would stay held while the account client starts, which takes it too.
         let cli = self.state().cli.get(&account.provider).cloned();
         let read = match running {
@@ -1577,7 +1651,8 @@ impl ProviderRuntime {
         lock(&self.accounts.clients).drain().map(|(_, client)| client.client).collect()
     }
 
-    pub(super) fn pool_candidates(&self, provider: &str, personal: bool) -> Vec<(String, Option<Value>)> {
+    /// `poolMembers(provider, model, personal)`: the plan accounts with the windows that count for the model.
+    pub(super) fn pool_candidates(&self, provider: &str, model: &str, personal: bool) -> Vec<(String, Option<Value>)> {
         let Some(store) = self.account_store().filter(|_| self.accounts_supported(provider)) else { return Vec::new() };
         let left_out = if personal {
             Vec::new()
@@ -1594,13 +1669,31 @@ impl ProviderRuntime {
         if own_sign_in {
             members.push((DEFAULT_ACCOUNT.to_string(), self.kept_own_usage(provider)));
         }
-        for account_id in self.connected_accounts(provider) {
+        for account_id in self.plan_accounts(provider) {
             let reading = self.kept_account_usage(&account_id);
             members.push((account_id, reading));
         }
+        let mut members = members_for_model(members, model);
         members.retain(|(account_id, _)| !left_out.contains(account_id));
         members
     }
+}
+
+/// When one account has its own windows for the model, an account whose windows are only for other models is left out.
+fn members_for_model(members: Vec<(String, Option<Value>)>, model: &str) -> Vec<(String, Option<Value>)> {
+    let members: Vec<(String, Option<Value>, bool)> = members
+        .into_iter()
+        .map(|(account_id, reading)| {
+            let named = reading.as_ref().is_some_and(names_models);
+            (account_id, reading.and_then(|limit| limit_for_model(&limit, model)), named)
+        })
+        .collect();
+    let one_has_the_model = members.iter().any(|(_, windows, named)| *named && windows.is_some());
+    members
+        .into_iter()
+        .filter(|(_, windows, named)| !(one_has_the_model && *named && windows.is_none()))
+        .map(|(account_id, windows, _)| (account_id, windows))
+        .collect()
 }
 
 async fn end_sign_in(running: RunningSignIn, result: Option<Option<String>>) {
