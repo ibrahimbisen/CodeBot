@@ -42,6 +42,17 @@ fn origin(value: &str) -> Option<String> {
 const REMOTE_DESKTOP_CHECKS: [Duration; 3] = [Duration::from_secs(20), Duration::from_secs(60), Duration::from_secs(120)];
 const REMOTE_DESKTOP_CHECK_LAST: Duration = Duration::from_secs(300);
 
+/// The waits before the checks of a server whose session was revoked, until it is connected.
+const REVOKED_CHECKS: [Duration; 4] = [Duration::ZERO, Duration::from_secs(5), Duration::from_secs(30), Duration::from_secs(120)];
+const REVOKED_CHECK_LAST: Duration = Duration::from_secs(600);
+
+/// The checks of a server whose session was revoked since its last connection.
+#[derive(Default)]
+pub(crate) struct RevokedChecks {
+    tries: usize,
+    waits: bool,
+}
+
 /// `optionalHostKeyHandovers(preview.keyHandovers)` and `followHostKeyHandovers`.
 fn follows_handovers(host_id: &str, trusted_fingerprint: &str, advertised: &str, handovers: Option<&Value>) -> bool {
     let handovers = directory::optional_host_key_handovers(handovers);
@@ -123,29 +134,58 @@ impl Inner {
 
     /// Signal ends the session of each person of a host when the access of one person ends there: the account service
     /// raises the auth epoch of the host (a removed member, a new owner). A person who is still in the account list of
-    /// the host has not lost the access, so the connection starts again without an action, as the web client does.
-    /// One time for each connection that was up: a host that revokes again at once stays stopped.
+    /// the host has not lost the access, so the connection starts again without an action, as the web client does. When
+    /// the account does not answer, or the session ends again before the connection is up, the next check comes later.
     fn reconnect_after_revocation(self: &Arc<Self>, server_id: &str) {
-        if !lock(&self.revoked_reconnects).insert(server_id.to_string()) {
-            return;
-        }
-        let (this, id) = (Arc::clone(self), server_id.to_string());
-        self.background(async move {
-            let listed = this.sync_webrtc_hosts().await.is_ok();
-            let server = lock(&this.store).find(&id).filter(|server| listed && server.is_webrtc()).cloned();
-            let Some(server) = server else {
-                lock(&this.revoked_reconnects).remove(&id);
+        let Some(first) = self.next_revoked_check(server_id) else { return };
+        let (weak, id) = (Arc::downgrade(self), server_id.to_string());
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        // Not `background`: a stop of the manager must not wait for these long waits.
+        runtime.spawn(async move {
+            let mut wait = first;
+            loop {
+                tokio::time::sleep(wait).await;
+                let Some(this) = weak.upgrade() else { return };
+                let Ok(_operation) = this.owned() else { return };
+                let stopped = this.is_reconnect_suspended(&id);
+                let listed = stopped && this.sync_webrtc_hosts().await.is_ok();
+                if let Some(check) = lock(&this.revoked_checks).get_mut(&id) {
+                    check.waits = false;
+                }
+                if stopped && !listed {
+                    let Some(next) = this.next_revoked_check(&id) else { return };
+                    wait = next;
+                    continue;
+                }
+                let server = lock(&this.store).find(&id).filter(|server| listed && server.is_webrtc()).cloned();
+                let Some(server) = server else {
+                    lock(&this.revoked_checks).remove(&id);
+                    return;
+                };
+                lock(&this.connections).clear_issue(&id);
+                if let Err(failure) = this.retry_webrtc(&server, false).await
+                    && lock(&this.connections).state_for(&id) == Some("connecting")
+                {
+                    this.report_error(&id, &failure, Some("error"));
+                }
                 return;
-            };
-            lock(&this.connections).clear_issue(&id);
-            if let Err(failure) = this.retry_webrtc(&server, false).await {
-                this.report_error(&id, &failure, Some("error"));
             }
         });
     }
 
+    /// The wait before the next check of a server whose session was revoked; `None` while a check waits.
+    fn next_revoked_check(&self, server_id: &str) -> Option<Duration> {
+        let mut checks = lock(&self.revoked_checks);
+        let check = checks.entry(server_id.to_string()).or_default();
+        if std::mem::replace(&mut check.waits, true) {
+            return None;
+        }
+        check.tries += 1;
+        Some(REVOKED_CHECKS.get(check.tries - 1).copied().unwrap_or(REVOKED_CHECK_LAST))
+    }
+
     fn on_transport_connected(self: &Arc<Self>, server_id: &str) {
-        lock(&self.revoked_reconnects).remove(server_id);
+        lock(&self.revoked_checks).remove(server_id);
         self.transport_connected(server_id);
         self.clear_hosted_start(server_id);
         self.mark_seen_online(server_id);
@@ -1046,11 +1086,22 @@ mod tests {
         assert!(!manager.0.is_reconnect_suspended(HOST), "the connection starts again");
         let issue = lock(&manager.0.connections).status_for(HOST).issue;
         assert!(issue.is_none_or(|issue| issue.code != "authentication_required"), "the access did not end");
-        // A second revocation before a connection was up does not start a loop.
-        revoke(&manager);
-        settle(&account).await;
-        assert_eq!(account.lists.load(Ordering::SeqCst), 1);
-        assert!(manager.0.is_reconnect_suspended(HOST));
+    }
+
+    /// The owner removed two members one after the other: the session of the new connection ended too.
+    #[tokio::test(start_paused = true)]
+    async fn a_session_that_is_revoked_again_before_the_connection_is_up_is_checked_again() {
+        let account = Arc::new(Account::default());
+        let (manager, _folder) = joined(&account).await;
+        for (before, wait) in [(0, 0), (1, 5), (2, 30)] {
+            revoke(&manager);
+            assert!(manager.0.is_reconnect_suspended(HOST));
+            tokio::time::sleep(Duration::from_secs(wait / 2)).await;
+            assert_eq!(account.lists.load(Ordering::SeqCst), before);
+            tokio::time::sleep(Duration::from_secs(wait - wait / 2) + Duration::from_millis(500)).await;
+            assert_eq!(account.lists.load(Ordering::SeqCst), before + 1);
+            assert!(!manager.0.is_reconnect_suspended(HOST));
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1076,21 +1127,19 @@ mod tests {
         assert_eq!(account.logos.load(Ordering::SeqCst), 2);
     }
 
-    /// Without the word of the account, the client does not connect again.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_revoked_session_stays_stopped_when_the_account_does_not_answer() {
+    /// Without the word of the account, the client does not connect again; it asks the account later.
+    #[tokio::test(start_paused = true)]
+    async fn a_revoked_session_waits_until_the_account_answers() {
         let account = Arc::new(Account::default());
         account.down.store(true, Ordering::SeqCst);
         let (manager, _folder) = joined(&account).await;
         revoke(&manager);
-        settle(&account).await;
+        tokio::time::sleep(Duration::from_secs(4)).await;
         assert!(manager.0.is_reconnect_suspended(HOST));
         let issue = lock(&manager.0.connections).status_for(HOST).issue.expect("the issue stays");
         assert_eq!(issue.code, "authentication_required");
-        // The next revocation asks the account again.
         account.down.store(false, Ordering::SeqCst);
-        revoke(&manager);
-        settle(&account).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
         assert!(!manager.0.is_reconnect_suspended(HOST));
     }
 

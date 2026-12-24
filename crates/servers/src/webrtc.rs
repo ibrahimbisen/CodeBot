@@ -1204,8 +1204,12 @@ impl TInner {
 
     /// `#close(hostId, "end" | "keep")`.
     async fn close(&self, host_id: &str, end: bool) -> Outcome<()> {
+        let mut forgotten = false;
         let session_id = {
             let mut state = self.state();
+            if end && let Some(sessions) = &self.sessions {
+                forgotten = sessions.forget(host_id);
+            }
             let active = state.active.remove(host_id);
             let retained = state.retained.remove(host_id);
             let session_id = active
@@ -1237,8 +1241,10 @@ impl TInner {
             None => Ok(()),
         };
         if end {
-            if let Some(sessions) = &self.sessions {
-                sessions.delete(host_id).await;
+            match &self.sessions {
+                Some(sessions) if forgotten => sessions.save().await,
+                Some(sessions) => sessions.delete(host_id).await,
+                None => {}
             }
             if let Some(session_id) = session_id.filter(|session| !session.is_empty()) {
                 let _ = self.services.account().end_remote_session(&session_id).await;
@@ -2060,7 +2066,10 @@ mod tests {
             "encryptedToken": "", "remoteDesktopAvailable": false, "logoVersion": null, "role": "member", "transport": "webrtc-v2",
         });
         std::fs::write(&path, serde_json::to_vec(&json!({ "version": 1, "activeServerId": "local", "servers": [server] })).unwrap()).unwrap();
-        let manager = RemoteServerManager::new(ManagerConfig::new(path, Arc::new(Cipher), AppServices::default()));
+        let mut config = ManagerConfig::new(path, Arc::new(Cipher), AppServices::default());
+        config.user_data = Some(folder.path().to_path_buf());
+        config.keep_sessions_between_runs = true;
+        let manager = RemoteServerManager::new(config);
         manager.initialize().await.unwrap();
         manager.0.webrtc.0.state().active.insert("host-1".into(), Active {
             attempt: 1,
@@ -2267,6 +2276,61 @@ mod tests {
             assert_eq!(tokio::time::timeout(Duration::from_secs(5), seen.recv()).await.unwrap(), Some(event));
         }
         upload.abort();
+    }
+
+    #[derive(Default)]
+    struct Sessions(Mutex<Vec<String>>);
+
+    #[async_trait::async_trait]
+    impl codebot_app_services::CentralAuth for Sessions {
+        async fn get_signed_in_user(&self) -> Result<Value, codebot_app_services::ServiceError> {
+            Ok(json!({ "id": "me", "email": "max@example.com" }))
+        }
+        async fn start_remote_session(&self, _: &str) -> Result<Value, codebot_app_services::ServiceError> {
+            Ok(json!({ "sessionId": "session-2", "expiresAt": crate::js::now_ms() + 3_600_000.0 }))
+        }
+        async fn issue_remote_session_ticket(&self, session_id: &str, _: &str) -> Result<Value, codebot_app_services::ServiceError> {
+            lock(&self.0).push(session_id.into());
+            Ok(json!({ "ticket": "ticket", "signalUrl": "wss://signal.test/v1/signal" }))
+        }
+        async fn end_remote_session(&self, _: &str) -> Result<(), codebot_app_services::ServiceError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_connection_does_not_use_the_session_that_ends() {
+        let (manager, folder) = linked_manager().await;
+        let account = Arc::new(Sessions::default());
+        manager.0.config.services.install_account(account.clone());
+        let (host, mut pages) = codebot_team_webrtc::bridge::fake::FakeHost::new(true);
+        let bridge = Bridge::new(host, codebot_team_webrtc::messages::IcePolicy::All);
+        let transport = Arc::clone(&manager.0.webrtc.0);
+        let files = FileTransfer::new(bridge.clone(), folder.path().join("files"), None, Box::new(|_: &str| true), None);
+        let listener = bridge.on(Arc::new(|_: &BridgeEvent| {}));
+        *lock(&transport.wired) = Some(Wired { bridge: bridge.clone(), listener, files });
+        let starting = tokio::spawn(async move { bridge.start().await });
+        let mut page = pages.recv().await.unwrap();
+        page.ready();
+        starting.await.unwrap().unwrap();
+        let ends_at = crate::js::now_ms() + 3_600_000.0;
+        let cache = transport.sessions.as_ref().unwrap();
+        cache.set("me", "host-1", CachedSession { session_id: "session-1".into(), expires_at: ends_at }, "wss://signal.test/v1/signal").await;
+        transport.state().host_public_keys.insert("host-1".into(), "key".into());
+        let ended = Arc::clone(&transport);
+        let ending = tokio::spawn(async move { ended.close("host-1", true).await });
+        let slow = page.commands.recv().await.unwrap();
+        assert_eq!(slow.fields.get("type"), Some(&json!("disconnect")), "the page has not answered yet");
+        let next = tokio::spawn(transport.ensure_connected("host-1", Ask::Now));
+        for _ in 0..200 {
+            if !lock(&account.0).is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(*lock(&account.0), ["session-2"], "the account ends session-1");
+        next.abort();
+        ending.abort();
     }
 
     #[test]
