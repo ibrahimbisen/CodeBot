@@ -63,10 +63,11 @@ import {
   withWholeApproval,
 } from "@codebot/team-client/runtime-attention";
 import { markRemoteSync } from "@codebot/team-client/sync-profile";
+import type { AgentProfile } from "@codebot/ui/data";
 import { duplicateSection as duplicateSectionWith } from "@codebot/ui/features/sidebar/duplicate-section";
 import { currentText } from "@codebot/ui/text";
 import { errorReference, type UserErrorDetails } from "@codebot/user-errors";
-import { createEffect, createMemo, createSignal, createStore, onSettled } from "solid-js";
+import { createEffect, createMemo, createProjection, createSignal, createStore, onSettled } from "solid-js";
 import { toAgentProfile } from "../../app-message-projection";
 import { reportedThreadCounts } from "../agents/running-subagents";
 import { backgroundWorkKey } from "../conversation/background-work-key";
@@ -959,13 +960,17 @@ export function createWebWorkspace(
       };
     });
   });
-  const profiles = createMemo(() =>
-    shownAgents().map((agent) => {
-      const profile = toAgentProfile(agent);
-      return state.agentsFromFrame ? { ...profile, preview: "" } : profile;
-    }),
+  const keptProfiles = createProjection<AgentProfile[]>(
+    () =>
+      shownAgents().map((agent) => {
+        const profile = toAgentProfile(agent);
+        return state.agentsFromFrame ? { ...profile, preview: "" } : profile;
+      }),
+    [],
+    { key: "id" },
   );
-  const selected = createMemo(() => profiles().find((agent) => agent.id === state.selectedId));
+  const profiles = () => keptProfiles;
+  const selected = createMemo(() => keptProfiles.find((agent) => agent.id === state.selectedId));
   const conversation = createMemo(() => (state.selectedId ? state.conversations[state.selectedId] : undefined));
 
   function report(error: unknown) {

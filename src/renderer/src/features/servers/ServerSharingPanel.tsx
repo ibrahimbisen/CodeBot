@@ -99,6 +99,11 @@ export function ServerSharingPanel(props: {
   const [signingIn, setSigningIn] = createSignal<OwnAccountSignIn | null>(null);
   const [signInError, setSignInError] = createSignal<string | null>(null);
 
+  const noMembersText = (): AppTextKey => {
+    if (overview()) return "server.sharing.noMembers";
+    return loadError() ? "server.members.loadFailed" : "common.loading";
+  };
+
   function load(serverId: string, admin: boolean): void {
     const request = admin ? untrack(calls).getOverview(serverId) : untrack(calls).getStatus(serverId);
     request.then(
@@ -396,7 +401,7 @@ export function ServerSharingPanel(props: {
               fallback={
                 <Item>
                   <ItemContent>
-                    <ItemDescription>{t("server.sharing.noMembers")}</ItemDescription>
+                    <ItemDescription>{t(noMembersText())}</ItemDescription>
                   </ItemContent>
                 </Item>
               }
