@@ -2042,6 +2042,7 @@ dependencies = [
  "bytes",
  "codebot-app-services",
  "codebot-bridge",
+ "codebot-connectors",
  "codebot-db",
  "codebot-workflows",
  "getrandom 0.3.4",
