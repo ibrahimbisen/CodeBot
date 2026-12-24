@@ -93,6 +93,9 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     if let Err(error) = crate::channels::recover::recover(host) {
         tracing::error!(error = %error.message, "The open channel work could not be settled at the start.");
     }
+    if let Err(error) = crate::goals::recover(host) {
+        tracing::error!(error = %error.message, "The goals could not be settled at the start.");
+    }
     // `pauseForAgentsHiddenBeforeWork()` and `skipMissed(now, held)`: a failure is logged, the start goes on.
     if let Err(error) = crate::routines::recover(host) {
         tracing::error!(error = %error.message, "The overdue routines could not be settled at the start.");
