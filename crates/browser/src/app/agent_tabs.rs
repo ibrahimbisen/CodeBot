@@ -284,6 +284,7 @@ impl BrowserApp {
 
     /// `endControl(threadId, turnId)`: the turn ended, so its mark goes.
     pub fn end_agent_control(&self, thread_id: &str, turn_id: &str) {
+        self.hand_off_dialogs(thread_id, turn_id);
         let before = {
             let mut held = lock(&self.held_turns);
             let before = held.len();

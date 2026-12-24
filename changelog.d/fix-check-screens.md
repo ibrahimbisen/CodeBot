@@ -43,3 +43,9 @@
   under them showed through.
 - A new terminal tab comes into view when the row of tabs is full.
 - A webhook trigger of a workflow tells you when its address comes. Before, the button looked as if it did nothing.
+- When a click of an agent opens a message box on a page, the agent now reads the message and can answer it. Before, the
+  agent waited without a result, and the tab stayed blocked.
+- A web page goes on after you answer its message box. Before, the page stayed frozen until you opened it again.
+- The Browser tab shows a page while it still loads. Before, it said "Connecting to the page" until the end.
+- When a page asks if you want to leave it, the question has a text.
+- The size of a file and other small texts in your own messages are easy to read.

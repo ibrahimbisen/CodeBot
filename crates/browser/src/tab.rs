@@ -1954,8 +1954,9 @@ impl Tab {
     }
 
     pub async fn handle_dialog(&self, accept: bool, prompt_text: Option<&str>) -> Res<()> {
+        let proposed = self.pending_dialog().filter(|d| accept && d.kind == "prompt").map(|d| d.default_prompt);
         let mut p = json!({"accept": accept});
-        if let Some(t) = prompt_text {
+        if let Some(t) = prompt_text.map(str::to_owned).or(proposed) {
             p["promptText"] = json!(t);
         }
         self.call("Page.handleJavaScriptDialog", p).await?;
