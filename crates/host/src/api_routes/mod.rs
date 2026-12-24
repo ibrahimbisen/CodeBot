@@ -42,6 +42,7 @@ pub mod host_more;
 pub mod host_settings;
 pub mod host_update;
 pub mod live_pages;
+pub mod live_voice;
 pub mod velm;
 pub mod host_sign_in;
 pub mod member_prefs;
@@ -237,6 +238,7 @@ pub struct RouteServices {
     session_use: Arc<crate::client_use::SessionUse>,
     /// The shared Chrome tabs of the members (`options.clientBrowser`).
     client_browser: Arc<client_browser::ClientBrowserHub>,
+    live_voice: Arc<live_voice::LiveVoiceCalls>,
     live_activity: OnceLock<Arc<dyn push::TeamLiveActivity>>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     live_pages: OnceLock<Arc<dyn live_pages::TeamLivePages>>,
@@ -443,6 +445,11 @@ impl RouteServices {
     /// `options.clientBrowser`: the hub of the person's own Chrome (the browser tools of the agents use it too).
     pub fn client_browser(&self) -> &Arc<client_browser::ClientBrowserHub> {
         &self.client_browser
+    }
+
+    /// `options.liveVoice`: the voice calls with the agents of this computer.
+    pub fn live_voice(&self) -> &Arc<live_voice::LiveVoiceCalls> {
+        &self.live_voice
     }
 
     /// `admin.providers`.
@@ -652,6 +659,9 @@ impl RouteServices {
         if self.client_browser.is_wired() {
             served.insert(client_browser::CAPABILITY.to_string());
         }
+        if self.live_voice.served() {
+            served.insert(live_voice::CAPABILITY.to_string());
+        }
         if self.live_pages.get().is_some() {
             served.insert(live_pages::CAPABILITY.to_string());
         }
@@ -753,6 +763,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = client_browser::route_client_browser(request, &self.client_browser).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = live_voice::route_live_voice(request, &self.live_voice, view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = browser::route_browser(request, self.browser.get(), view).await? {

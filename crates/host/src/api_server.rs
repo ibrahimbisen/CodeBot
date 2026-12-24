@@ -224,6 +224,11 @@ impl LoopbackTeamApi {
         self.inner.broadcast_agent_event(event, member_id);
     }
 
+    /// `liveVoice.subscribe((event, memberId) => ...)`: an event of a voice call, to the member who started it.
+    pub fn live_voice_event(&self, event: &Value, member_id: Option<&str>) {
+        self.inner.send_live_voice(event, member_id);
+    }
+
     pub fn attach(&self, host: &Arc<HostService>) {
         let _ = self.inner.host.set(Arc::downgrade(host));
         self.inner.refresh_front_config();
@@ -274,6 +279,11 @@ impl LoopbackTeamApi {
             inner.upgrade().is_some_and(|inner| {
                 inner.events.send_to_session(member_id, session_id, crate::api_routes::client_browser::CAPABILITY, &codebot_team::js::stringify(event))
             })
+        });
+        let inner = Arc::downgrade(&self.inner);
+        self.inner.routes.live_voice().set_connected(move |member_id, session_id| {
+            let capability = crate::api_routes::live_voice::CAPABILITY;
+            inner.upgrade().is_some_and(|inner| inner.events.has_session(member_id, session_id, capability))
         });
         install(&self.inner.routes);
         self.inner.refresh_front_config();

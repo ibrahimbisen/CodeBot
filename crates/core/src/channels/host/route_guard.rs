@@ -27,7 +27,6 @@ const NOT_SERVED: &[(&str, &str)] = &[
     ("/v1/hermes-import/", "the host does not have hermes-import-v1"),
     ("/v1/instance-transfer", "the host does not have instance-transfer-v1"),
     ("/v1/invoices", "a path of Stripe"),
-    ("/v1/live-voice/", "the host does not have live-voice-v1"),
     ("/v1/remote-screen", "the start of the session paths"),
     ("/v1/server/safe-mode", "only a server in safe mode answers it"),
     ("/v1/subscriptions", "a path of Stripe"),

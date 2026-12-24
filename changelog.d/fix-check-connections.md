@@ -153,6 +153,7 @@
   and "Send answers to" of a routine. Before, all of them were missing there or gave an error.
 - Owners and admins can connect GitHub, Slack, Discord, Telegram, WhatsApp and the password managers of a joined
   computer from their own computer. Before, all connections were missing there.
+- You can talk with Codex live voice to an agent of a joined computer. Before, the button was missing there.
 - "If the account is at its limit" and "If CodeBot was closed at the scheduled time" of a routine with a web address are
   saved on a joined computer, and its runs show. Before, both were missing there.
 - You can save a workflow of a joined computer as a file, and start one with a chat message. Before, both were missing.

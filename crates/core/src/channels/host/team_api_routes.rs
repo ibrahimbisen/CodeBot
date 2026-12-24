@@ -155,6 +155,7 @@ pub fn install(
     }));
     routes.set_host_sign_ins(Arc::new(HostSignIns(context.services.clone())));
     routes.set_provider_accounts(Arc::new(HostProviderAccounts(context.services.clone(), crate::channels::agent::host(context))));
+    routes.live_voice().set_app(Arc::new(LiveVoice(context.services.clone(), crate::channels::agent::host(context))));
     routes.sign_in_relay().set_replay(Arc::new(RelayReplay));
     let relay = Arc::clone(routes.sign_in_relay());
     context.on_shutdown(RELAY_TEARDOWN_ORDER, "The sign-in relay", move || async move { relay.close() });
@@ -2451,6 +2452,31 @@ impl codebot_host::api_routes::provider_accounts::TeamProviderAccounts for HostP
         let services = self.0.clone();
         let account_id = account_id.map(str::to_owned);
         Box::pin(async move { services.agents().set_live_voice_account(account_id.as_deref()).await.map(drop).map_err(account_failure) })
+    }
+}
+
+/// The voice calls of the agent service, for the members of this server.
+struct LiveVoice(AppServices, Arc<codebot_agent_host::host::AgentHost>);
+
+impl codebot_host::api_routes::live_voice::TeamLiveVoice for LiveVoice {
+    fn ready(&self) -> bool {
+        codebot_agent_host::live_voice::service(&self.1).is_some_and(|service| service.ready())
+    }
+
+    fn start(&self, input: Value, voice: Option<String>, owner: Value) -> BoxFuture<'static, Result<Value, String>> {
+        let services = self.0.clone();
+        Box::pin(async move {
+            services.agents().start_live_voice(input, voice.as_deref(), owner).await.map_err(|error| error.message)
+        })
+    }
+
+    fn stop(&self, call: String, member_id: String) -> BoxFuture<'static, ()> {
+        let services = self.0.clone();
+        Box::pin(async move {
+            if let Err(error) = services.agents().stop_live_voice(&call, Some(&member_id)).await {
+                tracing::warn!(error = %error.message, "A voice call from another computer could not be stopped");
+            }
+        })
     }
 }
 
