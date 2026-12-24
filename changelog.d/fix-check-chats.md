@@ -142,3 +142,15 @@
   the agent already works on it.
 - When a provider refuses the chosen model because of its limit or your plan, the next account or the backup
   model takes over at the start of a turn too.
+- A chat with Claude that failed to start once works again with your next message. Before, each message failed
+  with "Unknown Claude thread" until you started the app again.
+- When you change or remove an MCP server, open chats with Claude use the change with the next message.
+  Before, they kept the old servers for up to 15 minutes.
+- When you clear, archive or delete a chat with Claude, its process and its background commands end. Before,
+  they ran until you closed the app.
+- When Claude stops while it has background work, the agent says what stopped and goes on.
+- A message that Claude did not read before its process ended goes back to the queue.
+- When Claude gives no sign for 15 minutes, or for 60 minutes while a tool runs, the turn ends with an error.
+  Before, the chat showed "working" without an end.
+- A question or an approval of Claude goes away when nobody waits for the answer any more.
+- When the process of one chat with Claude ends, your other chats with Claude go on.

@@ -280,7 +280,13 @@ impl RuntimeClient for ClaudeRuntimeClient {
     }
 
     fn members(&self) -> ClientMembers {
-        ClientMembers { wakes_after_background_work: true, holds_background_work: true, ..ClientMembers::default() }
+        ClientMembers {
+            wakes_after_background_work: true,
+            wake_after_lost_work: true,
+            release_thread: true,
+            holds_background_work: true,
+            ..ClientMembers::default()
+        }
     }
 
     fn can_release_process(&self) -> Option<bool> {
@@ -309,6 +315,20 @@ impl RuntimeClient for ClaudeRuntimeClient {
 
     async fn wakes_after_background_work(&self, thread_id: &str) -> Result<bool, ClientFailure> {
         Ok(self.client.wakes_after_background_work(thread_id))
+    }
+
+    async fn wake_after_lost_work(&self, thread_id: &str) -> Result<(), ClientFailure> {
+        self.client.wake_after_lost_work(thread_id).await.map_err(failure)
+    }
+
+    async fn release_thread(&self, thread_id: &str, resumes: bool) -> Result<(), ClientFailure> {
+        self.client.release_thread(thread_id, resumes);
+        Ok(())
+    }
+
+    async fn release_idle_threads(&self) -> Result<(), ClientFailure> {
+        self.client.release_idle_threads();
+        Ok(())
     }
 }
 

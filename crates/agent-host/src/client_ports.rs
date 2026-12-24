@@ -193,6 +193,20 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
             client.holds_background_work(&thread).await.map(Value::Bool).map_err(failure_text)
         })
     });
+    // `wakeAfterLostWork?(threadId)`: the turn engine does not wait for the new process.
+    answer_async("client.wakeAfterLostWork", |host, request| {
+        let read = target(request).and_then(|(client, first)| Ok((async_client(host, &client)?, text_at(request, first, 0)?)));
+        Answer::Now(read.map(|(client, thread)| {
+            host.spawn(move |_| async move {
+                if let Err(failure) = client.wake_after_lost_work(&thread).await {
+                    let error = codebot_runtime::redaction::redact_text(&failure.message());
+                    let provider = client.provider();
+                    tracing::warn!(provider, %error, "The agent got no turn after its provider process stopped its background work.");
+                }
+            });
+            Value::Null
+        }))
+    });
     // `readCapturedSteps(client, threadId, turnId?)`, with the time limit of the caller.
     answer_async("handoffToolSteps.readCapturedSteps", |host, request| {
         let read = target(request).and_then(|(_, first)| {

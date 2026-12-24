@@ -1,10 +1,14 @@
+mod closing;
 mod codebot_tools;
+mod host_wait;
 mod idle_release;
 pub use idle_release::IdleRelease;
 mod lock_gate;
 mod probe;
 mod processes;
 mod command_time;
+mod stall;
+pub use stall::StallLimits;
 mod stored_sign_in;
 mod subagent_cards;
 mod subagent_transcript;
@@ -318,10 +322,10 @@ pub(crate) struct ActiveTurn {
     pub prompt: Option<Prompt>,
     pub message_ids: HashSet<String>,
     pub untaken_steer_ids: HashSet<String>,
-    pub host_tool_calls: Vec<String>,
     pub prompt_started: bool,
     pub last_activity_at: u64,
     pub stalled: bool,
+    pub host_requests: u64,
     pub person_requests: u64,
     pub stop_requested: bool,
 }
@@ -338,6 +342,8 @@ impl ActiveTurn {
 #[derive(Debug, Clone)]
 pub(crate) struct BackgroundTask {
     pub id: String,
+    pub kind: String,
+    pub description: String,
 }
 
 pub(crate) struct Runtime {
@@ -390,6 +396,7 @@ pub(crate) struct State {
     pub running: bool,
     pub threads: HashMap<String, Runtime>,
     pub released: HashMap<String, ThreadConfig>,
+    pub lost_work: HashMap<String, closing::LostWork>,
     pub starting_turns: HashSet<String>,
     pub taken_prompts: HashMap<String, SharedPromptIds>,
     pub subagent_cards: HashMap<String, subagent_cards::SubagentCards>,
@@ -416,6 +423,7 @@ pub(crate) struct Inner {
     /// for the one before it, so one session never gets two queries.
     pub openings: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) idle_release: Mutex<idle_release::IdleRelease>,
+    pub(crate) stall_limits: Mutex<StallLimits>,
     /// The app's answers that the CLI's tool calls wait for (`item/tool/call` server requests), by request id.
     pub(crate) server_requests: codebot_tools::Pending,
 }
@@ -423,6 +431,25 @@ pub(crate) struct Inner {
 #[derive(Clone)]
 pub struct ClaudeAgentClient {
     inner: Arc<Inner>,
+}
+
+/// While it lives, a turn of the thread starts, and the idle release leaves its process alone.
+struct StartingTurn {
+    inner: Arc<Inner>,
+    thread_id: String,
+}
+
+impl StartingTurn {
+    fn new(inner: &Arc<Inner>, thread_id: &str) -> Self {
+        inner.lock().starting_turns.insert(thread_id.to_string());
+        Self { inner: inner.clone(), thread_id: thread_id.to_string() }
+    }
+}
+
+impl Drop for StartingTurn {
+    fn drop(&mut self) {
+        self.inner.lock().starting_turns.remove(&self.thread_id);
+    }
 }
 
 impl Inner {
@@ -582,6 +609,7 @@ impl ClaudeAgentClient {
             running: false,
             threads: HashMap::new(),
             released: HashMap::new(),
+            lost_work: HashMap::new(),
             starting_turns: HashSet::new(),
             taken_prompts: HashMap::new(),
             subagent_cards: HashMap::new(),
@@ -605,6 +633,7 @@ impl ClaudeAgentClient {
             serials: AtomicU64::new(1),
             openings: Mutex::new(HashMap::new()),
             idle_release: Mutex::default(),
+            stall_limits: Mutex::default(),
             server_requests: codebot_tools::Pending::default(),
         };
         (Self { inner: Arc::new(inner) }, rx)
@@ -616,6 +645,10 @@ impl ClaudeAgentClient {
 
     pub fn set_idle_release(&self, times: IdleRelease) {
         *self.inner.idle_release.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = times;
+    }
+
+    pub fn set_stall_limits(&self, limits: StallLimits) {
+        *self.inner.stall_limits.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = limits;
     }
 
     pub fn running(&self) -> bool {
@@ -631,6 +664,7 @@ impl ClaudeAgentClient {
             let mut state = self.inner.lock();
             state.running = false;
             state.released.clear();
+            state.lost_work.clear();
             let ids: Vec<String> = state.threads.keys().cloned().collect();
             for id in ids {
                 turn::stop_background_cards(&self.inner.emitter, &mut state, &id);
@@ -640,6 +674,51 @@ impl ClaudeAgentClient {
         for query in queries {
             query.close();
         }
+        codebot_tools::drop_all(&self.inner);
+    }
+
+    /// `releaseThread(threadId, resumes)`: ends the process of a chat; see [`closing::release_thread`].
+    pub fn release_thread(&self, thread_id: &str, resumes: bool) {
+        closing::release_thread(&self.inner, &mut self.inner.lock(), thread_id, resumes);
+    }
+
+    /// `releaseIdleThreads()`: ends the process of each chat that has no work.
+    pub fn release_idle_threads(&self) {
+        idle_release::release_idle(&self.inner);
+    }
+
+    /// `wakeAfterLostWork(threadId)`: the chat goes on in a new process, with a note about the background work that ended with
+    /// the old one.
+    pub async fn wake_after_lost_work(&self, thread_id: &str) -> Result<(), ClaudeFailure> {
+        let lost = {
+            let mut state = self.inner.lock();
+            let lost = state.lost_work.remove(thread_id);
+            let released = state.running && state.released.contains_key(thread_id) && !state.threads.contains_key(thread_id);
+            lost.filter(|_| released)
+        };
+        let Some(lost) = lost else { return Ok(()) };
+        let _starting = StartingTurn::new(&self.inner, thread_id);
+        self.wake(thread_id).await?;
+        let mut state = self.inner.lock();
+        let Some(runtime) = state.threads.get_mut(thread_id).filter(|runtime| runtime.active_turn.is_none()) else {
+            return Ok(());
+        };
+        runtime.ended_task_turns.extend(lost.origins);
+        let turn_id = new_uuid();
+        turn::begin_turn(&self.inner.emitter, runtime, &turn_id, true);
+        take_prompt(&runtime.prompt_ids, &turn_id);
+        let message = json!({
+            "type": "user",
+            "message": {"role": "user", "content": closing::lost_work_note(&lost.tasks)},
+            "parent_tool_use_id": null,
+            "uuid": turn_id,
+            "session_id": thread_id,
+        });
+        if let Some(turn) = runtime.active_turn.as_mut() {
+            turn.prompt = Some(Prompt { requested_id: None, message: message.clone(), retries: 0 });
+            turn.message_ids.insert(turn_id);
+        }
+        runtime.query.push(message).map_err(other)
     }
 
     pub fn notify(&self) {}
@@ -662,7 +741,8 @@ impl ClaudeAgentClient {
     }
 
     pub fn holds_background_work(&self, thread_id: &str) -> bool {
-        self.inner.lock().threads.get(thread_id).is_some_and(|runtime| runtime.background_tasks > 0)
+        let state = self.inner.lock();
+        state.threads.get(thread_id).is_some_and(|runtime| runtime.background_tasks > 0 || runtime.awaits_result_turn)
     }
 
     pub fn wakes_after_background_work(&self, thread_id: &str) -> bool {
@@ -728,13 +808,10 @@ impl ClaudeAgentClient {
             }
             "turn/start" => {
                 let thread_id = options::str_param(&params, "threadId").ok_or_else(|| other("threadId is required."))?.to_string();
-                self.inner.lock().starting_turns.insert(thread_id.clone());
-                let result = match self.wake(&thread_id).await {
-                    Ok(()) => self.open_turn(&thread_id, &params).await,
-                    Err(failure) => Err(failure),
-                };
-                self.inner.lock().starting_turns.remove(&thread_id);
-                result
+                let _starting = StartingTurn::new(&self.inner, &thread_id);
+                self.inner.lock().lost_work.remove(&thread_id);
+                self.wake(&thread_id).await?;
+                self.open_turn(&thread_id, &params).await
             }
             "turn/steer" => self.steer_turn(&params),
             "turn/interrupt" => self.interrupt_turn(&params).await,
@@ -1069,30 +1146,21 @@ impl ClaudeAgentClient {
     async fn resume_thread(&self, thread_id: &str, config: ThreadConfig) -> Result<(), ClaudeFailure> {
         let gate = self.opening(thread_id);
         let _opening = gate.lock().await;
-        let closed = {
+        {
             let mut state = self.inner.lock();
-            // No query of the thread runs: the session opens below, so the state guard is not held across an await.
-            match state.threads.get(thread_id) {
-                None => None,
-                Some(current) => {
-                    if current.config.same(&config, true) {
-                        return Ok(());
-                    }
-                    if current.active_turn.is_some() {
-                        return Err(other(source_text("error.provider.claudeTurnActive", &[])));
-                    }
-                    if current.config.same(&config, false) {
-                        return Ok(());
-                    }
-                    tracing::info!(thread_id, reason = "configuration-change", "Restarting a Claude query.");
-                    // The old process ends with its background subagents: they must not stay "running".
-                    turn::stop_background_cards(&self.inner.emitter, &mut state, thread_id);
-                    state.threads.remove(thread_id)
+            if let Some(current) = state.threads.get(thread_id) {
+                if current.config.same(&config, true) {
+                    return Ok(());
                 }
+                if current.active_turn.is_some() {
+                    return Err(other(source_text("error.provider.claudeTurnActive", &[])));
+                }
+                if current.config.same(&config, false) {
+                    return Ok(());
+                }
+                tracing::info!(thread_id, reason = "configuration-change", "Restarting a Claude query.");
+                closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false);
             }
-        };
-        if let Some(runtime) = closed {
-            runtime.query.close();
         }
         self.start_thread(thread_id, config, true).await
     }
@@ -1222,6 +1290,7 @@ impl ClaudeAgentClient {
         let id = thread_id.to_string();
         tokio::spawn(turn::consume(inner, id.clone(), serial, outputs));
         tokio::spawn(idle_release::watch(self.inner.clone(), id.clone(), serial));
+        tokio::spawn(stall::watch(self.inner.clone(), id.clone(), serial));
         if !skipped.is_empty() {
             tokio::spawn(idle_release::watch_cloud_files(self.inner.clone(), id.clone(), serial, skipped));
         }
@@ -1443,17 +1512,11 @@ impl ClaudeAgentClient {
     /// runs on until the app quits.
     fn close_agent(&self, agent_id: &str) {
         let of_agent = |config: &ThreadConfig| config.agent_id.as_deref() == Some(agent_id);
-        let closed: Vec<Runtime> = {
-            let mut state = self.inner.lock();
-            state.released.retain(|_, config| !of_agent(config));
-            let ids: Vec<String> = state.threads.iter().filter(|(_, rt)| of_agent(&rt.config)).map(|(id, _)| id.clone()).collect();
-            for id in &ids {
-                turn::stop_background_cards(&self.inner.emitter, &mut state, id);
-            }
-            ids.iter().filter_map(|id| state.threads.remove(id)).collect()
-        };
-        for runtime in closed {
-            runtime.query.close();
+        let mut state = self.inner.lock();
+        let open = state.threads.iter().map(|(id, runtime)| (id, &runtime.config));
+        let ids: Vec<String> = open.chain(&state.released).filter(|(_, config)| of_agent(config)).map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            closing::release_thread(&self.inner, &mut state, &id, false);
         }
     }
 
