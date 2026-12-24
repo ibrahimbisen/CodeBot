@@ -1227,6 +1227,11 @@
   gap: var(--codebot-space-2);
 }
 
+.crm-suggestion-title > .crm-card-title {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .crm-suggestion-icon {
   width: var(--codebot-icon-sm);
   height: var(--codebot-icon-sm);

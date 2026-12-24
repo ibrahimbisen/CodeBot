@@ -550,6 +550,14 @@
     box-shadow var(--codebot-duration-hover) ease;
 }
 
+@media (pointer: fine) {
+  .ui-input,
+  .ui-textarea,
+  .ui-native-select {
+    font-size: var(--codebot-text-md);
+  }
+}
+
 :where(.ui-input, .ui-native-select)[data-size="sm"] {
   height: var(--codebot-control-sm);
   padding-inline: var(--codebot-space-2);
