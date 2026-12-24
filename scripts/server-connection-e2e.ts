@@ -7,7 +7,17 @@
 // Environment: CODEBOT_E2E_SHELL_BIN (the app), CODEBOT_REMOTE_API_DIR (the Signal code), SC_NO_CLIENT=1 (no second app),
 // CODEBOT_TEAM_CLIENT_SOURCE (the `packages/team-client/src` of another release, for the page of the peers).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
 import type { TeamProtocolV2Json } from "@codebot/contracts/team-protocol/v2";
@@ -805,14 +815,22 @@ async function signOutAndIn(): Promise<void> {
 /** The agent service of the host stands still (it reads a pipe that nobody writes): the other computers hear it. */
 async function agentsThatStandStill(): Promise<void> {
   const who = "Ann Admin";
-  const pipe = join(world.host.dir, "user-data", "slash-commands.json");
-  const agents = async () =>
-    Promise.race([
-      world.ask(who, "GET", "/v1/agents").then((answer) => answer.status ?? 0),
-      sleep(8_000).then(() => -1),
+  const pipe = join(world.host.dir, "user-data", "codebot-memory-review-v1.json");
+  const silence = "no answer in 8 seconds";
+  const loaded = "the list came";
+  let last = "";
+  const agents = async () => {
+    last = await Promise.race([
+      world
+        .connect(who)
+        .then((link) => (link.ok ? world.ask(who, "GET", "/v1/agents") : link))
+        .then((answer) => (answer.ok ? loaded : (answer.error ?? "refused"))),
+      sleep(8_000).then(() => silence),
     ]);
-  const reaches = (what: string, status: number, ms: number) =>
-    until(what, agents, (found) => found === status, ms).then(
+    return last;
+  };
+  const reaches = (what: string, wanted: string, ms: number) =>
+    until(what, agents, (found) => found.includes(wanted), ms).then(
       () => true,
       () => false,
     );
@@ -826,10 +844,12 @@ async function agentsThatStandStill(): Promise<void> {
       `async () => window.codebot.agent.createAgent({ name: "Still", description: "Test", avatarSeed: "still", avatarHue: null, avatarColor: null, initialMessage: "hello", provider: "claude", model: "claude-haiku-5-5" }, "local")`,
     )
     .catch(() => undefined);
-  checks.add("the agents of the host stand still", await reaches("no answer", -1, 60_000));
-  checks.add("the other computers get a refusal at once", await reaches("the refusal", 503, 180_000));
-  const refused = await world.ask(who, "GET", "/v1/agents");
-  checks.add("the refusal names the restart", JSON.stringify(refused).includes("Restart CodeBot"), refused);
+  checks.add("the agents of the host stand still", await reaches("no answer", silence, 60_000), last);
+  checks.add(
+    "the other computers get a refusal at once that names the restart",
+    await reaches("the refusal", "Restart CodeBot", 180_000),
+    last,
+  );
   const people = await world.ask(who, "GET", "/v1/team/members");
   checks.add("the people of the host still load", people.status === 200, people.status);
   if (world.client) {
@@ -844,8 +864,11 @@ async function agentsThatStandStill(): Promise<void> {
       .catch(() => undefined);
     checks.add("the Mac client says that the agents do not answer", seen !== "");
   }
-  writeFileSync(pipe, "{}");
-  checks.add("the agents answer again, and so does the host", await reaches("the answer", 200, 120_000));
+  const writer = openSync(pipe, "r+");
+  rmSync(pipe);
+  writeSync(writer, "{}");
+  closeSync(writer);
+  checks.add("the agents answer again, and so does the host", await reaches("the answer", loaded, 120_000), last);
 }
 
 async function soak(): Promise<void> {
