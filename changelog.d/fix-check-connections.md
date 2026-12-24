@@ -74,5 +74,11 @@
 - On a network that loses some packets, the picture of a remote computer no longer stops for one or two seconds.
 - You can add a folder to a project on a joined computer. Before, this always gave the error "File not granted. Drop or
   choose the file again."
+- The Checker works for an agent on a joined computer. Before, its list stayed empty, and "Start checker" gave an
+  error.
 - An agent on another computer hears when you press "I’m done" but no sign-in reached that computer. Before, it went
   on as if you were signed in.
+- An agent on a joined computer keeps its avatar color and chat color when you change its picture, and a copy of it has
+  them at once. Before, they were gone until the list of the agents was read again.
+- A side question (BTW) to an agent on a joined computer gets its answer. Before, it always said that the agent did not
+  reply.
