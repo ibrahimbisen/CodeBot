@@ -61,3 +61,4 @@
 - A file of more than about 12 MB that you add to a chat with the + button gets in. Before, the app said that the
   frame was too large.
 - A voice recording of more than about six minutes becomes text. Before, the app lost it with an error.
+- The display stays on while an agent uses your computer. Before, it went off and the agent stopped.
