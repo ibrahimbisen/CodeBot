@@ -14,11 +14,12 @@
 //! bridge messages and every other call from it is refused.
 //!
 //! Known gaps (see `69bec9a41:docs/rust-migration/status/auth-b.md`): WKWebView has no per-request filter, so
-//! `allows_request` (the public-network rule) is not applied to network requests; the main frame flag of a
-//! navigation and the focus of a page are not known; a renderer crash is not reported; the main window's zoom is 1;
+//! `allows_request` (the public-network rule) is not applied to network requests; the focus of a page is not known; a
+//! renderer crash is not reported; the main window's zoom is 1;
 //! Windows serves custom schemes as `http://codebot-live.localhost`, so the per-page hosts do not work there yet;
 //! previews are drawn on macOS only.
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
@@ -37,6 +38,7 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Webview, WebviewBu
 
 #[cfg(target_os = "macos")]
 mod macos;
+mod page_dialogs;
 pub mod page_windows;
 
 /// The labels of the page and preview web views. [`guard`] refuses their calls.
@@ -47,6 +49,7 @@ pub const SCHEME: &str = "codebot-live";
 const MAIN_LABEL: &str = crate::shell::MAIN_LABEL;
 const BRIDGE: &str = include_str!("bridge.js");
 const KIND_MARK: &str = "__CODEBOT_LIVE_KIND__";
+const DIALOGS_MARK: &str = "__CODEBOT_LIVE_DIALOGS__";
 const MESSAGE_CHANNEL: &str = "codebot-live-page:message";
 const LINK_CHANNEL: &str = "codebot-live-page:link";
 const INPUT_CHANNEL: &str = "codebot-live-page:input";
@@ -252,6 +255,35 @@ fn with_seed(body: &[u8], seed: &Value) -> Option<Vec<u8>> {
     Some(format!("{}{script}{}", &html[..at], &html[at..]).into_bytes())
 }
 
+fn download_part(place: &Path) -> Option<PathBuf> {
+    let folder = std::env::temp_dir().join(format!("codebot-live-download-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&folder).ok()?;
+    Some(folder.join(place.file_name()?))
+}
+
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::rename(from, to).or_else(|_| std::fs::copy(from, to).map(drop))
+}
+
+async fn keep_download(app: AppHandle, part: PathBuf, place: PathBuf, success: bool) {
+    if success {
+        let options = serde_json::json!({ "defaultPath": place });
+        let kept = match crate::effects::choose_save_file(&app, &options).await {
+            Ok(Some(target)) => move_file(&part, Path::new(&target)).map_err(|error| error.to_string()),
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = kept {
+            tracing::warn!(%error, "a download of a live page was not saved");
+        }
+    } else {
+        tracing::warn!("a download of a live page stopped");
+    }
+    if let Some(folder) = part.parent() {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}
+
 struct TauriViews {
     app: AppHandle,
     label: String,
@@ -288,9 +320,12 @@ impl NativeViews for TauriViews {
         let host = host_of(origin)?;
         let label = format!("{LABEL_PREFIX}{host}");
         let started = Arc::new(AtomicBool::new(false));
-        let script = BRIDGE.replace(KIND_MARK, if kind == PageKind::App { "app" } else { "doc" });
+        let script = BRIDGE
+            .replace(KIND_MARK, if kind == PageKind::App { "app" } else { "doc" })
+            .replace(DIALOGS_MARK, if cfg!(target_os = "macos") { "on" } else { "off" });
         let (navigation, opening, downloading) = (Arc::clone(&events), Arc::clone(&events), Arc::clone(&events));
         let loading = Arc::clone(&started);
+        let download = Mutex::new(None::<(PathBuf, PathBuf)>);
         let builder = WebviewBuilder::new(&label, WebviewUrl::External(url::Url::parse("about:blank").ok()?))
             .initialization_script(script)
             .incognito(true)
@@ -301,25 +336,31 @@ impl NativeViews for TauriViews {
                 if !loading.load(Ordering::SeqCst) {
                     return url.as_str() == "about:blank";
                 }
-                navigation.will_navigate(url.as_str(), true, false) == Navigation::Allow
+                let main_frame = !crate::features::navigation::in_sub_frame();
+                navigation.will_navigate(url.as_str(), main_frame, false) == Navigation::Allow
             })
             .on_new_window(move |url, _features| {
                 opening.new_window(url.as_str());
                 NewWindowResponse::Deny
             })
-            .on_download(move |_webview, event| match event {
+            .on_download(move |webview, event| match event {
                 DownloadEvent::Requested { url, destination } => {
-                    let name = url.path_segments().and_then(|mut parts| parts.next_back()).unwrap_or("").to_owned();
-                    match downloading.download(url.as_str(), &name, 0) {
-                        Some(path) => {
-                            *destination = path;
-                            true
-                        }
-                        None => false,
-                    }
+                    let name = destination.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                    let Some(place) = downloading.download(url.as_str(), &name, 0) else { return false };
+                    let Some(part) = download_part(&place) else {
+                        downloading.download_done();
+                        return false;
+                    };
+                    destination.clone_from(&part);
+                    *download.lock().unwrap_or_else(PoisonError::into_inner) = Some((part, place));
+                    true
                 }
-                DownloadEvent::Finished { .. } => {
+                DownloadEvent::Finished { success, .. } => {
                     downloading.download_done();
+                    let finished = download.lock().unwrap_or_else(PoisonError::into_inner).take();
+                    if let Some((part, place)) = finished {
+                        tauri::async_runtime::spawn(keep_download(webview.app_handle().clone(), part, place, success));
+                    }
                     true
                 }
                 _ => false,
@@ -337,6 +378,8 @@ impl NativeViews for TauriViews {
             return None;
         };
         let _ = webview.hide();
+        #[cfg(target_os = "macos")]
+        page_dialogs::allow(&webview);
         Some(Arc::new(TauriView { host, webview, started, visible: AtomicBool::new(false) }))
     }
 
@@ -390,7 +433,7 @@ impl NativeViews for TauriViews {
         }
     }
 
-    fn downloads_folder(&self) -> Option<std::path::PathBuf> {
+    fn downloads_folder(&self) -> Option<PathBuf> {
         self.app.path().download_dir().ok()
     }
 
@@ -533,6 +576,8 @@ impl NativeView for TauriView {
 
     fn close(&self) {
         registry().pages.remove(&self.host);
+        #[cfg(target_os = "macos")]
+        page_dialogs::forget(self.webview.label());
         let _ = self.webview.close();
     }
 }
@@ -595,7 +640,8 @@ mod tests {
             assert!(preload.contains(&format!("function {name}(")), "{name}");
             assert!(BRIDGE.contains(&format!("function {name}(")), "{name}");
         }
-        assert!(BRIDGE.contains(KIND_MARK));
+        assert!(BRIDGE.contains(KIND_MARK) && BRIDGE.contains(DIALOGS_MARK));
+        assert!(BRIDGE.contains(page_dialogs::ALERT) && BRIDGE.contains(page_dialogs::CONFIRM));
         for channel in [MESSAGE_CHANNEL, LINK_CHANNEL, INPUT_CHANNEL] {
             assert!(BRIDGE.contains(channel), "{channel}");
         }
@@ -648,6 +694,18 @@ mod tests {
 
     fn call(channel: &str, value: Value) -> Value {
         json!({"channel": channel, "args": [value]})
+    }
+
+    #[test]
+    fn a_download_waits_in_its_own_folder_until_it_has_a_place() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = folder.path().join("report.csv");
+        let part = download_part(&place).unwrap();
+        assert_eq!(part.file_name(), place.file_name());
+        std::fs::write(&part, "a").unwrap();
+        move_file(&part, &place).unwrap();
+        assert_eq!(std::fs::read_to_string(&place).unwrap(), "a");
+        std::fs::remove_dir(part.parent().unwrap()).unwrap();
     }
 
     #[test]

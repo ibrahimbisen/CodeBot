@@ -2,6 +2,7 @@
 (() => {
   if (window.top !== window) return;
   const KIND = "__CODEBOT_LIVE_KIND__";
+  const DIALOGS = "__CODEBOT_LIVE_DIALOGS__";
   const MESSAGE_LIMIT = 48000000;
   const LINK_LIMIT = 2048;
   const TYPES = ["storage", "local", "idle", "ready", "save", "error", "too-large"];
@@ -365,6 +366,10 @@
       true,
     );
   }
+  const nativePrompt = window.prompt;
+  const ask = (kind, message) => DIALOGS === "on" && nativePrompt.call(window, kind, String(message ?? "")) !== null;
+  window.alert = (message) => void ask("codebot-live-page:alert", message);
+  window.confirm = (message) => ask("codebot-live-page:confirm", message);
   // WebKit: `window.webkit.messageHandlers.ipc` carries the Tauri IPC, so the doc bridge keeps it.
   function installWebKitDocBridge(post) {
     const handlers = window.webkit && window.webkit.messageHandlers;

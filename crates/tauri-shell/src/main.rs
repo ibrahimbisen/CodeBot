@@ -550,7 +550,7 @@ fn main() {
     builder = builder.plugin(features::single_instance::plugin());
     builder = builder.plugin(tauri_plugin_deep_link::init());
     builder = builder.plugin(tauri_plugin_dialog::init());
-    builder = builder.plugin(tauri_plugin_opener::init());
+    builder = builder.plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build());
     // The app's `codebot-*://` schemes for files, pictures and logos (SHELL-FEAT; on with CODEBOT_TAURI_PROTOCOLS=1).
     builder = features::protocols::register(builder);
     // The `codebot-live` scheme of the live pages (off unless CODEBOT_TAURI_LIVE_PAGES=1).
