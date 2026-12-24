@@ -41,3 +41,4 @@
 - Settings shows at once who controls your computer now.
 - Remote control says clearly when your role does not permit it. Before, it said that the owner declined.
 - Remote control connects again after your own computer was asleep. Before, it gave up.
+- The Vault of a joined computer shows changes at once. Before, you had to open the page again.

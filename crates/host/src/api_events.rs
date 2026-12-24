@@ -201,6 +201,7 @@ fn optional_event_capability(kind: &str) -> Option<&'static str> {
         "routine-flows-changed" => "routine-flows-v1",
         "skills-changed" => "skills-events-v1",
         "usage-credits-changed" => "usage-credits-v1",
+        "vault-changed" => "vault-v1",
         "workflows-changed" => "workflows-v1",
         "workflow-folders-changed" => "workflow-folders-v1",
         _ => return None,
@@ -1098,6 +1099,13 @@ mod tests {
     }
 
     #[test]
+    fn a_joined_computer_that_reads_the_vault_hears_its_changes() {
+        let changed = json!({ "type": "vault-changed" });
+        assert_eq!(sent(&changed, &["vault-v1"]), Some(changed.clone()));
+        assert_eq!(sent(&changed, &[]), None);
+    }
+
+    #[test]
     fn a_joined_client_gets_the_state_of_a_thread() {
         let running = sent(&tasks_changed("running", Value::Null), &["open-providers-v1", TASKS_CAPABILITY]).expect("an event");
         assert_eq!(running["type"], json!("agent-tasks-changed"));
@@ -1240,7 +1248,6 @@ mod tests {
             "codebot-credits-changed",
             "sidebar-pins-changed",
             "subagent-failed",
-            "vault-changed",
         ];
         assert_eq!(dropped, by_design, "an event type of the scope rules that the encoder drops, and that no route sends by itself");
     }
