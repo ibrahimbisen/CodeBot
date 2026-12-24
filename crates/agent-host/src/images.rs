@@ -96,8 +96,13 @@ fn item_aspect_ratio(item: &Value) -> Option<&str> {
     value.as_str().filter(|ratio| matches!(*ratio, "square" | "portrait" | "landscape"))
 }
 
+/// `imageGenerationUsageLimited(item)`.
+pub fn usage_limited(item: &Value) -> bool {
+    item.get("failure").and_then(|failure| get_string(failure, "type")) == Some("usageLimitExceeded")
+}
+
 /// `imageGenerationFailure(item)`.
-fn item_failure(item: &Value) -> Option<String> {
+pub fn item_failure(item: &Value) -> Option<String> {
     let failure = item.get("failure").filter(|failure| failure.is_object());
     failure
         .and_then(|failure| get_string(failure, "message"))

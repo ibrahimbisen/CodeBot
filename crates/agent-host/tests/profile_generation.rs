@@ -131,7 +131,7 @@ async fn generation_replays_the_ts_cases() {
         let outcome = run_text(&fake, &prompt, cancelled, Duration::from_secs(10)).await;
         let (ok, error, limit) = match outcome {
             Err(GenerationFailure::UsageLimit { resets_at, message }) => (None, Some(message), Some(resets_at)),
-            Err(GenerationFailure::Failed(message)) => (None, Some(message), None),
+            Err(GenerationFailure::Failed(message) | GenerationFailure::Refused { message, .. }) => (None, Some(message), None),
             Ok(answer) if profile => match generation::decode_answer(&answer, &sections) {
                 Ok(draft) => (Some(Value::Object(draft)), None, None),
                 Err(failure) => (None, Some(failure.message().to_string()), None),

@@ -123,7 +123,7 @@ pub async fn draft(host: &Arc<AgentHost>, input: &GitTextInput) -> AgentResult<V
         .await
         .map_err(|error| match error {
             GenerationFailure::UsageLimit { .. } => AgentError::text("error.provider.usageLimitReached"),
-            GenerationFailure::Failed(_) => AgentError::text("error.agent.gitTextFailed"),
+            GenerationFailure::Failed(_) | GenerationFailure::Refused { .. } => AgentError::text("error.agent.gitTextFailed"),
         })?;
     decode(&answer, input)
 }

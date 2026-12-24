@@ -74,10 +74,11 @@ fn texts(page: &Value) -> Vec<String> {
 
 /// The revision of "c1" once the work that a send starts in a chat of agents has stopped changing it.
 async fn settled_revision(host: &Arc<AgentHost>) -> i64 {
-    let mut last = -1;
-    for _ in 0..50 {
+    let (mut last, mut same) = (-1, 0);
+    for _ in 0..100 {
         let now = store(host).channel("c1").unwrap()["revision"].as_i64().unwrap();
-        if now == last {
+        same = if now == last { same + 1 } else { 0 };
+        if same == 5 {
             return now;
         }
         last = now;

@@ -184,6 +184,7 @@ fn failure(error: ClaudeFailure) -> ClientFailure {
         }
         ClaudeFailure::TurnActive => ClientFailure::TurnActive(ClaudeFailure::TurnActive.to_string()),
         ClaudeFailure::MissingSession(id) => ClientFailure::MissingSession(ClaudeFailure::MissingSession(id).to_string()),
+        ClaudeFailure::ModelLimited(message) => ClientFailure::ModelLimited(message),
         ClaudeFailure::Rpc { code, message } => ClientFailure::Rpc { code, message, data: None },
         other => ClientFailure::Other(other.to_string()),
     }
@@ -296,6 +297,10 @@ impl RuntimeClient for ClaudeRuntimeClient {
 
     fn image_input(&self, _external_thread_id: &str) -> bool {
         codebot_claude::agent::IMAGE_INPUT
+    }
+
+    fn structured_output(&self) -> bool {
+        true
     }
 
     async fn holds_background_work(&self, thread_id: &str) -> Result<bool, ClientFailure> {

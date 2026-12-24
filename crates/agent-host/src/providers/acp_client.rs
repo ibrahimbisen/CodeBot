@@ -128,6 +128,8 @@ pub struct SpecExtras {
     pub cursor: Option<CursorAccount>,
     /// `savedKeyRefusedMessage`.
     pub key_refused_message: Option<String>,
+    /// `mediaGeneration`: a one-shot client that makes a picture or a video (Grok).
+    pub media_generation: bool,
 }
 
 /// The OpenCode readers and the custom endpoints of the OpenCode harness.
@@ -534,8 +536,10 @@ fn facade_failure(error: ClientError, method: &str, label: &str) -> ClientFailur
         }
         ClientError::Rpc(RpcError::TimedOut(message)) => ClientFailure::TimedOut(message),
         ClientError::SessionBusy | ClientError::AcpSessionBusy(_) => {
-            ClientFailure::TurnActive(text_with("error.provider.acpSessionBusy", &[("provider", Param::Text(label))]))
+            ClientFailure::SessionBusy(text_with("error.provider.acpSessionBusy", &[("provider", Param::Text(label))]))
         }
+        ClientError::SettingsConflict(message) => ClientFailure::SettingsConflict(message),
+        ClientError::ModelNotOffered(message) => ClientFailure::ModelNotOffered(message),
         ClientError::TurnActive(_) => ClientFailure::TurnActive(format!("{label} is in a turn that it started itself.")),
         ClientError::SignIn(message) => ClientFailure::SignIn(message),
         ClientError::Rpc(RpcError::ProcessExit { message, detail }) => ClientFailure::ProcessExit { message, detail },
@@ -1113,6 +1117,7 @@ impl AcpFacadeRuntimeClient {
                 )
             }),
             profile_generation: spec.profile_generation,
+            media_generation: spec.extras.media_generation,
             confined: spec.confine.is_some(),
             label: spec.label.clone(),
             additional_models: spec.extras.additional_models.clone(),
@@ -1724,6 +1729,44 @@ pub fn create_profile(
     })
 }
 
+/// `GROK_NON_MEDIA_TOOLS`: the tools that a client for pictures and videos does not get.
+const GROK_NON_MEDIA_TOOLS: [&str; 22] = [
+    "run_terminal_command",
+    "read_file",
+    "search_replace",
+    "write",
+    "list_dir",
+    "grep",
+    "kill_command_or_subagent",
+    "get_command_or_subagent_output",
+    "todo_write",
+    "scheduler_create",
+    "scheduler_delete",
+    "scheduler_list",
+    "monitor",
+    "search_tool",
+    "use_tool",
+    "workflow",
+    "enter_plan_mode",
+    "exit_plan_mode",
+    "ask_user_question",
+    "send_feedback",
+    "web_search",
+    "web_fetch",
+];
+
+/// `createMediaClient` of the Grok driver: a one-shot client whose only tools make pictures and videos.
+pub fn create_grok_media(cli: &cli::CliInfo, request_timeout: Duration, context: &dyn ProviderContext) -> Option<Arc<dyn RuntimeClient>> {
+    facade_spec_for("grok", cli, request_timeout, context, true).map(|mut spec| {
+        let denied = GROK_NON_MEDIA_TOOLS.iter().chain(&["mcp__*"]).flat_map(|tool| ["--deny", tool]);
+        let options = ["--no-auto-update", "--no-subagents", "--disable-web-search"];
+        spec.args = options.into_iter().chain(denied).chain(["agent", "stdio"]).map(str::to_string).collect();
+        spec.profile_generation = true;
+        spec.extras.media_generation = true;
+        Arc::new(AcpFacadeRuntimeClient::new(spec)) as Arc<dyn RuntimeClient>
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1801,7 +1844,11 @@ mod tests {
         );
         assert_eq!(timeout.message(), "kimi request timed out: model/list");
         let busy = facade_failure(ClientError::SessionBusy, "turn/start", "kimi");
-        assert_eq!(busy.message(), "kimi still finishes a stopped turn. Try again in a moment.");
+        assert_eq!(busy, ClientFailure::SessionBusy("kimi still finishes a stopped turn. Try again in a moment.".into()));
+        let conflict = facade_failure(ClientError::SettingsConflict("x".into()), "turn/start", "OpenCode");
+        assert_eq!(conflict, ClientFailure::SettingsConflict("x".into()));
+        let not_offered = facade_failure(ClientError::ModelNotOffered("x".into()), "turn/start", "Cursor");
+        assert_eq!(not_offered, ClientFailure::ModelNotOffered("x".into()));
         let refused = facade_failure(ClientError::SignIn("The key is refused.".into()), "initialize", "Gemini");
         assert_eq!(refused, ClientFailure::SignIn("The key is refused.".into()));
         let active = facade_failure(ClientError::TurnActive("x".into()), "turn/start", "kimi");

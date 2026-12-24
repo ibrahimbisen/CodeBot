@@ -348,9 +348,6 @@ struct Inner {
     site_sign_in: std::sync::atomic::AtomicBool,
     /// Commands sent to every tab right after it is attached (user agent override, location shim): `(method, params)`.
     attach_commands: Mutex<Vec<(String, Value)>>,
-    /// Counts every change of a tab's address or title (the browser's `Target.targetCreated`/`targetInfoChanged`, a
-    /// title from the page): a title read that started before one of them is older than what it would overwrite.
-    info_seq: AtomicU64,
 }
 
 /// Chrome reports navigations (`Target.targetInfoChanged`, when the title is still the address) but sends no event when
@@ -391,6 +388,9 @@ const TITLE_SCRIPT: &str = r#"(() => {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', parsed, { once: true });
   else parsed();
 })()"#;
+
+const TITLE_READS: usize = 8;
+const PAGE_START_WAIT: Duration = Duration::from_secs(1);
 
 /// Chrome keeps at most this many characters of a title (`content::kMaxTitleChars`).
 const MAX_TITLE_CHARS: usize = 4 * 1024;
@@ -499,7 +499,6 @@ impl Browser {
             auth_answers: Mutex::default(),
             site_sign_in: false.into(),
             attach_commands: Mutex::default(),
-            info_seq: AtomicU64::new(0),
         });
         let rx = cdp.subscribe();
         let b = Browser { inner };
@@ -821,34 +820,31 @@ impl Browser {
 }
 
 /// Read the address and title of `target` from the browser (`Target.getTargetInfo`) and report a change (`TabUpdated`).
-/// A read that a navigation or a newer title overtook is dropped.
+/// A read that a navigation or a newer title overtook is made again.
 async fn refresh_infos(inner: std::sync::Weak<Inner>, target: String) {
-    let Some(i) = inner.upgrade() else { return };
-    let (cdp, seq) = (i.cdp.clone(), i.info_seq.load(Ordering::Relaxed));
-    drop(i);
-    let infos: Vec<TabInfo> = match cdp.send("Target.getTargetInfo", json!({"targetId": target}), None).await {
-        Ok(v) => vec![tab_info(&v["targetInfo"])],
-        Err(_) => return,
-    };
-    let Some(i) = inner.upgrade() else { return };
-    let mut changed = vec![];
-    {
-        let mut tabs = i.tabs.lock().unwrap();
-        if i.info_seq.load(Ordering::Relaxed) != seq {
-            return;
-        }
-        for info in infos {
-            let Some(known) = tabs.get_mut(&info.target_id) else { continue };
-            if known.url == info.url && known.title == info.title {
+    for _ in 0..TITLE_READS {
+        let Some(i) = inner.upgrade() else { return };
+        let Some(before) = i.tabs.lock().unwrap().get(&target).cloned() else { return };
+        let cdp = i.cdp.clone();
+        drop(i);
+        let Ok(read) = cdp.send("Target.getTargetInfo", json!({"targetId": target}), None).await else { return };
+        let info = tab_info(&read["targetInfo"]);
+        let Some(i) = inner.upgrade() else { return };
+        let changed = {
+            let mut tabs = i.tabs.lock().unwrap();
+            let Some(known) = tabs.get_mut(&target) else { return };
+            if (&known.url, &known.title) != (&before.url, &before.title) {
                 continue;
+            }
+            if (&known.url, &known.title) == (&info.url, &info.title) {
+                return;
             }
             known.url = info.url;
             known.title = info.title;
-            changed.push(known.clone());
-        }
-    }
-    for info in changed {
-        let _ = i.events.send(BrowserEvent::TabUpdated(info));
+            known.clone()
+        };
+        let _ = i.events.send(BrowserEvent::TabUpdated(changed));
+        return;
     }
 }
 
@@ -865,12 +861,29 @@ fn title_from_page(inner: &Arc<Inner>, target: String, title: &str) -> Option<St
         if known.title == title {
             return None;
         }
-        inner.info_seq.fetch_add(1, Ordering::Relaxed);
         known.title = title;
         known.clone()
     };
     let _ = inner.events.send(BrowserEvent::TabUpdated(changed));
     None
+}
+
+async fn requested_page_starts(sess: &Sess, frame: &str, mut events: broadcast::Receiver<Event>) {
+    let _ = sess.call("Runtime.evaluate", json!({"expression": "0"})).await;
+    let mut requested = false;
+    while requested || !events.is_empty() {
+        let event = match events.recv().await {
+            Ok(event) => event,
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(_) => return,
+        };
+        match event.method.as_str() {
+            _ if event.params["frameId"] != frame => {}
+            "Page.frameRequestedNavigation" => requested = event.params["disposition"] == "currentTab",
+            "Page.frameStartedNavigating" | "Page.frameStartedLoading" | "Page.frameClearedScheduledNavigation" => requested = false,
+            _ => {}
+        }
+    }
 }
 
 /// Start the title observer in a new isolated world of the top frame `frame` (`TITLE_SCRIPT`).
@@ -920,15 +933,12 @@ async fn pump(
                         .unwrap_or("")
                         .contains(HIDDEN_TAB_MARK) =>
             {
-                inner.info_seq.fetch_add(1, Ordering::Relaxed);
                 let info = tab_info(&p["targetInfo"]);
-                let created = inner
-                    .tabs
-                    .lock()
-                    .unwrap()
-                    .insert(info.target_id.clone(), info.clone())
-                    .is_none();
-                let _ = inner.events.send(if created {
+                let known = inner.tabs.lock().unwrap().insert(info.target_id.clone(), info.clone());
+                if known.as_ref().is_some_and(|known| known.url == info.url && known.title != info.title) {
+                    jobs.spawn(refresh_infos(Arc::downgrade(&inner), info.target_id.clone()));
+                }
+                let _ = inner.events.send(if known.is_none() {
                     BrowserEvent::TabCreated(info)
                 } else {
                     BrowserEvent::TabUpdated(info)
@@ -1714,9 +1724,15 @@ impl Tab {
         let mut dialog_rx = self.st.dialog.subscribe();
         let token = self.st.token.clone();
         let running = RunningInput::start(&self.st);
+        let (sess, frame, events) = (self.sess(), self.st.target_id.clone(), self.cdp().subscribe());
+        let input = async move {
+            fut.await?;
+            let _ = tokio::time::timeout(PAGE_START_WAIT, requested_page_starts(&sess, &frame, events)).await;
+            Res::Ok(())
+        };
         let mut task = tokio::spawn(async move {
             let _running = running;
-            tokio::select! { _ = token.cancelled() => Ok(()), r = fut => r }
+            tokio::select! { _ = token.cancelled() => Ok(()), r = input => r }
         });
         loop {
             if let Some(d) = dialog_rx.borrow_and_update().clone() {

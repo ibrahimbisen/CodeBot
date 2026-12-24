@@ -11,6 +11,8 @@ declare global {
   }
 }
 
+const UNDER_POINTER = "data-under-pointer";
+
 function ancestors(element: Element | null): Element[] {
   const chain: Element[] = [];
   for (let node = element; node; node = node.parentElement) chain.push(node);
@@ -39,10 +41,48 @@ function send(target: Element, type: string, options: PointerEventInit, bubbles 
   target.dispatchEvent(type.startsWith("pointer") ? new PointerEvent(type, event) : new MouseEvent(type, event));
 }
 
+function markHoverRules(rules: CSSRuleList): void {
+  for (const rule of rules) {
+    if (rule instanceof CSSStyleRule && rule.selectorText.includes(":hover")) {
+      rule.selectorText = rule.selectorText.replaceAll(":hover", `[${UNDER_POINTER}]`);
+    }
+    if ("cssRules" in rule && rule.cssRules instanceof CSSRuleList) markHoverRules(rule.cssRules);
+  }
+}
+
+function hoverMarks(): (target: Element | null) => void {
+  let markedSheets = 0;
+  let marked: Element[] = [];
+  return (target) => {
+    if (document.styleSheets.length !== markedSheets) {
+      markedSheets = document.styleSheets.length;
+      for (const sheet of document.styleSheets) markHoverRules(sheet.cssRules);
+    }
+    if (target === (marked[0] ?? null)) return;
+    const next = ancestors(target);
+    for (const element of marked) if (!next.includes(element)) element.removeAttribute(UNDER_POINTER);
+    for (const element of next) element.setAttribute(UNDER_POINTER, "");
+    marked = next;
+  };
+}
+
 export function installPointerForward(): void {
   let current: Element | null = null;
+  let mark: ((target: Element | null) => void) | undefined;
+  window.addEventListener(
+    "pointerover",
+    (event) => {
+      if (event.isTrusted && event.target instanceof Element) mark?.(event.target);
+    },
+    true,
+  );
+  document.documentElement.addEventListener("pointerleave", (event) => {
+    if (event.isTrusted) mark?.(null);
+  });
   window.__codebotOverlayPointer = (x, y, inside) => {
     const next = inside ? document.elementFromPoint(x, y) : null;
+    mark ??= hoverMarks();
+    mark(next);
     if (next !== current) {
       const left = ancestors(current);
       const entered = ancestors(next);

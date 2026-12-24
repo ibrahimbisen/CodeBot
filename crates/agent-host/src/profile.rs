@@ -13,11 +13,13 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 pub mod clients;
+pub mod flat_background;
 pub mod generation;
 pub mod git_text;
 pub mod service;
 pub mod side_question;
 pub mod workflow;
+pub mod workflow_error;
 
 pub const GENERATE_PROFILE: &str = "agent:generate-profile";
 pub const ASK_SIDE_QUESTION: &str = "agent:ask-side-question";

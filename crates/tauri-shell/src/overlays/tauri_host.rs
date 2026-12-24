@@ -640,7 +640,7 @@ impl Host for TauriHost<'_> {
 
     fn set_pointer_through(&self, label: &str, through: bool) {
         let Some(window) = self.window(label) else { return };
-        let _ = window.set_ignore_cursor_events(through);
+        let _ = window.set_ignore_cursor_events(through || !may_show());
         {
             let mut data = self.data.borrow_mut();
             if through {
