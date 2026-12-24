@@ -124,3 +124,4 @@
   messages of group chats, the workflows, the shared skills, the webhook routines and the choices of the members.
   Before, the export left these out and did not say so.
 - When you remove a member from a server, the notification choices and the pinned chats of this member are removed too.
+- The windows to save and to choose a transfer file have correct titles. Before, they showed internal names.
