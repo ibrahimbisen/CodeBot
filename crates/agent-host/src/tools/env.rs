@@ -80,6 +80,10 @@ pub trait ToolEnv {
     fn member_tool_check(&self, agent_id: &str, params: &Value) -> Res<Value> {
         Ok(params.clone())
     }
+    /// The files that an agent sends to another chat, as the app may open them.
+    fn sent_files<'a>(&'a self, agent_id: &'a str, paths: Vec<String>) -> Fut<'a, Vec<String>> {
+        Box::pin(async move { Ok(paths) })
+    }
 
     // ------------------------------------------------------------------ conversation (`ConversationRuntime`)
     fn agent_for_thread(&self, thread_id: &str) -> Res<Option<String>> {

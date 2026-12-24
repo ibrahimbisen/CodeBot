@@ -1759,9 +1759,12 @@ set on desktop and web. The role menu of each member row on the Members page set
 (Member or Admin, through the same confirmation as before) and the custom roles. The tab shows for the
 local server and for a joined server whose host advertises the capability to an owner or admin.
 
+The chat of a `view` agent shows a note in place of the message field, on desktop and web
+(`viewOnlyAgent` in `project-scope.ts`; `createMemberLevels` reads the levels). The Threads page offers
+such an agent for no new thread.
+
 Known limits:
 
-- The composer does not show that a `view` agent is read only; the host refuses the send.
 - `GET /v1/attachments/:id` does not check the agent of the attachment.
 - Channel messages of an agent that a member cannot see stay in the channel. A send to a channel does
   not check the levels of the agents in it; only a save that adds an agent checks `chat`.

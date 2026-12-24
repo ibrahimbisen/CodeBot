@@ -177,3 +177,12 @@
 - On a slow connection, the Library and the server settings show that they load. Before, they looked empty.
 - With "Reduce motion" on, the next date of a routine shows completely. Before, its end could be cut.
 - After you delete a routine, no error message shows. The history of a routine shows only its own runs.
+- In the web app, a chat that cannot load says why and has "Retry", and its message field no longer asks you to set up a
+  provider.
+- When a group chat cannot load, its title stays, and the message has a normal size and a "Retry" button.
+- In the web app, a page that needs time to load shows a sign. Before, it was empty.
+- A member of a server sees how much storage their agents use. Before, the storage page said "0 B" and "Nothing stored
+  yet", also when the agents had files.
+- When you can only read the chats of an agent, a note takes the place of the message field. Before, you could write a
+  message that the server refused. The Threads page offers only agents that you can give work to.
+- In the web app, the buttons of a sound file stay in one row. When a sound or a video cannot be played, its card says so.

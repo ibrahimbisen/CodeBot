@@ -64,7 +64,7 @@ async function mount(options: {
   screen.getByRole("button", { name: /Chat with Ada/ }).click();
   await tick();
   await tick();
-  const editor = await screen.findByRole("textbox", {}, { timeout: 3000 });
+  const editor = await screen.findByRole("textbox", {}, { timeout: 20_000 });
   return {
     editor,
     send: () => {

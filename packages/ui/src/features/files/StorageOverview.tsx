@@ -31,8 +31,8 @@ import {
   type StoredFileRow,
   sharePercent,
   sharePercentLabel,
+  shownStorageTotal,
   storageGroupTotals,
-  storageTotal,
 } from "./files-view";
 import { StorageUsageBar } from "./StorageUsageBar";
 
@@ -77,7 +77,8 @@ export function StorageOverview(props: StorageOverviewProps) {
     props.onDetailChange?.({ title: t("files.storage.allFiles"), back: () => setShowFiles(false) });
     return () => props.onDetailChange?.(null);
   });
-  const total = createMemo(() => storageTotal(props.breakdown));
+  const onlyAgents = () => !props.canManage && props.breakdown.length === 0;
+  const total = createMemo(() => shownStorageTotal(props.breakdown, props.agentUsage));
   const groups = createMemo(() => storageGroupTotals(props.breakdown, t));
   const removable = createMemo((): CleanupEntry[] => [
     ...props.breakdown.flatMap((entry) =>
@@ -142,7 +143,7 @@ export function StorageOverview(props: StorageOverviewProps) {
           <div class="storage-summary-heading">
             <div>
               <h3 id={`${headingId}-summary`} class="storage-summary-label">
-                {t("files.storage.codeBotOn", { host: props.hostName })}
+                {t(onlyAgents() ? "files.storage.agentsOn" : "files.storage.codeBotOn", { host: props.hostName })}
               </h3>
               <Show
                 when={props.state !== "scanning" || total() > 0}

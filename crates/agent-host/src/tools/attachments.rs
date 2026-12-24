@@ -265,6 +265,29 @@ pub(super) fn open_sources_in(
     Ok(sources)
 }
 
+/// The files that an agent sends to another agent or to a group chat, as the app may open them. The app has no limits,
+/// so an agent of a locked project sends copies of the files that it may read. The files of a member's agent are such
+/// copies already (`member_tools::check`).
+pub(super) async fn sent_files(host: &Arc<AgentHost>, agent_id: &str, paths: Vec<String>) -> Result<Vec<String>, String> {
+    if paths.is_empty() || host.member_of_agent(agent_id).is_some() {
+        return Ok(paths);
+    }
+    let (host, agent_id) = (Arc::clone(host), agent_id.to_string());
+    tokio::task::spawn_blocking(move || {
+        let locked = super::limits::of(&host, &agent_id)?.is_some_and(|limits| limits.hides_files());
+        if !locked && paths.iter().all(|path| Path::new(path).is_absolute()) {
+            return Ok(paths);
+        }
+        let sources = open_sources_in(&host, &agent_id, &paths, true)?;
+        if locked {
+            return super::member_tools::stage(&host, sources);
+        }
+        Ok(sources.into_iter().map(|source| source.path).collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// `#withoutTurnCopies(snapshot, turnId, staged)`: the new attachments and the ones the turn showed already.
 async fn without_turn_copies(host: &Arc<AgentHost>, snapshot: &Value, turn_id: &str, staged: Vec<Value>) -> (Vec<Value>, Vec<Value>) {
     let mailbox = host.mailbox();

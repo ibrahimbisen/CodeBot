@@ -206,7 +206,9 @@ pub async fn handle_codebot_tool(cx: &Cx<'_>, request: &ToolRequest, params: &Va
         }
         input.insert("text".into(), args["text"].clone());
         input.insert("recipientAgentIds".into(), args.get("recipientAgentIds").cloned().unwrap_or(json!([])));
-        input.insert("sourcePaths".into(), args.get("paths").cloned().unwrap_or(json!([])));
+        let paths = args.get("paths").and_then(Value::as_array).into_iter().flatten();
+        let paths = paths.filter_map(Value::as_str).map(str::to_string).collect();
+        input.insert("sourcePaths".into(), json!(env.sent_files(sender, paths).await?));
         let channel = env.channel_handoff(&Value::Object(input)).await?;
         return Ok(tool_result(&json!({
             "status": "posted",
