@@ -77,8 +77,13 @@ pub async fn add_agent(host: &Arc<AgentHost>, name: &str) -> String {
     .unwrap()
 }
 
+#[allow(dead_code)]
 pub async fn world() -> World {
-    let folder = tempfile::tempdir().unwrap();
+    world_in(tempfile::tempdir().unwrap()).await
+}
+
+/// The files of the host are in `folder`.
+pub async fn world_in(folder: tempfile::TempDir) -> World {
     for name in ["userData", "home"] {
         std::fs::create_dir_all(folder.path().join(name)).unwrap();
     }
@@ -113,6 +118,10 @@ impl World {
 
     /// One `codebot` tool call in the chat of the agent: the text of the answer, or of the failure.
     pub async fn tool(&self, tool: &str, arguments: Value) -> String {
+        self.tool_of("codebot", tool, arguments).await
+    }
+
+    pub async fn tool_of(&self, namespace: &str, tool: &str, arguments: Value) -> String {
         let call = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
         let agent = self.agent.clone();
         self.host
@@ -127,7 +136,7 @@ impl World {
             id: RequestId::Num(call),
             params: json!({
                 "threadId": "provider-thread", "turnId": "turn-1", "callId": format!("call-{call}"),
-                "namespace": "codebot", "tool": tool, "arguments": arguments,
+                "namespace": namespace, "tool": tool, "arguments": arguments,
             }),
             detach_after_ms: None,
             subagent: false,

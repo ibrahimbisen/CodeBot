@@ -3,7 +3,8 @@
 //!
 //! The work is the app's project service: the core sets [`ProjectTools`] ([`set_project_tools`]), which answers as the
 //! `projects:*` IPC channels do (with their checks and their `projects:changed` events). A change needs the user's
-//! approval on a card, unless a person's message in the agent's own chat started the turn.
+//! approval on a card, unless a person's message in the agent's own chat started the turn. An agent with limits always
+//! needs the card for a change that can give it more folders or more access.
 use super::host_env::HostEnv;
 use super::request::ToolRequest;
 use super::env::{Res, ToolEnv};
@@ -129,7 +130,12 @@ pub async fn handle(env: &HostEnv, request: &ToolRequest, params: &Value, sender
                     return Ok(tool_failure(&format!("No agent has the id {agent_id}. Call list_agents for the ids.")));
                 }
             }
-            let mut summary = format!("create the project \"{name}\" in {folder}");
+            let mut folders = vec![folder];
+            folders.extend(arguments.get("additionalFolders").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str));
+            let mut summary = format!("create the project \"{name}\" in {}", folders.join(", "));
+            if let Some(level) = arguments.get("accessLevel").and_then(Value::as_str) {
+                summary.push_str(&format!(" with the access level \"{level}\""));
+            }
             if !moved.is_empty() {
                 summary.push_str(&format!(" and move {} agent(s) into it", moved.len()));
             }
@@ -144,9 +150,12 @@ pub async fn handle(env: &HostEnv, request: &ToolRequest, params: &Value, sender
             };
             let project_name = text(&project, "name").unwrap_or(project_id).to_string();
             if tool == "update_project" {
-                let changed: Vec<&str> = ["name", "mainFolder", "instructions", "replyRule", "accessLevel"]
+                let changed: Vec<String> = ["name", "mainFolder", "instructions", "replyRule", "accessLevel"]
                     .into_iter()
-                    .filter(|key| arguments.contains_key(*key))
+                    .filter_map(|key| match (key, arguments.get(key)?) {
+                        ("mainFolder" | "accessLevel", Value::String(value)) => Some(format!("{key} to \"{value}\"")),
+                        _ => Some(key.to_string()),
+                    })
                     .collect();
                 if changed.is_empty() {
                     return Ok(tool_failure("Give at least one field to change."));
@@ -176,7 +185,9 @@ pub async fn handle(env: &HostEnv, request: &ToolRequest, params: &Value, sender
         _ => return Ok(tool_failure(&format!("Unknown project tool {tool}."))),
     };
 
-    if let Some(refused) = approve(env, request, params, sender, &summary).await? {
+    let widens = tool != "update_project" || arguments.contains_key("mainFolder") || arguments.contains_key("accessLevel");
+    let limited = super::limits::of(env.host(), sender).map_err(ToolError::Failed)?.is_some();
+    if let Some(refused) = approve(env, request, params, sender, &summary, widens && limited).await? {
         return Ok(refused);
     }
 
@@ -258,11 +269,18 @@ async fn create(service: &Arc<dyn ProjectTools>, arguments: &Map<String, Value>)
 }
 
 /// The user's approval: `None` when the change may go on, else the answer of a refused or unanswered card. A person's
-/// message in the agent's own chat is the approval.
-async fn approve(env: &HostEnv, request: &ToolRequest, params: &Value, sender: &str, summary: &str) -> Res<Option<Value>> {
+/// message in the agent's own chat is the approval, but not for a change that must have a card (`always`).
+async fn approve(
+    env: &HostEnv,
+    request: &ToolRequest,
+    params: &Value,
+    sender: &str,
+    summary: &str,
+    always: bool,
+) -> Res<Option<Value>> {
     let thread_id = text(params, "threadId").unwrap_or_default();
     let turn_id = text(params, "turnId").unwrap_or_default();
-    if super::turn::requested_by_person_in(env, sender, turn_id, thread_id)? {
+    if !always && super::turn::requested_by_person_in(env, sender, turn_id, thread_id)? {
         return Ok(None);
     }
     let caller = env.store_list()?.into_iter().find(|agent| text(agent, "id") == Some(sender));

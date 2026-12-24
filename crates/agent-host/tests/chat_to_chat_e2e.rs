@@ -5,12 +5,14 @@
 use async_trait::async_trait;
 use codebot_agent_host::attention::vault::AgentVault;
 use codebot_agent_host::delivery::{parse_send_message, send_message};
+use codebot_agent_host::dev_servers::dev_servers;
 use codebot_agent_host::engine_routes::thread_ports::set_option_source;
 use codebot_agent_host::lifecycle::removal::AgentPlaces;
 use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
 use codebot_agent_host::ports::Answer;
 use codebot_agent_host::tools::app::{AppCalls, set_app_calls};
+use codebot_agent_host::tools::projects::{ProjectTools, set_project_tools};
 use codebot_agent_host::providers::runtime::{CliLookup, provider_for_agent};
 use codebot_agent_host::providers::{AccountSetup, BoxFuture, ClientFactory, ProviderContext};
 use codebot_agent_host::host::HostHooks;
@@ -1716,4 +1718,145 @@ async fn a_turn_that_its_provider_lost_does_not_hold_a_restart() {
     until("the provider restarts", restarted).await;
     client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "after the restart" })).await.expect("queued");
     until("the next message starts", || !turns_with_any(&factory.log, "after the restart").is_empty()).await;
+}
+
+async fn workspace_of(client: &mut Client) -> std::path::PathBuf {
+    let agents = client.call("agent:list", Value::Null).await.expect("the agents");
+    let agent = agents.as_array().into_iter().flatten().find(|agent| agent["id"] == "agent-1").cloned().expect("agent-1");
+    let workspace = std::path::PathBuf::from(agent["workspacePath"].as_str().expect("a workspace"));
+    std::fs::create_dir_all(&workspace).expect("the workspace");
+    workspace
+}
+
+async fn cards(client: &mut Client) -> Vec<Value> {
+    let snapshot = client.call("agent:get-runtime-snapshot", Value::Null).await.expect("the snapshot");
+    snapshot["pendingApprovals"].as_array().cloned().unwrap_or_default()
+}
+
+/// The text of the next tool answer; `decision` answers the card that must come first, `None` means no card.
+async fn asked_tool(client: &mut Client, factory: &FakeFactory, tool: &str, arguments: Value, decision: Option<&str>) -> String {
+    let before = tool_calls_answered(&factory.log).len();
+    client.call("agent:send-message", tool_message(tool, arguments)).await.expect("queued");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut decision = decision;
+    while tool_calls_answered(&factory.log).len() == before {
+        assert!(Instant::now() < deadline, "{tool} gave no answer");
+        if let Some(card) = cards(client).await.first() {
+            let decision = decision.take().unwrap_or_else(|| panic!("a card for {tool}: {card}"));
+            let answer = json!({ "requestId": card["requestId"], "decision": decision });
+            client.call("agent:respond-to-approval", answer).await.expect("the answer is taken");
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let answer = tool_calls_answered(&factory.log)[before]["contentItems"][0]["text"].as_str().unwrap_or_default().to_string();
+    assert!(decision.is_none(), "{tool} did not ask: {answer}");
+    main_is_idle(client).await;
+    answer
+}
+
+async fn server_ended(id: &str) -> String {
+    until("the command ends", || dev_servers().info(id).is_some_and(|server| !matches!(server["status"].as_str(), Some("starting" | "running")))).await;
+    dev_servers().logs(id, None).expect("the output")
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dev_server_of_an_agent_with_limits_stays_in_its_folders() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    // The temporary folders are open to each agent, so the other place is in the build folder.
+    let outside = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a folder outside");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    client.call("agent:update", json!({ "agentId": "agent-1", "access": "workspace" })).await.expect("the limit");
+    let (inside, mark) = (workspace_of(&mut client).await.join("inside"), outside.path().join("mark"));
+    let command = format!("touch inside; touch '{}'; echo ended", mark.display());
+
+    let answer = asked_tool(&mut client, &factory, "dev_server_start", json!({ "command": command, "waitSeconds": 1 }), None).await;
+    let id = serde_json::from_str::<Value>(&answer).unwrap_or_else(|_| panic!("{answer}"))["id"].as_str().unwrap().to_string();
+    let output = server_ended(&id).await;
+    assert!(inside.exists() && output.contains("ended"), "{output}");
+    assert!(!mark.exists(), "the command wrote outside of the folders of the agent");
+
+    std::fs::remove_file(&inside).unwrap();
+    dev_servers().restart(&id).await.expect("the person starts it again");
+    server_ended(&id).await;
+    assert!(inside.exists() && !mark.exists(), "the limits stay after a restart");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dev_server_waits_for_the_user_when_the_agent_asks_first() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let automatic = Arc::new(AtomicBool::new(false));
+    let setting = automatic.clone();
+    set_option_source(&host, "autoApproves", Arc::new(move |_: &[Value]| json!(setting.load(Ordering::SeqCst))));
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let workspace = workspace_of(&mut client).await;
+    let start = |name: &str| json!({ "command": format!("echo {name} > {name}"), "waitSeconds": 1 });
+
+    let refused = asked_tool(&mut client, &factory, "dev_server_start", start("refused"), Some("decline")).await;
+    assert!(refused.contains("Deny"), "{refused}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!workspace.join("refused").exists(), "the command ran before the answer");
+    asked_tool(&mut client, &factory, "dev_server_start", start("accepted"), Some("accept")).await;
+    until("the accepted command runs", || workspace.join("accepted").exists()).await;
+
+    automatic.store(true, Ordering::SeqCst);
+    asked_tool(&mut client, &factory, "dev_server_start", start("automatic"), None).await;
+    until("the command of an agent without limits runs", || workspace.join("automatic").exists()).await;
+}
+
+#[derive(Default)]
+struct Projects(Mutex<Vec<(String, Value)>>);
+
+impl ProjectTools for Projects {
+    fn call(&self, channel: &str, payload: Value) -> BoxFuture<Result<Value, String>> {
+        let project = json!({ "id": "p1", "name": "Shop", "mainFolder": "/shop", "accessLevel": "strict", "agentIds": ["agent-1"] });
+        let answer = if channel == "projects:list" {
+            json!([project])
+        } else {
+            lock(&self.0).push((channel.to_string(), payload));
+            json!({ "project": project, "agents": [], "folders": [] })
+        };
+        Box::pin(async move { Ok(answer) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_user_widens_the_limits_of_an_agent_through_a_project() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let projects = Arc::new(Projects::default());
+    set_project_tools(&host, Some(projects.clone()));
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let open_project = json!({ "name": "All", "mainFolder": "/", "accessLevel": "open", "existingAgentIds": ["agent-1"] });
+    let sent = || lock(&projects.0).iter().map(|(channel, _)| channel.clone()).collect::<Vec<_>>();
+
+    asked_tool(&mut client, &factory, "create_project", open_project.clone(), None).await;
+    assert_eq!(sent()[0], "projects:create", "the message of the person is the approval for an agent without limits");
+    lock(&projects.0).clear();
+
+    client.call("agent:update", json!({ "agentId": "agent-1", "access": "workspace" })).await.expect("the limit");
+    for (tool, arguments) in [
+        ("create_project", open_project),
+        ("update_project", json!({ "projectId": "p1", "accessLevel": "open" })),
+        ("update_project", json!({ "projectId": "p1", "mainFolder": "/" })),
+        ("add_agent_to_project", json!({ "projectId": "p1", "agentId": "agent-1" })),
+        ("remove_agent_from_project", json!({ "projectId": "p1", "agentId": "agent-1" })),
+    ] {
+        let answer = asked_tool(&mut client, &factory, tool, arguments, Some("decline")).await;
+        assert!(answer.contains("declined"), "{tool}: {answer}");
+        assert_eq!(sent(), Vec::<String>::new(), "{tool} changed a project");
+    }
+    asked_tool(&mut client, &factory, "update_project", json!({ "projectId": "p1", "name": "Shop 2" }), None).await;
+    assert_eq!(sent(), ["projects:update"], "a new name does not change the limits");
 }

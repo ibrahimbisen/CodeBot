@@ -644,13 +644,14 @@ async fn read_agent(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
     Ok(tool_text(&env.redact_text(&Value::Object(out).to_string())))
 }
 
-/// `loadAvatarFile(path, workspacePath)`: `(mimeType, bytes)`.
-pub(super) fn load_avatar(path: &str, workspace: &str) -> Fail<(String, Vec<u8>)> {
+/// `loadAvatarFile(path, workspacePath)`: `(mimeType, bytes)`. `agent_id` is the agent that names the file.
+pub(super) fn load_avatar(host: &AgentHost, agent_id: &str, path: &str, workspace: &str) -> Fail<(String, Vec<u8>)> {
     let full = std::path::Path::new(workspace).join(path);
     let metadata = std::fs::metadata(&full).map_err(|_| "CodeBot could not open the avatar file. Use an existing local image path.".to_string())?;
     if !metadata.is_file() {
         return Err("The avatar path must refer to a regular file.".into());
     }
+    let full = super::limits::readable(host, agent_id, &full.display().to_string())?;
     if metadata.len() > AVATAR_STORED_BYTES as u64 {
         return Err(SIZE_ERROR.into());
     }
@@ -735,7 +736,7 @@ async fn update_profile(env: &HostEnv, params: &Value, sender: &str) -> Res<Valu
         Some(request) => Some(requested_backup_models(&hooks, &agent_id, request, &own).map_err(err)?),
     };
     let image = match s(&args, "avatarPath") {
-        Some(path) => Some(load_avatar(path, s(&sender_agent, "workspacePath").unwrap_or_default()).map_err(err)?),
+        Some(path) => Some(load_avatar(env.host(), sender, path, s(&sender_agent, "workspacePath").unwrap_or_default()).map_err(err)?),
         None => None,
     };
     let mut input = Map::new();

@@ -50,6 +50,7 @@ fn register(registry: &mut Registry, context: &Context) {
             agent_id: None,
             script_id: text(params, "scriptId").map(str::to_string),
             path: None,
+            confinement: None,
         };
         dev_servers().start(launch).await.map_err(RpcError::internal)
     });
