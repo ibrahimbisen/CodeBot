@@ -7,10 +7,9 @@
 //! one read at a time; 15 minutes at most.
 //!
 //! Differences from Electron:
-//! - The still frames come from `ffmpeg` (found on the login shell's `PATH` or in the Homebrew folders), not from a
-//!   hidden browser window. Without `ffmpeg` the reading has no frames, and `framesNote` tells why.
-//! - The sound is not transcribed (the Rust app has no voice model for it yet): a video without captions gets a
-//!   `transcriptNote` that says so, and its sound is not downloaded.
+//! - The still frames and the sound come from `ffmpeg` (found on the login shell's `PATH` or in the Homebrew folders),
+//!   not from a hidden browser window. Without `ffmpeg` the reading has no frames, and `framesNote` tells why; macOS
+//!   then decodes the sound with its own `afconvert`.
 use super::env::Res;
 use super::host_env::HostEnv;
 use super::request::ToolRequest;
@@ -35,13 +34,20 @@ const MAX_FILE_SIZE: &str = "500M";
 const FRAME_LONG_SIDE: u32 = 768;
 const MAX_HEIGHT: f64 = 720.0;
 const TRANSCRIPT_PART_SECONDS: f64 = 60.0;
+const MAX_TRANSCRIPT_SECONDS: u64 = 30 * 60;
+const SAMPLE_RATE: u64 = 16_000;
+const SAMPLE_BYTES: u64 = 2;
+const SECOND_BYTES: u64 = SAMPLE_RATE * SAMPLE_BYTES;
 const MAX_CAPTION_LENGTH: usize = 200_000;
 const MAX_DESCRIPTION_LENGTH: usize = 4_000;
 const MAX_REASON_LENGTH: usize = 300;
 const PROTOCOLS: &[&str] = &["https", "http", "m3u8_native", "m3u8"];
-const NO_TRANSCRIBER: &str = "CodeBot found no captions for this video, and this CodeBot cannot turn the sound of a video into text yet. The video page can show a transcript.";
 const NO_FFMPEG: &str = "CodeBot needs ffmpeg to take still frames from a video, and it did not find ffmpeg on this computer. Ask the user to install ffmpeg (for example: brew install ffmpeg), then try again.";
 const BAD_PICTURE: &str = "CodeBot cannot decode the picture of this video.";
+const BAD_SOUND: &str = "CodeBot cannot decode the sound of this video.";
+const NO_FILE: &str = "The video is larger than 500 MB, or the site gave no file to download.";
+#[cfg(not(target_os = "macos"))]
+const NO_SOUND_PROGRAM: &str = "CodeBot found no captions for this video, and it needs ffmpeg to hear the sound. Ask the user to install ffmpeg, then try again.";
 
 /// `yt-dlp` of this system: the release name and its SHA-256 (`YT_DLP_RELEASES`).
 fn release() -> Option<(&'static str, &'static str)> {
@@ -301,12 +307,14 @@ impl Drop for Folder {
     }
 }
 
-/// What the media gave: the duration, the frames and their note.
+/// What the media gave: the duration, the frames and the words of the sound, with their notes.
 #[derive(Default)]
 struct Decoded {
     duration: Option<f64>,
     frames: Vec<VideoFrame>,
     frames_note: Option<String>,
+    transcript: Vec<(f64, String)>,
+    transcript_note: Option<String>,
 }
 
 /// The folders of the login shell's `PATH` (`agentLaunchPath`).
@@ -462,15 +470,20 @@ impl Reader {
         };
 
         let known_duration = number(info.get("duration"));
-        let decoded = if frame_count == 0 {
+        let with_sound = captions.is_none();
+        let mut decoded = if frame_count == 0 && !with_sound {
             Decoded::default()
         } else {
-            match self.download_and_decode(&run, &info, &info_arg, &directory, frame_count, known_duration, &folders).await {
+            match self.download_and_decode(&run, &info, &info_arg, &directory, frame_count, with_sound, known_duration, &folders).await {
                 Ok(decoded) => decoded,
-                Err(reason) => Decoded { frames_note: Some(reason), ..Decoded::default() },
+                Err(reason) => Decoded {
+                    frames_note: (frame_count > 0).then(|| reason.clone()),
+                    transcript_note: with_sound.then_some(reason),
+                    ..Decoded::default()
+                },
             }
         };
-        let (transcript, transcript_note) = captions.unwrap_or_else(|| (Vec::new(), Some(NO_TRANSCRIBER.to_string())));
+        let (transcript, transcript_note) = captions.unwrap_or_else(|| (std::mem::take(&mut decoded.transcript), decoded.transcript_note.take()));
         let description = text(info.get("description"))
             .map(|description| description.chars().take(MAX_DESCRIPTION_LENGTH).collect::<String>());
         let duration = count(info.get("duration")).or_else(|| decoded.duration.map(|seconds| json!(seconds.round() as i64)));
@@ -496,7 +509,7 @@ impl Reader {
         Ok(VideoReading { details, transcript_note, frames_note: decoded.frames_note, frames: decoded.frames })
     }
 
-    /// `#downloadAndDecode(..., withSound: false)`: the picture only.
+    /// `#downloadAndDecode(..., withSound)`: the picture when frames are wanted, and the sound of a video without captions.
     #[allow(clippy::too_many_arguments)]
     async fn download_and_decode<F, Fut>(
         &self,
@@ -505,6 +518,7 @@ impl Reader {
         info_arg: &str,
         directory: &Path,
         frame_count: u32,
+        with_sound: bool,
         known_duration: Option<f64>,
         folders: &[String],
     ) -> Result<Decoded, String>
@@ -513,12 +527,17 @@ impl Reader {
         Fut: std::future::Future<Output = Result<Vec<u8>, String>>,
     {
         let (video, audio) = choose_formats(info);
-        if video.is_none() && audio.is_some() {
-            return Ok(Decoded { frames_note: Some("The video has no picture.".into()), ..Decoded::default() });
+        let ids = wanted_formats(video.as_deref(), audio.as_deref(), frame_count > 0, with_sound);
+        if ids.is_empty() && (video.is_some() || audio.is_some()) {
+            return Ok(Decoded {
+                frames_note: (frame_count > 0).then(|| "The video has no picture.".into()),
+                transcript_note: with_sound.then(|| "The video has no sound.".into()),
+                ..Decoded::default()
+            });
         }
         let mut args = vec!["--load-info-json".to_string(), info_arg.to_string()];
-        if let Some(id) = &video {
-            args.extend(["--format".to_string(), id.clone()]);
+        if !ids.is_empty() {
+            args.extend(["--format".to_string(), ids.join(",")]);
         }
         args.extend([
             "--output".to_string(),
@@ -534,12 +553,163 @@ impl Reader {
             .map_err(|_| failure("CodeBot could not find the downloaded video."))?
             .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
             .collect();
-        let prefix = video.as_ref().map_or_else(|| "media.".to_string(), |id| format!("media.{id}."));
-        let Some(file) = files.iter().find(|name| name.starts_with(&prefix)).map(|name| directory.join(name)) else {
-            return Err(failure("The video is larger than 500 MB, or the site gave no file to download."));
+        let file_of = |id: Option<&str>| {
+            let prefix = match id {
+                Some(id) => format!("media.{id}."),
+                None if ids.is_empty() => "media.".to_string(),
+                None => return None,
+            };
+            files.iter().find(|name| name.starts_with(&prefix)).map(|name| directory.join(name))
         };
-        Ok(decode_frames(&file, frame_count, known_duration, folders).await)
+        let (picture, sound) = (file_of(video.as_deref()), file_of(audio.as_deref()));
+        if picture.is_none() && sound.is_none() {
+            return Err(failure(NO_FILE));
+        }
+        let mut decoded = match (&picture, &video) {
+            _ if frame_count == 0 => Decoded::default(),
+            (Some(file), _) => decode_frames(file, frame_count, known_duration, folders).await,
+            (None, Some(_)) => Decoded { frames_note: Some(NO_FILE.into()), ..Decoded::default() },
+            (None, None) => Decoded { frames_note: Some("The video has no picture.".into()), ..Decoded::default() },
+        };
+        if with_sound {
+            let (transcript, note) = match (&sound, &audio) {
+                (Some(file), _) => self.hear(file, &directory.join("sound.wav"), folders).await,
+                (None, Some(_)) => (Vec::new(), Some(NO_FILE.into())),
+                (None, None) => (Vec::new(), Some("The video has no sound.".into())),
+            };
+            (decoded.transcript, decoded.transcript_note) = (transcript, note);
+        }
+        Ok(decoded)
     }
+
+    async fn hear(&self, file: &Path, wav: &Path, folders: &[String]) -> (Vec<(f64, String)>, Option<String>) {
+        match tokio::time::timeout(DECODE_TIMEOUT, decode_sound(file, wav, folders)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(reason)) => return (Vec::new(), Some(reason)),
+            Err(_) => return (Vec::new(), Some(BAD_SOUND.to_string())),
+        }
+        transcribe(wav, |part| async move {
+            let audio = base64::engine::general_purpose::STANDARD.encode(part);
+            let heard = super::app::call(&self.host, "voice:transcribe", json!({ "audio": { "$bytes": audio }, "onlyReadyModel": true })).await?;
+            Ok(text(heard.get("text")).unwrap_or_default())
+        })
+        .await
+    }
+}
+
+fn wanted_formats(video: Option<&str>, audio: Option<&str>, with_picture: bool, with_sound: bool) -> Vec<String> {
+    let picture = video.filter(|_| with_picture);
+    let sound = audio.filter(|_| with_sound);
+    let mut ids: Vec<String> = picture.into_iter().chain(sound).map(str::to_string).collect();
+    ids.dedup();
+    ids
+}
+
+async fn decode_sound(file: &Path, wav: &Path, folders: &[String]) -> Result<(), String> {
+    let mut command = match find_program(folders, "ffmpeg") {
+        Some(ffmpeg) => {
+            let mut command = Command::new(ffmpeg);
+            command.args(["-nostdin", "-loglevel", "error", "-i"]).arg(file);
+            command.args(["-vn", "-t", &(MAX_TRANSCRIPT_SECONDS + 1).to_string(), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav"]);
+            command
+        }
+        #[cfg(target_os = "macos")]
+        None => {
+            let mut command = Command::new("/usr/bin/afconvert");
+            command.args(["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", "--mix"]).arg(file);
+            command
+        }
+        #[cfg(not(target_os = "macos"))]
+        None => return Err(NO_SOUND_PROGRAM.to_string()),
+    };
+    codebot_bridge::process::hide_console(command.as_std_mut());
+    let output = command.arg(wav).stdin(std::process::Stdio::null()).kill_on_drop(true).output().await;
+    match output {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => {
+            tracing::warn!(error = %String::from_utf8_lossy(&output.stderr).trim(), "The sound of a video did not decode.");
+            Err(BAD_SOUND.to_string())
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, "The sound of a video did not decode.");
+            Err(BAD_SOUND.to_string())
+        }
+    }
+}
+
+async fn transcribe<F, Fut>(wav: &Path, hear: F) -> (Vec<(f64, String)>, Option<String>)
+where
+    F: Fn(Vec<u8>) -> Fut,
+    Fut: std::future::Future<Output = Result<String, String>>,
+{
+    let mut transcript = Vec::new();
+    let Ok((mut file, length)) = samples_of(wav) else {
+        return (transcript, Some(BAD_SOUND.to_string()));
+    };
+    if length == 0 {
+        return (transcript, Some("The video has no sound that CodeBot can decode.".to_string()));
+    }
+    let heard = length.min(MAX_TRANSCRIPT_SECONDS * SECOND_BYTES);
+    let part_length = TRANSCRIPT_PART_SECONDS as u64 * SECOND_BYTES;
+    for start in (0..heard).step_by(part_length as usize) {
+        let mut samples = vec![0; part_length.min(heard - start) as usize];
+        if std::io::Read::read_exact(&mut file, &mut samples).is_err() {
+            return (transcript, Some(BAD_SOUND.to_string()));
+        }
+        match hear(recording(&samples)).await {
+            Ok(words) if words.is_empty() => {}
+            Ok(words) => transcript.push(((start / SECOND_BYTES) as f64, words)),
+            Err(error) => return (transcript, Some(failure(&format!("The sound could not be transcribed: {error}")))),
+        }
+    }
+    let note = if length > heard {
+        Some(format!("Only the first {} minutes are transcribed.", MAX_TRANSCRIPT_SECONDS / 60))
+    } else if transcript.is_empty() {
+        Some("No speech was heard in the video.".to_string())
+    } else {
+        None
+    };
+    (transcript, note)
+}
+
+fn samples_of(wav: &Path) -> std::io::Result<(std::fs::File, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(wav)?;
+    let size = file.metadata()?.len();
+    let mut start = [0; 12];
+    file.read_exact(&mut start)?;
+    if &start[..4] != b"RIFF" || &start[8..] != b"WAVE" {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    loop {
+        let mut chunk = [0; 8];
+        file.read_exact(&mut chunk)?;
+        let length = u64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]));
+        if &chunk[..4] == b"data" {
+            let rest = size - file.stream_position()?;
+            return Ok((file, length.min(rest) / SAMPLE_BYTES * SAMPLE_BYTES));
+        }
+        file.seek(SeekFrom::Current((length + length % 2) as i64))?;
+    }
+}
+
+fn recording(samples: &[u8]) -> Vec<u8> {
+    let length = samples.len() as u32;
+    let mut wav = Vec::with_capacity(44 + samples.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + length).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&(SAMPLE_RATE as u32).to_le_bytes());
+    wav.extend_from_slice(&(SECOND_BYTES as u32).to_le_bytes());
+    wav.extend_from_slice(&(SAMPLE_BYTES as u16).to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&length.to_le_bytes());
+    wav.extend_from_slice(samples);
+    wav
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -580,7 +750,7 @@ async fn probe_duration(ffmpeg: &Path, file: &Path) -> Option<f64> {
 /// 768 pixels on the long side, as JPEG.
 async fn decode_frames(file: &Path, frame_count: u32, known_duration: Option<f64>, folders: &[String]) -> Decoded {
     let Some(ffmpeg) = find_program(folders, "ffmpeg") else {
-        return Decoded { duration: None, frames: Vec::new(), frames_note: Some(NO_FFMPEG.to_string()) };
+        return Decoded { frames_note: Some(NO_FFMPEG.to_string()), ..Decoded::default() };
     };
     let work = async {
         let duration = match known_duration.filter(|seconds| *seconds > 0.0) {
@@ -616,12 +786,12 @@ async fn decode_frames(file: &Path, frame_count: u32, known_duration: Option<f64
         Ok::<_, String>((duration, frames))
     };
     match tokio::time::timeout(DECODE_TIMEOUT, work).await {
-        Ok(Ok((duration, frames))) => Decoded { duration, frames, frames_note: None },
+        Ok(Ok((duration, frames))) => Decoded { duration, frames, ..Decoded::default() },
         Ok(Err(error)) => {
             tracing::warn!(error = %error, "Video decode step failed.");
-            Decoded { duration: None, frames: Vec::new(), frames_note: Some(BAD_PICTURE.to_string()) }
+            Decoded { frames_note: Some(BAD_PICTURE.to_string()), ..Decoded::default() }
         }
-        Err(_) => Decoded { duration: None, frames: Vec::new(), frames_note: Some(BAD_PICTURE.to_string()) },
+        Err(_) => Decoded { frames_note: Some(BAD_PICTURE.to_string()), ..Decoded::default() },
     }
 }
 
@@ -661,8 +831,9 @@ pub async fn handle(env: &HostEnv, request: &ToolRequest, params: &Value, sender
 
 #[cfg(test)]
 mod tests {
-    use super::{caption_track, caption_transcript, choose_formats, yt_dlp_reason};
+    use super::{BAD_SOUND, SECOND_BYTES, caption_track, caption_transcript, choose_formats, recording, transcribe, wanted_formats, yt_dlp_reason};
     use serde_json::json;
+    use std::sync::Mutex;
 
     #[test]
     fn captions_become_parts_of_one_minute() {
@@ -690,6 +861,47 @@ mod tests {
             { "format_id": "b", "vcodec": "avc1", "acodec": "mp4a", "height": 360 },
         ] });
         assert_eq!(choose_formats(info.as_object().expect("info")), (Some("b".into()), Some("b".into())));
+    }
+
+    #[test]
+    fn only_the_needed_files_are_downloaded() {
+        assert_eq!(wanted_formats(Some("v"), Some("a"), true, true), ["v", "a"]);
+        assert_eq!(wanted_formats(Some("b"), Some("b"), true, true), ["b"]);
+        assert_eq!(wanted_formats(Some("v"), Some("a"), false, true), ["a"]);
+        assert_eq!(wanted_formats(Some("v"), Some("a"), true, false), ["v"]);
+        assert!(wanted_formats(None, Some("a"), true, false).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_sound_becomes_text_in_parts_of_one_minute() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let file = folder.path().join("sound.wav");
+        let samples = vec![1; (150 * SECOND_BYTES) as usize];
+        let mut wav = recording(&samples);
+        wav.splice(36..36, *b"FLLR\x03\0\0\0abc\0");
+        std::fs::write(&file, &wav).expect("the sound");
+        let parts = Mutex::new(Vec::new());
+        let hear = |part: Vec<u8>| {
+            let mut parts = parts.lock().expect("the parts");
+            parts.push(part);
+            let words = if parts.len() == 2 { String::new() } else { format!("part {}", parts.len()) };
+            async move { Ok(words) }
+        };
+        let (transcript, note) = transcribe(&file, hear).await;
+        assert_eq!(transcript, vec![(0.0, "part 1".to_string()), (120.0, "part 3".to_string())]);
+        assert_eq!(note, None);
+        let parts = parts.into_inner().expect("the parts");
+        assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [60 * SECOND_BYTES as usize + 44, 60 * SECOND_BYTES as usize + 44, 30 * SECOND_BYTES as usize + 44]);
+        assert_eq!(parts[2], recording(&samples[..(30 * SECOND_BYTES) as usize]));
+
+        let (transcript, note) = transcribe(&file, |_| async { Err("no model".to_string()) }).await;
+        assert!(transcript.is_empty());
+        assert_eq!(note.as_deref(), Some("The sound could not be transcribed: no model"));
+        let (_, note) = transcribe(&file, |_| async { Ok(String::new()) }).await;
+        assert_eq!(note.as_deref(), Some("No speech was heard in the video."));
+
+        std::fs::write(&file, b"not a recording").expect("the sound");
+        assert_eq!(transcribe(&file, |_| async { Ok(String::new()) }).await.1.as_deref(), Some(BAD_SOUND));
     }
 
     #[test]

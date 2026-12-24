@@ -176,6 +176,12 @@ impl Dictation {
         self.status(&model_id).await
     }
 
+    pub async fn hears_recordings(&self) -> VoiceResult<bool> {
+        let status = self.get_model_status().await?;
+        let takes_recordings = contract::is_local_voice_model_id(&status.model_id) || contract::is_groq_voice_model_id(&status.model_id);
+        Ok(status.phase == Phase::Ready && takes_recordings)
+    }
+
     pub async fn get_model_statuses(&self) -> VoiceResult<Vec<ModelStatus>> {
         let mut statuses = Vec::new();
         for model_id in contract::VOICE_MODEL_IDS {
