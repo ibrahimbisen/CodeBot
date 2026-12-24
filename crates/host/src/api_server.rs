@@ -1545,7 +1545,10 @@ fn encode(route: &RouteInfo, status: u16, value: &Value) -> HttpResponse {
     // A value the codec refuses is a failed request (`#json` throws inside the catch of `#handle`).
     let (status, body) = match encoded {
         Some(body) => (status, body),
-        None => (500, codebot_team::js::stringify(&json!({ "error": text("error.team.requestFailed") }))),
+        None => {
+            tracing::error!(method = %route.method, path = %route.path, "The answer of a Team API route has a wrong shape");
+            (500, codebot_team::js::stringify(&json!({ "error": text("error.team.requestFailed") })))
+        }
     };
     let mut headers = base_headers();
     headers.push(("content-type".into(), "application/json; charset=utf-8".into()));
