@@ -43,8 +43,11 @@ async fn press(tab: &Tab, x: f64, y: f64) {
 }
 
 async fn key(tab: &Tab, name: &str) {
-    for action in ["down", "up"] {
-        person(tab, json!({"type": "key", "action": action, "key": name, "code": if name == " " { "Space" } else { name }, "text": ""})).await;
+    let (code, text) = if name == " " { ("Space", " ") } else { (name, "") };
+    for action in ["down", "char", "up"] {
+        if action != "char" || !text.is_empty() {
+            person(tab, json!({"type": "key", "action": action, "key": name, "code": code, "text": text})).await;
+        }
     }
     tokio::time::sleep(Duration::from_millis(250)).await;
 }
@@ -110,6 +113,7 @@ async fn a_page_gets_the_files_that_the_person_chooses() {
 
     tab.click_at(400.0, 25.0, Button::Left, 1, 0).await.unwrap();
     assert!(chooser(&mut events).await.is_none(), "the click of an agent asks nobody");
+    assert_eq!(log(&tab).await, "made:cancel");
 
     press(&tab, 400.0, 25.0).await;
     let (session, input, multiple, accept) = chooser(&mut events).await.expect("a button that opens the file window by script");
