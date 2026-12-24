@@ -8,9 +8,6 @@
 //! `localSkillTools(skills)` (`skills:local-create` installs a new skill, `skills:local-revise` installs the new
 //! revision again when the agent has the skill). A failure is the redacted message for the model (the caller,
 //! [`super::codebot`], words it).
-//!
-//! Difference from TS: `list_local_skills` does not give the `unreadable` folders of the library, because
-//! `skills:local-list` leaves them out.
 use super::env::{Res, ToolEnv};
 use super::host_env::HostEnv;
 use codebot_runtime::tools::zod::{Pattern, S};
@@ -208,10 +205,11 @@ async fn run(env: &HostEnv, params: &Value, sender: &str) -> Result<Value, Strin
             Ok(skill)
         }
         "list_local_skills" => {
-            let skills = app(env, "skills:local-list", Value::Null).await?;
-            let listed: Vec<Value> =
-                skills.as_array().map(Vec::as_slice).unwrap_or_default().iter().map(|skill| Value::Object(summary(skill))).collect();
-            Ok(Value::Array(listed))
+            let listing = env.host().services().skills().library_listing().await.map_err(|error| error.to_string())?;
+            let rows = |key: &str| listing.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+            let listed: Vec<Value> = rows("skills").iter().map(|skill| Value::Object(summary(skill))).collect();
+            let unreadable = rows("unreadable");
+            Ok(if unreadable.is_empty() { Value::Array(listed) } else { json!({ "skills": listed, "unreadable": unreadable }) })
         }
         "set_skill_enabled" => {
             let target = target_agent(env, input.get("agentId").and_then(Value::as_str), sender)?;

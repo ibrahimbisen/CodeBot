@@ -295,6 +295,13 @@ fn id_and_name(attachment: &Value) -> Value {
     json!({ "id": attachment.get("id"), "name": attachment.get("name") })
 }
 
+/// The files of the message `message_id` when the chat has it already.
+fn attached_before(snapshot: &Value, message_id: &str) -> Option<Vec<Value>> {
+    let messages = snapshot.get("messages").and_then(Value::as_array)?;
+    let message = messages.iter().find(|message| text(message, "id") == message_id)?;
+    Some(message.get("attachments").and_then(Value::as_array).cloned().unwrap_or_default())
+}
+
 /// `#attachedResult(...)`.
 async fn attached_result(
     env: &HostEnv,
@@ -328,13 +335,7 @@ pub async fn attach_files(env: &HostEnv, agent_id: &str, params: &Value, paths: 
     let turn_id = text(params, "turnId");
     let message_id = response_attachment_message_id(thread_id, turn_id, text(params, "callId"));
     let public = host.conversation().with(host, |runtime| runtime.public_thread_id(agent_id, thread_id)).map_err(ToolError::Failed)?;
-    let snapshot = env.sender_snapshot(agent_id, &public)?;
-    if let Some(existing) = snapshot
-        .get("messages")
-        .and_then(Value::as_array)
-        .and_then(|messages| messages.iter().find(|message| text(message, "id") == message_id))
-    {
-        let attachments: Vec<Value> = existing.get("attachments").and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(attachments) = attached_before(&env.sender_snapshot(agent_id, &public)?, &message_id) {
         return Ok(attached_result(env, agent_id, Some(&message_id), &attachments, &[], folder).await);
     }
 
@@ -350,13 +351,18 @@ pub async fn attach_files(env: &HostEnv, agent_id: &str, params: &Value, paths: 
         .stage_generated_attachments(sources, Some(agent_id.to_string()), Some(Some(public.clone())), Io::Spawn)
         .await
         .map_err(|error| ToolError::Failed(error.message))?;
-    let (attachments, shown) = without_turn_copies(host, &snapshot, turn_id, staged).await;
+    let current = env.sender_snapshot(agent_id, &public)?;
+    let (attachments, shown) = without_turn_copies(host, &current, turn_id, staged).await;
     let already_shown: Vec<Value> = shown.iter().map(id_and_name).collect();
     if attachments.is_empty() {
         return Ok(attached_result(env, agent_id, None, &[], &already_shown, folder).await);
     }
     let ids: Vec<String> = attachments.iter().map(|attachment| text(attachment, "id").to_string()).collect();
-    let mut changed = snapshot.clone();
+    let mut changed = env.sender_snapshot(agent_id, &public)?;
+    if let Some(attachments) = attached_before(&changed, &message_id) {
+        let _ = host.mailbox().discard_staged_generated_attachments(&ids, Io::Spawn).await;
+        return Ok(attached_result(env, agent_id, Some(&message_id), &attachments, &[], folder).await);
+    }
     let message = json!({
         "id": message_id,
         "turnId": turn_id,
@@ -470,8 +476,9 @@ pub async fn attach_answer_files(
         .stage_generated_attachments(sources, Some(agent_id.to_string()), Some(thread_id), Io::Spawn)
         .await
         .map_err(|error| error.message)?;
+    let current = live(host)?.unwrap_or_else(|| snapshot.clone());
     let attachments = match turn_id.as_deref() {
-        Some(turn) => without_turn_copies(host, &snapshot, turn, staged).await.0,
+        Some(turn) => without_turn_copies(host, &current, turn, staged).await.0,
         None => staged,
     };
     if attachments.is_empty() {

@@ -1184,7 +1184,7 @@ export class BillingService {
     const key = price ? planLookupKey(price) : null;
     const currency = subscription.currency.toLowerCase();
     if (!key || !isBillingCurrency(currency) || !isOneOf(BILLING_SUBSCRIPTION_STATUSES, subscription.status)) {
-      console.warn("billing: subscription is not an CodeBot plan", { subscriptionId });
+      console.warn("billing: subscription is not a CodeBot plan", { subscriptionId });
       return null;
     }
     const ownerId = yield* this.#subscriptionOwner(subscription, customerId);

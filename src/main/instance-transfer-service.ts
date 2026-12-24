@@ -614,7 +614,7 @@ export class InstanceTransferService {
             saved: true,
             fileName: basename(path),
             warnings:
-              gone > 0 ? [...warnings, sourceText("error.import.transferFilesGone", { number: gone })] : warnings,
+              gone > 0 ? [...warnings, sourceText("error.import.transferFilesGone", { count: gone })] : warnings,
           })),
         ),
     };
@@ -1036,7 +1036,7 @@ export class InstanceTransferService {
         INSTANCE_TRANSFER_MANIFEST
       ] ?? new Uint8Array();
     const { manifest, warnings } = yield* archiveSync(() => decodeTransferManifest(manifestBytes));
-    if (archive.skipped) warnings.push(sourceText("error.import.foldersSkipped", { number: archive.skipped }));
+    if (archive.skipped) warnings.push(sourceText("error.import.foldersSkipped", { count: archive.skipped }));
     const agents = manifest.agents.filter((agent) => {
       const missing = agent.skills.find((skill) => !entries.has(`${skill}/SKILL.md`));
       if (missing) warnings.push(sourceText("error.import.skillFolderMissing", { name: agent.name, skill: missing }));
@@ -1435,7 +1435,7 @@ export class InstanceTransferService {
           }
         }),
       );
-    if (kept > 0) warnings.push(sourceText("error.import.transferSharedKept", { number: kept }));
+    if (kept > 0) warnings.push(sourceText("error.import.transferSharedKept", { count: kept }));
   });
 
   readonly #readWebhookRoutines = Effect.fn("InstanceTransfer.readWebhookRoutines")(function* (

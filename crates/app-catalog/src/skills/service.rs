@@ -1064,6 +1064,10 @@ impl codebot_app_services::SkillService for Skills {
         Ok(listing["skills"].as_array().cloned().unwrap_or_default())
     }
 
+    async fn library_listing(&self) -> Result<Value, ServiceError> {
+        Skills::library_list(self).await.map_err(to_service_error)
+    }
+
     async fn library_create(&self, agent_id: &str, source_path: &str) -> Result<Value, ServiceError> {
         Skills::library_create(self, agent_id, source_path).await.map_err(to_service_error)
     }

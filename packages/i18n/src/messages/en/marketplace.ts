@@ -611,8 +611,11 @@ export const messages = defineMessages("marketplace", {
   "marketplace.publish.category": "Category",
   "marketplace.publish.showPhoto": "Show my profile photo next to my name",
   "marketplace.publish.confirmTitle": "Share this skill with everyone who uses this account service?",
-  "marketplace.publish.what":
-    "What is shared: {name}, {count} files, {size}. This is the whole content of the folder or ZIP, including SKILL.md.",
+  "marketplace.publish.what": {
+    one: "What is shared: {name}, {count} file, {size}. This is the whole content of the folder or ZIP, including SKILL.md.",
+    other:
+      "What is shared: {name}, {count} files, {size}. This is the whole content of the folder or ZIP, including SKILL.md.",
+  },
   "marketplace.publish.who":
     "Who can see it: every person who signs in to this account service. They can read the files and add the skill to their agents.",
   "marketplace.publish.author": "Your account name is shown as the author.",

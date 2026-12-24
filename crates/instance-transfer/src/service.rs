@@ -132,7 +132,7 @@ impl PreparedExport {
         })
         .await?;
         if gone > 0 {
-            warnings.push(source_text("error.import.transferFilesGone", &[("number", &gone.to_string())]));
+            warnings.push(source_text("error.import.transferFilesGone", &[("count", &gone.to_string())]));
         }
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         Ok(json!({ "saved": true, "fileName": name, "warnings": warnings }))
@@ -655,7 +655,7 @@ impl InstanceTransfer {
         let manifest_bytes = read.remove(INSTANCE_TRANSFER_MANIFEST).unwrap_or_default();
         let (mut manifest, mut warnings) = decode_transfer_manifest(&manifest_bytes).map_err(plain)?;
         if archive.skipped > 0 {
-            warnings.push(source_text("error.import.foldersSkipped", &[("number", &archive.skipped.to_string())]));
+            warnings.push(source_text("error.import.foldersSkipped", &[("count", &archive.skipped.to_string())]));
         }
         let mut agents = Vec::new();
         for agent in manifest["agents"].as_array().cloned().unwrap_or_default() {
@@ -974,7 +974,7 @@ impl InstanceTransfer {
         })
         .await?;
         if kept > 0 {
-            warnings.push(source_text("error.import.transferSharedKept", &[("number", &kept.to_string())]));
+            warnings.push(source_text("error.import.transferSharedKept", &[("count", &kept.to_string())]));
         }
         Ok(())
     }

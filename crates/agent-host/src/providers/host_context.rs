@@ -220,8 +220,8 @@ impl ProviderContext for HostContext {
     fn confinement(&self) -> Option<super::confinement::ProcessConfinement> {
         self.inner.confinement()
     }
-    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
-        let environment = self.inner.agent_environment_reader();
+    fn agent_environment_reader(&self, git: super::AgentGitConfig) -> super::EnvironmentSource {
+        let environment = self.inner.agent_environment_reader(git);
         Arc::new(move || marked(environment()))
     }
     fn api_key_reader(&self, provider: &str) -> Arc<dyn Fn() -> Option<String> + Send + Sync> {

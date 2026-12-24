@@ -39,6 +39,15 @@ log({
     env: process.env,
   },
 });
+if (args[0] === "auth") {
+  const key = process.env.ANTHROPIC_API_KEY;
+  const saved = fs.existsSync(`${LOG}.auth`) ? fs.readFileSync(`${LOG}.auth`, "utf8") : null;
+  const status = key
+    ? { loggedIn: true, authMethod: "api_key", apiKeySource: "ANTHROPIC_API_KEY", apiProvider: "firstParty" }
+    : { loggedIn: false, authMethod: "none", apiProvider: "firstParty" };
+  fs.writeSync(1, saved ?? JSON.stringify(status));
+  process.exit(saved !== null || status.loggedIn ? 0 : 1);
+}
 if (fs.existsSync(`${LOG}.fail-start`)) {
   process.stderr.write(fs.readFileSync(`${LOG}.fail-start`, "utf8"));
   process.exit(1);

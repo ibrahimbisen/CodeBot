@@ -31,7 +31,7 @@ export const HONCHO_PLUGIN_GUIDE: PluginGuide = {
         "Each Honcho tool that works on a workspace takes a workspace_id. The agent names the workspace on each call, and it can use list_workspaces to find it. To keep one workspace, tell the agent its name, for example in its instructions.",
     },
     {
-      question: "How is Honcho different from the memory of an CodeBot agent?",
+      question: "How is Honcho different from the memory of a CodeBot agent?",
       answer:
         "Each CodeBot agent has its own memory, which stays on the computer that runs CodeBot. Honcho is a memory that other AI tools you connect to the same account can share. Your CodeBot workspaces, conversations and files stay on the computer that runs CodeBot. Only the messages and questions that an agent sends to Honcho tools go to Honcho.",
     },

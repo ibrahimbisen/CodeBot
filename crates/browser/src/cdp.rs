@@ -27,7 +27,24 @@ pub struct Event {
     pub session_id: Option<String>,
 }
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+struct Call {
+    session: Option<String>,
+    answer: oneshot::Sender<Result<Value, String>>,
+}
+
+type Pending = Arc<Mutex<HashMap<u64, Call>>>;
+
+/// A call that waits for its answer; a caller that stops waiting leaves nothing behind.
+struct Waiting {
+    pending: Pending,
+    id: u64,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.pending.lock().unwrap().remove(&self.id);
+    }
+}
 
 struct Inner {
     token: CancellationToken,
@@ -44,13 +61,13 @@ fn dispatch(pending: &Pending, events: &broadcast::Sender<Event>, text: &str) {
         return;
     };
     if let Some(id) = v.get("id").and_then(Value::as_u64) {
-        let tx = pending.lock().unwrap().remove(&id);
-        if let Some(tx) = tx {
+        let call = pending.lock().unwrap().remove(&id);
+        if let Some(call) = call {
             let r = match v.get("error") {
                 Some(e) => Err(e.get("message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| e.to_string())),
                 None => Ok(v.get("result").cloned().unwrap_or(Value::Null)),
             };
-            let _ = tx.send(r);
+            let _ = call.answer.send(r);
         }
     } else if let Some(m) = v.get("method").and_then(Value::as_str) {
         let _ = events.send(Event {
@@ -65,8 +82,8 @@ fn dispatch(pending: &Pending, events: &broadcast::Sender<Event>, text: &str) {
 fn closed_down(pending: &Pending, closed: &watch::Sender<bool>) {
     let _ = closed.send(true);
     let drained: Vec<_> = pending.lock().unwrap().drain().collect();
-    for (_, tx) in drained {
-        let _ = tx.send(Err("connection closed".into()));
+    for (_, call) in drained {
+        let _ = call.answer.send(Err("connection closed".into()));
     }
 }
 
@@ -214,6 +231,14 @@ impl Cdp {
         self.inner.token.cancel();
     }
 
+    /// Fails the open calls of one session: the process that would answer them ended.
+    pub fn end_calls(&self, session: &str, reason: &str) {
+        let ended: Vec<_> = self.pending.lock().unwrap().extract_if(|_, call| call.session.as_deref() == Some(session)).collect();
+        for (_, call) in ended {
+            let _ = call.answer.send(Err(reason.into()));
+        }
+    }
+
     pub async fn send(&self, method: &str, params: Value, session: Option<&str>) -> Res<Value> {
         self.send_timeout(method, params, session, DEFAULT_TIMEOUT)
             .await
@@ -235,10 +260,10 @@ impl Cdp {
         if let Some(s) = session {
             msg["sessionId"] = json!(s);
         }
-        let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        let (answer, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(id, Call { session: session.map(str::to_string), answer });
+        let _waiting = Waiting { pending: self.pending.clone(), id };
         if self.out.send(msg.to_string()).await.is_err() {
-            self.pending.lock().unwrap().remove(&id);
             return err("connection closed");
         }
         let res = tokio::time::timeout(timeout, rx).await;
@@ -247,10 +272,7 @@ impl Cdp {
             // The CDP message as it is (Electron's `debugger.sendCommand` rejects with the same text, which TS shows).
             Ok(Ok(Err(e))) => err(e),
             Ok(Err(_)) => err("connection dropped"),
-            Err(_) => {
-                self.pending.lock().unwrap().remove(&id);
-                err(format!("{method}: timeout"))
-            }
+            Err(_) => err(format!("{method}: timeout")),
         }
     }
 

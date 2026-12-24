@@ -11,7 +11,7 @@ export function ImportHermesAgents() {
     <>
       <p>
         You can move your Hermes Agent setup into CodeBot without rebuilding every agent from scratch. Each Hermes
-        profile becomes an CodeBot agent, with its own instructions, saved memories and custom skills where available.
+        profile becomes a CodeBot agent, with its own instructions, saved memories and custom skills where available.
       </p>
 
       <p>

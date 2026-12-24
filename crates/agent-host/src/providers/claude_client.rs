@@ -10,7 +10,7 @@
 //! the sign-in settings) go to the provider state directory. The Chrome and user-setup switches come from
 //! `ProviderContext::claude_chrome` and `claude_user_setup`.
 use super::client::{ClientFailure, ClientProcess, RuntimeClient, RuntimeEvent};
-use super::{McpServerSource, ProviderContext, cli, drivers};
+use super::{AgentGitConfig, EnvironmentSource, McpServerSource, ProviderContext, cli, drivers};
 use async_trait::async_trait;
 use codebot_claude::agent::{AgentEvent, ClaudeAgentClient, ClaudeCli, ClaudeFailure, ClaudeHost, CliSource};
 use codebot_claude::agent_env::{AgentEnvInput, agent_environment};
@@ -27,11 +27,9 @@ pub fn selected() -> bool {
     std::env::var("CODEBOT_RUST_CLAUDE").map_or(true, |value| value != "0")
 }
 
-/// The environment of each Claude process (`claudeAgentEnvironment(context)`), read at each start.
-pub type EnvironmentSource = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
-
 struct Host {
     request_timeout: Duration,
+    /// `claudeAgentEnvironment(context)`, read at each start of a process.
     environment: EnvironmentSource,
     api_key: Option<String>,
     /// `context.claudeUserSetup`: read at each turn.
@@ -92,16 +90,15 @@ impl ClaudeHost for Host {
 
 /// `claudeAgentEnvironment(context)(process.env)`: the prompt cache switch, the subagent defaults, then the agent
 /// and provider variables.
-fn environment(context: &dyn ProviderContext) -> EnvironmentSource {
-    let mut own = context.agent_environment();
-    for (name, value) in context.account_environment() {
-        codebot_claude::agent_env::set(&mut own, &name, &value);
-    }
-    for (name, value) in context.provider_environment("claude") {
-        codebot_claude::agent_env::set(&mut own, &name, &value);
-    }
+pub(super) fn environment(context: &dyn ProviderContext) -> EnvironmentSource {
+    let agent = context.agent_environment_reader(AgentGitConfig::Count);
+    let (account, variables) = (context.account_environment(), context.provider_environment("claude"));
     let (ttl, compact_window) = (context.prompt_cache_ttl(), context.claude_compact_window());
     Arc::new(move || {
+        let mut own = agent();
+        for (name, value) in account.iter().chain(&variables) {
+            codebot_claude::agent_env::set(&mut own, name, value);
+        }
         let inherited: Vec<(String, String)> = std::env::vars().collect();
         agent_environment(&AgentEnvInput {
             inherited: &inherited,

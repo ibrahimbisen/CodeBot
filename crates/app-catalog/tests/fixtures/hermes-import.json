@@ -344,7 +344,7 @@
           "Hermes: SOUL.md is longer than 2000 characters, so the instructions keep its start. The full file is in imported/hermes/SOUL.md.",
           "Hermes: the skill \"wide\" is skipped. Install refused.",
           "Hermes: routine \"Fails\" is skipped. Routine refused.",
-          "Hermes: 1 memories are skipped because they are empty or longer than 500 characters.",
+          "Hermes: 1 memory is skipped because it is empty or longer than 500 characters.",
           "tracker: the MCP server is added turned off. Check its command, enter its values and full address again, and turn it on in Marketplace, Apps.",
           "remote: the MCP server is added turned off. Check its command, enter its values and full address again, and turn it on in Marketplace, Apps.",
           "refused is not imported. Server refused."
@@ -572,7 +572,7 @@
           {
             "name": "Writer bot",
             "description": "",
-            "avatarSeed": "hermes-writer_bot-uuid",
+            "avatarSeed": "hermes-writer-bot-uuid",
             "avatarHue": null
           }
         ],
@@ -945,7 +945,7 @@
           "Hermes: SOUL.md is longer than 2000 characters, so the instructions keep its start. The full file is in imported/hermes/SOUL.md.",
           "Hermes: the skill \"wide\" is skipped. Install refused.",
           "Hermes: routine \"Fails\" is skipped. Routine refused.",
-          "Hermes: 1 memories are skipped because they are empty or longer than 500 characters."
+          "Hermes: 1 memory is skipped because it is empty or longer than 500 characters."
         ]
       },
       "log": [

@@ -19,7 +19,7 @@ const PLUGIN_INDEX_ROUTE = "/plugins";
 export const PLUGIN_DETAIL_ROUTE = "/plugins/$slug";
 
 export const PLUGINS_DESCRIPTION =
-  "Apps and skills an CodeBot agent can use. Open a plugin in the app, and decide there what it connects to.";
+  "Apps and skills a CodeBot agent can use. Open a plugin in the app, and decide there what it connects to.";
 export const PLUGIN_PAGE_SOCIAL_IMAGE: PageSocialImage = {
   path: "/social/plugin.jpg",
   alt: "Plant an idea. Your agents do the rest. CodeBot agents among paper trees",

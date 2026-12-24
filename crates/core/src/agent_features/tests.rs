@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use codebot_agent_host::providers::AgentGitConfig;
 use codebot_db::endpoints::MainDb;
 use codebot_remote::cua::Endpoint;
 use codebot_remote::mcp::{PermissionRead, PermissionReader};
@@ -175,6 +176,14 @@ async fn a_connected_github_gives_the_agents_its_tools_and_its_git_sign_in() {
     assert_eq!(AppGitHub(Arc::clone(&connectors)).mcp_authorization().await.unwrap().as_deref(), Some("ghu_test_token"));
     let shell = shell_environment(&connectors);
     assert!(shell["GIT_CONFIG_PARAMETERS"].as_str().is_some_and(|value| value.contains("credential")), "{shell}");
+    let names = |git| -> Vec<String> {
+        let environment = crate::agent_wiring::agent_environment(&rig.context, git);
+        environment.into_iter().map(|(name, _)| name).filter(|name| name.starts_with("GIT_CONFIG_")).collect()
+    };
+    assert_eq!(names(AgentGitConfig::Parameters), ["GIT_CONFIG_PARAMETERS"]);
+    let counted = names(AgentGitConfig::Count);
+    assert!(counted.iter().any(|name| name == "GIT_CONFIG_COUNT"), "{counted:?}");
+    assert!(!counted.iter().any(|name| name == "GIT_CONFIG_PARAMETERS"), "{counted:?}");
     rig.stop().await;
 }
 

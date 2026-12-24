@@ -22,7 +22,7 @@
     },
     {
       "name": "stage notExport",
-      "error": "codebot-import.json is not an CodeBot agent export.",
+      "error": "codebot-import.json is not a CodeBot agent export.",
       "log": []
     },
     {
@@ -138,7 +138,7 @@
           "Team: members that are not agents in this export are left out.",
           "Team: the lead is not a member, so the channel has no lead.",
           "Empty: the channel is skipped because none of its agents are in the export.",
-          "1 files in .git and node_modules folders are left out. A tool can make them again.",
+          "1 file in .git and node_modules folders is left out. A tool can make it again.",
           "Beta: the avatar is skipped because it is not a PNG, JPEG, or WebP under 512 KB."
         ]
       },
@@ -242,7 +242,7 @@
           "Team: members that are not agents in this export are left out.",
           "Team: the lead is not a member, so the channel has no lead.",
           "Empty: the channel is skipped because none of its agents are in the export.",
-          "1 files in .git and node_modules folders are left out. A tool can make them again.",
+          "1 file in .git and node_modules folders is left out. A tool can make it again.",
           "Beta: the avatar is skipped because it is not a PNG, JPEG, or WebP under 512 KB."
         ]
       },

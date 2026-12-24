@@ -117,7 +117,7 @@ export function AIAgentProductivity() {
       <h2>Keep the project when you change models</h2>
 
       <p>
-        Changing an CodeBot agent's AI provider keeps the agent and its workspace files. Its saved conversation also
+        Changing a CodeBot agent's AI provider keeps the agent and its workspace files. Its saved conversation also
         stays available. The new provider receives selected parts of that history and can retrieve more when needed.
       </p>
 

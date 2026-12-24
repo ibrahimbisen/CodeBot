@@ -22,6 +22,7 @@ export const messages = defineMessages("localServer", {
   "localServer.scan.none": "No model server found on this host.",
   "localServer.scan.needsKey": "Needs an API key",
   "localServer.scan.add": "Add {name}",
+  "localServer.scan.added": "Added",
   "localServer.dialog.addTitle": "Add a local machine",
   "localServer.dialog.editTitle": "Edit {name}",
   "localServer.dialog.description":
@@ -39,7 +40,8 @@ export const messages = defineMessages("localServer", {
   "localServer.field.gpuUsesKey": "Send the API key to the GPU status address",
   "localServer.field.gpuUsesKeyHelp": "Only for an address with the same origin as the server address.",
   "localServer.field.monitored": "Show the status of this machine",
-  "localServer.field.monitoredHelp": "CodeBot checks the machine now and then and shows it in the status bar.",
+  "localServer.field.monitoredHelp":
+    "CodeBot checks the machine now and then and shows its state, GPU and loaded models on this page.",
   "localServer.error.nameRequired": "Enter a name.",
   "localServer.error.gpuUrlInvalid": "Enter an http or https address with no user name and no password.",
   "localServer.error.gpuKeyOtherOrigin": "The GPU status address must have the same origin as the server address.",

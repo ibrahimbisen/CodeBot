@@ -22,7 +22,7 @@ export function AIAgentsVsAgenticAI() {
       <h2>One CodeBot task, two terms</h2>
 
       <p>
-        Suppose you want to compare three project-management tools for your team. You ask an CodeBot research agent to
+        Suppose you want to compare three project-management tools for your team. You ask a CodeBot research agent to
         check their official pages and save a short comparison with links.
       </p>
 

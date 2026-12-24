@@ -396,8 +396,9 @@ pub(crate) struct State {
     pub listed_models: HashSet<String>,
     pub weekly_limit_key: String,
     pub on_api_key: bool,
+    /// The account was read, so `on_api_key` is known.
+    pub account_read: bool,
     pub cli_api_key: bool,
-    pub signed_in_claude_account: bool,
 }
 
 pub(crate) struct Inner {
@@ -619,8 +620,8 @@ impl ClaudeAgentClient {
             listed_models: HashSet::new(),
             weekly_limit_key: "seven_day".into(),
             on_api_key: false,
+            account_read: false,
             cli_api_key: false,
-            signed_in_claude_account: false,
         };
         let inner = Inner {
             host,
@@ -1264,6 +1265,7 @@ impl ClaudeAgentClient {
     }
 
     async fn start_thread(&self, thread_id: &str, config: ThreadConfig, resume: bool) -> Result<(), ClaudeFailure> {
+        self.inner.decide_api_key();
         let lock = self.lock_plan(&config).await?;
         let container = lock.as_ref().is_some_and(|plan| plan.container.is_some());
         let skipped = self.download_setup_files(thread_id, &config, container).await?;

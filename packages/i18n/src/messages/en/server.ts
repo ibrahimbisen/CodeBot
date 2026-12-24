@@ -30,7 +30,7 @@ export const messages = defineMessages("server", {
 
   "server.status.steps": "Connection steps",
   "server.status.updateCause": "{name} restarts to install CodeBot {version}.",
-  "server.status.updateCauseNoVersion": "{name} restarts to install an CodeBot update.",
+  "server.status.updateCauseNoVersion": "{name} restarts to install a CodeBot update.",
   "server.status.connectCause": "This app connects to {name}.",
   "server.status.connectionCause": "This app lost its connection to {name}. It connects again automatically.",
   "server.status.stepUpdate": "Install the update",

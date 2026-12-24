@@ -173,3 +173,29 @@
 - When ChatGPT gives no sign for 15 minutes, or for 60 minutes while a tool runs, the turn ends with an error.
   Before, the chat showed "working" without an end.
 - When ChatGPT cannot start its sandbox for an agent with "Workspace only", the message says what to do.
+- Agents with Claude and "Workspace only" can use git with your connected GitHub account. Before, git asked for
+  a sign-in.
+- When you connect or disconnect GitHub, agents with Claude, Pi, DeepSeek, OpenRouter, Inception and Muse use
+  the change with their next start. Before, they kept the old connection until you started the app again.
+- When an agent attaches a file while a message comes in, the message stays in the chat. Before, it was lost.
+- A page that a thread of an agent shows also stays in the main chat.
+- An agent can put files into a new folder of your Library, opens a listed file with its right path, and sees
+  the files of workflows.
+- An agent hears what is wrong with the schedule of a routine, for example the hour or the day. Before, it
+  heard only that the schedule is wrong.
+- When an agent adds or tests an MCP server that needs `npx`, it waits until CodeBot installed its own runner.
+  Before, the test failed on a new computer.
+- When you say yes to a skill suggestion after you started a new chat, the agent gets the chat that the
+  suggestion is about.
+- CodeBot refuses a damaged picture for an agent or a group chat. Before, it showed an empty picture.
+- An agent sees which browser profile it uses, and it hears which of your local skills CodeBot cannot read.
+- Claude stays signed in when CodeBot starts again or updates. Before, the check of the account at the start
+  could use up the sign-in, and you had to connect Claude again.
+- When the balance of your Claude account is empty, the chat says what to do.
+- When you delete a routine that a webhook starts, its signing secret also leaves the keys of the agent.
+- The write check of agents with Claude and "Workspace only" covers more kinds of paths.
+- When a script on a web page never ends, the Browser tab can load the page again or open another address.
+  Before, Reload did nothing for 30 seconds and then failed, and the tab stayed stuck.
+- An agent hears in its time limit that a web page hangs, and what to do. Before, one click could take 2
+  minutes.
+- An agent leaves a browser tab alone as soon as you take it over.

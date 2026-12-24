@@ -26,7 +26,7 @@ pub const MSG_INVITE_EMAIL_MISMATCH: &str = "This invitation belongs to a differ
 pub const MSG_MEMBER_DISABLED: &str = "This team member is disabled.";
 /// `error.team.accountNotMember`.
 pub const MSG_ACCOUNT_NOT_MEMBER: &str = "This CodeBot account is not a member of the team.";
-pub const MSG_OWNER_NOT_LINKED: &str = "This host is not linked to an CodeBot owner account.";
+pub const MSG_OWNER_NOT_LINKED: &str = "This host is not linked to a CodeBot owner account.";
 pub const MSG_OWNER_EMAIL_REQUIRED: &str = "Sign in with the CodeBot email that created this host.";
 pub const MSG_ACCOUNT_CHANGED_DURING_CREATE: &str = "The signed-in account changed while this server was being created.";
 pub const MSG_ACCOUNT_NAME_TOO_LONG: &str = "Account name is too long.";

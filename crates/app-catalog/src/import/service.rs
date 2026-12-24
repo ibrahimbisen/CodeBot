@@ -348,7 +348,7 @@ impl AgentImportService {
         let memory_limit = agents_service.memory_limit().await.map_err(service_error)? as usize;
         let (manifest, mut warnings) = manifest::decode(&manifest_bytes, memory_limit, crate::js::now_ms())?;
         if archive.skipped > 0 {
-            warnings.push(source_text("error.import.foldersSkipped", &[("number", &archive.skipped.to_string())]));
+            warnings.push(source_text("error.import.foldersSkipped", &[("count", &archive.skipped.to_string())]));
         }
         let mut avatar_paths: Vec<String> = Vec::new();
         for agent in &manifest.agents {

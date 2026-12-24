@@ -90,6 +90,7 @@
 
 .integration-wizard {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--codebot-space-4);
   padding: var(--codebot-space-6);
   border-radius: var(--codebot-radius-xl);
@@ -190,6 +191,7 @@
 
 .integration-wizard-foot {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--codebot-space-2);
   justify-content: flex-end;
 }

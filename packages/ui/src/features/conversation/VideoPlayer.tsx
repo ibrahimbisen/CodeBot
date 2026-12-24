@@ -15,6 +15,7 @@ import { createStore, onCleanup, Show } from "solid-js";
 import { useText } from "../../text";
 
 const SEEK_STEP_SECONDS = 0.5;
+const FIRST_PICTURE_SECONDS = 0.001;
 
 export interface VideoPlayerProps {
   src: string | undefined;
@@ -31,6 +32,11 @@ export interface VideoPlayerProps {
   fullControls?: boolean | undefined;
   onDownload?: (() => void) | undefined;
   children?: JSX.Element;
+}
+
+function showFirstPicture(video: HTMLVideoElement): void {
+  if (video.autoplay || !video.paused || video.currentTime > 0) return;
+  if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) video.currentTime = FIRST_PICTURE_SECONDS;
 }
 
 interface VideoPlayerState {
@@ -153,6 +159,7 @@ export function VideoPlayer(props: VideoPlayerProps) {
               setPlayer((state) => {
                 if (Number.isFinite(duration)) state.duration = duration;
               });
+              showFirstPicture(event.currentTarget);
               props.onMetadata?.(event.currentTarget);
             }}
             onError={() => {

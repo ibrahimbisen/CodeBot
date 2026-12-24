@@ -173,6 +173,12 @@ pub(crate) fn agent_tool_runtimes(context: &Context) -> codebot_agent_host::serv
     })
 }
 
+/// `prepareMcpTest` of the agent service: an agent's test or call of a server waits for the app's own runner.
+pub(crate) fn agent_test_preparation(context: &Context) -> codebot_agent_host::service_parts::mcp::TestPreparation {
+    let runtimes = ProviderToolRuntimes(provider_admin(context), Some(catalog_apps(context)));
+    Arc::new(move |config| runtimes.prepare_for_test(config.to_json()))
+}
+
 /// The plugin catalog's npx servers, read once.
 fn catalog_apps(context: &Context) -> Arc<CatalogApps> {
     context.shared(|context| {

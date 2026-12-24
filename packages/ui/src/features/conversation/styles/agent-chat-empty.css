@@ -43,8 +43,12 @@
 }
 
 .agent-chat-empty-description {
+  display: -webkit-box;
+  overflow: hidden;
   max-width: 30rem;
   margin: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
   font-size: var(--codebot-text-xl);
   line-height: 1.5;
   text-wrap: balance;
