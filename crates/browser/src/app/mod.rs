@@ -1938,6 +1938,7 @@ impl BrowserApp {
                 self.pane.dialog_opened(&host_id, kind, message).await;
                 self.remote_dialog_opened(&host_id, kind, message).await;
             }
+            "file.chooser" => self.pane.file_chooser(&host_id, payload.clone()),
             "cursor" => {
                 self.remote.cursor(&host_id, payload["cursor"].as_str().unwrap_or("default"));
             }

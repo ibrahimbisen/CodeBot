@@ -184,6 +184,10 @@ fn target(p: &Value) -> Res<Target> {
     }
 }
 
+fn texts(list: &Value) -> Vec<String> {
+    list.as_array().into_iter().flatten().filter_map(|text| text.as_str().map(String::from)).collect()
+}
+
 fn button(p: &Value) -> Button {
     match p["button"].as_str() {
         Some("right") => Button::Right,
@@ -615,6 +619,10 @@ impl Host {
                         "tab.httpSignIn",
                         json!({"tabId": target_id, "url": challenge.url, "origin": challenge.origin, "scheme": challenge.scheme, "realm": challenge.realm, "refused": challenge.refused}),
                     ),
+                    BrowserEvent::FileChooser { target_id, session, input, multiple, accept } => (
+                        "file.chooser",
+                        json!({"tabId": target_id, "session": session, "input": input, "multiple": multiple, "accept": accept}),
+                    ),
                     // The host reports the end of the browser itself (`stop_browser_parts`, with the reason).
                     BrowserEvent::Exited => continue,
                 };
@@ -1045,7 +1053,19 @@ impl Host {
             } }).await,
             "scrubText" => arm(move || async move { Ok(json!({"text": self.tab(&p).await?.scrub().text(need(&p, "text")?)})) }).await,
             "paneInput" => arm(move || async move { {
-                self.tab(&p).await?.pane_input(&crate::pane::PaneInput::parse(&p["input"])?).await?;
+                let (tab, input) = (self.tab(&p).await?, crate::pane::PaneInput::parse(&p["input"])?);
+                if p["picksFiles"] == json!(true) {
+                    tab.expect_file_chooser(&input).await;
+                }
+                tab.pane_input(&input).await?;
+                Ok(json!({"ok": true}))
+            } }).await,
+            "chooseFiles" => arm(move || async move { {
+                self.tab(&p).await?.choose_files(need(&p, "session")?, need(&p, "input")?, &texts(&p["paths"])).await?;
+                Ok(json!({"ok": true}))
+            } }).await,
+            "dropFiles" => arm(move || async move { {
+                self.tab(&p).await?.drop_files(p["x"].as_f64().unwrap_or(0.0), p["y"].as_f64().unwrap_or(0.0), &texts(&p["paths"])).await?;
                 Ok(json!({"ok": true}))
             } }).await,
             "clickTargetAt" => arm(move || async move { {
@@ -1059,8 +1079,7 @@ impl Host {
                 Ok(outcome(self.tab(&p).await?.drag_targets(&from, &to).await?))
             } }).await,
             "uploadFiles" => arm(move || async move { {
-                let paths: Vec<String> = p["paths"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
-                self.tab(&p).await?.upload_target(&target(&p)?, &paths).await?;
+                self.tab(&p).await?.upload_target(&target(&p)?, &texts(&p["paths"])).await?;
                 Ok(json!({"ok": true}))
             } }).await,
             "nodeCall" => arm(move || async move { {

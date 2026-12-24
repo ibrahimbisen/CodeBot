@@ -117,6 +117,13 @@ pub enum BrowserEvent {
         target_id: String,
         challenge: signin::SiteChallenge,
     },
+    FileChooser {
+        target_id: String,
+        session: String,
+        input: String,
+        multiple: bool,
+        accept: String,
+    },
     Exited,
 }
 
@@ -163,6 +170,8 @@ pub(crate) struct TabState {
     scrub: Mutex<crate::scrub::CardValueScrub>,
     /// Pointer button held by the pane (user view).
     view_button: Mutex<Option<Button>>,
+    pressed: Mutex<Option<Instant>>,
+    chooser_sessions: Mutex<Vec<String>>,
     /// `performance.timeOrigin` of documents that already had their empty-page wait / busy timeout.
     empty_waited: Mutex<Option<f64>>,
     settle_timed_out: Mutex<Option<f64>>,
@@ -400,6 +409,8 @@ const CURSOR_SCRIPT: &str = r#"function(x, y) {
 }"#;
 
 const CLICK_SCRIPT: &str = include_str!("click_script.js");
+const LIST_SCRIPT: &str = include_str!("list_script.js");
+const CHOOSER_AFTER_PRESS: Duration = Duration::from_secs(5);
 
 /// TS `stepText`: whitespace collapsed, at most 80 characters (UTF-16 units) with an ellipsis.
 fn step_text(text: &str) -> String {
@@ -694,6 +705,8 @@ impl Browser {
             children: Mutex::default(),
             scrub: Mutex::default(),
             view_button: Mutex::new(None),
+            pressed: Mutex::new(None),
+            chooser_sessions: Mutex::default(),
             empty_waited: Mutex::new(None),
             settle_timed_out: Mutex::new(None),
             nav: AtomicU64::new(0),
@@ -845,6 +858,17 @@ async fn watch_title(cdp: Cdp, session: String, frame: String) {
     };
     let Some(context) = world["executionContextId"].as_i64() else { return };
     let _ = cdp.send("Runtime.evaluate", json!({"expression": TITLE_SCRIPT, "contextId": context, "returnByValue": true}), s).await;
+}
+
+async fn report_file_chooser(cdp: Cdp, events: broadcast::Sender<BrowserEvent>, target_id: String, session: String, node: Value) {
+    let s = Some(session.as_str());
+    let Ok(found) = cdp.send("DOM.resolveNode", json!({"backendNodeId": node}), s).await else { return };
+    let Some(input) = found["object"]["objectId"].as_str().map(String::from) else { return };
+    let read = "function() { return { multiple: this.multiple, accept: this.accept }; }";
+    let about = cdp.send("Runtime.callFunctionOn", json!({"objectId": input, "functionDeclaration": read, "returnByValue": true}), s).await.unwrap_or_default();
+    let about = &about["result"]["value"];
+    let (multiple, accept) = (about["multiple"] == json!(true), about["accept"].as_str().unwrap_or("").to_string());
+    let _ = events.send(BrowserEvent::FileChooser { target_id, session, input, multiple, accept });
 }
 
 async fn pump(
@@ -1047,6 +1071,17 @@ async fn pump(
                             challenge,
                         });
                     }
+                }
+            }
+            "Page.fileChooserOpened" => {
+                let session = ev.session_id.clone().unwrap_or_default();
+                let tabs: Vec<_> = inner.by_session.lock().unwrap().values().cloned().collect();
+                let owner = tabs.into_iter().find(|t| t.session == session || t.children.lock().unwrap().iter().any(|c| c.session == session));
+                if let Some(t) = owner
+                    && p["backendNodeId"].is_number()
+                    && t.pressed.lock().unwrap().take().is_some_and(|at| at.elapsed() < CHOOSER_AFTER_PRESS)
+                {
+                    jobs.spawn(report_file_chooser(inner.cdp.clone(), inner.events.clone(), t.target_id.clone(), session, p["backendNodeId"].clone()));
                 }
             }
             "Page.javascriptDialogClosed" => {
@@ -1640,6 +1675,7 @@ impl Tab {
         F: std::future::Future<Output = Res<()>> + Send + 'static,
     {
         self.live()?;
+        self.st.pressed.lock().unwrap().take();
         let mut dialog_rx = self.st.dialog.subscribe();
         let token = self.st.token.clone();
         let mut task = tokio::spawn(async move {
@@ -2297,6 +2333,7 @@ impl Tab {
             crate::pane::PaneInput::Paste { .. } | crate::pane::PaneInput::Cut { .. } => Some(self.focused_world().await?),
             _ => None,
         };
+        self.show_list_in_page(input).await;
         crate::pane::dispatch(&self.sess(), input, held, world.as_ref()).await?;
         if self.st.cursor_watch.load(Ordering::Relaxed)
             && let PaneInput::Pointer { x, y, .. } = input
@@ -2353,52 +2390,64 @@ impl Tab {
     /// TS `clickTargetAt`: role and name of the control under a user click (`in_page`) or under the pointer
     /// (`!in_page`), looked up through frames; `None` for passwords, nothing hit, or after 1 s.
     pub async fn click_target_at(&self, x: f64, y: f64, in_page: bool) -> Option<(String, String)> {
-        let run = async {
-            let mut sess = self.sess();
-            let mut ctx = snapshot::automation_context(self.cdp(), sess.session.as_deref()).await?;
-            let mut point = in_page.then_some((x, y));
-            for _ in 0..=8 {
-                let pt = point.map_or("null".to_string(), |(px, py)| format!("{{\"x\":{},\"y\":{}}}", px.round(), py.round()));
-                let expression = CLICK_SCRIPT.replace("__POINT__", &pt).replace("__HOVER__", if in_page { "false" } else { "true" });
-                let read = sess.call("Runtime.evaluate", json!({"expression": expression, "contextId": ctx, "returnByValue": true})).await?;
-                let v = &read["result"]["value"];
-                if !v.is_object() {
-                    return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(None);
+        let at = in_page.then_some((x, y));
+        let read = self.read_through_frames(at, (!in_page).then_some((x, y)), |point| {
+            CLICK_SCRIPT.replace("__POINT__", point).replace("__HOVER__", if in_page { "false" } else { "true" })
+        });
+        let found = tokio::time::timeout(Duration::from_secs(1), read).await.ok()?.ok()?;
+        let role = step_text(found["role"].as_str()?);
+        (!role.is_empty()).then(|| (role, step_text(found["name"].as_str().unwrap_or(""))))
+    }
+
+    async fn read_through_frames(&self, start: Option<(f64, f64)>, screen: Option<(f64, f64)>, script: impl Fn(&str) -> String) -> Res<Value> {
+        let mut sess = self.sess();
+        let mut ctx = snapshot::automation_context(self.cdp(), sess.session.as_deref()).await?;
+        let mut point = start;
+        for _ in 0..=8 {
+            let at = point.map_or("null".to_string(), |(x, y)| json!({"x": x, "y": y}).to_string());
+            let read = sess.call("Runtime.evaluate", json!({"expression": script(&at), "contextId": ctx, "returnByValue": true})).await?;
+            let v = &read["result"]["value"];
+            let (Some(left), Some(top)) = (v["frameLeft"].as_f64(), v["frameTop"].as_f64()) else {
+                return Ok(v.clone());
+            };
+            let owner = sess
+                .call("Runtime.evaluate", json!({"expression": "(() => { const frame = globalThis.__codebotClickFrame; globalThis.__codebotClickFrame = null; return frame; })()", "contextId": ctx, "returnByValue": false}))
+                .await?;
+            let oid = owner["result"]["objectId"].as_str().unwrap_or("").to_string();
+            if oid.is_empty() {
+                return Ok(Value::Null);
+            }
+            let described = sess.call("DOM.describeNode", json!({"objectId": oid})).await;
+            let _ = sess.call("Runtime.releaseObject", json!({"objectId": oid})).await;
+            let frame_id = described?["node"]["frameId"].as_str().unwrap_or("").to_string();
+            if frame_id.is_empty() {
+                return Ok(Value::Null);
+            }
+            let inner = point.map(|(x, y)| (x - left, y - top));
+            match self.child_session(&frame_id) {
+                None => {
+                    ctx = snapshot::frame_automation_context(self.cdp(), &frame_id, sess.session.as_deref()).await?;
+                    point = inner;
                 }
-                let (Some(fl), Some(ft)) = (v["frameLeft"].as_f64(), v["frameTop"].as_f64()) else {
-                    let Some(role) = v["role"].as_str() else { return Ok(None) };
-                    let (role, name) = (step_text(role), step_text(v["name"].as_str().unwrap_or("")));
-                    return Ok((!role.is_empty()).then_some((role, name)));
-                };
-                let owner = sess
-                    .call("Runtime.evaluate", json!({"expression": "(() => { const frame = globalThis.__codebotClickFrame; globalThis.__codebotClickFrame = null; return frame; })()", "contextId": ctx, "returnByValue": false}))
-                    .await?;
-                let oid = owner["result"]["objectId"].as_str().unwrap_or("").to_string();
-                if oid.is_empty() {
-                    return Ok(None);
-                }
-                let described = sess.call("DOM.describeNode", json!({"objectId": oid})).await;
-                let _ = sess.call("Runtime.releaseObject", json!({"objectId": oid})).await;
-                let frame_id = described?["node"]["frameId"].as_str().unwrap_or("").to_string();
-                if frame_id.is_empty() {
-                    return Ok(None);
-                }
-                let inner = point.map(|(px, py)| (px - fl, py - ft));
-                match self.child_session(&frame_id) {
-                    None => {
-                        ctx = snapshot::frame_automation_context(self.cdp(), &frame_id, sess.session.as_deref()).await?;
-                        point = inner;
-                    }
-                    Some(cs) => {
-                        sess = Sess { cdp: self.b.inner.cdp.clone(), session: Some(cs) };
-                        ctx = snapshot::automation_context(self.cdp(), sess.session.as_deref()).await?;
-                        point = if in_page { inner } else { Some((x, y)) };
-                    }
+                Some(cs) => {
+                    sess = Sess { cdp: self.b.inner.cdp.clone(), session: Some(cs) };
+                    ctx = snapshot::automation_context(self.cdp(), sess.session.as_deref()).await?;
+                    point = screen.or(inner);
                 }
             }
-            Ok(None)
+        }
+        Ok(Value::Null)
+    }
+
+    async fn show_list_in_page(&self, input: &crate::pane::PaneInput) {
+        use crate::pane::{KeyAction, PaneInput, PointerAction};
+        let point = match input {
+            PaneInput::Pointer { action: PointerAction::Down, button: Button::Left, x, y, .. } => Some((*x, *y)),
+            PaneInput::Key { action: KeyAction::Down, key, .. } if matches!(key.as_str(), " " | "ArrowDown" | "ArrowUp") => None,
+            _ => return,
         };
-        tokio::time::timeout(Duration::from_secs(1), run).await.ok()?.ok()?
+        let shown = self.read_through_frames(point, None, |at| LIST_SCRIPT.replace("__POINT__", at));
+        let _ = tokio::time::timeout(Duration::from_millis(500), shown).await;
     }
 
     /// Selected text of the focused field (None when longer than `max` or a password).
@@ -2506,7 +2555,57 @@ impl Tab {
     pub async fn upload_target(&self, t: &Target, paths: &[String]) -> Res<()> {
         self.live()?;
         let (n, s) = self.resolve_element(t).await?;
-        actions::upload_files(&s, n, paths).await
+        self.st.pressed.lock().unwrap().take();
+        let sent = actions::upload_files(&s, n, paths).await;
+        self.st.chooser_sessions.lock().unwrap().retain(|on| Some(on) != s.session.as_ref());
+        sent
+    }
+
+    pub async fn expect_file_chooser(&self, input: &crate::pane::PaneInput) {
+        use crate::pane::{KeyAction, PaneInput, PointerAction};
+        if !matches!(input, PaneInput::Pointer { action: PointerAction::Down, .. } | PaneInput::Key { action: KeyAction::Down, .. }) {
+            return;
+        }
+        *self.st.pressed.lock().unwrap() = Some(Instant::now());
+        let mut sessions = vec![self.st.session.clone()];
+        sessions.extend(self.st.children.lock().unwrap().iter().map(|c| c.session.clone()));
+        sessions.retain(|session| !self.st.chooser_sessions.lock().unwrap().contains(session));
+        let intercept = async {
+            for session in sessions {
+                let s = Some(session.as_str());
+                self.cdp().send("Page.enable", json!({}), s).await?;
+                self.cdp().send("Page.setInterceptFileChooserDialog", json!({"enabled": true}), s).await?;
+                self.st.chooser_sessions.lock().unwrap().push(session);
+            }
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+        };
+        let _ = tokio::time::timeout(Duration::from_millis(500), intercept).await;
+    }
+
+    pub async fn choose_files(&self, session: &str, input: &str, paths: &[String]) -> Res<()> {
+        self.live()?;
+        let sess = Sess { cdp: self.b.inner.cdp.clone(), session: Some(session.to_string()) };
+        let body = if paths.is_empty() {
+            "function() { this.dispatchEvent(new Event('cancel', { bubbles: true })); }"
+        } else {
+            "function() { this.files = new DataTransfer().files; }"
+        };
+        let mut sent = sess.call("Runtime.callFunctionOn", json!({"objectId": input, "functionDeclaration": body})).await;
+        if !paths.is_empty() {
+            sent = sess.call("DOM.setFileInputFiles", json!({"objectId": input, "files": paths})).await;
+        }
+        let _ = sess.call("Runtime.releaseObject", json!({"objectId": input})).await;
+        sent.map(|_| ())
+    }
+
+    pub async fn drop_files(&self, x: f64, y: f64, paths: &[String]) -> Res<()> {
+        self.live()?;
+        let (s, data) = (self.sess(), json!({"items": [], "files": paths, "dragOperationsMask": 19}));
+        for (kind, wait) in [("dragEnter", 0), ("dragOver", 100), ("dragOver", 50), ("drop", 0)] {
+            s.call("Input.dispatchDragEvent", json!({"type": kind, "x": x, "y": y, "data": data})).await?;
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+        }
+        Ok(())
     }
 
     /// Ambiguity text (own text and list-item text) for refs of the last snapshot.
