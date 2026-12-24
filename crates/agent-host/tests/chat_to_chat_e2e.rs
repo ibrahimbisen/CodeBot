@@ -4,6 +4,7 @@
 //! a delivered message that asks for a reply makes it answer with `send_message`, as the framing tells it.
 use async_trait::async_trait;
 use codebot_agent_host::attention::vault::AgentVault;
+use codebot_agent_host::engine_routes::thread_ports::set_option_source;
 use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
 use codebot_agent_host::ports::Answer;
@@ -59,8 +60,6 @@ struct FakeCodex {
     sender: mpsc::UnboundedSender<RuntimeEvent>,
     receiver: Mutex<Option<mpsc::UnboundedReceiver<RuntimeEvent>>>,
     running: AtomicBool,
-    turns: AtomicU64,
-    threads: AtomicU64,
     requests: Arc<Mutex<Vec<String>>>,
     /// Turns whose `turn/started` was sent: a process never ends a turn before it announced it.
     started: Arc<Mutex<Vec<String>>>,
@@ -76,6 +75,8 @@ pub struct Log {
     answers: Mutex<Vec<(String, Value)>>,
     steers: Mutex<Vec<String>>,
     next_call: AtomicU64,
+    next_turn: AtomicU64,
+    next_thread: AtomicU64,
 }
 
 fn input_text(params: &Value) -> String {
@@ -180,10 +181,10 @@ impl RuntimeClient for FakeCodex {
                 "data": [{ "id": "gpt-5.5", "model": "gpt-5.5", "displayName": "GPT-5.5" }],
                 "nextCursor": null,
             }),
-            "thread/start" => json!({ "thread": { "id": format!("thr_{}", self.threads.fetch_add(1, Ordering::SeqCst) + 1) } }),
+            "thread/start" => json!({ "thread": { "id": format!("thr_{}", self.log.next_thread.fetch_add(1, Ordering::SeqCst) + 1) } }),
             "thread/resume" => json!({ "thread": { "id": params["threadId"] } }),
             "turn/start" => {
-                let turn = format!("turn_{}", self.turns.fetch_add(1, Ordering::SeqCst) + 1);
+                let turn = format!("turn_{}", self.log.next_turn.fetch_add(1, Ordering::SeqCst) + 1);
                 let hang = params.to_string().contains("please hang");
                 let subagent = params.to_string().contains("fake-subagent-run");
                 let text = input_text(&params);
@@ -227,10 +228,24 @@ impl RuntimeClient for FakeCodex {
     }
 }
 
+impl FakeCodex {
+    fn crash(&self) {
+        self.running.store(false, Ordering::SeqCst);
+        let _ = self.sender.send(RuntimeEvent::Exit { message: "The process ended.".into(), detail: None, process_exit: true });
+    }
+}
+
 #[derive(Default)]
 struct FakeFactory {
     requests: Arc<Mutex<Vec<String>>>,
     log: Arc<Log>,
+    clients: Mutex<Vec<Arc<FakeCodex>>>,
+}
+
+impl FakeFactory {
+    fn newest(&self) -> Arc<FakeCodex> {
+        lock(&self.clients).iter().rev().find(|client| client.provider == "codex").cloned().expect("a client")
+    }
 }
 
 impl ClientFactory for FakeFactory {
@@ -242,17 +257,17 @@ impl ClientFactory for FakeFactory {
         _context: &dyn ProviderContext,
     ) -> Result<Arc<dyn RuntimeClient>, String> {
         let (sender, receiver) = mpsc::unbounded_channel();
-        Ok(Arc::new(FakeCodex {
+        let client = Arc::new(FakeCodex {
             provider: provider.to_string(),
             sender,
             receiver: Mutex::new(Some(receiver)),
             running: AtomicBool::new(false),
-            turns: AtomicU64::new(0),
             requests: Arc::clone(&self.requests),
             started: Arc::default(),
-            threads: AtomicU64::new(0),
             log: self.log.clone(),
-        }))
+        });
+        lock(&self.clients).push(client.clone());
+        Ok(client)
     }
 }
 
@@ -529,15 +544,7 @@ async fn a_channel_result_returns_to_the_agent_that_asked_for_it() {
     codebot_agent_host::register(&mut registry, &host);
     let mut client = Client::start(registry);
     idle_main(&mut client).await;
-    let worker = client
-        .call(
-            "agent:create",
-            json!({ "name": "Worker", "description": "Counts files", "avatarSeed": "0b8f0c1e-6f0d-4c57-9d0a-3f1c5b1d7a10", "avatarHue": null,
-                "initialMessage": "hello", "provider": "codex", "model": "gpt-5.5", "reasoningEffort": "low" }),
-        )
-        .await
-        .expect("an agent");
-    let worker_id = worker["id"].as_str().expect("agent id").to_string();
+    let worker_id = make_worker(&mut client).await;
     let draft = json!({ "name": "room", "title": "Room", "instructions": "", "members": [{ "agentId": worker_id }], "leadAgentId": worker_id });
     client
         .call("agent:channels:command", json!({ "type": "save", "operationId": "s1", "channelId": "c1", "draft": draft }))
@@ -915,4 +922,190 @@ async fn a_step_of_a_workflow_tells_the_agent_how_its_run_started() {
     until("the step starts", || !turns_with_any(&factory.log, "Write the weekly report").is_empty()).await;
     let told = turns_with_any(&factory.log, "Write the weekly report")[0].2.clone();
     assert!(told.contains("Run type: webhook run"), "{told}");
+}
+
+async fn make_worker(client: &mut Client) -> String {
+    let worker = client
+        .call(
+            "agent:create",
+            json!({ "name": "Worker", "description": "Counts files", "avatarSeed": "0b8f0c1e-6f0d-4c57-9d0a-3f1c5b1d7a10", "avatarHue": null,
+                "initialMessage": "hello", "provider": "codex", "model": "gpt-5.5", "reasoningEffort": "low" }),
+        )
+        .await
+        .expect("an agent");
+    worker["id"].as_str().expect("agent id").to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_over_the_limit_waits_until_a_place_is_free() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let worker_id = make_worker(&mut client).await;
+    until("the first turn of the worker", || turns_with_any(&factory.log, "hello").len() == 2).await;
+    set_option_source(&host, "turnLimit", Arc::new(|_| json!(1)));
+
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+    until("the turn runs", || !turns_with_any(&factory.log, "please hang").is_empty()).await;
+    let turn = turn_runs(&mut client).await;
+    client.call("agent:send-message", json!({ "agentId": worker_id, "text": "count the files" })).await.expect("queued");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(turns_with_any(&factory.log, "count the files").is_empty(), "two chats work with a limit of one");
+
+    client.call("agent:interrupt", json!({ "agentId": "agent-1", "turnId": turn })).await.expect("interrupt");
+    until("the waiting chat starts", || !turns_with_any(&factory.log, "count the files").is_empty()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_that_waits_starts_after_the_limit_is_higher() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let worker_id = make_worker(&mut client).await;
+    until("the first turn of the worker", || turns_with_any(&factory.log, "hello").len() == 2).await;
+    let limit = Arc::new(AtomicU64::new(1));
+    let chosen = limit.clone();
+    set_option_source(&host, "turnLimit", Arc::new(move |_| json!(chosen.load(Ordering::SeqCst))));
+
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+    until("the turn runs", || !turns_with_any(&factory.log, "please hang").is_empty()).await;
+    turn_runs(&mut client).await;
+    client.call("agent:send-message", json!({ "agentId": worker_id, "text": "count the files" })).await.expect("queued");
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert!(turns_with_any(&factory.log, "count the files").is_empty(), "two chats work with a limit of one");
+    limit.store(2, Ordering::SeqCst);
+    until("the waiting chat starts", || !turns_with_any(&factory.log, "count the files").is_empty()).await;
+}
+
+async fn turn_runs(client: &mut Client) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+        if let Some(turn) = conversation["activeTurnId"].as_str() {
+            return turn.to_string();
+        }
+        assert!(Instant::now() < deadline, "no turn: {conversation}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+const SECOND_ACCOUNT: &str = "a0123456789abcdef";
+
+fn add_second_account(folder: &Path) {
+    let accounts = json!({ "version": 1, "accounts": [{ "id": SECOND_ACCOUNT, "provider": "codex", "label": "Second" }], "defaultLabels": {} });
+    std::fs::create_dir_all(folder.join("userData")).expect("the data folder");
+    std::fs::write(folder.join("userData/codebot-provider-accounts-v1.json"), accounts.to_string()).expect("the accounts");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_goes_on_after_the_own_process_of_its_agent_ended() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    add_second_account(folder.path());
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let shared = lock(&factory.clients).len();
+    client
+        .call("agent:update", json!({ "agentId": "agent-1", "providerAccountId": SECOND_ACCOUNT }))
+        .await
+        .expect("the agent takes the second account");
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+    until("the turn runs", || !turns_with_any(&factory.log, "please hang").is_empty()).await;
+    turn_runs(&mut client).await;
+    assert!(lock(&factory.clients).len() > shared, "the agent has no own process");
+
+    factory.newest().crash();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+        if conversation["activeTurnId"].is_null() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the chat still works after its process ended: {conversation}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "after the end" })).await.expect("queued");
+    until("the next message starts", || !turns_with_any(&factory.log, "after the end").is_empty()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_work_in_a_channel_does_not_stay_open_after_its_process_ended() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let draft = json!({ "name": "room", "title": "Room", "instructions": "", "members": [{ "agentId": "agent-1" }], "leadAgentId": "agent-1" });
+    client
+        .call("agent:channels:command", json!({ "type": "save", "operationId": "s1", "channelId": "c1", "draft": draft }))
+        .await
+        .expect("a channel");
+    client
+        .call("agent:channels:command", json!({ "type": "send", "operationId": "m1", "channelId": "c1", "text": "please hang", "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [] }))
+        .await
+        .expect("a message");
+    until("the turn runs", || !turns_with_any(&factory.log, "please hang").is_empty()).await;
+    let tasks = |host: &Arc<AgentHost>| {
+        let host = host.clone();
+        async move { host.run(|host| async move { codebot_agent_host::channels::store::store(&host).tasks("c1").expect("the tasks") }).await.expect("the host runs") }
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while tasks(&host).await[0]["state"] != "running" {
+        assert!(Instant::now() < deadline, "the task does not run");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    factory.newest().crash();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let now = tasks(&host).await;
+        if now[0]["state"] == "paused" {
+            assert!(now[0]["error"].as_str().is_some_and(|text| !text.is_empty()), "{now:?}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "the task stays open: {now:?}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+fn codex_row(status: &Value) -> Value {
+    status["providers"].as_array().into_iter().flatten().find(|row| row["id"] == "codex").cloned().unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_provider_that_works_restarts_after_its_turn() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+    until("the turn runs", || !turns_with_any(&factory.log, "please hang").is_empty()).await;
+    let turn = turn_runs(&mut client).await;
+    let before = lock(&factory.clients).len();
+
+    let status = AgentService::restart_provider(host.as_ref(), "codex").await.expect("the restart waits");
+    assert_eq!(codex_row(&status)["restartPending"], true, "{status}");
+    let status = AgentService::cancel_provider_restart(host.as_ref(), "codex").await.expect("the restart ends");
+    assert!(codex_row(&status)["restartPending"].is_null(), "{status}");
+    AgentService::restart_provider(host.as_ref(), "codex").await.expect("the restart waits again");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(lock(&factory.clients).len(), before, "the provider restarted during a turn");
+
+    client.call("agent:interrupt", json!({ "agentId": "agent-1", "turnId": turn })).await.expect("interrupt");
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "after the restart" })).await.expect("queued");
+    until("the next message starts", || !turns_with_any(&factory.log, "after the restart").is_empty()).await;
+    assert!(lock(&factory.clients).len() > before, "the message went to the old process");
+    let status = host.providers().status();
+    assert!(codex_row(&status)["restartPending"].is_null(), "{status}");
 }

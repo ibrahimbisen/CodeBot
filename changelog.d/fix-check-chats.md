@@ -31,3 +31,15 @@
   with the old session.
 - The queue of a chat says when the agent works in a channel first.
 - The read marks of your channels stay when you sign in.
+- A chat goes on when the program of its AI provider ends by itself. Before, a chat with an added account or
+  with "Workspace only" access worked forever, and its queue stopped.
+- Work in a channel ends when the program of the AI provider ended. Before, it stayed open until the app
+  started again.
+- "Restart" of a provider that works waits for the running turns, shows that it waits, and you can cancel it.
+  Before, it gave an error.
+- A queue that waited while you edited a message goes on after a restart of the app.
+- An agent goes on after you sign in to its added account again.
+- An agent whose folder was in use is deleted when the folder is free. Before, the delete waited until the
+  next start of the app.
+- A chat that waits because of the limit of working chats starts when a place is free or the limit is higher.
+- A click of an agent that opens a new page no longer fails now and then with "could not read candidates".

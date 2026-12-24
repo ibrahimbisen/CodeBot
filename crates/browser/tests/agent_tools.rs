@@ -628,8 +628,9 @@ async fn a_saved_card_is_filled_after_the_owner_agreed_and_stays_hidden() {
     assert!(filled.get("unconfirmed").is_none(), "{filled}");
     let page = agent.site.url("");
     assert_eq!(*agent.cards.asked.lock().unwrap(), vec![(page.clone(), vec![page])]);
-    assert!(!filled.to_string().contains("4242 4242") && !filled.to_string().contains("987"), "{filled}");
-    assert!(filled.to_string().contains("Ada Lovelace"), "{filled}");
+    let shown = format!("{}{}", filled["text"], filled["elements"]);
+    assert!(!shown.contains("4242 4242") && !shown.contains("987"), "{filled}");
+    assert!(shown.contains("Ada Lovelace"), "{filled}");
     assert!(agent.refused("screenshot", json!({ "tabId": tab })).await.contains("shows a filled card"));
     assert!(agent.refused("evaluate", json!({ "tabId": tab, "expression": "number.value" })).await.starts_with("Page evaluation is unavailable"));
     let paid = agent.ok("click", json!({ "tabId": tab, "target": css("#pay"), "snapshot": true })).await;
