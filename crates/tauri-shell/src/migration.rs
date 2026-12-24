@@ -542,7 +542,9 @@ mod tests {
                 "../../vendor/live-editor/live-editor.html": "live-editor/live-editor.html",
                 "../../vendor/live-editor/live-editor.js": "live-editor/live-editor.js",
                 "../../vendor/live-editor/live-editor.css": "live-editor/live-editor.css",
+                "../../build/licenses/": "licenses/",
                 "../../vendor/live-editor/LICENSES.txt": "licenses/live-editor-LICENSES.txt",
+                "../../resources/cli/codebot-cli.mjs": "cli/codebot-cli.mjs",
             })
         );
         // Development builds bundle nothing: they read `<repository>/.codebot-build/voice` (`with_resources`), and
