@@ -545,9 +545,17 @@ pub fn pending_prompts_within_limits(prompts: Vec<Value>) -> Vec<Value> {
 /// `service.respondToPrompt(parsed, { sender?, privileged: true })` of the local handler.
 pub async fn respond_to_prompt(host: &Arc<AgentHost>, input: &PromptResponse) -> AgentResult<()> {
     let sender = host.services().host().conversation_sender().await;
-    let responder = PromptResponder { sender, privileged: true, automatic: false };
-    step(host, |registry, ports| registry.respond_to_prompt(ports, &input.request_id, &input.answers, Some(&responder)))?
-        .map_err(|failure| failure_error(&failure))
+    answer_prompt(host, input, &PromptResponder { sender, privileged: true, automatic: false })
+}
+
+fn answer_prompt(host: &Arc<AgentHost>, input: &PromptResponse, responder: &PromptResponder) -> AgentResult<()> {
+    let turn = step(host, |registry, _| registry.turn_for_prompt(&input.request_id))?;
+    step(host, |registry, ports| registry.respond_to_prompt(ports, &input.request_id, &input.answers, Some(responder)))?
+        .map_err(|failure| failure_error(&failure))?;
+    if let Some((agent_id, turn_id)) = turn {
+        crate::plan_mode::card_answered(host, &agent_id, &turn_id, &input.answers);
+    }
+    Ok(())
 }
 
 /// `service.respondToPrompt(parsed, { sender?, privileged })` of a Team API member (`route-agents.ts`).
@@ -557,9 +565,7 @@ pub fn respond_to_prompt_as(
     sender: Option<Value>,
     privileged: bool,
 ) -> AgentResult<()> {
-    let responder = PromptResponder { sender, privileged, automatic: false };
-    step(host, |registry, ports| registry.respond_to_prompt(ports, &input.request_id, &input.answers, Some(&responder)))?
-        .map_err(|failure| failure_error(&failure))
+    answer_prompt(host, input, &PromptResponder { sender, privileged, automatic: false })
 }
 
 /// `service.respondToApproval(parsed, { owner })` of a Team API member (`route-agents.ts`).

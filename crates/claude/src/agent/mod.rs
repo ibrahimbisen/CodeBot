@@ -839,7 +839,10 @@ impl ClaudeAgentClient {
                 self.wake(&thread_id).await?;
                 self.open_turn(&thread_id, &params).await
             }
-            "turn/steer" => self.steer_turn(&params),
+            "turn/steer" => {
+                self.plan_running_turn(&params).await?;
+                self.steer_turn(&params)
+            }
             "turn/interrupt" => self.interrupt_turn(&params).await,
             "thread/resume" => {
                 let thread_id = options::str_param(&params, "threadId").ok_or_else(|| other("threadId is required."))?.to_string();
@@ -1553,6 +1556,25 @@ impl ClaudeAgentClient {
                 "session_id": thread_id,
             }))
             .map_err(other)
+    }
+
+    /// A message in plan mode joins the running turn: Claude plans from here on, as after a change of the mode in its
+    /// own terminal.
+    async fn plan_running_turn(&self, params: &Value) -> Result<(), ClaudeFailure> {
+        if options::str_param(params, "permissionMode") != Some("plan") {
+            return Ok(());
+        }
+        let thread_id = options::str_param(params, "threadId").ok_or_else(|| other("threadId is required."))?;
+        let query = {
+            let state = self.inner.lock();
+            state.threads.get(thread_id).filter(|r| r.active_turn.is_some() && r.permission_mode != "plan").map(|r| r.query.clone())
+        };
+        let Some(query) = query else { return Ok(()) };
+        query.control(json!({"subtype": "set_permission_mode", "mode": "plan"}), Duration::from_secs(60)).await.map_err(other)?;
+        if let Some(runtime) = self.inner.lock().threads.get_mut(thread_id) {
+            runtime.permission_mode = "plan".into();
+        }
+        Ok(())
     }
 
     fn steer_turn(&self, params: &Value) -> Result<Value, ClaudeFailure> {

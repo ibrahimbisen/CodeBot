@@ -205,3 +205,18 @@
   command changes.
 - Agents with Claude work as usual when another Claude Code session started CodeBot. Before, they ran as a part
   of that session.
+- A goal of a chat (`/goal`) ends when the agent says that it is met, or stops when the agent needs you or asks
+  a question. Before, CodeBot did not see the answer and sent the agent on until all automatic turns were used.
+- A goal goes on after a message of another agent; before, it stood still and said "working". After a restart
+  of the app it says that it stopped, with a button to go on.
+- When you paste a long text into a terminal while its program does not read, CodeBot goes on. Before, a few
+  more keys froze the app until the program ended.
+- The notification of a routine that runs in its own thread shows the start of the answer. Before, it said only
+  that the agent finished.
+- A command that prints a lot of text in a terminal no longer stops the whole window. CodeBot reads only as much
+  as it can show, and Ctrl+C works at once.
+- Plan mode in a chat with Claude stays on until you approve the plan: also for a message that waits in the
+  queue, after a restart of the app, and when your message joins work that runs already. Before, Claude could
+  change files in these cases. After you approve, the rest of the work runs without plan mode.
+- When another provider or another computer takes over a message in plan mode at a usage limit, the agent hears
+  that it must only plan.
