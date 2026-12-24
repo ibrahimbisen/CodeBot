@@ -1,3 +1,4 @@
+import { toast } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createStore, onSettled, untrack } from "solid-js";
@@ -171,13 +172,12 @@ export function ComputersPage(): JSX.Element {
     const server = untrack(servers).find((item) => item.id === serverId);
     if (!server) return;
     const { name } = server;
-    void startComputerUpdate(server, untrack(newest), computersPort().hostAdmin, (failure) =>
-      actionToast.error(
-        failure.reason === "refused"
-          ? errorMessage(failure.error, t("remoteDesktop.computers.update.failed", { name }))
-          : t(COMPUTER_UPDATE_FAILURES[failure.reason], { name }),
-      ),
-    );
+    void startComputerUpdate(server, untrack(newest), computersPort().hostAdmin, (failure) => {
+      if (failure.reason === "current") toast.info(t("server.update.status.upToDate", { name }));
+      else if (failure.reason === "refused")
+        actionToast.error(errorMessage(failure.error, t("remoteDesktop.computers.update.failed", { name })));
+      else actionToast.error(t(COMPUTER_UPDATE_FAILURES[failure.reason], { name }));
+    });
   }
 
   const computers = createMemo((): ComputerRow[] =>

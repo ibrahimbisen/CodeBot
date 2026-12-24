@@ -26,6 +26,7 @@ interface BrowserPreviewSidebarProps {
   onOpenTab: (tabId: string, trigger: HTMLButtonElement) => void;
   onCloseTab?: (tabId: string) => void;
   onNewTab?: () => void;
+  refusal?: string | undefined;
   pageShown?: boolean | undefined;
   children?: JSX.Element;
 }
@@ -100,6 +101,7 @@ export default function BrowserPreviewSidebar(props: BrowserPreviewSidebarProps)
             <div class="browser-empty-state">
               <Monitor aria-hidden="true" />
               <strong>{t("browser.previews.empty")}</strong>
+              <Show when={props.refusal}>{(reason) => <span role="status">{reason()}</span>}</Show>
               <Show when={props.onNewTab}>
                 <Button variant="secondary" size="sm" onClick={() => props.onNewTab?.()}>
                   {t("browser.previews.openPage")}

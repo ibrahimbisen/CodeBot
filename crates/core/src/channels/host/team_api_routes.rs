@@ -64,6 +64,7 @@ pub fn install(
     routes.set_agents(Arc::new(super::team_routes::AppAgents {
         services: context.services.clone(),
         access,
+        admin: Some(admin),
         store: store.clone(),
         sharing: Some(Arc::clone(&sharing)),
         host: crate::channels::agent::host(context),
@@ -163,6 +164,7 @@ pub fn install(
     let agents = super::team_routes::AppAgents {
         services: context.services.clone(),
         access: Arc::clone(crate::channels::host_admin::host_admin(context).access()),
+        admin: None,
         store: store.clone(),
         sharing: Some(Arc::clone(&sharing)),
         host: crate::channels::agent::host(context),
@@ -241,7 +243,7 @@ pub fn app_agents(
     sharing: Arc<codebot_host::api_routes::project_sharing::ProjectSharing>,
     host: Arc<codebot_agent_host::AgentHost>,
 ) -> Arc<dyn codebot_host::api_routes::agent_view::TeamAgents> {
-    Arc::new(super::team_routes::AppAgents { services, access, store, sharing: Some(sharing), host })
+    Arc::new(super::team_routes::AppAgents { services, access, admin: None, store, sharing: Some(sharing), host })
 }
 
 /// The audit entries of the people of a group chat (`chat-person-added`, `chat-person-removed`): the agent host gives the

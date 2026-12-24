@@ -644,6 +644,9 @@ handoff) shows in "Needs you". When the server level is "all" and the user set n
 agent, a hidden agent notifies at "needs-me" (`agentNotificationLevel`), on the desktop, the web
 client and the host's push to a phone. A failed turn does not notify at that level.
 
+A list that chooses an agent for new work (a thread, a routine, a workflow step or a leftover job)
+puts the hidden agents last (`agentsShownFirst`), so the first choice is an agent of the left bar.
+
 Up to version 0.68.0 a hide stopped the agent: the host refused its messages with
 `error.backend.recipientHidden`, held its queue and did not run its routines. The first start of a
 later version turns off, one time, each active routine of an agent that is hidden then

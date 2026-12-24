@@ -14,7 +14,6 @@ use crate::channels::{App, Context, MainDb, Renderer};
 /// The names that the app looks for and this host does not serve: the feature stays hidden on a joined server.
 const KNOWN_GAPS: &[(&str, &str)] = &[
     ("acp-registry-v1", "no route for the list of ACP agents"),
-    ("agent-access-v1", "not proven with a test on this host yet"),
     ("agent-import-v1", "no route for the import of agents"),
     ("agent-import-v2", "no route for the import of agents"),
     ("bitwarden-connector-v1", "no connector routes"),
@@ -57,7 +56,6 @@ const NOT_A_FEATURE: &[(&str, &str)] = &[
     ("chat-invitations-v1", "served only when the host has its WebRTC gateway"),
     ("host-voice-model-v1", "only a local server child has its own voice model"),
     ("hosted-site-event-markers", "the client sends it, the host reads it"),
-    ("live-voice-account-v1", "served only when live voice is ready on the host"),
     ("mac-apps-limit-v1", "the name says that Mac apps are limited on the server"),
     ("opencode", "the app uses this word as the name of a provider"),
     ("prompt-detail-v1", "the client sends it, the host reads it"),
@@ -171,11 +169,7 @@ fn advertised() -> BTreeSet<String> {
         codebot_host::remote_screen::CAPABILITY,
         codebot_host::remote_screen::SETUP_CAPABILITY,
     ];
-    // The provider accounts are served when the shell gives the host its browser.
-    let with_browser = codebot_host::api_routes::browser::CAPABILITIES
-        .iter()
-        .chain(codebot_host::api_routes::provider_accounts::CAPABILITIES.iter());
-    names.extend(shell.iter().chain(with_browser).map(|name| (*name).to_owned()));
+    names.extend(shell.iter().chain(&codebot_host::api_routes::browser::CAPABILITIES).map(|name| (*name).to_owned()));
     names
 }
 

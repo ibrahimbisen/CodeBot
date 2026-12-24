@@ -7,7 +7,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { createConversationController } from "../src/features/conversation/Conversation";
 import { ConversationView } from "../src/features/conversation/ConversationView";
 import { ConversationControllerProvider } from "../src/features/conversation/conversation-controller-context";
-import { CONVERSATION_STORY_ARGS, StoryAppProviders } from "./conversation-story-support";
+import { CONVERSATION_STORY_ARGS, StoryAppProviders, storyConversationApi } from "./conversation-story-support";
 import { createMockCodeBot } from "./mock-codebot";
 import {
   LIVE_PAGE_HTML,
@@ -33,7 +33,7 @@ function ReplyTypesConversation(props: {
   const previousApi = window.codebot;
   const mock = createMockCodeBot({ pinnedMessages: { [REPLY_TYPES_AGENT_ID]: REPLY_TYPES_PINNED } });
   const controller = createConversationController({ onTypingChange: CONVERSATION_STORY_ARGS.onTypingChange });
-  window.codebot = Object.assign(Object.create(mock.api), { visualPage: async () => LIVE_PAGE_HTML });
+  window.codebot = Object.assign(storyConversationApi(mock.api), { visualPage: async () => LIVE_PAGE_HTML });
   onCleanup(() => {
     mock.dispose();
     window.codebot = previousApi;
@@ -72,7 +72,7 @@ function ReplyTypesStreamingView(props: { messages: () => AgentMessage[] }) {
   const previousApi = window.codebot;
   const mock = createMockCodeBot();
   const controller = createConversationController({ onTypingChange: CONVERSATION_STORY_ARGS.onTypingChange });
-  window.codebot = mock.api;
+  window.codebot = storyConversationApi(mock.api);
   onCleanup(() => {
     mock.dispose();
     window.codebot = previousApi;

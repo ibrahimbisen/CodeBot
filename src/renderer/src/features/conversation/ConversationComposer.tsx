@@ -975,7 +975,9 @@ export function ConversationComposer() {
           <ComposerStackCard when={providerWaitNotice()}>
             {(notice) => <ComposerNotice title={notice().title} body={notice().body} />}
           </ComposerStackCard>
-          <MemberWorkNotice server={props.server} />
+          <Show when={!props.runtime}>
+            <MemberWorkNotice server={props.server} />
+          </Show>
           <ConversationBrowserTabNotice />
           <ComposerStackCard when={textOnlyCustomModel()}>
             {(shown) => (

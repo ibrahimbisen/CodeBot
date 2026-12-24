@@ -49,6 +49,7 @@ interface View {
 const checks = new Checks();
 const { JP_CLIENT_SHELL: clientShell, JP_HOST_SHELL: hostShell } = process.env;
 const ownOnly = process.env.JP_OWN_ONLY === "1";
+const joinedOnly = process.env.JP_JOINED_ONLY === "1";
 const second = process.env.JP_SECOND === "1";
 const role = process.env.JP_ROLE === "admin" || process.env.JP_ROLE === "member" ? process.env.JP_ROLE : "owner";
 const level = process.env.JP_LEVEL ?? "chat";
@@ -302,7 +303,7 @@ try {
   await world.signInApp(client, person, false);
   await watchPage(client);
   let own = new Map<string, View>();
-  if (role === "owner") {
+  if (role === "owner" && !joinedOnly) {
     const home = join(client.dir, "workspace");
     mkdirSync(join(home, "Plans"), { recursive: true });
     await makeContent(client, "local", home);
@@ -350,7 +351,7 @@ try {
       const [before, after] = [own.get(name), joined.get(name)];
       if (!before || !after) {
         report.push(`## ${name}: only on the ${before ? "own" : "joined"} computer`);
-        if (after && role !== "owner") report.push(...lines(after).map((line) => `  ${line}`));
+        if (after && (role !== "owner" || joinedOnly)) report.push(...lines(after).map((line) => `  ${line}`));
         continue;
       }
       const [first, second] = [lines(before), lines(after)];

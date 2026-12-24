@@ -2,6 +2,7 @@ import { isKnownAgentProvider } from "@codebot/contracts/agent-providers";
 import type { AppAppearance } from "@codebot/contracts/app-appearance";
 import {
   type AddedAgent,
+  type AdvancedFeatureId,
   type AgentModelChoice,
   type AgentProviderId,
   type AgentStatus,
@@ -26,6 +27,7 @@ import {
   decodeHostSignalHomeSettings,
   decodeHostTurnLimits,
   decodeHostVoiceModel,
+  decodePeerMessagesSettings,
   LEGACY_RESPONSE_STYLE,
   type McpSignInState,
   type RoutineFields,
@@ -86,6 +88,7 @@ import { MESSAGE_DELETE_CAPABILITY } from "@codebot/contracts/team-protocol/mess
 import { MESSAGE_PINS_CAPABILITY } from "@codebot/contracts/team-protocol/message-pins-v1";
 import { MODEL_NAMES_CAPABILITY } from "@codebot/contracts/team-protocol/model-names-v1";
 import { OWNER_TRANSFER_CAPABILITY } from "@codebot/contracts/team-protocol/owner-transfer-v1";
+import { PEER_AGENTS_ROUTES } from "@codebot/contracts/team-protocol/peer-agents-v1";
 import { PROVIDER_ACCOUNTS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-accounts-v1";
 import { ROUTINE_RECOVERY_CAPABILITY } from "@codebot/contracts/team-protocol/routine-recovery-v1";
 import { ROUTINE_RUN_PLACE_CAPABILITY } from "@codebot/contracts/team-protocol/routine-run-place-v1";
@@ -200,11 +203,13 @@ import {
   Match,
   onCleanup,
   onSettled,
+  type ParentProps,
   Show,
   Switch,
   untrack,
 } from "solid-js";
 import { actionToast } from "../../action-toast";
+import { AppHistoryProvider } from "../../app-history-context";
 import { collectThreadMessageMatches, formatMessageTime, toAgentMessage } from "../../app-message-projection";
 import { ProviderSignInDialogs } from "../../components/ProviderSignInDialogs";
 import { matchesShortcut, shortcutLabel } from "../../keyboard-shortcut-preference";
@@ -233,6 +238,7 @@ import {
   SharedAgentInstallOverlay,
 } from "../../WorkspaceOverlayViews";
 import { createUsageRefreshPoll } from "../account/usage-refresh-poll";
+import { FeatureSwitchesProvider } from "../advanced/feature-switches-context";
 import { conversationThreads } from "../agent-threads/conversation-threads";
 import { sidebarAgentThreads } from "../agent-threads/sidebar-agent-threads";
 import {
@@ -244,6 +250,7 @@ import {
   remoteAgentError,
 } from "../agents/agent-error-text";
 import { agentTakeoverTabIds } from "../agents/agent-thread-attention";
+import { agentsShownFirst } from "../agents/agents-shown-first";
 import { muteEndKey, readChatMuteEnds, reviewChatMuteEnds, writeChatMuteEnds } from "../agents/chat-mute-ends";
 import { withHostAccountUsage, withHostProfileAccount } from "../agents/host-provider-accounts";
 import { createRemoteAgentAdmin, updateRemoteAgent } from "../agents/remote-agent-admin";
@@ -261,13 +268,16 @@ import { ChannelsControllerProvider } from "../channels/channels-context";
 import { createChannelsController } from "../channels/channels-controller";
 import { ChatMuteProvider } from "../channels/chat-mute-context";
 import { globalSearchChannels } from "../channels/global-search-channels";
-import { createConnectorRegistry, createConnectorSet } from "../connectors/connector-registry";
+import { CHAT_APP_CONNECTOR_IDS, createConnectorRegistry, createConnectorSet } from "../connectors/connector-registry";
 import { hostMessagingApi } from "../connectors/host-messaging-port";
 import { hostWhatsAppPort } from "../connectors/whatsapp-connector";
 import { backgroundWorkKey } from "../conversation/background-work-key";
 import { Conversation, createConversationController } from "../conversation/Conversation";
 import { clearStoredQueueEdit } from "../conversation/composer-draft";
-import { ConversationControllerProvider } from "../conversation/conversation-controller-context";
+import {
+  type ConversationController,
+  ConversationControllerProvider,
+} from "../conversation/conversation-controller-context";
 import { composerDraftKey } from "../conversation/conversation-keys";
 import type {
   AgentSettingsRequest,
@@ -299,6 +309,7 @@ import type { HostBrowsingMemoryCalls } from "../servers/ServerBrowsingMemorySet
 import type { HostMemoryLimitCalls } from "../servers/ServerMemoryLimitSetting";
 import type { HostMemoryReviewCalls } from "../servers/ServerMemoryReviewSetting";
 import type { OwnerTransferCalls } from "../servers/ServerOwnerTransferSection";
+import type { PeerMessagesCalls } from "../servers/ServerPeerMessagesSetting";
 import type { HostProjectScaffoldCalls } from "../servers/ServerProjectScaffoldSetting";
 import type { HostAgentAccessCalls } from "../servers/ServerRolesSection";
 import type { ServerSettingsSection } from "../servers/ServerSettingsModal";
@@ -366,6 +377,7 @@ import { createWebWorkspace, type WebRuntimeFactory } from "./web-client-context
 import { createWebConversationRuntime } from "./web-conversation-runtime";
 import { createWebConversationView } from "./web-conversation-view";
 import { webCrmHost } from "./web-crm";
+import { createWebFeatureSwitches } from "./web-feature-switches";
 import { createWebFileSaver } from "./web-file-download";
 import { webGitHubConnectorPort } from "./web-github-connector";
 import { createWebInstanceTransferCalls } from "./web-instance-transfer";
@@ -382,6 +394,7 @@ import { createWebProviderSettings, openWebDestination } from "./web-provider-ad
 import type { WebAdminRuntime } from "./web-runtime";
 import { webScheduleSource } from "./web-schedule";
 import { createWebServerSettings } from "./web-server-settings";
+import { webSharingOptions } from "./web-sharing";
 import { webTasksSource } from "./web-tasks";
 import { createWebUsageLimits } from "./web-usage-limits";
 import { createWebUsagePort } from "./web-usage-port";
@@ -453,6 +466,21 @@ export function WebWorkspace(props: WebWorkspaceProps) {
         <WebWorkspaceFrame {...props} />
       </LayoutProvider>
     </PlatformProvider>
+  );
+}
+
+function WebWorkspaceProviders(
+  props: ParentProps<{
+    controller: ConversationController;
+    featureEnabled: (feature: AdvancedFeatureId) => boolean;
+  }>,
+) {
+  return (
+    <ConversationControllerProvider controller={props.controller}>
+      <FeatureSwitchesProvider enabled={props.featureEnabled}>
+        <AppHistoryProvider>{props.children}</AppHistoryProvider>
+      </FeatureSwitchesProvider>
+    </ConversationControllerProvider>
   );
 }
 
@@ -776,6 +804,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     if (workspace.state.host?.hostId === hostId) await channels.open(channelId);
   }
   const hiddenAgentIds = createMemo(() => new Set(workspace.state.userHiddenAgents.map((entry) => entry.agentId)));
+  const agentsForNewWork = createMemo(() => agentsShownFirst(workspace.profiles(), hiddenAgentIds()));
   const noAgentIds: ReadonlySet<string> = new Set();
   const hiddenAgentsWork = () => workspace.state.capabilities.includes(AGENT_HIDDEN_WORK_CAPABILITY);
   const {
@@ -942,6 +971,12 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
   function hostRequest(serverId?: string): TeamApiRequest {
     return hostAdmin(serverId).request;
   }
+  const features = createWebFeatureSwitches({
+    serverId: () => server()?.id,
+    online: () => workspace.state.status === "online",
+    capabilities: () => workspace.state.capabilities,
+    request: hostRequest,
+  });
   const eventsEnabled = () =>
     workspace.state.capabilities.includes(EVENTS_CAPABILITY) && canAdministerServer(workspace.state.host?.role);
   const routineRecoveryEnabled = () =>
@@ -1030,7 +1065,11 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
   const [searchRoutinesLoading, setSearchRoutinesLoading] = createSignal(false);
   let searchRoutinesRequest = 0;
   createEffect(
-    () => searchOpen() && workspace.state.status === "online" && runtime.routines !== undefined,
+    () =>
+      searchOpen() &&
+      workspace.state.status === "online" &&
+      runtime.routines !== undefined &&
+      features.enabled("routines"),
     (load) => {
       const request = ++searchRoutinesRequest;
       const api = runtime.routines;
@@ -1059,7 +1098,8 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
       });
     },
   );
-  const searchRoutines = (): GlobalSearchRoutine[] | undefined => (runtime.routines ? searchRoutineList() : undefined);
+  const searchRoutines = (): GlobalSearchRoutine[] | undefined =>
+    runtime.routines && features.enabled("routines") ? searchRoutineList() : undefined;
   function selectSearchRoutine(routine: GlobalSearchRoutine): void {
     const agentId = routine.agentId;
     if (!agentId) return;
@@ -1204,6 +1244,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     setMarketplaceOpen(false);
     setHostPage(null);
   }
+  const marketplaceShown = () => workspace.state.status === "online" && features.enabled("marketplace");
   function openMarketplace() {
     setMobilePane("conversation");
     setAccountSettingsOpen(false);
@@ -1360,23 +1401,27 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     () => remoteAdminServer(server(), WHATSAPP_CONNECTOR_CAPABILITY)?.id,
     () => webWhatsApp,
   );
-  const connectors = createConnectorRegistry(server, {
-    computer: {},
-    server: createConnectorSet(
-      {
-        github: () => githubPort,
-        onePassword: () => onePasswordPort,
-        bitwarden: () => bitwardenPort,
-        passwordManagers: () => passwordManagersPort,
-        messaging: hostMessagingApi(
-          () => connectorTarget()?.id,
-          () => webMessaging.api,
-        ),
-        whatsapp: () => whatsappPort,
-      },
-      { agents: workspace.profiles, hostName: () => server()?.name },
-    ),
-  });
+  const connectors = createConnectorRegistry(
+    server,
+    {
+      computer: {},
+      server: createConnectorSet(
+        {
+          github: () => githubPort,
+          onePassword: () => onePasswordPort,
+          bitwarden: () => bitwardenPort,
+          passwordManagers: () => passwordManagersPort,
+          messaging: hostMessagingApi(
+            () => connectorTarget()?.id,
+            () => webMessaging.api,
+          ),
+          whatsapp: () => whatsappPort,
+        },
+        { agents: workspace.profiles, hostName: () => server()?.name },
+      ),
+    },
+    (id) => CHAT_APP_CONNECTOR_IDS.has(id) && !features.enabled("chatApps"),
+  );
   const [suggestedApp, setSuggestedApp] = createSignal<{ appId: string; connect: boolean } | null>(null);
   const agentTemplateCalls = createWebAgentTemplateCalls(props.accountFetch, hostRequest);
   createEffect(marketplaceOpen, (open) => {
@@ -1580,6 +1625,13 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     setSignalHome: async (home, serverId) =>
       hostRequest(serverId)("POST", HOST_SIGNAL_HOME_ROUTES.update, decodeHostSignalHomeSettings, { home }),
   };
+  const peerMessagesCalls: PeerMessagesCalls = {
+    getPeerMessages: async (serverId) =>
+      hostRequest(serverId)("POST", PEER_AGENTS_ROUTES.setting, decodePeerMessagesSettings, {}),
+    setPeerMessages: async ({ enabled }, serverId) =>
+      hostRequest(serverId)("POST", PEER_AGENTS_ROUTES.update, decodePeerMessagesSettings, { enabled }),
+  };
+  const sharingOptions = webSharingOptions(hostRequest);
   const hostTurnLimitsCalls: HostTurnLimitsCalls = {
     getTurnLimits: async (serverId) =>
       hostRequest(serverId)("POST", HOST_TURN_LIMITS_ROUTES.settings, decodeHostTurnLimits, {}),
@@ -1868,12 +1920,13 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     routinesOnceEnabled,
   );
   const channelsSupported = () =>
+    features.enabled("channels") &&
     workspace.state.status === "online" &&
     workspace.state.capabilities.includes(CHANNEL_CHATS_CAPABILITY) &&
     Boolean(workspace.runtime.channels);
   const channelsListed = () => channelsSupported();
   const sidebarChannels = () =>
-    !channels.state.listed && (workspace.state.status !== "online" || channelsSupported())
+    !channels.state.listed && (workspace.state.status !== "online" || features.pending() || channelsSupported())
       ? workspace.state.frameChannels
       : channelsListed()
         ? channels.state.channels
@@ -1890,7 +1943,9 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
   function sidebarLoading(): boolean {
     return (
       !sidebarWaitOver() &&
-      (workspace.state.panelsLoading || (channelsSupported() && !channels.state.listed && !channels.state.error))
+      (workspace.state.panelsLoading ||
+        features.pending() ||
+        (channelsSupported() && !channels.state.listed && !channels.state.error))
     );
   }
   const savedChannelId = () => {
@@ -1926,6 +1981,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
       setCreating(false);
       setHostPage(null);
       setMessageFocusRequest(null);
+      if (channels.state.editing === "create") setMobilePane("conversation");
     },
     canMarkRead,
     onList: (list, scope) => {
@@ -2620,6 +2676,12 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     channels.close();
     await workspace.select(id);
   }
+  async function duplicateAgent(id: string) {
+    const copyId = await workspace.duplicateAgent(id);
+    if (!copyId) return;
+    setMobilePane("conversation");
+    await select(copyId);
+  }
   function openChannel(id: string, edit = false) {
     userOpensChat("channel", id);
     setMobilePane("conversation");
@@ -2819,6 +2881,8 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
   createEffect(frameConnecting, (frame) => {
     if (frame) setLoadingCover(false);
   });
+  const chatAgentStatus = () =>
+    workspace.state.status === "online" && workspace.conversation()?.page ? providerAdmin.status() : CONNECTING_STATUS;
   const conversationLoading = () =>
     workspace.state.status === "online" &&
     !workspace.conversation()?.page &&
@@ -2853,7 +2917,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     );
   };
   return (
-    <ConversationControllerProvider controller={controller}>
+    <WebWorkspaceProviders controller={controller} featureEnabled={features.enabled}>
       <ChannelsControllerProvider controller={channels}>
         <ChatMuteProvider
           value={{
@@ -2898,10 +2962,14 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                       }
                     : undefined
                 }
-                onSchedule={(button) => {
-                  const id = server()?.id;
-                  if (id) void openHostPage(id, "schedule", button);
-                }}
+                onSchedule={
+                  features.enabled("routines")
+                    ? (button) => {
+                        const id = server()?.id;
+                        if (id) void openHostPage(id, "schedule", button);
+                      }
+                    : undefined
+                }
                 onWorkflows={workflowsRailAction()}
                 onPreloadWorkflows={() => void WorkflowsCanvas.preload()}
                 onLibrary={libraryRailAction()}
@@ -2914,7 +2982,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                 }}
                 hiddenItems={layout.railHidden()}
                 onHiddenChange={layout.setRailHidden}
-                onMarketplace={workspace.state.status === "online" ? openMarketplace : undefined}
+                onMarketplace={marketplaceShown() ? openMarketplace : undefined}
                 onSettings={openAccountSettings}
                 serverStackRows={
                   layout.serverView() === "stack"
@@ -3126,7 +3194,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                                   host={workflowHost}
                                   serverId={serverId}
                                   admin={canAdministerServer(workspace.state.host?.role)}
-                                  agents={workspace.profiles()}
+                                  agents={agentsForNewWork()}
                                   models={models()}
                                   status={providerAdmin.status()}
                                   self={account().name ?? undefined}
@@ -3185,7 +3253,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                               hostName={target().name}
                               onBack={closeHostPage}
                               source={scheduleSource}
-                              agents={workspace.profiles()}
+                              agents={agentsForNewWork()}
                               channels={channels.state.channels}
                               channelsSupported={channels.supported()}
                               onOpenAgent={(agentId) => {
@@ -3329,9 +3397,9 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                         workspace.state.capabilities.includes("agent-duplication")
                       }
                       duplicatingAgentIds={new Set(workspace.state.duplicatingAgentIds)}
-                      onDuplicateAgent={workspace.duplicateAgent}
+                      onDuplicateAgent={duplicateAgent}
                       deleteSupported={agentDeleteAllowed()}
-                      marketplaceSupported={workspace.state.status === "online"}
+                      marketplaceSupported={marketplaceShown()}
                       onDeleteAgent={workspace.deleteAgent}
                       userHiddenAgents={workspace.state.userHiddenAgents}
                       userHiddenAgentsWork={hiddenAgentsWork()}
@@ -3486,6 +3554,8 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                           hostTimezone={{ calls: hostTimezoneCalls }}
                           hostVoiceModel={{ calls: hostVoiceModelCalls }}
                           hostSignalHome={{ calls: hostSignalHomeCalls }}
+                          peerMessages={{ calls: peerMessagesCalls }}
+                          sharing={sharingOptions}
                           hostTurnLimits={{
                             calls: hostTurnLimitsCalls,
                             onChanged: (listener) =>
@@ -3599,7 +3669,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                           import: (data, serverId) => runtime.agent.importAttachmentData(data, serverId),
                           discard: (id, serverId) => runtime.agent.discardDraftAttachment(id, serverId),
                         }}
-                        agents={workspace.profiles()}
+                        agents={agentsForNewWork()}
                         modelOptions={models()}
                         onOpenLink={(url) => void openWebLink(url)}
                         onAttachmentAction={(attachment) =>
@@ -3822,11 +3892,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                       setSuggestedApp(request);
                       openMarketplace();
                     }}
-                    agentStatus={
-                      workspace.state.status === "online" && workspace.conversation()?.page
-                        ? providerAdmin.status()
-                        : CONNECTING_STATUS
-                    }
+                    agentStatus={chatAgentStatus()}
                     agentsConnecting={conversationConnecting()}
                     accountUsage={accountUsage()}
                     providerRuntimeStatuses={providerSettings()?.providerRuntimeStatuses}
@@ -4028,6 +4094,6 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
           </Show>
         </ChatMuteProvider>
       </ChannelsControllerProvider>
-    </ConversationControllerProvider>
+    </WebWorkspaceProviders>
   );
 }

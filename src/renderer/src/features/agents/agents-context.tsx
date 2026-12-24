@@ -31,6 +31,7 @@ import { useServers } from "../servers/servers-context";
 import { useWindowPage } from "../window/window-page-context";
 import { AGENT_SELECTION_STORAGE_KEY, readAgentSelection, writeAgentSelection } from "./agent-selection";
 import { agentsPort } from "./agents-port";
+import { agentsShownFirst } from "./agents-shown-first";
 import {
   createHostAccounts,
   withHostAccounts,
@@ -108,6 +109,7 @@ const Agents = createSimpleContext({
     const hiddenAgentIds = new Set<string>();
     const [userHiddenAgents, setUserHiddenAgents] = createSignal<HiddenAgent[]>([]);
     const userHiddenAgentIds = createMemo(() => new Set(userHiddenAgents().map((agent) => agent.agentId)));
+    const agentsForNewWork = createMemo(() => agentsShownFirst(agentList(), userHiddenAgentIds()));
     const userHiddenAgentsWork = () => activeServerSupportsCapability(AGENT_HIDDEN_WORK_CAPABILITY);
     const noAgentIds: ReadonlySet<string> = new Set();
     const userPausedAgentIds = createMemo(() => (userHiddenAgentsWork() ? noAgentIds : userHiddenAgentIds()));
@@ -315,6 +317,7 @@ const Agents = createSimpleContext({
 
     return {
       agentList,
+      agentsForNewWork,
       setAgentList,
       agentListConnecting,
       agentListSettled,

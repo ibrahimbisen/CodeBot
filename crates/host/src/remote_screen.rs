@@ -206,6 +206,12 @@ impl ScreenError {
         Self { status, code: Some(code), message: text(key) }
     }
 
+    /// The host says no. The Team protocol has no code for it, and an answer with a code that it does not know is no
+    /// answer at all, so the text alone tells the viewer why.
+    fn refused(key: &str) -> Self {
+        Self { status: 403, code: None, message: text(key) }
+    }
+
     /// The JSON of the error answer (`{ error, code }`).
     pub fn body(&self) -> Value {
         match self.code {
@@ -497,11 +503,11 @@ impl RemoteScreenGateway {
         if allows_role(&access, member.role) {
             return Ok(());
         }
-        Err(ScreenError::new(403, "control_not_allowed", "error.remote.controlNotAllowed"))
+        Err(ScreenError::refused("error.remote.controlNotAllowed"))
     }
 
     fn declined() -> ScreenError {
-        ScreenError { status: 403, code: None, message: text("error.remote.controlDeclined") }
+        ScreenError::refused("error.remote.controlDeclined")
     }
 
     fn unavailable() -> ScreenError {

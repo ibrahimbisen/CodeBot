@@ -55,6 +55,29 @@ async function checkPanes(page: Page): Promise<void> {
   await page.keyboard.press("Escape");
 }
 
+async function checkFoldersNotLoaded(page: Page): Promise<void> {
+  await page.goto(`${storybook}/iframe.html?id=explorer-changesandgit--folders-not-loaded&viewMode=story`);
+  const panel = page.locator(".explorer-git-body").filter({ hasText: "The selected server is offline." });
+  const shown = await panel.waitFor({ timeout: WAIT_MS }).then(
+    () => true,
+    () => false,
+  );
+  check("Changes & Git says why the folders of a server did not load", shown, await page.locator("body").innerText());
+  await page.screenshot({ path: join(OUT, "folders-not-loaded.png") });
+  if (!shown) return;
+  await page.locator('[data-server="offline"]').evaluate((frame) => frame.setAttribute("data-server", "online"));
+  await panel.getByRole("button", { name: "Retry", exact: true }).click();
+  const loaded = await page
+    .locator(".explorer-graph-row")
+    .first()
+    .waitFor({ timeout: WAIT_MS })
+    .then(
+      () => true,
+      () => false,
+    );
+  check("Retry loads Changes & Git", loaded, await page.locator("body").innerText());
+}
+
 mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch(
   browserExecutable ? { executablePath: browserExecutable } : { channel: "chrome" },
@@ -73,6 +96,10 @@ try {
     if (shown && checks.at(-1)?.passed && story === CASES[0].story) await checkPanes(page);
     await page.close();
   }
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.on("pageerror", (error) => report.errors.push(error.stack ?? String(error)));
+  await checkFoldersNotLoaded(page);
+  await page.close();
   check("no page errors", report.errors.length === 0, report.errors);
   report.passed = checks.every((entry) => entry.passed);
 } catch (error) {

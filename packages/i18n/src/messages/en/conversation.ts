@@ -243,6 +243,7 @@ export const messages = defineMessages("conversation", {
   "conversation.tasks.empty.together": "Your agents work in threads side by side.",
   "conversation.tasks.empty.waits": "Each answer waits here for you.",
   "conversation.tasks.error.load": "Could not load the threads of this agent.",
+  "conversation.tasks.error.loadTitle": "Threads could not load",
   "conversation.tasks.error.read": "Could not load the messages of this thread.",
   "conversation.tasks.error.send": "Could not send the message to the thread.",
   "conversation.tasks.error.start": "Could not start the thread.",

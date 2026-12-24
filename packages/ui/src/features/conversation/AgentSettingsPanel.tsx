@@ -1470,7 +1470,8 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
                 >
                   {t("agentSettings.runtime.workspaceNote")}{" "}
                   {agentForeignProvider() === undefined ? workspaceEnforcementNote(draft.runtime.provider) : null}{" "}
-                  {t("agentSettings.runtime.workspaceUnlimited")}
+                  {t("agentSettings.runtime.workspaceUnlimited")}{" "}
+                  {props.computerUseEditable ? t("agentSettings.runtime.workspaceComputerUse") : null}
                 </Show>
               </Text>
               <Show when={props.computerUseEditable}>

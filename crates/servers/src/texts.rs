@@ -38,6 +38,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("error.remote.appUpdateRequired", "Update this CodeBot app before connecting to the host."),
     ("error.remote.binaryEvent", "The host sent a binary event."),
     ("error.remote.connectionCancelled", "The remote connection was cancelled."),
+    ("error.remote.controlDeclined", "The person at this computer did not allow remote control."),
     ("error.remote.connectionNotStarted", "CodeBot could not start the connection to this server. If this continues, quit CodeBot and open it again."),
     ("error.remote.connectionStepFailed", "Could not complete this connection step."),
     ("error.remote.desktopSetupHostUpdate", "Update CodeBot on the host to check remote desktop setup."),

@@ -149,3 +149,24 @@
   the list could be empty.
 - The cards on "Where will CodeBot run?" have room for their text. Before, a long text ran out of the card.
 - On the page "Local servers", the bars for load and memory have the same length.
+- The web app opens chats, the Marketplace and all pages of the server settings again. Before, the page stopped, because
+  it called parts that only the desktop app has.
+- In the web app, Schedule, the group chats, the Marketplace and the chat apps follow the switches of the server
+  ("Advanced features").
+- Server settings > Sharing: the sign-in with your own account shows a window where you open the page, copy its address,
+  paste the answer or cancel. Before, you could not cancel or paste. Each switch for a member has a visible name.
+- In the web app, "Duplicate agent" opens the copy, also over a group chat. A new agent stays open after a reload.
+- When your last chat is gone, the web app does not open an agent that you have hidden.
+- A new thread, routine, workflow step or leftover job starts with an agent of the left bar. Before, it could start with
+  an agent that you have hidden.
+- Schedule shows the complete time in each day of the week view. Before, a time such as "12:59 AM" lost its end.
+- The page "Permissions" of an agent names the switch for Computer Use only when this switch is there.
+- The line between the chat and the side panel goes to the bottom in the tab of a file too.
+- "New channel" works again in the web app. Before, the whole page stopped.
+- The web app fits a phone better: the bars of Workflows no longer cover each other, "Run workflow" stays in the window,
+  the template cards show their text, an open thread uses the full width, and Vault, Providers and the settings keep
+  their buttons and names in the window.
+- On a phone, a new group chat opens after you make it.
+- When Workflows or Threads cannot load, the page says why and has "Try again". Before, the page stayed empty.
+- When Schedule cannot load, the message is a small bar. Before, it filled the page.
+- An error message of the server settings has a full background, so that you can read it.

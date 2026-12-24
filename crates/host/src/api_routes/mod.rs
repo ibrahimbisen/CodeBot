@@ -19,6 +19,7 @@ use serde_json::{Map, Value};
 use crate::texts::{is_fixed_source_text, text};
 
 pub mod admin_tools;
+pub mod agent_access;
 pub mod agent_settings;
 pub mod agent_view;
 pub mod agents;
@@ -593,7 +594,9 @@ impl RouteServices {
         if self.host_sign_ins.get().is_some() && self.browser.get().is_some() {
             served.insert(host_sign_in::PROVIDER_HOST_SIGN_IN_CAPABILITY.to_string());
         }
-        if let Some(accounts) = self.provider_accounts.get().filter(|_| self.browser.get().is_some()) {
+        // A person signs in with the browser of this computer or, without one here, with the browser of their computer.
+        let signs_in = self.browser.get().is_some() || self.sign_in_relay.served();
+        if let Some(accounts) = self.provider_accounts.get().filter(|_| signs_in) {
             served.extend(provider_accounts::CAPABILITIES.iter().map(|name| (*name).to_string()));
             if accounts.live_voice_ready() {
                 served.insert(provider_accounts::LIVE_VOICE_ACCOUNT_CAPABILITY.to_string());
@@ -651,6 +654,9 @@ impl RouteServices {
         }
         served.extend(chat_more::capabilities(self).into_iter().map(str::to_string));
         served.extend(host_more::capabilities(self).into_iter().map(str::to_string));
+        if self.agents.get().is_some_and(|agents| agents.keeps_roles()) {
+            served.insert(agent_access::CAPABILITY.to_string());
+        }
         if self.screen.get().is_some_and(|screen| screen.served()) {
             served.insert(crate::remote_screen::CAPABILITY.to_string());
             served.insert(crate::remote_screen::SETUP_CAPABILITY.to_string());
@@ -720,6 +726,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = host_more::route_host_more(request, self).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = agent_access::route_agent_access(request, self.agents.get(), view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = client_browser::route_client_browser(request, &self.client_browser).await? {

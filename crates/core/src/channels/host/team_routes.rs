@@ -8,7 +8,8 @@ use async_trait::async_trait;
 use codebot_app_services::AppServices;
 use codebot_host::api_routes::agent_view::TeamAgents;
 use codebot_host::api_routes::workflows::{TeamWorkflows, WorkflowFailure};
-use codebot_host_admin::access::{AgentAccessStore, level};
+use codebot_host_admin::HostAdmin;
+use codebot_host_admin::access::{AgentAccessStore, Change, Levels, SetFailure, level};
 use codebot_team::store::SharedTeamStore;
 use codebot_workflow_app::workflows::{self, Parsed, Workflows};
 use serde_json::{Value, json};
@@ -65,6 +66,8 @@ impl TeamWorkflows for AppWorkflows {
 pub(super) struct AppAgents {
     pub(super) services: AppServices,
     pub(super) access: Arc<AgentAccessStore>,
+    /// Changes the roles and writes the audit log; without it the roles are not served.
+    pub(super) admin: Option<Arc<HostAdmin>>,
     pub(super) store: SharedTeamStore,
     pub(super) sharing: Option<Arc<codebot_host::api_routes::project_sharing::ProjectSharing>>,
     pub(super) host: Arc<codebot_agent_host::host::AgentHost>,
@@ -120,6 +123,19 @@ impl TeamAgents for AppAgents {
         }
     }
 
+    fn keeps_roles(&self) -> bool {
+        self.admin.is_some()
+    }
+
+    fn roles(&self) -> Option<Levels> {
+        Some(self.access.levels(&self.server_id()?))
+    }
+
+    async fn set_roles(&self, change: Change, shown: Vec<String>, existing: Vec<String>, actor: Value) -> Result<(), SetFailure> {
+        let (Some(admin), Some(server_id)) = (&self.admin, self.server_id()) else { return Err(SetFailure::Stale) };
+        admin.set_agent_access(&server_id, change, shown, existing, actor).await.map(drop)
+    }
+
     fn claim(&self, member_id: &str, agent_ids: &[String]) {
         let Some(server_id) = self.server_id() else { return };
         if agent_ids.is_empty() {
@@ -132,7 +148,7 @@ impl TeamAgents for AppAgents {
 
     fn made(&self, member_id: &str, agent_id: &str) -> bool {
         let Some(server_id) = self.server_id() else { return false };
-        let codebot_host_admin::access::Levels::Open(state) = self.access.levels(&server_id) else { return false };
+        let Levels::Open(state) = self.access.levels(&server_id) else { return false };
         state.owners.as_ref().and_then(|owners| owners.get(agent_id)).and_then(Value::as_str) == Some(member_id)
     }
 }

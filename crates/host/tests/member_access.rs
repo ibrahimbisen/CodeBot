@@ -16,6 +16,7 @@ use codebot_host::api_server::LoopbackTeamApi;
 use codebot_host::browser_view::TeamBrowserControl;
 use codebot_host::ports::{BoxFuture, IdleRemoteScreen, NoBrowser, NoMemberStores, TeamApi};
 use codebot_host::service::{HostConfig, HostOptions, HostPorts, HostService};
+use codebot_host_admin::access::{AgentAccessStore, Change, Levels, SetFailure};
 use codebot_team::auth::TeamRole;
 use codebot_team::store::{SharedTeamStore, TeamStore};
 use futures_util::{SinkExt, StreamExt};
@@ -47,6 +48,9 @@ struct Agents {
     levels: Mutex<HashMap<String, &'static str>>,
     /// The team store, which the app's agent access reads under its lock (the server id) as here.
     store: Option<SharedTeamStore>,
+    roles: Option<AgentAccessStore>,
+    /// Who changed the roles.
+    changed_by: Mutex<Vec<Value>>,
 }
 
 #[async_trait]
@@ -66,6 +70,16 @@ impl TeamAgents for Agents {
             return "manage".into();
         }
         self.levels.lock().unwrap().get(member_id).copied().unwrap_or("none").into()
+    }
+    fn keeps_roles(&self) -> bool {
+        self.roles.is_some()
+    }
+    fn roles(&self) -> Option<Levels> {
+        self.roles.as_ref().map(|roles| roles.levels("server"))
+    }
+    async fn set_roles(&self, change: Change, shown: Vec<String>, existing: Vec<String>, actor: Value) -> Result<(), SetFailure> {
+        self.changed_by.lock().unwrap().push(actor);
+        self.roles.as_ref().ok_or(SetFailure::Stale)?.set("server", &change, &shown, &existing).map(drop)
     }
 }
 
@@ -371,7 +385,7 @@ async fn setup() -> Setup {
     let mut store = TeamStore::open(&team_file);
     store.initialize().expect("initialize");
     let store = SharedTeamStore::new(store);
-    let agents = Agents { store: Some(store.clone()), ..Agents::default() };
+    let agents = Agents { store: Some(store.clone()), roles: Some(AgentAccessStore::new(folder.path())), ..Agents::default() };
     agents.levels.lock().unwrap().extend([(ids["chatter"].clone(), "chat"), (ids["viewer"].clone(), "view")]);
     let control = Arc::new(TeamBrowserControl::default());
     let screen = Arc::new(IdleRemoteScreen::new("darwin", false, false, None));
@@ -715,6 +729,47 @@ async fn a_connected_member_gets_the_agents_again_when_the_access_changes() {
         tokio::time::sleep(SETTLE).await;
         assert_eq!(lists().last(), Some(&seen), "the agents after the level {level}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_person_reads_the_own_levels_and_only_the_owner_and_the_admins_change_the_roles() {
+    let setup = setup().await;
+    let people = &setup;
+    let read = |who: &'static str| async move {
+        let (status, body) = people.send(who, "POST", "/v1/agent-access", Some(json!({}))).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        serde_json::from_str::<Value>(&body).expect("JSON")
+    };
+    for (who, level) in [("owner", "manage"), ("admin", "manage"), ("chatter", "chat"), ("viewer", "view")] {
+        assert_eq!(read(who).await["mine"], json!({ OPEN: "manage", CLOSED: level }), "{who}");
+    }
+    assert_eq!(read("outsider").await, json!({ "revision": 0, "mine": { OPEN: "manage" } }), "a member reads no roles");
+    let role = json!({ "id": "r", "name": "Team", "agents": { CLOSED: "view" }, "memberIds": [setup.ids["outsider"]] });
+    let change = json!({ "revision": 0, "everyone": { OPEN: "chat" }, "roles": [role] });
+    let set = |revision: i64| {
+        let mut change = change.clone();
+        change["revision"] = json!(revision);
+        setup.statuses("POST", "/v1/agent-access/set", Some(change))
+    };
+    assert_eq!(set(0).await, [200, 409, 403, 403, 403], "the admin sends an old revision");
+    let shown = read("admin").await;
+    assert_eq!((&shown["revision"], &shown["roles"][0], &shown["everyone"]), (&json!(1), &role, &change["everyone"]));
+    assert_eq!(setup.agents.changed_by.lock().unwrap()[0], json!({ "id": setup.ids["owner"], "name": "owner" }));
+    let wrong = setup.send("owner", "POST", "/v1/agent-access/set", Some(json!({ "revision": 1, "everyone": { OPEN: "all" }, "roles": [] }))).await;
+    assert_eq!(wrong.0, 400, "{}", wrong.1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_that_knows_the_roles_hears_their_change() {
+    let setup = setup().await;
+    let (new, old) = (Peer::open(&setup, "viewer").await, Peer::open(&setup, "viewer").await);
+    new.say(json!({ "type": "agent-event-scope", "includeConversations": false, "capabilities": ["agent-access-v1"] }));
+    tokio::time::sleep(SETTLE).await;
+    TeamApi::agent_access_changed(&*setup.api);
+    tokio::time::sleep(SETTLE).await;
+    let heard = |peer: &Peer| peer.frames.lock().unwrap().iter().filter(|frame| frame["type"] == "agent-access-changed").cloned().collect::<Vec<_>>();
+    assert_eq!(heard(&new), [json!({ "type": "agent-access-changed", "revision": 0 })]);
+    assert!(heard(&old).is_empty());
 }
 
 impl Setup {
