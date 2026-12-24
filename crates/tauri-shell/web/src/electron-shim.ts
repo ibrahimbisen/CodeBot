@@ -252,8 +252,11 @@ export function remoteMethodError(channel: string, error: unknown): Error {
   return new Error(`Error invoking remote method '${channel}': ${text}`);
 }
 
+const GRANT_FILE = "app:grant-file";
+
 export const ipcRenderer = {
   invoke(channel: string, ...args: unknown[]): Promise<unknown> {
+    if (channel === GRANT_FILE) return Promise.resolve(args[0]);
     const send = (): Promise<IpcValue> =>
       tauri()
         .core.invoke("ipc_invoke", { channel, args: encodeBytes(args) })

@@ -24,8 +24,6 @@ const HELD_FLUSH_DELAY: Duration = Duration::from_secs(3);
 const RESEND_DELAYS: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(60)];
 /// The account service has no push route or no push keys (404, 501, 503): send no push for this long.
 const UNAVAILABLE_PAUSE_MS: u64 = 6 * 60 * 60 * 1000;
-/// The time (ms) until which no push goes, because the account service cannot send one.
-static UNAVAILABLE_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 const SEALED_LIMIT: usize = 3_600;
 const REGISTRATION_LIMIT: usize = 500;
 const SECRET_BYTES: usize = 32;
@@ -210,6 +208,9 @@ pub struct PushNotifications {
     computer_input: Mutex<std::collections::HashMap<String, (String, u64)>>,
     live: std::sync::OnceLock<Arc<dyn LiveActivityShows>>,
     guest_doors: Mutex<std::collections::HashMap<String, GuestDoor>>,
+    /// The time (ms) until which no push goes, because the account service cannot send one: for iPhones, and for
+    /// Android phones (a service can have the key of one platform only).
+    unavailable_until_ms: [std::sync::atomic::AtomicU64; 2],
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -534,6 +535,7 @@ impl PushNotifications {
             computer_input: Mutex::new(std::collections::HashMap::new()),
             live: std::sync::OnceLock::new(),
             guest_doors: Mutex::new(std::collections::HashMap::new()),
+            unavailable_until_ms: Default::default(),
         })
     }
 
@@ -1307,7 +1309,8 @@ impl PushNotifications {
             short["body"] = json!(short_body);
             sealed = seal(&short.to_string(), &target.keys, &nonce());
         }
-        if now_ms() < UNAVAILABLE_UNTIL_MS.load(std::sync::atomic::Ordering::Relaxed) {
+        let unavailable_until = &self.unavailable_until_ms[usize::from(target.stored.android)];
+        if now_ms() < unavailable_until.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
         let Some(request) = relay_request(&target.stored, sealed, now_ms() / 1_000) else { return };
@@ -1315,8 +1318,9 @@ impl PushNotifications {
         loop {
             match self.ports.send(request.clone()).await {
                 Ok("unavailable") => {
-                    if UNAVAILABLE_UNTIL_MS.swap(now_ms() + UNAVAILABLE_PAUSE_MS, std::sync::atomic::Ordering::Relaxed) < now_ms() {
-                        tracing::warn!("The account service cannot send push notifications now; the app tries again in 6 hours.");
+                    if unavailable_until.swap(now_ms() + UNAVAILABLE_PAUSE_MS, std::sync::atomic::Ordering::Relaxed) < now_ms() {
+                        let platform = if target.stored.android { "Android" } else { "iPhone" };
+                        tracing::warn!(platform, "The account service cannot send push notifications now; the app tries again in 6 hours.");
                     }
                     return;
                 }

@@ -19,8 +19,6 @@
   Before, an open live picture went on.
 - The live picture of a browser tab opens again after several tries that did not connect. Before, four such tries
   blocked every new one until the other computer started again.
-- You can attach files of up to 100 MB again with the attach button and by paste. Before, a file of more than about
-  12 MB always failed with "The frame is … bytes, over the 16777216 byte limit".
 - When the owner removes a person from a computer, the apps of the other members connect again by themselves. Before,
   such an app sometimes stayed on an error until its user connected again by hand.
 - On a joined computer, the browser of an agent works from your computer: the browser panel shows its tabs, and the
