@@ -1283,6 +1283,11 @@ impl RemoteServerManager {
         self.request_directory_refresh();
     }
 
+    /// Whether the main window has the focus, as the last `setAppFocused` said.
+    pub fn app_focused(&self) -> bool {
+        self.0.app_focused.load(Ordering::SeqCst)
+    }
+
     /// `setAppFocused(focused)`.
     pub async fn set_app_focused(&self, focused: bool) {
         self.0.app_focused.store(focused, Ordering::SeqCst);

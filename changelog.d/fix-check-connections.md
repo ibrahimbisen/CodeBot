@@ -38,3 +38,12 @@
 - Remote control says clearly when your role does not permit it. Before, it said that the owner declined.
 - Remote control connects again after your own computer was asleep. Before, it gave up.
 - The Vault of a joined computer shows changes at once. Before, you had to open the page again.
+- When you come back to CodeBot, it asks the computers that were offline again at once. Before, such a computer could
+  stay "offline" for up to 5 more minutes although it was online.
+- CodeBot installs an update on a Mac also while a second server runs on this computer. Before, it always said that
+  another CodeBot process is still running.
+- An update, the question before you quit, and the rule for a closed lid know when an agent works on another server of
+  this computer. Before, CodeBot could restart in the middle of that work.
+- You can delete a server on this computer that your account does not know any more. Before, this gave an error.
+- A server on this computer registers with your account later when the account service did not answer at the start.
+  Before, it waited until you restarted CodeBot.

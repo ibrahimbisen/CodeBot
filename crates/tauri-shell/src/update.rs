@@ -25,6 +25,7 @@
 //! The Tauri updater cannot update an existing Electron install (different manifest and signature, 69bec9a41:docs/rust-migration/
 //! status/p3-tauri.md "Updater plan", decision D6): the first Tauri build is installed by hand or by one last Electron
 //! update.
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -2036,34 +2037,37 @@ fn writable(path: &Path) -> std::io::Result<()> {
     if metadata.permissions().readonly() { Err(std::io::Error::other("read-only")) } else { Ok(()) }
 }
 
-/// `parseSiblingInstances`: the lines of `/bin/ps -ax -o pid=,uid=,comm=` that run this executable, without this
-/// process and the `excluded` ones (the local server children, `excludedPids`).
-pub fn parse_siblings(output: &str, executable: &str, current_pid: u32, excluded: &[u32]) -> Vec<Sibling> {
-    let mut siblings = Vec::new();
+/// `parseSiblingInstances`: the lines of `/bin/ps -ax -o pid=,ppid=,uid=,comm=` that run this executable, without this
+/// process and the processes that it started (`excludedPids`: the servers on this computer; also the voice hosts).
+pub fn parse_siblings(output: &str, executable: &str, current_pid: u32) -> Vec<Sibling> {
     if executable.trim().is_empty() {
-        return siblings;
+        return Vec::new();
     }
-    for line in output.split('\n') {
-        // `/^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/`
-        let rest = line.trim_start();
-        let Some((pid, rest)) = rest.split_once(char::is_whitespace) else { continue };
-        let rest = rest.trim_start();
-        let Some((uid, command)) = rest.split_once(char::is_whitespace) else { continue };
-        let digits = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
-        if !digits(pid) || !digits(uid) {
-            continue;
-        }
-        let (Ok(pid), Ok(uid)) = (pid.parse::<u32>(), uid.parse::<u32>()) else { continue };
-        let command = command.trim();
-        if command.is_empty() || pid == current_pid || excluded.contains(&pid) {
-            continue;
-        }
-        if command != executable && !command.starts_with(&format!("{executable} ")) {
-            continue;
-        }
-        siblings.push(Sibling { pid, uid });
-    }
-    siblings
+    let processes: Vec<(u32, u32, u32, &str)> = output
+        .split('\n')
+        .filter_map(|line| {
+            let mut rest = line.trim();
+            let mut number = || {
+                let (digits, after) = rest.split_once(char::is_whitespace)?;
+                rest = after.trim_start();
+                digits.chars().all(|c| c.is_ascii_digit()).then(|| digits.parse::<u32>().ok())?
+            };
+            Some((number()?, number()?, number()?, rest))
+        })
+        .collect();
+    let parents: HashMap<u32, u32> = processes.iter().map(|(pid, parent, ..)| (*pid, *parent)).collect();
+    let started_here = |pid: u32| {
+        std::iter::successors(Some(pid), |pid| parents.get(pid).copied().filter(|parent| parent != pid))
+            .take(parents.len())
+            .any(|pid| pid == current_pid)
+    };
+    processes
+        .iter()
+        .filter(|(pid, _, _, command)| {
+            (*command == executable || command.starts_with(&format!("{executable} "))) && !started_here(*pid)
+        })
+        .map(|(pid, _, uid, _)| Sibling { pid: *pid, uid: *uid })
+        .collect()
 }
 
 /// `readNotInstalledUpdate`: the version that the last install restart did not install, else the record goes.
@@ -2419,8 +2423,12 @@ impl Host for ShellHost {
                 return ReadinessInput { initialization_pending: true, ..ReadinessInput::default() };
             };
             let agents = services.agents();
+            let mut agent_work = agents.work_before_restart().await;
+            if !crate::features::agents_of_other_servers(&self.app).is_empty() {
+                agent_work.push("agent-turn".to_owned());
+            }
             ReadinessInput {
-                agent_work: agents.work_before_restart().await,
+                agent_work,
                 host_blockers: services.host().describe_restart_blockers().await,
                 // The agents' browser actions (`browser.getControlState().sessions`).
                 active_browser_controls: crate::browser::running_agent_calls(&self.app),
@@ -2445,19 +2453,14 @@ impl Host for ShellHost {
             }
             let executable = std::env::current_exe().map_err(|_| text::SIBLING_CHECK_FAILED.to_owned())?;
             let output = tokio::process::Command::new("/bin/ps")
-                .args(["-ax", "-o", "pid=,uid=,comm="])
+                .args(["-ax", "-o", "pid=,ppid=,uid=,comm="])
                 .output()
                 .await
                 .ok()
                 .filter(|output| output.status.success())
                 .ok_or(text::SIBLING_CHECK_FAILED)?;
-            let siblings = parse_siblings(
-                &String::from_utf8_lossy(&output.stdout),
-                &executable.to_string_lossy(),
-                std::process::id(),
-                // The local server children (`localServers.pids()`): not known to the shell yet (HEADLESS).
-                &[],
-            );
+            let siblings =
+                parse_siblings(&String::from_utf8_lossy(&output.stdout), &executable.to_string_lossy(), std::process::id());
             if !siblings.is_empty() {
                 let list = siblings
                     .iter()

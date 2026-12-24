@@ -167,7 +167,7 @@ fn focus_changed(last: &AtomicU8, focused: bool) -> bool {
 fn main_window_focus(app: &AppHandle, focused: bool) {
     let Some(core) = app.try_state::<Arc<Core>>() else { return };
     if focus_changed(&MAIN_FOCUS, focused) {
-        core.app_services().shell_events().publish(MAIN_WINDOW_FOCUS, &json!([focused]));
+        core.publish_shell_event(MAIN_WINDOW_FOCUS, &json!([focused]));
     }
 }
 
@@ -271,6 +271,27 @@ mod tests {
             read("workspace/src/handlers.rs").contains("map.insert(\"subscriber\".into(), json!(note.subscriber));")
         );
         assert!(read("voice/src/live.rs").contains("js::string(input.get(SENDER_FIELD))"));
+    }
+
+    #[test]
+    fn a_group_of_the_core_can_start_a_task_when_the_window_gets_the_focus() {
+        codebot_core::channels::use_test_keys(None);
+        let data = tempfile::tempdir().unwrap();
+        let core = Core::start(
+            codebot_core::ServicesConfig::with_shared_folders(vec![]).with_user_data(data.path().to_path_buf()),
+            Arc::new(|_, _| {}),
+        );
+        let (heard, listener) = std::sync::mpsc::channel();
+        let subscribed = core.app_services().shell_events().subscribe(move |name, args| {
+            let (heard, event) = (heard.clone(), (name.to_owned(), args.clone()));
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move { heard.send(event) });
+            }
+        });
+        core.publish_shell_event(MAIN_WINDOW_FOCUS, &json!([true]));
+        let event = listener.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(event, Ok((MAIN_WINDOW_FOCUS.to_owned(), json!([true]))));
+        drop(subscribed);
     }
 
     #[test]

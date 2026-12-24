@@ -194,9 +194,7 @@ mod mac {
         Reasons {
             keep_awake: app.try_state::<super::super::Started>().is_some_and(|started| started.behavior.keep_awake()),
             serving: super::super::power::serving(),
-            agents_work: app
-                .try_state::<std::sync::Arc<super::super::working::Working>>()
-                .is_some_and(|working| !working.agents().is_empty()),
+            agents_work: !super::super::working_agents(app).is_empty(),
         }
     }
 

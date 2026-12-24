@@ -201,6 +201,13 @@ impl Core {
         self.background.services.clone()
     }
 
+    /// Sends an event of the app windows to the groups of the core. The main thread has no tokio runtime, and the
+    /// listeners start tasks.
+    pub fn publish_shell_event(&self, name: &str, args: &Value) {
+        let _guard = self.runtime.enter();
+        self.app_services().shell_events().publish(name, args);
+    }
+
     /// The Velm host's state now: whether the flag is on, whether this system is supported, whether velmd runs.
     pub fn velm_snapshot(&self) -> codebot_velm_host::Snapshot {
         self.background.velm.snapshot()

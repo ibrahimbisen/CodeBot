@@ -281,18 +281,22 @@ fn forward_events(context: &Context, manager: &RemoteServerManager) {
             }
         })
         .keep();
-    let focus = manager.clone();
+    let (focus, mut focused) = watch::channel(true);
+    let follower = manager.clone();
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(async move {
+            while focused.changed().await.is_ok() {
+                let now = *focused.borrow_and_update();
+                follower.set_app_focused(now).await;
+            }
+        });
+    }
     context
         .services
         .shell_events()
         .subscribe(move |name, args| {
-            if name != MAIN_WINDOW_FOCUS {
-                return;
-            }
-            let focused = args.get(0).and_then(Value::as_bool).unwrap_or(false);
-            let manager = focus.clone();
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                runtime.spawn(async move { manager.set_app_focused(focused).await });
+            if name == MAIN_WINDOW_FOCUS {
+                focus.send_replace(args.get(0).and_then(Value::as_bool).unwrap_or(false));
             }
         })
         .keep();
@@ -320,6 +324,28 @@ mod tests {
     fn the_group_lists_are_the_crate_lists() {
         assert_eq!(GROUP.requests, rpc::REQUESTS);
         assert_eq!(GROUP.remote, rpc::REMOTE);
+    }
+
+    /// The window events come on the main thread of the app, which has no async runtime.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_focus_of_the_window_reaches_the_servers_from_a_thread_without_a_runtime() {
+        crate::channels::use_test_keys(None);
+        let data = tempfile::tempdir().unwrap();
+        let config = crate::ServicesConfig::with_shared_folders(vec![]).with_user_data(data.path().to_path_buf());
+        let context = crate::Services::register_with(config).context.expect("the context of the groups");
+        let manager = app_servers(&context).manager.clone();
+        let events = Arc::clone(context.services.shell_events());
+        for turn in 0..20 {
+            let focused = turn % 2 == 1;
+            let window = Arc::clone(&events);
+            let publish = move || {
+                window.publish(MAIN_WINDOW_FOCUS, &serde_json::json!([!focused]));
+                window.publish(MAIN_WINDOW_FOCUS, &serde_json::json!([focused]));
+            };
+            std::thread::spawn(publish).join().unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            assert_eq!(manager.app_focused(), focused, "turn {turn}");
+        }
     }
 
     /// The renderer waits for `servers:list` before it leaves "Connecting…" (`servers-context.tsx`), and reads the
