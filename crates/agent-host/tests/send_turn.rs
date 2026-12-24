@@ -369,6 +369,10 @@ async fn a_message_runs_a_turn_on_the_fake_codex_and_the_answer_is_in_the_conver
         .any(|message| message.get("text").and_then(Value::as_str) == Some("hi there"))));
     assert!(lock(&factory.requests).iter().any(|method| method == "turn/start"));
     assert!(client.events.iter().any(|event| event["type"] == "conversation"), "the turn sent conversation events");
+    client.call("agent:read-conversation", json!("agent-1")).await.expect("the conversation");
+    let listed = client.events.iter().rev().find(|event| event["type"] == "agents-changed").expect("the turn sent the agents");
+    let agent = listed["agents"].as_array().and_then(|agents| agents.iter().find(|agent| agent["id"] == "agent-1")).expect("the agent");
+    assert_eq!(agent["preview"], "hello", "the list shows the answer as the last message");
 
     // The same client message id: the receipt of the first message (`receiptForKey`: its deliveries as they are now,
     // so completed), no second turn.
