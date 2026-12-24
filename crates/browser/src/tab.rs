@@ -313,6 +313,7 @@ struct Inner {
     /// Only with `LaunchOpts::debug_port` (developer tools).
     ws_url: Option<String>,
     proxy_sign_in: Option<(String, String)>,
+    proxy_sign_in_refused: std::sync::atomic::AtomicBool,
     /// Sign-in answers per session and request id (a proxy that keeps refusing gets `PROXY_SIGN_IN_ANSWERS` tries).
     auth_answers: Mutex<HashMap<String, u32>>,
     /// Tabs attached from now on answer the sign-in of sites (`Fetch.authRequired`, see `signin`): off until `enable_site_sign_in`.
@@ -461,6 +462,7 @@ impl Browser {
             download_dir: o.download_dir.clone(),
             ws_url: ws_url.clone(),
             proxy_sign_in: o.proxy_sign_in.clone(),
+            proxy_sign_in_refused: std::sync::atomic::AtomicBool::new(false),
             auth_answers: Mutex::default(),
             site_sign_in: false.into(),
             attach_commands: Mutex::default(),
@@ -495,6 +497,10 @@ impl Browser {
     /// to this process for each document request, so it is off until asked for.
     pub fn enable_site_sign_in(&self) {
         self.inner.site_sign_in.store(true, Ordering::Relaxed);
+    }
+
+    pub fn take_proxy_sign_in_refusal(&self) -> bool {
+        self.inner.proxy_sign_in_refused.swap(false, Ordering::Relaxed)
     }
 
     /// The target id of an attached tab session.
@@ -1102,7 +1108,10 @@ async fn pump(
                     (Some((user, pass)), _) if from_proxy && answers <= PROXY_SIGN_IN_ANSWERS => {
                         json!({"response": "ProvideCredentials", "username": user, "password": pass})
                     }
-                    (Some(_), _) if from_proxy => json!({"response": "CancelAuth"}),
+                    (Some(_), _) if from_proxy => {
+                        inner.proxy_sign_in_refused.store(true, Ordering::Relaxed);
+                        json!({"response": "CancelAuth"})
+                    }
                     (_, Some(tab)) if !from_proxy
                         && inner.site_sign_in.load(Ordering::Relaxed)
                         && signin::is_main_document_challenge(p, &tab.target_id) =>

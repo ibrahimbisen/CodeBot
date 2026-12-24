@@ -27,6 +27,7 @@ use crate::features::window_state::{self, Rect, Screen};
 use crate::shell;
 
 mod agents;
+mod sessions;
 mod team;
 
 /// The request channels of the groups `browser` (without Picture in Picture) and `browserInput`.
@@ -288,22 +289,6 @@ struct Detached {
     bounds: Option<Rect>,
 }
 
-struct MemberSessions(Arc<codebot_core::member_rules::AppMemberRules>);
-
-impl TabSessionOptions for MemberSessions {
-    fn browser_profile(&self, agent_id: &str) -> Result<Value, String> {
-        Ok(self.0.browser_profile(agent_id))
-    }
-
-    fn profile_exists(&self, _profile_id: &str) -> Result<bool, String> {
-        Ok(true)
-    }
-
-    fn profile_proxy(&self, _profile_id: &str) -> Result<Option<Value>, String> {
-        Ok(None)
-    }
-}
-
 /// The browser of the app, kept by Tauri (`Arc<Browser>`).
 pub struct Browser {
     shared: Arc<Shared>,
@@ -319,9 +304,12 @@ impl Browser {
     async fn service(&self) -> Arc<BrowserApp> {
         self.service
             .get_or_init(|| {
-                let sessions = self.shared.app.try_state::<Arc<crate::core::Core>>().and_then(|core| core.context().cloned()).map(|context| {
-                    Arc::new(MemberSessions(codebot_core::member_rules::member_rules(&context))) as Arc<dyn TabSessionOptions>
-                });
+                let sessions = self
+                    .shared
+                    .app
+                    .try_state::<Arc<crate::core::Core>>()
+                    .and_then(|core| core.context().cloned())
+                    .map(|context| Arc::new(sessions::ProfileOptions::new(&context)) as Arc<dyn TabSessionOptions>);
                 BrowserApp::start_with(self.config.clone(), Arc::new(Side(self.shared.clone())), sessions)
             })
             .await
@@ -770,6 +758,7 @@ pub fn start(app: &AppHandle, user_data: PathBuf) {
     {
         let changed = codebot_core::channels::host::install_team_browser(context, Arc::new(team::TeamPort(browser.clone())));
         let _ = browser.shared.team.set(changed);
+        sessions::install(context, &browser);
     }
     // The agents' browser tools (`codebot_browser`): the agent host reads the browser from the app services.
     if let Some(core) = app.try_state::<Arc<crate::core::Core>>() {

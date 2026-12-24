@@ -940,8 +940,9 @@ impl BrowserApp {
                 host_id
             }
         };
-        let _ = self.hosts.handle("navigate", json!({"tabId": host_id, "url": url, "waitUntil": "load", "timeoutMs": NAVIGATION_MS})).await;
+        let loaded = self.hosts.handle("navigate", json!({"tabId": host_id, "url": url, "waitUntil": "load", "timeoutMs": NAVIGATION_MS})).await;
         let _ = self.hosts.handle("historyClear", json!({"tabId": host_id})).await;
+        self.load_ended(tab_id, loaded.err().map(|e| e.to_string()).as_deref()).await;
         self.refresh_history(tab_id).await;
         Ok(())
     }
@@ -1136,6 +1137,7 @@ impl BrowserApp {
             }
             None => Ok(Value::Null),
         };
+        let failure = self.load_ended(&tab_id, navigated.as_ref().err().map(|e| e.to_string()).as_deref()).await;
         self.refresh_history(&tab_id).await;
         match navigated {
             Ok(_) => {
@@ -1152,6 +1154,9 @@ impl BrowserApp {
                 }
                 self.emit_changed();
                 self.persist().await?;
+                if let Some(failure) = failure {
+                    return Err(failure);
+                }
                 let reason = AppError::new(e.to_string()).as_reason();
                 return Err(AppError::text("error.backend.browserOpenFailed", &[("url", &url), ("reason", &reason)]));
             }
@@ -1162,7 +1167,6 @@ impl BrowserApp {
     /// `openPrivate`: a tab with its own private browser context (a sign-in page of the host). It has no owner, is not
     /// saved, and closes when its page does not load.
     pub async fn open_private(&self, url: &str) -> AppResult<Value> {
-        self.require_enabled()?;
         let url = normalize_browser_url(url)?;
         let mut tab = AppTab::new(random_uuid(), url.clone(), None, None);
         tab.private = Some(tab.id.clone());
@@ -1283,10 +1287,11 @@ impl BrowserApp {
             };
             params["tabId"] = json!(host_id);
             let outcome = self.host_call(method, params).await;
+            let failure = self.load_ended(tab_id, outcome.as_ref().err().map(|e| e.message.as_str())).await;
             let stopped = lock(&self.state).tab(tab_id).is_none_or(|t| t.load_generation != generation);
             match outcome {
                 Err(_) if stopped => Ok(()),
-                Err(e) => Err(e),
+                Err(e) => Err(failure.unwrap_or(e)),
                 Ok(_) => {
                     if let Some(t) = lock(&self.state).tab_mut(tab_id) {
                         t.documents += 1;
@@ -1375,13 +1380,24 @@ impl BrowserApp {
         })
     }
 
-    /// Every tab closes (the browser switch was turned off).
+    /// Every tab closes, but not a private one (the browser switch was turned off).
     pub async fn close_all(&self) -> AppResult<()> {
-        let ids: Vec<String> = lock(&self.state).tabs.iter().map(|t| t.id.clone()).collect();
+        let ids: Vec<String> = {
+            let mut s = lock(&self.state);
+            s.tabs
+                .iter_mut()
+                .filter(|t| t.private.is_none())
+                .map(|t| {
+                    t.pending_restore = false;
+                    t.id.clone()
+                })
+                .collect()
+        };
+        let mut closed = Ok(());
         for id in ids {
-            self.close(&id).await?;
+            closed = closed.and(self.close(&id).await);
         }
-        Ok(())
+        closed
     }
 
     // ---------- the person controls a tab ----------

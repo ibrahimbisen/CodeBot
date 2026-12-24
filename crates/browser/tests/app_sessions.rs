@@ -232,3 +232,75 @@ async fn agents_profiles_keep_their_own_cookies_and_proxy_and_clear_for_real() {
     app.shutdown().await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+fn proxy(port: u16, password: &str) -> Option<Value> {
+    Some(json!({"kind": "address", "proxyId": "1".repeat(32), "scheme": "http", "host": "127.0.0.1", "port": port, "username": "u", "password": password}))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_proxy_that_fails_is_named_to_the_person_and_its_state_follows_the_loads() {
+    if chrome().is_none() {
+        eprintln!("SKIP: no Chrome install found");
+        return;
+    }
+    let seen = Arc::new(Mutex::new(vec![]));
+    let good = fake_proxy(seen.clone()).await;
+    let dead = {
+        let gone = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        gone.local_addr().unwrap().port()
+    };
+    let root = temp_dir("app-proxy-failure");
+    let config = config(&root);
+    let options = Arc::new(Options { proxy: Mutex::new(proxy(dead, "p@ss")), changed: Mutex::new(0) });
+    let app = BrowserApp::start_with(config.clone(), Arc::new(Quiet), Some(options.clone())).await;
+    let proxy_id = "1".repeat(32);
+
+    let error = app.open(open("http://site.test/", Some("agent-p"))).await.unwrap_err();
+    assert_eq!(error.message, source_text("error.backend.browserProxyUnreachable", &[("name", "127.0.0.1")]));
+    assert_eq!(app.proxy_failure(&proxy_id).as_deref(), Some("unreachable"));
+    assert_eq!(*options.changed.lock().unwrap(), 1);
+
+    *options.proxy.lock().unwrap() = proxy(good, "wrong");
+    let refused = id(&app.open(open("http://site.test/", Some("agent-p"))).await.unwrap());
+    assert_eq!(app.proxy_failure(&proxy_id).as_deref(), Some("signIn"));
+    assert_eq!(*options.changed.lock().unwrap(), 2);
+    assert!(seen.lock().unwrap().is_empty());
+
+    *options.proxy.lock().unwrap() = proxy(good, "p@ss");
+    let works = id(&app.open(open("http://site.test/", Some("agent-p"))).await.unwrap());
+    assert_eq!(title(&app, &works, "via-proxy").await, "via-proxy");
+    assert_eq!(app.proxy_failure(&proxy_id), None);
+    assert_eq!(*options.changed.lock().unwrap(), 3);
+    app.reload(&works).await.unwrap();
+    assert_eq!(*options.changed.lock().unwrap(), 3);
+    app.close(&refused).await.unwrap();
+
+    app.shutdown().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_browser_switch_closes_the_tabs_but_not_a_private_sign_in() {
+    if chrome().is_none() {
+        eprintln!("SKIP: no Chrome install found");
+        return;
+    }
+    let site = cookie_site().await;
+    let root = temp_dir("app-close-all");
+    let config = config(&root);
+    let app = BrowserApp::start_with(config.clone(), Arc::new(Quiet), None).await;
+    let page = format!("http://127.0.0.1:{site}/show");
+    app.open(open(&page, None)).await.unwrap();
+    app.open(open(&page, Some("agent-a"))).await.unwrap();
+    std::fs::write(config.user_data.join("codebot-browser-switch-v1.json"), r#"{"version":1,"enabled":false}"#).unwrap();
+    let private = id(&app.open_private(&page).await.unwrap());
+    app.close_all().await.unwrap();
+    let left: Vec<String> = app.private_tab_ids();
+    assert_eq!(left, vec![private]);
+    assert_eq!(app.list_tabs().as_array().unwrap().iter().filter(|tab| tab["ownerThreadId"] == "thread-1").count(), 0);
+    let refused = app.open(open(&page, None)).await.unwrap_err();
+    assert_eq!(refused.message, source_text("error.advanced.browserOff", &[]));
+
+    app.shutdown().await;
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -2,6 +2,7 @@ use super::*;
 use crate::channels::host::app_host;
 use crate::{Services, ServicesConfig};
 use codebot_agent_host::host::AgentHost;
+use codebot_agent_host::store::NewAgentInput;
 use codebot_agent_host::service_parts::mcp::{allows_agent, enabled_mcp_servers, save_mcp_server};
 use codebot_host::api_server::LoopbackTeamApi;
 use codebot_host::ports::TeamApi;
@@ -443,8 +444,43 @@ async fn the_agent_of_a_member_has_its_own_browser_profile() {
     world.host();
     world.claim("agent-of-member");
     let rules = member_rules(&world.context);
-    assert_eq!(rules.browser_profile("agent-of-member"), json!({ "kind": "agent" }));
-    assert_eq!(rules.browser_profile("agent-of-owner"), json!({ "kind": "shared" }));
+    assert_eq!(rules.browser_profile("agent-of-member").unwrap(), json!({ "kind": "agent" }));
+    assert_eq!(rules.browser_profile("agent-of-owner").unwrap(), json!({ "kind": "shared" }));
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_agent_of_the_owner_has_the_browser_profile_of_its_settings() {
+    let world = World::new().await;
+    let input = NewAgentInput {
+        name: "Nova".into(),
+        description: String::new(),
+        avatar_seed: json!("seed-1"),
+        avatar_hue: Some(Value::Null),
+        avatar_color: None,
+        project_id: None,
+    };
+    let agent = world.host().run(move |host| async move { host.store()?.create_agent(&input, None).await }).await.unwrap().unwrap();
+    let agent = agent["id"].as_str().unwrap().to_owned();
+    let (rules, prefs) = (member_rules(&world.context), Prefs::shared(&world.context));
+    let ask = |channel: &str, value: Value| {
+        let params = json!({ "serverId": "local", "payload": value });
+        prefs.answer(channel, &params, &|_, _| {}).unwrap().unwrap_or_else(|failure| panic!("{channel}: {}", failure.message))
+    };
+    assert_eq!(rules.browser_profile(&agent).unwrap(), json!({ "kind": "shared" }));
+    ask("agent:admin:update-browser-profile", json!({ "agentId": agent, "profile": { "kind": "agent" } }));
+    assert_eq!(rules.browser_profile(&agent).unwrap(), json!({ "kind": "agent" }));
+
+    let profile = ask("agent:admin:create-browser-profile", json!("Work"))["id"].clone();
+    ask("agent:admin:update-browser-profile", json!({ "agentId": agent, "profile": { "kind": "profile", "profileId": profile } }));
+    assert_eq!(rules.browser_profile(&agent).unwrap(), json!({ "kind": "profile", "profileId": profile }));
+    let profile = profile.as_str().unwrap();
+    assert!(prefs.browser_profile_exists(profile).unwrap());
+    assert_eq!(prefs.browser_profile_proxy(profile).unwrap(), None);
+    let proxy = ask("agent:admin:save-browser-proxy", json!({ "address": "socks5://ada:secret@127.0.0.1:1080" }))["id"].clone();
+    ask("agent:admin:set-browser-profile-proxy", json!({ "profileId": profile, "proxyId": proxy }));
+    let used = prefs.browser_profile_proxy(profile).unwrap().unwrap();
+    assert_eq!((used["host"].as_str(), used["port"].as_u64(), used["password"].as_str()), (Some("127.0.0.1"), Some(1080), Some("secret")));
     world.stop().await;
 }
 

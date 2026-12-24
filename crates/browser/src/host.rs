@@ -1192,11 +1192,15 @@ impl Host {
                 None if self.launch_params.lock().await.is_some() => Ok(json!([])),
                 None => err("The browser is not launched."),
             } }).await,
-            "relayFailure" => arm(move || async move { Ok(json!({"failure": self.relay.lock().await.as_ref().and_then(|r| r.exit_failure()).map(|f| match f {
-                relay::RelayExitFailure::Unreachable => "unreachable",
-                relay::RelayExitFailure::SignIn => "signIn",
-                relay::RelayExitFailure::Address => "address",
-            })})) }).await,
+            "relayFailure" => arm(move || async move {
+                let refused = self.browser.lock().await.as_ref().is_some_and(Browser::take_proxy_sign_in_refusal);
+                let failure = self.relay.lock().await.as_ref().and_then(|r| r.exit_failure()).map(|f| match f {
+                    relay::RelayExitFailure::Unreachable => "unreachable",
+                    relay::RelayExitFailure::SignIn => "signIn",
+                    relay::RelayExitFailure::Address => "address",
+                });
+                Ok(json!({"failure": failure.or(refused.then_some("signIn"))}))
+            }).await,
             "close" => arm(move || async move { {
                 self.forget_launch().await;
                 self.stop_browser(Some("closed")).await;
