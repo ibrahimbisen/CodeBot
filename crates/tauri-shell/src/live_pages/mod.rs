@@ -296,7 +296,6 @@ impl NativeViews for TauriViews {
             .incognito(true)
             .devtools(false)
             .focused(false)
-            .background_color(tauri::window::Color(255, 255, 255, 255))
             .disable_drag_drop_handler()
             .on_navigation(move |url| {
                 if !loading.load(Ordering::SeqCst) {
@@ -422,7 +421,6 @@ impl TauriViews {
             .inner_size(PREVIEW_WIDTH, PREVIEW_HEIGHT)
             .incognito(true)
             .devtools(false)
-            .background_color(tauri::window::Color(255, 255, 255, 255))
             // The native side asks for the first load too: the page's own address, once, must pass, or nothing loads.
             .on_navigation(move |url| preview_navigation_allowed(&page, url.as_str()))
             .on_new_window(|_url, _features| NewWindowResponse::Deny)
