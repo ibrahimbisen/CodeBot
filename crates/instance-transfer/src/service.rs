@@ -36,6 +36,7 @@ use crate::ports::TransferPreferenceAgents;
 use crate::preferences::{apply_preferences, hidden_agent_was_stopped, read_preferences};
 use crate::redaction::Redaction;
 use crate::runs::decode_runs;
+use crate::uploads::Uploads;
 use crate::workflows::{WorkflowIds, export_workflows, import_workflows};
 use crate::workspace::{FileEntry, is_workspace_skipped, skill_folders, walk, workspace_files};
 use crate::zip::{ZipEntry, local_now_ms, write_zip};
@@ -110,6 +111,7 @@ pub struct InstanceTransfer {
     parts: TransferParts,
     upload_ttl: std::time::Duration,
     upload_progress: Option<ReportUploadProgress>,
+    pub(crate) uploads: Uploads,
 }
 
 /// `PreparedExport`: the zip entries and the warnings; `write` makes the file.
@@ -203,6 +205,7 @@ impl InstanceTransfer {
             parts: TransferParts::default(),
             upload_ttl: crate::ttl::UPLOAD_TTL,
             upload_progress: None,
+            uploads: Uploads::default(),
         }
     }
 
@@ -755,6 +758,10 @@ impl InstanceTransfer {
         self.staged.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
+    pub(crate) fn is_staged(&self, token: &str) -> bool {
+        self.staged.lock().unwrap_or_else(PoisonError::into_inner).contains_key(token)
+    }
+
     /// `discard(token, owner)`.
     pub fn discard(&self, token: &str, owner: &str) {
         let mut staged = self.staged.lock().unwrap_or_else(PoisonError::into_inner);
@@ -767,6 +774,17 @@ impl InstanceTransfer {
 
     /// `apply(input, owner, timezone)`.
     pub async fn apply(&self, input: &Value, owner: &str, timezone: Option<&str>) -> Outcome<Value> {
+        self.apply_for(input, owner, timezone, None).await
+    }
+
+    /// `apply(input, owner, timezone, actor)`: `actor` gets the channels; without one it is the person at this computer.
+    pub async fn apply_for(
+        &self,
+        input: &Value,
+        owner: &str,
+        timezone: Option<&str>,
+        actor: Option<Value>,
+    ) -> Outcome<Value> {
         let token = field(input, "token");
         let staged = {
             let mut slots = self.staged.lock().unwrap_or_else(PoisonError::into_inner);
@@ -779,12 +797,12 @@ impl InstanceTransfer {
         let fallback = timezone
             .filter(|zone| codebot_catalog::agents::valid_timezone(zone))
             .map_or_else(system_timezone, str::to_owned);
-        let result = self.apply_staged(&staged, input, &fallback).await;
+        let result = self.apply_staged(&staged, input, &fallback, actor).await;
         drop_file(&staged);
         result
     }
 
-    async fn apply_staged(&self, staged: &Staged, input: &Value, fallback: &str) -> Outcome<Value> {
+    async fn apply_staged(&self, staged: &Staged, input: &Value, fallback: &str, actor: Option<Value>) -> Outcome<Value> {
         let keys: Vec<&str> = input["keys"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         let selected: Vec<Value> = staged.manifest["agents"]
             .as_array()
@@ -822,7 +840,7 @@ impl InstanceTransfer {
             }
         }
         let mut channel_ids: HashMap<String, String> = HashMap::new();
-        self.import_history_and_channels(&archive, staged, input, &selected, &agent_ids, fallback, &mut warnings, &mut channel_ids).await?;
+        self.import_history_and_channels(&archive, staged, actor, &selected, &agent_ids, fallback, &mut warnings, &mut channel_ids).await?;
         if let (Some(settings), Some(port)) = (settings, &self.parts.workflows) {
             let values = settings["workflows"].as_array().cloned().unwrap_or_default();
             import_workflows(&values, port.as_ref(), &agent_ids, &channel_ids, &mut warnings).await;
@@ -883,24 +901,23 @@ impl InstanceTransfer {
         &self,
         archive: &Archive,
         staged: &Staged,
-        input: &Value,
+        actor: Option<Value>,
         selected: &[Value],
         agent_ids: &HashMap<String, String>,
         fallback: &str,
         warnings: &mut Vec<String>,
         channel_ids: &mut HashMap<String, String>,
     ) -> Outcome<()> {
-        let _ = input;
         let channels: Vec<Value> = staged.manifest["channels"].as_array().cloned().unwrap_or_default();
         let wants = |agent: &Value| agent["history"].is_string() && agent_ids.contains_key(field(agent, "key"));
         if channels.is_empty() && !selected.iter().any(wants) {
             return Ok(());
         }
-        let actor = self.services().host().channel_actor().await.map_err(service_error)?;
-        let scratch = match &self.options.upload_directory {
-            Some(directory) if std::fs::create_dir_all(directory).is_ok() => directory.clone(),
-            _ => std::env::temp_dir(),
+        let actor = match actor {
+            Some(actor) => actor,
+            None => self.services().host().channel_actor().await.map_err(service_error)?,
         };
+        let scratch = self.upload_folder().await.map_or_else(|_| std::env::temp_dir(), Path::to_owned);
         let agents = self.services().agents();
         let agent_map: Map<String, Value> =
             selected.iter().filter_map(|agent| Some((field(agent, "key").to_owned(), json!(agent_ids.get(field(agent, "key"))?)))).collect();
@@ -1221,8 +1238,7 @@ impl InstanceTransfer {
         .await
     }
 
-    /// The path of an uploaded export folder that the service owns (not used yet: uploads come with the remote
-    /// servers).
+    /// The folder of the files of other computers.
     pub fn upload_directory(&self) -> Option<&Path> {
         self.options.upload_directory.as_deref()
     }

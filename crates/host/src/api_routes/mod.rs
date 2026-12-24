@@ -42,6 +42,7 @@ pub mod host_identity;
 pub mod host_more;
 pub mod host_settings;
 pub mod host_update;
+pub mod instance_transfer;
 pub mod live_pages;
 pub mod live_voice;
 pub mod velm;
@@ -241,6 +242,7 @@ pub struct RouteServices {
     client_browser: Arc<client_browser::ClientBrowserHub>,
     live_voice: Arc<live_voice::LiveVoiceCalls>,
     agent_import: OnceLock<Arc<dyn agent_import::TeamAgentImport>>,
+    instance_transfer: OnceLock<Arc<dyn instance_transfer::TeamInstanceTransfer>>,
     live_activity: OnceLock<Arc<dyn push::TeamLiveActivity>>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     live_pages: OnceLock<Arc<dyn live_pages::TeamLivePages>>,
@@ -459,6 +461,11 @@ impl RouteServices {
         let _ = self.agent_import.set(import);
     }
 
+    /// `options.instanceTransfer`: the agents and settings that go to another computer or come from it.
+    pub fn set_instance_transfer(&self, transfer: Arc<dyn instance_transfer::TeamInstanceTransfer>) {
+        let _ = self.instance_transfer.set(transfer);
+    }
+
     /// `admin.providers`.
     pub fn set_providers(&self, providers: Arc<dyn providers::TeamProviders>) {
         let _ = self.providers.set(providers);
@@ -671,6 +678,9 @@ impl RouteServices {
         }
         if self.agent_import.get().is_some() {
             served.extend(agent_import::CAPABILITIES.iter().map(|name| (*name).to_string()));
+        }
+        if self.instance_transfer.get().is_some() {
+            served.extend(instance_transfer::CAPABILITIES.iter().map(|name| (*name).to_string()));
         }
         if self.live_pages.get().is_some() {
             served.insert(live_pages::CAPABILITY.to_string());
@@ -910,6 +920,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = agent_import::route_agent_import(request, self.agent_import.get(), self).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = instance_transfer::route_instance_transfer(request, self.instance_transfer.get()).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = member_prefs::route_sidebar_folders(request, self.chat_agents.get(), view).await? {

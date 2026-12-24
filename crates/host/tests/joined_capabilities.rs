@@ -11,6 +11,7 @@ use codebot_host::api_routes::agent_view::TeamAgents;
 use codebot_host::api_routes::agents::{Caller, TeamAgentApi};
 use codebot_host::api_routes::app_calls::{TeamAppCalls, TeamMemberPrefs};
 use codebot_host::api_routes::folders::{FolderOp, TeamFolders};
+use codebot_host::api_routes::instance_transfer::{TeamInstanceTransfer, TransferAnswer, TransferCall};
 use codebot_host::api_routes::providers::{ProviderLists, RuntimeAction, TeamProviders};
 use codebot_host::api_routes::vault::TeamApiVault;
 use codebot_host::api_routes::{ServiceFailure, agents, chat_extras};
@@ -217,6 +218,58 @@ impl TeamAgentImport for Import {
     }
     fn discard(&self, token: &str, owner: &str) {
         self.0.lock().unwrap().push(("import:discard".into(), json!([token, owner])));
+    }
+}
+
+/// The transfer of the app: each call with the id of the admin.
+struct Transfer(Calls);
+
+impl TeamInstanceTransfer for Transfer {
+    fn call<'a>(&'a self, call: TransferCall, member: &'a MemberSummary) -> Answer<'a, TransferAnswer> {
+        let format: Value = serde_json::from_str(include_str!("../../team/data/wire-schemas.json")).expect("the wire formats");
+        let preview = || sample(&format["/v1/instance-transfer/stage"]["response"]);
+        let value = TransferAnswer::Value;
+        let (told, answer) = match call {
+            TransferCall::Summary => {
+                let mut one = agent("open");
+                for count in ["skillCount", "routineCount", "memoryCount", "fileCount", "fileBytes"] {
+                    one[count] = json!(3);
+                }
+                (json!("summary"), value(json!({ "agents": [one] })))
+            }
+            TransferCall::Export(input) => (json!(["export", input]), TransferAnswer::File(b"whole".to_vec())),
+            TransferCall::Stage(zip) => (json!(["stage", zip.len()]), value(preview())),
+            TransferCall::Apply { input, timezone } => {
+                let result = json!({ "agents": [agent("new")], "skipped": [], "signIn": ["codex"], "warnings": [] });
+                (json!(["apply", input, timezone]), value(result))
+            }
+            TransferCall::Discard(token) => (json!(["discard", token]), value(Value::Null)),
+            TransferCall::BeginUpload { size, sha256 } => {
+                let state = json!({ "uploadId": "u-1", "chunkBytes": 8_388_608, "received": [0] });
+                (json!(["begin upload", size, sha256]), value(state))
+            }
+            TransferCall::WritePart { index: 7, .. } => {
+                return Box::pin(async { Err(ServiceFailure::Failed(text("error.import.transferPartsClosed"))) });
+            }
+            TransferCall::WritePart { upload_id, index, sha256, part } => {
+                (json!(["write", upload_id, index, sha256, part.len()]), value(json!({ "receivedBytes": part.len() })))
+            }
+            TransferCall::FinishUpload(id) => (json!(["finish upload", id]), value(preview())),
+            TransferCall::AbortUpload(id) => (json!(["abort upload", id]), value(Value::Null)),
+            TransferCall::BeginExport(input) => {
+                let digest = "a".repeat(64);
+                let state = json!({
+                    "exportId": "e-1", "size": 4, "sha256": digest, "chunkBytes": 8_388_608, "chunks": [digest], "warnings": []
+                });
+                (json!(["begin export", input]), value(state))
+            }
+            TransferCall::ReadPart { export_id, index } => {
+                (json!(["read", export_id, index]), TransferAnswer::File(b"part".to_vec()))
+            }
+            TransferCall::FinishExport(id) => (json!(["finish export", id]), value(Value::Null)),
+        };
+        self.0.lock().unwrap().push(("transfer".into(), json!([told, member.role == TeamRole::Owner])));
+        Box::pin(async move { Ok(answer) })
     }
 }
 
@@ -676,6 +729,7 @@ async fn world(folder: &Path) -> World {
     app.team_api().install_routes(|routes| {
         routes.set_agents(Arc::new(Levels(Arc::clone(&calls))));
         routes.set_agent_import(Arc::new(Import(Arc::clone(&calls))));
+        routes.set_instance_transfer(Arc::new(Transfer(Arc::clone(&calls))));
         routes.set_chat_agents(Arc::new(Chat(Arc::clone(&calls))));
         routes.set_app(Arc::new(App(Arc::clone(&calls), folder.join("page.html"))));
         routes.set_vault(Arc::new(Vault));
@@ -771,6 +825,9 @@ async fn a_joined_server_advertises_the_names_that_its_routes_serve() {
         "agent-import-v1",
         "agent-import-v2",
         "hermes-import-v1",
+        "instance-transfer-v1",
+        "instance-transfer-chunks-v1",
+        "instance-transfer-full-copy-v1",
     ]) {
         assert!(names.contains(name), "advertises {name}");
     }
@@ -1343,4 +1400,88 @@ async fn a_member_brings_agents_from_another_app_and_only_an_admin_those_of_herm
     assert_eq!(world.last("agent-import:apply-hermes"), choice);
     assert_eq!(world.owner.post(&discard.0, discard.1).await, (200, json!({})));
     assert_eq!(world.last("agent-import:discard-hermes"), "t-2");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_owner_or_admin_takes_agents_to_another_computer_or_brings_them() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    let choice = json!({ "agentIds": ["open"], "includeFiles": true, "includeSettings": false });
+    let mut all = choice.clone();
+    for part in ["includeHistory", "includeChannelMessages", "includeServerPreferences"] {
+        all[part] = json!(true);
+    }
+    let chosen = json!({ "token": "t-1", "keys": ["a"], "includeSettings": true });
+    let (mut import, mut import_all) = (chosen.clone(), chosen.clone());
+    import["timezone"] = json!("Europe/Berlin");
+    import_all["includeServerPreferences"] = json!(true);
+    let (told_all, zone) = (import_all.clone(), import["timezone"].clone());
+    import_all["timezone"] = zone.clone();
+    let digest = "a".repeat(64);
+    let chunk = |id: &str, index: &str, digest: &str| {
+        format!("instance-transfer-chunks/upload/chunk?uploadId={id}&index={index}&sha256={digest}")
+    };
+    let requests = [
+        ("instance-transfer/summary".to_owned(), json!({}), json!("summary")),
+        ("instance-transfer/export".into(), choice.clone(), json!(["export", choice])),
+        ("instance-transfer/stage".into(), json!({}), json!(["stage", 2])),
+        ("instance-transfer/apply".into(), import.clone(), json!(["apply", chosen, zone])),
+        ("instance-transfer/discard".into(), json!({ "token": "t-1" }), json!(["discard", "t-1"])),
+        (
+            "instance-transfer-chunks/upload/begin".into(),
+            json!({ "size": 2_000_000_000, "sha256": digest }),
+            json!(["begin upload", 2_000_000_000, digest]),
+        ),
+        (chunk("u-1", "255", &digest), json!({}), json!(["write", "u-1", 255, digest, 2])),
+        ("instance-transfer-chunks/upload/finish".into(), json!({ "uploadId": "u-1" }), json!(["finish upload", "u-1"])),
+        ("instance-transfer-chunks/upload/abort".into(), json!({ "uploadId": "u-1" }), json!(["abort upload", "u-1"])),
+        ("instance-transfer-chunks/export/begin".into(), choice.clone(), json!(["begin export", choice])),
+        ("instance-transfer-full-copy/export/begin".into(), all.clone(), json!(["begin export", all])),
+        (
+            "instance-transfer-chunks/export/chunk".into(),
+            json!({ "exportId": "e-1", "index": 3 }),
+            json!(["read", "e-1", 3]),
+        ),
+        ("instance-transfer-chunks/export/done".into(), json!({ "exportId": "e-1" }), json!(["finish export", "e-1"])),
+        ("instance-transfer-full-copy/apply".into(), import_all, json!(["apply", told_all, zone])),
+    ];
+    for (route, body, _) in &requests {
+        assert_eq!(world.member.post(&format!("/v1/{route}"), body.clone()).await.0, 403, "{route}");
+    }
+    assert_eq!(world.count(), 0, "a refused request reaches no service");
+    let mut answers = std::collections::HashMap::new();
+    for (route, body, told) in requests {
+        let answer = world.owner.exchange("POST", &format!("/v1/{route}"), body.to_string().as_bytes()).await;
+        assert_eq!(answer.0, 200, "{route}: {answer:?}");
+        assert_eq!(world.last("transfer"), json!([told, true]), "{route}");
+        answers.insert(route, answer);
+    }
+    let of = |route: &str| serde_json::from_str::<Value>(&answers[route].2).expect("an answer");
+    let summary = of("instance-transfer/summary");
+    assert_eq!((&summary["agents"][0]["id"], &summary["agents"][0]["fileBytes"]), (&json!("open"), &json!(3)));
+    for route in ["instance-transfer/apply", "instance-transfer-full-copy/apply"] {
+        assert_eq!(of(route)["agents"], json!([{ "agentId": "new", "name": "new" }]), "{route}");
+    }
+    assert_eq!(of("instance-transfer-chunks/upload/begin")["received"], json!([0]));
+    assert_eq!(of("instance-transfer-chunks/upload/finish")["token"], "w-1");
+    for (route, body, mime_type, name) in [
+        ("instance-transfer/export", "whole", "application/zip", "codebot-transfer.zip"),
+        ("instance-transfer-chunks/export/chunk", "part", "application/octet-stream", "codebot-transfer-3.part"),
+    ] {
+        let (_, head, sent) = &answers[route];
+        assert_eq!(sent, body);
+        assert!(head.contains(&format!("content-type: {mime_type}")) && head.contains(name), "{head}");
+    }
+
+    let part = vec![0_u8; 8 * 1024 * 1024 + 1];
+    let send = async |target: String, body: &[u8]| world.owner.send("POST", &format!("/v1/{target}"), body).await;
+    assert_eq!(send(chunk("u-1", "0", &digest), &part[1..]).await, (200, json!({ "receivedBytes": 8 * 1024 * 1024 })));
+    let refused = (413, json!({ "error": text("error.import.transferPartInvalid") }));
+    assert_eq!(send(chunk("u-1", "0", &digest), &part).await, refused, "one part has a limit");
+    let closed = (400, json!({ "error": text("error.import.transferPartsClosed") }));
+    assert_eq!(send(chunk("u-1", "7", &digest), b"{}").await, closed);
+    let digest = digest.as_str();
+    for (id, index, digest) in [("", "0", digest), ("u-1", "-1", digest), ("u-1", "", digest), ("u-1", "0", "a")] {
+        assert_eq!(send(chunk(id, index, digest), b"{}").await.0, 400, "{id} {index} {digest}");
+    }
 }

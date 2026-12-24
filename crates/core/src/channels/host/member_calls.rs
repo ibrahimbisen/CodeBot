@@ -1,5 +1,6 @@
 //! The channels that this computer runs for one member of its server: the leftover limits as the member sees them, the
-//! customer list with the name of the member at each change, and the agents that the member brings from another app.
+//! customer list with the name of the member at each change, the agents that the member brings from another app, and the
+//! agents and settings that an admin takes to another computer or brings from one.
 use std::sync::Arc;
 
 use codebot_app_catalog::error::ChannelError;
@@ -7,8 +8,11 @@ use codebot_app_catalog::import::service::Caller;
 use codebot_app_catalog::import::{AgentImport, contract};
 use codebot_app_catalog::{crm, leftover};
 use codebot_host::api_routes::agent_import::TeamAgentImport;
+use codebot_host::api_routes::instance_transfer::{TeamInstanceTransfer, TransferAnswer, TransferCall};
 use codebot_host::api_routes::{ServiceFailure, js_slice};
 use codebot_host::ports::BoxFuture;
+use codebot_instance_transfer::handlers::InstanceTransferChannels;
+use codebot_instance_transfer::inputs::{parse_apply_input, parse_export_input};
 use codebot_team::auth::can_administer_server;
 use codebot_team::store::MemberSummary;
 use serde_json::{Value, json};
@@ -85,6 +89,60 @@ impl TeamAgentImport for MemberImport {
 
     fn discard(&self, token: &str, owner: &str) {
         self.0.exports().discard_of(token, owner);
+    }
+}
+
+/// `options.instanceTransfer`: the transfer of the app for the owner and the admins.
+pub struct MemberTransfer(pub Arc<InstanceTransferChannels>);
+
+impl TeamInstanceTransfer for MemberTransfer {
+    fn call<'a>(
+        &'a self,
+        call: TransferCall,
+        member: &'a MemberSummary,
+    ) -> BoxFuture<'a, Result<TransferAnswer, ServiceFailure>> {
+        let (transfer, owner) = (self.0.service(), member.id.as_str());
+        let done = || Ok(Value::Null);
+        Box::pin(async move {
+            let value = match call {
+                TransferCall::Summary => transfer.summary().await,
+                TransferCall::Export(input) => {
+                    let input = parse_export_input(&input).map_err(ServiceFailure::Input)?;
+                    return transfer.export_whole(&input, owner).await.map(TransferAnswer::File).map_err(failed);
+                }
+                TransferCall::Stage(zip) => transfer.stage_whole(zip, owner).await,
+                TransferCall::Apply { input, timezone } => {
+                    let input = parse_apply_input(&input).map_err(ServiceFailure::Input)?;
+                    let actor = json!({ "id": owner, "name": member.name.as_deref().unwrap_or("Team member") });
+                    transfer.apply_for(&input, owner, timezone.as_deref(), Some(actor)).await
+                }
+                TransferCall::Discard(token) => {
+                    transfer.discard(&token, owner);
+                    done()
+                }
+                TransferCall::BeginUpload { size, sha256 } => transfer.begin_upload(size, &sha256, owner).await,
+                TransferCall::WritePart { upload_id, index, sha256, part } => {
+                    let received = transfer.write_part(&upload_id, index, &sha256, part, owner).await;
+                    received.map(|bytes| json!({ "receivedBytes": bytes }))
+                }
+                TransferCall::FinishUpload(id) => transfer.finish_upload(&id, owner).await,
+                TransferCall::AbortUpload(id) => {
+                    transfer.abort_upload(&id, owner).await;
+                    done()
+                }
+                TransferCall::BeginExport(input) => {
+                    transfer.begin_export(&parse_export_input(&input).map_err(ServiceFailure::Input)?, owner).await
+                }
+                TransferCall::ReadPart { export_id, index } => {
+                    return transfer.read_part(&export_id, index, owner).await.map(TransferAnswer::File).map_err(failed);
+                }
+                TransferCall::FinishExport(id) => {
+                    transfer.finish_export(&id, owner);
+                    done()
+                }
+            };
+            value.map(TransferAnswer::Value).map_err(failed)
+        })
     }
 }
 

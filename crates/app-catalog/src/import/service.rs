@@ -110,7 +110,7 @@ pub(super) fn gigabytes(bytes: u64, round: fn(f64) -> f64) -> String {
 }
 
 /// `diskSpace(path).freeBytes`.
-pub(super) fn free_bytes(path: &Path) -> Option<u64> {
+pub fn free_bytes(path: &Path) -> Option<u64> {
     codebot_os::machine::read_disk(path).map(|disk| disk.free_bytes)
 }
 

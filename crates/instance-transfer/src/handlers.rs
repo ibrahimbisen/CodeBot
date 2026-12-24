@@ -43,6 +43,11 @@ impl InstanceTransferChannels {
         Self { service, last_export: Mutex::new(None), running_copies: Default::default() }
     }
 
+    /// The transfer itself, for the host of the other computers.
+    pub fn service(&self) -> &Arc<InstanceTransfer> {
+        &self.service
+    }
+
     pub(crate) fn services(&self) -> &codebot_app_services::AppServices {
         self.service.services()
     }

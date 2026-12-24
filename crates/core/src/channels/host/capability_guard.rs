@@ -14,9 +14,6 @@ use crate::channels::{App, Context, MainDb, Renderer};
 /// The names that the app looks for and this host does not serve: the feature stays hidden on a joined server.
 const KNOWN_GAPS: &[(&str, &str)] = &[
     ("focus-use-v1", "no routes for Focus"),
-    ("instance-transfer-chunks-v1", "no routes for the move of an instance"),
-    ("instance-transfer-full-copy-v1", "no routes for the move of an instance"),
-    ("instance-transfer-v1", "no routes for the move of an instance"),
     ("machine-resources-v1", "no route for the resources of the computer"),
     ("owner-transfer-v1", "no route for a new owner"),
     ("provider-sign-in-relay-v2", "only a Linux computer needs it: the sign-in of Devin"),

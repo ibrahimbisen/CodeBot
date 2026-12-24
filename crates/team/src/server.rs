@@ -32,8 +32,8 @@ use tokio::task::JoinHandle;
 pub const BODY_LIMIT: usize = 1024 * 1024;
 /// `ATTACHMENT_LIMITS.fileBytes`: the body of an attachment upload (`POST /v1/attachments`, `readBinary`).
 pub const ATTACHMENT_BODY_LIMIT: usize = 100 * 1024 * 1024;
-/// The largest part of an import (`AGENT_IMPORT_V2_CHUNK_BYTES`).
-pub const IMPORT_PART_LIMIT: usize = 8 * 1024 * 1024;
+/// The largest part of a file that comes in parts (`AGENT_IMPORT_V2_CHUNK_BYTES`, `INSTANCE_TRANSFER_CHUNK_BYTES`).
+pub const PART_LIMIT: usize = 8 * 1024 * 1024;
 /// `EVENT_PAYLOAD_LIMIT`: the largest frame a client may send on a socket.
 pub const SOCKET_PAYLOAD_LIMIT: usize = 256 * 1024;
 /// How long `stop` waits for the requests in flight before it drops their connections.
@@ -253,12 +253,12 @@ pub async fn listen_loopback(handler: Arc<dyn Handler>, preferred_port: Option<u
     Ok(LoopbackServer { port, shutdown: Some(shutdown), task: Some(task) })
 }
 
-/// The largest body that a `POST` route reads: a file (`ATTACHMENT_LIMITS.fileBytes`, `AGENT_IMPORT_UPLOAD_BYTES`), one
-/// part of an import (`AGENT_IMPORT_V2_CHUNK_BYTES`), else JSON.
+/// The largest body that a `POST` route reads: a file (`ATTACHMENT_LIMITS.fileBytes`, `AGENT_IMPORT_UPLOAD_BYTES`,
+/// `INSTANCE_TRANSFER_REMOTE_BYTES`), one part of a file, else JSON.
 fn body_limit(path: &str) -> usize {
     match path {
-        "/v1/attachments" | "/v1/agent-import/stage" => ATTACHMENT_BODY_LIMIT,
-        "/v1/agent-import/v2/chunk" => IMPORT_PART_LIMIT,
+        "/v1/attachments" | "/v1/agent-import/stage" | "/v1/instance-transfer/stage" => ATTACHMENT_BODY_LIMIT,
+        "/v1/agent-import/v2/chunk" | "/v1/instance-transfer-chunks/upload/chunk" => PART_LIMIT,
         _ => BODY_LIMIT,
     }
 }

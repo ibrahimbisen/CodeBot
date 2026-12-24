@@ -163,5 +163,7 @@
   away after one second.
 - You can bring agents from another app, and from Hermes, to a joined computer. Before, the page "Import" was missing
   there.
+- You can move agents between your computers: the page "Transfer" of the server settings has "Copy to another server"
+  again, and a joined computer has this page too. Before, both were missing.
 - A request to a second server on your computer goes on to its end when it takes longer than CodeBot waits for the
   answer. Before, the server stopped in the middle of the work.
