@@ -14,7 +14,7 @@
 //!   path), nothing opens;
 //! - message box: one `[shell-effect]` line (`message-box`), the answer is the button with the number of
 //!   `CODEBOT_SHELL_TEST_MESSAGE_ANSWER`, else the cancel button;
-//! - the Downloads folder is `CODEBOT_SHELL_TEST_SAVE_DIR` (none without it), never the user's.
+//! - the Downloads and the Documents folder are `CODEBOT_SHELL_TEST_SAVE_DIR` (none without it), never the user's.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -25,7 +25,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::links::Links;
-use crate::{dialogs, shell, test_input};
+use crate::{dialogs, features, shell, test_input};
 
 /// The answer of the open dialog in the test mode.
 pub const TEST_OPEN_PATHS_ENV: &str = "CODEBOT_SHELL_TEST_OPEN_PATHS";
@@ -191,7 +191,7 @@ impl ShellEffects for Effects {
         let (done, result) = tokio::sync::oneshot::channel();
         self.app
             .run_on_main_thread(move || {
-                let _ = done.send(crate::features::clipboard::write_text(&text).map_err(|error| error.to_string()));
+                let _ = done.send(features::clipboard::write_text(&text).map_err(|error| error.to_string()));
             })
             .map_err(failed)?;
         result.await.map_err(failed)?.map_err(failed)
@@ -297,6 +297,22 @@ impl ShellEffects for Effects {
             return std::env::var_os(test_input::SAVE_DIR_ENV).filter(|dir| !dir.is_empty()).map(PathBuf::from);
         }
         self.app.path().download_dir().ok()
+    }
+
+    fn documents_folder(&self) -> Option<PathBuf> {
+        if self.test_mode {
+            return self.downloads_folder();
+        }
+        self.app.path().document_dir().ok()
+    }
+
+    fn update_feed_file_url(&self, file_name: &str) -> Option<String> {
+        let feed = features::update_feed::for_app(&crate::user_data_dir(&self.app), features::packaged()).current().url?;
+        features::update_feed::file_url(&feed, file_name).map(String::from)
+    }
+
+    async fn installer_download_url(&self) -> Option<String> {
+        features::start_recovery::download_url(&crate::user_data_dir(&self.app), None)
     }
 }
 

@@ -1,6 +1,14 @@
 import type { ConversationPage } from "@codebot/contracts/ipc";
 
 export type ConversationPageMerge = "replace" | "older" | "latest";
+export type ConversationWindowMode = "latest" | "around";
+
+export function windowModeOfPage(
+  page: readonly { id: string }[],
+  newestId: string | undefined,
+): ConversationWindowMode {
+  return newestId !== undefined && page.some((message) => message.id === newestId) ? "latest" : "around";
+}
 
 export function mergeConversationPage<Message extends { id: string }>(
   loaded: readonly Message[],
@@ -31,7 +39,7 @@ export function missingReplyOriginals(page: Pick<ConversationPage, "messages" | 
 export function windowedSnapshotMessages<Message extends { id: string }>(
   loaded: readonly Message[],
   snapshot: readonly Message[],
-  window: { mode: "latest" | "around"; capped: boolean },
+  window: { mode: ConversationWindowMode; capped: boolean },
 ): Message[] {
   if (!window.capped) return [...snapshot];
   const snapshotIds = new Set(snapshot.map((message) => message.id));

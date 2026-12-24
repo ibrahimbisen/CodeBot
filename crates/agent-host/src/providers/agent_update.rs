@@ -151,9 +151,8 @@ fn next_queued_turn(host: &Arc<AgentHost>, agent_id: &str) -> Option<String> {
 
 /// `#threads.readWorkSteps(session)` (`runtime:threads.readWorkSteps`): the work steps of the session that the
 /// switch replaces, read from its provider while the provider has the thread loaded; `None` when it has not. The
-/// thread lifecycle logs a failed read and gives `None`; a failed engine call (the engines did not start, a port that
-/// is not answered yet: `handoffToolSteps.readCapturedSteps`, RT-WIRE3) is logged here too, and the switch goes on
-/// without the steps.
+/// thread lifecycle logs a failed read and gives `None`; a failed engine call (the engines did not start) is logged
+/// here too, and the switch goes on without the steps.
 async fn read_work_steps(host: &Arc<AgentHost>, session: &Value) -> AgentResult<Option<String>> {
     match crate::engine_routes::thread_calls::request(host, "readWorkSteps", json!({ "session": session })).await {
         Ok(Value::String(steps)) => Ok(Some(steps)),

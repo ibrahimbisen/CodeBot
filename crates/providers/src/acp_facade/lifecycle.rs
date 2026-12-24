@@ -34,6 +34,10 @@ pub(super) struct TurnRef {
 }
 
 impl TurnRef {
+    pub(super) fn is(&self, held: &Arc<Mutex<Thread>>, serial: u64) -> bool {
+        self.serial == serial && Arc::ptr_eq(&self.thread, held)
+    }
+
     fn ended(&self) -> bool {
         let guard = self.thread.lock().unwrap();
         guard.turn_serial != self.serial || guard.mapper.as_ref().is_none_or(|mapper| mapper.is_stopped() || mapper.is_completing())
@@ -76,6 +80,7 @@ impl AcpFacade {
         guard.mapper = Some(mapper);
         guard.turn_serial += 1;
         guard.waiting = 0;
+        guard.model_retries = 0;
         guard.turn_serial
     }
 
@@ -103,7 +108,32 @@ impl AcpFacade {
 
     pub(super) async fn prompt_again(&self, held: &Arc<Mutex<Thread>>, prompt: &Value) -> Result<Value, ClientError> {
         let reply = Self::track(held, self.inner.client.send_request("session/prompt", prompt.clone())?);
-        await_reply(reply, &self.inner.label, "session/prompt", self.inner.prompt_timeout).await
+        self.prompt_answer(reply).await
+    }
+
+    /// The answer to a prompt. A turn has no time limit: only the stall clock ends a turn that is silent.
+    pub(super) async fn prompt_answer(&self, reply: Reply) -> Result<Value, ClientError> {
+        let answer = reply.await.map_err(|_| RpcError::Closed("closed".into()))??;
+        self.inner.prompt_answered.store(true, Ordering::SeqCst);
+        Ok(answer)
+    }
+
+    /// `#endFailingProcess`: end the agent process after a failure that only a new process repairs, but not while
+    /// another chat works with it. `answered_first`: only when this process answered a prompt before.
+    pub(super) fn end_failing_process(&self, session: &str, message: &str, answered_first: bool) {
+        let others = |ids: Vec<String>| ids.iter().any(|id| id != session);
+        let working = |thread: &Arc<Mutex<Thread>>| thread.lock().unwrap().mapper.is_some();
+        let running: Vec<String> =
+            self.inner.threads.lock().unwrap().iter().filter(|(_, thread)| working(thread)).map(|(id, _)| id.clone()).collect();
+        let opening: Vec<String> = self.inner.opening_turns.lock().unwrap().keys().cloned().collect();
+        if (answered_first && !self.inner.prompt_answered.load(Ordering::SeqCst))
+            || !self.inner.starting.lock().unwrap().is_empty()
+            || others(opening)
+            || others(running)
+        {
+            return;
+        }
+        self.end_agent_process(text::with_provider(message, &self.inner.label));
     }
 
     pub(super) fn abandon_turn(&self, session: &str, held: &Arc<Mutex<Thread>>, serial: u64, status: &str, error: Option<String>, cause: Option<&'static str>) {
@@ -230,9 +260,10 @@ impl AcpFacade {
     }
 
     pub(super) fn permission_step(&self, held: Option<&Arc<Mutex<Thread>>>, params: &Value) -> PermissionStep {
+        let confined = self.inner.options.confined;
         let Some(held) = held else {
             let turn_id = uuid::Uuid::new_v4().to_string();
-            let context = PermissionContext { turn_id: &turn_id, facts: ToolFacts::default(), cwd: None, confine: false };
+            let context = PermissionContext { turn_id: &turn_id, facts: ToolFacts::default(), cwd: None, confine: confined };
             return PermissionStep::Ask(approval_request(params, &context), None);
         };
         let mut thread = held.lock().unwrap();
@@ -244,7 +275,7 @@ impl AcpFacade {
         let (turn_id, facts) = match thread.mapper.as_ref() {
             None => {
                 let turn_id = uuid::Uuid::new_v4().to_string();
-                let context = PermissionContext { turn_id: &turn_id, facts: ToolFacts::default(), cwd: Some(&cwd), confine: false };
+                let context = PermissionContext { turn_id: &turn_id, facts: ToolFacts::default(), cwd: Some(&cwd), confine: confined };
                 return PermissionStep::Ask(approval_request(params, &context), None);
             }
             Some(mapper) if mapper.is_stopped() || mapper.is_completing() => return PermissionStep::Cancel,
@@ -260,8 +291,11 @@ impl AcpFacade {
             "edit" | "delete" | "move" => "file-change",
             _ => "permissions",
         };
-        if self.flag("bridgeToolsWithoutCard") == json!(true)
-            && Self::calls_bridge_tool(&thread, &call, kind, &facts, self.flag("mcpCallInputNamesServer") == json!(true))
+        let names_server = self.flag("mcpCallInputNamesServer") == json!(true);
+        let without_card = ((confined || self.flag("bridgeToolsWithoutCard") == json!(true))
+            && Self::calls_bridge_tool(&thread, &call, kind, &facts, names_server))
+            || (confined && Self::runs_confined_command(&call, kind, &facts, names_server));
+        if without_card
             && let Some(allow) = params
                 .get("options")
                 .and_then(Value::as_array)
@@ -269,12 +303,18 @@ impl AcpFacade {
         {
             return PermissionStep::Allow(allow.get("optionId").cloned().unwrap_or(Value::Null));
         }
-        let request = approval_request(params, &PermissionContext { turn_id: &turn_id, facts, cwd: Some(&cwd), confine: false });
+        let request = approval_request(params, &PermissionContext { turn_id: &turn_id, facts, cwd: Some(&cwd), confine: confined });
         if let Some(mapper) = thread.mapper.as_mut() {
             mapper.mark_answered();
         }
         thread.waiting += 1;
         PermissionStep::Ask(request, Some(TurnRef { thread: held.clone(), serial: thread.turn_serial }))
+    }
+
+    /// `runsConfinedCommand`: a command of a process in a sandbox, not a call to an MCP server.
+    fn runs_confined_command(call: &Value, kind: &str, facts: &ToolFacts, names_server: bool) -> bool {
+        let input = call.get("rawInput").filter(|input| !input.is_null()).or(facts.raw_input.as_ref());
+        kind == "command" && !(names_server && input.is_some_and(|input| input.get("ServerName").is_some()))
     }
 
     pub(super) fn question_turn(held: &Arc<Mutex<Thread>>) -> (Option<String>, Option<TurnRef>) {

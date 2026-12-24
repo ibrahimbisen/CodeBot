@@ -238,14 +238,21 @@ pub fn pooled(host: &AgentHost, choice: &Value, agent_id: &str) -> bool {
     person_pool_on(agent_id, provider).unwrap_or_else(|| host.providers().account_pool(provider).is_some())
 }
 
-fn ready_pool_readings(host: &AgentHost, provider: &str, model: Option<&str>, agent_id: &str) -> Vec<(String, Option<Value>)> {
+/// The accounts of the agent's pool, also those that are held at a limit, with the windows that count for the model.
+fn pool_readings(host: &AgentHost, provider: &str, model: Option<&str>, agent_id: &str) -> Vec<(String, Option<Value>)> {
     let agent = agent_of_id(agent_id);
     let personal = person_pool_on(agent_id, provider) == Some(true);
     host.providers()
-        .pool_readings(provider, personal)
+        .pool_readings(provider, model, personal)
         .into_iter()
         .filter(|(account, _)| crate::providers::person_accounts::account_allowed(agent, Some(account)))
         .filter(|(account, _)| agent.is_none_or(|agent| crate::providers::project_use::account_on(agent, provider, account)))
+        .collect()
+}
+
+fn ready_pool_readings(host: &AgentHost, provider: &str, model: Option<&str>, agent_id: &str) -> Vec<(String, Option<Value>)> {
+    pool_readings(host, provider, model, agent_id)
+        .into_iter()
         .filter(|(account, _)| {
             let Some(model) = model else { return true };
             let mut choice = json!({ "provider": provider, "model": model });
@@ -426,7 +433,7 @@ pub fn first_pool_reset(host: &AgentHost, agent_id: &str) -> Option<f64> {
     let model = text(&choice, "model");
     order_of(host, provider, agent_id)?;
     let now = codebot_db::schema::now_millis() as f64 / 1000.0;
-    ready_pool_readings(host, provider, None, agent_id)
+    pool_readings(host, provider, model, agent_id)
         .iter()
         .filter_map(|(account, reading)| {
             let account = Some(account.as_str()).filter(|account| *account != DEFAULT_PROVIDER_ACCOUNT_ID);

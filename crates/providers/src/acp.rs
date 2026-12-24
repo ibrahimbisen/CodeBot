@@ -5,12 +5,15 @@
 //! transport and one set of process-supervision tests. Per-CLI quirks (flavors) stay in the
 //! app layer and arrive as `extra_env`, `args`, and params.
 
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 
 use crate::codex::ClientError;
 use crate::process::{ProviderProcess, SpawnSpec, SpawnTarget, codex_environment, forward_then_exit, run_command, spawn_provider};
@@ -84,6 +87,24 @@ struct Inner {
     cause_line: Option<fn(&str) -> bool>,
     state: Mutex<State>,
     events: mpsc::UnboundedSender<AcpEvent>,
+    last_output: Arc<Mutex<Instant>>,
+}
+
+/// The output of the agent, with the time of its last bytes (`#lastOutputAt`).
+struct Heard<R> {
+    reader: R,
+    at: Arc<Mutex<Instant>>,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Heard<R> {
+    fn poll_read(mut self: Pin<&mut Self>, context: &mut Context<'_>, buffer: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        let before = buffer.filled().len();
+        let result = Pin::new(&mut self.reader).poll_read(context, buffer);
+        if buffer.filled().len() > before {
+            *self.at.lock().unwrap() = Instant::now();
+        }
+        result
+    }
 }
 
 #[derive(Clone)]
@@ -103,7 +124,17 @@ impl AcpClient {
         cause_line: Option<fn(&str) -> bool>,
     ) -> (AcpClient, mpsc::UnboundedReceiver<AcpEvent>) {
         let (events, rx) = mpsc::unbounded_channel();
-        (AcpClient { inner: Arc::new(Inner { config, cause_line, state: Mutex::new(State::default()), events }) }, rx)
+        let last_output = Arc::new(Mutex::new(Instant::now()));
+        (AcpClient { inner: Arc::new(Inner { config, cause_line, state: Mutex::new(State::default()), events, last_output }) }, rx)
+    }
+
+    /// `lastOutputAt`: when the agent last wrote anything.
+    pub fn last_output(&self) -> Instant {
+        *self.inner.last_output.lock().unwrap()
+    }
+
+    fn heard<R>(&self, reader: R) -> Heard<R> {
+        Heard { reader, at: Arc::clone(&self.inner.last_output) }
     }
 
     pub fn pid(&self) -> Option<u32> {
@@ -131,7 +162,7 @@ impl AcpClient {
         let spawned = spawn_provider(&spec)
             .map_err(|error| ClientError::NotRunning(format!("{} could not start: {error}", config.label)))?;
         let process = Arc::new(spawned.process);
-        let (peer, incoming) = RpcPeer::jsonrpc2(&config.label, spawned.stdout, spawned.stdin);
+        let (peer, incoming) = RpcPeer::jsonrpc2(&config.label, self.heard(spawned.stdout), spawned.stdin);
         let (generation, barrier) = self.begin(peer, Some(process.clone()));
         self.pump(generation, incoming, barrier);
         let events = self.inner.events.clone();
@@ -155,7 +186,7 @@ impl AcpClient {
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
-        let (peer, incoming) = RpcPeer::jsonrpc2(&self.inner.config.label, reader, writer);
+        let (peer, incoming) = RpcPeer::jsonrpc2(&self.inner.config.label, self.heard(reader), writer);
         let (generation, barrier) = self.begin(peer, None);
         self.pump(generation, incoming, barrier);
     }
@@ -330,12 +361,12 @@ impl AcpClient {
     /// Same capabilities as the TS client (`acp-connection.ts`): no fs, no terminal, form
     /// elicitation, boolean config options.
     pub async fn initialize_as(&self, name: &str, title: &str, version: &str) -> Result<Value, ClientError> {
-        self.initialize_with_meta(name, title, version, None).await
+        self.initialize_with_meta(name, title, version, None, self.inner.config.request_timeout).await
     }
 
     /// [`Self::initialize_as`] with `clientCapabilities._meta` (OpenCode `childSessionUpdates`:
-    /// `{"opencode/child-session-updates": true}`).
-    pub async fn initialize_with_meta(&self, name: &str, title: &str, version: &str, meta: Option<Value>) -> Result<Value, ClientError> {
+    /// `{"opencode/child-session-updates": true}`), within `limit`.
+    pub async fn initialize_with_meta(&self, name: &str, title: &str, version: &str, meta: Option<Value>, limit: Duration) -> Result<Value, ClientError> {
         let mut capabilities = json!({
             "fs": { "readTextFile": false, "writeTextFile": false },
             "terminal": false,
@@ -345,13 +376,14 @@ impl AcpClient {
         if let Some(meta) = meta {
             capabilities["_meta"] = meta;
         }
-        self.request(
+        self.request_with_timeout(
             "initialize",
             json!({
                 "protocolVersion": PROTOCOL_VERSION,
                 "clientCapabilities": capabilities,
                 "clientInfo": { "name": name, "title": title, "version": version },
             }),
+            limit,
         )
         .await
     }

@@ -131,15 +131,54 @@ async function serveCalls(threadId, turnId, folder) {
   return "";
 }
 
-function finish(turnId, status, text) {
+function finish(turnId, status, text, error) {
   const turn = running.get(turnId);
   if (!turn) return;
   running.delete(turnId);
   if (turn.timer) clearInterval(turn.timer);
   const item = { type: "agentMessage", id: turn.itemId, text, phase: "final_answer" };
-  write({ method: "item/completed", params: { threadId: turn.threadId, turnId, item } });
-  write({ method: "turn/completed", params: { threadId: turn.threadId, turn: { id: turnId, status } } });
+  if (text || !error) write({ method: "item/completed", params: { threadId: turn.threadId, turnId, item } });
+  if (error) write({ method: "error", params: { threadId: turn.threadId, turnId, error, willRetry: false } });
+  write({
+    method: "turn/completed",
+    params: { threadId: turn.threadId, turn: { id: turnId, status, ...(error ? { error } : {}) } },
+  });
   log({ turnEnded: turnId, threadId: turn.threadId, status, chars: text.length });
+}
+
+function requestPerson(threadId, turnId, kind) {
+  const id = `e2e-ask-${++serverRequests}`;
+  const at = { threadId, turnId, itemId: `item-${id}` };
+  const [method, params] =
+    kind === "question"
+      ? [
+          "item/tool/requestUserInput",
+          {
+            ...at,
+            questions: [
+              {
+                id: "colour",
+                header: "Colour",
+                question: "Which colour do you want?",
+                isOther: true,
+                isSecret: false,
+                options: [
+                  { label: "Green", description: "A calm colour" },
+                  { label: "Orange", description: "A loud colour" },
+                ],
+              },
+            ],
+          },
+        ]
+      : kind === "file"
+        ? ["item/fileChange/requestApproval", { ...at, reason: "Write notes.txt", grantRoot: null }]
+        : [
+            "item/commandExecution/requestApproval",
+            { ...at, command: "rm -rf build", cwd: threadFolders.get(threadId) ?? "/", reason: "Clean the build" },
+          ];
+  log({ asked: kind, turnId, id });
+  write({ id, method, params });
+  return new Promise((resolve) => pendingRequests.set(id, resolve));
 }
 
 function emitText(turn, turnId, delta) {
@@ -149,12 +188,14 @@ function emitText(turn, turnId, delta) {
 
 function startTurn(threadId, turnId, prompt) {
   const itemId = `message-${turnId}`;
-  const turn = { threadId, itemId, text: "", timer: undefined };
+  const turn = { threadId, itemId, text: "", timer: undefined, steers: directive(prompt, "steers") !== null };
   running.set(turnId, turn);
   log({ turnStarted: turnId, threadId, prompt: prompt.slice(0, 300) });
   const tools = directive(prompt, "tools");
   const serve = directive(prompt, "serve");
   const slow = directive(prompt, "slow");
+  const asks = directive(prompt, "ask");
+  const fails = directive(prompt, "fail");
   const startMessage = () =>
     write({
       method: "item/started",
@@ -186,6 +227,23 @@ function startTurn(threadId, turnId, prompt) {
         log({ serveFailed: String(error) });
         finish(turnId, "failed", turn.text);
       });
+    return;
+  }
+  if (asks) {
+    requestPerson(threadId, turnId, asks.kind ?? "command")
+      .then((reply) => {
+        if (!running.has(turnId)) return;
+        startMessage();
+        emitText(turn, turnId, `E2E asked ${JSON.stringify(reply.result ?? reply.error ?? null)}`);
+        finish(turnId, "completed", turn.text);
+      })
+      .catch((error) => log({ askFailed: String(error) }));
+    return;
+  }
+  if (fails) {
+    const info = fails.info ?? "other";
+    const message = info === "usageLimitExceeded" ? "You have hit your usage limit." : "The stream ended too early.";
+    finish(turnId, "failed", "", { message, codexErrorInfo: info, additionalDetails: null });
     return;
   }
   startMessage();
@@ -296,6 +354,15 @@ function answer(message) {
         method: "turn/completed",
         params: { threadId: params.threadId, turn: { id: turnId, status: "completed" } },
       });
+    }
+    case "turn/steer": {
+      const turn = running.get(params.expectedTurnId);
+      if (!turn?.steers)
+        return write({ id: message.id, error: { code: -32601, message: "Method not found: turn/steer" } });
+      const text = (params.input || []).map((item) => item.text || "").join("\n");
+      log({ steered: params.expectedTurnId, text: text.slice(0, 300) });
+      write({ id: message.id, result: { turnId: params.expectedTurnId } });
+      return emitText(turn, params.expectedTurnId, " [steered]");
     }
     case "turn/interrupt": {
       if (!running.has(params.turnId))

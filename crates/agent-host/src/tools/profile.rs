@@ -2,9 +2,6 @@
 //! `update_agents` (`#readAgent`, `#updateProfile`, `listModelsPayload` of `model-tools.ts`,
 //! `update-agents-tool.ts`), and the model gate before `create_agent`, `update_profile` and `update_agents`
 //! (`refusedModelChoice` of `model-change-approval.ts`, with the owner approval card `#ownerApproval`).
-//!
-//! The host has no provider accounts, hidden models or custom endpoints yet: `providerAccounts` is undefined for every
-//! provider, no model is turned off, and no custom endpoint is listed.
 use super::env::{Res, ToolEnv};
 use super::host_env::HostEnv;
 use super::request::ToolRequest;
@@ -17,10 +14,18 @@ use crate::contracts::{
 use crate::host::AgentHost;
 use crate::providers::failover::same_model_choice;
 use crate::providers::model_choice::{new_agent_model, provider_can_run, provider_not_ready_text};
+use crate::providers::person_accounts::account_allowed;
 use crate::texts::{Param, text, text_with};
+use codebot_providers::opencode_config::composed_custom_model_id;
+use codebot_providers::pi::client::encoded_model_id;
 use codebot_runtime::tools::zod::S;
 use codebot_runtime::tools::{ToolError, tool_failure, tool_result, tool_text};
 use serde_json::{Map, Value, json};
+
+mod create;
+mod list_models;
+
+pub(super) use create::create_agent;
 
 const AGENT_NAME: usize = 80;
 const AGENT_TITLE: usize = 120;
@@ -28,9 +33,7 @@ const AGENT_DESCRIPTION: usize = 2_000;
 const MODEL_NAME: usize = 160;
 const UPDATE_AGENTS_LIMIT: usize = 100;
 const SHORT_LIST_LENGTH: usize = 8;
-const QUERY_RESULT_LIMIT: usize = 20;
 const FIX_IN: &str = "Server settings > Providers";
-const OPENROUTER_NO_MATCH_REASON: &str = "OpenRouter lists only the models that the privacy, provider and guardrail settings of the key's account on openrouter.ai allow. The user changes them on openrouter.ai.";
 const NEEDS_USER_STATES: [&str; 3] = ["sign-in-required", "outdated", "error"];
 const SIZE_ERROR: &str = "The avatar exceeds 512 KB. Resize or compress a copy with your available tools, then retry with its path. For an animated image, make an animated WebP copy so it keeps moving.";
 const DAMAGED_ERROR: &str = "The image file is damaged or incomplete, so CodeBot cannot show it. Make a new PNG, JPEG, or WebP copy with your available tools, then retry with its path.";
@@ -184,9 +187,10 @@ impl Hooks<'_> {
     fn statuses(&self) -> Vec<Value> {
         provider_statuses(self.env.host())
     }
-    /// `providerAccounts(provider)`: no account rows in the host yet.
-    fn accounts(&self, _provider: &str) -> Option<Vec<Value>> {
-        None
+    /// `providerAccounts(provider)`, with only the accounts that the agent may use.
+    fn accounts(&self, provider: &str, agent_id: &str) -> Option<Vec<Value>> {
+        let rows = self.statuses().iter().find(|row| s(row, "id") == Some(provider))?.get("accounts")?.as_array()?.clone();
+        Some(rows.into_iter().filter(|row| account_allowed(Some(agent_id), s(row, "id"))).collect())
     }
 }
 
@@ -234,104 +238,8 @@ fn short_list<'a>(own: &[&'a Value], pinned: &[String]) -> Vec<&'a Value> {
         .collect()
 }
 
-fn matches_query(model: &Value, words: &[String]) -> bool {
-    let text = format!("{} {}", sv(model, "id"), sv(model, "name")).to_lowercase();
-    words.iter().all(|word| text.contains(word.as_str()))
-}
-
-fn empty_catalog_message(provider: &str) -> String {
-    if provider == "muse" {
-        return "Muse is signed in, but Muse sent no models for this account. Muse may not be available in the country where this agent runs, or this account may have no access to Muse models. The provider settings cannot fix this. Choose a model from another provider.".into();
-    }
-    format!("{} is ready, but it lists no models now. Choose a model from another provider.", label(provider))
-}
-
 fn truthy_text(value: Option<&Value>) -> Option<&str> {
     value.and_then(Value::as_str).filter(|text| !text.is_empty())
-}
-
-/// `listModelsPayload(models, preferredProvider, accounts, statuses, request)`.
-fn list_models_payload(hooks: &Hooks<'_>, preferred: &str, provider: Option<&str>, query: Option<&str>, in_use: &[(String, String)]) -> Value {
-    let models = hooks.list_models();
-    let statuses = hooks.statuses();
-    let words: Vec<String> = query.map(|q| q.to_lowercase().split_whitespace().map(str::to_string).collect()).unwrap_or_default();
-    let mut result_room = QUERY_RESULT_LIMIT;
-    let mut providers = Vec::new();
-    for id in AGENT_PROVIDERS.iter().copied().filter(|id| provider.is_none_or(|p| p == *id)) {
-        let Some(fallback) = provider_default(id, &models) else { continue };
-        if !provider_can_run(id, &statuses) {
-            continue;
-        }
-        let pinned: Vec<String> = std::iter::once(sv(fallback, "id"))
-            .chain(in_use.iter().filter(|(p, _)| p == id).map(|(_, m)| m.clone()))
-            .collect();
-        let own: Vec<&Value> = models.iter().filter(|model| is_provider(model, id)).collect();
-        let candidates: Vec<&Value> = if words.is_empty() { own.clone() } else { own.iter().copied().filter(|m| matches_query(m, &words)).collect() };
-        let listed: Vec<&Value> = if words.is_empty() {
-            short_list(&own, &pinned)
-        } else {
-            let taken: Vec<&Value> = candidates.iter().copied().take(result_room).collect();
-            result_room -= taken.len();
-            taken
-        };
-        let omitted = candidates.len() - listed.len();
-        let mut row = Map::new();
-        row.insert("provider".into(), json!(id));
-        row.insert("defaultModel".into(), fallback.get("id").cloned().unwrap_or(Value::Null));
-        row.insert("models".into(), Value::Array(listed.iter().map(|m| tool_model(m)).collect()));
-        if omitted > 0 {
-            row.insert("omittedModels".into(), json!(omitted));
-        }
-        if id == "openrouter" && !words.is_empty() && candidates.is_empty() {
-            row.insert("noMatchReason".into(), json!(OPENROUTER_NO_MATCH_REASON));
-        }
-        if let Some(rows) = hooks.accounts(id) {
-            row.insert("accounts".into(), Value::Array(rows));
-        }
-        providers.push(Value::Object(row));
-    }
-    let mut unavailable = Vec::new();
-    for row in &statuses {
-        let id = s(row, "id").unwrap_or_default();
-        let off = row.get("off") == Some(&Value::Bool(true));
-        let state = s(row, "state").unwrap_or_default();
-        let wanted = match provider {
-            None => !off && NEEDS_USER_STATES.contains(&state),
-            Some(p) => id == p,
-        };
-        if !wanted || providers.iter().any(|listed| s(listed, "provider") == Some(id)) {
-            continue;
-        }
-        let available = !off && state == "available";
-        let ready = available && truthy_text(row.get("message")).is_none() && truthy_text(row.get("lastError")).is_none();
-        let message = if ready {
-            Some(empty_catalog_message(id))
-        } else {
-            truthy_text(row.get("message"))
-                .or(if available { truthy_text(row.get("lastError")) } else { None })
-                .map(str::to_string)
-        };
-        let mut entry = Map::new();
-        entry.insert("provider".into(), json!(id));
-        entry.insert("state".into(), json!(state));
-        if off {
-            entry.insert("off".into(), json!(true));
-        }
-        if let Some(message) = message {
-            entry.insert("message".into(), json!(message));
-        }
-        if !(ready && id == "muse") {
-            entry.insert("fixIn".into(), json!(FIX_IN));
-        }
-        unavailable.push(Value::Object(entry));
-    }
-    let mut payload = Map::new();
-    payload.insert("preferredProvider".into(), json!(preferred));
-    payload.insert("providers".into(), Value::Array(providers));
-    if !unavailable.is_empty() {
-        payload.insert("unavailableProviders".into(), Value::Array(unavailable));
-    }
-    Value::Object(payload)
 }
 
 /// `modelList(models, provider)`.
@@ -389,6 +297,12 @@ impl ModelRequest {
     }
 }
 
+/// `isEncodedModelOf(id, value)`.
+fn is_encoded_model_of(id: &str, value: &str) -> bool {
+    let (prefix, encoded) = id.split_at(id.rfind('/').map_or(0, |slash| slash + 1));
+    encoded.starts_with("b64:") && value.strip_prefix(prefix).is_some_and(|plain| encoded_model_id(prefix, plain) == id)
+}
+
 /// `requestedToolModel(request, models)`.
 fn requested_tool_model(request: &ModelRequest, models: &[Value]) -> Fail<Option<Value>> {
     let provider = request.provider.as_deref();
@@ -399,7 +313,11 @@ fn requested_tool_model(request: &ModelRequest, models: &[Value]) -> Fail<Option
     }
     let own = |m: &&Value| provider.is_none_or(|p| is_provider(m, p));
     let chosen = if let Some(model) = request.model.as_deref() {
-        let found = models.iter().filter(own).find(|m| s(m, "id") == Some(model)).cloned();
+        let escaped = model.split_once('/').filter(|(id, _)| !id.is_empty()).map(|(id, name)| composed_custom_model_id(id, name));
+        let listed = |matches: &dyn Fn(&str) -> bool| models.iter().filter(own).find(|m| s(m, "id").is_some_and(matches)).cloned();
+        let found = listed(&|id| id == model)
+            .or_else(|| listed(&|id| is_encoded_model_of(id, model)))
+            .or_else(|| listed(&|id| Some(id) == escaped.as_deref()));
         if found.is_none() && models.is_empty() {
             return Err(text("error.agent.modelUnavailable"));
         }
@@ -566,7 +484,7 @@ fn restriction_input(access: Option<&str>, computer_use: Option<bool>, out: &mut
 }
 
 /// `requestedBackupModels(request, modelsOf, accounts, own)`.
-fn requested_backup_models(hooks: &Hooks<'_>, request: &Value, own: &Value) -> Fail<Value> {
+fn requested_backup_models(hooks: &Hooks<'_>, agent_id: &str, request: &Value, own: &Value) -> Fail<Value> {
     if request.is_null() {
         return Ok(Value::Null);
     }
@@ -575,7 +493,7 @@ fn requested_backup_models(hooks: &Hooks<'_>, request: &Value, own: &Value) -> F
         let provider = sv(&entry, "provider");
         let model = sv(&entry, "model");
         let account = s(&entry, "providerAccountId").unwrap_or(DEFAULT_PROVIDER_ACCOUNT_ID).to_string();
-        let found = match hooks.accounts(&provider) {
+        let found = match hooks.accounts(&provider, agent_id) {
             Some(rows) => rows.iter().any(|row| s(row, "id") == Some(account.as_str())),
             None => account == DEFAULT_PROVIDER_ACCOUNT_ID,
         };
@@ -613,7 +531,7 @@ fn require_agent(hooks: &Hooks<'_>, agent_id: &str) -> Res<Value> {
 /// One of `list_models`, `read_agent`, `update_profile` and `update_agents`, after [`refused_model_choice`].
 pub(super) async fn handle(env: &HostEnv, request: &ToolRequest, params: &Value, sender: &str, tool: &str) -> Res<Value> {
     match tool {
-        "list_models" => list_models(env, params),
+        "list_models" => list_models::list_models(env, params, sender),
         "read_agent" => read_agent(env, params, sender).await,
         _ => {
             if let Some(refused) = refused_model_choice(env, request, params, sender).await? {
@@ -622,26 +540,6 @@ pub(super) async fn handle(env: &HostEnv, request: &ToolRequest, params: &Value,
             if tool == "update_profile" { update_profile(env, params, sender).await } else { update_agents(env, params, sender).await }
         }
     }
-}
-
-fn list_models(env: &HostEnv, params: &Value) -> Res<Value> {
-    let args = parse(&list_models_schema(), params, false)?;
-    let hooks = Hooks { env };
-    let mut in_use = Vec::new();
-    for agent in hooks.list_agents()? {
-        in_use.push((sv(&agent, "provider"), sv(&agent, "model")));
-        for choice in agent.pointer("/backupModels/order").and_then(Value::as_array).cloned().unwrap_or_default() {
-            in_use.push((sv(&choice, "provider"), sv(&choice, "model")));
-        }
-        for key in ["pendingRuntime", "usageLimitReturn"] {
-            if let Some(choice) = agent.get(key).filter(|c| c.is_object()) {
-                in_use.push((sv(choice, "provider"), sv(choice, "model")));
-            }
-        }
-    }
-    let preferred = env.host().providers().preferred_provider();
-    let payload = list_models_payload(&hooks, &preferred, s(&args, "provider"), s(&args, "query"), &in_use);
-    Ok(tool_text(&env.redact_text(&payload.to_string())))
 }
 
 async fn read_agent(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
@@ -819,7 +717,7 @@ async fn update_profile(env: &HostEnv, params: &Value, sender: &str) -> Res<Valu
     };
     let backups = match args.get("backupModels") {
         None => None,
-        Some(request) => Some(requested_backup_models(&hooks, request, &own).map_err(err)?),
+        Some(request) => Some(requested_backup_models(&hooks, &agent_id, request, &own).map_err(err)?),
     };
     let image = match s(&args, "avatarPath") {
         Some(path) => Some(load_avatar(path, s(&sender_agent, "workspacePath").unwrap_or_default()).map_err(err)?),
@@ -988,38 +886,12 @@ fn model_name(models: &[Value], provider: &str, model: &str) -> String {
     models.iter().find(|m| is_provider(m, provider) && s(m, "id") == Some(model)).and_then(|m| s(m, "name")).unwrap_or(model).to_string()
 }
 
-/// `askedCreation(params, caller, hooks)` (with `creationModelRequest`).
+/// `askedCreation(params, caller, hooks)`.
 fn asked_creation(hooks: &Hooks<'_>, params: &Value, caller: &Value) -> Fail<Vec<Asked>> {
     let Ok(args) = create_agent_schema().safe_parse(params.get("arguments")) else { return Ok(Vec::new()) };
-    let request = ModelRequest::of(&args);
-    let listed = hooks.list_models();
-    let caller_provider = sv(caller, "provider");
-    let caller_model = sv(caller, "model");
-    let (requested, inherited) = if let Some(named) = requested_tool_model(&request, &listed)? {
-        let provider = sv(&named, "provider");
-        if !provider_can_run(&provider, &hooks.statuses()) {
-            return Err("provider not ready".into());
-        }
-        (Some(named), false)
-    } else {
-        let opus = if is_below_opus(&caller_provider, &caller_model) { listed_opus(hooks) } else { None };
-        let inherited = if opus.is_none() {
-            listed.iter().find(|m| is_provider(m, &caller_provider) && sv(m, "id") == caller_model).cloned()
-        } else {
-            None
-        };
-        if opus.is_none() && inherited.is_none() && (caller_provider == "acp" || !listed.iter().any(|m| is_provider(m, &caller_provider))) {
-            return Err("creator model not listed".into());
-        }
-        let is_inherited = inherited.is_some();
-        let requested = opus.or(inherited);
-        if let (Some(requested), Some(effort)) = (&requested, request.effort.as_deref()) {
-            require_reasoning_effort(requested, effort)?;
-        }
-        (requested, is_inherited)
-    };
+    let create::CreationModel { requested, inherited, .. } = create::creation_model_request(hooks, &ModelRequest::of(&args), caller)?;
     let Some(requested) = requested else { return Ok(Vec::new()) };
-    if inherited && caller_provider != "claude" {
+    if inherited && s(caller, "provider") != Some("claude") {
         return Ok(Vec::new());
     }
     let name = sv(&args, "name");

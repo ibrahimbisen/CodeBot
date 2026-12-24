@@ -396,7 +396,7 @@ async fn prepare(host: &Arc<AgentHost>, delivery: &Value) -> AgentResult<Value> 
 
 fn context_session(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) -> Option<String> {
     let agent = host.store().ok()?.get(agent_id)?;
-    if !crate::delivery::host_compacts(host, agent_id) {
+    if !crate::delivery::reports_compactions(host, agent_id) {
         return None;
     }
     crate::compaction::active_session(host, thread_id, agent.get("provider")?.as_str()?)

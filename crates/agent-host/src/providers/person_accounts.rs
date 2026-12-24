@@ -105,6 +105,11 @@ pub fn account_block(agent_id: &str, provider: &str, account_id: Option<&str>) -
     Some(with_provider("error.host.borrowNoOwnAccount", provider))
 }
 
+/// `poolOn(memberId, provider)`: the member lets the own agents take turns between the own accounts.
+pub fn pool_on(member_id: &str, provider: &str) -> bool {
+    source().is_some_and(|source| source.pool_on(member_id, provider))
+}
+
 /// `personPoolOn(agentId, provider)`: `None` for an agent of nobody.
 pub fn person_pool_on(agent_id: Option<&str>, provider: &str) -> Option<bool> {
     let source = source()?;

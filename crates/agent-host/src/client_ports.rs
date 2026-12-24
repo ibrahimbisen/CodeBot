@@ -9,6 +9,7 @@
 //! - `wakesAfterBackgroundWork` may ask the provider: it runs on its own thread.
 //!
 //! Owner: RT-WIRE3.
+use crate::captured_steps::read_captured_steps;
 use crate::host::AgentHost;
 use crate::ports::{Answer, PortRequest, SharedClient};
 use crate::providers::client::{ClientFailure, RuntimeClient};
@@ -71,6 +72,9 @@ async fn working_folder_check(method: &str, params: &Value) -> Result<(), String
         _ => Ok(()),
     }
 }
+
+/// The time limit of `turn-lifecycle.ts` for the work steps of a turn that goes on.
+const CAPTURED_STEPS_LIMIT: Duration = Duration::from_secs(2);
 
 /// `timeoutMs` of `request(method, params, decoder, timeoutMs)`: a number of milliseconds, or the client's default.
 fn timeout_of(value: &Value) -> Option<Duration> {
@@ -198,6 +202,20 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
             client.holds_background_work(&thread).await.map(Value::Bool).map_err(failure_text)
         })
     });
+    // `readCapturedSteps(client, threadId, turnId?)`, with the time limit of the caller.
+    answer_async("handoffToolSteps.readCapturedSteps", |host, request| {
+        let read = target(request).and_then(|(_, first)| {
+            let turn = request.arg(first + 1).as_str().map(str::to_string);
+            Ok((text_at(request, first, 0)?, turn, timeout_of(request.arg(first + 2)).unwrap_or(CAPTURED_STEPS_LIMIT)))
+        });
+        let (thread, turn, limit) = match read {
+            Ok(read) => read,
+            Err(error) => return Answer::Now(Err(error)),
+        };
+        later(request, host, move |client| async move {
+            read_captured_steps(client.as_ref(), &thread, turn, limit).await.map_err(failure_text)
+        })
+    });
     // `wakesAfterBackgroundWork?(threadId)`: the engine client may ask the provider, so it runs off the agent thread.
     answer_async("client.wakesAfterBackgroundWork", |_, request| {
         let read = target(request).and_then(|(client, first)| Ok((client, text_at(request, first, 0)?)));
@@ -236,6 +254,13 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
         let (client, first) = target(request)?;
         let model = request.arg(first).as_str().unwrap_or_default().to_string();
         Ok(json!(client.lock().unwrap_or_else(PoisonError::into_inner).catalog_as_mcp_tools(&model)))
+    });
+    answer("client.sessionMcpServerName", |request| {
+        let (client, first) = target(request)?;
+        let config = request.arg(first).clone();
+        let workspace = request.arg(first + 1).as_str().map(str::to_string);
+        let name = client.lock().unwrap_or_else(PoisonError::into_inner).session_mcp_server_name(&config, workspace.as_deref());
+        Ok(json!(name))
     });
 }
 

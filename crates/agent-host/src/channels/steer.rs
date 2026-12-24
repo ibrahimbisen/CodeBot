@@ -3,9 +3,9 @@
 //! the running turn of its owner (`turn/steer`) instead of a stop and a new start.
 //!
 //! Differences from TypeScript:
-//! - The steered text is the assignment text of the corrected task ([`super::assignment::assignment_text`]), the text
-//!   that the Rust dispatch delivers, not the history delta of `ChannelHistory.prepare` (not ported). The cursor of the
-//!   delivered history (`throughSequence`, `summaryVersion`) therefore stays as it was, and `#acceptContext` is not done.
+//! - The steered text is the assignment text of the corrected task ([`super::assignment::assignment_text`]), not the
+//!   short packet of [`super::packet`]. The mark of the delivered messages (`throughSequence`, `summaryVersion`) stays
+//!   as it was, so the next packet of the agent has these messages too.
 use super::assignment::assignment_text;
 use super::commands::publish;
 use super::complete::complete;

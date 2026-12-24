@@ -223,10 +223,8 @@ mod tests {
     /// The ports with no answer yet, by owner (the gap table of `agent-host.md`). A port that gets an answer leaves the
     /// list; a new port with no answer fails the test.
     const KNOWN_GAPS: &[&str] = &[
-        // RT-WIRE3: client members and the handoff steps.
+        // RT-WIRE3: client members.
         "boot client.readHistory",
-        "threads client.sessionMcpServerName",
-        "threads handoffToolSteps.readCapturedSteps",
     ];
 
     /// A host with an empty data folder of its own in the temp folder (no user data).

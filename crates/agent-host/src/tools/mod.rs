@@ -339,10 +339,11 @@ fn start_immediately(work: impl Future<Output = ()> + 'static) {
 }
 
 /// Installs the router on the host (from `install_parts`): the ports of the Rust tools engine (scope `tools`, see
-/// [`engine::register_ports`]) and the handler of the provider requests of the client readers.
+/// [`engine::register_ports`]) and the handlers of the provider requests, and of their aborts, of the client readers.
 pub fn install(host: &Arc<AgentHost>) {
     engine::register_ports(host);
     host.client_readers().set_request_handler(Arc::new(on_request));
+    host.client_readers().set_cancel_handler(Arc::new(on_request_cancelled));
 }
 
 #[cfg(test)]

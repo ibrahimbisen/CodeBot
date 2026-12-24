@@ -14,9 +14,10 @@
 //! dialog plugin, which has at most three buttons: Try again, the download and Quit).
 //!
 //! Differences from Electron: no plush picture (its images come from an npm package that the shell does not
-//! bundle; Electron shows the window without it when they are missing). The latest version link opens the update
-//! folder (Electron reads the version from `latest*.yml` first; the Tauri releases have no such file). The
-//! diagnostics name the Tauri and web view versions in place of Electron, Chromium and Node. In the test mode the
+//! bundle; Electron shows the window without it when they are missing). The download links open the page of the
+//! release on GitHub (`releasePageUrl`), as the update panel does; for another update server the latest version link
+//! opens the update folder (Electron reads the version from `latest*.yml` first; the Tauri releases have no such
+//! file). The diagnostics name the Tauri and web view versions in place of Electron, Chromium and Node. In the test mode the
 //! window stays hidden and the dialog does not show (it would take the focus): the dialog's place quits.
 use std::path::Path;
 use std::sync::Mutex;
@@ -555,13 +556,35 @@ async fn run_action(app: &AppHandle, action: Action) -> Option<Notice> {
 }
 
 /// `downloadUrl`: the installer of the version in the update folder, or the folder itself.
-fn download_url(data: &Path, version: Option<&str>) -> Option<String> {
+pub fn download_url(data: &Path, version: Option<&str>) -> Option<String> {
     let feed = super::update_feed::for_app(data, super::packaged()).current().url?;
     Some(installer_download_url(&feed, version, std::env::consts::OS, std::env::consts::ARCH))
 }
 
+/// `STABLE_VERSION`.
+fn stable(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3 && parts.iter().all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// `releasePageUrl(feedUrl, version)`: the page of a release on GitHub, `None` for a feed on another server.
+fn release_page_url(feed: &str, version: Option<&str>) -> Option<String> {
+    let repository = feed.strip_prefix("https://github.com/")?.strip_suffix("/releases/latest/download/")?;
+    let (owner, name) = repository.split_once('/')?;
+    let plain = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte));
+    if !plain(owner) || !plain(name) {
+        return None;
+    }
+    let page = version.filter(|version| stable(version)).map_or_else(|| "latest".to_owned(), |version| format!("tag/v{version}"));
+    Some(format!("https://github.com/{repository}/releases/{page}"))
+}
+
 /// `installerDownloadUrl` without the read of `latest*.yml` (see the module notes). `os` and `arch` are Rust's names.
+/// A feed on GitHub gives the page of the release: the folder has no page, and only the files of the newest version.
 pub fn installer_download_url(feed: &str, version: Option<&str>, os: &str, arch: &str) -> String {
+    if let Some(page) = release_page_url(feed, version) {
+        return page;
+    }
     let manifest = matches!(
         (os, arch),
         ("windows", "x86_64") | ("macos", "x86_64" | "aarch64") | ("linux", "x86_64" | "aarch64")
@@ -569,10 +592,6 @@ pub fn installer_download_url(feed: &str, version: Option<&str>, os: &str, arch:
     if !manifest {
         return feed.to_owned();
     }
-    let stable = |version: &str| {
-        let parts: Vec<&str> = version.split('.').collect();
-        parts.len() == 3 && parts.iter().all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-    };
     let Some(version) = version.filter(|version| stable(version)) else { return feed.to_owned() };
     let file = match (os, arch) {
         ("windows", _) => format!("CodeBot-{version}-x64.exe"),
@@ -920,6 +939,18 @@ mod tests {
     fn the_page_url_is_encoded_as_encode_uri_component() {
         assert_eq!(page_url("a b<'(x)!*~._-é"), "data:text/html;charset=utf-8,a%20b%3C'(x)!*~._-%C3%A9");
         assert!(url::Url::parse(&page_url(&recovery_page(&request(None, 3), None))).is_ok());
+    }
+
+    #[test]
+    fn a_download_from_github_opens_the_page_of_the_release() {
+        let feed = super::super::update_feed::RELEASE_FEED_URL;
+        let page = feed.strip_suffix("latest/download/").unwrap();
+        for (os, arch) in [("macos", "aarch64"), ("windows", "x86_64"), ("windows", "aarch64"), ("linux", "x86_64")] {
+            assert_eq!(installer_download_url(feed, Some("0.79.0"), os, arch), format!("{page}tag/v0.79.0"));
+            assert_eq!(installer_download_url(feed, None, os, arch), format!("{page}latest"));
+        }
+        let other = "https://github.com/a/b/c/releases/latest/download/";
+        assert_eq!(installer_download_url(other, None, "macos", "aarch64"), other);
     }
 
     #[test]

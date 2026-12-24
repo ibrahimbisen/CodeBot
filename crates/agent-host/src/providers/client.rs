@@ -44,6 +44,8 @@ pub struct RequestOptions {
 pub enum ClientFailure {
     /// `RequestTimeoutError(providerName, method)`.
     Timeout { provider_name: String, method: String },
+    /// `TimeoutError(message)`: a timeout with a text of its own.
+    TimedOut(String),
     /// A JSON-RPC error answer (`AppServerError`).
     Rpc { code: i64, message: String, data: Option<Value> },
     /// `ProviderStoppedError`.
@@ -64,6 +66,7 @@ impl ClientFailure {
         match self {
             ClientFailure::Timeout { provider_name, method } => format!("{provider_name} request timed out: {method}"),
             ClientFailure::Rpc { message, .. }
+            | ClientFailure::TimedOut(message)
             | ClientFailure::Stopped(message)
             | ClientFailure::TurnActive(message)
             | ClientFailure::ProcessExit { message, .. }
@@ -73,7 +76,7 @@ impl ClientFailure {
     }
 
     pub fn is_timeout(&self) -> bool {
-        matches!(self, ClientFailure::Timeout { .. })
+        matches!(self, ClientFailure::Timeout { .. } | ClientFailure::TimedOut(_))
     }
 }
 
@@ -123,7 +126,6 @@ pub trait RuntimeClient: Send + Sync {
     fn runs_background_work(&self) -> bool {
         false
     }
-    /// `imageInput?(externalThreadId)`.
     /// The [`RequestOptions`] of the server request `id` that this client sent, taken (asked once per request).
     fn take_request_options(&self, _id: &Value) -> RequestOptions {
         RequestOptions::default()
@@ -144,11 +146,20 @@ pub trait RuntimeClient: Send + Sync {
     fn mcp_tools_fixed_at_start(&self, _external_thread_id: &str) -> bool {
         false
     }
+    /// `catalogAsMcpTools?(model)`.
+    fn catalog_as_mcp_tools(&self, _model: &str) -> bool {
+        false
+    }
+    /// `runsTurn?(externalThreadId, turnId)`: `None` when the client has no such member.
+    fn runs_turn(&self, _external_thread_id: &str, _turn_id: &str) -> Option<bool> {
+        None
+    }
     /// `releaseIdleThreads?()`: the memory hold's "idle" release (not forwarded to the engine client: the hold's hook
     /// calls it).
     async fn release_idle_threads(&self) -> Result<(), ClientFailure> {
         Ok(())
     }
+    /// `imageInput?(externalThreadId)`.
     fn image_input(&self, _external_thread_id: &str) -> bool {
         false
     }
@@ -182,6 +193,20 @@ pub trait RuntimeClient: Send + Sync {
     /// starts with [`UNREADABLE_HISTORY`]. Ask only a client whose [`ClientMembers::read_history`] is true.
     async fn read_history(&self, _request: Value) -> Result<Value, ClientFailure> {
         Err(ClientFailure::Other(NO_HISTORY_READER.into()))
+    }
+    /// `readHistory?(request, consume)`: each fragment goes to `consume`, until it answers false.
+    async fn consume_history(
+        &self,
+        request: Value,
+        consume: &mut (dyn FnMut(Value) -> bool + Send),
+    ) -> Result<(), ClientFailure> {
+        let Value::Array(fragments) = self.read_history(request).await? else { return Ok(()) };
+        for fragment in fragments {
+            if !consume(fragment) {
+                break;
+            }
+        }
+        Ok(())
     }
     /// `wakesAfterBackgroundWork?(threadId)`: false when the client has no such member.
     async fn wakes_after_background_work(&self, _thread_id: &str) -> Result<bool, ClientFailure> {
@@ -447,6 +472,7 @@ pub(crate) fn engine_error(provider: &str, failure: ClientFailure) -> engine::Cl
         ClientFailure::Stopped(message) => engine::ClientError::Stopped { provider: provider.to_string(), message },
         ClientFailure::TurnActive(_) => engine::ClientError::TurnActive { provider: provider.to_string() },
         ClientFailure::ProcessExit { message, .. }
+        | ClientFailure::TimedOut(message)
         | ClientFailure::MissingSession(message)
         | ClientFailure::Other(message) => engine::ClientError::Other(message),
     }
@@ -537,12 +563,24 @@ impl engine::AgentClient for EngineClient {
         self.client.mcp_tools_fixed_at_start(external_thread_id)
     }
 
+    fn catalog_as_mcp_tools(&self, model: &str) -> bool {
+        self.client.catalog_as_mcp_tools(model)
+    }
+
+    fn session_mcp_server_name(&self, config: &Value, workspace: Option<&str>) -> Option<String> {
+        self.client.session_mcp_server_name(config, workspace)
+    }
+
     fn can_release_process(&self) -> bool {
         self.client.can_release_process().unwrap_or(false)
     }
 
     fn runs_background_work(&self) -> bool {
         self.client.runs_background_work()
+    }
+
+    fn runs_turn(&self, external_thread_id: &str, turn_id: &str) -> Option<bool> {
+        self.client.runs_turn(external_thread_id, turn_id)
     }
 
     fn thread_process_ids(&self, external_thread_id: &str) -> Vec<u32> {
@@ -577,6 +615,11 @@ impl engine::AgentClient for EngineClient {
     fn holds_background_work(&mut self, external_thread_id: &str) -> Result<bool, engine::ClientError> {
         let thread = external_thread_id.to_string();
         self.call(move |client| async move { client.holds_background_work(&thread).await })
+    }
+
+    fn wakes_after_background_work(&mut self, external_thread_id: &str) -> Result<bool, engine::ClientError> {
+        let thread = external_thread_id.to_string();
+        self.call(move |client| async move { client.wakes_after_background_work(&thread).await })
     }
 }
 
@@ -867,18 +910,27 @@ impl RuntimeClient for CodexRuntimeClient {
 
     /// `CodexAppServerClient.readHistory`.
     async fn read_history(&self, request: Value) -> Result<Value, ClientFailure> {
+        let mut fragments = Vec::new();
+        self.consume_history(request, &mut |fragment| {
+            fragments.push(fragment);
+            true
+        })
+        .await?;
+        Ok(Value::Array(fragments))
+    }
+
+    async fn consume_history(
+        &self,
+        request: Value,
+        consume: &mut (dyn FnMut(Value) -> bool + Send),
+    ) -> Result<(), ClientFailure> {
         let thread_id = request.get("threadId").and_then(Value::as_str).unwrap_or_default().to_string();
         let with_items = request.get("items").and_then(Value::as_str) != Some("none");
-        let mut fragments = Vec::new();
-        let mut consume = |fragment: codebot_providers::codex::HistoryFragment| {
-            fragments.push(history_fragment(fragment));
-            true
-        };
+        let mut take = |fragment: codebot_providers::codex::HistoryFragment| consume(history_fragment(fragment));
         self.client
-            .read_history(&thread_id, with_items, &codebot_providers::codex::is_turn_context_block, &mut consume)
+            .read_history(&thread_id, with_items, &codebot_providers::codex::is_turn_context_block, &mut take)
             .await
-            .map_err(history_failure)?;
-        Ok(Value::Array(fragments))
+            .map_err(history_failure)
     }
 }
 

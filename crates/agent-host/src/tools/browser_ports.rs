@@ -3,7 +3,6 @@
 //! the app's [`codebot_app_services::AgentBrowser`], read at each call, so a browser installed later counts).
 //!
 //! Uploads check the files and pass their real paths to the browser (no staged copy, unlike `BrowserUploads`).
-//! Not here yet: the person's own Chrome.
 use super::env::ToolEnv;
 use super::host_env::HostEnv;
 use crate::host::AgentHost;

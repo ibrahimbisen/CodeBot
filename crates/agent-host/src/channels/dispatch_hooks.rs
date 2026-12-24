@@ -119,6 +119,14 @@ impl DispatchHooks for ServiceDispatchHooks {
         }
     }
 
+    fn routing_failed(&self, channel_id: &str, task_id: &str, lead: Option<&Value>, error: &str) {
+        let Some(host) = self.host.upgrade() else { return };
+        let part = |key: &str| lead.and_then(|lead| lead[key].as_str()).unwrap_or_default();
+        let (provider, model, effort) = (part("provider"), part("model"), part("reasoningEffort"));
+        let cause = host.redact_mcp(error);
+        tracing::warn!(channel_id, task_id, provider, model, effort, %cause, "channel_coordination_failed");
+    }
+
     fn channel_turn_limit(&self, agent_id: &str) -> Option<i64> {
         let host = self.host.upgrade()?;
         crate::engine_routes::drain::channel_turn_limit(&host, agent_id).ok()

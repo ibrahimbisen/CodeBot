@@ -291,6 +291,15 @@ pub fn custom_endpoint_of_model(model: &str, providers: &[Value]) -> Option<(Str
     })
 }
 
+/// `customEndpoint(model)?.contextWindow`: the window of a model of a custom endpoint, in tokens.
+pub fn custom_endpoint_context_window(model: &str, providers: &[Value]) -> Option<u64> {
+    providers.iter().find_map(|provider| {
+        let id = text(provider, "id");
+        let mut models = provider.get("models").and_then(Value::as_array)?.iter();
+        models.find(|entry| composed_custom_model_id(id, text(entry, "id")) == model)?.get("contextWindow")?.as_u64()
+    })
+}
+
 /// Every model id served by a custom endpoint, so a turn can re-check its current model (`customEndpoint(model)`).
 pub fn custom_endpoint_model_ids(providers: &[Value]) -> Vec<String> {
     providers
@@ -560,6 +569,8 @@ mod tests {
         assert_eq!(config["provider"]["opencode-go"]["options"]["apiKey"], "k");
         assert_eq!(config["provider"]["local"]["npm"], COMPATIBLE_NPM);
         assert_eq!(config["provider"]["local"]["models"]["qwen"]["limit"]["output"], 4000);
+        assert_eq!(custom_endpoint_context_window("local/qwen", &providers), Some(8000));
+        assert_eq!(custom_endpoint_context_window("other/qwen", &providers), None);
         assert_eq!(config["agent"]["title"]["disable"], true);
         assert!(config.get("providers").is_none());
     }

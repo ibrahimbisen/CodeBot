@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use codebot_agent_host::providers::account_store::AccountStore;
 use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
+use codebot_agent_host::providers::failover::CLAUDE_API_KEY_ACCOUNT_ID;
 use codebot_agent_host::providers::runtime::{
     CliLookup, OwnUsageReads, OwnUsageRequest, UsageScope, normalize_account_usage,
 };
@@ -380,5 +381,70 @@ async fn each_added_account_has_a_row_also_when_its_read_fails() {
         assert_eq!(row["readFailed"], true, "{row}");
         assert!(row["accountKey"].is_string(), "{row}");
     }
+    let _ = std::fs::remove_dir_all(&world.folder);
+}
+
+fn claude_scope(model: &str, account_id: Option<&str>) -> Option<UsageScope> {
+    Some(UsageScope { provider: "claude".into(), model: model.into(), account_id: account_id.map(str::to_string) })
+}
+
+/// Before, a limit of a provider without a running process was never read again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_scoped_read_starts_a_process_for_a_provider_that_was_closed_while_idle() {
+    let world = open();
+    start(&world.host, "claude").await;
+    world.host.run(|host| async move { host.providers().release_shared_process("claude").await }).await.expect("run");
+    assert!(world.host.providers().current_client("claude").is_none());
+    for _ in 0..2 {
+        let read = usage(&world.host, claude_scope("claude-opus-5-6", None), None).await;
+        assert_eq!(read["limits"][0]["primary"]["usedPercent"], 10, "{read}");
+    }
+    assert_eq!(world.fakes.reads.load(Ordering::SeqCst), 1);
+    assert!(world.host.providers().current_client("claude").is_none());
+}
+
+/// Before, the pool also had the account of the saved API key, so agents could move to a key that costs money for each
+/// use, and it did not count the own limit of a model.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_pool_has_only_plan_accounts_and_counts_the_limit_of_the_model() {
+    let folder = tempfile::tempdir().expect("folder").keep();
+    let store = AccountStore::load(&folder.join("userData"));
+    let added = store.create("claude").expect("saved").expect("an account").id;
+    store.ensure("claude", CLAUDE_API_KEY_ACCOUNT_ID).expect("saved").expect("the account of the key");
+    let world = open_in(folder);
+    let providers = world.host.providers();
+    providers.set_accounts_folder(&world.folder.join("userData"));
+    let window = |used: u32| json!({ "usedPercent": used, "windowDurationMins": 10080, "resetsAt": 4102444800.0 });
+    *lock(&world.fakes.answer) = Ok(json!({
+        "rateLimits": { "limitId": "claude", "secondary": window(20) },
+        "groups": [
+            { "name": "All models", "models": ["opus", "sonnet"], "primary": null, "secondary": window(20) },
+            { "name": "Fable", "models": ["fable"], "primary": null, "secondary": window(99) },
+        ],
+    }));
+    start(&world.host, "claude").await;
+    providers.set_provider_account_pool("claude", true, &[], None).expect("a pool");
+    let connected = || {
+        let status = providers.status();
+        let row = status["providers"].as_array().into_iter().flatten().find(|row| row["id"] == "claude").cloned().unwrap_or_default();
+        row["accounts"].as_array().is_some_and(|rows| rows.len() == 3 && rows.iter().all(|row| row["state"] == "connected"))
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !connected() || usage(&world.host, None, Some("claude")).await["limits"].as_array().map_or(0, Vec::len) < 2 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the accounts connect in 30 seconds");
+
+    let used = |model: &str| -> Vec<(String, Value)> {
+        let readings = providers.pool_readings("claude", Some(model), false);
+        readings.into_iter().map(|(id, limit)| (id, limit.unwrap_or_default()["secondary"]["usedPercent"].clone())).collect()
+    };
+    let members = |percent: u32| vec![("default".to_string(), json!(percent)), (added.clone(), json!(percent))];
+    assert_eq!(used("claude-opus-5-6"), members(20));
+    assert_eq!(used("claude-fable-5-2"), members(99));
+    let scoped = usage(&world.host, claude_scope("claude-fable-5-2", Some(&added)), None).await;
+    assert_eq!(scoped["limits"][0]["secondary"]["usedPercent"], 99, "{scoped}");
     let _ = std::fs::remove_dir_all(&world.folder);
 }

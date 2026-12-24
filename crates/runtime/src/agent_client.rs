@@ -162,6 +162,10 @@ pub trait AgentClient {
     fn catalog_as_mcp_tools(&self, _model: &str) -> bool {
         false
     }
+    /// `sessionMcpServerName?(config, cwd)`; `None` when the client does not implement it.
+    fn session_mcp_server_name(&self, _config: &Value, _workspace: Option<&str>) -> Option<String> {
+        None
+    }
     fn can_release_process(&self) -> bool {
         false
     }

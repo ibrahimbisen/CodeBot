@@ -314,10 +314,18 @@ pub fn install(host: &Arc<AgentHost>) {
     let weak = Arc::downgrade(host);
     host.mailbox().set_task_open(Arc::new(move |task_id| weak.upgrade().is_some_and(|host| is_task_open(&host, task_id))));
     let weak = Arc::downgrade(host);
+    let runs = move |agent_id: &str, task_id: &str| weak.upgrade().is_some_and(|host| task_runs_in_provider(&host, agent_id, task_id));
+    host.mailbox().with(|mailbox| mailbox.use_task_runs_in_provider(Arc::new(runs)));
+    let weak = Arc::downgrade(host);
     host.mailbox()
         .queue_state()
         .set_channel_assignment(Arc::new(move |delivery_id| weak.upgrade().is_some_and(|host| has_channel_assignment(&host, delivery_id))));
     host.mailbox().sync_state().set_thread_requests_changed(Arc::new(thread_requests_changed));
+}
+
+/// `#taskRunsInProvider(agentId, taskId)`: the task works although it has no open delivery.
+fn task_runs_in_provider(host: &Arc<AgentHost>, agent_id: &str, task_id: &str) -> bool {
+    (tasks::reporting(host, task_id) || host.turns().runs_task(agent_id, task_id)) && is_task_open(host, task_id)
 }
 
 /// The mailbox hook `taskOpen: (taskId) => this.#tasks.threadId(taskId) !== null`.

@@ -43,3 +43,61 @@
   next start of the app.
 - A chat that waits because of the limit of working chats starts when a place is free or the limit is higher.
 - A click of an agent that opens a new page no longer fails now and then with "could not read candidates".
+- A new agent that one of your agents makes gets the access, the folder and the section of the agent that
+  makes it.
+- Agents can see which models and accounts they can give to a new agent or use as a backup.
+- An agent at its usage limit goes on when the limit ends, also when the AI provider does not say the time.
+  Before, CodeBot could only guess it.
+- An agent at its usage limit changes only to accounts with a plan, never by itself to a key that you pay
+  per use, and it also changes when only the limit of its model is used up.
+- The setup of an added account (variables, program, start options) works. Before, it was saved, but the
+  account ran with the setup of the provider. It also goes away with the account.
+- An agent that waits for a thread no longer hears that the thread ended while its background work still runs.
+- A routine that a person in another time zone asks for runs at the time of that person. Before, it used the
+  time zone of the server.
+- When you delete an agent, the data of its own browser goes too, and an open workflow shows at once that
+  the agent is gone.
+- When an AI provider stops a tool call, the tool stops and its card goes away.
+- "Duplicate agent" on a joined computer makes one copy, also when the connection ends before the answer.
+- After a crash, the chat names the AI provider that stopped. Before, it showed an internal name.
+- A turn of an ACP provider (Grok, OpenCode, Cursor, Copilot, Hermes, Mistral and others) can work longer than
+  an hour. Before, it failed after 60 minutes.
+- Questions and plans of Grok come to the chat as cards. Before, you never saw them.
+- Stop works at once while a question or an approval of an ACP provider is open.
+- "Workspace only" agents of ACP providers no longer ask for each command and each tool of CodeBot.
+- The chat says when Grok, OpenCode or Copilot tries again after an error. An error of Copilot is no longer
+  shown as its answer.
+- A chat goes on when its AI provider lost the session: CodeBot opens a new one with the history. Before,
+  each message failed.
+- Hermes and OpenCode start again after they lost their own server. Before, each message failed until you
+  started the app again.
+- A provider that needs longer than 30 seconds to start, or to open a long chat, gets the time. Before,
+  CodeBot stopped it.
+- Each chat of Mistral and of older versions of Hermes has its own process, so the chats do not disturb each
+  other.
+- A chat stays open while a subagent of OpenCode works in the background.
+- Cursor gets the tools of CodeBot also in a project where they were switched off in Cursor.
+- The chat says when an MCP server did not start for an ACP provider.
+- Custom agents show their settings, their usage and their history.
+- The use of leftover limits counts the AI accounts that people on your server add for themselves.
+- An agent that goes on with another AI provider gets the last commands and file changes of the chat too.
+- The model list says when Codex uses another source of models from its own settings. A change of these
+  settings works without a restart of the app.
+- An update of the app waits until a sign-in or the start of an AI provider ends, and it no longer waits for a
+  turn that the provider lost.
+- An agent can use the Chrome tabs that a person shares with a message.
+- When a model of your own endpoint is too small for OpenCode, the chat says so.
+- In a group chat, an agent gets only the new messages with each task. Before, each task brought the whole
+  recent chat again, which used up the usage limit faster.
+- A message that you send while an agent works, and that the running turn does not take, shows in the queue at
+  once, so you can change or delete it. Before, the chat showed it like a sent message.
+- The usage page shows the cost of Claude Opus 5.6, Claude Sonnet 5.6 and Claude Fable 5.2.
+- CodeBot sees when you sign in to Grok or Pi in a terminal, and then connects it by itself.
+- When CodeBot cannot start, the download button opens the page of the release. Before, the browser showed
+  "404 Not Found".
+- When the agents of a routine are connected, the answer of one agent goes on to the next one. Before, the
+  connection was saved, but the next agent never got work.
+- A search hit in your own message is readable. Before, the word was a black box.
+- When you send a message while an old part of the chat is open, the chat goes to the newest messages. Before, the
+  answer showed above your question, right after the old messages.
+- "Rewind to here" is there after a search in the newest part of a chat.

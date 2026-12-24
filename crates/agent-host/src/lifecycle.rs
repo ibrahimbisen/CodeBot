@@ -87,6 +87,8 @@ pub struct Lifecycle {
     pending_releases: Mutex<std::collections::HashMap<String, tokio::sync::OwnedMutexGuard<()>>>,
     /// `DuplicationGate.#commitQueue`: one duplication at a time from its start to its commit, in order.
     commit_lock: Arc<tokio::sync::Mutex<()>>,
+    /// `#duplicateRequests` (`src/main/team-api-server.ts`): one duplication with an operation id at a time.
+    duplicate_requests: tokio::sync::Mutex<()>,
     /// `ProfileSave.#pendingAgents`: new agents whose profile save runs.
     profile_pending: Mutex<HashSet<String>>,
     /// `ProfileSave.#queue`: one profile save at a time.
@@ -339,8 +341,8 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         Box::pin(async move { context::compact_agent_context(&host, &agent_id).await.map(|()| Value::Null) })
     });
     // `duplicateAgentIntoLayout(service, sidebarLayout, agentId, undefined, copyAgentAccess)`.
-    channel(registry, host, DUPLICATE, crate::request::agent_id, |host, agent_id| {
-        Box::pin(async move { duplicate::duplicate_into_layout(&host, &agent_id).await })
+    channel(registry, host, DUPLICATE, duplicate::parse, |host, request| {
+        Box::pin(async move { duplicate::duplicate_requested(&host, &request).await })
     });
     // `service.saveProfile(input, sidebarLayout, host.conversationSender())`: a new agent gets its first message, so
     // it waits for a running start first, as `agent:send-message`.

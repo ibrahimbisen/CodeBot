@@ -509,6 +509,74 @@ async fn a_workflow_handoff_reaches_the_agent_and_its_step_details_can_be_read()
     assert_eq!(read, json!({ "turnId": "no-such-turn", "steps": [] }));
 }
 
+fn flow_steps(host: &Arc<AgentHost>, run_id: &str) -> Vec<(String, String)> {
+    let steps = host
+        .with_db(|db| codebot_db::routine_extras::call(db, "q", &json!({ "op": "fSteps", "args": [run_id] })).unwrap())
+        .expect("the database");
+    let text = |step: &Value, key: &str| step[key].as_str().unwrap_or_default().to_owned();
+    steps.as_array().unwrap().iter().map(|step| (text(step, "agent_id"), text(step, "status"))).collect()
+}
+
+/// The links between the agents of a routine (`connect_routine_agents`): the answer goes on from agent to agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_routine_passes_its_answer_on_to_the_linked_agents() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, _factory) = open(folder.path());
+    let services = host.services().clone();
+    services.install_agents(host.clone());
+    let agents = services.agents();
+    let mut ids = Vec::new();
+    for (name, seed) in [("Ada", 1), ("Ben", 2), ("Cy", 3)] {
+        let seed = format!("7a1e3c52-0000-4000-8000-00000000000{seed}");
+        let input = json!({ "projectId": "project-1", "name": name, "role": "Reviewer", "avatarSeed": seed });
+        ids.push(agents.create_project_agent(input).await.expect("an agent")["id"].as_str().unwrap().to_owned());
+    }
+    let [ada, ben, cy] = [&ids[0], &ids[1], &ids[2]];
+    host.run(|host| async move { codebot_agent_host::startup::start(&host).await }).await.unwrap().expect("the service starts");
+    host.with_db(|db| RoutineStore::new(db, "agent").unwrap().create(&routine_json(ada)).unwrap()).expect("the database");
+    for (from, to, instruction) in [(ada, ben, "Write a summary."), (ben, cy, "")] {
+        let link = json!({ "routineId": "r1", "fromAgentId": from, "toAgentId": to, "instruction": instruction });
+        agents.connect_routine_flow(link).await.expect("the link");
+    }
+    let start_run = |name: &'static str| {
+        let ada = ada.clone();
+        host.with_db(move |db| {
+            let store = RoutineStore::new(db, "agent").unwrap();
+            let routine = store.get(&ada, "r1").unwrap().unwrap();
+            let now = codebot_db::schema::now_iso();
+            store.create_run(&routine, Some("t1"), "scheduled", &now, name, "", &now).unwrap()["id"].as_str().unwrap().to_owned()
+        })
+        .expect("the database")
+    };
+
+    let run_id = start_run("run-1");
+    let event = json!({ "id": run_id, "agentId": ada, "routineId": "r1", "deliveryId": null, "status": "queued" });
+    agents.enqueue_routine_run(event).await.expect("the run is queued");
+    let all = |status: &str| ids.iter().map(|id| (id.clone(), status.to_owned())).collect::<Vec<_>>();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while flow_steps(&host, &run_id) != all("succeeded") {
+        assert!(Instant::now() < deadline, "the answer did not go on: {:?}", flow_steps(&host, &run_id));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    for (agent, sender, task) in [(ben, "Ada", "Write a summary."), (cy, "Ben", "Do your part of the routine with this.")] {
+        let conversation = agents.read_conversation(agent).await.expect("the conversation");
+        let expected = format!("The routine \"Daily check\" continues with you.\n\n{sender} answered:\n\nhello\n\n{task}");
+        let texts: Vec<&str> = conversation["messages"].as_array().unwrap().iter().filter_map(|message| message["text"].as_str()).collect();
+        assert_eq!(texts.iter().filter(|text| **text == expected).count(), 1, "the work of the next agent: {texts:?}");
+    }
+
+    // A failed run gives the next agents no work.
+    let failed = start_run("run-2");
+    host.with_db(|db| db.connection().execute("UPDATE projection_routine_runs SET status = 'failed' WHERE run_id = ?", [&failed]).unwrap())
+        .expect("the database");
+    host.run(codebot_agent_host::routine_flows::sweep).await.expect("the sweep");
+    let mut statuses = flow_steps(&host, &failed);
+    statuses.sort();
+    let mut expected = vec![(ada.clone(), "failed".to_owned()), (ben.clone(), "skipped".into()), (cy.clone(), "skipped".into())];
+    expected.sort();
+    assert_eq!(statuses, expected);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_running_turn_makes_the_agent_working_holds_a_restart_and_stop_all_ends_it() {
     let folder = tempfile::tempdir().expect("a temp folder");

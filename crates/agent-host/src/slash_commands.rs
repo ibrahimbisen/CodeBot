@@ -591,7 +591,7 @@ fn with_known_flags(rows: &[Row], known: &[Row]) -> Vec<Row> {
 }
 
 /// `olderVersion(installed, target)` for plain `x.y.z` versions.
-fn older_version(installed: &str, target: &str) -> bool {
+pub(crate) fn older_version(installed: &str, target: &str) -> bool {
     fn parts(version: &str) -> Option<Vec<u64>> {
         let release = version.split(['-', '+', ' ']).next()?;
         release.split('.').map(|part| part.parse().ok()).collect()

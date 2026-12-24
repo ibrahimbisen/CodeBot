@@ -89,6 +89,15 @@ impl ProviderContext for HostContext {
     fn set_account_key(&self, provider: &str, account_id: &str, key: Option<&str>) -> Result<(), String> {
         self.inner.set_account_key(provider, account_id, key)
     }
+    fn account_setup(&self, provider: &str, account_id: &str) -> Option<super::AccountSetup> {
+        self.inner.account_setup(provider, account_id)
+    }
+    fn account_removed(&self, provider: &str, account_id: &str) -> BoxFuture<()> {
+        self.inner.account_removed(provider, account_id)
+    }
+    fn launch_arguments(&self) -> Vec<String> {
+        self.inner.launch_arguments()
+    }
     fn claude_user_setup(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         self.inner.claude_user_setup()
     }
