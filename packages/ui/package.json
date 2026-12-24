@@ -426,9 +426,11 @@
     "./features/sidebar/sidebar-tabs.css": "./src/features/sidebar/sidebar-tabs.css",
     "./features/sidebar/sidebar-felt-badges.css": "./src/features/sidebar/sidebar-felt-badges.css",
     "./features/sidebar/sidebar-tooltips.css": "./src/features/sidebar/sidebar-tooltips.css",
+    "./features/sidebar/sidebar-attention.css": "./src/features/sidebar/sidebar-attention.css",
     "./features/sidebar/sidebar-threads.css": "./src/features/sidebar/sidebar-threads.css",
     "./features/sidebar/createSidebarDragEngine": "./src/features/sidebar/createSidebarDragEngine.ts",
     "./features/sidebar/duplicate-section": "./src/features/sidebar/duplicate-section.ts",
+    "./features/sidebar/sidebar-attention": "./src/features/sidebar/sidebar-attention.ts",
     "./features/sidebar/sidebar-agent-order": "./src/features/sidebar/sidebar-agent-order.ts",
     "./features/sidebar/sidebar-drag-dom": "./src/features/sidebar/sidebar-drag-dom.ts",
     "./features/sidebar/sidebar-drag-model": "./src/features/sidebar/sidebar-drag-model.ts",
@@ -611,6 +613,7 @@
     "@tanstack/virtual-core": "catalog:",
     "zod": "catalog:",
     "@codebot/i18n": "workspace:*",
+    "@codebot/logging": "workspace:*",
     "@codebot/telemetry": "workspace:*"
   },
   "peerDependencies": {

@@ -10,14 +10,17 @@ import { SidebarChannelContextMenu, SidebarDeletedChannelContextMenu } from "./S
 import { SidebarGuestChatContextMenu, SidebarGuestChatMarks } from "./SidebarGuestChat";
 import { SidebarNameTooltip } from "./SidebarNameTooltip";
 import { sidebarUnreadBadge } from "./sidebar-agent-states";
-import { sidebarAgentStateLabel, sidebarMessageTime } from "./sidebar-filtering";
+import { sidebarChannelAttention, sidebarMessageLine, sidebarRelativeTime } from "./sidebar-attention";
+import { SIDEBAR_WAIT_TITLE, sidebarAgentStateLabel, sidebarMessageTime } from "./sidebar-filtering";
 import { useSidebarScope } from "./sidebar-scope";
 
 export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?: boolean; top?: boolean }) {
   const {
     dragOffset,
+    chatExpanded,
     draggedChatId,
     endChatDragging,
+    now,
     chatDropPlacement,
     chatsDraggable,
     props,
@@ -30,6 +33,15 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
   const muted = () => props.mutedAgentIds?.has(rowProps.channel.id) ?? false;
   const badgeState = createMemo(() => sidebarUnreadBadge(rowProps.channel.unreadCount, channelWait(), muted()));
   const wait = () => (rowProps.waiting ? channelWait() : undefined);
+  const attention = () => sidebarChannelAttention(props, rowProps.channel);
+  const expanded = () => !props.compact && chatExpanded(rowProps.channel.id);
+  const listBadgeState = () => (!props.compact && attention() === "unread" ? undefined : badgeState());
+  const waitLine = () => {
+    const current = channelWait();
+    if (!current) return "";
+    const question = current.reason === "question" ? sidebarMessageLine(current.detail ?? "") : "";
+    return question || t(SIDEBAR_WAIT_TITLE[current.reason]);
+  };
   const stateLabel = () => {
     const current = channelWait();
     return current ? sidebarAgentStateLabel(current, t, format) : "";
@@ -55,18 +67,22 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
   const time = () =>
     previewPending() || hostOffline() || guest()?.listed === false
       ? ""
-      : sidebarMessageTime(rowProps.channel.lastMessage?.at ?? rowProps.channel.createdAt, format);
+      : attention() === "unread"
+        ? sidebarRelativeTime(rowProps.channel.lastMessage?.at ?? rowProps.channel.createdAt, now(), t, format)
+        : sidebarMessageTime(rowProps.channel.lastMessage?.at ?? rowProps.channel.createdAt, format);
   const lastMessageText = () => {
     if (hostOffline()) return t("guest-chat.row.offline", { host: hostName() });
     const message = rowProps.channel.lastMessage;
     if (!message) return guest() ? t("guest-chat.row.preview", { host: hostName() }) : undefined;
-    return coordinatorText(message.author, message.text, sourceText);
+    return sidebarMessageLine(coordinatorText(message.author, message.text, sourceText));
   };
   const preview = () => {
-    const text = wait()?.detail || (lastMessageText() ?? (previewPending() ? "" : t("sidebar.channel.noMessages")));
+    const text = waitLine() || (lastMessageText() ?? (previewPending() ? "" : t("sidebar.channel.noMessages")));
     return rowProps.channel.activeTasks > 0 ? t("sidebar.channel.workingPreview", { preview: text }) : text;
   };
   const labelPreview = () => (wait()?.detail && rowProps.channel.activeTasks === 0 ? "" : `. ${preview()}`);
+  const unreadLabel = () =>
+    rowProps.channel.unreadCount > 0 ? `. ${t("sidebar.channel.unread", { count: rowProps.channel.unreadCount })}` : "";
   const row = (): JSX.Element => (
     <ContextMenu.Root modal={false} onOpenChange={setMenuOpen}>
       <ContextMenu.Trigger
@@ -81,9 +97,11 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
             "sidebar-guest-chat-offline": hostOffline(),
           },
         ]}
-        aria-label={`${shownName()}${title() ? `, ${title()}` : ""}${hostOffline() ? "" : labelPreview()}${guestLabel()}${mutedLabel()}${waitLabel()}`}
+        aria-label={`${shownName()}${title() ? `, ${title()}` : ""}${hostOffline() ? "" : labelPreview()}${guestLabel()}${mutedLabel()}${waitLabel()}${unreadLabel()}`}
         aria-pressed={active() ? "true" : "false"}
         data-cuelume-navigate=""
+        data-attention={attention()}
+        data-expanded={expanded() ? "" : undefined}
         onClick={(event: MouseEvent) => {
           if (!sidebarClickIsSuppressed(event)) props.onSelectChannel?.(rowProps.channel.id);
         }}
@@ -101,7 +119,7 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
             channelId={guest()?.logoId ?? rowProps.channel.id}
             name={rowProps.channel.name}
           />
-          <SidebarAgentIndicator state={badgeState} />
+          <SidebarAgentIndicator state={listBadgeState} />
         </span>
         <span class="agent-row-copy">
           <span class="agent-row-heading">

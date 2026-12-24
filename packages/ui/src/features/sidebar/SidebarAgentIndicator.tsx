@@ -206,6 +206,7 @@ export function SidebarAgentIndicator(props: { state: () => SidebarAgentState | 
             class={[
               "agent-row-agent-status",
               `agent-row-agent-status-${current().kind}`,
+              waitReason(current()) ? `agent-row-agent-status-wait-${waitReason(current())}` : "",
               routinePhase(current()) ? `agent-row-agent-status-routine-${routinePhase(current())}` : "",
               {
                 "agent-row-agent-status-entering": phase() === "in",
