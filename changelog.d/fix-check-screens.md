@@ -156,7 +156,9 @@
 - Server settings > Sharing: the sign-in with your own account shows a window where you open the page, copy its address,
   paste the answer or cancel. Before, you could not cancel or paste. Each switch for a member has a visible name.
 - In the web app, "Duplicate agent" opens the copy, also over a group chat. A new agent stays open after a reload.
-- When your last chat is gone, the web app does not open an agent that you have hidden. The Threads page does not choose
-  such an agent for a new thread.
+- When your last chat is gone, the web app does not open an agent that you have hidden.
+- A new thread, routine, workflow step or leftover job starts with an agent of the left bar. Before, it could start with
+  an agent that you have hidden.
+- Schedule shows the complete time in each day of the week view. Before, a time such as "12:59 AM" lost its end.
 - The page "Permissions" of an agent names the switch for Computer Use only when this switch is there.
 - The line between the chat and the side panel goes to the bottom in the tab of a file too.

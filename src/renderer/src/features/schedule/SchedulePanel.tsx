@@ -65,7 +65,7 @@ function calendarStatus(status: RoutineCalendarRunStatus, routineActive: boolean
 }
 
 export function SchedulePanel(props: SchedulePanelProps) {
-  const { agentList, agentSetupOpen, creatingAgent, setSettingsRequest } = useAgents();
+  const { agentsForNewWork, agentSetupOpen, creatingAgent, setSettingsRequest } = useAgents();
   const { selectAgent } = useNavigation();
   const channels = useChannels();
   const windowPage = useWindowPage();
@@ -99,7 +99,7 @@ export function SchedulePanel(props: SchedulePanelProps) {
     <ScheduleView
       {...props}
       source={desktopScheduleSource()}
-      agents={agentList()}
+      agents={agentsForNewWork()}
       channels={channels.state.channels}
       channelsSupported={channels.supported()}
       onOpenAgent={selectAgent}

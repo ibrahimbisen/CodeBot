@@ -250,6 +250,7 @@ import {
   remoteAgentError,
 } from "../agents/agent-error-text";
 import { agentTakeoverTabIds } from "../agents/agent-thread-attention";
+import { agentsShownFirst } from "../agents/agents-shown-first";
 import { muteEndKey, readChatMuteEnds, reviewChatMuteEnds, writeChatMuteEnds } from "../agents/chat-mute-ends";
 import { withHostAccountUsage, withHostProfileAccount } from "../agents/host-provider-accounts";
 import { createRemoteAgentAdmin, updateRemoteAgent } from "../agents/remote-agent-admin";
@@ -803,6 +804,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     if (workspace.state.host?.hostId === hostId) await channels.open(channelId);
   }
   const hiddenAgentIds = createMemo(() => new Set(workspace.state.userHiddenAgents.map((entry) => entry.agentId)));
+  const agentsForNewWork = createMemo(() => agentsShownFirst(workspace.profiles(), hiddenAgentIds()));
   const noAgentIds: ReadonlySet<string> = new Set();
   const hiddenAgentsWork = () => workspace.state.capabilities.includes(AGENT_HIDDEN_WORK_CAPABILITY);
   const {
@@ -3191,7 +3193,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                                   host={workflowHost}
                                   serverId={serverId}
                                   admin={canAdministerServer(workspace.state.host?.role)}
-                                  agents={workspace.profiles()}
+                                  agents={agentsForNewWork()}
                                   models={models()}
                                   status={providerAdmin.status()}
                                   self={account().name ?? undefined}
@@ -3250,7 +3252,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                               hostName={target().name}
                               onBack={closeHostPage}
                               source={scheduleSource}
-                              agents={workspace.profiles()}
+                              agents={agentsForNewWork()}
                               channels={channels.state.channels}
                               channelsSupported={channels.supported()}
                               onOpenAgent={(agentId) => {
@@ -3666,8 +3668,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                           import: (data, serverId) => runtime.agent.importAttachmentData(data, serverId),
                           discard: (id, serverId) => runtime.agent.discardDraftAttachment(id, serverId),
                         }}
-                        agents={workspace.profiles()}
-                        hiddenAgentIds={hiddenAgentIds()}
+                        agents={agentsForNewWork()}
                         modelOptions={models()}
                         onOpenLink={(url) => void openWebLink(url)}
                         onAttachmentAction={(attachment) =>
