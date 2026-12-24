@@ -1,26 +1,39 @@
 //! `ModelCatalog` (`src/backend/agent/model-catalog.ts`): the listed models of the running providers, merged with the
 //! fallback models, with the reading rules of `codebot_providers::models`.
 use super::client::{ClientFailure, ClientHandle};
-use super::drivers::BUILT_IN_PROVIDERS;
+use super::drivers::{BUILT_IN_PROVIDERS, CODEX_VARIABLE_PROVIDER};
 use codebot_providers::models::{
     self, CatalogSpec, ModelListPage, ModelOption, ReadError, ReadResult, build_models, catalog_spec, decode_model_list,
     fallback_models, refresh_outcome,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::path::PathBuf;
 use std::time::Duration;
 
 const LIST_TIMEOUT: Duration = Duration::from_millis(5_000);
+const OPENAI_PROVIDER_ID: &str = "openai";
+/// `PROVIDER_MODEL_SOURCE_NAME_LIMIT`.
+const SOURCE_NAME_LIMIT: usize = 80;
+/// The names of `DEFAULT_MODEL_SERVERS`.
+const SERVER_NAMES: [(&str, &str); 3] = [("ollama", "Ollama"), ("lmstudio", "LM Studio"), ("vllm", "vLLM")];
 
-/// The result of [`ModelCatalog::refresh`] (`{ fresh, timedOut, failed, sourceChanged }`).
+/// `{ source, startSettings }` of `readCodexModelSource`: where the models come from, and a key of the settings that the
+/// process reads only at its start.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct SourceRead {
+    pub source: Option<Value>,
+    pub start_settings: Option<String>,
+}
+
+/// The result of [`ModelCatalog::apply_refresh`] (`{ fresh, timedOut, failed }`).
 #[derive(Debug, Default)]
 pub struct Refresh {
     pub fresh: HashSet<String>,
     pub timed_out: HashMap<String, ClientFailure>,
     pub failed: HashSet<String>,
     pub failures: HashMap<String, ClientFailure>,
-    pub source_changed: bool,
 }
 
 pub struct ModelCatalog {
@@ -76,7 +89,80 @@ pub async fn read(
     Ok(build_models(&provider, spec, &pages))
 }
 
+fn setting<'a>(config: &'a Value, name: &str) -> Option<&'a str> {
+    config.get(name).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
+}
+
+/// `codexModelSource(config)`.
+fn codex_model_source(config: &Value) -> Option<Value> {
+    let provider = setting(config, "model_provider").unwrap_or(OPENAI_PROVIDER_ID);
+    if provider == OPENAI_PROVIDER_ID || provider == CODEX_VARIABLE_PROVIDER {
+        return setting(config, "model_catalog_json").map(|_| json!({ "kind": "catalog" }));
+    }
+    let own_name = config.pointer("/model_providers").and_then(|providers| providers.get(provider)).and_then(|own| setting(own, "name"));
+    let known_name = SERVER_NAMES.iter().find(|(id, _)| *id == provider).map(|(_, name)| *name);
+    let mut name = String::new();
+    let mut length = 0;
+    for letter in own_name.or(known_name).unwrap_or(provider).chars() {
+        length += letter.len_utf16();
+        if length > SOURCE_NAME_LIMIT {
+            break;
+        }
+        name.push(letter);
+    }
+    Some(json!({ "kind": "provider", "name": name }))
+}
+
+/// `codexStartSettings(config, timeoutMs)`: None when the file of the model list cannot be read now.
+async fn codex_start_settings(config: &Value, timeout: Duration) -> Option<String> {
+    let hash = |bytes: &[u8]| Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let provider = setting(config, "model_provider").unwrap_or(OPENAI_PROVIDER_ID);
+    let own = config.get("model_providers").and_then(|providers| providers.get(provider));
+    let list = setting(config, "model_catalog_json");
+    let content = match list {
+        None => None,
+        Some(list) => {
+            let file = url::Url::parse(list)
+                .ok()
+                .filter(|url| url.scheme() == "file")
+                .and_then(|url| url.to_file_path().ok())
+                .unwrap_or_else(|| PathBuf::from(list));
+            match tokio::time::timeout(timeout, tokio::fs::read(file)).await {
+                Ok(Ok(bytes)) => Some(hash(&bytes)),
+                Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => Some("missing".to_string()),
+                _ => return None,
+            }
+        }
+    };
+    Some(hash(json!([provider, own, list, content]).to_string().as_bytes()))
+}
+
+/// `readCodexModelSource(client, timeoutMs)`. Only Codex tells where its models come from: None for the others.
+pub async fn read_source(client: &ClientHandle) -> Option<SourceRead> {
+    if client.provider() != "codex" {
+        return None;
+    }
+    let answer = client.client.request("config/read", json!({ "includeLayers": false }), Some(LIST_TIMEOUT)).await;
+    let config = match answer {
+        Ok(answer) => answer.get("config").cloned().unwrap_or(Value::Null),
+        Err(failure) => {
+            tracing::warn!(provider = "codex", timeout = failure.is_timeout(), "A provider did not give the source of its models.");
+            return Some(SourceRead::default());
+        }
+    };
+    Some(SourceRead { source: codex_model_source(&config), start_settings: codex_start_settings(&config, LIST_TIMEOUT).await })
+}
+
 impl ModelCatalog {
+    /// Keeps the source of a provider's models; true when it is another one.
+    pub fn set_source(&mut self, provider: &str, source: Option<Value>) -> bool {
+        let before = match source.clone() {
+            Some(source) => self.sources.insert(provider.to_string(), source),
+            None => self.sources.remove(provider),
+        };
+        before != source
+    }
+
     /// `list()`.
     pub fn list(&self) -> Vec<Value> {
         self.models.iter().map(|model| serde_json::to_value(model).unwrap_or(Value::Null)).collect()
@@ -152,11 +238,38 @@ impl ModelCatalog {
     }
 }
 
-/// The clients to read for a refresh: each built-in provider's client that is on.
-pub fn refresh_clients(clients: &HashMap<String, Arc<ClientHandle>>, off: &HashSet<String>) -> Vec<Arc<ClientHandle>> {
-    BUILT_IN_PROVIDERS
-        .iter()
-        .filter(|provider| !off.contains(**provider))
-        .filter_map(|provider| clients.get(*provider).cloned())
-        .collect()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_source_of_codex_is_named_only_when_the_settings_choose_another_one() {
+        assert_eq!(codex_model_source(&json!({})), None);
+        assert_eq!(codex_model_source(&json!({ "model_provider": " openai " })), None);
+        assert_eq!(codex_model_source(&json!({ "model_provider": CODEX_VARIABLE_PROVIDER })), None);
+        assert_eq!(codex_model_source(&json!({ "model_catalog_json": "/models.json" })), Some(json!({ "kind": "catalog" })));
+        let named = json!({ "model_provider": "corp", "model_providers": { "corp": { "name": " Our gateway " } } });
+        assert_eq!(codex_model_source(&named), Some(json!({ "kind": "provider", "name": "Our gateway" })));
+        assert_eq!(codex_model_source(&json!({ "model_provider": "lmstudio" })), Some(json!({ "kind": "provider", "name": "LM Studio" })));
+        let long = codex_model_source(&json!({ "model_provider": "\u{1f600}".repeat(60) })).unwrap();
+        assert_eq!(long["name"].as_str().unwrap().encode_utf16().count(), 80);
+    }
+
+    #[tokio::test]
+    async fn the_start_settings_of_codex_follow_the_provider_and_the_content_of_its_model_list() {
+        let folder = tempfile::tempdir().unwrap();
+        let list = folder.path().join("models.json");
+        let config = json!({ "model_provider": "corp", "model_providers": { "corp": { "base_url": "http://one" } }, "model_catalog_json": list });
+        let read = |config: Value| async move { codex_start_settings(&config, LIST_TIMEOUT).await.unwrap() };
+        let missing = read(config.clone()).await;
+        std::fs::write(&list, "one").unwrap();
+        let one = read(config.clone()).await;
+        assert_ne!(missing, one);
+        assert_eq!(one, read(config.clone()).await);
+        std::fs::write(&list, "two").unwrap();
+        assert_ne!(one, read(config.clone()).await);
+        let mut moved = config.clone();
+        moved["model_providers"]["corp"]["base_url"] = json!("http://two");
+        assert_ne!(read(config).await, read(moved).await);
+    }
 }

@@ -126,6 +126,11 @@ pub trait AgentBrowser: Send + Sync {
     async fn close_tab(&self, tab_id: &str) -> Result<(), ServiceError> {
         Err(ServiceError::not_ready())
     }
+
+    /// `clearAgentSession(agentId)`: the cookies, sign-ins and site data of the agent's own browser profile go.
+    async fn clear_agent_session(&self, agent_id: &str) -> Result<(), ServiceError> {
+        Ok(())
+    }
 }
 
 /// No browser in this process.

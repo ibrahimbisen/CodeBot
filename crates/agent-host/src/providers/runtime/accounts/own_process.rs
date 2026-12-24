@@ -130,15 +130,17 @@ impl ProviderRuntime {
 
     /// `#confinedKey(provider, own)`.
     fn own_client_key(&self, provider: &str, own: &OwnProcess) -> String {
+        let revision = own.account.as_ref().and_then(|account| self.account_setup(account)).map(|setup| setup.revision);
         let state = self.state();
         let cli = state.cli.get(provider);
         format!(
-            "{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}",
             cli.map(|cli| cli.executable.as_str()).unwrap_or_default(),
             cli.map(|cli| cli.version.as_str()).unwrap_or_default(),
             state.activations.get(provider).copied().unwrap_or(0),
             own.confinement.as_ref().map(ProcessConfinement::key).unwrap_or_default(),
             own.account.as_ref().map(|account| account.id.as_str()).unwrap_or_default(),
+            revision.unwrap_or_default(),
         )
     }
 
@@ -168,18 +170,17 @@ impl ProviderRuntime {
             }
             self.stop_agent_account_client(&agent_id).await;
         }
-        let cli = self.state().cli.get(&provider).cloned().ok_or_else(|| named("error.provider.cliNotReady", &provider))?;
+        let mut cli = self.state().cli.get(&provider).cloned().ok_or_else(|| named("error.provider.cliNotReady", &provider))?;
+        if let Some(account) = &own.account {
+            cli = self.account_cli(account, cli);
+        }
         if own.account.is_some() && !self.accounts_supported(&provider) {
             return Err(named("error.provider.accountsUnsupported", &provider));
         }
         let disposals = self.state().disposals;
         let wait = self.long_start_wait(&provider);
         let mut context: Arc<dyn ProviderContext> = match &own.account {
-            Some(account) => Arc::new(AccountContext {
-                inner: self.context(),
-                provider: account.provider.clone(),
-                env: self.account_environment(account)?,
-            }),
+            Some(account) => self.account_context(account)?,
             None => self.context(),
         };
         if let Some(confinement) = &own.confinement {

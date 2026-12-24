@@ -32,8 +32,8 @@ pub trait AgentMessaging: Send + Sync {
     fn restore_orchestrator(&self, agent_id: &str, connections: &[String]) -> Result<(), String>;
 }
 
-/// The places of an agent outside the agent service: its team roles (`host.copyAgentAccess`) and its Library folders
-/// (`libraryFolders.removeAgent`). The core sets them with `host.lifecycle().set_places(..)`.
+/// The places of an agent outside the agent service: its team roles (`host.copyAgentAccess`), its Library folders
+/// (`libraryFolders.removeAgent`) and its workflows. The core sets them with `host.lifecycle().set_places(..)`.
 pub trait AgentPlaces: Send + Sync {
     /// `host.copyAgentAccess(sourceAgentId, agentId)`: the copy gets the team roles of the source. A failure is only
     /// logged.
@@ -43,6 +43,12 @@ pub trait AgentPlaces: Send + Sync {
     fn remove_library_folders(&self, agent_id: &str);
     fn revoke_approval(&self, agent_id: &str, known_agent_ids: &[String]) -> Result<(), String>;
     fn end_approval_delete(&self, agent_id: &str, remaining_agent_ids: &[String]);
+    /// `workflowStore.workflowsOfAgent(agentId)`: read before the delete, which takes the agent out of its workflows.
+    fn workflows_of_agent(&self, _agent_id: &str) -> Vec<String> {
+        Vec::new()
+    }
+    /// `service.notifyWorkflowsChanged(workflowId)`: an open workflow shows that the agent is gone.
+    fn workflows_changed(&self, _workflow_ids: &[String]) {}
 }
 
 /// Stage "messaging", `messaging.deleteForAgent(agentId)`: each messaging thread of the agent is forgotten
@@ -238,6 +244,7 @@ async fn delete_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), Removal
             RemovalFailure::from(AgentError::text("error.agent.deleteIncomplete"))
         })?;
     }
+    let workflows = places.as_ref().map(|places| places.workflows_of_agent(&agent_id)).unwrap_or_default();
     let removed = remove_agent_data(host, agent).await.map_err(|failure| match failure.folder {
         Some(_) => failure,
         None => AgentError::text("error.agent.deleteIncomplete").into(),
@@ -245,6 +252,9 @@ async fn delete_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), Removal
     if let Some(places) = &places {
         let remaining = agent_ids(host).unwrap_or_default();
         places.end_approval_delete(&agent_id, &remaining);
+        if removed.is_ok() {
+            places.workflows_changed(&workflows);
+        }
     }
     removed
 }
@@ -363,7 +373,7 @@ async fn remove_agent_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), R
     }
     super::close_browser_tabs(host, agent).await;
     crate::memory_review::cancel(host, &agent_id);
-    clear_agent_browser_session(host, &agent_id);
+    clear_agent_browser_session(host, &agent_id).await;
     let external_ids: Vec<String> = sessions.iter().map(|session| text(session, "externalSessionId").to_string()).collect();
     host.conversation().with(host, |runtime| runtime.forget_agent(&agent_id)).map_err(AgentError::new)?;
     host.turns().forget_agent(host, &agent_id);
@@ -415,12 +425,13 @@ pub fn agent_browser_session_key(agent_id: &str) -> String {
     Sha256::digest(agent_id.as_bytes()).iter().take(16).map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// `browser.clearAgentSession(agentId)`, `BrowserHost.clearTabSession({ kind: "agent", key })`. The Tauri browser
-/// keeps no session of its own per agent, so the agent's browser data on disk is Electron's partition
-/// `<userData>/Partitions/codebot-browser-agent-<key>` (the app opens the Electron data folder in place). Electron
-/// clears that partition's storage and cache; removing the folder leaves no cookie or sign-in either. A failure is
+/// `browser.clearAgentSession(agentId)`: the data of the agent's own browser profile, and Electron's partition of it
+/// (`<userData>/Partitions/codebot-browser-agent-<key>`; the app opens the Electron data folder in place). A failure is
 /// only logged, as in TS (`Effect.result`).
-fn clear_agent_browser_session(host: &AgentHost, agent_id: &str) {
+async fn clear_agent_browser_session(host: &AgentHost, agent_id: &str) {
+    if let Err(error) = host.services().browser().clear_agent_session(agent_id).await {
+        tracing::warn!(error = %error.message, "Could not clear a deleted agent's browser session.");
+    }
     let partition = format!("codebot-browser-agent-{}", agent_browser_session_key(agent_id));
     let folder = host.user_data().join("Partitions").join(partition);
     if let Err(error) = crate::store::fsx::rm(&folder, true, 0, 0) {

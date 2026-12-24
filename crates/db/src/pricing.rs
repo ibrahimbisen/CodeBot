@@ -11,6 +11,7 @@ const CLAUDE: &str = "https://platform.claude.com/docs/en/about-claude/pricing";
 const GROK: &str = "https://docs.x.ai/developers/pricing";
 const GEMINI: &str = "https://ai.google.dev/gemini-api/docs/pricing";
 const ANTIGRAVITY_VERIFIED: &str = "2026-10-28";
+const CLAUDE_5_6_VERIFIED: &str = "2026-12-24";
 const OPENAI_LONG: f64 = 272_001.0;
 const GROK_LONG: f64 = 200_000.0;
 const HAIKU_5_5_LONG: f64 = 100_001.0;
@@ -48,6 +49,10 @@ fn openai(verified: Option<&'static str>, s: [f64; 4], l: [f64; 4]) -> Price {
 
 fn claude(input: f64, cached: f64, output: f64) -> Price {
     Price { source: CLAUDE, verified: None, short: rates(input, cached, Some(input * 2.0), output), long: None, change: None }
+}
+
+fn claude_5_6(input: f64, cached: f64, output: f64) -> Price {
+    Price { verified: Some(CLAUDE_5_6_VERIFIED), ..claude(input, cached, output) }
 }
 
 fn antigravity_claude(input: f64, cached: f64, output: f64) -> Price {
@@ -89,13 +94,16 @@ fn lookup(key: &str) -> Option<Price> {
         "codex:gpt-5.5" => openai(None, [5.0, 0.5, 5.0, 30.0], [10.0, 1.0, 10.0, 45.0]),
         "grok:grok-4.6" => grok([2.0, 0.5, 6.0], [4.0, 1.0, 12.0]),
         "grok:grok-build-0.1" => grok([1.0, 0.2, 2.0], [2.0, 0.4, 4.0]),
+        "claude:claude-fable-5-2" => claude_5_6(8.0, 0.2, 40.0),
         "claude:claude-fable-5-1" => claude(10.0, 0.25, 50.0),
         "claude:claude-fable-5" => claude(10.0, 1.0, 50.0),
+        "claude:claude-opus-5-6" => claude_5_6(4.0, 0.2, 20.0),
         "claude:claude-opus-5-5" => claude(4.0, 0.2, 20.0),
         "claude:claude-opus-5" => claude(5.0, 0.5, 25.0),
         "claude:claude-opus-4-8" => claude(5.0, 0.5, 25.0),
         "claude:claude-opus-4-7" => claude(5.0, 0.5, 25.0),
         "claude:claude-opus-4-6" => claude(5.0, 0.5, 25.0),
+        "claude:claude-sonnet-5-6" => claude_5_6(2.0, 0.1, 10.0),
         "claude:claude-sonnet-5-5" => claude(2.0, 0.1, 10.0),
         "claude:claude-sonnet-5" => claude(2.0, 0.2, 10.0),
         "claude:claude-sonnet-4-6" => claude(3.0, 0.3, 15.0),

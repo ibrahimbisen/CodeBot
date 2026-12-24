@@ -3,7 +3,7 @@
 //! `#poolMoveWaits`, `#hasWaitingWork`, `#queuedContinuation`, `#moveInput`, `#settleHeldQueues`, `#retryHeldMoves`,
 //! `#runtimeHandoverBusy`, `#startPendingRuntime`, `#followPendingRuntime`, `#requestedNewChats` with
 //! `#startRequestedNewChat`, the drain hooks `followUsageLimit`, `followPendingRuntime`, `pendingRuntimeWaits`,
-//! `startRequestedNewChat` and `dropRequestedNewChat`, and the gate's `held` / `released` hooks.
+//! `startRequestedNewChat` and `dropRequestedNewChat`, and the gate's `held` / `released` / `readUsage` hooks.
 //!
 //! The TypeScript logic is here in full. Each call into a part that is not in the Rust host yet goes through one seam
 //! function of the "Seams" section: it logs (a warning the first time, then at debug level) and gives the answer of
@@ -20,6 +20,8 @@ use crate::providers::failover::{
     self, DEFAULT_PROVIDER_ACCOUNT_ID, agent_model_choice, has_waiting_work, model_choice_ready, moves_in_pool,
     pool_backup, pool_pick, return_target, usage_limit_backup, usage_limit_of, usage_limit_ready,
 };
+use crate::providers::runtime::UsageScope;
+use codebot_runtime::provider_request::BoxFuture;
 use codebot_runtime::usage_limit_gate::LimitKey;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -584,6 +586,14 @@ pub(super) fn install(host: &Arc<AgentHost>) {
     });
     host.usage_limits().set_held(Arc::new(held));
     host.usage_limits().set_released(Arc::new(released));
+    host.usage_limits().set_read_usage(Arc::new(read_usage));
+}
+
+/// `readUsage(provider, model, accountId)`.
+fn read_usage(host: &Arc<AgentHost>, limit: &LimitKey) -> BoxFuture<'static, Result<Option<Value>, String>> {
+    let host = Arc::clone(host);
+    let scope = UsageScope { provider: limit.provider.clone(), model: limit.model.clone(), account_id: limit.account_id.clone() };
+    Box::pin(async move { host.providers().usage(Some(scope), None).await.map(Some).map_err(|error| error.message()) })
 }
 
 // ---------- Seams: the parts that are not in the Rust host yet ----------

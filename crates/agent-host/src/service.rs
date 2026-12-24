@@ -1054,6 +1054,9 @@ impl AgentService for AgentHost {
             if crate::channels::has_active_work(&host).unwrap_or(false) {
                 reasons.push("channel-work".to_string());
             }
+            if host.providers().active_process_count() > 0 {
+                reasons.push("provider-process".to_string());
+            }
             Ok(reasons)
         })
         .await
@@ -1088,6 +1091,10 @@ impl AgentService for AgentHost {
             Ok(())
         })
         .await?)
+    }
+
+    async fn custom_agent_usage(&self) -> Result<Vec<Value>, ServiceError> {
+        Ok(on_agent_thread(self, |host| async move { Ok(host.providers().custom_agent_usage().await) }).await?)
     }
 
     /// `reloadCustomAgents()`: the process of the custom agents (`acp`) reads the saved agents again.
@@ -1292,6 +1299,14 @@ impl AgentService for AgentHost {
 
     async fn person_account_rows(&self) -> Result<Vec<Value>, ServiceError> {
         Ok(crate::people::person_account_rows(self))
+    }
+
+    async fn person_account_owner(&self, account_id: &str) -> Option<String> {
+        crate::providers::person_accounts::owner_of(account_id)
+    }
+
+    async fn person_account_pool_on(&self, member_id: &str, provider: &str) -> bool {
+        crate::providers::person_accounts::pool_on(member_id, provider)
     }
 
     async fn people_changed(&self) -> Result<(), ServiceError> {
@@ -1542,6 +1557,12 @@ impl AgentService for AgentHost {
         if let Some(timer) = self.routine_timer() {
             timer.arm();
         }
+    }
+
+    /// `agentInitialization.succeeded` for the restart check: false while the start runs. A start that failed does not
+    /// hold back an update, because the new version can repair it.
+    fn initialization_succeeded(&self) -> bool {
+        self.initialization().try_lock().is_ok()
     }
 
     fn hold_routines(&self) {

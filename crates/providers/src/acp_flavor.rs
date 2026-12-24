@@ -2,10 +2,8 @@
 //! predicates. The TS flavor is an object of closures; here a [`Flavor`] value answers the same
 //! questions. Conformance: `tests/acp_helpers.rs` against `tests/fixtures/acp-helpers.cases.json`.
 //!
-//! Not ported yet (kept in TS): the OpenCode `turnFailure` text table, the Antigravity `sdkHarness` (answer-text
-//! failures, log reading; only the request-error path of `turnFailure` is here),
-//! `classifyFailure` based fallbacks (Grok turn failure, Hermes cause from provider text), and the
-//! `sdkHarness` hooks.
+//! Not here: the Antigravity `sdkHarness` (answer-text failures, log reading; only the request-error path of
+//! `turnFailure` is here) and the Grok media tools.
 
 use std::sync::OnceLock;
 
@@ -147,6 +145,7 @@ regex_fn!(cursor_connection_lost, r"^\s*Error: RetriableError: \[(?:canceled|abo
 regex_fn!(devin_empty_answer, r"(?-u:\b)The model ended its turn without a response(?-u:\b)");
 regex_fn!(session_already_active, r"(?i)(?-u:\b)session is already active(?-u:\b)");
 regex_fn!(opencode_out_of_memory, r"(?i)(?-u:\b)out of memory(?-u:\b)|(?-u:\b)insufficient memory(?-u:\b)|(?-u:\b)memory limit exceeded(?-u:\b)");
+regex_fn!(opencode_timed_out, r"(?i)(?-u:\b)timed out(?-u:\b)");
 regex_fn!(nvidia_not_served, r"(?-u:\b)Function '[^']*': Not found for account(?-u:\b)");
 regex_fn!(nvidia_degraded, r"(?i)(?-u:\b)DEGRADED function cannot be invoked(?-u:\b)");
 regex_fn!(nvidia_safety, r"(?i)(?-u:\b)input rejected by content safety screening(?-u:\b)");
@@ -415,6 +414,7 @@ pub mod text {
     pub const GROK_CONNECTION_FAILED: &str = "Grok cannot connect to its service. Check your internet connection, then send the message again.";
     pub const GROK_SERVICE_FAILURE: &str = "The Grok service is busy or has an error. Try again in a few minutes, or choose another model.";
     pub const ACP_SIGN_IN_LOST: &str = "{provider} lost its sign-in, so CodeBot ended its process. Send your message again.";
+    pub const UNRESPONSIVE: &str = "{provider} did not answer in time, so CodeBot ended its process.";
     pub const TURN_STALLED: &str = "{provider} stopped responding, so CodeBot ended this turn. Send the message again, or choose another model.";
     pub const TOOL_LOOP_STOPPED: &str = "{provider} repeated a failed step many times, so CodeBot stopped this turn. Send the message again, or choose another model.";
     pub const PROMPT_CANCELLED: &str = "{provider} cancelled this message before it started. Send the message again.";
@@ -432,6 +432,15 @@ pub mod text {
     pub const PLAN_UNANSWERED: &str = "The user did not answer the plan approval, so plan mode is off. Do not edit files yet. Show the plan to the user and wait for their reply.";
     pub const PLAN_APPROVE: &str = "Approve";
     pub const PLAN_STOP: &str = "Stop planning";
+    pub const REFUSED_UNTIL_RESTART: &str = "{provider} refused a message, so CodeBot ended its process. Send your message again.";
+    pub const SERVER_LOST_ENDED: &str = "{provider} lost its connection, so CodeBot ended its process.";
+    pub const RETRY_UNREACHABLE: &str = "{provider} cannot connect to its server. Retry {attempt} of {maxAttempts}.";
+    pub const RETRY_SERVER_ERROR: &str = "The {provider} server is busy or has an error. Retry {attempt} of {maxAttempts}.";
+    pub const RETRY_RECOVERED: &str = "{provider} gets answers from its server again.";
+    pub const MODEL_RETRY_UNREACHABLE: &str = "{provider} cannot connect to the model provider. It tries again: attempt {attempt}.";
+    pub const MODEL_RETRY_SERVER_ERROR: &str = "The model provider is busy or has an error. {provider} tries again: attempt {attempt}.";
+    pub const MODEL_RETRY_OUT_OF_MEMORY: &str = "The model server ran out of memory for this chat. {provider} tries again: attempt {attempt}. A new chat needs less memory.";
+    pub const MODEL_RETRY_RECOVERED: &str = "The model provider answers again.";
 
     /// Fill `{provider}`.
     pub fn with_provider(template: &str, provider: &str) -> String {
@@ -729,6 +738,25 @@ pub fn retry_notice(flavor: Flavor, method: &str, params: &Value) -> Option<Retr
     })
 }
 
+impl RetryNotice {
+    /// What the user sees while the agent tries again.
+    pub fn text(&self, provider: &str) -> String {
+        text::with_provider(if self.unreachable { text::RETRY_UNREACHABLE } else { text::RETRY_SERVER_ERROR }, provider)
+            .replace("{attempt}", &self.attempt.to_string())
+            .replace("{maxAttempts}", &self.max_attempts.to_string())
+    }
+}
+
+/// `MODEL_RETRY_STATUS`: what the user sees while the model provider is asked again.
+pub fn model_retry_text(cause: &str, provider: &str, attempt: i64) -> String {
+    let template = match cause {
+        "unreachable" => text::MODEL_RETRY_UNREACHABLE,
+        "outOfMemory" => text::MODEL_RETRY_OUT_OF_MEMORY,
+        _ => text::MODEL_RETRY_SERVER_ERROR,
+    };
+    text::with_provider(template, provider).replace("{attempt}", &attempt.to_string())
+}
+
 /// A failed MCP server of a session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpServerFailure {
@@ -808,6 +836,93 @@ pub fn retry_update(flavor: Flavor, update: &Value) -> Option<(i64, &'static str
         "serverError"
     };
     Some(((attempt - 1.0).max(1.0) as i64, cause))
+}
+
+/// OpenCode `modelRetryUpdate`: a model request timed out and runs again (or the note about it goes away). Only the
+/// first of a row counts as a sign of life.
+pub fn is_timeout_retry(flavor: Flavor, update: &Value) -> bool {
+    if flavor != Flavor::OpenCode || update.get("sessionUpdate").and_then(Value::as_str) != Some("session_info_update") {
+        return false;
+    }
+    match update.get("_meta").and_then(|meta| meta.get("opencode/retry")) {
+        None => false,
+        Some(Value::Null) => true,
+        Some(retry) => retry
+            .get("error")
+            .and_then(|error| error.get("message"))
+            .and_then(Value::as_str)
+            .is_some_and(|message| opencode_timed_out().is_match(message)),
+    }
+}
+
+/// A question that an agent asks the user through its own method (`userQuestions`, `planApproval`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnQuestion {
+    Questions,
+    Plan,
+}
+
+pub fn own_question(flavor: Flavor, method: &str) -> Option<OwnQuestion> {
+    if flavor != Flavor::Grok {
+        return None;
+    }
+    match unprefixed(method) {
+        "x.ai/ask_user_question" => Some(OwnQuestion::Questions),
+        "x.ai/exit_plan_mode" => Some(OwnQuestion::Plan),
+        _ => None,
+    }
+}
+
+impl OwnQuestion {
+    /// The questions for the user, each with an id and a text.
+    pub fn asked(self, params: &Value) -> Vec<Value> {
+        let listed = match self {
+            OwnQuestion::Plan => {
+                vec![codebot_runtime::attention_prompts::plan_approval_question(params.get("planContent").unwrap_or(&Value::Null))]
+            }
+            OwnQuestion::Questions => params
+                .get("questions")
+                .and_then(Value::as_array)
+                .map(|questions| questions.iter().filter(|question| question.is_object()).cloned().collect())
+                .unwrap_or_default(),
+        };
+        listed
+            .into_iter()
+            .enumerate()
+            .map(|(index, mut question)| {
+                let text = question.get("question").and_then(Value::as_str).unwrap_or("").to_string();
+                question["id"] = json!(format!("question-{index}"));
+                question["question"] = json!(text);
+                question
+            })
+            .collect()
+    }
+
+    /// The answer to the agent, from the answers of the user by question id.
+    pub fn reply(self, asked: &[Value], answers: &Value) -> Value {
+        let field = |question: &Value, key: &str| question.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        let given: std::collections::HashMap<String, Vec<String>> = asked
+            .iter()
+            .map(|question| {
+                let id = field(question, "id");
+                let list = answers
+                    .get(&id)
+                    .and_then(|answer| answer.get("answers"))
+                    .and_then(Value::as_array)
+                    .map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                    .unwrap_or_default();
+                (id, list)
+            })
+            .collect();
+        let questions: Vec<(String, String)> = asked.iter().map(|question| (field(question, "id"), field(question, "question"))).collect();
+        match self {
+            OwnQuestion::Questions => grok_user_questions_reply(&questions, &given),
+            OwnQuestion::Plan => {
+                let first = questions.first().and_then(|(id, _)| given.get(id)).and_then(|list| list.first());
+                grok_plan_reply(first.map(String::as_str))
+            }
+        }
+    }
 }
 
 /// `userQuestions.reply` (Grok `x.ai/ask_user_question`): answers by question text.

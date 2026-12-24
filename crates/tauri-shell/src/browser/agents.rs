@@ -158,6 +158,12 @@ impl AgentBrowser for AgentPort {
             Err(error) => Err(ServiceError::new(error.to_string())),
         }
     }
+
+    async fn clear_agent_session(&self, agent_id: &str) -> Result<(), ServiceError> {
+        let (browser, agent_id) = (Arc::clone(&self.0), agent_id.to_string());
+        let cleared = run_call(async move { browser.service().await.clear_agent_session(&agent_id).await }).await?;
+        cleared.map_err(|error| ServiceError::new(error.message))
+    }
 }
 
 /// Runs the future on the app's runtime and waits for it on this thread (the attention ports are not async). The wait

@@ -660,6 +660,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
             }
             unloadedHistory={activeAgent() ? unloadedHistory(conversations[activeAgent()?.id ?? ""]?.page) : undefined}
             discontinuous={activeAgent() ? conversations[activeAgent()?.id ?? ""]?.windowMode === "around" : false}
+            newerMessageCount={conversations[activeAgent()?.id ?? ""]?.newerMessageIds?.length}
             loadingOlder={activeAgent() ? conversations[activeAgent()?.id ?? ""]?.olderLoading === true : false}
             olderError={activeAgent() ? (conversations[activeAgent()?.id ?? ""]?.olderError ?? null) : null}
             queue={mainQueue()}

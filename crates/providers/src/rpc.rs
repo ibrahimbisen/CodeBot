@@ -20,6 +20,9 @@ pub enum RpcError {
     Remote { code: i64, message: String, data: Option<Value> },
     #[error("{provider} request {method} timed out")]
     Timeout { provider: String, method: String },
+    /// A timeout with a text of its own for the user.
+    #[error("{0}")]
+    TimedOut(String),
     #[error("{0}")]
     Closed(String),
     /// The CLI ended. `detail` is the crash record or last stderr line.

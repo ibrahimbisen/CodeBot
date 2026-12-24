@@ -13,6 +13,7 @@
 use super::{context, lock, removal};
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
+use crate::request::{IDENTIFIER_LIMIT, require_string};
 use crate::store::Agent;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -209,11 +210,41 @@ fn place_and_commit(host: &Arc<AgentHost>, source_agent_id: &str, copy_id: &str)
     commit(host, copy_id, &layout)
 }
 
+/// The payload of `agent:duplicate`: the agent id, or `{ agentId, operationId }` for a request that may come again.
+pub struct Request {
+    pub agent_id: String,
+    pub operation_id: Option<String>,
+}
+
+pub fn parse(payload: &Value) -> AgentResult<Request> {
+    let Some(input) = payload.as_object() else {
+        return Ok(Request { agent_id: crate::request::agent_id(payload)?, operation_id: None });
+    };
+    let operation_id = input.get("operationId").map(|id| require_string(Some(id), "operationId", IDENTIFIER_LIMIT));
+    Ok(Request { agent_id: require_string(input.get("agentId"), "agentId", IDENTIFIER_LIMIT)?, operation_id: operation_id.transpose()? })
+}
+
+/// `#duplicateAgent(sourceAgentId, operationId)` (`src/main/team-api-server.ts`): the same operation again gives the
+/// copy of the first request.
+pub async fn duplicate_requested(host: &Arc<AgentHost>, request: &Request) -> AgentResult<Value> {
+    let Some(operation_id) = &request.operation_id else {
+        return duplicate_into_layout(host, &request.agent_id).await;
+    };
+    let _turn = host.lifecycle().duplicate_requests.lock().await;
+    match host.store()?.committed_agent_duplication(operation_id, &request.agent_id)? {
+        Some(copy) => Ok(json!({ "agent": copy["agent"], "layout": crate::admin::sidebar_layout_snapshot(host)? })),
+        None => duplicate_as(host, &request.agent_id, operation_id).await,
+    }
+}
+
 /// `duplicateAgentIntoLayout(service, sidebarLayout, sourceAgentId, undefined, copyAgentAccess)`: the copy is placed
 /// after its source in the sidebar and committed; a failure deletes the copy and its sidebar place again.
 pub async fn duplicate_into_layout(host: &Arc<AgentHost>, source_agent_id: &str) -> AgentResult<Value> {
-    let operation_id = crate::files::random_uuid();
-    let agent = duplicate(host, source_agent_id, &operation_id).await?;
+    duplicate_as(host, source_agent_id, &crate::files::random_uuid()).await
+}
+
+async fn duplicate_as(host: &Arc<AgentHost>, source_agent_id: &str, operation_id: &str) -> AgentResult<Value> {
+    let agent = duplicate(host, source_agent_id, operation_id).await?;
     let copy_id = crate::store::agent::id(&agent).to_string();
     let committed = place_and_commit(host, source_agent_id, &copy_id);
     let Err(failure) = committed else { return committed };

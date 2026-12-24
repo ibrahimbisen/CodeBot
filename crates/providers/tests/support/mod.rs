@@ -78,6 +78,7 @@ pub fn event_json(event: &FacadeEvent) -> Value {
         FacadeEvent::Notification(note) => json!({"event": "notification", "method": note.method, "params": note.params}),
         FacadeEvent::Diagnostic(message) => json!({"event": "diagnostic", "message": message}),
         FacadeEvent::Request { method, params, .. } => json!({"event": "request", "method": method, "params": params}),
+        FacadeEvent::RequestCancelled { .. } => json!({"event": "requestCancelled"}),
         FacadeEvent::Exit { message, .. } => json!({"event": "exit", "message": message}),
     }
 }

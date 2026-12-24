@@ -228,21 +228,11 @@ const Navigation = createSimpleContext({
       await Promise.resolve();
       if (!scopeIsCurrent()) return false;
       try {
-        const page = await loadAgentMessagePage(agentId, messageId);
-        if (!page) return false;
+        const loaded = await loadAgentMessagePage(agentId, messageId);
+        if (!loaded) return false;
         setMessageFocusRequest({ agentId, messageId, nonce: Date.now() });
         try {
-          let readBoundary = page.messages.at(-1)?.id ?? messageId;
-          try {
-            if (!scopeIsCurrent()) return true;
-            const latestPage = await appPort().agent.readConversationPage({
-              agentId,
-              anchor: { type: "latest" },
-              limit: 1,
-            });
-            if (!scopeIsCurrent()) return true;
-            readBoundary = latestPage.messages.at(-1)?.id ?? readBoundary;
-          } catch {}
+          const readBoundary = loaded.newestId ?? loaded.page.messages.at(-1)?.id ?? messageId;
           await markAgentMessagesRead(agentId, readBoundary, serverId);
         } catch (error) {
           appendUiError(agentId, error, currentText().t("chat.errorStatus.readState"), serverId);

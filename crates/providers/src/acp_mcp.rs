@@ -57,7 +57,9 @@ fn form(options: &McpForm, name: &str) -> String {
     if options.grok_names { grok_name(name) } else { name.to_string() }
 }
 
-fn server_name(config: &Value, own: &[String], options: &McpForm) -> String {
+/// `acpMcpServerName(config, own, form)`: the name of a server in a session, which is not the name of one of the
+/// agent's `own` servers.
+pub fn acp_mcp_server_name(config: &Value, own: &[String], options: &McpForm) -> String {
     let config_name = config.get("name").and_then(Value::as_str).unwrap_or("");
     let name = form(options, &provider_name(config_name));
     let computer = config.get("id").and_then(Value::as_str) == Some(COMPUTER_USE_ID);
@@ -137,6 +139,8 @@ fn drop_entry(name: &str, reason: &str, detail: &str) -> Value {
 pub struct McpHandoff {
     pub servers: Vec<Value>,
     pub dropped: Vec<Value>,
+    /// The name of each server in the list, with its name in the settings.
+    pub names: Vec<(String, String)>,
 }
 
 /// `acpMcpServers`. `servers` are resolved servers (TS `UsableMcpServer` JSON); `own` the names the
@@ -154,6 +158,7 @@ pub fn acp_mcp_servers_with(
 ) -> McpHandoff {
     let mut entries: Vec<Value> = Vec::new();
     let mut dropped = Vec::new();
+    let mut names = Vec::new();
     let configured: Vec<&str> = servers.iter().filter_map(|s| s["config"]["name"].as_str()).collect();
     let limit = options.limit.unwrap_or(usize::MAX);
     for server in servers {
@@ -167,7 +172,7 @@ pub fn acp_mcp_servers_with(
             dropped.push(drop_entry(config_name, "provider_limit", PROVIDER_LIMIT));
             continue;
         }
-        let name = server_name(config, own, options);
+        let name = acp_mcp_server_name(config, own, options);
         let taken = entries.iter().any(|e| e["name"].as_str() == Some(name.as_str()));
         if taken || (name != config_name && (configured.contains(&name.as_str()) || is_reserved_name(&name))) {
             dropped.push(drop_entry(config_name, "name_conflict", NAME_CONFLICT));
@@ -194,8 +199,9 @@ pub fn acp_mcp_servers_with(
             entry.insert("headers".into(), name_values(handoff_headers(server)));
         }
         entries.push(Value::Object(entry));
+        names.push((name, config_name.to_string()));
     }
-    McpHandoff { servers: entries, dropped }
+    McpHandoff { servers: entries, dropped, names }
 }
 
 /// `claudeMcpServers(servers, userAgent)`: the resolved servers by their configured name, in Claude's form (`{ type:

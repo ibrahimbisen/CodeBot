@@ -217,6 +217,11 @@ impl Workflows {
         work(&self.store(db, &zone, &problem))
     }
 
+    /// `workflowStore.workflowsOfAgent(agentId)` (blocking).
+    pub fn workflows_of_agent(&self, agent_id: &str) -> Outcome<Vec<String>> {
+        self.db.run(|db| self.with_store(db, |store| store.workflows_of_agent(agent_id)))
+    }
+
     pub(super) fn runs<'a>(db: &'a CodeBotDb) -> Runs<'a> {
         Runs::new(db, &new_id)
     }

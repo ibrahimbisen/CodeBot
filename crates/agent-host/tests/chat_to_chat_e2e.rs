@@ -4,20 +4,25 @@
 //! a delivered message that asks for a reply makes it answer with `send_message`, as the framing tells it.
 use async_trait::async_trait;
 use codebot_agent_host::attention::vault::AgentVault;
+use codebot_agent_host::delivery::{parse_send_message, send_message};
 use codebot_agent_host::engine_routes::thread_ports::set_option_source;
+use codebot_agent_host::engine_routes::workspace::{ProjectContextSource, set_project_context_source};
+use codebot_agent_host::lifecycle::removal::AgentPlaces;
 use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
 use codebot_agent_host::ports::Answer;
+use codebot_agent_host::tools::app::{AppCalls, set_app_calls};
 use codebot_agent_host::providers::runtime::{CliLookup, provider_for_agent};
-use codebot_agent_host::providers::{BoxFuture, ClientFactory, ProviderContext};
+use codebot_agent_host::providers::{AccountSetup, BoxFuture, ClientFactory, ProviderContext};
 use codebot_agent_host::host::HostHooks;
 use codebot_agent_host::{AgentHost, AgentHostConfig};
 use codebot_app_services::{AgentBrowser, AgentBrowserCall, AgentChat, AgentService, AppServices, ServiceError};
 use codebot_bridge::server::{Registry, ServerConfig, serve};
 use codebot_db::endpoints::MainDb;
 use codebot_db::memory::{AgentMemoryStore, SaveInput};
-use codebot_runtime::agent_client::Capabilities;
+use codebot_runtime::agent_client::{Capabilities, ClientMembers, ContextCompaction};
 use codebot_runtime::attention_approvals::registry::PortError;
+use codebot_runtime::tools::net::browser::client::{ClientAgent, ClientBrowser, ClientBrowserFailed, ClientBrowserResult, SharedChrome};
 use codebot_runtime::tools::net::BoxFuture as VaultFuture;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -74,6 +79,18 @@ pub struct Log {
     /// The answers of `item/tool/call`, by call id.
     answers: Mutex<Vec<(String, Value)>>,
     steers: Mutex<Vec<String>>,
+    /// The answer of `account/rateLimits/read`.
+    rate_limits: Mutex<Option<Value>>,
+    /// The settings of the CLI (`config/read`).
+    config: Mutex<Value>,
+    /// The turns that the provider lost right after their start ("please vanish").
+    lost: Mutex<Vec<String>>,
+    /// The reads of the provider's history; `None`: it has no history reader.
+    history: Mutex<Option<Vec<Value>>>,
+    /// The models are not ready yet, so a start of the provider goes on.
+    slow_start: AtomicBool,
+    /// The provider tells when it compacts a session.
+    tells_compactions: AtomicBool,
     next_call: AtomicU64,
     next_turn: AtomicU64,
     next_thread: AtomicU64,
@@ -143,15 +160,10 @@ impl FakeCodex {
                 note("turn/subagents/updated", json!({ "threadId": thread, "turnId": turn, "subagents": subagents }));
                 return;
             }
-            note(
-                "item/started",
-                json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": "msg_1", "text": "" } }),
-            );
-            note("item/agentMessage/delta", json!({ "threadId": thread, "turnId": turn, "itemId": "msg_1", "delta": "hello" }));
-            note(
-                "item/completed",
-                json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": "msg_1", "text": "hello" } }),
-            );
+            let item = |text: &str| json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": format!("msg_{turn}"), "text": text } });
+            note("item/started", item(""));
+            note("item/agentMessage/delta", json!({ "threadId": thread, "turnId": turn, "itemId": format!("msg_{turn}"), "delta": "hello" }));
+            note("item/completed", item("hello"));
             note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "completed" } }));
         });
     }
@@ -163,7 +175,8 @@ impl RuntimeClient for FakeCodex {
         &self.provider
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { provider: self.provider.clone(), ..Capabilities::default() }
+        let context_compaction = self.log.tells_compactions.load(Ordering::SeqCst).then_some(ContextCompaction::Events);
+        Capabilities { provider: self.provider.clone(), context_compaction, ..Capabilities::default() }
     }
     fn running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
@@ -174,14 +187,20 @@ impl RuntimeClient for FakeCodex {
     }
     async fn request(&self, method: &str, params: Value, _timeout: Option<Duration>) -> Result<Value, ClientFailure> {
         lock(&self.requests).push(method.to_string());
+        while method == "model/list" && self.log.slow_start.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         Ok(match method {
             "initialize" => json!({ "userAgent": "fake-codex/0" }),
             "account/read" => json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } }),
             "model/list" => json!({
-                "data": [{ "id": "gpt-5.5", "model": "gpt-5.5", "displayName": "GPT-5.5" }],
+                "data": [{ "id": "gpt-5.5", "model": "gpt-5.5", "displayName": "GPT-5.5", "defaultReasoningEffort": "low",
+                    "supportedReasoningEfforts": [{ "reasoningEffort": "low" }, { "reasoningEffort": "high" }] }],
                 "nextCursor": null,
             }),
             "thread/start" => json!({ "thread": { "id": format!("thr_{}", self.log.next_thread.fetch_add(1, Ordering::SeqCst) + 1) } }),
+            "account/rateLimits/read" => lock(&self.log.rate_limits).clone().unwrap_or_else(|| json!({})),
+            "config/read" => json!({ "config": *lock(&self.log.config) }),
             "thread/resume" => json!({ "thread": { "id": params["threadId"] } }),
             "turn/start" => {
                 let turn = format!("turn_{}", self.log.next_turn.fetch_add(1, Ordering::SeqCst) + 1);
@@ -189,11 +208,18 @@ impl RuntimeClient for FakeCodex {
                 let subagent = params.to_string().contains("fake-subagent-run");
                 let text = input_text(&params);
                 lock(&self.log.turns).push((params["threadId"].as_str().unwrap_or_default().into(), turn.clone(), text.clone()));
-                self.run_turn(params["threadId"].clone(), turn.clone(), hang, subagent, text);
+                if text.contains("please vanish") {
+                    lock(&self.log.lost).push(turn.clone());
+                } else {
+                    self.run_turn(params["threadId"].clone(), turn.clone(), hang, subagent, text);
+                }
                 json!({ "turn": { "id": turn, "status": "inProgress" } })
             }
             "turn/steer" => {
                 lock(&self.log.steers).push(input_text(&params));
+                if input_text(&params).contains("please refuse") {
+                    return Err(ClientFailure::Rpc { code: -32600, message: "The turn takes no more messages.".into(), data: None });
+                }
                 json!({ "turnId": params["expectedTurnId"] })
             }
             "turn/interrupt" => {
@@ -220,6 +246,16 @@ impl RuntimeClient for FakeCodex {
         lock(&self.log.answers).push((call_id, result));
     }
     fn respond_error(&self, _id: &Value, _code: i64, _message: &str, _data: Option<Value>) {}
+    fn members(&self) -> ClientMembers {
+        ClientMembers { read_history: lock(&self.log.history).is_some(), ..ClientMembers::default() }
+    }
+    fn runs_turn(&self, _external_thread_id: &str, turn_id: &str) -> Option<bool> {
+        lock(&self.log.lost).iter().any(|lost| lost == turn_id).then_some(false)
+    }
+    async fn read_history(&self, request: Value) -> Result<Value, ClientFailure> {
+        lock(&self.log.history).get_or_insert_default().push(request);
+        Ok(json!([]))
+    }
     async fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
     }
@@ -233,13 +269,29 @@ impl FakeCodex {
         self.running.store(false, Ordering::SeqCst);
         let _ = self.sender.send(RuntimeEvent::Exit { message: "The process ended.".into(), detail: None, process_exit: true });
     }
+
+    /// The provider no longer waits for the answer of a tool call, as after a stop.
+    fn cancel_call(&self, call_id: &str) {
+        lock(&self.log.answers).push((call_id.to_string(), json!("cancelled")));
+        let _ = self.sender.send(RuntimeEvent::RequestCancelled { id: json!(format!("req-{call_id}")), provider_stopped_waiting: false });
+    }
+
+    /// The thread has work in the background (or no more) after its turn ended.
+    fn background_work(&self, thread: &str, running: bool) {
+        let params = json!({ "threadId": thread, "running": running });
+        let _ = self.sender.send(RuntimeEvent::Notification { method: "codebot/background-work".into(), params });
+    }
 }
+
+/// How a client was asked for: its CLI, the arguments and the variables of the CLI.
+type Launch = (String, Vec<String>, Vec<(String, String)>);
 
 #[derive(Default)]
 struct FakeFactory {
     requests: Arc<Mutex<Vec<String>>>,
     log: Arc<Log>,
     clients: Mutex<Vec<Arc<FakeCodex>>>,
+    launches: Mutex<Vec<Launch>>,
 }
 
 impl FakeFactory {
@@ -252,10 +304,11 @@ impl ClientFactory for FakeFactory {
     fn create(
         &self,
         provider: &str,
-        _cli: &CliInfo,
+        cli: &CliInfo,
         _request_timeout: Duration,
-        _context: &dyn ProviderContext,
+        context: &dyn ProviderContext,
     ) -> Result<Arc<dyn RuntimeClient>, String> {
+        lock(&self.launches).push((cli.executable.clone(), context.launch_arguments(), context.provider_environment(provider)));
         let (sender, receiver) = mpsc::unbounded_channel();
         let client = Arc::new(FakeCodex {
             provider: provider.to_string(),
@@ -532,6 +585,28 @@ async fn the_main_chat_messages_a_thread_that_the_user_opened() {
     assert_eq!(tool_calls_answered(&factory.log).len(), 1, "no reply follows a message that asks for none");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_still_works_while_its_background_work_runs() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let start = json!({ "agentId": "agent-1", "text": "a quiet thread", "clientMessageId": "t1" });
+    let task = client.call("agent:tasks:start", start).await.expect("thread");
+    let task_id = task["id"].as_str().expect("task id").to_string();
+    until("the thread has its turn", || !turns_with_any(&factory.log, "a quiet thread").is_empty()).await;
+    let works = || host.mailbox().with(|mailbox| mailbox.task_still_works("agent-1", &task_id));
+    until("the turn of the thread ends", || !works()).await;
+
+    let thread = turns_with_any(&factory.log, "a quiet thread")[0].0.clone();
+    factory.newest().background_work(&thread, true);
+    until("the thread works in the background", works).await;
+    factory.newest().background_work(&thread, false);
+    until("the background work ends", || !works()).await;
+}
+
 fn turns_with_any(log: &Log, needle: &str) -> Vec<(String, String, String)> {
     lock(&log.turns).iter().filter(|(_, _, text)| text.contains(needle)).cloned().collect()
 }
@@ -713,17 +788,7 @@ async fn the_chat_shows_that_an_agent_deleted_a_vault_item() {
     assert!(note.is_some_and(|note| note["text"].as_str().is_some_and(|text| text.contains("example.com"))), "{conversation}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_agent_makes_a_new_agent_after_the_user_accepts() {
-    let folder = tempfile::tempdir().expect("a temp folder");
-    let (host, factory) = open(folder.path());
-    let mut registry = Registry::new();
-    codebot_agent_host::register(&mut registry, &host);
-    let mut client = Client::start(registry);
-    idle_main(&mut client).await;
-    let call = json!({ "tool": "tool_call", "arguments": { "name": "codebot.create_agent", "arguments": {
-        "name": "Third", "description": "Helps", "initialMessage": "hello third", "provider": "codex", "model": "gpt-5.5" } } });
-    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": format!("TOOLCALL {call}") })).await.expect("queued");
+async fn accept_next_card(client: &mut Client) {
     let deadline = Instant::now() + Duration::from_secs(20);
     let request = loop {
         let snapshot = client.call("agent:get-runtime-snapshot", Value::Null).await.expect("the snapshot");
@@ -734,10 +799,102 @@ async fn an_agent_makes_a_new_agent_after_the_user_accepts() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
     client.call("agent:respond-to-approval", json!({ "requestId": request, "decision": "accept" })).await.expect("accepted");
+}
+
+fn tool_message(tool: &str, arguments: Value) -> Value {
+    let call = json!({ "tool": "tool_call", "arguments": { "name": format!("codebot.{tool}"), "arguments": arguments } });
+    json!({ "agentId": "agent-1", "text": format!("TOOLCALL {call}") })
+}
+
+fn new_agent_call(arguments: Value) -> Value {
+    tool_message("create_agent", arguments)
+}
+
+async fn agent_named(client: &mut Client, name: &str) -> Option<Value> {
+    let agents = client.call("agent:list", Value::Null).await.expect("the agents");
+    agents.as_array().into_iter().flatten().find(|agent| agent["name"] == name).cloned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_makes_a_new_agent_after_the_user_accepts() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let call = new_agent_call(json!({
+        "name": "Third", "description": "Helps", "initialMessage": "hello third", "provider": "codex", "model": "gpt-5.5" }));
+    client.call("agent:send-message", call).await.expect("queued");
+    accept_next_card(&mut client).await;
     until("the tool answers", || !tool_calls_answered(&factory.log).is_empty()).await;
     let answer = tool_calls_answered(&factory.log)[0].to_string();
     assert!(answer.contains("Third"), "{answer}");
     until("the new agent starts", || !turns_with_any(&factory.log, "hello third").is_empty()).await;
+}
+
+struct ApprovalSetting(Mutex<Vec<Value>>);
+
+impl AppCalls for ApprovalSetting {
+    fn call(&self, method: &str, params: Value) -> BoxFuture<Result<Value, String>> {
+        assert_eq!(method, "agent:admin:update-settings");
+        lock(&self.0).push(params["payload"].clone());
+        Box::pin(async { Ok(Value::Null) })
+    }
+    fn has(&self, method: &str) -> bool {
+        method == "agent:admin:update-settings"
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_agent_keeps_the_limits_and_the_section_of_the_agent_that_makes_it() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let approvals = Arc::new(ApprovalSetting(Mutex::default()));
+    set_app_calls(&host, Some(approvals.clone()));
+    let asked = approvals.clone();
+    set_option_source(
+        &host,
+        "autoApproves",
+        Arc::new(move |args: &[Value]| json!(args[0] != "agent-1" && !lock(&asked.0).iter().any(|set| set["agentId"] == args[0]))),
+    );
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let limits = json!({ "agentId": "agent-1", "access": "workspace", "computerUse": false, "reasoningEffort": "high" });
+    client.call("agent:update", limits).await.expect("the limits of the first agent");
+    let section = json!({ "type": "create", "name": "Team", "agentId": "agent-1" });
+    client.call("agent:mutate-sidebar-layout", section).await.expect("a section");
+
+    let call = new_agent_call(json!({ "name": "Fourth", "title": "Helper", "description": "Helps", "initialMessage": "hello fourth" }));
+    client.call("agent:send-message", call).await.expect("queued");
+    accept_next_card(&mut client).await;
+    until("the new agent starts", || !turns_with_any(&factory.log, "hello fourth").is_empty()).await;
+
+    let made = agent_named(&mut client, "Fourth").await.expect("the new agent");
+    assert_eq!((&made["access"], &made["computerUse"]), (&json!("workspace"), &json!(false)), "{made}");
+    assert_eq!((&made["title"], &made["reasoningEffort"]), (&json!("Helper"), &json!("high")), "{made}");
+    assert_eq!(*lock(&approvals.0), [json!({ "agentId": made["id"], "autoApprove": false })]);
+    let layout = client.call("agent:get-sidebar-layout", Value::Null).await.expect("the layout");
+    let assigned = &layout["agentAssignments"];
+    assert!(assigned["agent-1"].is_string() && assigned["agent-1"] == assigned[made["id"].as_str().unwrap()], "{layout}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_agent_with_an_unknown_model_is_refused_before_the_user_sees_a_card() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let call = new_agent_call(json!({ "name": "Fifth", "description": "", "initialMessage": "hello fifth", "model": "no-such-model" }));
+    client.call("agent:send-message", call).await.expect("queued");
+    until("the tool answers", || !tool_calls_answered(&factory.log).is_empty()).await;
+    let answer = tool_calls_answered(&factory.log)[0].clone();
+    assert!(answer["success"] == false && answer.to_string().contains("no-such-model"), "{answer}");
+    assert!(agent_named(&mut client, "Fifth").await.is_none());
 }
 
 struct ShopBrowser;
@@ -805,9 +962,73 @@ async fn a_browser_tool_gets_the_card_that_the_owner_allows_and_the_memories_of_
     }
 }
 
+struct OneProject(String);
+
+impl ProjectContextSource for OneProject {
+    fn context_of(&self, _agent_id: &str) -> Option<Value> {
+        Some(json!({ "projectId": "p1", "workspace": self.0, "mainFolder": self.0, "folders": [self.0], "accessLevel": "open" }))
+    }
+}
+
+#[derive(Default)]
+struct SlowBrowser(Arc<AtomicU64>);
+
+struct AtWork(Arc<AtomicU64>);
+
+impl Drop for AtWork {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl AgentBrowser for SlowBrowser {
+    async fn handle_dynamic_tool(&self, _call: AgentBrowserCall) -> Result<Value, ServiceError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let _at_work = AtWork(self.0.clone());
+        std::future::pending().await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tool_call_that_the_provider_cancels_stops_and_its_card_goes() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let browser = Arc::new(SlowBrowser::default());
+    host.services().install_browser(browser.clone());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let look = json!({ "tool": "tool_call", "arguments": { "name": "codebot_browser.snapshot", "arguments": { "tabId": "tab-1" } } });
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": format!("TOOLCALL {look}") })).await.expect("queued");
+    until("the browser works", || browser.0.load(Ordering::SeqCst) == 1).await;
+    factory.newest().cancel_call("call-1");
+    until("the browser stops", || browser.0.load(Ordering::SeqCst) == 0).await;
+    main_is_idle(&mut client).await;
+
+    client.call("agent:send-message", new_agent_call(json!({ "name": "Sixth", "description": "Tests", "initialMessage": "hello sixth" }))).await.expect("queued");
+    for (what, cards) in [("the card comes", 1), ("the card goes", 0)] {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let snapshot = client.call("agent:get-runtime-snapshot", Value::Null).await.expect("the snapshot");
+            if snapshot["pendingApprovals"].as_array().map(Vec::len) == Some(cards) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "timeout: {what}: {:?}", tool_calls_answered(&factory.log));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if cards == 1 {
+            factory.newest().cancel_call("call-2");
+        }
+    }
+    assert_eq!(tool_calls_answered(&factory.log), [json!("cancelled"), json!("cancelled")]);
+}
+
 #[derive(Default)]
 struct TabBrowser {
     shared: Mutex<Vec<String>>,
+    cleared: Mutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -818,6 +1039,10 @@ impl AgentBrowser for TabBrowser {
     }
     fn unshare_thread(&self, thread_id: &str) {
         lock(&self.shared).push(format!("unshare {thread_id}"));
+    }
+    async fn clear_agent_session(&self, agent_id: &str) -> Result<(), ServiceError> {
+        lock(&self.cleared).push(agent_id.to_string());
+        Ok(())
     }
 }
 
@@ -850,6 +1075,107 @@ async fn a_browser_tab_that_the_user_names_goes_to_the_chat() {
     let side = host.agent_chat(thread_id).expect("the chat of the thread");
     assert_eq!((side.agent_id.as_str(), side.side_thread.map(|(id, _)| id).as_deref()), ("agent-1", Some(task_id)));
     assert_eq!(host.agent_chat("another-thread"), None);
+}
+
+struct NoTabs;
+
+#[async_trait]
+impl AgentBrowser for NoTabs {
+    async fn handle_dynamic_tool(&self, _call: AgentBrowserCall) -> Result<Value, ServiceError> {
+        Ok(json!({ "success": true, "contentItems": [{ "type": "inputText", "text": "{\"tabs\":[]}" }] }))
+    }
+}
+
+/// The Chrome that the owner shares, and the commands that came to it.
+#[derive(Default)]
+struct OwnChrome(Mutex<Vec<Value>>);
+
+impl ClientBrowser for OwnChrome {
+    fn tabs(&self, member_id: &str) -> Option<Vec<SharedChrome>> {
+        let tab = json!({ "id": 7, "url": "https://shop.example.com/", "title": "Shop", "active": true });
+        (member_id == "local").then(|| vec![SharedChrome { chrome: "c1".into(), tabs: tab.as_object().cloned().into_iter().collect() }])
+    }
+    fn call<'a>(
+        &'a self,
+        _member_id: &'a str,
+        _chrome: &'a str,
+        _agent: &'a ClientAgent,
+        command: &'a Value,
+    ) -> VaultFuture<'a, Result<ClientBrowserResult, ClientBrowserFailed>> {
+        lock(&self.0).push(command.clone());
+        Box::pin(async { Ok(ClientBrowserResult { text: Some("the page of the shop".into()), ..ClientBrowserResult::default() }) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_uses_the_chrome_that_the_person_shares_with_the_message() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    host.services().install_browser(Arc::new(NoTabs));
+    let chrome = Arc::new(OwnChrome::default());
+    host.set_client_browser(chrome.clone());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let mut answers = Vec::new();
+    let tools = [("list_tabs", false), ("list_tabs", true), ("snapshot", true)];
+    for (tool, from_chrome) in tools {
+        let shared = answers.last().map(String::as_str).unwrap_or_default();
+        let tab_id = shared.find("chrome:").map(|at| shared[at..].split(['"', '\\']).next().unwrap_or_default());
+        let arguments = if tool == "snapshot" { json!({ "tabId": tab_id.expect("a tab of Chrome") }) } else { json!({}) };
+        let call = json!({ "tool": "tool_call", "arguments": { "name": format!("codebot_browser.{tool}"), "arguments": arguments } });
+        let message = json!({ "agentId": "agent-1", "text": format!("TOOLCALL {call}") });
+        send_message(&host, parse_send_message(&message).expect("the message"), None, None, from_chrome).await.expect("queued");
+        until("the tool answers", || tool_calls_answered(&factory.log).len() > answers.len()).await;
+        answers.push(tool_calls_answered(&factory.log)[answers.len()].to_string());
+        main_is_idle(&mut client).await;
+    }
+    assert!(!answers[0].contains("chromeTabs"), "a message from elsewhere shows the tabs of Chrome: {}", answers[0]);
+    assert!(answers[1].contains("chromeTabs") && answers[1].contains("shop.example.com"), "{}", answers[1]);
+    assert!(answers[2].contains("the page of the shop"), "{}", answers[2]);
+    assert_eq!(lock(&chrome.0).iter().map(|command| command["kind"].clone()).collect::<Vec<_>>(), ["snapshot"]);
+}
+
+#[derive(Default)]
+struct Places {
+    changed: Mutex<Vec<String>>,
+}
+
+impl AgentPlaces for Places {
+    fn copy_agent_access(&self, _source_agent_id: &str, _agent_id: &str) {}
+    fn remove_library_folders(&self, _agent_id: &str) {}
+    fn revoke_approval(&self, _agent_id: &str, _known_agent_ids: &[String]) -> Result<(), String> {
+        Ok(())
+    }
+    fn end_approval_delete(&self, _agent_id: &str, _remaining_agent_ids: &[String]) {}
+    fn workflows_of_agent(&self, agent_id: &str) -> Vec<String> {
+        vec![format!("workflow of {agent_id}")]
+    }
+    fn workflows_changed(&self, workflow_ids: &[String]) {
+        lock(&self.changed).extend(workflow_ids.iter().cloned());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_agent_leaves_no_browser_data_and_its_workflows_show_it() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, _factory) = open(folder.path());
+    let (browser, places) = (Arc::new(TabBrowser::default()), Arc::new(Places::default()));
+    host.services().install_browser(browser.clone());
+    host.lifecycle().set_places(places.clone());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let worker = make_worker(&mut client).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while let Err(error) = client.call("agent:delete", json!(worker)).await {
+        assert!(Instant::now() < deadline, "the agent does not go: {error}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(*lock(&places.changed), [format!("workflow of {worker}")]);
+    assert_eq!(*lock(&browser.cleared), [worker], "the browser data of the deleted agent stays");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -995,12 +1321,162 @@ async fn turn_runs(client: &mut Client) -> String {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_chat_shows_a_message_that_the_running_turn_refused_as_waiting() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+    turn_runs(&mut client).await;
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please refuse" })).await.expect("queued");
+    until("the provider refuses", || lock(&factory.log.steers).len() == 1).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let queue = client.call("agent:list-queue", json!("agent-1")).await.expect("the queue");
+        let row = queue["deliveries"].as_array().into_iter().flatten().find(|row| row["text"] == "please refuse").cloned();
+        let shown = client.events.iter().rev().filter(|event| event["type"] == "conversation").find_map(|event| {
+            let messages = event["snapshot"]["messages"].as_array()?;
+            messages.iter().find(|message| message["text"] == "please refuse").cloned()
+        });
+        if row.as_ref().is_some_and(|row| row["steerFallback"] == "steer-failed")
+            && shown.as_ref().is_some_and(|message| message["delivery"]["status"] == "queued" && message.get("turnId").is_none())
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "queue {row:?}, chat {shown:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 const SECOND_ACCOUNT: &str = "a0123456789abcdef";
 
 fn add_second_account(folder: &Path) {
     let accounts = json!({ "version": 1, "accounts": [{ "id": SECOND_ACCOUNT, "provider": "codex", "label": "Second" }], "defaultLabels": {} });
     std::fs::create_dir_all(folder.join("userData")).expect("the data folder");
     std::fs::write(folder.join("userData/codebot-provider-accounts-v1.json"), accounts.to_string()).expect("the accounts");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_limit_without_a_time_gets_the_time_that_the_provider_tells() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let resets_at = 4_102_444_800.0;
+    let window = json!({ "usedPercent": 100, "windowDurationMins": 300, "resetsAt": resets_at });
+    *lock(&factory.log.rate_limits) = Some(json!({ "rateLimits": { "limitId": "codex", "primary": window } }));
+    host.usage_limits().reached("agent-1", None, None);
+    until("the limit has its time", || host.usage_limits().limited_agents() == [("agent-1".to_string(), Some(resets_at))]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_sees_the_accounts_of_a_provider_and_takes_one_as_its_backup() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    add_second_account(folder.path());
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    client.call("agent:send-message", tool_message("list_models", json!({ "provider": "codex" }))).await.expect("queued");
+    until("the models are listed", || !tool_calls_answered(&factory.log).is_empty()).await;
+    let listed = tool_calls_answered(&factory.log)[0].to_string();
+    assert!(listed.contains(SECOND_ACCOUNT) && listed.contains("Second"), "{listed}");
+    main_is_idle(&mut client).await;
+
+    let order = json!([{ "provider": "codex", "model": "gpt-5.5", "providerAccountId": SECOND_ACCOUNT }]);
+    let change = json!({ "agentId": "agent-1", "backupModels": { "automatic": true, "order": order } });
+    client.call("agent:send-message", tool_message("update_profile", change)).await.expect("queued");
+    until("the agent changes", || tool_calls_answered(&factory.log).len() == 2).await;
+    let answer = tool_calls_answered(&factory.log)[1].to_string();
+    let agents = client.call("agent:list", Value::Null).await.expect("the agents");
+    let agent = agents.as_array().into_iter().flatten().find(|agent| agent["id"] == "agent-1").cloned().expect("the agent");
+    assert_eq!(agent["backupModels"]["order"], order, "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_routine_takes_the_time_zone_of_the_person_who_asks_for_it() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    host.tools().set_gate(Arc::new(|| {
+        let mut gate = codebot_agent_host::tools::default_gate();
+        gate.features.insert("routines".into(), true);
+        gate
+    }));
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let routine = json!({ "name": "Morning", "instruction": "Say hello", "schedule": { "kind": "daily", "time": "09:00" } });
+    let message = parse_send_message(&tool_message("create_routine", routine)).expect("the message");
+    send_message(&host, message, None, Some("Asia/Tokyo".into()), false).await.expect("queued");
+    until("the routine is made", || !tool_calls_answered(&factory.log).is_empty()).await;
+    let answer = tool_calls_answered(&factory.log)[0].to_string();
+    assert!(answer.contains("Morning") && answer.contains("Asia/Tokyo"), "{answer}");
+}
+
+/// The settings of the app: the setup of the second account, and the accounts whose setup was removed.
+#[derive(Default)]
+struct AccountSettings {
+    revision: AtomicU64,
+    removed: Mutex<Vec<String>>,
+}
+
+impl ProviderContext for AccountSettings {
+    fn account_setup(&self, provider: &str, account_id: &str) -> Option<AccountSetup> {
+        (provider == "codex" && account_id == SECOND_ACCOUNT).then(|| AccountSetup {
+            variables: vec![("TEAM".into(), "blue".into())],
+            cli_path: Some("/own/codex".into()),
+            launch_arguments: vec!["--own".into()],
+            revision: self.revision.load(Ordering::SeqCst).to_string(),
+        })
+    }
+    fn account_removed(&self, _provider: &str, account_id: &str) -> BoxFuture<()> {
+        lock(&self.removed).push(account_id.to_string());
+        Box::pin(async {})
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_added_account_runs_with_its_own_setup() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    add_second_account(folder.path());
+    let (host, factory) = open(folder.path());
+    let settings = Arc::new(AccountSettings::default());
+    host.providers().set_context(settings.clone());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    client
+        .call("agent:update", json!({ "agentId": "agent-1", "providerAccountId": SECOND_ACCOUNT }))
+        .await
+        .expect("the agent takes the second account");
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "on the account" })).await.expect("queued");
+    until("the turn starts", || !turns_with_any(&factory.log, "on the account").is_empty()).await;
+    let own = || lock(&factory.launches).iter().filter(|(cli, _, _)| cli == "/own/codex").cloned().collect::<Vec<Launch>>();
+    let first = own();
+    assert!(!first.is_empty(), "the account runs on the CLI of the provider: {:?}", lock(&factory.launches));
+    for (_, arguments, variables) in &first {
+        assert_eq!(arguments, &["--own"]);
+        assert!(variables.contains(&("TEAM".to_string(), "blue".to_string())), "{variables:?}");
+    }
+    assert!(lock(&factory.launches).iter().any(|(cli, arguments, _)| cli == "/fake/bin/codex" && arguments.is_empty()));
+    main_is_idle(&mut client).await;
+
+    settings.revision.store(1, Ordering::SeqCst);
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "after the change" })).await.expect("queued");
+    until("the next turn starts", || !turns_with_any(&factory.log, "after the change").is_empty()).await;
+    assert!(own().len() > first.len(), "the changed setup did not start a new process");
+    main_is_idle(&mut client).await;
+
+    host.providers().remove_provider_account("codex", SECOND_ACCOUNT).await.expect("the account goes");
+    assert_eq!(*lock(&settings.removed), [SECOND_ACCOUNT]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1077,6 +1553,57 @@ async fn the_work_in_a_channel_does_not_stay_open_after_its_process_ended() {
     }
 }
 
+/// Sends a line in the channel "c1", waits for the turn of its agent and for the end of the work; gives the turn.
+async fn said_in_the_room(client: &mut Client, host: &Arc<AgentHost>, log: &Log, text: &str) -> (String, String, String) {
+    let line = json!({ "type": "send", "operationId": text, "channelId": "c1", "text": text, "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [] });
+    client.call("agent:channels:command", line).await.expect("a message");
+    until("the turn starts", || !turns_with_any(log, text).is_empty()).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let tasks = host.run(|host| async move { codebot_agent_host::channels::store::store(&host).tasks("c1").expect("the tasks") });
+        let tasks = tasks.await.expect("the host runs");
+        if tasks.iter().all(|task| task["state"] == "completed") {
+            return turns_with_any(log, text)[0].clone();
+        }
+        assert!(Instant::now() < deadline, "the work in the room does not end: {tasks:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_gets_the_messages_of_its_group_chat_once_and_again_after_a_compaction() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    factory.log.tells_compactions.store(true, Ordering::SeqCst);
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let draft = json!({ "name": "room", "title": "Room", "instructions": "", "members": [{ "agentId": "agent-1" }], "leadAgentId": "agent-1" });
+    client
+        .call("agent:channels:command", json!({ "type": "save", "operationId": "s1", "channelId": "c1", "draft": draft }))
+        .await
+        .expect("a channel");
+    let first = said_in_the_room(&mut client, &host, &factory.log, "the code word is plum").await;
+    assert!(first.2.starts_with("You have one assignment") && first.2.contains("Do the assignment yourself."), "{}", first.2);
+    let second = said_in_the_room(&mut client, &host, &factory.log, "what comes second").await;
+    assert_eq!(second.0, first.0, "the channel has another session");
+    assert!(second.2.starts_with("You have a new assignment in the same shared CodeBot channel chat."), "{}", second.2);
+    assert!(second.2.contains("what comes second"), "{}", second.2);
+    for old in ["plum", "Do the assignment yourself.", "\"channel\":{"] {
+        assert!(!second.2.contains(old), "the session gets \"{old}\" twice: {}", second.2);
+    }
+
+    use codebot_runtime::context_budget::{CompactionStatus, TokenComparison};
+    let runner = host.compaction().runner().expect("the runner");
+    runner.observe_compaction(&second.0, CompactionStatus::Completed, TokenComparison::None);
+    let context = || codebot_agent_host::channels::store::store(&host).context("c1", "agent-1").expect("the context");
+    until("the context starts again", || context().through_sequence == 0).await;
+    let third = said_in_the_room(&mut client, &host, &factory.log, "what comes third").await;
+    assert!(third.2.contains("plum"), "the compacted session does not get the old messages: {}", third.2);
+}
+
 fn codex_row(status: &Value) -> Value {
     status["providers"].as_array().into_iter().flatten().find(|row| row["id"] == "codex").cloned().unwrap_or_default()
 }
@@ -1108,4 +1635,94 @@ async fn a_provider_that_works_restarts_after_its_turn() {
     assert!(lock(&factory.clients).len() > before, "the message went to the old process");
     let status = host.providers().status();
     assert!(codex_row(&status)["restartPending"].is_null(), "{status}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_of_the_app_waits_for_the_start_of_a_provider() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let reasons = |expected: &'static [&'static str]| {
+        let host = host.clone();
+        async move {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let work = AgentService::work_before_restart(host.as_ref()).await;
+                if work == expected {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "the restart waits for {work:?}, not for {expected:?}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    };
+    reasons(&[]).await;
+    factory.log.slow_start.store(true, Ordering::SeqCst);
+    let started = {
+        let host = host.clone();
+        tokio::spawn(async move { AgentService::restart_provider(host.as_ref(), "codex").await })
+    };
+    reasons(&["provider-process"]).await;
+    factory.log.slow_start.store(false, Ordering::SeqCst);
+    started.await.expect("the task ends").expect("Codex starts");
+    reasons(&[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_starts_again_when_its_settings_choose_another_source_of_models() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let source = |name: &str| json!({ "kind": "provider", "name": name });
+    *lock(&factory.log.config) = json!({ "model_provider": "corp", "model_providers": { "corp": { "name": "Our gateway" } } });
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let worker = make_worker(&mut client).await;
+    until("the first turn of the worker", || turns_with_any(&factory.log, "hello").len() == 2).await;
+    let row = || codex_row(&host.providers().status());
+    assert_eq!(row()["modelSource"], source("Our gateway"), "{}", row());
+
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+    until("the turn runs", || !turns_with_any(&factory.log, "please hang").is_empty()).await;
+    let turn = turn_runs(&mut client).await;
+    let before = lock(&factory.clients).len();
+    *lock(&factory.log.config) = json!({ "model_provider": "ollama" });
+    host.run(|host| async move { host.providers().refresh_models().await }).await.expect("the host runs");
+    assert_eq!(row()["modelSource"], source("Ollama"), "{}", row());
+    until("the restart waits", || row()["restartPending"] == true).await;
+
+    client.call("agent:send-message", json!({ "agentId": worker, "text": "count the files" })).await.expect("queued");
+    until("another chat does not wait for the restart", || !turns_with_any(&factory.log, "count the files").is_empty()).await;
+    assert_eq!(lock(&factory.clients).len(), before, "the provider restarted during a turn");
+    client.call("agent:interrupt", json!({ "agentId": "agent-1", "turnId": turn })).await.expect("interrupt");
+    until("the provider starts again", || lock(&factory.clients).len() > before && row()["restartPending"].is_null()).await;
+    let after = lock(&factory.clients).len();
+    host.run(|host| async move { host.providers().refresh_models().await }).await.expect("the host runs");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(lock(&factory.clients).len(), after, "the provider starts again and again");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_its_provider_lost_does_not_hold_a_restart() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please vanish" })).await.expect("queued");
+    until("the turn starts", || !turns_with_any(&factory.log, "please vanish").is_empty()).await;
+    turn_runs(&mut client).await;
+    let before = lock(&factory.clients).len();
+
+    let status = AgentService::restart_provider(host.as_ref(), "codex").await.expect("the restart waits");
+    assert_eq!(codex_row(&status)["restartPending"], true, "{status}");
+    let restarted = || lock(&factory.clients).len() > before && codex_row(&host.providers().status())["restartPending"].is_null();
+    until("the provider restarts", restarted).await;
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "after the restart" })).await.expect("queued");
+    until("the next message starts", || !turns_with_any(&factory.log, "after the restart").is_empty()).await;
 }

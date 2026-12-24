@@ -1116,6 +1116,25 @@ mod tests {
     }
 
     #[test]
+    fn a_duplicate_request_without_an_answer_keeps_its_operation_id() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let operation = |failure: Value| {
+            let failures = json!({ "/v1/agents/a1/duplicate": failure });
+            let remote = json!({ "servers": [{ "id": "copies", "capabilities": [] }], "failures": failures });
+            let services = AppServices::not_ready();
+            services.install_servers(Arc::new(MemoryServers { remote, calls: Arc::clone(&calls) }));
+            let params = json!({ "serverId": "copies", "payload": "a1" });
+            answer(&services, "agent:duplicate", &params).expect("a joined server").expect_err("a failure");
+            calls.lock().unwrap().last().unwrap()["request"][2]["body"]["operationId"].as_str().unwrap().to_owned()
+        };
+        let lost = operation(json!({ "message": "The connection ended." }));
+        let refused = operation(json!({ "message": "The agent works.", "status": 409, "code": "conflict" }));
+        let new = operation(json!({ "message": "The connection ended." }));
+        assert_eq!(refused, lost);
+        assert_ne!(new, refused);
+    }
+
+    #[test]
     fn the_picture_of_an_agent_and_of_a_group_chat_reaches_the_joined_computer() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let services = AppServices::not_ready();
