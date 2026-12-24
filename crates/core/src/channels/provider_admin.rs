@@ -8,6 +8,7 @@
 //! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group, SECRET_STORAGE_UNAVAILABLE};
 use crate::app_prefs::read_setup_state;
+use codebot_agent_host::providers::cli::resolve_cli;
 use codebot_bridge::protocol::RpcError;
 use codebot_bridge::server::Registry;
 use codebot_host_admin::fail::Failure as HostFailure;
@@ -17,6 +18,7 @@ use codebot_provider_admin::credentials::ProviderCredentialStore;
 use codebot_provider_admin::handlers::{self, PROVIDER_RUNTIME_EVENT};
 use codebot_provider_admin::http::HttpClient;
 use codebot_provider_admin::relay::SignInRelayClient;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// `TEARDOWN_ORDER.providerRuntimes` (`src/main/application-services.ts`).
@@ -144,6 +146,7 @@ pub fn provider_admin(context: &Context) -> Arc<ProviderAdmin> {
         )
     });
     if admin.first_wiring() {
+        admin.set_cli_resolver(Arc::new(|provider, bundled| Box::pin(cli_found(provider, bundled))));
         let stopping = Arc::clone(&admin);
         context.on_shutdown(TEARDOWN_ORDER, "the provider runtimes", move || async move { stopping.stop().await });
         super::host_admin::host_admin(context).set_secrets(Arc::new(Secrets(Arc::clone(admin.credentials()))));
@@ -157,6 +160,11 @@ pub fn provider_admin(context: &Context) -> Arc<ProviderAdmin> {
         }
     }
     admin
+}
+
+async fn cli_found(provider: &'static str, bundled: Option<PathBuf>) -> bool {
+    let bundled = bundled.map(|path| path.to_string_lossy().into_owned());
+    resolve_cli(provider, None, bundled.as_deref()).await.is_ok()
 }
 
 /// `signInRelayClient`: the one relay client of the app, for the MCP sign-ins of other servers too.
@@ -198,5 +206,35 @@ impl ProviderSecrets for Secrets {
                 None => HostFailure::text(failure.message),
             })
         })
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::channels::{App, Renderer};
+    use crate::{Services, ServicesConfig};
+    use codebot_db::endpoints::MainDb;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_program_that_is_there_is_not_downloaded_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = folder.path().to_path_buf();
+        let services = Services::register_with(ServicesConfig::with_shared_folders(Vec::new()).with_user_data(data.clone()));
+        let context = Context::new(
+            App { user_data: data.clone(), ..App::default() },
+            Arc::new(MainDb::new(Some(data))),
+            services.background.app.clone().expect("the app's preference files"),
+            services.background.clone(),
+            Renderer::default(),
+        );
+        let admin = provider_admin(&context);
+        let program = admin.runtimes().executable_path("pi").expect("a place for Pi on this system");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, "#!/bin/sh\necho 99.0.0\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!admin.runtimes().start_key_provider_cli("deepseek").await.unwrap(), "no download starts");
+        services.background.shutdown().await;
     }
 }

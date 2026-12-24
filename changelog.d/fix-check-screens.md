@@ -112,3 +112,6 @@
 - A browser tab no longer keeps its address as its name when another tab changes its name at the same moment.
 - An agent no longer gets an error message for each website that has no icon.
 - In the light look, a switch that is off is easy to see in the agent settings.
+- The install of Hermes no longer says that it failed when it worked.
+- CodeBot no longer downloads OpenCode or Pi for your own model or an API key when the program is already on the
+  computer.
