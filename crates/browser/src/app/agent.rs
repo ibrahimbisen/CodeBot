@@ -9,11 +9,14 @@ use super::chats::{TabOwner, of_another_chat, tabs_out_of_reach};
 use super::forms::CardVault;
 use super::page_dialogs::PageDialog;
 use super::script::{self, ScriptOptions, StepOutcome, StepParse, StepRequest};
-use super::{AppTab, BROWSER_PAGE_CRASH_KEPT, BrowserApp, lock};
+use super::{AppTab, BROWSER_PAGE_CRASH_KEPT, BrowserApp, NAVIGATION_MS, TOOL_QUEUE_WAIT, lock};
 use crate::app::inputs::{NavigateInput, OpenInput};
 use crate::app::text::{AppError, AppResult};
+use crate::tab::INPUT_LATE;
 use serde_json::{Value, json};
+use std::future::Future;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// `BROWSER_SCRIPT_DEFAULT_TIMEOUT_MS`, `BROWSER_SCRIPT_MAX_STEPS`, `BROWSER_SCRIPT_EVALUATE_MAX_BYTES`.
 const SCRIPT_DEFAULT_TIMEOUT_MS: u64 = 60_000;
@@ -22,7 +25,10 @@ const SCRIPT_EVALUATE_MAX_BYTES: u64 = 1024 * 1024;
 /// `BROWSER_VALUE_TEXT_LIMIT`.
 const VALUE_TEXT_LIMIT: usize = 16_000;
 const OTHER_CHAT_NOTE: &str = "A tab whose chat is not \"this chat\" belongs to another chat of this agent, and this chat can use it. When otherChatWorking is true, another chat used the tab in the last 2 minutes and can still work in it: do not navigate, type in, or close it. Open a new tab instead, or wait.";
-const PROTECTED: &str = "Browser inspection is protected during authentication. Use takeover.";
+pub(super) const PROTECTED: &str = "Browser inspection is protected during authentication. Use takeover.";
+const SILENT_PAGE_ADVICE: &str = "The page does not answer because a script on it keeps running. Reload the tab with navigate direction=reload, which ends the stuck page first, or close the tab.";
+/// The host ends a late input itself; this limit is for what it does before the input.
+const INPUT_BACKSTOP: Duration = Duration::from_millis(500);
 
 pub type SiteMemories = Arc<dyn Fn(&str) -> Vec<Value> + Send + Sync>;
 
@@ -276,18 +282,24 @@ impl BrowserApp {
             let closed = self.closed_tab_message(tab_id);
             return Err(AppError::new(closed.unwrap_or_else(|| format!("Unknown browser tab: {tab_id}"))));
         };
-        if tab.secret_running {
-            return Err(AppError::new(PROTECTED));
+        match s.held_from_agents(tab_id) {
+            Some(held) => Err(AppError::new(held)),
+            None => Ok(tab.dialog.clone()),
         }
-        if s.takeover.contains_key(tab_id) {
-            return Err(AppError::new(format!("Browser tab is under user takeover: {tab_id}")));
+    }
+
+    /// `boundEngineOperation`: the answer of the page within the limit; the text of a late one names a stuck page.
+    pub(super) async fn in_time<T>(&self, host_id: &str, limit: Duration, late: &str, work: impl Future<Output = AppResult<T>>) -> AppResult<T> {
+        match tokio::time::timeout(limit, work).await {
+            Ok(answer) => answer,
+            Err(_) => Err(AppError::new(self.late_text(host_id, late, "").await)),
         }
-        if s.user_control.contains_key(tab_id) {
-            return Err(AppError::new(format!(
-                "A person controls the browser tab {tab_id} now. Wait until they give it back, then take a fresh snapshot."
-            )));
-        }
-        Ok(tab.dialog.clone())
+    }
+
+    async fn late_text(&self, host_id: &str, late: &str, advice: &str) -> String {
+        let asked = self.host_call("pageAnswers", json!({ "tabId": host_id })).await;
+        let silent = asked.is_ok_and(|asked| asked["answers"] == json!(false));
+        format!("{late} {}", if silent { SILENT_PAGE_ADVICE } else { advice }).trim_end().to_string()
     }
 
     fn tab_arg(args: &Value) -> AppResult<String> {
@@ -297,10 +309,18 @@ impl BrowserApp {
     /// An input action on the tab (`#runInputTool` without its result).
     async fn agent_input(&self, tab_id: &str, tool: &str, args: &Value) -> AppResult<()> {
         let (method, params) = input_action(tool, args)?;
-        self.enqueue(tab_id, |host_id| async move {
+        let limit = Duration::from_millis(timeout_ms(args)) + INPUT_BACKSTOP;
+        self.enqueue_tool(tab_id, |host_id| async move {
             let mut params = params;
             params["tabId"] = json!(host_id);
-            let outcome = self.host_call(method, params).await?;
+            let late = format!("Browser {tool} timed out.");
+            let outcome = match self.in_time(&host_id, limit, &late, self.host_call(method, params)).await {
+                Err(error) if error.message == INPUT_LATE => {
+                    let late = format!("Browser {tool} {INPUT_LATE}");
+                    return Err(AppError::new(self.late_text(&host_id, &late, "Check the page before you repeat the action.").await));
+                }
+                outcome => outcome?,
+            };
             self.dialog_of_input(tab_id, &outcome).await;
             self.refresh_info(tab_id, &host_id).await;
             Ok(())
@@ -335,12 +355,12 @@ impl BrowserApp {
     pub(super) async fn agent_navigate(&self, tab_id: &str, args: &Value) -> AppResult<()> {
         let url = args.get("url").and_then(Value::as_str).map(str::to_string);
         let direction = args.get("direction").and_then(Value::as_str);
+        let (limit, wait) = (args.get("timeoutMs").and_then(Value::as_u64).unwrap_or(NAVIGATION_MS), Some(TOOL_QUEUE_WAIT));
+        let tab = tab_id.to_string();
         match (url, direction) {
-            (Some(url), _) => self.navigate(NavigateInput::Url { tab_id: tab_id.to_string(), url }).await?,
-            (None, Some("reload")) => self.reload(tab_id).await?,
-            (None, Some(direction)) => {
-                self.navigate(NavigateInput::Direction { tab_id: tab_id.to_string(), back: direction == "back" }).await?
-            }
+            (Some(url), _) => self.navigate_within(NavigateInput::Url { tab_id: tab, url }, limit, wait).await?,
+            (None, Some("reload")) => self.reload_within(tab_id, limit, wait).await?,
+            (None, Some(direction)) => self.navigate_within(NavigateInput::Direction { tab_id: tab, back: direction == "back" }, limit, wait).await?,
             (None, None) => return Err(AppError::new("navigate requires url or direction.")),
         }
         let host_id = lock(&self.state).tab(tab_id).and_then(|tab| tab.host_id.clone());
@@ -362,9 +382,10 @@ impl BrowserApp {
         if !any {
             return Err(AppError::new("wait_for requires a condition."));
         }
-        self.enqueue(tab_id, |host_id| async move {
+        let limit = Duration::from_millis(timeout_ms(args)) + INPUT_BACKSTOP;
+        self.enqueue_tool(tab_id, |host_id| async move {
             params["tabId"] = json!(host_id);
-            self.host_call("waitFor", params).await.map(|_| ())
+            self.in_time(&host_id, limit, "Browser wait condition timed out.", self.host_call("waitFor", params)).await.map(|_| ())
         })
         .await
     }
@@ -380,12 +401,13 @@ impl BrowserApp {
         if let Some(max) = max_bytes {
             params["maxBytes"] = json!(max);
         }
-        self.enqueue(tab_id, |host_id| async move {
+        let limit = Duration::from_millis(timeout) + INPUT_BACKSTOP;
+        self.enqueue_tool(tab_id, |host_id| async move {
             self.require_no_secret_document(tab_id, "Page evaluation")?;
             // Agent code runs in this page: a saved login is not filled into it (the code could read the field).
             self.note_agent_code(tab_id, None);
             params["tabId"] = json!(host_id);
-            let answer = self.host_call("evaluate", params).await;
+            let answer = self.in_time(&host_id, limit, "Browser evaluate timed out.", self.host_call("evaluate", params)).await;
             let address = self.host_call("url", json!({ "tabId": host_id })).await.ok();
             self.note_agent_code(tab_id, address.as_ref().and_then(|address| address["url"].as_str()));
             Ok(answer?["value"].take())
@@ -497,7 +519,7 @@ impl BrowserApp {
                 let tab_id = Self::tab_arg(args)?;
                 self.require_tool_tab(call, &tab_id, tool == "handle_dialog")?;
                 let crashes = self.crashes_of(&tab_id);
-                let answer = self.agent_tab_tool(call, tool, &tab_id).await;
+                let answer = Box::pin(self.agent_tab_tool(call, tool, &tab_id)).await;
                 match self.crash_since(&tab_id, crashes) {
                     Some(text) if answer.is_err() => Err(AppError::new(text)),
                     _ => answer,

@@ -347,7 +347,7 @@ impl BrowserApp {
         let deadline = Instant::now() + limit_of(&call.args);
         let progress = Mutex::new(Progress::default());
         let (texts, reached) = (&fields, &progress);
-        let work = self.enqueue(tab_id, |host_id| async move {
+        let work = self.enqueue_tool(tab_id, |host_id| async move {
             let address = self.host_call("url", json!({ "tabId": host_id })).await?;
             let origin = address["url"].as_str().and_then(|url| url::Url::parse(url).ok()).map(|url| url.origin().ascii_serialization());
             let documents = lock(&self.state).tab(tab_id).map_or(0, |tab| tab.documents);
@@ -382,7 +382,7 @@ impl BrowserApp {
     async fn fill_card_once(&self, call: &AgentToolCall, tab_id: &str, card: &CardSecret, vault: &dyn CardVault) -> AppResult<CardFill> {
         let card_id = call.args["cardId"].as_str().unwrap_or_default();
         let deadline = Instant::now() + limit_of(&call.args);
-        let work = self.enqueue(tab_id, |host_id| async move {
+        let work = self.enqueue_tool(tab_id, |host_id| async move {
             let documents = lock(&self.state).tab(tab_id).map_or(0, |tab| tab.documents);
             let run = CardRun { app: self, tab_id, host_id: &host_id, card, documents, deadline };
             let plan = run.plan(&call.args["targets"]).await?;
@@ -438,7 +438,7 @@ impl BrowserApp {
     pub(super) async fn agent_act(&self, call: &AgentToolCall, tab_id: &str) -> AppResult<Value> {
         let action = &call.args["action"];
         let revision = self
-            .enqueue(tab_id, |host_id| async move { self.host_call("pageStatus", json!({ "tabId": host_id })).await })
+            .enqueue_tool(tab_id, |host_id| async move { self.page_status(&host_id).await })
             .await?["revision"]
             .take();
         if revision != call.args["revision"] {

@@ -118,7 +118,7 @@ impl BrowserApp {
     }
 
     pub(super) async fn agent_set_environment(&self, call: &AgentToolCall, tab_id: &str) -> AppResult<Value> {
-        let work = self.enqueue(tab_id, |host_id| async move {
+        let work = self.enqueue_tool(tab_id, |host_id| async move {
             let (environment, panel) = {
                 let s = lock(&self.state);
                 let tab = s.tab(tab_id).ok_or_else(|| super::unknown_tab(tab_id))?;
@@ -140,7 +140,7 @@ impl BrowserApp {
     }
 
     pub(super) async fn agent_recording_start(&self, call: &AgentToolCall, tab_id: &str) -> AppResult<Value> {
-        let work = self.enqueue(tab_id, |host_id| async move {
+        let work = self.enqueue_tool(tab_id, |host_id| async move {
             self.require_no_secret_document(tab_id, "Recording")?;
             let viewport = lock(&self.state).tab(tab_id).map(|tab| tab.environment["viewport"].clone()).unwrap_or_default();
             let params = json!({
@@ -157,7 +157,7 @@ impl BrowserApp {
     }
 
     pub(super) async fn agent_recording_stop(&self, call: &AgentToolCall, tab_id: &str) -> AppResult<Value> {
-        let work = self.enqueue(tab_id, |host_id| async move { self.host_call("recordingStop", json!({ "tabId": host_id })).await });
+        let work = self.enqueue_tool(tab_id, |host_id| async move { self.host_call("recordingStop", json!({ "tabId": host_id })).await });
         Ok(json!({ "artifact": self.unless_dialog(call, tab_id, work).await? }))
     }
 

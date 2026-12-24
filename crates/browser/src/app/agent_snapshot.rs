@@ -6,7 +6,8 @@ use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
 
 const READ_MS: u64 = 10_000;
-const READ_LIMIT: Duration = Duration::from_secs(20);
+const READ_LIMIT: Duration = Duration::from_secs(12);
+const STATUS_LIMIT: Duration = Duration::from_secs(10);
 const CHECK_RESERVE_MS: u64 = 2_000;
 const PAGE_MOVES: usize = 2;
 const PAGE_MOVE_WAIT: Duration = Duration::from_millis(300);
@@ -47,13 +48,12 @@ impl BrowserApp {
         let mut moves = 0;
         loop {
             let read = self.host_call("snapshot", json!({ "tabId": host_id, "settle": true, "timeoutMs": READ_MS }));
-            match tokio::time::timeout(READ_LIMIT, read).await {
-                Err(_) => return Err(AppError::new("Browser snapshot timed out.")),
-                Ok(Err(error)) if moves < PAGE_MOVES && is_transient_page_swap(&error.message) => {
+            match self.in_time(host_id, READ_LIMIT, "Browser snapshot timed out.", read).await {
+                Err(error) if moves < PAGE_MOVES && is_transient_page_swap(&error.message) => {
                     moves += 1;
                     tokio::time::sleep(PAGE_MOVE_WAIT).await;
                 }
-                Ok(read) => return read,
+                read => return read,
             }
         }
     }
@@ -148,16 +148,16 @@ impl BrowserApp {
     }
 
     pub(super) async fn agent_snapshot(&self, call: &AgentToolCall, tab_id: &str, limit: Option<Duration>) -> AppResult<Value> {
-        let read = self.enqueue(tab_id, |host_id| async move { self.read_page(call, tab_id, &host_id, limit).await });
+        let read = self.enqueue_tool(tab_id, |host_id| async move { self.read_page(call, tab_id, &host_id, limit).await });
         self.unless_dialog(call, tab_id, read).await.map(|read| read.snapshot)
     }
 
     pub(super) async fn agent_snapshot_tool(&self, call: &AgentToolCall, tab_id: &str) -> AppResult<Value> {
         let mode = call.args.get("image").and_then(Value::as_str).unwrap_or("auto");
-        if mode == "always" {
-            self.require_no_shown_secret(tab_id, "A snapshot image")?;
-        }
-        let work = self.enqueue(tab_id, |host_id| async move {
+        let work = self.enqueue_tool(tab_id, |host_id| async move {
+            if mode == "always" {
+                self.require_no_shown_secret(tab_id, "A snapshot image")?;
+            }
             let PageRead { mut snapshot, drawn } = self.read_page(call, tab_id, &host_id, None).await?;
             let recommended = mode == "auto" && drawn && self.require_no_shown_secret(tab_id, "A snapshot image").is_ok();
             let current = lock(&self.state).tab(tab_id).is_some_and(|tab| image_is_current(tab, now_ms()));
@@ -189,9 +189,7 @@ impl BrowserApp {
         if let Some(target) = target {
             params["target"] = target;
         }
-        let shot = tokio::time::timeout(CAPTURE_LIMIT, self.host_call("screenshot", params))
-            .await
-            .map_err(|_| AppError::new("Browser screenshot timed out."))??;
+        let shot = self.in_time(host_id, CAPTURE_LIMIT, "Browser screenshot timed out.", self.host_call("screenshot", params)).await?;
         let data = shot["data"].as_str().filter(|data| !data.is_empty()).ok_or_else(|| AppError::new("Browser screenshot is empty: the page drew no image."))?;
         if whole && let Some(tab) = lock(&self.state).tab_mut(tab_id) {
             tab.image = Some(TakenImage { operation: tab.operations, url: tab.current_url(), taken_at: now_ms() });
@@ -200,14 +198,21 @@ impl BrowserApp {
     }
 
     pub(super) async fn agent_screenshot(&self, call: &AgentToolCall, tab_id: &str, target: Option<Value>) -> AppResult<String> {
-        self.require_no_shown_secret(tab_id, "Browser screenshot")?;
-        let work = self.enqueue(tab_id, |host_id| async move { self.capture_image(tab_id, &host_id, target).await });
+        let work = self.enqueue_tool(tab_id, |host_id| async move {
+            self.require_no_shown_secret(tab_id, "Browser screenshot")?;
+            self.capture_image(tab_id, &host_id, target).await
+        });
         self.unless_dialog(call, tab_id, work).await
     }
 
+    pub(super) async fn page_status(&self, host_id: &str) -> AppResult<Value> {
+        let read = self.host_call("pageStatus", json!({ "tabId": host_id }));
+        self.in_time(host_id, STATUS_LIMIT, "Browser page status timed out.", read).await
+    }
+
     pub(super) async fn agent_status(&self, tab_id: &str) -> AppResult<Value> {
-        self.enqueue(tab_id, |host_id| async move {
-            let page = self.host_call("pageStatus", json!({ "tabId": host_id })).await?;
+        self.enqueue_tool(tab_id, |host_id| async move {
+            let page = self.page_status(&host_id).await?;
             let mut status = json!({ "tabId": tab_id, "title": page["title"], "url": page["url"], "revision": page["revision"] });
             let errors = lock(&self.state).tab_mut(tab_id).map(|tab| tab.log.status_errors()).unwrap_or_default();
             let errors = self.scrub_entries(&host_id, errors).await;
