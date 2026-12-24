@@ -6,7 +6,7 @@
 //! credentials (401 or 403: sign in again) or is out of reach. A `webrtc-v2` server has no socket: `ensure` connects
 //! its WebRTC transport, whose events come through [`crate::webrtc_manager`].
 use crate::error::{Failure, ProtocolCode, reference_from};
-use crate::manager::{Inner, lock};
+use crate::manager::{Inner, RemoteServerManager, lock};
 use crate::store::StoredServer;
 use crate::texts::text;
 use crate::{decode, http, js};
@@ -391,10 +391,14 @@ impl Inner {
                 tokio::time::sleep(LINK_CHECK).await;
                 let Some(this) = weak.upgrade() else { return };
                 let now = LinkCheck::now();
+                let manager = RemoteServerManager(Arc::clone(&this));
                 if now.needs_reconnect(before) {
                     tracing::info!("The network changed or this computer slept: the connections to other computers are checked.");
                     this.webrtc.renew_signals().await;
                     this.wake();
+                    manager.request_directory_refresh();
+                } else {
+                    manager.read_old_directory_again().await;
                 }
                 before = LinkCheck { address: now.address.or(before.address), ..now };
             }
@@ -516,6 +520,7 @@ impl Inner {
         if !std::mem::take(&mut stream.service_away) {
             return;
         }
+        self.forget_directory_read();
         let waiting: Vec<String> = stream.reconnect_timers.keys().cloned().collect();
         for id in waiting {
             stream.clear_reconnect_backoff(&id);

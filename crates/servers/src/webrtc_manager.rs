@@ -255,7 +255,7 @@ impl Inner {
         let first_drop = self.transport_disconnected(server_id);
         self.schedule_reconnect(server_id);
         if was_online && first_drop {
-            self.hub.publish("directoryInvalidated", &json!([]));
+            RemoteServerManager(Arc::clone(self)).request_directory_refresh();
         }
     }
 
@@ -358,6 +358,12 @@ impl Inner {
 
     /// `#syncWebRtcHosts()`: the account's host list becomes the `webrtc-v2` servers of the list.
     pub(crate) async fn sync_webrtc_hosts(self: &Arc<Self>) -> Outcome<()> {
+        let read = self.read_webrtc_hosts().await;
+        self.directory_was_read(read.is_ok());
+        read
+    }
+
+    async fn read_webrtc_hosts(self: &Arc<Self>) -> Outcome<()> {
         let account = self.config.services.account();
         if !self.webrtc.available() {
             account.list_remote_hosts().await?;
@@ -421,14 +427,6 @@ impl Inner {
                 })
                 .collect();
         }
-        for server_id in &reconciled.removed_host_ids {
-            let _ = self.webrtc.disconnect(server_id).await;
-            self.clear_server_connection_state(server_id);
-            self.forget_pictures(server_id);
-        }
-        for server_id in &reconciled.stale_transport_host_ids {
-            self.clear_server_connection_state(server_id);
-        }
         {
             let mut state = lock(&self.store);
             state.servers = reconciled.servers;
@@ -436,6 +434,14 @@ impl Inner {
             if active != LOCAL_SERVER_ID && !state.has(&active) {
                 state.set_active(LOCAL_SERVER_ID);
             }
+        }
+        for server_id in &reconciled.removed_host_ids {
+            let _ = self.webrtc.disconnect(server_id).await;
+            self.clear_server_connection_state(server_id);
+            self.forget_pictures(server_id);
+        }
+        for server_id in &reconciled.stale_transport_host_ids {
+            self.clear_server_connection_state(server_id);
         }
         self.bump_revision();
         self.persist().await?;
@@ -1035,6 +1041,18 @@ mod tests {
         settle(&account).await;
         assert_eq!(account.lists.load(Ordering::SeqCst), 1);
         assert!(manager.0.is_reconnect_suspended(HOST));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_lost_connection_reads_the_list_of_computers_again() {
+        let account = Arc::new(Account::default());
+        let (manager, _folder) = joined(&account).await;
+        lock(&manager.0.connections).mark_connected(HOST);
+        for _ in 0..2 {
+            manager.0.on_transport_event(TransportEvent::Disconnected(HOST.into()));
+            settle(&account).await;
+            assert_eq!(account.lists.load(Ordering::SeqCst), 1);
+        }
     }
 
     /// Without the word of the account, the client does not connect again.

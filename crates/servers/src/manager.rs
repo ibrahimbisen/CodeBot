@@ -127,6 +127,16 @@ impl RequestInit {
 
 pub(crate) type SharedCompatibility = Shared<BoxFuture<'static, Outcome<Compatibility>>>;
 
+const DIRECTORY_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+const DIRECTORY_READ_AFTER_FAILURE: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[derive(Default)]
+struct DirectoryRefresh {
+    running: bool,
+    again: bool,
+    next_read_at: Option<tokio::time::Instant>,
+}
+
 pub(crate) struct Inner {
     pub(crate) config: ManagerConfig,
     pub(crate) store: Mutex<StoreState>,
@@ -147,8 +157,7 @@ pub(crate) struct Inner {
     mute_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     focus: Mutex<FocusUse>,
     app_focused: AtomicBool,
-    /// A directory refresh runs (`createRemoteDirectoryRefresh`'s `pending`): a second one joins it.
-    directory_sync: AtomicBool,
+    directory_refresh: Mutex<DirectoryRefresh>,
     /// The app's WebRTC bridge tells this manager when the account's server list changed (Electron:
     /// `teamWebRtcBridge.on("accountServersChanged", invalidateDirectory)`).
     account_servers_watched: AtomicBool,
@@ -240,7 +249,7 @@ impl RemoteServerManager {
             mute_timer: Mutex::new(None),
             focus: Mutex::new(FocusUse::default()),
             app_focused: AtomicBool::new(true),
-            directory_sync: AtomicBool::new(false),
+            directory_refresh: Mutex::new(DirectoryRefresh::default()),
             account_servers_watched: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -1191,23 +1200,40 @@ impl RemoteServerManager {
         self.0.emit_changed();
     }
 
-    /// `requestDirectoryRefresh()`.
-    ///
-    /// The event reaches the listeners, then the account's host list is synchronized in the background
-    /// (`refreshMemberships` of `index.ts`: `directoryRefresh.refresh(true)` runs `syncRemoteHosts()`); a refresh
-    /// that runs already takes the new request.
+    /// `requestDirectoryRefresh()`: the event reaches the listeners, then the account's host list is read again.
     pub fn request_directory_refresh(&self) {
         self.0.hub.publish("directoryInvalidated", &json!([]));
-        if self.0.directory_sync.swap(true, Ordering::SeqCst) {
-            return;
+        self.read_directory_again();
+    }
+
+    fn read_directory_again(&self) {
+        {
+            let mut refresh = lock(&self.0.directory_refresh);
+            if std::mem::replace(&mut refresh.running, true) {
+                refresh.again = true;
+                return;
+            }
         }
         let manager = self.clone();
         let started = self.0.background(async move {
-            let _ = manager.sync_remote_hosts().await;
-            manager.0.directory_sync.store(false, Ordering::SeqCst);
+            loop {
+                let _ = manager.sync_remote_hosts().await;
+                let mut refresh = lock(&manager.0.directory_refresh);
+                if !std::mem::take(&mut refresh.again) {
+                    refresh.running = false;
+                    return;
+                }
+            }
         });
         if !started {
-            self.0.directory_sync.store(false, Ordering::SeqCst);
+            lock(&self.0.directory_refresh).running = false;
+        }
+    }
+
+    pub(crate) async fn read_old_directory_again(&self) {
+        let due = lock(&self.0.directory_refresh).next_read_at.is_none_or(|at| at <= tokio::time::Instant::now());
+        if due && self.0.app_focused.load(Ordering::SeqCst) && self.0.config.services.account().has_session().await {
+            self.read_directory_again();
         }
     }
 
@@ -1461,6 +1487,15 @@ impl Inner {
             drop(guard);
         });
         true
+    }
+
+    pub(crate) fn directory_was_read(&self, read: bool) {
+        let wait = if read { DIRECTORY_READ_EVERY } else { DIRECTORY_READ_AFTER_FAILURE };
+        lock(&self.directory_refresh).next_read_at = Some(tokio::time::Instant::now() + wait);
+    }
+
+    pub(crate) fn forget_directory_read(&self) {
+        lock(&self.directory_refresh).next_read_at = None;
     }
 
     pub(crate) fn begin_in_order(
