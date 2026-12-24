@@ -180,6 +180,7 @@ pub fn fitted(width: f64, height: f64) -> (f64, f64) {
 fn fetch_url(url: &str, field: &str, time: Duration) -> Outcome<Vec<u8>> {
     let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
+        .tls_config(codebot_tls::for_ureq())
         .max_redirects(5)
         .timeout_connect(Some(time.min(Duration::from_secs(15))))
         .timeout_global(Some(time))

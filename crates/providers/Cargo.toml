@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+codebot-tls = { path = "../tls" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "sync", "time", "fs"] }
 tokio-util = "0.7"
 serde = { version = "1", features = ["derive"] }

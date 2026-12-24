@@ -187,6 +187,7 @@ impl Http {
     fn agent(timeout: Option<Duration>) -> ureq::Agent {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .tls_config(codebot_tls::for_ureq())
             .max_redirects(0)
             .timeout_global(timeout)
             .timeout_connect(Some(REQUEST_TIMEOUT))

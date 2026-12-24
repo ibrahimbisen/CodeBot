@@ -213,6 +213,7 @@ impl Default for MediaHttp {
 impl MediaHttp {
     fn agent(&self, timeout: Duration) -> ureq::Agent {
         ureq::Agent::config_builder()
+            .tls_config(codebot_tls::for_ureq())
             .timeout_global(Some(timeout))
             .http_status_as_error(false)
             .max_redirects(5)

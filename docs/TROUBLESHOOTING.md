@@ -241,15 +241,9 @@ An older CodeBot started after a newer one opened your data, for example from an
 second installation. An older CodeBot cannot read data that a newer one updated, so it stops before
 it writes anything. Your data is intact.
 
-Do not follow the reset steps below, and do not move the folder. When in-app updates and automatic
-downloads are on, CodeBot installs the latest version and opens again. Otherwise, or when the
-update fails, install the latest version from [codebot.example/download](https://codebot.example/download).
-
-When the latest version is the one that did not open several times in a row, CodeBot does not install
-it again. It says that the latest CodeBot did not open, and it keeps your data as it is. Install a
-version newer than the one it names when one is available on the
-[releases page](https://github.com/ibrahimbisen/CodeBot/releases), and report the problem with the
-details below.
+Do not follow the reset steps below, and do not move the folder. CodeBot shows a window with the title
+"Install the latest CodeBot". Use its button to download the latest version, or get it from
+[codebot.example/download](https://codebot.example/download), and install it.
 
 Then remove the older copy. On Windows, look for a second CodeBot in Settings → Apps, and pin the
 new CodeBot again if a taskbar or desktop shortcut opens the old one. Older versions show the

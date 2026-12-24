@@ -404,8 +404,7 @@ pub fn decode_view_input(value: &Value) -> AppResult<ViewInput> {
     }
 }
 
-/// `MAX_DROPPED_FILES` of browser-drop.ts.
-pub const MAX_DROPPED_FILES: usize = 10;
+const MAX_DROPPED_FILES: usize = 1_000;
 const MAX_PATH_LENGTH: usize = 4_096;
 
 #[derive(Debug, Clone, PartialEq)]

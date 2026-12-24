@@ -1487,6 +1487,7 @@
 .reference-chip.message-reference-chip,
 .message-file-reference {
   display: inline-block;
+  max-width: min(240px, calc(100% - 2px));
   overflow: hidden;
   text-overflow: ellipsis;
   user-select: text;
@@ -1657,7 +1658,10 @@
 }
 
 @media (hover: none) and (pointer: coarse) {
-  .message-file-reference,
+  .message-file-reference {
+    max-width: calc(100% - 2px);
+  }
+
   .composer-file-reference {
     max-width: calc(100% - 8px);
   }

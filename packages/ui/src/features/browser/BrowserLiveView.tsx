@@ -372,7 +372,7 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
           if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
         }}
         onDrop={(event) => {
-          // Dropped files go to the page through its file input (the host takes the paths), never as a real drag and drop.
+          // The host takes the paths and gives the files to the page as a real drag.
           event.preventDefault();
           const files = [...(event.dataTransfer?.files ?? [])];
           const at = point(event);

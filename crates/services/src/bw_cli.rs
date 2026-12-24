@@ -607,7 +607,7 @@ impl ManagedCli {
     fn download(&self, archive: &Path, abort: &Abort) -> Result<String, ServiceError> {
         let failed = || ServiceError::failed(text::CLI_INSTALL_FAILED);
         // Like Node's fetch: redirects are followed (GitHub sends one) and no proxy is read from the environment.
-        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).proxy(None).timeout_global(Some(DOWNLOAD_TIMEOUT)).build().into();
+        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).tls_config(codebot_tls::for_ureq()).proxy(None).timeout_global(Some(DOWNLOAD_TIMEOUT)).build().into();
         let response = agent.get(&self.url).call().map_err(|e| ServiceError::failed(format!("fetch failed: {e}")))?;
         if !response.status().is_success() {
             return Err(failed());

@@ -20,6 +20,7 @@ codebot-app-services = { path = "../app-services" }
 codebot-db = { path = "../db" }
 codebot-catalog = { path = "../catalog" }
 codebot-services = { path = "../services" }
+codebot-tls = { path = "../tls" }
 codebot-workflows = { path = "../workflows" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

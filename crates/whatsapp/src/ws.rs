@@ -1,13 +1,12 @@
 //! The websocket to WhatsApp: `wss://web.whatsapp.com/ws/chat` with the web origin, TLS by rustls (ring
-//! provider, webpki roots) as in `codebot-messaging`. `ws://` addresses work too (local mock servers).
+//! provider, the certificates of the system) as in `codebot-messaging`. `ws://` addresses work too (local mock servers).
 use crate::socket::{Dialer, FrameSink, FrameStream};
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
 use std::io;
-use std::sync::{Arc, LazyLock};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
-use tokio_rustls::rustls::{pki_types::ServerName, ClientConfig, RootCertStore};
+use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -21,20 +20,6 @@ pub const DEFAULT_ORIGIN: &str = "https://web.whatsapp.com";
 
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
-
-#[allow(deprecated)]
-static TLS: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
-    let roots = RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
-    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
-    let config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .expect("TLS versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Arc::new(config)
-});
 
 /// Dials a websocket address and speaks binary messages.
 pub struct WsDialer {
@@ -77,7 +62,7 @@ impl Dialer for WsDialer {
         let _ = tcp.set_nodelay(true);
         let stream: Box<dyn Io> = if secure {
             let name = ServerName::try_from(host.clone()).map_err(other)?;
-            Box::new(TlsConnector::from(Arc::clone(&TLS)).connect(name, tcp).await?)
+            Box::new(TlsConnector::from(codebot_tls::for_rustls()).connect(name, tcp).await?)
         } else {
             Box::new(tcp)
         };

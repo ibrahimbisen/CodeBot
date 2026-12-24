@@ -83,6 +83,14 @@ icu_collator = "2.4"
 # REV-BD: `agent:download-attachments` zips the attachments (fflate `zip(files, { level: 6 })` in TS).
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
+webpki-root-certs = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+rustls-native-certs = "0.8"
+
 [target.'cfg(unix)'.dependencies]
 # REV-BD: `O_NONBLOCK` for the attachment reads (`agent_groups::attachments`): opening a FIFO must not block.
 libc = "0.2"
