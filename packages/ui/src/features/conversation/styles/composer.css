@@ -1164,7 +1164,7 @@
 
 .composer-attachment-preview {
   display: grid;
-  width: 36px;
+  width: 40px;
   height: 36px;
   overflow: hidden;
   flex: 0 0 auto;
@@ -1172,8 +1172,9 @@
   border-radius: var(--codebot-radius-md);
   background: var(--file-reference-soft, var(--codebot-hover));
   color: var(--file-reference-color, var(--codebot-text-muted));
-  font-size: var(--codebot-text-sm);
+  font-size: var(--codebot-text-xs);
   font-weight: 700;
+  letter-spacing: var(--codebot-tracking-tight);
   line-height: 1;
 }
 

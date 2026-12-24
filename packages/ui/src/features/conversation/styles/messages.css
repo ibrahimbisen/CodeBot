@@ -959,7 +959,9 @@
 
 .chat-action-marker-content {
   max-width: 100%;
-  gap: var(--codebot-space-1);
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 var(--codebot-space-1);
 }
 
 .chat-action-marker-summary {
@@ -1482,6 +1484,10 @@ button.chat-action-target:active,
   display: grid;
   min-width: 0;
   gap: 10px;
+}
+
+.ui-bubble-content > :is(.message-image-attachments, .image-gallery):not(:first-child) {
+  margin-top: var(--codebot-space-2);
 }
 
 .media-generation-stage {

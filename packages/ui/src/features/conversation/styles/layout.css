@@ -218,7 +218,7 @@
 
 .direct-message-error {
   margin: 0 8px 6px;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
 }
 

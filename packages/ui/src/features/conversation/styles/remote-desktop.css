@@ -136,7 +136,7 @@
 .remote-desktop-disconnect-button:hover:not(:disabled, [aria-disabled="true"]),
 .remote-desktop-disconnect-button:focus-visible:not(:disabled, [aria-disabled="true"]) {
   background: var(--codebot-danger-soft);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .remote-desktop-stage {

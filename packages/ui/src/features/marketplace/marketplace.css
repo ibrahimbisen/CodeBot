@@ -157,7 +157,7 @@ body[data-skills-marketplace] :is(.integration-dialog-backdrop, .integration-wiz
   border: 1px solid var(--codebot-danger);
   border-radius: var(--codebot-radius-md);
   background: var(--codebot-bg-control);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   box-shadow: 0 12px 32px var(--codebot-shadow-dialog);
 }
 
@@ -236,6 +236,10 @@ body[data-skills-marketplace] :is(.integration-dialog-backdrop, .integration-wiz
   position: relative;
   flex: 1;
   min-width: 0;
+}
+
+.marketplace-search > .ui-input {
+  padding-inline: 0;
 }
 
 .marketplace-load-more {
@@ -472,7 +476,7 @@ body[data-skills-marketplace] :is(.integration-dialog-backdrop, .integration-wiz
 
 .marketplace-app-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
   column-gap: var(--codebot-space-6);
   row-gap: var(--codebot-space-1);
   margin: 0;

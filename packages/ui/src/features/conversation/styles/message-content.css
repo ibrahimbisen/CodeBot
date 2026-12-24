@@ -531,7 +531,7 @@
 }
 
 .selection-actions-error {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .selection-actions-spinner {

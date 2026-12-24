@@ -105,7 +105,7 @@
 
 .browser-recording-status {
   background: var(--codebot-danger-soft);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .browser-diagnostic-status {

@@ -35,7 +35,7 @@
 }
 
 .plan-start-popover-note[data-invalid] {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .plan-start-popover-actions {
