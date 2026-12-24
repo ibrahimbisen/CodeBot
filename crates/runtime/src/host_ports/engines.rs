@@ -67,8 +67,8 @@ use crate::service::RuntimeService;
 use crate::thread_lifecycle::ctx::{error_of, error_text, is_defect};
 use crate::thread_lifecycle::{Config as ThreadConfig, ThreadLifecycle, port_params};
 use crate::turn_lifecycle::{
-    DeliveryStart, HeldError, PortError, PortResult, RunningTurn, SourceInfo, TimerKind, TurnError, TurnLifecycle,
-    TurnPorts,
+    DeliveryStart, HeldError, PortError, PortResult, RunningTurn, SourceInfo, StreamedMessage, TextPiece, TimerKind,
+    TurnError, TurnLifecycle, TurnPorts,
 };
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -744,6 +744,10 @@ impl TurnPorts for DrainPorts<'_> {
 
     fn current_snapshot(&mut self, agent_id: &str, thread_id: &str) -> Option<Value> {
         self.host.current_snapshot(agent_id, thread_id)
+    }
+
+    fn append_text(&mut self, agent_id: &str, thread_id: &str, piece: &TextPiece<'_>) -> Option<StreamedMessage> {
+        self.host.append_text(agent_id, thread_id, piece)
     }
 }
 

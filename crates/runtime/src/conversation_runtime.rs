@@ -10,10 +10,13 @@
 //! [`ConversationRuntime::emit_detached`] (the TS identity check `cached.snapshot === snapshot` is false for it). An evicted
 //! snapshot is reloaded from storage (no `WeakRef`). Nested transactions queue their commit and rollback effects on the
 //! outer transaction, as the TS `withDatabaseTransaction` does. The "sent again with no stored change" warning counter is not kept (it only logs).
+//! In the TS nothing runs between a change of a snapshot and its emit. An engine does both in two port calls, so the runtime
+//! knows what is not saved yet ([`ConversationRuntime::unsaved`]): it stays in the live snapshot and the next emit saves it.
 
 use crate::conversation_order::sort_conversation_messages;
 use crate::snapshot_cache::{Cached, DEFAULT_LIMITS, Limits, SnapshotCache, active_turn_id, content_signature, message_signature, messages_of};
 use crate::thread_registry::{OrderedMap, ThreadRegistry};
+use crate::turn_lifecycle::{StreamedMessage, TextPiece, append_text};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -196,18 +199,29 @@ impl<S: ConversationStore> ConversationRuntime<S> {
             for key in ["threadId", "activeTurnId", "revision", "messages"] {
                 merged[key] = bounded.get(key).cloned().unwrap_or(Value::Null);
             }
-            self.cache.keep_agent(agent_id, &merged, None);
+            self.cache.put_agent(agent_id, &merged);
             self.cache.remember_read(agent_id);
             return;
         }
         let own_thread = self.agent_thread(agent_id);
         match s_of(snapshot, "threadId") {
-            Some(thread) if own_thread.as_deref() != Some(thread) => self.cache.set_execution(thread, snapshot, None),
+            Some(thread) if own_thread.as_deref() != Some(thread) => self.cache.put_execution(thread, snapshot),
             _ => {
-                self.cache.keep_agent(agent_id, snapshot, None);
+                self.cache.put_agent(agent_id, snapshot);
                 self.cache.remember_read(agent_id);
             }
         }
+    }
+
+    /// What the store does not have yet of the live snapshot of the agent: `None` when it has all, else the messages that
+    /// must still leave it.
+    pub fn unsaved(&self, agent_id: &str) -> Option<Vec<String>> {
+        self.unsaved_in(self.cache.agent_snapshot(agent_id)?, self.cache.agent_cached(agent_id)?)
+    }
+
+    fn unsaved_in(&self, snapshot: &Value, cached: &Cached) -> Option<Vec<String>> {
+        let deleted = s_of(snapshot, "threadId").and_then(|thread| self.deleted_ids.get(thread));
+        cached.unsaved_in(snapshot, |id| deleted.is_some_and(|ids| ids.contains(id)))
     }
 
     /// `evictIdleSnapshots(now)`.
@@ -218,16 +232,29 @@ impl<S: ConversationStore> ConversationRuntime<S> {
 
     /// Runs `edit` on the live snapshot (the TS callers mutate the object they got from `ensureSnapshot`).
     pub fn edit_snapshot<R>(&mut self, target: &Target, edit: impl FnOnce(&mut Value) -> R) -> Option<R> {
-        let mut snapshot = match target {
-            Target::Agent(id) => self.cache.agent_snapshot(id).cloned(),
-            Target::Execution(id) => self.cache.execution_snapshot(id).cloned(),
+        let snapshot = match target {
+            Target::Agent(id) => self.cache.agent_snapshot_mut(id),
+            Target::Execution(id) => self.cache.execution_snapshot_mut(id),
         }?;
-        let result = edit(&mut snapshot);
-        match target {
-            Target::Agent(id) => self.cache.replace_agent_snapshot(id, snapshot),
-            Target::Execution(id) => self.cache.replace_execution_snapshot(id, snapshot),
+        Some(edit(snapshot))
+    }
+
+    /// Where `ensureSnapshot(agentId, threadId)` finds its snapshot when it needs no read from the store.
+    pub fn loaded_target(&self, agent_id: &str, thread_id: &str) -> Option<Target> {
+        let public = self.registry.public_thread_for(thread_id).unwrap_or(thread_id);
+        if self.cache.has_execution(public) {
+            let execution = self.loaded_execution_snapshot(public)?;
+            return (s_of(execution, "agentId") == Some(agent_id)).then(|| Target::Execution(public.to_string()));
         }
-        Some(result)
+        let own = self.cache.agent_snapshot(agent_id)?;
+        (s_of(own, "threadId") == Some(thread_id)).then(|| Target::Agent(agent_id.to_string()))
+    }
+
+    /// Adds a piece of streamed text to its message in the live snapshot itself ([`append_text`]). `None`, with no
+    /// change: the snapshot is not loaded, or the piece needs the full handling of the turn loop.
+    pub fn append_text(&mut self, agent_id: &str, thread_id: &str, piece: &TextPiece<'_>) -> Option<StreamedMessage> {
+        let target = self.loaded_target(agent_id, thread_id)?;
+        self.edit_snapshot(&target, |snapshot| append_text(snapshot, piece))?
     }
 
     /// `activeSnapshots()`: agent snapshots, then execution snapshots, as `(agentId, snapshot)`.
@@ -357,6 +384,12 @@ impl<S: ConversationStore> ConversationRuntime<S> {
             return Ok(cached.clone());
         }
         let public_thread = self.agent_thread(agent_id).or_else(|| thread_id.map(str::to_string));
+        if self.unsaved(agent_id).is_some()
+            && let Some(live) = self.cache.agent_snapshot(agent_id)
+            && s_of(live, "threadId") == public_thread.as_deref()
+        {
+            return Ok(live.clone());
+        }
         let page = self.store.read_conversation_page_latest(agent_id, public_thread.as_deref(), PAGE_LIMIT)?;
         let snapshot = json!({
             "agentId": agent_id,
@@ -426,14 +459,14 @@ impl<S: ConversationStore> ConversationRuntime<S> {
         let key = thread.clone().unwrap_or_else(|| s_of(snapshot, "agentId").unwrap_or("").to_string());
         let unchanged = self.signatures.get(&key) == Some(&signature);
         let turn_end = is_turn_end_event(&event_type);
-        if unchanged && !turn_end {
+        if unchanged && !turn_end && self.cached_for(snapshot, live).is_none_or(|cached| self.unsaved_in(snapshot, &cached).is_none()) {
             self.retain_published(snapshot, Some(&signature));
             return Ok(());
         }
         if let Some(thread) = &thread {
             let cached = self.cached_for(snapshot, live);
             let changed = self.changed_messages(snapshot, thread, cached.as_ref())?;
-            let removed = Self::removed_message_ids(snapshot, cached.as_ref());
+            let removed = cached.as_ref().map(|cached| cached.removed_from(snapshot)).unwrap_or_default();
             let active = snapshot.get("activeTurnId").and_then(Value::as_str).map(str::to_string);
             if let (Some(c), Some(replaced_id)) = (&cached, replaced)
                 && changed.len() == 1
@@ -503,12 +536,6 @@ impl<S: ConversationStore> ConversationRuntime<S> {
         let mut all: HashSet<usize> = changed.into_iter().collect();
         all.extend(untracked.into_iter().filter(|&i| ids.contains(s_of(&messages[i], "id").unwrap_or(""))));
         Ok(messages.iter().enumerate().filter(|(i, _)| all.contains(i)).map(|(_, m)| m.clone()).collect())
-    }
-
-    fn removed_message_ids(snapshot: &Value, cached: Option<&Cached>) -> Vec<String> {
-        let Some(cached) = cached else { return vec![] };
-        let current: HashSet<&str> = messages_of(snapshot).iter().filter_map(|m| s_of(m, "id")).collect();
-        cached.message_signatures.iter().map(|(k, _)| k).filter(|id| !current.contains(id) && !cached.omitted_ids.contains(*id)).map(str::to_string).collect()
     }
 
     /// `publishConversation(snapshot, signature)`.
@@ -599,7 +626,7 @@ impl<S: ConversationStore> ConversationRuntime<S> {
         }
         if let Some(mut execution) = self.execution_snapshot(thread_id)? {
             remove(&mut execution);
-            self.cache.set_execution(thread_id, &execution, None);
+            self.cache.put_execution(thread_id, &execution);
             return Ok(Some(self.loaded_execution_snapshot(thread_id).cloned().unwrap_or(execution)));
         }
         let Some(mut live) = self.cache.agent_snapshot(agent_id).cloned() else { return Ok(None) };
@@ -607,7 +634,7 @@ impl<S: ConversationStore> ConversationRuntime<S> {
             return Ok(None);
         }
         remove(&mut live);
-        self.cache.keep_agent(agent_id, &live, None);
+        self.cache.put_agent(agent_id, &live);
         Ok(self.cache.agent_snapshot(agent_id).cloned())
     }
 
@@ -697,7 +724,7 @@ impl<S: ConversationStore> ConversationRuntime<S> {
                 if side {
                     self.set_snapshot(&agent_id, &snapshot);
                 } else {
-                    self.cache.keep_agent(&agent_id, &snapshot, None);
+                    self.cache.put_agent(&agent_id, &snapshot);
                 }
                 let signature = content_signature(&snapshot);
                 let before = messages_of(&snapshot).len();
@@ -705,12 +732,12 @@ impl<S: ConversationStore> ConversationRuntime<S> {
                 // the TS publishes the very object the cache keeps, so messages dropped while publishing leave the cache too
                 if messages_of(&snapshot).len() != before {
                     let thread = s_of(&snapshot, "threadId").map(str::to_string);
-                    if let Some(t) = thread.as_deref().filter(|t| self.cache.has_execution(t)) {
-                        if self.cache.execution_snapshot(t).is_some_and(|c| messages_of(c).len() == before) {
-                            self.cache.replace_execution_snapshot(t, snapshot.clone());
-                        }
-                    } else if self.cache.agent_snapshot(&agent_id).is_some_and(|c| messages_of(c).len() == before) {
-                        self.cache.replace_agent_snapshot(&agent_id, snapshot.clone());
+                    let cached = match thread.as_deref().filter(|t| self.cache.has_execution(t)) {
+                        Some(t) => self.cache.execution_snapshot_mut(t),
+                        None => self.cache.agent_snapshot_mut(&agent_id),
+                    };
+                    if let Some(cached) = cached.filter(|c| messages_of(c).len() == before) {
+                        *cached = snapshot;
                     }
                 }
                 published
@@ -722,7 +749,7 @@ impl<S: ConversationStore> ConversationRuntime<S> {
                     self.store.restore_thread_identity(&agent_id, None, &prev.updated_at)?;
                 }
                 match &previous_snapshot {
-                    Some(prev) => self.cache.keep_agent(&agent_id, prev, None),
+                    Some(prev) => self.cache.put_agent(&agent_id, prev),
                     None => self.cache.remove_agent(&agent_id),
                 }
                 Ok(())

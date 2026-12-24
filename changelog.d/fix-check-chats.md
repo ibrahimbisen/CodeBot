@@ -237,3 +237,8 @@
 - What an agent writes in the first moment of its work stays in the chat: its plan, its first steps, and the
   answer or the error of a very short turn. Before, it could vanish until you opened the chat again, and an
   agent with open steps in its plan sometimes stopped.
+- No message and no answer goes missing from a chat. Before, a message or an answer could be missing when
+  CodeBot read the chat, or added a line to it, in the moment in which an agent started or ended its work.
+- When an agent answers another agent, the note about it stays in the chat of the agent that answers. Before,
+  the note left the chat until you opened it again.
+- The text of an answer comes without delay in long chats, and CodeBot needs less processor time for it.
