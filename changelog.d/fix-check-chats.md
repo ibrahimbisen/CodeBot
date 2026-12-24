@@ -167,3 +167,9 @@
 - You can open the transcript of a Claude subagent after a restart of the app. A subagent that goes on after
   the restart keeps its card.
 - When you write a message instead of an answer to the plan of Claude, Claude gets your message.
+- Agents with ChatGPT know their saved memories, the other agents of their section, the saved logins and the
+  file map of a project. Before, none of this reached ChatGPT: an agent could save a memory, but never saw it
+  again by itself.
+- When ChatGPT gives no sign for 15 minutes, or for 60 minutes while a tool runs, the turn ends with an error.
+  Before, the chat showed "working" without an end.
+- When ChatGPT cannot start its sandbox for an agent with "Workspace only", the message says what to do.

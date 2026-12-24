@@ -598,7 +598,10 @@ pub trait ClientFactory: Send + Sync {
 /// The clients of the Rust provider crates: Codex (`codebot_providers::codex`) and the providers that TS sends to the
 /// Rust ACP facade ([`acp_client::facade_spec`]: Kimi). A provider with no Rust client yet (Claude, Pi, Muse, the
 /// custom agents, the other ACP flavors) fails to start with a text that says so.
-pub struct DriverFactory;
+#[derive(Default)]
+pub struct DriverFactory {
+    codex_context: client::CodexTurnContext,
+}
 
 impl ClientFactory for DriverFactory {
     fn create(
@@ -620,7 +623,7 @@ impl ClientFactory for DriverFactory {
                 config.extra_env.extend(variables);
                 config.config_overrides = overrides;
                 config.launch_args = context.launch_arguments();
-                Ok(Arc::new(client::CodexRuntimeClient::new(config)))
+                Ok(Arc::new(client::CodexRuntimeClient::new(config, self.codex_context.clone())))
             }
             "claude" if claude_client::selected() => {
                 Ok(Arc::new(claude_client::ClaudeRuntimeClient::create(cli, request_timeout, context)))
