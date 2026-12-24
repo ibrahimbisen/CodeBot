@@ -10,6 +10,7 @@ import type { AgentProfile } from "@codebot/ui/data";
 import { createSignal, createStore } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { lookProfile } from "../src/features/channels/agent-look-profile";
 import { ChannelEditor } from "../src/features/channels/ChannelEditor";
 import { ChannelsControllerProvider } from "../src/features/channels/channels-context";
 import type { ChannelsController } from "../src/features/channels/channels-controller";
@@ -116,6 +117,10 @@ function fakeController(scenario: Scenario): ChannelsController {
       supported: () => scenario.visiting !== undefined,
       tooOld: () => false,
       of: () => visiting.chat,
+      profile: (_channelId: string, agentId: string) => {
+        const agent = visiting.chat.agents.find((entry) => entry.agentId === agentId);
+        return lookProfile(agentId, agent?.name ?? "", agent?.look);
+      },
       load: async () => {},
       ownAgents: async () => [
         { id: "nova", name: "Nova", canVisit: true },
