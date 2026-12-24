@@ -31,6 +31,10 @@ const EFFORT_LABELS: Partial<Record<string, AppTextKey>> = {
   ultra: "provider.effort.ultra",
 };
 
+export function effortLabelKey(effort: string | undefined): AppTextKey | undefined {
+  return effort === undefined ? undefined : EFFORT_LABELS[effort];
+}
+
 export interface PickerModel {
   id: string;
   provider: AgentProviderId;

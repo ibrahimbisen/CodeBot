@@ -1,3 +1,4 @@
+use super::subagent_transcript::FirstReply;
 use codebot_runtime::turn_lifecycle::subagents::{
     clamp_conversation_subagents, end_subagent, push_subagent_report, push_subagent_step,
 };
@@ -93,6 +94,31 @@ impl SubagentCards {
         let running = self.turns.iter().flat_map(|(_, turn)| turn.subagents.iter());
         let finished = self.finished.iter().flat_map(|(_, subagents)| subagents.iter());
         running.chain(finished).any(|subagent| text(subagent, "taskId") == Some(task_id))
+    }
+
+    pub(crate) fn lacks_effort(&self) -> bool {
+        let mut running = self.turns.iter().flat_map(|(_, turn)| turn.subagents.iter()).filter(|subagent| is_running(subagent));
+        running.any(|subagent| subagent.get("effort").is_none())
+    }
+
+    pub(crate) fn fill_efforts(&mut self, first_reply: impl Fn(&str) -> Option<FirstReply>) -> Vec<SubagentChange> {
+        let mut filled = Vec::new();
+        for (turn_id, turn) in &mut self.turns {
+            let mut changed = false;
+            for subagent in turn.subagents.iter_mut().filter(|subagent| subagent.get("effort").is_none()) {
+                if let Some(reply) = text(subagent, "taskId").and_then(&first_reply) {
+                    subagent["effort"] = json!(reply.effort);
+                    if let Some(model) = reply.model.filter(|_| subagent.get("model").is_none()) {
+                        subagent["model"] = json!(model);
+                    }
+                    changed = true;
+                }
+            }
+            if changed {
+                filled.push(turn_id.clone());
+            }
+        }
+        filled.iter().filter_map(|turn_id| self.change(Some(turn_id))).collect()
     }
 
     fn turn_at(&self, turn_id: &str) -> Option<usize> {
@@ -515,6 +541,23 @@ mod tests {
         let revived = cards.fold_task(&again, "t2", Some("turn-2")).expect("the revived card");
         assert_eq!((revived.turn_id.as_str(), running(&revived)), ("turn-1", 1));
         assert_eq!(cards.stop("t3").len(), 1);
+    }
+
+    #[test]
+    fn a_card_takes_the_effort_of_its_task_once_and_keeps_it_after_its_end() {
+        let mut cards = SubagentCards::default();
+        cards.fold_call("turn-1", "call-1", "Agent", &json!({ "run_in_background": true }), "t0");
+        let reply = |effort: &str| Some(FirstReply { effort: effort.into(), model: Some("claude-haiku-5-5".into()) });
+        assert!(cards.fill_efforts(|_| reply("low")).is_empty(), "no task yet");
+        cards.fold_task(&json!({ "type": "system", "subtype": "task_started", "task_id": "task-1", "tool_use_id": "call-1" }), "t0", None);
+        assert!(cards.fill_efforts(|_| None).is_empty());
+        let filled = cards.fill_efforts(|task| reply("max").filter(|_| task == "task-1"));
+        assert_eq!(text(&filled[0].subagents[0], "model"), Some("claude-haiku-5-5"));
+        assert_eq!(text(&filled[0].subagents[0], "effort"), Some("max"));
+        assert!(cards.fill_efforts(|_| reply("low")).is_empty());
+        let done = json!({ "type": "system", "subtype": "task_notification", "task_id": "task-1", "status": "completed" });
+        let ended = cards.fold_task(&done, "t1", None).expect("the end");
+        assert_eq!(text(&ended.subagents[0], "effort"), Some("max"));
     }
 
     #[test]

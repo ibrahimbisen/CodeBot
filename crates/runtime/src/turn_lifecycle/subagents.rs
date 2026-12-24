@@ -25,6 +25,7 @@ const SUBAGENT_STEP_LIMIT: usize = 40;
 const SUBAGENT_TITLE_LIMIT: usize = 300;
 const AGENT_TYPE_LIMIT: usize = 80;
 const MODEL_LIMIT: usize = 80;
+const EFFORT_LIMIT: usize = 20;
 const PROMPT_LIMIT: usize = 2_000;
 const STEP_TEXT_LIMIT: usize = 500;
 const ERROR_LIMIT: usize = 500;
@@ -151,6 +152,7 @@ fn is_subagent(value: &Value) -> bool {
         && value.get("taskId").is_none_or(|t| is_identifier(Some(t)))
         && value.get("parentId").is_none_or(|t| is_identifier(Some(t)))
         && value.get("model").is_none_or(|m| bounded(Some(m), MODEL_LIMIT))
+        && value.get("effort").is_none_or(|e| bounded(Some(e), EFFORT_LIMIT))
 }
 
 /// `isConversationSubagents(value)`.
@@ -218,6 +220,9 @@ pub fn clamp_conversation_subagents(subagents: &[Value]) -> Option<Vec<Value>> {
         }
         if let Value::String(model) = nullable_text(subagent.get("model"), MODEL_LIMIT, true) {
             out.insert("model".into(), json!(model));
+        }
+        if let Value::String(effort) = nullable_text(subagent.get("effort"), EFFORT_LIMIT, true) {
+            out.insert("effort".into(), json!(effort));
         }
         result.push(Value::Object(out));
     }

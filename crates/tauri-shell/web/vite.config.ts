@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import solidPlugin from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
+import { releaseSolidRefs } from "../../../scripts/solid-ref-vite-plugin";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../../..");
@@ -47,7 +48,7 @@ const mirrorAppRegion = {
 
 export default defineConfig({
   css: { postcss: { plugins: [mirrorAppRegion] } },
-  plugins: [solidPlugin({ performanceTracks: false }), tailwindcss({ optimize: false })],
+  plugins: [solidPlugin({ performanceTracks: false }), releaseSolidRefs(), tailwindcss({ optimize: false })],
   root: here,
   base: "./",
   // The renderer's public folder (as in the Electron build): `/velm/` holds the Velm web bundle when
