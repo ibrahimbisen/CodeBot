@@ -195,7 +195,9 @@ mod tests {
     #[test]
     fn a_start_without_a_database_finds_the_folders_of_the_agents_made_later() {
         let dir = tempfile::tempdir().unwrap();
-        let config = crate::ServicesConfig::from_env().with_user_data(dir.path().to_path_buf());
+        let mut config = crate::ServicesConfig::with_shared_folders(Vec::new());
+        config.workspace.folders = None;
+        let config = config.with_user_data(dir.path().to_path_buf());
         let source = config.workspace.folders.expect("the folders come from the app data");
         assert!(source("a1", false).is_none());
         let conn = Connection::open(dir.path().join("codebot.db")).unwrap();
