@@ -1,6 +1,6 @@
 ### Fixed
 
-- Stop the program of a Claude chat that has no work. Before, each chat that you used kept its program and
+- Stop the program of a Claude chat that had no work for 15 minutes. Before, each chat that you used kept its program and
   several hundred MB of memory. The next message starts it again. A chat with a background command, a
   subagent or a server keeps running.
 

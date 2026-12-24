@@ -7,16 +7,14 @@ use super::{Inner, Runtime, State, now_ms, turn};
 pub struct IdleRelease {
     pub after_turn: Duration,
     pub own_turn: Duration,
-    pub beyond_limit: Duration,
     pub check_every: Duration,
 }
 
 impl Default for IdleRelease {
     fn default() -> Self {
         Self {
-            after_turn: Duration::from_secs(60),
-            own_turn: Duration::from_secs(5 * 60),
-            beyond_limit: Duration::from_secs(5),
+            after_turn: Duration::from_secs(15 * 60),
+            own_turn: Duration::from_secs(15 * 60),
             check_every: Duration::from_secs(5),
         }
     }
@@ -36,14 +34,8 @@ fn due(state: &State, runtime: &Runtime, times: IdleRelease) -> bool {
         return false;
     }
     let quiet = Duration::from_millis(now_ms().saturating_sub(runtime.idle_since.max(runtime.last_output_at)));
-    let after_turn = runtime.idle_since > 0;
-    let wait = if after_turn && !runtime.takes_own_turns { times.after_turn } else { times.own_turn };
-    if quiet >= wait {
-        return true;
-    }
-    after_turn
-        && quiet >= times.beyond_limit
-        && state.threads.values().any(|other| other.idle_since > runtime.idle_since && releasable(state, other))
+    let wait = if runtime.idle_since > 0 && !runtime.takes_own_turns { times.after_turn } else { times.own_turn };
+    quiet >= wait
 }
 
 fn release(inner: &Inner, state: &mut State, thread_id: &str) {
