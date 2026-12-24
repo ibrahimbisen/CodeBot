@@ -137,3 +137,5 @@
 - "Update" on the page My computers says when the other computer finds no newer version. Before, nothing happened.
 - "Changes & Git" says why it cannot load the folders of an agent, for example when the other computer is offline, and
   "Retry" tries again. Before, it showed the loading sign without an end.
+- The browser panel now says itself why it cannot open a page, for example when the agent of a joined computer belongs
+  to another person. Before, an error came up in the chat each time you opened the panel.

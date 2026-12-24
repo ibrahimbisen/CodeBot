@@ -514,10 +514,25 @@ export function createBrowserStore(deps: BrowserStoreDeps) {
     return control ? agentsByThreadId().get(control.threadId) : undefined;
   };
 
+  const [refusedPanelTab, setRefusedPanelTab] = createSignal<{ view: string; reason: string } | null>(null);
+  const viewKey = () => JSON.stringify([deps.props.server?.id ?? "local", viewId()]);
+  const browserPanelRefusal = createMemo(() => {
+    const refused = refusedPanelTab();
+    return refused?.view === viewKey() ? refused.reason : undefined;
+  });
+
+  function openBrowserPanelTab(address?: string, newTab?: boolean) {
+    setRefusedPanelTab(null);
+    const view = viewKey();
+    const showRefusal = (reason: string) => setRefusedPanelTab({ view, reason });
+    void openBrowserAddress(address, newTab, true, browserTabs().length === 0 ? showRefusal : undefined);
+  }
+
   async function openBrowserAddress(
     address = deps.browserAddress(),
     newTab = false,
     focus = true,
+    onRefused?: (reason: string) => void,
   ): Promise<BrowserTab | undefined> {
     if (!browserInteractionAvailable()) return;
     const value = address.trim();
@@ -525,6 +540,8 @@ export function createBrowserStore(deps: BrowserStoreDeps) {
     const owner = channel && !deps.props.agent ? channel.browserOwner() : viewOwner();
     const targetAgentId = deps.props.agent?.id;
     const target = targetAgentId ? { agentId: targetAgentId, serverId: deps.props.server?.id ?? "local" } : undefined;
+    const refuse = (reason: string, cause?: unknown) =>
+      onRefused ? onRefused(reason) : deps.setComposerError(reason, target, cause);
     const analytics = desktopAnalytics.scope();
     const url = browserAddressUrl(value);
     const canNavigateCurrentTab = serverSupportsCapability(deps.props.server, TEAM_BROWSER_NAVIGATION_CAPABILITY);
@@ -535,12 +552,12 @@ export function createBrowserStore(deps: BrowserStoreDeps) {
         await conversationRuntime(deps.props).browser.navigate({ tabId: currentTab.id, url });
       } catch (error) {
         const text = currentText();
-        deps.setComposerError(text.errorMessage(error, text.t("browser.error.openAddress")), target, error);
+        refuse(text.errorMessage(error, text.t("browser.error.openAddress")), error);
       }
       return;
     }
     if (!owner) {
-      deps.setComposerError(currentText().t("browser.error.channelNoBrowserMember"), target);
+      refuse(currentText().t("browser.error.channelNoBrowserMember"));
       return;
     }
     const serverId = deps.props.server?.id ?? "local";
@@ -568,7 +585,7 @@ export function createBrowserStore(deps: BrowserStoreDeps) {
           failure_code: "browser_open_failed",
         });
         const text = currentText();
-        deps.setComposerError(text.errorMessage(error, text.t("browser.error.openAddress")), target, error);
+        refuse(text.errorMessage(error, text.t("browser.error.openAddress")), error);
         return undefined;
       }
     })();
@@ -917,6 +934,8 @@ export function createBrowserStore(deps: BrowserStoreDeps) {
     browserControlForTab,
     browserControllerForTab,
     openBrowserAddress,
+    openBrowserPanelTab,
+    browserPanelRefusal,
     closeBrowserTab,
     activateBrowserTab,
     showBrowserTabOf,
