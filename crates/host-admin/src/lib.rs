@@ -327,6 +327,17 @@ impl HostAdmin {
         &self.provider_instances
     }
 
+    /// `providerInstances.resolve(provider, accountId)`: the setup of an added account for its process (blocking; none
+    /// when the file cannot be read).
+    pub fn resolve_provider_instance(&self, provider: &str, account_id: &str) -> Option<serde_json::Value> {
+        self.provider_instances.resolve(provider, account_id, &self.secrets()).ok().flatten()
+    }
+
+    /// `providerInstances.remove(provider, accountId)`: the setup of a removed account and its sensitive values go.
+    pub async fn remove_provider_instance(&self, provider: &str, account_id: &str) {
+        self.provider_instances.remove(provider, account_id, &self.secrets()).await;
+    }
+
     /// The hidden models and the model names (`agent:list-models` and the team API use the same objects).
     pub fn models(&self) -> &Arc<ModelVisibility> {
         &self.models

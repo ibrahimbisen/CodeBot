@@ -469,6 +469,9 @@ else
     && [ "$(ls "$WORK/icon-check.iconset" | wc -l | tr -d ' ')" = "10" ] && ok "icon.icns has 10 sizes (16 to 1024)" \
     || bad "icon.icns does not have the 10 sizes of the macOS icon"
   rm -rf "$WORK/icon-check.iconset"
+  for part in plugin-catalog/catalog.json agent-import/hermes-agent/SKILL.md agent-import/grok-bot/SKILL.md provider-runtime-blocklist.json cli/codebot-cli.mjs; do
+    [ -f "$APP/Contents/Resources/$part" ] && ok "$part present" || bad "$part missing in Contents/Resources"
+  done
   cua="$APP/Contents/Resources/cua-driver/darwin/arm64/cua-driver"
   [ -x "$cua" ] && ok "Computer Use driver present" || bad "Computer Use driver missing in Contents/Resources/cua-driver"
   # It must keep the Cua AI signature (its own entitlements and hardened runtime), as in the Electron build.

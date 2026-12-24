@@ -407,7 +407,7 @@ pub fn check_agent_parameters(value: Option<&Value>, sql: &str) -> Check<Vec<Val
 // ---- the tools ----
 
 fn table_name_schema() -> S {
-    S::strict(vec![("name", S::bounded(1, 64))])
+    S::strict(vec![("name", S::bounded(1, 256))])
 }
 
 fn statement_schema() -> S {

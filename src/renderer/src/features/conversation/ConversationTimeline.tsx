@@ -148,7 +148,7 @@ export function ConversationTimeline() {
     chatSearchOpen,
     chatSearchQuery,
     chatSearchTotal,
-    clearNewMessages,
+    dismissNewMessages,
     closeChatSearch,
     composerHasContent,
     quotedMessageId,
@@ -890,7 +890,7 @@ export function ConversationTimeline() {
               <ScrollToLatestButton
                 onClick={() => void jumpToLatestMessage()}
                 newMessageCount={newMessageCount()}
-                onDismiss={clearNewMessages}
+                onDismiss={dismissNewMessages}
               />
             </Show>
           }

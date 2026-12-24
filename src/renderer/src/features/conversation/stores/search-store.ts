@@ -95,8 +95,8 @@ export function createSearchStore(deps: SearchStoreDeps) {
     },
     ({ open, query, remoteMessageIds, activeRemoteIndex }) => {
       if (chatSearchFrame !== undefined) cancelAnimationFrame(chatSearchFrame);
-      if (chatSearchTimer !== undefined) clearTimeout(chatSearchTimer);
       const queryChanged = query !== lastChatSearchQuery;
+      if (queryChanged || !open) clearTimeout(chatSearchTimer);
       lastChatSearchQuery = query;
       if (!open || !query.trim()) {
         chatSearchRequest += 1;

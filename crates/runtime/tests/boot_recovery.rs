@@ -69,7 +69,6 @@ fn boot_recovery_matches_the_typescript_code() {
         let name = scenario["name"].as_str().unwrap();
         assert!(scenario["error"].is_null(), "{name}: the recorder failed");
         let mut recovery = BootRecovery::new();
-        recovery.set_provider_name("codex", "ChatGPT");
         let mut replay = Replay { blobs: &blobs, expected: &[], at: 0, label: String::new(), snapshots: HashMap::new() };
         for (key, snapshot) in scenario["setup"]["snapshots"].as_object().unwrap() {
             let resolved = replay.resolve(snapshot);

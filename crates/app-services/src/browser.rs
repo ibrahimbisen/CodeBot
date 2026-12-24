@@ -96,8 +96,13 @@ pub trait AgentBrowser: Send + Sync {
         Err("The browser tab is not available.".to_string())
     }
 
-    /// `endTakeover(tabId)`.
-    fn end_takeover(&self, tab_id: &str) {}
+    /// `endTakeover(tabId, completed)`: `completed` is false when the person did not say that the work in the tab is done.
+    fn end_takeover(&self, tab_id: &str, completed: bool) {}
+
+    /// `takeoverSignInArrived(tabId)`: a sign-in came into the tab in this takeover (`None` without a browser).
+    fn takeover_sign_in_arrived(&self, tab_id: &str) -> Option<bool> {
+        None
+    }
 
     /// `userControlTabFor(params)`: the tab of this call that the person controls now.
     fn user_control_tab_for(&self, tool: &str, args: &Value, thread_id: &str, owner_agent_id: Option<&str>) -> Option<String> {
@@ -125,6 +130,11 @@ pub trait AgentBrowser: Send + Sync {
     /// `close(tabId)`: closes one tab. A tab that is not there is not an error.
     async fn close_tab(&self, tab_id: &str) -> Result<(), ServiceError> {
         Err(ServiceError::not_ready())
+    }
+
+    /// `clearAgentSession(agentId)`: the cookies, sign-ins and site data of the agent's own browser profile go.
+    async fn clear_agent_session(&self, agent_id: &str) -> Result<(), ServiceError> {
+        Ok(())
     }
 }
 

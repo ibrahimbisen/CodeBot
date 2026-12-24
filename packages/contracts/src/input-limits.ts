@@ -23,7 +23,7 @@ export const INPUT_LIMITS = {
   agentMemories: 64,
   agentSkills: 32,
   sharedTables: 64,
-  sharedTableName: 64,
+  sharedTableName: 256,
   channelMemories: 32,
   messagingMemories: 32,
   agentMemoryText: 500,

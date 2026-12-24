@@ -119,6 +119,7 @@ impl OpenCodeTurnFacts {
 pub enum RestoreFailure {
     WaitForStart,
     ListSessions,
+    ConfirmMissing,
 }
 
 impl RestoreFailure {
@@ -126,6 +127,7 @@ impl RestoreFailure {
         match self {
             RestoreFailure::WaitForStart => "wait-for-start",
             RestoreFailure::ListSessions => "list-sessions",
+            RestoreFailure::ConfirmMissing => "confirm-missing",
         }
     }
 }

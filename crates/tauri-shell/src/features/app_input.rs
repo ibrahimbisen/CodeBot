@@ -72,6 +72,9 @@ pub struct Params {
     pub spellcheck: bool,
     #[serde(rename = "linkURL")]
     pub link_url: String,
+    pub page_items: Vec<String>,
+    #[serde(rename = "imageURL")]
+    pub image_url: String,
     pub media_type: String,
     pub has_image_contents: bool,
     pub edit_flags: EditFlags,
@@ -128,11 +131,13 @@ impl EditAction {
 pub enum Item {
     CopyLink,
     CopyImage,
+    CopyImageAddress,
     Separator,
     Spelling(String),
     Edit(EditAction, bool),
     /// Select All and Clear of a terminal: the page does them (the keys would go to the program).
     Terminal(TerminalCommand),
+    PageSelectAll,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,6 +179,22 @@ pub fn context_menu_items(params: &Params, suggestions: &[String], paste_and_mat
             items.push(Item::Separator);
         }
     };
+    if !params.page_items.is_empty() {
+        let has = |name: &str| params.page_items.iter().any(|item| item == name);
+        let shown = |all: Vec<(&str, Item)>| all.into_iter().filter(|(name, _)| has(name)).map(|(_, item)| item).collect::<Vec<_>>();
+        items.extend(shown(vec![("copy-link", Item::CopyLink), ("copy-image-address", Item::CopyImageAddress)]));
+        let edit = shown(vec![
+            ("cut", Item::Edit(EditAction::Cut, true)),
+            ("copy", Item::Edit(EditAction::Copy, true)),
+            ("paste", Item::Edit(EditAction::Paste, true)),
+            ("select-all", Item::PageSelectAll),
+        ]);
+        if !edit.is_empty() {
+            separate(&mut items);
+            items.extend(edit);
+        }
+        return items;
+    }
     if !params.link_url.is_empty() {
         items.push(Item::CopyLink);
     }
@@ -214,6 +235,7 @@ pub fn context_menu_items(params: &Params, suggestions: &[String], paste_and_mat
 struct Open {
     window: String,
     link: String,
+    image: String,
     items: Vec<Item>,
 }
 
@@ -318,7 +340,11 @@ fn show(app: &AppHandle, label: &str, params: &Params) {
     if items.is_empty() {
         return;
     }
-    *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Open { window: label.to_owned(), link: params.link_url.clone(), items: items.clone() });
+    *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Open { window: label.to_owned(), link: params.link_url.clone(), image: params.image_url.clone(), items: items.clone() });
+    if crate::shell::test_mode() {
+        tracing::info!(?items, "context menu");
+        return;
+    }
     if let Err(error) = popup(&window, &items) {
         tracing::warn!(%error, "the context menu could not be shown");
     }
@@ -326,17 +352,18 @@ fn show(app: &AppHandle, label: &str, params: &Params) {
 
 /// The click of item `index` of the open menu (Copy Link, Copy Image, a spelling guess; off macOS also the edit items).
 fn run_item(app: &AppHandle, index: usize) {
-    let (label, link, item) = {
+    let (label, link, image, item) = {
         let open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
         let Some(open) = open.as_ref() else { return };
         let Some(item) = open.items.get(index) else { return };
-        (open.window.clone(), open.link.clone(), item.clone())
+        (open.window.clone(), open.link.clone(), open.image.clone(), item.clone())
     };
     let Some(window) = app.get_webview(&label) else { return };
     match item {
-        Item::CopyLink => {
-            if let Err(error) = clipboard::write_text(&link) {
-                tracing::warn!(%error, "Copy Link failed");
+        Item::CopyLink | Item::CopyImageAddress => {
+            let address = if item == Item::CopyLink { link } else { image };
+            if let Err(error) = clipboard::write_text(&address) {
+                tracing::warn!(%error, "an address was not copied");
                 copy_failed(app, &label);
             }
         }
@@ -351,6 +378,9 @@ fn run_item(app: &AppHandle, index: usize) {
         Item::Terminal(command) => {
             let name = command.name();
             let _ = window.eval(format!("window.__codebotTerminalCommand && window.__codebotTerminalCommand('{name}')"));
+        }
+        Item::PageSelectAll => {
+            let _ = window.eval("window.__codebotPageSelectAll && window.__codebotPageSelectAll()");
         }
         Item::Separator => {}
     }
@@ -392,6 +422,8 @@ fn popup(window: &Webview, items: &[Item]) -> tauri::Result<()> {
             Item::Separator => Box::new(PredefinedMenuItem::separator(app)?),
             Item::CopyLink => Box::new(MenuItem::with_id(app, id, text::COPY_LINK, true, None::<&str>)?),
             Item::CopyImage => Box::new(MenuItem::with_id(app, id, text::COPY_IMAGE, true, None::<&str>)?),
+            Item::CopyImageAddress => Box::new(MenuItem::with_id(app, id, text::COPY_IMAGE_ADDRESS, true, None::<&str>)?),
+            Item::PageSelectAll => Box::new(MenuItem::with_id(app, id, text::SELECT_ALL, true, None::<&str>)?),
             Item::Spelling(word) => Box::new(MenuItem::with_id(app, id, word, true, None::<&str>)?),
             Item::Edit(action, enabled) => Box::new(MenuItem::with_id(app, id, action.label(), *enabled, action.accelerator(windows))?),
             Item::Terminal(command) => Box::new(MenuItem::with_id(app, id, command.label(), true, None::<&str>)?),
@@ -531,9 +563,9 @@ mod mac {
         APP.with(|slot| *slot.borrow_mut() = Some(app.clone()));
         let target: Retained<Target> = unsafe { msg_send![Target::alloc(mtm), init] };
         let menu = NSMenu::new(mtm);
-        // A terminal's Copy follows the terminal's selection; AppKit cannot see it.
-        let terminal = items.iter().any(|item| matches!(item, Item::Terminal(_)));
-        menu.setAutoenablesItems(!terminal);
+        // The Copy of a terminal or a page of the browser follows its own selection; AppKit cannot see it.
+        let own_selection = items.iter().any(|item| matches!(item, Item::Terminal(_) | Item::PageSelectAll));
+        menu.setAutoenablesItems(!own_selection);
         for (index, item) in items.iter().enumerate() {
             let own = |title: &str| {
                 let entry = unsafe {
@@ -552,6 +584,8 @@ mod mac {
                 Item::Separator => NSMenuItem::separatorItem(mtm),
                 Item::CopyLink => own(text::COPY_LINK),
                 Item::CopyImage => own(text::COPY_IMAGE),
+                Item::CopyImageAddress => own(text::COPY_IMAGE_ADDRESS),
+                Item::PageSelectAll => own(text::SELECT_ALL),
                 Item::Spelling(word) => own(word),
                 Item::Terminal(command) => own(command.label()),
                 Item::Edit(action, enabled) => {
@@ -569,7 +603,7 @@ mod mac {
                     if answers {
                         unsafe { entry.setTarget(Some(webview)) };
                     }
-                    if terminal {
+                    if own_selection {
                         entry.setEnabled(*enabled);
                     }
                     entry
@@ -684,6 +718,24 @@ mod tests {
         );
         let selected = Params { edit_flags: EditFlags { can_copy: true, ..EditFlags::default() }, ..terminal };
         assert_eq!(context_menu_items(&selected, &[], true)[0], Item::Edit(EditAction::Copy, true));
+    }
+
+    #[test]
+    fn a_page_of_the_browser_gets_its_own_items() {
+        let page = |items: &[&str]| context_menu_items(&Params { page_items: items.iter().map(|item| (*item).to_owned()).collect(), ..Params::default() }, &[], true);
+        assert_eq!(page(&["copy-link", "copy-image-address"]), vec![Item::CopyLink, Item::CopyImageAddress]);
+        assert_eq!(page(&["copy", "select-all"]), vec![Item::Edit(EditAction::Copy, true), Item::PageSelectAll]);
+        assert_eq!(
+            page(&["copy-link", "cut", "copy", "paste", "select-all"]),
+            vec![
+                Item::CopyLink,
+                Item::Separator,
+                Item::Edit(EditAction::Cut, true),
+                Item::Edit(EditAction::Copy, true),
+                Item::Edit(EditAction::Paste, true),
+                Item::PageSelectAll,
+            ]
+        );
     }
 
     #[test]

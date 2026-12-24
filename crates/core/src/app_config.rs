@@ -122,12 +122,12 @@ pub fn load_agent_folders(db: &Path) -> Result<HashMap<String, Vec<String>>, rus
 /// The folders of every agent, and when they were read.
 type CachedFolders = Option<(Instant, Arc<HashMap<String, Vec<String>>>)>;
 
-/// A `FolderSource` that reads the database lazily and at most every few seconds.
+/// A `FolderSource` that reads the database lazily and, unless the caller wants fresh folders, at most every few seconds.
 pub fn folder_source(user_data: PathBuf) -> FolderSource {
     let cache: Mutex<CachedFolders> = Mutex::new(None);
-    Arc::new(move |agent| {
+    Arc::new(move |agent, fresh| {
         let mut slot = cache.lock().ok()?;
-        if slot.as_ref().is_none_or(|(at, _)| at.elapsed() > FRESH) {
+        if fresh || slot.as_ref().is_none_or(|(at, _)| at.elapsed() > FRESH) {
             match load_agent_folders(&user_data.join("codebot.db")) {
                 Ok(map) => *slot = Some((Instant::now(), Arc::new(map))),
                 Err(error) => {
@@ -181,8 +181,14 @@ mod tests {
         assert_eq!(map["a2"], ["/q/sub", "/p", "/q", "/z"]);
         assert_eq!(map["a3"], ["/w3", "/z"]);
         let source = folder_source(dir.clone());
-        assert_eq!(source("a3").unwrap(), ["/w3", "/z"]);
-        assert!(source("nobody").is_none());
+        assert_eq!(source("a3", false).unwrap(), ["/w3", "/z"]);
+        assert!(source("nobody", false).is_none());
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch("INSERT INTO projection_agents VALUES ('new', '{\"workspacePath\":\"/w4\"}');").unwrap();
+        drop(conn);
+        assert!(source("new", false).is_none(), "the last read is used again");
+        assert_eq!(source("new", true).unwrap(), ["/w4"]);
+        assert_eq!(source("new", false).unwrap(), ["/w4"]);
         std::fs::remove_dir_all(&dir).ok();
     }
 

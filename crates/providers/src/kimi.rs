@@ -179,7 +179,7 @@ impl SavedSignIn {
     }
 }
 
-fn now_ms() -> f64 {
+pub(crate) fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
 }
 
@@ -369,7 +369,7 @@ fn resets_at(value: Option<&str>) -> Option<f64> {
 }
 
 /// A JS number as JSON (`NaN` and the infinities are `null`, whole numbers have no fraction).
-fn js_number(value: f64) -> Value {
+pub(crate) fn js_number(value: f64) -> Value {
     if !value.is_finite() {
         Value::Null
     } else if value.fract() == 0.0 && value.abs() < 9e15 {

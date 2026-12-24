@@ -223,6 +223,13 @@ struct HttpPrompt {
     refused: bool,
 }
 
+/// Who controls a tab (`BrowserUserControlHolder`): the person at this computer, or a member over the Team API.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ControlHolder {
+    Local,
+    Member { member_id: String, session_id: String },
+}
+
 struct Teach {
     started_at: u64,
     steps: Vec<Value>,
@@ -384,9 +391,10 @@ struct State {
     bounds: Option<Bounds>,
     target: ViewTarget,
     shown: Option<String>,
-    user_control: HashSet<String>,
-    /// The tabs of an agent takeover: the person signs in or solves a check; the agent's tools wait.
-    takeover: HashSet<String>,
+    user_control: HashMap<String, ControlHolder>,
+    /// The tabs of an agent takeover: the person signs in or solves a check; the agent's tools wait. The value: a
+    /// sign-in came into the tab since then.
+    takeover: HashMap<String, bool>,
     teach: HashMap<String, Teach>,
     write_path: PathBuf,
     crashes: Vec<u64>,
@@ -560,8 +568,8 @@ impl BrowserApp {
                     bounds: None,
                     target: ViewTarget::Main,
                     shown: None,
-                    user_control: HashSet::new(),
-                    takeover: HashSet::new(),
+                    user_control: HashMap::new(),
+                    takeover: HashMap::new(),
                     teach: HashMap::new(),
                     write_path,
                     crashes: vec![],
@@ -802,7 +810,7 @@ impl BrowserApp {
             if tab.user_opened {
                 v["userOpened"] = json!(true);
             }
-            if s.user_control.contains(&tab.id) {
+            if s.user_control.contains_key(&tab.id) {
                 v["userControl"] = json!(true);
             }
         }
@@ -844,7 +852,7 @@ impl BrowserApp {
 
     /// `getControlState`: the agents' running browser actions.
     pub fn control_state(&self) -> Value {
-        json!({"sessions": agent_tabs::sessions_json(&lock(&self.held_turns), &lock(&self.calls))})
+        json!({"sessions": self.all_sessions()})
     }
 
     /// `#emitChanged`: `browser:display-state-event` to every window. `privateTabIds` is for the Team API only; the
@@ -1543,8 +1551,8 @@ impl BrowserApp {
 
     // ---------- the person controls a tab ----------
 
-    /// `takeUserControl` with the local holder.
-    pub async fn take_control(&self, tab_id: &str) -> AppResult<()> {
+    /// `takeUserControl`: a tab that someone controls stays with that person.
+    pub async fn take_control(&self, tab_id: &str, holder: ControlHolder) -> AppResult<()> {
         let host_id = {
             let mut s = lock(&self.state);
             let Some(tab) = s.tab_mut(tab_id) else {
@@ -1555,9 +1563,10 @@ impl BrowserApp {
             }
             let host_id = tab.host_id.clone();
             tab.log.clear();
-            if !s.user_control.insert(tab_id.to_string()) {
+            if s.user_control.contains_key(tab_id) {
                 return Ok(());
             }
+            s.user_control.insert(tab_id.to_string(), holder);
             host_id
         };
         self.drop_recording(tab_id);
@@ -1572,7 +1581,7 @@ impl BrowserApp {
     pub async fn release_control(&self, tab_id: &str) {
         let host_id = {
             let mut s = lock(&self.state);
-            if !s.user_control.remove(tab_id) {
+            if s.user_control.remove(tab_id).is_none() {
                 return;
             }
             s.teach.remove(tab_id);
@@ -1588,19 +1597,33 @@ impl BrowserApp {
         }
     }
 
+    /// `releaseUserControlHeldBy` and `releaseUserControlRefused`: the agents get back each tab whose holder `ended`.
+    pub async fn release_control_where(&self, ended: impl Fn(&str, &ControlHolder) -> bool) {
+        let tabs: Vec<String> = {
+            let s = lock(&self.state);
+            s.user_control.iter().filter(|(tab, holder)| ended(tab, holder)).map(|(tab, _)| tab.clone()).collect()
+        };
+        for tab in tabs {
+            self.release_control(&tab).await;
+        }
+    }
+
     /// `startTeach`: the person shows the tab's agent a task; the steps are recorded until `stopTeach`.
-    pub async fn start_teach(&self, tab_id: &str) -> AppResult<()> {
+    pub async fn start_teach(&self, tab_id: &str, holder: ControlHolder) -> AppResult<()> {
         {
             let s = lock(&self.state);
             let tab = s.tab(tab_id).ok_or_else(|| AppError::text("error.backend.browserTabNotFound", &[]))?;
             if tab.owner_agent_id.is_none() || tab.private.is_some() {
                 return Err(AppError::text("error.backend.browserTeachUnavailable", &[]));
             }
+            if s.user_control.get(tab_id).is_some_and(|current| *current != holder) {
+                return Err(AppError::text("error.backend.browserTeachBusy", &[]));
+            }
         }
-        self.take_control(tab_id).await?;
+        self.take_control(tab_id, holder.clone()).await?;
         let (url, title, host_id) = {
             let mut s = lock(&self.state);
-            if s.tab(tab_id).is_none() || !s.user_control.contains(tab_id) {
+            if s.tab(tab_id).is_none() || s.user_control.get(tab_id) != Some(&holder) {
                 return Err(AppError::text("error.backend.browserTabNotFound", &[]));
             }
             s.teach.insert(tab_id.to_string(), Teach { started_at: now_ms(), steps: vec![] });
@@ -1617,9 +1640,16 @@ impl BrowserApp {
         Ok(())
     }
 
-    /// `stopTeach`: the steps (when saved) and the end of the person's control.
-    pub async fn stop_teach(&self, tab_id: &str, save: bool) -> Value {
-        let Some(teach) = lock(&self.state).teach.remove(tab_id) else { return json!([]) };
+    /// `stopTeach`: the steps (when saved) and the end of the person's control. Only the person who teaches ends it.
+    pub async fn stop_teach(&self, tab_id: &str, holder: &ControlHolder, save: bool) -> Value {
+        let teach = {
+            let mut s = lock(&self.state);
+            if s.user_control.get(tab_id) != Some(holder) {
+                return json!([]);
+            }
+            s.teach.remove(tab_id)
+        };
+        let Some(teach) = teach else { return json!([]) };
         self.release_control(tab_id).await;
         if save { Value::Array(teach.steps) } else { json!([]) }
     }
@@ -1657,7 +1687,7 @@ impl BrowserApp {
     /// is off, the tab has no agent, is private, or the person does not hold it.
     fn user_browsing_agent(&self, s: &State, tab: &AppTab) -> Option<String> {
         let agent = tab.owner_agent_id.clone()?;
-        if tab.private.is_some() || !s.user_control.contains(&tab.id) {
+        if tab.private.is_some() || !s.user_control.contains_key(&tab.id) {
             return None;
         }
         self.shell.user_browsing_enabled().then_some(agent)
@@ -1776,6 +1806,7 @@ impl BrowserApp {
             _ => 0,
         };
         if set > 0 || stored > 0 {
+            self.note_sign_in(tab_id);
             let _ = self.reload(tab_id).await;
         }
         Ok((set, stored))
@@ -1807,8 +1838,16 @@ impl BrowserApp {
             t.http_sign_in = None;
         }
         self.emit_changed();
+        self.note_sign_in(&tab_id);
         let _ = self.reload(&tab_id).await;
         Ok(())
+    }
+
+    /// `#takeoverSignInTabIds.add(tabId)`: only while the person has the tab in a takeover.
+    fn note_sign_in(&self, tab_id: &str) {
+        if let Some(arrived) = lock(&self.state).takeover.get_mut(tab_id) {
+            *arrived = true;
+        }
     }
 
     async fn dialog_text(&self, tab_id: &str, text: &str) -> String {
@@ -2096,7 +2135,7 @@ impl BrowserApp {
             let s = &mut *s;
             let (user_control, takeover) = (&s.user_control, &s.takeover);
             s.tabs.iter_mut().find(|t| t.host_id.as_deref() == Some(host_id)).map(|t| {
-                let held = user_control.contains(&t.id) || takeover.contains(&t.id) || t.secret_running || t.filled_card;
+                let held = user_control.contains_key(&t.id) || takeover.contains_key(&t.id) || t.secret_running || t.filled_card;
                 let reload = t.page_crashed(now_ms()) && !held;
                 t.pending_restore = reload;
                 t.crash_kept = !reload;
@@ -2125,7 +2164,7 @@ impl BrowserApp {
             s.crashes.retain(|at| now.saturating_sub(*at) < 60_000);
             s.crashes.push(now);
             let reopen = s.crashes.len() <= 3;
-            let controlled = s.user_control.clone();
+            let controlled: HashSet<String> = s.user_control.keys().cloned().collect();
             let in_lost = |t: &AppTab| Self::tab_session(t).map(|x| crate::profiles::browser_tab_partition(&x)).as_deref() == partition;
             let mut lost = Vec::new();
             let mut notes = Vec::new();

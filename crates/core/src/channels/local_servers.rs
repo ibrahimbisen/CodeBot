@@ -8,9 +8,6 @@
 //! quit. A local server child has none (`localServerChild || serverModeEnvironment ? null`): its channels then fail
 //! with "This process has no servers of its own.".
 //!
-//! Not yet: the remote server manager of the Rust core has no `attachLocalServer` / `detachLocalServer` (SRV1, asked
-//! in integration-health.md), so a started server is stopped again after its ready line ("did not start").
-//!
 //! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::servers::app_servers;
 use super::{Context, Group, MAC_SECURE_STORAGE_UNAVAILABLE};
@@ -41,6 +38,11 @@ struct Shared(Option<Arc<LocalServers>>);
 /// The servers on this computer (made once per app; `None` in a local server child).
 pub fn local_server_service(context: &Context) -> Option<Arc<LocalServers>> {
     context.shared(|context| Shared(context.local_server_child.is_none().then(|| build(context)))).0.clone()
+}
+
+/// `localServers?.workingAgents()`: the agents at work on the other servers of this computer.
+pub fn working_agents(context: &Context) -> Vec<Value> {
+    local_server_service(context).map(|servers| servers.working_agents()).unwrap_or_default()
 }
 
 fn register(registry: &mut Registry, context: &Context) {
@@ -182,10 +184,12 @@ impl AccountPort for Account {
         Box::pin(async move { self.0.account().list_remote_members(&host_id).await.map_err(|error| error.message) })
     }
     fn remove(&self, host_id: String) -> Fut<'_, Result<(), String>> {
-        // Electron also counts a 403 or 404 (`isHostNotOnAccount`) as removed; the Rust account error has no status.
-        Box::pin(
-            async move { self.0.account().remove_owned_remote_host(&host_id).await.map_err(|error| error.message) },
-        )
+        Box::pin(async move {
+            match self.0.account().remove_owned_remote_host(&host_id).await {
+                Err(error) if !host_not_on_account(&error) => Err(error.message),
+                _ => Ok(()),
+            }
+        })
     }
     fn api_origin(&self) -> Fut<'_, String> {
         Box::pin(async move {
@@ -215,6 +219,13 @@ impl AccountPort for Account {
     }
 }
 
+/// `isHostNotOnAccount(error)`: the account answered 403 or 404, so the server is gone there already.
+fn host_not_on_account(error: &ServiceError) -> bool {
+    error.reference.as_deref().is_some_and(|reference| {
+        ["http/403", "http/404"].into_iter().any(|status| reference.starts_with(status))
+    })
+}
+
 /// `safeStorageCipher("error.app.macSecureStorageUnavailable")`.
 struct SecretCipher(codebot_services::secret_cipher::AppCipher);
 
@@ -238,6 +249,30 @@ impl LogPort for Log {
         match detail {
             Some(detail) => tracing::warn!(%detail, "{message}"),
             None => tracing::warn!("{message}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Refuses(&'static str);
+
+    #[async_trait::async_trait]
+    impl codebot_app_services::CentralAuth for Refuses {
+        async fn remove_owned_remote_host(&self, _host_id: &str) -> Result<(), ServiceError> {
+            Err(ServiceError::with_reference("The account does not remove it.", self.0))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_that_the_account_does_not_know_counts_as_removed() {
+        let answers = [("http/404/host_not_found", true), ("http/403/forbidden", true), ("http/503/away", false)];
+        for (reference, removed) in answers {
+            let services = AppServices::not_ready();
+            services.install_account(Arc::new(Refuses(reference)));
+            assert_eq!(Account(services).remove("host-1".to_owned()).await.is_ok(), removed, "{reference}");
         }
     }
 }

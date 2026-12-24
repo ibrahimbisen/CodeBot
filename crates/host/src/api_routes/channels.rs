@@ -26,6 +26,9 @@ pub const CAPABILITIES: &[&str] = &[
     "channel-task-cancel-v1",
     "channel-task-waits-v1",
     "channel-page-tasks-v1",
+    "channel-attention-v1",
+    "channel-browser-v1",
+    "channel-isolation-v1",
 ];
 
 const CHATS_CAPABILITY: &str = "channel-chats-v1";

@@ -1,6 +1,8 @@
 use codebot_agent_host::error::AgentError;
 use codebot_app_services::RemoteRequestInit;
 use serde_json::{Map, Value, json};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use super::agents::wait;
 use super::fail::{Failure, Outcome};
@@ -213,6 +215,14 @@ fn decode_usage_credits(value: &Value) -> Decoded {
     match value.get("accounts") {
         Some(Value::Array(accounts)) => Ok(Value::Array(accounts.clone())),
         _ => Err("Invalid usage credits.".to_owned()),
+    }
+}
+
+/// `decodeSideQuestionResponse`: only the text, as the window gets it from its own computer.
+fn decode_side_question(value: &Value) -> Decoded {
+    match value.get("answer") {
+        Some(Value::String(answer)) => Ok(json!(answer)),
+        _ => Err("Invalid side question answer.".to_owned()),
     }
 }
 
@@ -541,6 +551,30 @@ fn update_agent(remote: &Remote<'_>, payload: &Value) -> Outcome<Value> {
     Ok(with_account(patched, Some(&account)))
 }
 
+/// `RETRY_WINDOW_MS` of `packages/team-client/src/retry-operation-id.ts`.
+const RETRY_WINDOW: Duration = Duration::from_secs(600);
+
+/// `#duplicateIds`: the agent, the operation id and the time of the last duplication whose answer did not come.
+static UNANSWERED_DUPLICATE: Mutex<Option<(String, String, Instant)>> = Mutex::new(None);
+
+/// `duplicateAgent(agentId, serverId)`: a request without an answer keeps its operation id, so that the next try gets
+/// the copy that the server may have made.
+fn duplicate_agent(remote: &Remote<'_>, agent_id: &str) -> Outcome<Value> {
+    let unanswered = || UNANSWERED_DUPLICATE.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = format!("{}/{agent_id}", remote.server);
+    let retry = unanswered().take().filter(|(failed, _, at)| *failed == key && at.elapsed() < RETRY_WINDOW);
+    let id = retry.map_or_else(|| uuid::Uuid::new_v4().to_string(), |(_, id, _)| id);
+    let body = json!({ "operationId": id });
+    let answer = send(remote, "POST", &route::agent(agent_id, "/duplicate"), Some(body), decode_duplicate, Some(120_000));
+    let refused = |failure: &Failure| failure.reference.as_deref().is_some_and(|reference| reference.starts_with("http/4"));
+    if answer.as_ref().is_err_and(|failure| !refused(failure)) {
+        *unanswered() = Some((key, id, Instant::now()));
+    }
+    let mut copy = answer?;
+    copy["agent"] = colored(remote, copy["agent"].take());
+    Ok(copy)
+}
+
 fn create_agent(remote: &Remote<'_>, payload: &Value) -> Outcome<Value> {
     checked(codebot_agent_host::lifecycle::inputs::parse_create_agent, payload)?;
     let mut input = payload.as_object().cloned().unwrap_or_default();
@@ -729,7 +763,7 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
         "agent:set-avatar" => checked(codebot_agent_host::lifecycle::inputs::parse_set_agent_avatar, payload)
             .and_then(|input| {
                 let route = route::agent(&input.agent_id, "/avatar");
-                set_picture(remote, &route, &[], input.image, agent_summary)
+                set_picture(remote, &route, &[], input.image, agent_summary).map(|agent| colored(remote, agent))
             }),
         "agent:read-conversation" => {
             agent_id_of(payload).and_then(|agent_id| get(remote, &route::agent(&agent_id, "/conversation"), object))
@@ -865,10 +899,7 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
             }
             get(remote, &route::agent(&agent_id, "/skills"), array)
         }),
-        "agent:duplicate" => agent_id_of(payload).and_then(|agent_id| {
-            let body = json!({ "operationId": uuid::Uuid::new_v4().to_string() });
-            send(remote, "POST", &route::agent(&agent_id, "/duplicate"), Some(body), decode_duplicate, Some(120_000))
-        }),
+        "agent:duplicate" => agent_id_of(payload).and_then(|agent_id| duplicate_agent(remote, &agent_id)),
         "agent:save-profile" => checked(codebot_agent_host::lifecycle::profile_save::parse, payload)
             .and_then(|_| remote.post(route::SAVE_PROFILE, payload.clone(), decode_save_profile)),
         "agent:generate-profile" => checked(codebot_agent_host::profile::service::parse_generate, payload)
@@ -889,21 +920,22 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
             if threaded {
                 body["taskId"] = payload["taskId"].clone();
             }
-            post_long(remote, route::SIDE_QUESTION, body, object)
+            post_long(remote, route::SIDE_QUESTION, body, decode_side_question)
         }),
-        "agent:checker:list" => agent_id_of(payload).and_then(|agent_id| {
-            if !remote.supports(capability::AGENT_CHECKER) {
-                return Err(Failure::text(text("error.team.checkerUnsupported")));
-            }
-            remote.post(route::CHECKERS_LIST, json!({ "agentId": agent_id }), object)
-        }),
-        "agent:checker:start" | "agent:checker:control" => agent_id_of(payload).and_then(|_| {
-            if !remote.supports(capability::AGENT_CHECKER) {
-                return Err(Failure::text(text("error.team.checkerUnsupported")));
-            }
-            let path = if method == "agent:checker:start" { route::CHECKERS_START } else { route::CHECKERS_CONTROL };
-            remote.post(path, payload.clone(), object)
-        }),
+        "agent:checker:list" | "agent:checker:start" | "agent:checker:control" => {
+            use codebot_agent_host::checkers;
+            let (path, parsed) = match method {
+                "agent:checker:list" => (route::CHECKERS_LIST, checked(checkers::parse_agent, payload).map(drop)),
+                "agent:checker:start" => (route::CHECKERS_START, checked(checkers::parse_start, payload).map(drop)),
+                _ => (route::CHECKERS_CONTROL, checked(checkers::parse_control, payload).map(drop)),
+            };
+            parsed.and_then(|()| {
+                if !remote.supports(capability::AGENT_CHECKER) {
+                    return Err(Failure::text(text("error.team.checkerUnsupported")));
+                }
+                remote.post(path, payload.clone(), object)
+            })
+        }
         "agent:draft-git-text" => Err(Failure::text(text("error.explorer.gitActionRemote"))),
         "agent:save-skill-suggestion" => checked(codebot_agent_host::skill_suggestion::parse, payload).and_then(|(agent_id, message_id)| {
             if !remote.supports(capability::SKILL_LEARNING) {

@@ -171,6 +171,7 @@ export interface ConversationProps {
   hasOlder?: boolean | undefined;
   unloadedHistory?: UnloadedHistory | undefined;
   discontinuous?: boolean | undefined;
+  newerMessageCount?: number | undefined;
   loadingOlder?: boolean | undefined;
   olderError?: string | null | undefined;
   activeTurnId: string | null | undefined;

@@ -279,10 +279,10 @@ impl BrowserApp {
         if tab.secret_running {
             return Err(AppError::new(PROTECTED));
         }
-        if s.takeover.contains(tab_id) {
+        if s.takeover.contains_key(tab_id) {
             return Err(AppError::new(format!("Browser tab is under user takeover: {tab_id}")));
         }
-        if s.user_control.contains(tab_id) {
+        if s.user_control.contains_key(tab_id) {
             return Err(AppError::new(format!(
                 "A person controls the browser tab {tab_id} now. Wait until they give it back, then take a fresh snapshot."
             )));
@@ -605,7 +605,7 @@ impl BrowserApp {
         if s.tab(tab_id).is_none() {
             return Some(StepOutcome::TabClosed);
         }
-        (s.user_control.contains(tab_id) || s.takeover.contains(tab_id)).then_some(StepOutcome::UserControl)
+        (s.user_control.contains_key(tab_id) || s.takeover.contains_key(tab_id)).then_some(StepOutcome::UserControl)
     }
 
     /// `run_script`: the script in the sandbox, its steps on the tab, then the final snapshot.
@@ -699,7 +699,7 @@ impl BrowserApp {
             if s.tab(tab_id).is_none() {
                 return Err(AppError::text("error.backend.browserTabNotFound", &[]));
             }
-            s.takeover.insert(tab_id.to_string());
+            s.takeover.insert(tab_id.to_string(), false);
             s.active = Some(tab_id.to_string());
             s.tab_mut(tab_id).into_iter().for_each(|tab| tab.log.clear());
         }
@@ -709,11 +709,16 @@ impl BrowserApp {
         Ok(())
     }
 
-    /// `endTakeover(tabId)`.
-    pub fn end_agent_takeover(&self, tab_id: &str) {
+    /// `takeoverSignInArrived(tabId)`.
+    pub fn agent_takeover_sign_in_arrived(&self, tab_id: &str) -> bool {
+        lock(&self.state).takeover.get(tab_id) == Some(&true)
+    }
+
+    /// `endTakeover(tabId, completed)`.
+    pub fn end_agent_takeover(&self, tab_id: &str, completed: bool) {
         let host_id = {
             let mut s = lock(&self.state);
-            if !s.takeover.remove(tab_id) {
+            if s.takeover.remove(tab_id).is_none() {
                 return;
             }
             s.tab_mut(tab_id).and_then(|tab| {
@@ -721,7 +726,7 @@ impl BrowserApp {
                 tab.host_id.clone()
             })
         };
-        if let Some(host_id) = host_id {
+        if let Some(host_id) = host_id.filter(|_| completed) {
             let me = self.me.clone();
             self.rt.spawn(async move {
                 if let Some(app) = me.upgrade() {
@@ -739,7 +744,7 @@ impl BrowserApp {
         let any = matches!(tool, "open" | "list_tabs" | "status");
         let held: Vec<(String, TabOwner)> = {
             let s = lock(&self.state);
-            let held = s.tabs.iter().filter(|tab| s.user_control.contains(&tab.id) && (any || named == Some(tab.id.as_str())));
+            let held = s.tabs.iter().filter(|tab| s.user_control.contains_key(&tab.id) && (any || named == Some(tab.id.as_str())));
             held.map(|tab| (tab.id.clone(), TabOwner::of(tab))).collect()
         };
         let chats = self.chats(thread_id, owner_agent_id);
@@ -748,9 +753,9 @@ impl BrowserApp {
 
     /// `awaitUserControlRelease(tabId)`: ends when the person gives the tab back or the tab closes.
     pub async fn await_agent_control_release(&self, tab_id: &str) {
-        while lock(&self.state).user_control.contains(tab_id) {
+        while lock(&self.state).user_control.contains_key(tab_id) {
             let released = self.control_released.notified();
-            if !lock(&self.state).user_control.contains(tab_id) {
+            if !lock(&self.state).user_control.contains_key(tab_id) {
                 return;
             }
             // The timeout covers a release between the check and the wait.

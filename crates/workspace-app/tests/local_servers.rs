@@ -576,6 +576,79 @@ async fn a_delete_that_gets_no_answer_ends_with_an_error_and_keeps_the_server() 
     assert!(servers.list().0.is_empty());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_server_that_was_stopped_or_deleted_has_no_agent_at_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (world, servers) = world_in(&root, 0);
+    let working = fixture()["scenarios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|scenario| scenario["steps"].as_array().unwrap().clone())
+        .filter_map(|step| step["step"]["line"].as_str().map(str::to_owned))
+        .find(|line| line.starts_with("CODEBOT_LOCAL_SERVER_WORKING") && line.contains("name"))
+        .unwrap();
+    let ready = json!({
+        "serverId": "host-1", "serverName": "Design studio", "apiUrl": "http://127.0.0.1:4001", "fingerprint": "print-1",
+        "publicKey": "key-1", "ownerMemberId": "owner-1",
+    });
+    let creating = servers.clone();
+    let created = tokio::spawn(async move { creating.create("Design studio", false).await });
+    let started = |n: usize| {
+        let (world, ready, working) = (Arc::clone(&world), ready.clone(), working.clone());
+        async move {
+            let child = child_of(&world, n).await;
+            child.events.send(ChildEvent::Line(format!("CODEBOT_LOCAL_SERVER_READY {ready}"))).unwrap();
+            child.events.send(ChildEvent::Line(working)).unwrap();
+        }
+    };
+    started(1).await;
+    created.await.unwrap().unwrap();
+    settle().await;
+    assert_eq!(servers.working_agents().len(), 1);
+
+    let restarting = servers.clone();
+    let restarted = tokio::spawn(async move { restarting.restart("host-1").await });
+    let next = child_of(&world, 2).await;
+    settle().await;
+    assert!(servers.working_agents().is_empty(), "the old process ended");
+    drop(next);
+    started(2).await;
+    restarted.await.unwrap().unwrap();
+    settle().await;
+    assert_eq!(servers.working_agents().len(), 1);
+    servers.delete("host-1", false).await.unwrap();
+    settle().await;
+    assert!(servers.working_agents().is_empty(), "the server is gone");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_is_registered_later_when_the_account_does_not_answer_at_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (world, servers) = world_in(&root, 0);
+    world.config().account_id = Some("user-1".to_owned());
+    world.config().register_fails = true;
+    let creating = servers.clone();
+    let created = tokio::spawn(async move { creating.create("Design studio", false).await });
+    let ready = json!({
+        "serverId": "host-1", "serverName": "Design studio", "apiUrl": "http://127.0.0.1:4001", "fingerprint": "print-1",
+        "publicKey": "key-1", "ownerMemberId": "owner-1",
+    });
+    let child = child_of(&world, 1).await;
+    child.events.send(ChildEvent::Line(format!("CODEBOT_LOCAL_SERVER_READY {ready}"))).unwrap();
+    created.await.unwrap().unwrap();
+    advance(100).await;
+    assert!(!servers.list().0[0].published);
+    advance(31_000).await;
+    assert!(!servers.list().0[0].published, "the account still does not answer");
+    world.config().register_fails = false;
+    advance(61_000).await;
+    assert!(servers.list().0[0].published);
+    servers.stop().await;
+}
+
 #[test]
 fn the_delete_text_is_the_catalog_text() {
     let texts: Value = serde_json::from_str(include_str!("../../host/src/source_texts.json")).unwrap();

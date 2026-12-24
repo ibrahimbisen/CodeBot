@@ -903,6 +903,7 @@ export function createConversationViewScope(props: ConversationProps) {
     unreadDividerVisible,
     newMessageCount,
     clearNewMessages,
+    dismissNewMessages,
     messageVirtualizer,
     timelineMessages,
     toggleRoutineRun,
@@ -1500,6 +1501,7 @@ export function createConversationViewScope(props: ConversationProps) {
     setStickToLatest(true);
     stopChatGlides();
     sentMessagePinUntil = performance.now() + SENT_MESSAGE_PIN_MS;
+    if (props.discontinuous) void jumpToLatestMessage().catch(() => undefined);
   }
   function requiredInteractionScrollTop(element: HTMLDivElement): number | undefined {
     const card = requiredInteractionElement;
@@ -2859,7 +2861,7 @@ export function createConversationViewScope(props: ConversationProps) {
     startBrowserTeach,
     stopBrowserTeach,
     closeChatSearch,
-    clearNewMessages,
+    dismissNewMessages,
     closeShownSidePanelFile,
     composerError: currentComposerError,
     currentComposerError,

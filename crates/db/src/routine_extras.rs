@@ -26,6 +26,10 @@ pub fn statement(op: &str) -> Option<(Mode, String)> {
     match op {
         // shared
         "routineOwner" => get("SELECT agent_id FROM projection_agent_routines WHERE routine_id = ?"),
+        "fInUse" => get(
+            "SELECT EXISTS (SELECT 1 FROM routine_flow_links)
+               OR EXISTS (SELECT 1 FROM routine_flow_steps WHERE status = 'running') AS used",
+        ),
         // routine-flow-store.ts
         "fLinksForRoutines" => all(
             "SELECT * FROM routine_flow_links WHERE routine_id IN (SELECT value FROM json_each(?))

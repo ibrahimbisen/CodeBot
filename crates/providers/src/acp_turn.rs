@@ -6,22 +6,24 @@
 //! (recorded from the TS client with a scripted agent, `tests/ts/record-acp-updates.ts`).
 //!
 //! Subagent cards (`#foldSubagentTool`, `endSubagentTurn`) go through the client's [`SubagentHook`].
-//! Not modelled (stay with the caller or in TS): sdk harness flavors (Antigravity), wake and echo
-//! turns, media tools, approved edit sweeps, retry progress lines, steering,
-//! background task watching, secret redaction of failure text, ending the agent process.
+//! The failures that Gemini sends as answers (`sdkHarness`) are in [`crate::acp_gemini`]. The caller does steering, the
+//! watch of background tasks and the end of the agent process. The pictures and videos of Grok (`mediaTools`) are in
+//! [`crate::grok_media`]. Not here: wake and echo turns and approved edit sweeps.
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::sync::OnceLock;
 
-use crate::acp_config::{EFFORT_CATEGORIES, js_trim, session_settings_snapshot};
+use crate::acp_config::{EFFORT_CATEGORIES, is_js_space, js_trim, js_trim_start, session_settings_snapshot};
 use crate::acp_failure::{acp_failure_cause, failure_text};
 use crate::acp_flavor::{
-    Flavor, FlavorError, RequestError, empty_answer_failure, flavor_flag, flavor_regex, flavor_value, prompt_usage, text,
-    turn_failure,
+    Flavor, FlavorError, ReplyEvent, RequestError, RetryNotice, empty_answer_failure, flavor_flag, flavor_regex, flavor_value,
+    model_retry_text, prompt_usage, retry_update, text, turn_failure,
 };
+use crate::acp_gemini::{self, Failure, TurnFacts};
 use crate::acp_slash::decode_acp_available_commands;
 use crate::acp_subagents::{SubagentHook, ToolCall};
+use crate::grok_media::{self, Media};
 
 /// A facade notification (`method` + `params`) for the app.
 #[derive(Debug, Clone, PartialEq)]
@@ -76,9 +78,24 @@ pub struct TurnOptions {
     pub answer_optional: bool,
 }
 
+/// See [`TurnMapper::gemini_end`].
+struct GeminiEnd {
+    kept: String,
+    failure: Option<Failure>,
+}
+
+/// `STEER_READ_UPDATES`: with one of these the agent goes on after it read the steered messages.
+const STEER_READ_UPDATES: [&str; 3] = ["agent_message_chunk", "agent_thought_chunk", "tool_call"];
 const STATE_UPDATES: [&str; 4] = ["available_commands_update", "current_mode_update", "session_info_update", "user_message_chunk"];
 const COMPACTION_RATIO: f64 = 0.6;
 const REPEATED_TOOL_FAILURES: u32 = 5;
+
+/// Who tries again now (`turn.retrying`): the agent asks its own server, or the server of the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Retrying {
+    Agent,
+    Model,
+}
 
 fn harness_error_chunk() -> &'static Regex {
     static CELL: OnceLock<Regex> = OnceLock::new();
@@ -106,6 +123,7 @@ pub struct TurnMapper {
     tool_kinds: Vec<(String, String)>,
     tool_items: Vec<(String, Map<String, Value>)>,
     tool_locations: Vec<(String, Value)>,
+    media_kinds: Vec<(String, Media)>,
     received_output: bool,
     reasoned: bool,
     showed_plan_or_compaction: bool,
@@ -130,11 +148,34 @@ pub struct TurnMapper {
     opencode: Option<crate::acp_opencode::OpenCodeTurnFacts>,
     opencode_account: Option<crate::opencode_usage::OpenCodeAccount>,
     diagnostics: Vec<String>,
+    retrying: Option<Retrying>,
+    /// Texts that the agent announced as events and also sends as normal answers (`eventReplies`), with the failure.
+    event_replies: Vec<(String, Option<String>)>,
+    event_retries: i64,
+    /// A failure that the agent sent as an answer: it is one only when the turn ends after it (`replyFailure`).
+    reply_failure: Option<(String, String)>,
+    /// `unreadSteers`: the steered messages that the agent did not read yet, and whether it took them.
+    unread_steers: Vec<(String, bool)>,
+    /// `sdkHarness`: Gemini sends its failures as answers ([`crate::acp_gemini`]).
+    gemini: Option<TurnFacts>,
+    /// Where a failure (`sdkFailureAt`) or a tool call as text (`textToolCallAt`) starts in `text`. It is not shown yet.
+    failure_at: Option<usize>,
+    tool_text_at: Option<usize>,
+    retry_notices: String,
+    /// `answerPaused`: a thought came inside the answer.
+    answer_paused: bool,
+    account_verification: bool,
+    account_link: Option<String>,
+    /// The page of `readVerificationLink`.
+    account_page: Option<String>,
+    session_lost: bool,
+    failed_server: Option<(String, String)>,
 }
 
 impl TurnMapper {
     pub fn new(options: TurnOptions) -> Self {
         let turn = options.turn_id.clone();
+        let gemini = (options.flavor == Flavor::Antigravity).then(TurnFacts::default);
         Self {
             item_id: format!("{turn}:assistant"),
             thought_item_id: format!("{turn}:thought"),
@@ -147,6 +188,7 @@ impl TurnMapper {
             tool_kinds: Vec::new(),
             tool_items: Vec::new(),
             tool_locations: Vec::new(),
+            media_kinds: Vec::new(),
             received_output: false,
             reasoned: false,
             showed_plan_or_compaction: false,
@@ -171,7 +213,95 @@ impl TurnMapper {
             opencode: None,
             opencode_account: None,
             diagnostics: Vec::new(),
+            retrying: None,
+            event_replies: Vec::new(),
+            event_retries: 0,
+            reply_failure: None,
+            unread_steers: Vec::new(),
+            gemini,
+            failure_at: None,
+            tool_text_at: None,
+            retry_notices: String::new(),
+            answer_paused: false,
+            account_verification: false,
+            account_link: None,
+            account_page: None,
+            session_lost: false,
+            failed_server: None,
         }
+    }
+
+    /// What the failures of Gemini need from the app.
+    pub fn set_gemini_facts(&mut self, facts: TurnFacts) {
+        self.gemini = Some(facts);
+    }
+
+    /// `failedSession`: the agent wrote that this prompt failed.
+    pub fn prompt_failed(&mut self) {
+        self.failure_at.get_or_insert(self.text.len());
+    }
+
+    /// The page on which Google verifies the account.
+    pub fn set_account_page(&mut self, page: Option<String>) {
+        self.account_page = page;
+    }
+
+    /// The agent lost the session of this turn.
+    pub fn session_lost(&self) -> bool {
+        self.session_lost
+    }
+
+    /// The MCP server that did not start in the agent, with the reason.
+    pub fn take_failed_server(&mut self) -> Option<(String, String)> {
+        self.failed_server.take()
+    }
+
+    /// The end of this turn is a failure that the check of the Google account can explain.
+    pub fn may_need_account_page(&self, answer: Result<&Value, &RequestError>) -> bool {
+        if self.gemini.is_none() || self.stopped || self.completing {
+            return false;
+        }
+        match answer {
+            Ok(response) => self
+                .gemini_end(response)
+                .and_then(|end| end.failure)
+                .is_some_and(|failure| failure.verification || failure.message == text::ANTIGRAVITY_TURN_STOPPED),
+            Err(error) => {
+                let error = FlavorError::Request(error);
+                let detail = failure_text(&error);
+                acp_gemini::needs_verification(&detail) || acp_gemini::request_failure(&error, &detail) == detail
+            }
+        }
+    }
+
+    /// How the answer of Gemini ends the turn: the part of the text that stays, and the failure in the rest.
+    fn gemini_end(&self, response: &Value) -> Option<GeminiEnd> {
+        let facts = self.gemini.as_ref()?;
+        let ended = response.get("stopReason").and_then(Value::as_str) == Some("end_turn");
+        if !ended || self.stopped || self.provider_error.is_some() {
+            return None;
+        }
+        if self.failure_at.is_none() && self.tool_text_at.is_some_and(|at| acp_gemini::is_text_tool_call(&self.text[at..])) {
+            let message = text::with_provider(text::ACP_NO_ANSWER, &self.options.label);
+            let failure = (!self.options.answer_optional).then(|| Failure::plain(message, "empty_answer"));
+            return Some(GeminiEnd { kept: self.text.clone(), failure });
+        }
+        let at = self.failure_at.or_else(|| (!self.retry_notices.is_empty()).then_some(self.text.len()));
+        let whole = format!("{}{}", self.text, self.retry_notices);
+        let at = at.or_else(|| acp_gemini::answer_is_failure(&whole).then_some(0))?;
+        let failure = js_trim(&whole[at..]);
+        let (answer, kept) = if failure.is_empty() { (js_trim(&whole), "") } else { (failure, &whole[..at]) };
+        let reached_model = at > 0 || self.reasoned || !self.tool_names.is_empty();
+        let failure = facts.answer_failure(answer, self.thread(), reached_model, &self.options.label);
+        let detail = failure.logged.as_deref().unwrap_or(answer);
+        let answered = (self.received_output || self.options.answer_optional) && acp_gemini::is_empty_output(detail);
+        Some(GeminiEnd { kept: kept.to_string(), failure: (!answered).then_some(failure) })
+    }
+
+    /// `silentFailure`: the cause of a silent turn that only the log of the agent has.
+    pub fn silent_failure(&self, since: std::time::SystemTime) -> Option<Failure> {
+        let reached_model = !self.text.is_empty() || self.reasoned || !self.tool_names.is_empty();
+        self.gemini.as_ref()?.silent_failure(self.thread(), since, reached_model, &self.options.label)
     }
 
     /// The subagent cards of the client (flavors with `subagentTools` or `childSessionUpdates`).
@@ -197,6 +327,23 @@ impl TurnMapper {
     /// The user stopped the turn (an interrupt was sent).
     pub fn mark_stopped(&mut self) {
         self.stopped = true;
+    }
+
+    /// A message goes to the running turn.
+    pub fn steer_sent(&mut self, message_id: &str) {
+        self.unread_steers.push((message_id.to_string(), false));
+    }
+
+    /// The agent did not take the message.
+    pub fn steer_refused(&mut self, message_id: &str) {
+        self.unread_steers.retain(|(id, _)| id != message_id);
+    }
+
+    /// The agent took the message; what it says from now on is after it read the message.
+    pub fn steer_taken(&mut self, message_id: &str) {
+        for (_, taken) in self.unread_steers.iter_mut().filter(|(id, _)| id == message_id) {
+            *taken = true;
+        }
     }
 
     pub fn take_tool_loop(&mut self) -> bool {
@@ -287,11 +434,78 @@ impl TurnMapper {
             }
             _ => {}
         }
-        if self.completing {
+        if self.completing || self.takes_event_reply(update, kind, &mut out) {
             return out;
+        }
+        if !self.stopped
+            && let Some((attempt, cause)) = retry_update(self.options.flavor, update)
+        {
+            self.retrying = Some(Retrying::Model);
+            out.push(self.progress(model_retry_text(cause, &self.options.label, attempt)));
+        }
+        if !STATE_UPDATES.contains(&kind)
+            && let Some(retrying) = self.retrying.take()
+        {
+            out.push(self.progress(match retrying {
+                Retrying::Agent => text::with_provider(text::RETRY_RECOVERED, &self.options.label),
+                Retrying::Model => text::MODEL_RETRY_RECOVERED.into(),
+            }));
         }
         self.apply_turn_update(update, kind, &mut out);
         out
+    }
+
+    /// `#emitTurnProgress`: a short note about the running turn.
+    fn progress(&self, detail: String) -> Notification {
+        note("codebot/turn-progress", json!({"threadId": self.thread(), "turnId": self.turn(), "detail": detail}))
+    }
+
+    /// Grok `retryNotice`: the agent asks its server again.
+    pub fn retry_noticed(&mut self, notice: &RetryNotice) -> Vec<Notification> {
+        if self.completing || self.stopped {
+            return Vec::new();
+        }
+        self.retrying = Some(Retrying::Agent);
+        vec![self.progress(notice.text(&self.options.label))]
+    }
+
+    /// Copilot `replyEvent`: the agent sends this text next as if it was its answer.
+    pub fn expect_event_reply(&mut self, event: ReplyEvent) {
+        if !self.completing && !self.stopped {
+            self.event_replies.push((event.reply, event.failure));
+        }
+    }
+
+    /// `#isEventReply`: an answer text that is only the agent's note about a retry or a failure is not shown as an answer.
+    /// A failure is shown after all when the agent goes on.
+    fn takes_event_reply(&mut self, update: &Value, kind: &str, out: &mut Vec<Notification>) -> bool {
+        if !STATE_UPDATES.contains(&kind)
+            && let Some((reply, failure)) = self.reply_failure.take()
+        {
+            if self.provider_error.as_deref() == Some(failure.as_str()) {
+                self.provider_error = None;
+            }
+            let chunk = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}});
+            self.apply_turn_update(&chunk, "agent_message_chunk", out);
+        }
+        let shown = (kind == "agent_message_chunk")
+            .then(|| update.get("content"))
+            .flatten()
+            .filter(|content| content.get("type").and_then(Value::as_str) == Some("text"))
+            .and_then(|content| content.get("text"))
+            .and_then(Value::as_str);
+        let Some(at) = shown.and_then(|shown| self.event_replies.iter().position(|(reply, _)| reply == shown)) else { return false };
+        let (reply, failure) = self.event_replies.remove(at);
+        let Some(failure) = failure else {
+            self.retrying = Some(Retrying::Model);
+            self.event_retries += 1;
+            out.push(self.progress(model_retry_text("serverError", &self.options.label, self.event_retries)));
+            return true;
+        };
+        self.received_output = true;
+        self.provider_error.get_or_insert_with(|| failure.clone());
+        self.reply_failure = Some((reply, failure));
+        true
     }
 
     fn compacted(&mut self, out: &mut Vec<Notification>) {
@@ -334,6 +548,9 @@ impl TurnMapper {
 
     fn apply_turn_update(&mut self, update: &Value, kind: &str, out: &mut Vec<Notification>) {
         let flavor = self.options.flavor;
+        if STEER_READ_UPDATES.contains(&kind) {
+            self.unread_steers.retain(|(_, taken)| !taken);
+        }
         if !STATE_UPDATES.contains(&kind) {
             self.answered = true;
         }
@@ -342,6 +559,9 @@ impl TurnMapper {
             .flatten()
             .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
             .map(|c| c.get("text").and_then(Value::as_str).unwrap_or(""));
+        if self.gemini.is_some() && self.takes_retry_notice(kind, content_text, out) {
+            return;
+        }
         if let Some(chunk) = content_text {
             if flavor_regex(flavor, "noiseChunk").is_some_and(|re| re.is_match(chunk)) {
                 return;
@@ -365,6 +585,21 @@ impl TurnMapper {
                 self.failure_cause = Some("network");
                 self.provider_error = Some(text::with_provider(text::ACP_SERVER_LOST, &label));
                 return;
+            }
+            if self.gemini.is_some() {
+                if let Some(message) = acp_gemini::quota_failure(chunk) {
+                    self.received_output = true;
+                    self.failure_cause = Some("usage_limit");
+                    self.provider_error = Some(message);
+                    return;
+                }
+                if acp_gemini::stream_interrupted(chunk) {
+                    self.received_output = true;
+                    self.complete_thought(out);
+                    self.append_thought(js_trim(chunk), out);
+                    self.complete_thought(out);
+                    return;
+                }
             }
             if harness_error_chunk().is_match(chunk) {
                 let error = js_trim(chunk).to_string();
@@ -422,6 +657,50 @@ impl TurnMapper {
         }
     }
 
+    /// `turn.retryNotices`: Gemini asks its server again. The notes are not a part of the answer, only the last ones
+    /// before a failure.
+    fn takes_retry_notice(&mut self, kind: &str, chunk: Option<&str>, out: &mut Vec<Notification>) -> bool {
+        if let Some((chunk, attempt)) = chunk.and_then(|chunk| Some((chunk, acp_gemini::retry_attempt(chunk)?))) {
+            self.retry_notices.push_str(chunk);
+            out.push(self.progress(model_retry_text("serverError", &self.options.label, attempt)));
+            return true;
+        }
+        if !self.retry_notices.is_empty() && !STATE_UPDATES.contains(&kind) {
+            let notices = std::mem::take(&mut self.retry_notices);
+            if chunk.is_some_and(|chunk| acp_gemini::answer_is_failure(&format!("\n{}", chunk.trim_start_matches('\n')))) {
+                self.failure_at.get_or_insert(self.text.len());
+                self.text.push_str(&notices);
+            } else {
+                out.push(self.progress(text::MODEL_RETRY_RECOVERED.into()));
+            }
+        }
+        false
+    }
+
+    /// Holds back a failure, or a tool call as text, that starts with `chunk`. The answer is what was held for a tool
+    /// call that is none.
+    fn hold_failure(&mut self, chunk: &str) -> String {
+        if self.failure_at.is_none()
+            && (acp_gemini::answer_is_failure(chunk) || (self.text.is_empty() && acp_gemini::mcp_load_failure(chunk).is_some()))
+        {
+            self.failure_at = Some(self.text.len());
+        }
+        if self.failure_at.is_some() {
+            return String::new();
+        }
+        if self.tool_text_at.is_none() && acp_gemini::starts_text_tool_call(js_trim_start(chunk)) {
+            self.tool_text_at = Some(self.text.len());
+        } else if self.tool_text_at == Some(0) || (self.tool_text_at.is_none() && self.text.is_empty()) {
+            let message = format!("{}{chunk}", self.text);
+            if acp_gemini::can_become_text_tool_call(js_trim_start(&message)) {
+                self.tool_text_at = Some(0);
+            } else if self.tool_text_at.take().is_some() {
+                return self.text.clone();
+            }
+        }
+        String::new()
+    }
+
     fn message_chunk(&mut self, update: &Value, chunk: &str, out: &mut Vec<Notification>) {
         let flavor = self.options.flavor;
         if self.failure_cause == Some("network") && !js_trim(chunk).is_empty() {
@@ -459,12 +738,22 @@ impl TurnMapper {
         {
             self.text_message_id = Some(id.clone());
         }
-        if !js_trim(chunk).is_empty() {
+        let released = if self.gemini.is_some() { self.hold_failure(&body) } else { String::new() };
+        let held = self.failure_at.is_some() || self.tool_text_at.is_some();
+        if !body.is_empty()
+            && std::mem::take(&mut self.answer_paused)
+            && !self.text.is_empty()
+            && !self.text.ends_with(is_js_space)
+            && !body.starts_with(is_js_space)
+        {
+            body.insert(0, '\n');
+        }
+        if !held && !(js_trim(chunk).is_empty() && js_trim(&released).is_empty()) {
             self.received_output = true;
             self.interrupted_answer = None;
         }
-        if !flavor_flag(flavor, "streamAnswerBeforePromptReturns").is_null() && !body.is_empty() {
-            if self.text.is_empty() {
+        if !flavor_flag(flavor, "streamAnswerBeforePromptReturns").is_null() && !body.is_empty() && !held {
+            if self.text.is_empty() || !released.is_empty() {
                 out.push(note(
                     "item/started",
                     json!({"threadId": self.thread(), "turnId": self.turn(), "item": {"id": self.item_id, "type": "agentMessage", "phase": "final_answer"}}),
@@ -472,14 +761,18 @@ impl TurnMapper {
             }
             out.push(note(
                 "item/agentMessage/delta",
-                json!({"threadId": self.thread(), "turnId": self.turn(), "itemId": self.item_id, "delta": body}),
+                json!({"threadId": self.thread(), "turnId": self.turn(), "itemId": self.item_id, "delta": format!("{released}{body}")}),
             ));
         }
         self.text.push_str(&body);
     }
 
     fn append_thought(&mut self, chunk: &str, out: &mut Vec<Notification>) {
-        if flavor_flag(self.options.flavor, "thoughtsInsideAnswer").is_null() {
+        let resumes =
+            self.gemini.is_some() && !js_trim(&self.text).is_empty() && self.failure_at.is_none() && self.tool_text_at.is_none();
+        if resumes {
+            self.answer_paused = true;
+        } else if flavor_flag(self.options.flavor, "thoughtsInsideAnswer").is_null() {
             self.complete_message("commentary", false, out);
         }
         if !self.thought_started {
@@ -517,6 +810,10 @@ impl TurnMapper {
             }
             self.interrupted_answer = None;
         }
+        if self.gemini.is_some() && self.drops_held_text(phase) {
+            self.end_message();
+            return;
+        }
         if self.text.is_empty() {
             return;
         }
@@ -529,7 +826,37 @@ impl TurnMapper {
         self.end_message();
     }
 
+    /// A tool call as text, and a failure for an empty output after an answer, are no part of the message. The answer:
+    /// nothing of the message stays.
+    fn drops_held_text(&mut self, phase: &str) -> bool {
+        if let Some(at) = self.tool_text_at {
+            if acp_gemini::is_text_tool_call(&self.text[at..]) {
+                self.text.truncate(at);
+                if js_trim(&self.text).is_empty() {
+                    return true;
+                }
+            } else if !js_trim(&self.text[at..]).is_empty() && self.failure_at.is_none() {
+                self.received_output = true;
+                if phase == "commentary" {
+                    self.interrupted_answer = None;
+                }
+            }
+        }
+        if phase == "commentary"
+            && let Some(at) = self.failure_at.filter(|at| *at <= self.text.len())
+            && (self.received_output || self.options.answer_optional)
+            && acp_gemini::is_empty_output(&self.text[at..])
+        {
+            self.text.truncate(at);
+            return self.text.is_empty();
+        }
+        false
+    }
+
     fn end_message(&mut self) {
+        self.failure_at = None;
+        self.tool_text_at = None;
+        self.answer_paused = false;
         self.text.clear();
         self.text_message_id = None;
         self.text_message_start = 0;
@@ -636,18 +963,37 @@ impl TurnMapper {
         let has_diff = content
             .and_then(Value::as_array)
             .is_some_and(|entries| entries.iter().any(|e| e.get("type").and_then(Value::as_str) == Some("diff")));
-        let mut shown = Value::Object(item.clone());
+        let shown = match self.media_kind(&id, update) {
+            Some(kind) => grok_media::item(kind, &item, content),
+            None => Value::Object(item.clone()),
+        };
+        let mut detailed = shown.clone();
         if has_diff {
-            shown["detailContent"] = content.cloned().unwrap_or(Value::Null);
+            detailed["detailContent"] = content.cloned().unwrap_or(Value::Null);
         }
-        params.insert("item".into(), shown);
+        params.insert("item".into(), detailed);
         out.push(note(if done { "item/completed" } else { "item/started" }, Value::Object(params)));
         if done {
-            self.messages.push(Value::Object(item.clone()));
+            self.messages.push(shown);
             self.tool_items.retain(|(k, _)| *k != id);
             self.tool_locations.retain(|(k, _)| *k != id);
+            self.media_kinds.retain(|(k, _)| *k != id);
             self.count_repeated_failure(if reported.as_deref() == Some("failed") { Some(&item) } else { None });
         }
+    }
+
+    /// The kind of file that the call makes (`mediaKinds`): the first updates of a call do not always name it.
+    fn media_kind(&mut self, id: &str, update: &Value) -> Option<Media> {
+        if self.options.flavor != Flavor::Grok {
+            return None;
+        }
+        let held = self.media_kinds.iter().position(|(known, _)| known == id);
+        let kind = grok_media::kind(update).or_else(|| held.map(|at| self.media_kinds[at].1))?;
+        match held {
+            Some(at) => self.media_kinds[at].1 = kind,
+            None => self.media_kinds.push((id.to_string(), kind)),
+        }
+        Some(kind)
     }
 
     fn count_repeated_failure(&mut self, failed: Option<&Map<String, Value>>) {
@@ -759,6 +1105,9 @@ impl TurnMapper {
                 return out;
             }
         }
+        if let Some(end) = self.gemini_end(response) {
+            self.end_with(end);
+        }
         if self.provider_error.is_none()
             && !self.stopped
             && !self.options.answer_optional
@@ -779,6 +1128,19 @@ impl TurnMapper {
         let error = (status == "failed").then(|| TurnError::Text(self.provider_error.clone().unwrap_or(stop)));
         self.complete_turn(status, error, &mut out);
         out
+    }
+
+    fn end_with(&mut self, end: GeminiEnd) {
+        self.retry_notices.clear();
+        self.text = end.kept;
+        let Some(failure) = end.failure else { return };
+        self.diagnostics.extend(failure.logged);
+        self.account_verification = failure.verification;
+        self.account_link = failure.link;
+        self.session_lost = failure.session_lost;
+        self.failed_server = failure.server;
+        self.failure_cause = Some(failure.cause);
+        self.provider_error = Some(failure.message);
     }
 
     /// The OpenCode facts `turnFailure` reads at the end of the turn (model, custom endpoint, saved keys). With
@@ -883,7 +1245,7 @@ impl TurnMapper {
         }
         self.completing = true;
         self.complete_thought(out);
-        let interrupted = self.abandoned && status != "completed";
+        let interrupted = (self.abandoned || self.gemini.is_some()) && status != "completed";
         for (_, mut item) in std::mem::take(&mut self.tool_items) {
             if interrupted {
                 item.insert("status".into(), json!(if status == "failed" { "failed" } else { "interrupted" }));
@@ -894,6 +1256,7 @@ impl TurnMapper {
             }
         }
         self.tool_locations.clear();
+        self.media_kinds.clear();
         if let Some(hook) = &self.subagents {
             out.extend(hook.end_turn(self.turn()));
         }
@@ -907,7 +1270,7 @@ impl TurnMapper {
         {
             let flavor_error = error.as_flavor_error();
             let detail = failure_text(&flavor_error);
-            let shown = if self.options.flavor == Flavor::OpenCode {
+            let mut shown = if self.options.flavor == Flavor::OpenCode {
                 let mut facts = self.opencode.clone().unwrap_or_default();
                 if let Some(account) = &self.opencode_account {
                     account.fill_turn_facts(&mut facts, self.thread());
@@ -924,17 +1287,43 @@ impl TurnMapper {
                 }
                 shown
             } else {
-                turn_failure(self.options.flavor, &flavor_error, &detail, &self.options.label).unwrap_or(detail)
+                let key_limit = matches!(flavor_error, FlavorError::Request(_))
+                    && self.gemini.as_ref().is_some_and(|facts| facts.uses_key);
+                key_limit
+                    .then(|| acp_gemini::saved_key_limit_failure(&detail))
+                    .flatten()
+                    .or_else(|| turn_failure(self.options.flavor, &flavor_error, &detail, &self.options.label))
+                    .unwrap_or_else(|| detail.clone())
             };
+            let mut link = None;
+            if self.gemini.is_some() {
+                let request = matches!(flavor_error, FlavorError::Request(_));
+                let unexplained = if request { shown == detail } else { shown == text::ANTIGRAVITY_TURN_STOPPED };
+                let page = self.account_page.take();
+                if self.account_verification || acp_gemini::needs_verification(&detail) {
+                    link = page.or_else(|| self.account_link.take());
+                    self.failure_cause.get_or_insert("authentication");
+                } else if unexplained && page.is_some() {
+                    link = page;
+                    shown = text::ANTIGRAVITY_VERIFICATION.into();
+                    self.failure_cause = Some("authentication");
+                }
+            }
             let cause = self
                 .failure_cause
                 .unwrap_or_else(|| acp_failure_cause(&flavor_error, self.options.flavor, &shown, &answer));
-            out.push(note(
-                "error",
-                json!({"threadId": self.thread(), "turnId": self.turn(), "message": shown, "causeCode": cause}),
-            ));
+            let mut params = json!({"threadId": self.thread(), "turnId": self.turn(), "message": shown, "causeCode": cause});
+            if let Some(link) = link {
+                params["link"] = json!(link);
+            }
+            out.push(note("error", params));
         }
-        out.push(note("turn/completed", json!({"threadId": self.thread(), "turn": {"id": self.turn(), "status": status}})));
+        let mut turn = json!({"id": self.turn(), "status": status});
+        let unread: Vec<String> = std::mem::take(&mut self.unread_steers).into_iter().map(|(id, _)| id).collect();
+        if !self.stopped && !unread.is_empty() {
+            turn["unreadSteers"] = json!(unread);
+        }
+        out.push(note("turn/completed", json!({"threadId": self.thread(), "turn": turn})));
     }
 
     /// Tool facts a permission request may lack: kind, title, locations and input of an open tool call.

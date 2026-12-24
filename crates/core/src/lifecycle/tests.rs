@@ -56,6 +56,7 @@ struct FakeLaunch {
     starts: AtomicUsize,
     start_takes: Duration,
     fails: bool,
+    address: Mutex<Option<std::net::IpAddr>>,
 }
 
 impl FakeLaunch {
@@ -65,7 +66,12 @@ impl FakeLaunch {
             starts: AtomicUsize::new(0),
             start_takes: Duration::ZERO,
             fails: false,
+            address: Mutex::default(),
         })
+    }
+
+    fn set_address(&self, address: Option<[u8; 4]>) {
+        *self.address.lock().unwrap() = address.map(std::net::IpAddr::from);
     }
 
     fn set_phase(&self, phase: &str) {
@@ -86,6 +92,10 @@ impl HostLaunch for FakeLaunch {
             }
             if self.fails { Err("the account server is down".to_owned()) } else { Ok(()) }
         })
+    }
+
+    fn address(&self) -> Option<std::net::IpAddr> {
+        *self.address.lock().unwrap()
     }
 }
 
@@ -137,12 +147,39 @@ async fn the_host_retry_waits_longer_after_each_start_and_resets_when_online() {
 }
 
 #[tokio::test]
+async fn a_host_that_could_not_start_is_tried_again_when_the_network_is_back() {
+    let host = FakeLaunch::new("error");
+    let (now, clock) = manual_clock();
+    let retry = HostStartRetry::with_clock(host.clone(), clock, host_retry::CHECK_INTERVAL);
+    let starts_at = async |at: u64| {
+        now.store(at, Ordering::SeqCst);
+        retry.tick().await.unwrap();
+        host.starts.load(Ordering::SeqCst)
+    };
+    let mut starts = 0;
+    for at in [0, 10_000, 40_000, 100_000, 220_000, 520_000] {
+        starts += 1;
+        assert_eq!(starts_at(at).await, starts);
+    }
+    assert_eq!(starts_at(530_000).await, 6, "the next try without a network is 10 minutes later");
+    host.set_address(Some([192, 168, 1, 5]));
+    assert_eq!(starts_at(535_000).await, 7, "the network is back");
+    assert_eq!(starts_at(540_000).await, 7);
+    assert_eq!(starts_at(545_000).await, 8, "the delays start again at 10 s");
+    host.set_address(None);
+    assert_eq!(starts_at(550_000).await, 8);
+    host.set_address(Some([192, 168, 1, 5]));
+    assert_eq!(starts_at(555_000).await, 9, "the same address after a time without a network");
+}
+
+#[tokio::test]
 async fn a_failed_host_start_is_an_error_of_the_tick_and_counts_as_a_start() {
     let host = Arc::new(FakeLaunch {
         phase: Mutex::new(Some("error".to_owned())),
         starts: AtomicUsize::new(0),
         start_takes: Duration::ZERO,
         fails: true,
+        address: Mutex::default(),
     });
     let (now, clock) = manual_clock();
     let retry = HostStartRetry::with_clock(host.clone(), clock, host_retry::CHECK_INTERVAL);
@@ -159,6 +196,7 @@ async fn a_tick_while_one_runs_waits_for_it_and_starts_nothing() {
         starts: AtomicUsize::new(0),
         start_takes: Duration::from_millis(100),
         fails: false,
+        address: Mutex::default(),
     });
     let (_now, clock) = manual_clock();
     let retry = HostStartRetry::with_clock(host.clone(), clock, host_retry::CHECK_INTERVAL);
@@ -178,6 +216,7 @@ async fn the_host_retry_timer_ticks_until_stopped_and_stop_waits_for_a_running_s
         starts: AtomicUsize::new(0),
         start_takes: Duration::from_secs(3),
         fails: false,
+        address: Mutex::default(),
     });
     let (now, clock) = manual_clock();
     let retry = HostStartRetry::with_clock(host.clone(), clock, host_retry::CHECK_INTERVAL);

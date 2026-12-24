@@ -1227,6 +1227,11 @@
   gap: var(--codebot-space-2);
 }
 
+.crm-suggestion-title > .crm-card-title {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .crm-suggestion-icon {
   width: var(--codebot-icon-sm);
   height: var(--codebot-icon-sm);
@@ -1660,12 +1665,12 @@
   display: flex;
   max-height: min(360px, 50vh);
   flex-direction: column;
-  gap: var(--codebot-space-1);
+  gap: var(--codebot-space-3);
   overflow-y: auto;
 }
 
 .crm-access-agent {
-  display: inline-flex;
+  display: flex;
   min-width: 0;
   align-items: center;
   gap: var(--codebot-space-2);

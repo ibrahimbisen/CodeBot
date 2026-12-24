@@ -7,7 +7,7 @@
 //! Files and terminals: the TS client declares `fs.readTextFile = false`, `fs.writeTextFile = false`
 //! and `terminal = false` in its client capabilities (see `acp.rs` `initialize`), so agents never
 //! call them; there is nothing to port. Auto-allow of CodeBot's own bridge tools and confined
-//! commands needs the thread's tool list and stays with the caller (`TS: callsBridgeTool`).
+//! commands needs the thread's tool list and stays with the caller (`permission_step` of the facade).
 
 use std::collections::HashSet;
 

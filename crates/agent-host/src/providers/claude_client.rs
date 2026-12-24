@@ -129,7 +129,7 @@ impl ClaudeRuntimeClient {
         api_key: Option<String>,
     ) -> Self {
         let environment: EnvironmentSource = Arc::new(move || environment.clone());
-        Self::with_switches(cli, request_timeout, environment, api_key, Arc::new(|| false), Arc::new(|| false), None, super::no_user_mcp(), None)
+        Self::with_switches(cli, request_timeout, environment, api_key, Arc::new(|| false), Arc::new(|| false), None, super::no_user_mcp(), None, Vec::new())
     }
 
     pub fn with_switches(
@@ -142,6 +142,7 @@ impl ClaudeRuntimeClient {
         mcp: Option<Arc<dyn McpServerSource>>,
         user_mcp: super::ClaudeUserMcpSource,
         gate: Option<Arc<dyn super::ExternalToolGate>>,
+        launch_arguments: Vec<String>,
     ) -> Self {
         let host = Arc::new(Host { request_timeout, environment, api_key, user_setup, chrome, mcp, user_mcp, gate });
         let source = match cli.source {
@@ -153,7 +154,7 @@ impl ClaudeRuntimeClient {
             version: cli.version.clone(),
             source,
             launch_path: cli.launch_path.clone(),
-            launch_arguments: Vec::new(),
+            launch_arguments,
         };
         let (client, events) = ClaudeAgentClient::new(host, info);
         Self { client, events: Mutex::new(Some(events)), stopping: Arc::default() }
@@ -171,6 +172,7 @@ impl ClaudeRuntimeClient {
             context.mcp_servers(),
             context.claude_user_mcp(),
             context.external_tool_gate(),
+            context.launch_arguments(),
         )
     }
 }
@@ -294,6 +296,10 @@ impl RuntimeClient for ClaudeRuntimeClient {
 
     fn image_input(&self, _external_thread_id: &str) -> bool {
         codebot_claude::agent::IMAGE_INPUT
+    }
+
+    fn structured_output(&self) -> bool {
+        true
     }
 
     async fn holds_background_work(&self, thread_id: &str) -> Result<bool, ClientFailure> {

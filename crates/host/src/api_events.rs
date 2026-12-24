@@ -201,6 +201,7 @@ fn optional_event_capability(kind: &str) -> Option<&'static str> {
         "routine-flows-changed" => "routine-flows-v1",
         "skills-changed" => "skills-events-v1",
         "usage-credits-changed" => "usage-credits-v1",
+        "vault-changed" => "vault-v1",
         "workflows-changed" => "workflows-v1",
         "workflow-folders-changed" => "workflow-folders-v1",
         _ => return None,
@@ -346,17 +347,18 @@ impl Inner {
         tokio::spawn(async move { inner.run_events(socket, token, member_id, protocol).await });
     }
 
-    /// A change of a share, of a project or of the agents of a project: each member gets the agents that they may see now
-    /// and a new runtime snapshot. The filters read the shares at each event, so nothing is cached per connection; this
-    /// is what tells a client who showed more before.
+    /// A change of a share, of a project or of the agents of a project: each member gets the agents and the browser tabs
+    /// that they may see now and a new runtime snapshot. The filters read the shares at each event, so nothing is cached
+    /// per connection; this is what tells a client who showed more before.
     fn start_access_refresh(self: &Arc<Self>) {
         let inner = Arc::downgrade(self);
         self.routes.on_access_change(Box::new(move || {
-            let Some(inner) = inner.upgrade() else { return };
-            if inner.events.is_empty() {
-                return;
-            }
-            tokio::spawn(async move {
+            let (Some(inner), Ok(runtime)) = (inner.upgrade(), tokio::runtime::Handle::try_current()) else { return };
+            runtime.spawn(async move {
+                inner.refresh_browser_access().await;
+                if inner.events.is_empty() {
+                    return;
+                }
                 let agents = inner.routes.learn_agents().await;
                 inner.broadcast_agent_event(&json!({ "type": "agents-changed", "agents": agents }), None);
                 let ids: Vec<u64> = inner.events.lock().iter().map(|client| client.id).collect();
@@ -1097,6 +1099,13 @@ mod tests {
     }
 
     #[test]
+    fn a_joined_computer_that_reads_the_vault_hears_its_changes() {
+        let changed = json!({ "type": "vault-changed" });
+        assert_eq!(sent(&changed, &["vault-v1"]), Some(changed.clone()));
+        assert_eq!(sent(&changed, &[]), None);
+    }
+
+    #[test]
     fn a_joined_client_gets_the_state_of_a_thread() {
         let running = sent(&tasks_changed("running", Value::Null), &["open-providers-v1", TASKS_CAPABILITY]).expect("an event");
         assert_eq!(running["type"], json!("agent-tasks-changed"));
@@ -1239,7 +1248,6 @@ mod tests {
             "codebot-credits-changed",
             "sidebar-pins-changed",
             "subagent-failed",
-            "vault-changed",
         ];
         assert_eq!(dropped, by_design, "an event type of the scope rules that the encoder drops, and that no route sends by itself");
     }

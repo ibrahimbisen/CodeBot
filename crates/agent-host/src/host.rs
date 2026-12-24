@@ -201,6 +201,7 @@ pub struct AgentHost {
     delivery: crate::delivery::Delivery,
     goals: crate::goals::Goals,
     checkers: crate::checkers::Checkers,
+    routine_flows: crate::routine_flows::RoutineFlows,
     /// The first renderer call asked for the start ([`HostHooks::start_on_first_call`]).
     start_requested: std::sync::atomic::AtomicBool,
     /// The chain of `CustomEndpoints` (`#endpoints.runExclusive`): a custom endpoint change and the switch that turns
@@ -300,6 +301,7 @@ impl AgentHost {
             delivery: crate::delivery::Delivery::default(),
             goals: crate::goals::Goals::default(),
             checkers: crate::checkers::Checkers::default(),
+            routine_flows: crate::routine_flows::RoutineFlows::default(),
             start_requested: std::sync::atomic::AtomicBool::new(false),
             endpoints: crate::custom_endpoints::CustomEndpoints::default(),
             step_details,
@@ -579,6 +581,10 @@ impl AgentHost {
 
     pub fn checkers(&self) -> &crate::checkers::Checkers {
         &self.checkers
+    }
+
+    pub fn routine_flows(&self) -> &crate::routine_flows::RoutineFlows {
+        &self.routine_flows
     }
 
     pub fn goals(&self) -> &crate::goals::Goals {

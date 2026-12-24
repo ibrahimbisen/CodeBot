@@ -560,7 +560,7 @@ mod tests {
         let refused = call(&groups, "shared:delete-table", json!({ "name": "t" })).await.unwrap().unwrap_err();
         assert_eq!(refused.message, "Shared data is managed on the computer that runs these agents.");
         remote.capabilities.lock().unwrap().push(SHARED_TABLES_CAPABILITY);
-        let table = json!({ "name": "t", "ownerAgentId": null, "rowCount": 3 });
+        let table = json!({ "name": "t".repeat(100), "ownerAgentId": null, "rowCount": 3 });
         remote.answer(SHARED_TABLES_LIST, json!([table]));
         assert_eq!(call(&groups, "shared:list-tables", Value::Null).await.unwrap().unwrap(), json!([table]));
         call(&groups, "shared:delete-table", json!({ "name": "t" })).await.unwrap().unwrap();

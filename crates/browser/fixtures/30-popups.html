@@ -8,6 +8,9 @@ body { margin: 0; font: 14px sans-serif; }
 #made { left: 350px; top: 10px; }
 #label { left: 520px; top: 10px; }
 #zone { left: 690px; top: 10px; border: 1px solid gray; }
+#link { left: 860px; top: 10px; }
+#field { left: 10px; top: 200px; }
+#own { left: 180px; top: 200px; }
 #frame { left: 10px; top: 250px; width: 700px; height: 300px; border: 0; }
 [hidden] { display: none; }
 </style>
@@ -19,6 +22,9 @@ body { margin: 0; font: 14px sans-serif; }
 <button id=made class=box>Add files</button>
 <label id=label class=box>Add one<input id=one type=file hidden></label>
 <div id=zone class=box>Drop files here</div>
+<a id=link class=box href="/next.html"><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" width=30 height=30 alt="Dot"></a>
+<input id=field class=box value="words" aria-label="Field">
+<div id=own class=box>Own menu</div>
 <iframe id=frame class=box title="Other origin"></iframe>
 <script>
 window.__log = [];
@@ -37,6 +43,7 @@ document.getElementById('made').onclick = () => {
   input.click();
 };
 document.getElementById('one').onchange = (e) => window.__log.push('one:' + names(e.target.files));
+document.getElementById('own').oncontextmenu = (e) => e.preventDefault();
 const zone = document.getElementById('zone');
 zone.ondragover = (e) => e.preventDefault();
 zone.ondrop = (e) => {

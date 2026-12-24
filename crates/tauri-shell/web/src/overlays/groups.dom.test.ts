@@ -53,6 +53,8 @@ describe("overlay groups of the Tauri shell", () => {
     expect(isOverlaySurface("dynamic-island")).toBe(true);
     expect(isOverlaySurface("agent-dock")).toBe(true);
     expect(isOverlaySurface("browser-pip")).toBe(true);
+    expect(isOverlaySurface("computer-use-highlight")).toBe(true);
+    expect(isOverlaySurface("computer-use-permission-help")).toBe(true);
     expect(isOverlaySurface("browser-dock")).toBe(false);
     expect(isOverlaySurface(null)).toBe(false);
   });

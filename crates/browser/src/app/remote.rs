@@ -76,7 +76,7 @@ const MENU_SCRIPT: &str = r#"(x, y) => {
 const MENU_URL_LIMIT: usize = 2_048;
 
 /// `browserContextMenuItems` and `viewContextMenu`: the items of the menu, with the link and the image address.
-fn context_menu(found: &Value) -> Value {
+pub(super) fn context_menu(found: &Value) -> Value {
     let address = |name: &str| found[name].as_str().filter(|url| !url.is_empty() && js_len(url) <= MENU_URL_LIMIT).map(str::to_string);
     let (link, image) = (address("link"), address("image"));
     let selection = found["selection"] == json!(true);

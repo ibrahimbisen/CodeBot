@@ -3,14 +3,13 @@
 //! `normalizeAccountUsage` (`src/backend/agent/account-usage.ts`) and `UsageReadGate`
 //! (`src/backend/agent/usage-read-gate.ts`).
 //!
-//! Not here (each answers as a runtime without the part): the person accounts (`#accountLimits`, `usageFor`: the host
-//! has no `ProviderAccounts`), the temporary client that reads a released CLI's usage (`#readReleasedUsage`), the Codex
-//! route read (`readCodexRoutesToOpenai`: the usage is read as for a ChatGPT route), the reset credits
-//! (`rateLimitResetCredits`), and the Cursor read (`readCursorUsage`: no Rust port, so Cursor has no own reading).
-//! The limits of the unscoped read come back in picker order (TS: the order the reads finish).
+//! Not here: the Codex route read (`readCodexRoutesToOpenai`: the usage is read as for a ChatGPT route). The limits of
+//! the unscoped read come back in picker order (TS: the order the reads finish).
 use super::{ProviderError, ProviderRuntime, lock};
-use crate::providers::client::ClientFailure;
+use crate::providers::cli::CliInfo;
+use crate::providers::client::{ClientFailure, ClientHandle};
 use crate::providers::{BoxFuture, drivers};
+use codebot_providers::usage_groups::{group_for_model, models_of_group};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -308,8 +307,9 @@ impl UsageReadGate {
 
 // ---------------------------------------------------------------- own reads
 
-/// The direct usage reads of the providers that have no client for it (OpenCode Go, Kimi: `readOpenCodeGoUsage`,
-/// `readKimiUsage`). `None` means no reader for the provider. The app reads the network; tests give fakes.
+/// The direct usage reads of the providers that have no client for it (OpenCode Go, Kimi, Cursor:
+/// `readOpenCodeGoUsage`, `readKimiUsage`, `readCursorUsage`). `None` means no reader for the provider. The app reads
+/// the network; tests give fakes.
 pub trait OwnUsageReads: Send + Sync {
     /// The raw `account/rateLimits/read` answer.
     fn read(&self, request: OwnUsageRequest) -> Option<BoxFuture<Result<Value, String>>>;
@@ -347,6 +347,10 @@ impl OwnUsageReads for NetworkUsageReads {
                     &codebot_providers::kimi::FetchHttp,
                 )
             }),
+            "cursor" => Box::new(move || {
+                let env = std::env::vars().collect();
+                codebot_providers::cursor_usage::CursorAccount::default().read_rate_limits_in(&env, request.home.as_ref())
+            }),
             _ => return None,
         };
         Some(Box::pin(async move {
@@ -374,6 +378,14 @@ pub struct UsageState {
     own_reset_credits: HashMap<String, Option<f64>>,
     /// `#creditsAvailable`: the last `creditsAvailable` of each provider, to send `usage-credits-changed` on a change.
     credits_available: HashMap<String, Value>,
+    released: HashMap<(String, String), Arc<ReleasedReading>>,
+}
+
+/// `#releasedUsage`: the last reading for one model of a provider that has no running process, and its pace.
+#[derive(Default)]
+struct ReleasedReading {
+    gate: UsageReadGate,
+    usage: Mutex<Option<Value>>,
 }
 
 /// `USAGE_RESET_PROVIDERS`.
@@ -454,6 +466,45 @@ fn timed_out() -> ProviderError {
     ProviderError::Other("Usage read timed out.".into())
 }
 
+pub(super) fn no_limits() -> Value {
+    json!({ "limits": [] })
+}
+
+/// The raw answer of `account/rateLimits/read` for the model.
+pub(super) async fn read_rate_limits(client: &ClientHandle, provider: &str, model: Option<&str>) -> Result<Value, ProviderError> {
+    let params = match model {
+        _ if provider == "codex" => Value::Null,
+        Some(model) => json!({ "model": model }),
+        None => json!({}),
+    };
+    match tokio::time::timeout(ACCOUNT_USAGE_READ_TIMEOUT, client.client.request("account/rateLimits/read", params, None)).await {
+        Ok(result) => result.map_err(ProviderError::Client),
+        Err(_) => Err(timed_out()),
+    }
+}
+
+pub(super) fn usage_of_client(rate_limits: &Value, provider: &str, model: Option<&str>) -> Value {
+    normalize_account_usage(rate_limits, model.filter(|_| provider == "codex"))
+}
+
+/// The groups of the limit have own windows for some models.
+pub(super) fn names_models(limit: &Value) -> bool {
+    limit.get("groups").and_then(Value::as_array).is_some_and(|groups| groups.iter().any(|group| models_of_group(group).next().is_some()))
+}
+
+/// `usageQuotaForModel(limit, model)`: the limit with the windows that count for the model; `None`: it has none for it.
+pub(super) fn limit_for_model(limit: &Value, model: &str) -> Option<Value> {
+    if model.is_empty() || !names_models(limit) {
+        return Some(limit.clone());
+    }
+    let group = group_for_model(limit["groups"].as_array()?, model)?;
+    let mut limit = limit.clone();
+    for key in ["primary", "secondary"] {
+        limit[key] = group[key].clone();
+    }
+    Some(limit)
+}
+
 impl ProviderRuntime {
     fn usage_gate(&self, provider: &str) -> Arc<UsageReadGate> {
         Arc::clone(lock(&self.usage).gates.entry(provider.to_string()).or_default())
@@ -493,6 +544,8 @@ impl ProviderRuntime {
         state.last.remove(provider);
         state.read_failed.remove(provider);
         state.sign_in_needed.remove(provider);
+        state.own_reset_credits.remove(provider);
+        state.released.retain(|(item, _), _| item != provider);
         *state.forgets.entry(provider.to_string()).or_default() += 1;
     }
 
@@ -547,23 +600,13 @@ impl ProviderRuntime {
         emit: bool,
     ) -> Result<Value, ProviderError> {
         let handle = self.state().client(provider).ok_or_else(|| ProviderError::Other("The provider has no client.".into()))?;
-        let params = if provider == "codex" { Value::Null } else { json!({ "model": model }) };
-        let params = if params.get("model").is_some_and(Value::is_null) { json!({}) } else { params };
-        let rate_limits = match tokio::time::timeout(
-            ACCOUNT_USAGE_READ_TIMEOUT,
-            handle.client.request("account/rateLimits/read", params, None),
-        )
-        .await
-        {
-            Ok(result) => result.map_err(ProviderError::Client)?,
-            Err(_) => return Err(timed_out()),
-        };
+        let rate_limits = read_rate_limits(&handle, provider, model).await?;
         let current = self.state().client(provider).is_some_and(|now| now.id == handle.id);
         if current && let Some(credits) = rate_limits.get("rateLimitResetCredits") {
             let available = credits.get("availableCount").and_then(Value::as_f64);
             lock(&self.usage).own_reset_credits.insert(provider.to_string(), available);
         }
-        let usage = normalize_account_usage(&rate_limits, if provider == "codex" { model } else { None });
+        let usage = usage_of_client(&rate_limits, provider, model);
         self.note_credits(provider, usage["limits"].as_array().and_then(|limits| limits.iter().find(|limit| limit["id"] == provider)));
         if current && model.map(str::to_string) == default_usage_model(provider) {
             self.keep_usage(provider, &usage);
@@ -720,15 +763,53 @@ impl ProviderRuntime {
     }
 
     async fn read_scoped_usage(&self, scope: &UsageScope) -> Result<Value, ProviderError> {
-        if !covers_model(&scope.provider, &scope.model) {
-            return Ok(json!({ "limits": [] }));
+        let UsageScope { provider, model, account_id } = scope;
+        if !covers_model(provider, model) {
+            return Ok(no_limits());
         }
-        // The added accounts (`ProviderAccounts.usageFor`) and the released CLI are not in the host.
-        if !self.state().has_client(&scope.provider) {
-            return Ok(json!({ "limits": [] }));
+        if let Some(account) = self.stored_account(provider, account_id.as_deref()) {
+            return self.account_usage_for(&account, model).await;
         }
-        let gate = self.usage_gate(&scope.provider);
-        gate.unless_waiting(self.refresh_usage(&scope.provider, Some(&scope.model), false), || json!({ "limits": [] })).await
+        let gate = self.usage_gate(provider);
+        if self.state().has_client(provider) {
+            return gate.unless_waiting(self.refresh_usage(provider, Some(model), false), no_limits).await;
+        }
+        let Some(cli) = self.released_usage_cli(provider) else { return Ok(no_limits()) };
+        gate.unless_waiting(self.read_released_usage(provider, model, &cli), no_limits).await
+    }
+
+    /// `#releasedUsageCli(provider)`: the CLI that can read the usage while the provider has no process.
+    fn released_usage_cli(&self, provider: &str) -> Option<CliInfo> {
+        if !drivers::reports_usage(provider)
+            || !super::accounts::usage_stays_in_session(provider)
+            || lock(&self.usage).unreported.contains(provider)
+        {
+            return None;
+        }
+        let state = self.state();
+        let account_type = state.accounts.get(provider).and_then(|account| account.get("type")).and_then(Value::as_str);
+        let pays_per_use = provider == "codex" && matches!(account_type, Some("apiKey" | CODEX_MODEL_PROVIDER_ACCOUNT_TYPE));
+        if pays_per_use || !state.released.contains(provider) || state.has_client(provider) {
+            return None;
+        }
+        state.cli.get(provider).cloned()
+    }
+
+    /// `#pacedReleasedUsage` and `#readReleasedUsage`: a process that runs only for this read.
+    async fn read_released_usage(&self, provider: &str, model: &str, cli: &CliInfo) -> Result<Value, ProviderError> {
+        let key = (provider.to_string(), model.to_string());
+        let paced = Arc::clone(lock(&self.usage).released.entry(key).or_default());
+        let read = async {
+            let (client, _) = self.authenticate_client(provider, cli, None).await?;
+            let rate_limits = read_rate_limits(&client, provider, Some(model)).await;
+            client.client.stop().await;
+            self.hooks().on_client_stopped(&client).await;
+            let usage = usage_of_client(&rate_limits?, provider, Some(model));
+            *lock(&paced.usage) = Some(usage.clone());
+            Ok(Some(usage))
+        };
+        let usage = paced.gate.run(read, || lock(&paced.usage).clone(), |_| false).await?;
+        Ok(usage.unwrap_or_else(no_limits))
     }
 
     async fn read_all_usage(&self, only: Option<&str>) -> Value {
@@ -827,7 +908,7 @@ impl ProviderRuntime {
             provider.clone()
         };
         let Some(pushed) = pushed_usage_limit(&provider, params) else { return };
-        let mut noted = None;
+        let noted;
         let limits = {
             let mut usage = lock(&self.usage);
             let kept = usage.last.get(&provider).cloned();

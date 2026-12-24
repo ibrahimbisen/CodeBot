@@ -5,11 +5,10 @@
 //! - `memory.*`: `MemoryHold` with no host memory monitor (`memory-hold.ts` with `memory: null`): every agent may
 //!   drain, a reservation is nothing, the turn limit is the chosen one (option source `turnLimit`) or none.
 //! - `routines.mayDrain` (`RoutineScheduler`, REV-BD): no routine deletion runs.
-//! - `channels.*` and `messaging.*` of a delivery (AGENT-TASKS): the scheduler asks them for every delivery, as
-//!   `drain-scheduler.ts` does of its channel and messaging services, which answer nothing for a delivery that is
-//!   not theirs (`prepare` and `accepted` of a plain agent message). Without an answer a plain message failed to start
-//!   in the packaged app ("The app has no port channels.prepare."). The channel and messaging deliveries themselves
-//!   are not ported: the stand-ins give them no execution (the scheduler interrupts such a delivery).
+//!
+//! `channels.*` ([`crate::channels::delivery`]) and `messaging.*` ([`crate::messaging_threads`]) are asked for every
+//! delivery, as `drain-scheduler.ts` does of its channel and messaging services, which answer nothing for a delivery that
+//! is not theirs.
 //!
 //! A stand-in is set only for a port with no answer yet, at the end of `engine_routes::install`; the owner's answer
 //! replaces it (a later answer replaces an earlier one).
@@ -67,9 +66,20 @@ pub(super) fn register_ports(host: &Arc<AgentHost>) {
     }));
     ports.answer("drain", "channels.accepted", super::port_now(&weak, |host, request| {
         let id = request.arg(0).as_str().unwrap_or_default().to_string();
+        let session = request.arg(1).as_str().unwrap_or_default().to_string();
         let turn = request.arg(2).as_str().unwrap_or_default().to_string();
-        crate::channels::delivery::accepted(host, &id, &turn).map_err(|e| e.message)?;
+        crate::channels::delivery::accepted(host, &id, &session, &turn).map_err(|e| e.message)?;
         Ok(Value::Null)
+    }));
+    ports.answer("drain", "channels.delta", super::port_now(&weak, |host, request| {
+        Ok(crate::channels::delivery::delta(host, request.arg(0).as_str().unwrap_or_default()))
+    }));
+    ports.answer("drain", "channels.sendsDelta", super::port_now(&weak, |host, request| {
+        let (delivery, session) = (request.arg(0).as_str().unwrap_or_default(), request.arg(1).as_str().unwrap_or_default());
+        Ok(json!(crate::channels::delivery::sends_delta(host, delivery, session)))
+    }));
+    ports.answer("drain", "channels.resumesAfterSubtasks", super::port_now(&weak, |host, request| {
+        Ok(json!(crate::channels::delivery::resumes_after_subtasks(host, request.arg(0).as_str().unwrap_or_default())))
     }));
     ports.answer("drain", "channels.deliveryFailed", super::port_now(&weak, |host, request| {
         let id = request.arg(0).as_str().unwrap_or_default().to_string();
@@ -95,18 +105,6 @@ pub(super) fn register_ports(host: &Arc<AgentHost>) {
     stand_in("memory.reserveTurn", || Value::Null);
     stand_in("memory.releaseTurn", || Value::Null);
     stand_in("routines.mayDrain", || json!(true));
-    for name in [
-        "channels.prepare",
-        "channels.accepted",
-        "channels.deliveryFailed",
-        "channels.deliveryUncertain",
-        "channels.delta",
-    ] {
-        stand_in(name, || Value::Null);
-    }
-    for name in ["channels.resumesAfterSubtasks", "channels.sendsDelta"] {
-        stand_in(name, || json!(false));
-    }
     if missing("memory.turnLimit") {
         ports.answer("drain", "memory.turnLimit", super::port_now(&weak, |host, _| Ok(chosen_turn_limit(host))));
     }

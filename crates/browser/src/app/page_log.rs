@@ -119,7 +119,12 @@ pub(super) fn page_message(method: &str, event: &Value) -> Option<PageMessage> {
         "Log.entryAdded" => log_message(event),
         _ => return None,
     };
-    (!message.text.trim().is_empty()).then_some(message)
+    (!message.text.trim().is_empty() && !is_missing_site_icon(&message)).then_some(message)
+}
+
+fn is_missing_site_icon(message: &PageMessage) -> bool {
+    let url = message.url.as_deref().and_then(|url| url::Url::parse(url).ok());
+    message.kind == "network" && url.is_some_and(|url| url.path() == "/favicon.ico")
 }
 
 fn plain_url(url: &str) -> Option<String> {
@@ -135,7 +140,7 @@ impl BrowserApp {
     pub(super) fn page_said(&self, tab_id: &str, message: PageMessage) {
         let held = {
             let s = lock(&self.state);
-            s.takeover.contains(tab_id) || s.user_control.contains(tab_id)
+            s.takeover.contains_key(tab_id) || s.user_control.contains_key(tab_id)
         };
         if !held {
             self.note_page(tab_id, message);
@@ -241,6 +246,8 @@ mod tests {
         assert_eq!(page_message("Runtime.exceptionThrown", &thrown).unwrap().text, "Uncaught TypeError: x is not a function");
         let failed = json!({ "entry": { "source": "network", "level": "error", "text": "Failed to load resource", "url": "https://a.test/x" } });
         assert_eq!(page_message("Log.entryAdded", &failed).unwrap().kind, "network");
+        let icon = json!({ "entry": { "source": "network", "level": "error", "text": "Failed to load resource", "url": "https://a.test/favicon.ico" } });
+        assert!(page_message("Log.entryAdded", &icon).is_none(), "the browser asks for the icon, not the page");
         assert!(page_message("Page.loadEventFired", &json!({})).is_none());
     }
 }

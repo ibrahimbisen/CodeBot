@@ -94,6 +94,8 @@ pub trait ProviderHooks: Send + Sync {
     }
     /// `releasePersonWaits(provider)`: the questions that wait for the user leave their turns.
     fn release_person_waits(&self, _provider: &str) {}
+    /// `endDroppedTurns(provider)`: the turns that the app shows as working and that the provider does not run end.
+    fn end_dropped_turns(&self, _provider: &str) {}
     fn is_stopping(&self) -> bool {
         false
     }
@@ -187,6 +189,18 @@ pub trait ProviderContext: Send + Sync {
     /// `credentials.accountKeys.set(provider, accountId, key)`: `None` removes the key.
     fn set_account_key(&self, _provider: &str, _account_id: &str, _key: Option<&str>) -> Result<(), String> {
         Err("This part of the app is not ready yet.".to_owned())
+    }
+    /// `host.instance(provider, accountId)`: the setup of an added account, `None` when the user gave it none.
+    fn account_setup(&self, _provider: &str, _account_id: &str) -> Option<AccountSetup> {
+        None
+    }
+    /// `host.instanceRemoved(provider, accountId)`: the setup of a removed account and its saved values go too.
+    fn account_removed(&self, _provider: &str, _account_id: &str) -> BoxFuture<()> {
+        Box::pin(async {})
+    }
+    /// `cli.launchArguments`: the user's arguments for the CLI of the account that this client runs for.
+    fn launch_arguments(&self) -> Vec<String> {
+        Vec::new()
     }
     /// `context.claudeUserSetup`: the "Use my Claude Code setup" switch. The client calls it at each turn, so a change
     /// applies to the next turn. Off until the app answers (the default of the setting).
@@ -318,6 +332,16 @@ pub trait ProviderContext: Send + Sync {
     }
 }
 
+/// `ProviderInstanceLaunch`: the setup that the user gave an added account (Settings > Providers). The revision changes
+/// when the user saves it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccountSetup {
+    pub variables: Vec<(String, String)>,
+    pub cli_path: Option<String>,
+    pub launch_arguments: Vec<String>,
+    pub revision: String,
+}
+
 /// The context of an agent's own confined process: the context of the shared process (or of the agent's account)
 /// with the agent's confinement.
 pub struct ConfinedContext {
@@ -349,6 +373,15 @@ impl ProviderContext for ConfinedContext {
     }
     fn set_account_key(&self, provider: &str, account_id: &str, key: Option<&str>) -> Result<(), String> {
         self.inner.set_account_key(provider, account_id, key)
+    }
+    fn account_setup(&self, provider: &str, account_id: &str) -> Option<AccountSetup> {
+        self.inner.account_setup(provider, account_id)
+    }
+    fn account_removed(&self, provider: &str, account_id: &str) -> BoxFuture<()> {
+        self.inner.account_removed(provider, account_id)
+    }
+    fn launch_arguments(&self) -> Vec<String> {
+        self.inner.launch_arguments()
     }
     fn claude_user_setup(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         self.inner.claude_user_setup()
@@ -548,6 +581,18 @@ pub trait ClientFactory: Send + Sync {
     ) -> Result<Arc<dyn RuntimeClient>, String> {
         self.create(provider, cli, request_timeout, context)
     }
+
+    /// `driver.createMediaClient ?? driver.createProfileClient`: the client of a one-shot turn that makes a picture or
+    /// a video.
+    fn create_media(
+        &self,
+        provider: &str,
+        cli: &cli::CliInfo,
+        request_timeout: Duration,
+        context: &dyn ProviderContext,
+    ) -> Result<Arc<dyn RuntimeClient>, String> {
+        self.create_profile(provider, cli, request_timeout, context)
+    }
 }
 
 /// The clients of the Rust provider crates: Codex (`codebot_providers::codex`) and the providers that TS sends to the
@@ -574,6 +619,7 @@ impl ClientFactory for DriverFactory {
                 config.extra_env.extend(context.account_environment());
                 config.extra_env.extend(variables);
                 config.config_overrides = overrides;
+                config.launch_args = context.launch_arguments();
                 Ok(Arc::new(client::CodexRuntimeClient::new(config)))
             }
             "claude" if claude_client::selected() => {
@@ -618,6 +664,18 @@ impl ClientFactory for DriverFactory {
                 }),
             _ => self.create(provider, cli, request_timeout, context),
         }
+    }
+
+    /// Grok gets a client with only its media tools. Codex turns its other tools off in the thread params.
+    fn create_media(
+        &self,
+        provider: &str,
+        cli: &cli::CliInfo,
+        request_timeout: Duration,
+        context: &dyn ProviderContext,
+    ) -> Result<Arc<dyn RuntimeClient>, String> {
+        let grok = (provider == "grok").then(|| acp_client::create_grok_media(cli, request_timeout, context)).flatten();
+        grok.map_or_else(|| self.create_profile(provider, cli, request_timeout, context), Ok)
     }
 }
 

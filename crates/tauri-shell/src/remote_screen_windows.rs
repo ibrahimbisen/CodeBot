@@ -14,7 +14,6 @@ use screen::{Desktop, Input, Monitor, StreamHandle};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
-const CONFIRM_TIMEOUT: Duration = Duration::from_secs(60);
 const MONITOR_AGE: Duration = Duration::from_secs(2);
 const PROBE_PAUSE: Duration = Duration::from_secs(30);
 const PROBE_WIDTH: u32 = 320;
@@ -356,15 +355,6 @@ impl ScreenPort for WindowsScreen {
     }
 
     fn confirm(&self, who: String) -> BoxFuture<'_, bool> {
-        Box::pin(async move {
-            let request = crate::dialogs::MessageRequest {
-                kind: tauri_plugin_dialog::MessageDialogKind::Warning,
-                title: Some("Remote control".into()),
-                text: format!("{who} wants to see and control this computer. Allow it?"),
-                buttons: vec!["Allow".into(), "Do not allow".into()],
-                cancel_index: 1,
-            };
-            matches!(tokio::time::timeout(CONFIRM_TIMEOUT, crate::dialogs::message(&self.app, &request)).await, Ok(Ok(0)))
-        })
+        Box::pin(async move { crate::features::remote_control::ask(&self.app, &who).await })
     }
 }

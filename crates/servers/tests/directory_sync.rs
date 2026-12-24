@@ -7,7 +7,8 @@ use codebot_servers::manager::{ManagerConfig, RemoteServerManager};
 use codebot_servers::store::TokenCipher;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 struct Cipher;
 impl TokenCipher for Cipher {
@@ -33,6 +34,49 @@ impl CentralAuth for Account {
     }
 }
 
+#[derive(Default)]
+struct SignedIn {
+    lists: AtomicUsize,
+    down: AtomicBool,
+    signed_out: AtomicBool,
+}
+
+#[async_trait]
+impl CentralAuth for SignedIn {
+    async fn has_session(&self) -> bool {
+        !self.signed_out.load(Ordering::SeqCst)
+    }
+
+    async fn list_remote_hosts(&self) -> Result<Vec<Value>, ServiceError> {
+        self.lists.fetch_add(1, Ordering::SeqCst);
+        if self.down.load(Ordering::SeqCst) { Err(ServiceError::new("fetch failed")) } else { Ok(Vec::new()) }
+    }
+}
+
+struct Watched {
+    account: Arc<SignedIn>,
+    manager: RemoteServerManager,
+    _folder: tempfile::TempDir,
+}
+
+impl Watched {
+    async fn start(account: SignedIn) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let account = Arc::new(account);
+        let services = AppServices::default();
+        services.install_account(account.clone());
+        let file = folder.path().join("servers.json");
+        let manager = RemoteServerManager::new(ManagerConfig::new(file, Arc::new(Cipher), services));
+        manager.start_event_connections().await;
+        Self { account, manager, _folder: folder }
+    }
+
+    async fn reads_after(&self, minutes: u64) -> usize {
+        tokio::time::sleep(Duration::from_secs(minutes * 60 + 10)).await;
+        self.account.lists.load(Ordering::SeqCst)
+    }
+}
+
 async fn wait_for(lists: &AtomicUsize, expected: usize) {
     for _ in 0..200 {
         if lists.load(Ordering::SeqCst) >= expected {
@@ -45,7 +89,7 @@ async fn wait_for(lists: &AtomicUsize, expected: usize) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn directory_refresh_fetches_the_hosts_list_and_joins_a_running_one() {
+async fn a_change_during_a_running_read_reads_the_list_one_more_time() {
     let folder = tempfile::tempdir().unwrap();
     let lists = Arc::new(AtomicUsize::new(0));
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
@@ -63,21 +107,51 @@ async fn directory_refresh_fetches_the_hosts_list_and_joins_a_running_one() {
         })
         .keep();
 
-    // Refresh while the first fetch is held: the event goes out twice, the list is fetched once.
     manager.request_directory_refresh();
     wait_for(&lists, 1).await;
     manager.request_directory_refresh();
+    manager.request_directory_refresh();
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert_eq!(lists.load(Ordering::SeqCst), 1);
-    assert_eq!(events.load(Ordering::SeqCst), 2);
+    assert_eq!(events.load(Ordering::SeqCst), 3);
     gate.add_permits(10);
-    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-
-    // After it ended, `invalidateDirectory` refreshes again.
-    manager.invalidate_directory().await;
     wait_for(&lists, 2).await;
     assert_eq!(lists.load(Ordering::SeqCst), 2);
-    assert_eq!(events.load(Ordering::SeqCst), 3);
+
+    manager.invalidate_directory().await;
+    wait_for(&lists, 3).await;
+    assert_eq!(lists.load(Ordering::SeqCst), 3);
+    assert_eq!(events.load(Ordering::SeqCst), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_in_use_reads_the_list_of_computers_again_every_15_minutes() {
+    let app = Watched::start(SignedIn::default()).await;
+    assert_eq!(app.reads_after(0).await, 1);
+    assert_eq!(app.reads_after(10).await, 1);
+    assert_eq!(app.reads_after(10).await, 2);
+    app.manager.set_app_focused(false).await;
+    assert_eq!(app.reads_after(120).await, 2);
+    app.manager.set_app_focused(true).await;
+    assert_eq!(app.reads_after(0).await, 3);
+    app.manager.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_read_of_the_list_is_made_again_after_a_minute() {
+    let app = Watched::start(SignedIn { down: AtomicBool::new(true), ..SignedIn::default() }).await;
+    assert_eq!(app.reads_after(0).await, 1);
+    app.account.down.store(false, Ordering::SeqCst);
+    assert_eq!(app.reads_after(1).await, 2);
+    assert_eq!(app.reads_after(10).await, 2);
+    app.manager.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_without_an_account_does_not_read_the_list() {
+    let app = Watched::start(SignedIn { signed_out: AtomicBool::new(true), ..SignedIn::default() }).await;
+    assert_eq!(app.reads_after(60).await, 0);
+    app.manager.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

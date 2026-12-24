@@ -41,12 +41,16 @@ struct App {
 
 impl TeamAppCalls for App {
     fn call<'a>(&'a self, channel: &'a str, payload: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
-        self.calls.lock().unwrap().push((channel.to_string(), payload));
+        self.calls.lock().unwrap().push((channel.to_string(), payload.clone()));
         let answer = match channel {
             "host-admin:get-agent-memory-limit" => json!({ "limit": 8, "choices": [4, 8, 16] }),
             "host-admin:get-memory-review" => json!({ "interval": 0, "choices": [0, 5, 10] }),
             "host-admin:get-project-scaffold" => json!({ "templateFolder": "/a", "templateCopy": true, "fileMap": false }),
             "host-admin:rotate-host-key" => json!({ "publicKey": "must-not-leave" }),
+            "shared:list-tables" => json!([{ "name": "orders", "ownerAgentId": null, "rowCount": 3 }]),
+            "shared:delete-table" if payload["name"] == "gone" => {
+                return Box::pin(async { Err(ServiceFailure::Failed("There is no table called gone.".into())) });
+            }
             "host-admin:set-agent-memory-limit" => json!({ "limit": 16, "choices": [4, 8, 16] }),
             "host-admin:set-memory-review" => json!({ "interval": 5, "choices": [0, 5, 10] }),
             "host-admin:set-prompt-cache-ttl" => json!({ "ttl": "5m" }),
@@ -106,6 +110,7 @@ async fn host_settings_of_another_computer_reach_the_local_channels() {
         "browser-tab-limit-v1",
         "project-scaffold-v1",
         "host-key-rotation-v1",
+        "shared-tables-v1",
     ] {
         assert!(served.contains(capability), "advertises {capability}");
     }
@@ -178,4 +183,12 @@ async fn host_settings_of_another_computer_reach_the_local_channels() {
     assert_eq!((status, parsed(&body)), (200, json!({ "publicKey": "" })));
     assert_eq!(last(&app).0, "host-admin:rotate-host-key");
     assert!(!body.contains("must-not-leave"));
+
+    let (status, body) = post("/v1/admin/shared-tables/list", json!({})).await;
+    assert_eq!((status, parsed(&body)), (200, json!([{ "name": "orders", "ownerAgentId": null, "rowCount": 3 }])));
+    let (status, body) = post("/v1/admin/shared-tables/delete", json!({ "name": "orders" })).await;
+    assert_eq!((status, parsed(&body)), (200, json!({})));
+    assert_eq!(last(&app), ("shared:delete-table".to_string(), json!({ "name": "orders" })));
+    let (status, body) = post("/v1/admin/shared-tables/delete", json!({ "name": "gone" })).await;
+    assert_eq!((status, parsed(&body)), (409, json!({ "error": "There is no table called gone." })));
 }

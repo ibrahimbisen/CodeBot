@@ -8,22 +8,21 @@ import { installReclaim } from "./reclaim";
 
 const PIP_CONTROLS_HEIGHT = 30;
 
-export const OVERLAY_SURFACES = ["dynamic-island", "agent-dock", "browser-pip"] as const;
+export const OVERLAY_SURFACES = [
+  "dynamic-island",
+  "agent-dock",
+  "browser-pip",
+  "computer-use-highlight",
+  "computer-use-permission-help",
+] as const;
 
 export function isOverlaySurface(surface: string | null): surface is (typeof OVERLAY_SURFACES)[number] {
   return OVERLAY_SURFACES.some((name) => name === surface);
 }
 
-export async function startOverlaySurface(surface: string, root: HTMLElement): Promise<void> {
-  const groups = await overlayGroups();
-  const { createMockCodeBot } = await import("../../../../../src/renderer/src/preview/mock-codebot");
-  const api = createMockCodeBot().api;
-  if (groups) useOverlayGroups(api, groups);
-  if (groups && surface === "agent-dock") {
-    Object.assign(api.agent, groups.agent);
-    Object.assign(api.servers, groups.servers);
-  }
-  window.codebot = api;
+export async function startOverlaySurface(surface: string, root: HTMLElement, app: boolean): Promise<void> {
+  if (app) await import("../../../../../src/preload/index");
+  else await startMock(surface);
   installPointerForward();
   const tauri = window.__TAURI__;
   installReclaim(tauri ? (cmd, args) => tauri.core.invoke(cmd, args) : undefined);
@@ -33,6 +32,18 @@ export async function startOverlaySurface(surface: string, root: HTMLElement): P
   }
   if (surface === "dynamic-island") installIslandContextMenu();
   await import("../../../../../src/renderer/src/helper");
+}
+
+async function startMock(surface: string): Promise<void> {
+  const groups = await overlayGroups();
+  const { createMockCodeBot } = await import("../../../../../src/renderer/src/preview/mock-codebot");
+  const api = createMockCodeBot().api;
+  if (groups) useOverlayGroups(api, groups);
+  if (groups && surface === "agent-dock") {
+    Object.assign(api.agent, groups.agent);
+    Object.assign(api.servers, groups.servers);
+  }
+  window.codebot = api;
 }
 
 /** `context-menu` of the island window (not on editable fields): the native menu with "Hide Dynamic Island". */

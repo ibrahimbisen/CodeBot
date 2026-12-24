@@ -44,7 +44,7 @@ export interface ProviderAccountActions {
 
 /**
  * The accounts that the pool uses, first to last: in the set order, else as listed. The Claude API key is not one of
- * them: it is used only after all of them.
+ * them: it costs money for each request, so only an agent that has it as its account uses it.
  */
 export function poolAccounts<Account extends Pick<ProviderAccountStatus, "id">>(
   accounts: readonly Account[],

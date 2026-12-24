@@ -202,6 +202,19 @@ async fn make_directory(directory: &Path) -> RtcResult<()> {
     builder.create(directory).await.map_err(|error| RtcError::plain(error.to_string()))
 }
 
+/// Removes the files that a crash left in a transfer directory and in its folders of peers. For the start of the app only:
+/// no transfer of an earlier run goes on.
+pub fn remove_left_files(directory: &Path) {
+    for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            remove_left_files(&path);
+        } else if path.extension().is_some_and(|extension| extension == "part" || extension == "outgoing") {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 async fn remove(path: &Path) -> RtcResult<()> {
     match tokio::fs::remove_file(path).await {
         Ok(()) => Ok(()),

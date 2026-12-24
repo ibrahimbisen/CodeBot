@@ -11,6 +11,7 @@
 use crate::js_text::js_trim;
 use crate::turn_lifecycle::util::{ga, gr, gs, iso, is_agent_answer, messages, messages_mut, set, some_text};
 use crate::turn_lifecycle::subagents::{mark_incomplete_media_generation, stop_running_subagents};
+use crate::turn_lifecycle::texts::provider_name;
 use crate::turn_lifecycle::{PortError, TurnError, TurnPorts};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -78,8 +79,7 @@ pub struct BootRecovery {
     orphaned: Vec<String>,
     lost: Vec<String>,
     unreadable: HashSet<String>,
-    provider_names: HashMap<String, String>,
-    project_workspaces: HashMap<String, String>,
+    working_folders: HashMap<String, String>,
 }
 
 impl BootRecovery {
@@ -87,22 +87,14 @@ impl BootRecovery {
         Self::default()
     }
 
-    /// The display name of a provider (`agentProviderDescriptor(provider).displayName`).
-    pub fn set_provider_name(&mut self, provider: &str, name: &str) {
-        self.provider_names.insert(provider.to_string(), name.to_string());
-    }
-
-    /// The project workspace of an agent (`agentProjectContext(agentId)?.workspace`); it replaces the agent's own path.
-    pub fn set_project_workspace(&mut self, agent_id: &str, workspace: Option<&str>) {
-        match workspace {
-            Some(w) => self.project_workspaces.insert(agent_id.to_string(), w.to_string()),
-            None => self.project_workspaces.remove(agent_id),
-        };
+    /// `agentWorkingDirectory(agent)` of each agent; an agent that is not in it works in its own folder.
+    pub fn set_working_folders(&mut self, folders: HashMap<String, String>) {
+        self.working_folders = folders;
     }
 
     fn working_directory(&self, agent: &Value) -> String {
         let id = gs(agent, "id").unwrap_or("");
-        self.project_workspaces.get(id).cloned().unwrap_or_else(|| gs(agent, "workspacePath").unwrap_or("").to_string())
+        self.working_folders.get(id).cloned().unwrap_or_else(|| gs(agent, "workspacePath").unwrap_or("").to_string())
     }
 
     /// The agents plus the execution and task threads that have an own thread id (`threads()`).
@@ -407,8 +399,7 @@ impl BootRecovery {
             Some(t) if !cut && terminal == "interrupted" && has(&self.lost, &delivery_id) && t.turn_id.is_some() && Some(t.thread_id.as_str()) == gs(&t.agent, "threadId") => {
                 let agent_id = gs(&t.agent, "id").unwrap_or("").to_string();
                 if self.person_turn_without_answer(ports, delivery, &agent_id, &t.thread_id, t.turn_id.as_deref().unwrap_or(""), batch)? {
-                    let provider = gs(&t.agent, "provider").unwrap_or("");
-                    let name = self.provider_names.get(provider).cloned().unwrap_or_else(|| provider.to_string());
+                    let name = provider_name(gs(&t.agent, "provider").unwrap_or(""));
                     Some(format!("{name} stopped before it answered. Send the message again."))
                 } else {
                     None

@@ -676,17 +676,18 @@ fn a_cancellation_in_the_middle_of_a_tool_ends_only_the_raced_tools() {
             other_signal.cancel();
             settle().await;
             // `web_search` races the abort: it ends at once, with no answer and no error. The other tool runs to its
-            // end (the TypeScript does not race it) and answers.
+            // end (the TypeScript does not race it), and nobody waits for its answer.
             assert!(client.responses.borrow().is_empty());
             env.release("suggest_marketplace_app");
             settle().await;
-            assert_eq!(answered_ids(&client), vec![json!(2)]);
+            assert!(env.steps.borrow().iter().any(|step| step == "ended:suggest_marketplace_app"));
+            assert!(client.responses.borrow().is_empty());
             env.release("web_search");
         };
         tokio::join!(dispatch::handle(&cx, &search), dispatch::handle(&cx, &other), dispatch::handle(&cx, &kept), driver);
     });
     // The cancelled search never ended its work; the search that was not cancelled answered.
-    assert_eq!(answered_ids(&client), vec![json!(2), json!(3)]);
+    assert_eq!(answered_ids(&client), vec![json!(3)]);
     let steps = env.steps.borrow().clone();
     assert_eq!(steps.iter().filter(|step| *step == "ended:web_search").count(), 1, "{steps:?}");
     assert!(env.errors.borrow().is_empty());

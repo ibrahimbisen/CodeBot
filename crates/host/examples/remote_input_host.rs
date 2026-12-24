@@ -227,6 +227,9 @@ impl ScreenPort for FakeScreen {
         self.inputs.lock().unwrap().push(input);
         Box::pin(async { Ok(()) })
     }
+    fn secure_attention(&self) -> BoxFuture<'_, Result<(), String>> {
+        self.input(String::new(), json!({ "type": "key", "action": "secureAttention" }))
+    }
     fn release_input(&self) {
         self.released.fetch_add(1, Ordering::SeqCst);
     }
@@ -245,6 +248,7 @@ impl ScreenPort for FakeScreen {
 struct Server {
     gateway: Arc<RemoteScreenGateway>,
     screen: Arc<FakeScreen>,
+    computers: Mutex<Vec<(String, String)>>,
 }
 
 fn json_response(value: &Value) -> HttpResponse {
@@ -279,7 +283,9 @@ impl Handler for Server {
             match stream_session_id(&path) {
                 Some(id) => {
                     let mut headers = request.headers.clone();
-                    headers.push(("x-codebot-webrtc-session".into(), "team-1".into()));
+                    if let Some((_, computer)) = self.computers.lock().unwrap().iter().find(|(session, _)| session == id) {
+                        headers.push(("x-codebot-webrtc-session".into(), computer.clone()));
+                    }
                     self.gateway.upgrade(id, &headers)
                 }
                 None => HttpResponse::refused_upgrade(404),
@@ -337,7 +343,8 @@ async fn main() -> Result<(), String> {
     });
     let gateway = RemoteScreenGateway::new(&platform, None);
     gateway.set_port(Arc::clone(&screen) as Arc<dyn ScreenPort>);
-    let server = listen_loopback(Arc::new(Server { gateway: Arc::clone(&gateway), screen }), None).await.map_err(|error| error.to_string())?;
+    let host = Arc::new(Server { gateway: Arc::clone(&gateway), screen, computers: Mutex::default() });
+    let server = listen_loopback(Arc::clone(&host) as Arc<dyn Handler>, None).await.map_err(|error| error.to_string())?;
     let port = server.port();
     let member = MemberSummary {
         id: "m1".into(),
@@ -351,11 +358,14 @@ async fn main() -> Result<(), String> {
         disabled: false,
     };
     let mut ready = Vec::new();
-    for _ in 0..sessions {
+    for number in 1..=sessions {
+        let computer = format!("team-{number}");
         let session = gateway
-            .create_session(&member, "team-1", Some("server".into()), &format!("http://127.0.0.1:{port}"))
+            .create_session(&member, &computer, Some("server".into()), &format!("http://127.0.0.1:{port}"))
             .await
             .map_err(|error| error.message)?;
+        let id = session["id"].as_str().unwrap_or_default().to_string();
+        host.computers.lock().unwrap().push((id, computer));
         ready.push(json!({ "viewer": session["viewerUrl"], "grant": session["viewerGrant"], "id": session["id"] }));
     }
     println!("READY {}", json!({ "port": port, "sessions": ready }));

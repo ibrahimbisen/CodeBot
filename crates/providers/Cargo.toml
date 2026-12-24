@@ -35,6 +35,11 @@ codebot-line-json = { path = "../line-json" }
 # CLIENT: the read-only reads of OpenCode's `opencode.db` (`opencode_usage`). Same version as the other crates.
 rusqlite = { version = "0.43", features = ["bundled"] }
 
+[dev-dependencies]
+# `test-util`: the paused clock of the long turns in `tests/acp_asks.rs`.
+tokio = { version = "1", features = ["test-util"] }
+tempfile = "3"
+
 [[bin]]
 name = "provider-probe"
 path = "src/bin/provider-probe.rs"

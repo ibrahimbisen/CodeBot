@@ -43,13 +43,13 @@ fn refused<T>(key: &str) -> F<T> {
 }
 
 #[derive(Clone)]
-struct Link {
+pub(crate) struct Link {
     id: String,
     routine_id: String,
-    from: String,
-    to: String,
-    instruction: String,
-    created_at: String,
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) instruction: String,
+    pub(crate) created_at: String,
 }
 
 impl Link {
@@ -87,12 +87,12 @@ fn disconnect_schema() -> Z {
     Z::strict(vec![("linkId", text(1, IDENTIFIER))])
 }
 
-fn string<'a>(value: &'a Value, key: &str) -> &'a str {
+pub(crate) fn string<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
 /// One statement of the catalogue (`db:routineextras.q`).
-fn query(host: &Arc<AgentHost>, op: &str, args: Value) -> AgentResult<Value> {
+pub(crate) fn query(host: &Arc<AgentHost>, op: &str, args: Value) -> AgentResult<Value> {
     host.store()?
         .database()
         .with(|db| codebot_db::routine_extras::call(db, "q", &json!({ "op": op, "args": args })))
@@ -105,7 +105,7 @@ fn endpoint(host: &Arc<AgentHost>, method: &str, input: Value) -> AgentResult<Va
 }
 
 /// `linksForRoutines(routineIds)`.
-fn links_for_routines(host: &Arc<AgentHost>, routine_ids: &[String]) -> AgentResult<Vec<Link>> {
+pub(crate) fn links_for_routines(host: &Arc<AgentHost>, routine_ids: &[String]) -> AgentResult<Vec<Link>> {
     if routine_ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -162,7 +162,7 @@ fn owner_routine(host: &Arc<AgentHost>, routine_id: &str) -> AgentResult<Option<
 }
 
 /// `agentsOfRoutine(routineId)`: the owner and every agent of the links, without repeats.
-fn agents_of_routine(host: &Arc<AgentHost>, routine_id: &str) -> AgentResult<Vec<String>> {
+pub(crate) fn agents_of_routine(host: &Arc<AgentHost>, routine_id: &str) -> AgentResult<Vec<String>> {
     let mut agents = Vec::new();
     if let Some(owner) = routine_owner(host, routine_id)? {
         agents.push(owner);
@@ -178,14 +178,14 @@ fn agents_of_routine(host: &Arc<AgentHost>, routine_id: &str) -> AgentResult<Vec
 }
 
 /// `changed(agentIds)`: `routine-flows-changed` for each agent.
-fn changed(host: &Arc<AgentHost>, agent_ids: &[String]) {
+pub(crate) fn changed(host: &Arc<AgentHost>, agent_ids: &[String]) {
     for agent_id in agent_ids {
         host.emit(json!({ "type": "routine-flows-changed", "agentId": agent_id }));
     }
 }
 
 /// `routineFlowDepths(ownerAgentId, links)`.
-fn depths(owner: &str, links: &[Link]) -> HashMap<String, usize> {
+pub(crate) fn depths(owner: &str, links: &[Link]) -> HashMap<String, usize> {
     let mut depth = HashMap::from([(owner.to_string(), 0)]);
     let mut queue = VecDeque::from([owner.to_string()]);
     while let Some(next) = queue.pop_front() {

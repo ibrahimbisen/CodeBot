@@ -33,7 +33,7 @@ pub const RESTART: &str = "/v1/admin/host/restart";
 const REQUESTED_BY_LIMIT: usize = 128;
 /// `HOST_UPDATE_WAITING_FOR_LIMIT`.
 const WAITING_FOR_LIMIT: usize = 16;
-const WAIT_REASONS: &[&str] = &[
+pub const WAIT_REASONS: &[&str] = &[
     "agent-turn",
     "queued-delivery",
     "drain-task",

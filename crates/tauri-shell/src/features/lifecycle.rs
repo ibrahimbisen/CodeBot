@@ -541,6 +541,7 @@ pub fn on_main_window_event(window: &WebviewWindow, event: &WindowEvent) {
                 CloseAction::Hide => {
                     super::remember_window_state(window);
                     api.prevent_close();
+                    crate::browser::release_local_control(app);
                     let _ = window.hide();
                 }
                 CloseAction::Close => super::remember_window_state(window),
@@ -586,6 +587,7 @@ fn confirm_close_while_working(window: WebviewWindow) {
                 0 => {
                     super::remember_window_state(&window);
                     super::set_hidden_while_working(&app, true);
+                    crate::browser::release_local_control(&app);
                     let _ = window.hide();
                 }
                 1 => {

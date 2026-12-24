@@ -2,8 +2,8 @@
 //! `src/backend/acp-client.ts`: text, attached files (as a text line, audio as a block when the agent
 //! takes audio) and local images (as image blocks while the size budget holds).
 //!
-//! Images that the app wants shrunk (`fitImage`, TS only) arrive as `preparedImage` items
-//! `{path, mimeType, data}` made by the adapter; they count like read images.
+//! Images that the app shrinks (`fitImage`) arrive as `preparedImage` items `{path, mimeType, data}` made by the
+//! adapter; they count like read images.
 //! Conformance: `tests/acp_session.rs` scenarios `images*` against the TS client's wire.
 
 use base64::Engine;

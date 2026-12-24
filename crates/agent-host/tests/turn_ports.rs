@@ -167,10 +167,8 @@ const TURN_PORTS: &[&str] = &[
 
 /// The turn ports with no answer yet (a port that gets an answer must leave this list).
 const KNOWN_GAPS: &[&str] = &[
-    // RT-WIRE3: the background-work wake of a client and the handoff steps (their errors are only logged by the
-    // engine, never shown).
+    // RT-WIRE3: the background-work wake of a client (no client has it; the engine does not call it then).
     "client.wakeAfterLostWork",
-    "handoffToolSteps.readCapturedSteps",
 ];
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

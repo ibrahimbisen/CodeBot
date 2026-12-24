@@ -11,9 +11,11 @@ use codebot_host::api_routes::ServiceFailure;
 use codebot_host::api_routes::agent_view::TeamAgents;
 use codebot_host::api_routes::agents::{AttachmentOwners, Caller, TeamAgentApi};
 use codebot_host::api_routes::app_calls::TeamAppCalls;
-use codebot_host::api_routes::browser::{StartedView, TabAction, TeamBrowser, ViewOptions};
+use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewOptions};
 use codebot_host::api_server::LoopbackTeamApi;
-use codebot_host::ports::{BoxFuture, IdleRemoteScreen, NoBrowser, TeamApi};
+use codebot_host::browser_view::TeamBrowserControl;
+use codebot_host::ports::{BoxFuture, IdleRemoteScreen, NoBrowser, NoMemberStores, TeamApi};
+use codebot_host::service::{HostConfig, HostOptions, HostPorts, HostService};
 use codebot_team::auth::TeamRole;
 use codebot_team::store::{SharedTeamStore, TeamStore};
 use futures_util::{SinkExt, StreamExt};
@@ -79,8 +81,13 @@ struct Chat {
 fn channel(browser: &Value) -> Value {
     json!({
         "id": "channel-browser", "name": "Team", "title": "", "instructions": "", "leadAgentId": null,
-        "members": [{ "agentId": OPEN }, { "agentId": CLOSED }], "browser": browser, "archived": false, "revision": 1,
-        "createdAt": "2026-11-01T10:00:00.000Z", "unreadCount": 0, "activeTasks": 0, "lastMessage": null
+        "members": [{ "agentId": OPEN }, { "agentId": CLOSED }], "browser": browser, "isolated": false, "archived": false,
+        "revision": 1, "createdAt": "2026-11-01T10:00:00.000Z", "unreadCount": 0, "activeTasks": 0, "openTasks": 2,
+        "threads": [{ "agentId": OPEN, "threadId": "thread-open" }, { "agentId": CLOSED, "threadId": "thread-closed" }],
+        "lastMessage": {
+            "authorName": "Open", "author": { "kind": "agent", "id": OPEN }, "text": "Done.", "status": "completed",
+            "at": "2026-11-01T10:01:00.000Z"
+        }
     })
 }
 
@@ -123,6 +130,9 @@ impl TeamAgentApi for Chat {
                 let stored = self.browser_choice.lock().unwrap().clone();
                 let mut changed = channel(draft.get("browser").unwrap_or(&stored));
                 changed["members"] = draft["members"].clone();
+                if let Some(isolated) = draft.get("isolated") {
+                    changed["isolated"] = isolated.clone();
+                }
                 self.saved.lock().unwrap().push(draft);
                 changed
             }
@@ -209,16 +219,20 @@ impl TeamAppCalls for App {
 #[derive(Default)]
 struct Browser {
     opened: Mutex<Vec<(Option<String>, Option<String>)>>,
+    /// Who controls each tab.
+    control: Mutex<HashMap<String, TabHolder>>,
+}
+
+fn tabs() -> Value {
+    json!([
+        { "id": "tab-open", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": OPEN, "ownerThreadId": "task-open" },
+        { "id": "tab-closed", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": CLOSED, "ownerThreadId": "task-closed" }
+    ])
 }
 
 impl TeamBrowser for Browser {
     fn list_tabs(&self) -> BoxFuture<'_, Value> {
-        Box::pin(async {
-            json!([
-                { "id": "tab-open", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": OPEN, "ownerThreadId": "task-open" },
-                { "id": "tab-closed", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": CLOSED, "ownerThreadId": "task-closed" }
-            ])
-        })
+        Box::pin(async { tabs() })
     }
     fn display_state(&self) -> BoxFuture<'_, Value> {
         Box::pin(async { Value::Null })
@@ -243,16 +257,21 @@ impl TeamBrowser for Browser {
     fn view_context_menu(&self, _: u64, _: (f64, f64), _: (u32, u32)) -> Answer<'_, Value> {
         Box::pin(async { Ok(Value::Null) })
     }
-    fn take_user_control(&self, _: String) -> Answer<'_, ()> {
+    fn take_user_control(&self, tab: String, holder: TabHolder) -> Answer<'_, ()> {
+        self.control.lock().unwrap().insert(tab, holder);
         Box::pin(async { Ok(()) })
     }
     fn release_user_control(&self, _: String) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
-    fn start_teach(&self, _: String) -> Answer<'_, ()> {
+    fn release_member_control(&self, ended: ControlEnded) -> BoxFuture<'_, ()> {
+        self.control.lock().unwrap().retain(|tab, holder| !ended(tab, holder));
+        Box::pin(async {})
+    }
+    fn start_teach(&self, _: String, _: TabHolder) -> Answer<'_, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn stop_teach(&self, _: String, _: bool) -> BoxFuture<'_, Value> {
+    fn stop_teach(&self, _: String, _: TabHolder, _: bool) -> BoxFuture<'_, Value> {
         Box::pin(async { json!([]) })
     }
     fn stop_loading(&self, _: String) -> Answer<'_, ()> {
@@ -291,13 +310,14 @@ impl TeamBrowser for Browser {
 const PEOPLE: [&str; 5] = ["owner", "admin", "chatter", "viewer", "outsider"];
 
 struct Setup {
-    api: LoopbackTeamApi,
+    api: Arc<LoopbackTeamApi>,
     port: u16,
     tokens: HashMap<&'static str, String>,
     ids: HashMap<&'static str, String>,
     chat: Arc<Chat>,
     app: Arc<App>,
     browser: Arc<Browser>,
+    agents: Arc<Agents>,
     _folder: tempfile::TempDir,
 }
 
@@ -353,13 +373,10 @@ async fn setup() -> Setup {
     let store = SharedTeamStore::new(store);
     let agents = Agents { store: Some(store.clone()), ..Agents::default() };
     agents.levels.lock().unwrap().extend([(ids["chatter"].clone(), "chat"), (ids["viewer"].clone(), "view")]);
-    let api = LoopbackTeamApi::new(
-        store,
-        Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
-        Arc::new(NoBrowser),
-        None,
-        None,
-    );
+    let control = Arc::new(TeamBrowserControl::default());
+    let screen = Arc::new(IdleRemoteScreen::new("darwin", false, false, None));
+    let api = Arc::new(LoopbackTeamApi::new(store, screen, control.clone(), None, None));
+    control.attach(&api);
     let chat = Arc::new(Chat {
         file: file.display().to_string(),
         accepted: Mutex::default(),
@@ -368,20 +385,22 @@ async fn setup() -> Setup {
     });
     let app = Arc::new(App::default());
     let browser = Arc::new(Browser::default());
-    let (set_chat, set_app, set_browser) = (Arc::clone(&chat), Arc::clone(&app), Arc::clone(&browser));
+    let agents = Arc::new(agents);
+    let (set_chat, set_app, set_browser, set_agents) =
+        (Arc::clone(&chat), Arc::clone(&app), Arc::clone(&browser), Arc::clone(&agents));
     api.install_routes(move |routes| {
-        routes.set_agents(Arc::new(agents));
+        routes.set_agents(set_agents);
         routes.set_chat_agents(set_chat);
         routes.set_app(set_app);
         routes.set_browser(set_browser);
     });
     let port = api.start().await.expect("start").expect("a port");
-    Setup { api, port, tokens, ids, chat, app, browser, _folder: folder }
+    Setup { api, port, tokens, ids, chat, app, browser, agents, _folder: folder }
 }
 
 impl Setup {
     async fn send(&self, who: &str, method: &str, target: &str, body: Option<Value>) -> (u16, String) {
-        let capabilities = self.api.served_capabilities().into_iter().collect::<Vec<_>>().join(",") + ",channel-browser-v1";
+        let capabilities = self.api.served_capabilities().into_iter().collect::<Vec<_>>().join(",");
         let mut request = format!(
             "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nCodeBot-Protocol-Version: 10\r\n\
              CodeBot-App-Version: 1.2.3\r\nCodeBot-Capabilities: {capabilities}\r\nAuthorization: Bearer {}\r\n",
@@ -551,6 +570,35 @@ async fn a_member_who_lost_the_browser_agent_still_reads_and_saves_the_channel()
     assert_eq!(setup.chat.saved.lock().unwrap().pop().expect("a save")["browser"], json!({ "kind": "none" }));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_computer_gets_the_switches_and_the_threads_of_a_channel() {
+    let setup = setup().await;
+    let served = setup.api.served_capabilities();
+    for name in ["channel-attention-v1", "channel-browser-v1", "channel-isolation-v1"] {
+        assert!(served.contains(name), "{name}");
+    }
+    let open = json!({ "agentId": OPEN, "threadId": "thread-open" });
+    for (who, threads) in [
+        ("viewer", json!([open, { "agentId": CLOSED, "threadId": "thread-closed" }])),
+        ("outsider", json!([open])),
+    ] {
+        let (status, body) = setup.send(who, "GET", "/v1/channels", None).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        let listed: Value = serde_json::from_str(&body).expect("JSON");
+        assert_eq!(listed[0]["threads"], threads, "{who}");
+        assert_eq!(listed[0]["openTasks"], json!(2), "{who}");
+        assert_eq!(listed[0]["isolated"], json!(false), "{who}");
+        assert_eq!(listed[0]["lastMessage"]["author"], json!({ "kind": "agent", "id": OPEN }), "{who}");
+    }
+    let mut isolated = save(&[OPEN, CLOSED], json!({ "kind": "members" }));
+    isolated["draft"]["isolated"] = json!(true);
+    let (status, body) = setup.send("chatter", "POST", "/v1/channels/commands", Some(isolated)).await;
+    assert_eq!(status, 200, "{body}");
+    let answer: Value = serde_json::from_str(&body).expect("JSON");
+    assert_eq!(answer["isolated"], json!(true));
+    assert_eq!(setup.chat.saved.lock().unwrap().pop().expect("a save")["isolated"], json!(true));
+}
+
 struct Peer {
     frames: Arc<Mutex<Vec<Value>>>,
     out: tokio::sync::mpsc::UnboundedSender<Message>,
@@ -650,6 +698,79 @@ async fn typing_to_a_hidden_agent_is_ignored_and_a_hidden_agent_is_not_in_the_pr
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connected_member_gets_the_agents_again_when_the_access_changes() {
+    let setup = setup().await;
+    let peer = Peer::open(&setup, "outsider").await;
+    peer.say(json!({ "type": "agent-event-scope", "includeConversations": false, "capabilities": ["open-providers-v1"] }));
+    tokio::time::sleep(SETTLE).await;
+    let lists = || {
+        let frames = peer.frames.lock().unwrap();
+        let ids = |frame: &Value| frame["bots"].as_array().unwrap().iter().map(|agent| agent["id"].clone()).collect::<Vec<_>>();
+        frames.iter().filter(|frame| frame["type"] == "bots-changed").map(ids).collect::<Vec<_>>()
+    };
+    assert!(lists().is_empty(), "{:?}", lists());
+    for (level, seen) in [("chat", vec![json!(OPEN), json!(CLOSED)]), ("none", vec![json!(OPEN)])] {
+        setup.agents.levels.lock().unwrap().insert(setup.ids["outsider"].clone(), level);
+        TeamApi::agent_access_changed(&*setup.api);
+        tokio::time::sleep(SETTLE).await;
+        assert_eq!(lists().last(), Some(&seen), "the agents after the level {level}");
+    }
+}
+
+impl Setup {
+    async fn take_control(&self, who: &str, tab: &str) {
+        let (status, body) = self.send(who, "POST", "/v1/browser/user-control/take", Some(json!({ "tabId": tab }))).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        assert!(self.controlled().contains(&tab.to_string()));
+    }
+
+    fn controlled(&self) -> Vec<String> {
+        self.browser.control.lock().unwrap().keys().cloned().collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_gets_its_tab_back_when_the_person_who_controls_it_disconnects() {
+    let setup = setup().await;
+    let (first, second) = (Peer::open(&setup, "admin").await, Peer::open(&setup, "admin").await);
+    let other = Peer::open(&setup, "owner").await;
+    tokio::time::sleep(SETTLE).await;
+    setup.take_control("admin", "tab-open").await;
+    drop(first);
+    drop(other);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(setup.controlled(), ["tab-open"], "the person is still connected");
+    drop(second);
+    tokio::time::sleep(SETTLE).await;
+    assert!(setup.controlled().is_empty(), "the person is gone");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_who_loses_the_agent_loses_the_control_and_the_view_of_its_tab() {
+    let setup = setup().await;
+    let level = |level: &'static str| setup.agents.levels.lock().unwrap().insert(setup.ids["outsider"].clone(), level);
+    level("manage");
+    let peer = Peer::open(&setup, "outsider").await;
+    setup.api.browser_changed(&json!({ "tabs": tabs(), "activeTabId": null }));
+    setup.take_control("outsider", "tab-closed").await;
+    setup.take_control("owner", "tab-open").await;
+    let (status, view) = setup.send("outsider", "POST", "/v1/browser/view/sessions", Some(json!({ "tabId": "tab-closed" }))).await;
+    assert_eq!(status, 201, "{view}");
+    let view: Value = serde_json::from_str(&view).expect("JSON");
+    tokio::time::sleep(SETTLE).await;
+    level("none");
+    TeamApi::agent_access_changed(&*setup.api);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(setup.controlled(), ["tab-open"], "only the control of the member ends");
+    let gone = setup.send("outsider", "DELETE", &format!("/v1/browser/view/sessions/{}", view["id"].as_str().expect("an id")), None).await;
+    assert_eq!(gone.0, 404, "the view is closed: {}", gone.1);
+    let frames = peer.frames.lock().unwrap();
+    let last = frames.iter().rfind(|frame| frame["type"] == "browser-changed").expect("the tabs again");
+    let shown: Vec<_> = last["tabs"].as_array().unwrap().iter().map(|tab| tab["id"].clone()).collect();
+    assert_eq!(shown, [json!("tab-open")]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_member_sees_only_the_tabs_of_its_own_agents() {
     let setup = setup().await;
     for who in PEOPLE {
@@ -717,4 +838,32 @@ async fn a_member_gets_no_storage_totals_and_no_usage_limits_of_the_owner() {
         let limits = serde_json::from_str::<Value>(&body).unwrap()["limits"].as_array().unwrap().len();
         assert_eq!(limits, usize::from(admin), "{who}: {body}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_host_does_not_wait_for_itself_when_an_agent_asks_for_the_level_of_a_person() {
+    let setup = setup().await;
+    let service = HostService::new(HostConfig {
+        store: setup.api.store(),
+        services: codebot_app_services::AppServices::not_ready(),
+        policy: None,
+        ports: HostPorts {
+            screen: Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
+            api: setup.api.clone(),
+            webrtc: None,
+            browser: Arc::new(NoBrowser),
+            locked: None,
+            members: Arc::new(NoMemberStores),
+        },
+        options: HostOptions::default(),
+        on_status: None,
+    });
+    let people = ["admin", "chatter", "viewer", "outsider"].map(|who| setup.ids[who].clone());
+    let (answer, levels) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let levels = people.map(|id| [service.channel_person_agent_level(&id, CLOSED), service.member_agent_level(&id, CLOSED)]);
+        let _ = answer.send(levels);
+    });
+    let levels = levels.recv_timeout(Duration::from_secs(10)).expect("the host answers");
+    assert_eq!(levels, ["manage", "chat", "view", "none"].map(|level| [level.to_string(), level.to_string()]));
 }

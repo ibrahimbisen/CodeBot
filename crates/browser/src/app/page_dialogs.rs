@@ -81,7 +81,7 @@ enum Plan {
 
 fn plan(s: &State, tab: &AppTab, kind: &str, now: u64) -> Plan {
     let owned = tab.owner_thread_id.is_some() || tab.owner_agent_id.is_some();
-    let held = s.user_control.contains(&tab.id) || s.takeover.contains(&tab.id);
+    let held = s.user_control.contains_key(&tab.id) || s.takeover.contains_key(&tab.id);
     let person = held || now.saturating_sub(tab.person_input_at) < PERSON_INPUT_MS;
     let agent_runs = owned && !person;
     match kind {
@@ -295,7 +295,7 @@ mod tests {
         let mut s = state(tab);
         assert_eq!(plan(&s, &s.tabs[0], "alert", 100_000), Plan::Keep(None));
         s.tabs[0].person_input_at = 0;
-        s.user_control.insert("tab".into());
+        s.user_control.insert("tab".into(), crate::app::ControlHolder::Local);
         assert_eq!(plan(&s, &s.tabs[0], "alert", 100_000), Plan::Keep(None));
         s.user_control.clear();
         s.tabs[0].owner_thread_id = None;

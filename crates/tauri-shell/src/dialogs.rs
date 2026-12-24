@@ -313,6 +313,10 @@ pub async fn save(app: &AppHandle, request: &FileRequest) -> Result<Option<Strin
 
 /// Message box. Returns the index of the clicked button.
 pub async fn message(app: &AppHandle, request: &MessageRequest) -> Result<usize, String> {
+    message_in(app, crate::shell::MAIN_LABEL, request).await
+}
+
+pub async fn message_in(app: &AppHandle, window: &str, request: &MessageRequest) -> Result<usize, String> {
     let mut dialog = app
         .dialog()
         .message(request.text.clone())
@@ -321,7 +325,7 @@ pub async fn message(app: &AppHandle, request: &MessageRequest) -> Result<usize,
     if let Some(title) = &request.title {
         dialog = dialog.title(title);
     }
-    if let Some(window) = app.get_webview_window(crate::shell::MAIN_LABEL) {
+    if let Some(window) = app.get_webview_window(window) {
         dialog = dialog.parent(&window);
     }
     let (tx, rx) = oneshot::channel();

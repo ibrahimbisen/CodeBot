@@ -8,6 +8,7 @@
 use codebot_app_services::AppServices;
 use serde_json::Value;
 use std::future::Future;
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -29,6 +30,7 @@ pub trait HostLaunch: Send + Sync {
     fn phase(&self) -> HostFuture<'_, Option<String>>;
     /// `startHost()`: the error message of a failed start.
     fn start_host(&self) -> HostFuture<'_, Result<(), String>>;
+    fn address(&self) -> Option<IpAddr>;
 }
 
 /// The clock of the retry in milliseconds (`now`, `Date.now`).
@@ -44,6 +46,14 @@ fn system_clock() -> Clock {
 struct Delays {
     start_failures: usize,
     next_start_at: u64,
+    address: Option<IpAddr>,
+}
+
+impl Delays {
+    fn reset(&mut self) {
+        self.start_failures = 0;
+        self.next_start_at = 0;
+    }
 }
 
 pub struct HostStartRetry {
@@ -129,10 +139,14 @@ impl HostStartRetry {
 
     async fn check(&self, delays: &mut Delays) -> Result<(), String> {
         let now = (self.now)();
+        let address = self.host.address();
+        if address.is_some() && address != delays.address {
+            delays.reset();
+        }
+        delays.address = address;
         let Some(phase) = self.host.phase().await else { return Ok(()) };
         if phase == "online" {
-            delays.start_failures = 0;
-            delays.next_start_at = 0;
+            delays.reset();
             return Ok(());
         }
         if !RETRY_PHASES.contains(&phase.as_str()) || now < delays.next_start_at {
@@ -186,5 +200,9 @@ impl HostLaunch for AppHostLaunch {
             }
             host.start(true).await.map(|_| ()).map_err(|error| error.message)
         })
+    }
+
+    fn address(&self) -> Option<IpAddr> {
+        codebot_servers::events::route_address()
     }
 }

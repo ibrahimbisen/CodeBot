@@ -357,6 +357,36 @@ async function main(): Promise<0 | 1> {
       30_000,
     ),
   );
+  await check("a chat window of Ada gets her messages while the main window shows this computer", async () => {
+    await a.call(
+      `async ({ id, agent }) => {
+        window.__scopedEvents = [];
+        window.codebot.agent.onScopedEvent((scoped) => window.__scopedEvents.push(scoped));
+        await window.codebot.openChatWindow({ serverId: id, agentId: agent });
+        await window.codebot.servers.select("local");
+        return true;
+      }`,
+      { id: bId, agent: ada },
+    );
+    await sleep(2_000);
+    await a.call(`async () => { window.__scopedEvents.length = 0; return true; }`);
+    await b.call(
+      `async (agent) => window.codebot.agent.sendMessage({ agentId: agent, text: "what is three plus three" }, "local")`,
+      ada,
+    );
+    const messages = await until(
+      "messages of Ada in the chat window",
+      () =>
+        a.call<number>(
+          `async (id) => window.__scopedEvents.filter((scoped) => scoped.serverId === id && scoped.event.type === "conversation").length`,
+          bId,
+        ),
+      (count) => count > 0,
+      30_000,
+    );
+    await a.call(`async (id) => { await window.codebot.servers.select(id); return true; }`, bId);
+    return messages;
+  });
   await check("A's stop request reaches B", async () => {
     try {
       await a.call(

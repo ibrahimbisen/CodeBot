@@ -5,16 +5,22 @@
 //!
 //! [`ServiceDispatchHooks`] answers as the object that `AgentService` passes to `new ChannelService(..)`.
 //! Differences from TypeScript:
-//! - `generate` picks the lead's model (else a fallback's), starts the provider and runs the toolless text turn; the
-//!   usage-limit bookkeeping of its failures (`#usageLimits.reached`, `tryStarted`) is not done.
+//! - `generate` picks the lead's model (else a fallback's), starts the provider and runs the toolless text turn. The
+//!   summaries of a long chat (`background`) are not ported.
 //! - `skipAtLimit` cancels the open run of the request of a channel routine whose limit policy is `skip`, in the
 //!   routine store (the scheduler's own `#settle` is that one row update).
 //! - `interrupt` is `AgentService.interrupt(agentId, turnId, executionThreadId)` (`delivery::interrupt_execution`).
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
+use crate::profile::generation::GenerationFailure;
+use crate::providers::diagnostics::{is_balance_diagnostic, is_plan_limit_diagnostic};
+use crate::providers::failover::{pool_backup, usage_limit_backup};
 use async_trait::async_trait;
+use codebot_runtime::turn_lifecycle::causes::{classify_failure, is_cause_code};
+use codebot_runtime::turn_lifecycle::errors::FAILOVER_CAUSES;
+use codebot_runtime::turn_lifecycle::texts::provider_reset_delay_ms;
 use serde_json::Value;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 /// What the dispatch asks of the owner of the service.
 #[async_trait(?Send)]
@@ -119,6 +125,14 @@ impl DispatchHooks for ServiceDispatchHooks {
         }
     }
 
+    fn routing_failed(&self, channel_id: &str, task_id: &str, lead: Option<&Value>, error: &str) {
+        let Some(host) = self.host.upgrade() else { return };
+        let part = |key: &str| lead.and_then(|lead| lead[key].as_str()).unwrap_or_default();
+        let (provider, model, effort) = (part("provider"), part("model"), part("reasoningEffort"));
+        let cause = host.redact_mcp(error);
+        tracing::warn!(channel_id, task_id, provider, model, effort, %cause, "channel_coordination_failed");
+    }
+
     fn channel_turn_limit(&self, agent_id: &str) -> Option<i64> {
         let host = self.host.upgrade()?;
         crate::engine_routes::drain::channel_turn_limit(&host, agent_id).ok()
@@ -176,9 +190,8 @@ impl DispatchHooks for ServiceDispatchHooks {
     }
 
     async fn generate(&self, lead: &Value, prompt: &str, fallbacks: &[Value]) -> AgentResult<String> {
-        use crate::profile::generation::{GENERATION_TIMEOUT, generate_text_without_tools};
+        use crate::profile::generation::{GENERATION_TIMEOUT, generate_text_observed};
         let Some(host) = self.host.upgrade() else { return Err(AgentError::text("error.backend.shuttingDown")) };
-        let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
         let providers = host.providers();
         let models = crate::status::list_models(&host);
         let model_of = |agent: &Value| models.iter().find(|model| text(model, "provider") == text(agent, "provider") && text(model, "id") == text(agent, "model")).cloned();
@@ -209,9 +222,75 @@ impl DispatchHooks for ServiceDispatchHooks {
         let provider = text(&selected, "provider");
         let account = selected.get("providerAccountId").and_then(Value::as_str);
         let client = providers.create_profile_client(&provider, account).map_err(|error| AgentError::new(error.message()))?;
+        host.usage_limits().try_started(&text(&selected, "id"));
         let run = providers.profile_clients().begin(&provider);
-        generate_text_without_tools(&client, &model, prompt, &|| run.cancelled(), GENERATION_TIMEOUT)
-            .await
-            .map_err(|error| AgentError::new(error.message()))
+        let refused = Mutex::new(None);
+        let observe = |method: &str, params: &Value| {
+            if let Some(error) = provider_error(method, params) {
+                *refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+            }
+        };
+        let answer = generate_text_observed(&client, &model, prompt, &|| run.cancelled(), GENERATION_TIMEOUT, &observe).await;
+        let refused = refused.into_inner().unwrap_or_else(PoisonError::into_inner).filter(|_| selected["id"] == lead["id"]);
+        answer.map_err(|failure| routing_turn_failed(&host, &selected, &failure, refused.as_ref()))
     }
+}
+
+fn text(value: &Value, key: &str) -> String {
+    value.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+/// The last error that the provider sent in a routing turn.
+struct ProviderFault {
+    cause: String,
+    message: String,
+}
+
+fn provider_error(method: &str, params: &Value) -> Option<ProviderFault> {
+    if method != "error" || !params.is_object() || params.get("willRetry") == Some(&Value::Bool(true)) {
+        return None;
+    }
+    let error = params.get("error").filter(|error| error.is_object());
+    let said = |value: &Value| value.get("message").and_then(Value::as_str).map(str::to_string);
+    let message = said(params).or_else(|| error.and_then(said)).unwrap_or_default();
+    let named = params.get("causeCode").and_then(Value::as_str).filter(|cause| is_cause_code(cause)).map(str::to_string);
+    Some(ProviderFault { cause: named.unwrap_or_else(|| classify_failure(error, &message)), message })
+}
+
+/// A failed routing turn: the usage limits hear of a spent limit, or of a provider that fails while the lead has a
+/// backup. `fault` is the error of the lead's own provider; the group chat shows what it means.
+fn routing_turn_failed(host: &Arc<AgentHost>, agent: &Value, failure: &GenerationFailure, fault: Option<&ProviderFault>) -> AgentError {
+    let (agent_id, model) = (text(agent, "id"), text(agent, "model"));
+    let resets_at = match failure {
+        GenerationFailure::UsageLimit { resets_at, .. } => Some(*resets_at),
+        other => is_plan_limit_diagnostic(other.message()).then_some(None),
+    };
+    if let Some(resets_at) = resets_at {
+        host.usage_limits().reached(&agent_id, resets_at, Some(&model));
+    } else if let Some(fault) = fault.filter(|fault| FAILOVER_CAUSES.contains(&fault.cause.as_str()))
+        && (usage_limit_backup(host, &agent_id, false).is_some() || pool_backup(host, &agent_id))
+    {
+        let (provider, cause) = (text(agent, "provider"), fault.cause.as_str());
+        tracing::info!(provider, model, cause, "A provider error stopped a routing turn, so the lead moves to its backup model.");
+        let delay = provider_reset_delay_ms(&fault.message, codebot_db::schema::now_millis());
+        let spent = delay.is_none() && is_balance_diagnostic(&fault.message);
+        host.usage_limits().failed(&agent_id, Some(&model), delay, spent, cause == "authentication", false);
+    }
+    let failed = !matches!(failure, GenerationFailure::UsageLimit { .. }) && failure.message() == crate::texts::text("error.agent.profileFailed");
+    match fault.filter(|_| failed).and_then(|fault| lead_failure_key(&fault.cause)) {
+        Some(key) => AgentError::text(key),
+        None => AgentError::new(failure.message()),
+    }
+}
+
+/// `channelLeadFailureText(causeCode)`.
+fn lead_failure_key(cause: &str) -> Option<&'static str> {
+    Some(match cause {
+        "provider_unavailable" | "rate_limit" => "error.backend.channelLeadBusy",
+        "network" => "error.backend.channelLeadOffline",
+        "authentication" => "error.backend.channelLeadSignIn",
+        "model_not_found" => "error.backend.channelLeadModelGone",
+        "invalid_request" => "error.backend.channelLeadRefused",
+        _ => return None,
+    })
 }

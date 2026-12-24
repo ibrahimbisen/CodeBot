@@ -29,6 +29,7 @@ pub mod agent_thread;
 pub mod attachment_previews;
 pub mod attention;
 pub mod background_processes;
+pub mod captured_steps;
 pub mod checkers;
 pub mod channels;
 pub mod channel_compact;
@@ -87,6 +88,7 @@ pub mod providers;
 pub mod reads;
 pub mod channel_routines;
 pub mod routine_crud;
+pub mod routine_flows;
 pub mod routines;
 pub mod request;
 pub mod service;
@@ -241,6 +243,7 @@ pub(crate) fn install_parts(host: &Arc<AgentHost>) {
     mailbox::sync::register_ports(host, turns::SCOPE);
     goals::install(host);
     checkers::install(host);
+    routine_flows::install(host);
     // Last: the turn engine starts after every part has set its hooks and its `turns` ports.
     turns::install(host);
     peers::start(host);

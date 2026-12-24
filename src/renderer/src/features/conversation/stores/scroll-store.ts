@@ -74,7 +74,10 @@ export function createScrollStore(deps: ScrollStoreDeps) {
   onCleanup(holdHiddenReload("scroll", showScrollToLatest));
   const [atHistoryBoundary, setAtHistoryBoundary] = createSignal(false);
   const [unreadDividerVisible, setUnreadDividerVisible] = createSignal(false);
-  const [newMessageCount, setNewMessageCount] = createSignal(0);
+  const [talliedMessageCount, setTalliedMessageCount] = createSignal(0);
+  const [dismissedNewerCount, setDismissedNewerCount] = createSignal(0);
+  const newerMessageCount = () => deps.props.newerMessageCount ?? 0;
+  const newMessageCount = () => talliedMessageCount() + Math.max(0, newerMessageCount() - dismissedNewerCount());
   const [usedPageIds, setUsedPageIds] = createSignal<ReadonlySet<string>>(new Set());
   let unreadVisibilityFrame: number | undefined;
   let firstRenderedIndex = 0;
@@ -291,8 +294,17 @@ export function createScrollStore(deps: ScrollStoreDeps) {
 
   function clearNewMessages(): void {
     newMessages = anchorNewMessages(timelineRows());
-    setNewMessageCount(0);
+    setTalliedMessageCount(0);
   }
+
+  function dismissNewMessages(): void {
+    clearNewMessages();
+    setDismissedNewerCount(newerMessageCount());
+  }
+
+  createEffect(newerMessageCount, (count) => {
+    if (count === 0) setDismissedNewerCount(0);
+  });
 
   createEffect(
     () => {
@@ -308,12 +320,12 @@ export function createScrollStore(deps: ScrollStoreDeps) {
       if (identity !== talliedConversationIdentity) {
         talliedConversationIdentity = identity;
         newMessages = anchorNewMessages(rows);
-        setNewMessageCount(0);
+        setTalliedMessageCount(0);
         setUsedPageIds(new Set<string>());
         return;
       }
       newMessages = tallyNewMessages(newMessages, rows, deps.sticky.getStickToLatest());
-      setNewMessageCount(newMessages.count);
+      setTalliedMessageCount(newMessages.count);
     },
   );
 
@@ -492,6 +504,7 @@ export function createScrollStore(deps: ScrollStoreDeps) {
     setUnreadDividerVisible,
     newMessageCount,
     clearNewMessages,
+    dismissNewMessages,
     messageVirtualizer,
     timelineMessages,
     toggleRoutineRun,

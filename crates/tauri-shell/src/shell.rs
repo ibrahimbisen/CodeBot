@@ -38,6 +38,8 @@ pub fn test_mode() -> bool {
     *MODE.get_or_init(|| test_mode_from(std::env::var(TEST_MODE_ENV).ok().as_deref()))
 }
 
+pub const BLANK_PAGE: &str = "about:blank";
+
 /// The switch that lets a development build (`tauri dev`, not packaged) use the system key store: `1` only.
 pub const DEV_SYSTEM_KEYCHAIN_ENV: &str = "CODEBOT_DEV_SYSTEM_KEYCHAIN";
 
@@ -165,6 +167,7 @@ pub fn open_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     };
     let window = builder.build()?;
     crate::test_render::order_in(&window);
+    crate::test_render::answer_file_windows(&window);
     crate::features::main_window_built(&window);
     apply_saved_interface_size(app, &window);
     Ok(window)
@@ -218,6 +221,7 @@ pub fn open_chat_window(app: &AppHandle, server_id: &str, agent_id: &str) -> tau
         .min_inner_size(crate::title_bar::chat_min_width(), 480.0)
         .build()?;
     crate::test_render::order_in(&window);
+    crate::test_render::answer_file_windows(&window);
     crate::features::chat_window_built(&window);
     apply_saved_interface_size(app, &window);
     announce_chat_windows(app);
@@ -247,6 +251,9 @@ pub fn chat_window_targets(app: &AppHandle) -> Vec<Value> {
 /// to the main window only).
 pub fn announce_chat_windows(app: &AppHandle) {
     let targets = chat_window_targets(app);
+    if let Some(core) = app.try_state::<std::sync::Arc<crate::core::Core>>() {
+        core.publish_shell_event(codebot_app_services::CHAT_WINDOWS, &json!([targets]));
+    }
     let _ = emit_to_main_window(app, "app:chat-windows", json!(targets));
 }
 

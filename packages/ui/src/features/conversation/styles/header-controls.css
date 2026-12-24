@@ -319,9 +319,9 @@
   max-width: none;
   height: 44px;
   gap: 8px;
-  border: 0;
-  border-radius: 0;
-  background: var(--codebot-hover);
+  border: 1px solid var(--codebot-border-strong);
+  border-radius: var(--codebot-radius-md);
+  background: var(--codebot-bg-control);
   padding-block: 0;
   padding-inline: 12px 11px;
   box-shadow: none;
@@ -329,8 +329,17 @@
 
 .provider-model-trigger-field:hover:not(:disabled),
 .provider-model-trigger-field[aria-expanded="true"] {
-  border-color: transparent;
-  background: var(--codebot-border);
+  border-color: var(--codebot-border-strong);
+  background: var(--codebot-bg-control);
+}
+
+.provider-model-trigger-field:active:not(:disabled) {
+  transform: none;
+}
+
+.provider-model-trigger-field:focus-visible {
+  border-color: var(--codebot-border-focus);
+  outline: none;
 }
 
 .provider-model-trigger-field .provider-model-field-label {

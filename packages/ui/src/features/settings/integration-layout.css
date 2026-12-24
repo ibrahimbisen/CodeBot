@@ -17,6 +17,7 @@
 }
 
 .integration-logo-tile > svg {
+  grid-area: 1 / 1;
   width: 55%;
   height: 55%;
   stroke-width: var(--codebot-icon-stroke-lg);

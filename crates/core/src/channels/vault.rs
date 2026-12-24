@@ -5,7 +5,9 @@ use super::{Context, Group, SECRET_STORAGE_UNAVAILABLE};
 use codebot_bridge::server::Registry;
 use codebot_connectors::effects::ShellAdapter;
 use codebot_connectors::github::GitHubParts;
+use codebot_connectors::vault::service::CHANGED;
 use codebot_connectors::{Connectors, ConnectorsConfig};
+use serde_json::json;
 use std::sync::Arc;
 
 pub const GROUP: Group = Group {
@@ -52,7 +54,13 @@ pub fn connectors(context: &Context) -> Arc<Connectors> {
         let connectors = Connectors::build(config);
         connectors.set_effects(Arc::new(ShellAdapter::new(context.services.clone())));
         let app = context.clone();
-        connectors.events().set_emitter(Arc::new(move |event, payload| app.emit(event, payload)));
+        connectors.events().set_emitter(Arc::new(move |event, payload| {
+            app.emit(event, payload);
+            // `notifyVaultChanged`: the owners and admins of the server read the vault again.
+            if event == CHANGED {
+                app.services.agent_events().publish("event", &json!([{ "type": "vault-changed" }]));
+            }
+        }));
         connectors
     });
     let started = Arc::clone(&connectors);
@@ -71,4 +79,37 @@ fn account_service_url(context: &Context) -> String {
 
 fn register(registry: &mut Registry, context: &Context) {
     codebot_connectors::vault::ipc::register(registry, &connectors(context));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::channels::{App, Renderer};
+    use crate::{Services, ServicesConfig};
+    use codebot_connectors::vault::inputs::decode_save_input;
+    use std::sync::Mutex;
+
+    #[tokio::test]
+    async fn a_change_of_the_vault_reaches_the_joined_computers() {
+        let folder = tempfile::tempdir().unwrap();
+        let services = Services::register_with(
+            ServicesConfig::with_shared_folders(Vec::new()).with_user_data(folder.path().to_path_buf()),
+        );
+        let context = Context::new(
+            App { user_data: folder.path().to_path_buf(), ..App::default() },
+            Arc::new(codebot_db::endpoints::MainDb::new(Some(folder.path().to_path_buf()))),
+            services.background.app.clone().expect("the app's preference files"),
+            services.background.clone(),
+            Renderer::default(),
+        );
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&heard);
+        context.services.agent_events().subscribe(move |_, args| record.lock().unwrap().push(args.clone())).keep();
+        let login = json!({
+            "id": null, "kind": "login", "website": "https://example.com", "username": "sam", "notes": "",
+            "password": "test-password",
+        });
+        connectors(&context).vault().save(decode_save_input(&login).unwrap()).await.unwrap();
+        assert!(heard.lock().unwrap().contains(&json!([{ "type": "vault-changed" }])));
+    }
 }

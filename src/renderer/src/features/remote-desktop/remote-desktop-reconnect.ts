@@ -22,6 +22,14 @@ export const RECONNECT_LIMIT_MS = 2 * 60_000;
 /** A restart for an update can take longer (install, start, sign-in, then serving again). */
 export const RESTART_RECONNECT_LIMIT_MS = 3 * 60_000;
 
+/** The longest that one attempt and its wait count. A longer gap is a sleep of this computer. */
+const RECONNECT_STEP_LIMIT_MS = 45_000;
+
+/** The time of one attempt and its wait that counts for the limit: a sleep of this computer does not use it up. */
+export function reconnectStep(elapsed: number): number {
+  return Math.min(Math.max(elapsed, 0), RECONNECT_STEP_LIMIT_MS);
+}
+
 export function reconnectDelay(attempt: number): number {
   return RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)] ?? 15_000;
 }

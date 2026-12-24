@@ -1,18 +1,26 @@
 use std::future::Future;
 use std::time::Duration;
+use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct TaskScope {
     token: CancellationToken,
     tracker: TaskTracker,
+    runtime: Option<Handle>,
+}
+
+impl Default for TaskScope {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TaskScope {
     pub fn new() -> Self {
-        Self::default()
+        Self { token: CancellationToken::new(), tracker: TaskTracker::new(), runtime: Handle::try_current().ok() }
     }
 
     pub fn is_closed(&self) -> bool {
@@ -31,17 +39,19 @@ impl TaskScope {
         F: Future<Output = T> + Send + 'static,
         T: Send + 'static,
     {
-        if self.token.is_cancelled() || tokio::runtime::Handle::try_current().is_err() {
+        if self.token.is_cancelled() {
             return None;
         }
+        let runtime = Handle::try_current().ok().or_else(|| self.runtime.clone())?;
         let token = self.token.clone();
-        Some(self.tracker.spawn(async move {
+        let task = async move {
             tokio::select! {
                 biased;
                 () = token.cancelled() => None,
                 value = future => Some(value),
             }
-        }))
+        };
+        Some(self.tracker.spawn_on(task, &runtime))
     }
 
     pub async fn close(&self) {
@@ -53,4 +63,18 @@ impl TaskScope {
 
 pub async fn within<F: Future>(limit: Duration, future: F) -> Option<F::Output> {
     tokio::time::timeout(limit, future).await.ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_task_starts_from_a_thread_without_a_runtime() {
+        let scope = TaskScope::new();
+        let task = std::thread::scope(|threads| threads.spawn(|| scope.spawn_value(async { 7 })).join().unwrap());
+        assert_eq!(task.expect("a task").await.unwrap(), Some(7));
+        scope.close().await;
+        assert!(scope.spawn_value(async { 8 }).is_none());
+    }
 }
