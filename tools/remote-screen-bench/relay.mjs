@@ -57,7 +57,8 @@ export async function makeRelay(link) {
   // The viewer sends to `towardHost`; the host sends to `towardViewer`.
   const towardHost = await bind();
   const towardViewer = await bind();
-  const relay = { host: null, viewer: null, down: new Lane(link), up: new Lane(link), towardHost, towardViewer };
+  const up = new Lane(Object.assign(Object.create(link), link.toHost));
+  const relay = { host: null, viewer: null, down: new Lane(link), up, towardHost, towardViewer };
   // A browser hides the address of its candidate (a ".local" name) and has one socket for each network interface.
   // So the relay learns the address of each peer from the first packet that the peer sends to the relay, and takes
   // packets only from that address.

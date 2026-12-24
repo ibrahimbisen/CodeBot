@@ -185,6 +185,7 @@ export class RemoteVideoTrackSender {
     cuts: 0,
     silences: 0,
     repeats: 0,
+    questions: 0,
     restarts: 0,
     dropped: 0,
     kbps: START_KBPS,
@@ -212,6 +213,7 @@ export class RemoteVideoTrackSender {
   private congestedAt = 0;
   private cutAt = 0;
   private steadyKbps = START_KBPS;
+  private kbpsBeforeRestart = START_KBPS;
   private cutQueue = 0;
   private idleCuts = 0;
   private grownAt = 0;
@@ -328,6 +330,7 @@ export class RemoteVideoTrackSender {
     }
     if (!this.checkCollapse(now)) this.cutOverdue(now);
     this.repeatLate(now);
+    this.askAgain(now);
     const tail = TAIL_POKES_MS[this.tail];
     if (this.wantsMore()) this.ports.poke();
     else if (tail !== undefined && now - this.lastSentAt >= tail) {
@@ -377,6 +380,7 @@ export class RemoteVideoTrackSender {
   private restart(now: number, carried: number): boolean {
     if (now - this.restartedAt < COLLAPSE_EVERY_MS + 2 * this.leastRoundTrip()) return false;
     this.stats.restarts += 1;
+    if (this.heardAt > this.restartedAt) this.kbpsBeforeRestart = this.steadyKbps;
     this.restartedAt = now;
     this.ceiling = { kbps: 0, at: 0 };
     this.climbing = true;
@@ -440,6 +444,7 @@ export class RemoteVideoTrackSender {
 
   private silence(): void {
     this.stats.silences += 1;
+    if (this.heardAt < this.restartedAt) this.steadyKbps = this.kbpsBeforeRestart;
     this.isReady = false;
     this.clear();
     this.buckets = [];
@@ -489,6 +494,16 @@ export class RemoteVideoTrackSender {
       this.stats.repeats += 1;
     }
     if (this.repeats.length > 0) this.ports.poke();
+  }
+
+  private askAgain(now: number): void {
+    if (this.sent.size === 0 || this.repeats.length > 0) return;
+    if (now - Math.max(this.heardAt, this.lastSentAt) < this.repeatAfter()) return;
+    const question = new Uint8Array(CHUNK_HEADER_BYTES);
+    new DataView(question.buffer).setUint32(0, this.epoch);
+    this.repeats.push(question);
+    this.stats.questions += 1;
+    this.ports.poke();
   }
 
   private settle(sequence: number, sent: Sent): void {

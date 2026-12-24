@@ -69,3 +69,6 @@
   nobody uses. Before, the two could wait for each other without an end, and the app answered nothing after that.
 - Group chats, routines and the schedule of a joined computer stay in the app when one answer of that computer gets
   lost. Before, they were gone until you opened another server and came back.
+- The picture of a remote computer is good again soon after a short break of the network. Before, it stayed poor for a
+  long time.
+- On a network that loses some packets, the picture of a remote computer no longer stops for one or two seconds.
