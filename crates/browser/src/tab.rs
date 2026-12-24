@@ -173,6 +173,7 @@ pub(crate) struct TabState {
     /// Pointer button held by the pane (user view).
     view_button: Mutex<Option<Button>>,
     pressed: Mutex<Option<Instant>>,
+    menu_world: Mutex<Option<crate::pane::World>>,
     chooser_sessions: Mutex<Vec<String>>,
     /// `performance.timeOrigin` of documents that already had their empty-page wait / busy timeout.
     empty_waited: Mutex<Option<f64>>,
@@ -426,7 +427,10 @@ const CURSOR_SCRIPT: &str = r#"function(x, y) {
 }"#;
 
 const CLICK_SCRIPT: &str = include_str!("click_script.js");
+const ELEMENT_SCRIPT: &str = include_str!("element_script.js");
 const LIST_SCRIPT: &str = include_str!("list_script.js");
+const MENU_SCRIPT: &str = include_str!("menu_script.js");
+const PAGE_WAIT: Duration = Duration::from_millis(500);
 const CHOOSER_AFTER_PRESS: Duration = Duration::from_secs(5);
 
 /// TS `stepText`: whitespace collapsed, at most 80 characters (UTF-16 units) with an ellipsis.
@@ -724,6 +728,7 @@ impl Browser {
             scrub: Mutex::default(),
             view_button: Mutex::new(None),
             pressed: Mutex::new(None),
+            menu_world: Mutex::new(None),
             chooser_sessions: Mutex::default(),
             empty_waited: Mutex::new(None),
             settle_timed_out: Mutex::new(None),
@@ -2444,12 +2449,12 @@ impl Tab {
         let read = self.read_through_frames(at, (!in_page).then_some((x, y)), |point| {
             CLICK_SCRIPT.replace("__POINT__", point).replace("__HOVER__", if in_page { "false" } else { "true" })
         });
-        let found = tokio::time::timeout(Duration::from_secs(1), read).await.ok()?.ok()?;
+        let (_, found) = tokio::time::timeout(Duration::from_secs(1), read).await.ok()?.ok()?;
         let role = step_text(found["role"].as_str()?);
         (!role.is_empty()).then(|| (role, step_text(found["name"].as_str().unwrap_or(""))))
     }
 
-    async fn read_through_frames(&self, start: Option<(f64, f64)>, screen: Option<(f64, f64)>, script: impl Fn(&str) -> String) -> Res<Value> {
+    async fn read_through_frames(&self, start: Option<(f64, f64)>, screen: Option<(f64, f64)>, script: impl Fn(&str) -> String) -> Res<(crate::pane::World, Value)> {
         let mut sess = self.sess();
         let mut ctx = snapshot::automation_context(self.cdp(), sess.session.as_deref()).await?;
         let mut point = start;
@@ -2458,20 +2463,20 @@ impl Tab {
             let read = sess.call("Runtime.evaluate", json!({"expression": script(&at), "contextId": ctx, "returnByValue": true})).await?;
             let v = &read["result"]["value"];
             let (Some(left), Some(top)) = (v["frameLeft"].as_f64(), v["frameTop"].as_f64()) else {
-                return Ok(v.clone());
+                return Ok((crate::pane::World { sess, ctx }, v.clone()));
             };
             let owner = sess
                 .call("Runtime.evaluate", json!({"expression": "(() => { const frame = globalThis.__codebotClickFrame; globalThis.__codebotClickFrame = null; return frame; })()", "contextId": ctx, "returnByValue": false}))
                 .await?;
             let oid = owner["result"]["objectId"].as_str().unwrap_or("").to_string();
             if oid.is_empty() {
-                return Ok(Value::Null);
+                return err("The frame at this point is not available.");
             }
             let described = sess.call("DOM.describeNode", json!({"objectId": oid})).await;
             let _ = sess.call("Runtime.releaseObject", json!({"objectId": oid})).await;
             let frame_id = described?["node"]["frameId"].as_str().unwrap_or("").to_string();
             if frame_id.is_empty() {
-                return Ok(Value::Null);
+                return err("The frame at this point is not available.");
             }
             let inner = point.map(|(x, y)| (x - left, y - top));
             match self.child_session(&frame_id) {
@@ -2486,7 +2491,7 @@ impl Tab {
                 }
             }
         }
-        Ok(Value::Null)
+        err("The frames at this point are too deep.")
     }
 
     async fn show_list_in_page(&self, input: &crate::pane::PaneInput) {
@@ -2496,8 +2501,36 @@ impl Tab {
             PaneInput::Key { action: KeyAction::Down, key, .. } if matches!(key.as_str(), " " | "ArrowDown" | "ArrowUp") => None,
             _ => return,
         };
-        let shown = self.read_through_frames(point, None, |at| LIST_SCRIPT.replace("__POINT__", at));
-        let _ = tokio::time::timeout(Duration::from_millis(500), shown).await;
+        self.run_at(point, LIST_SCRIPT).await;
+    }
+
+    async fn run_at(&self, point: Option<(f64, f64)>, script: &str) -> Option<crate::pane::World> {
+        let run = self.read_through_frames(point, None, |at| ELEMENT_SCRIPT.replace("__POINT__", at).replace("__SCRIPT__", script.trim()));
+        Some(tokio::time::timeout(PAGE_WAIT, run).await.ok()?.ok()?.0)
+    }
+
+    pub async fn watch_context_menu(&self, input: &crate::pane::PaneInput) {
+        use crate::pane::{PaneInput, PointerAction};
+        if let PaneInput::Pointer { action: PointerAction::Down, button: Button::Right, x, y, .. } = input {
+            let world = self.run_at(Some((*x, *y)), MENU_SCRIPT).await;
+            *self.st.menu_world.lock().unwrap() = world;
+        }
+    }
+
+    pub async fn context_menu(&self, input: &crate::pane::PaneInput) -> Value {
+        use crate::pane::{PaneInput, PointerAction};
+        let PaneInput::Pointer { action: action @ (PointerAction::Down | PointerAction::Up), button: Button::Right, .. } = input else { return Value::Null };
+        let Some(world) = self.st.menu_world.lock().unwrap().take() else { return Value::Null };
+        let take = "(() => { const menu = globalThis.__codebotMenu ?? null; globalThis.__codebotMenu = null; return menu; })()";
+        let read = world.sess.call("Runtime.evaluate", json!({"expression": take, "contextId": world.ctx, "returnByValue": true}));
+        let menu = match tokio::time::timeout(PAGE_WAIT, read).await {
+            Ok(Ok(read)) => read["result"]["value"].clone(),
+            _ => Value::Null,
+        };
+        if menu.is_null() && *action == PointerAction::Down {
+            *self.st.menu_world.lock().unwrap() = Some(world);
+        }
+        menu
     }
 
     /// Selected text of the focused field (None when longer than `max` or a password).
@@ -2629,7 +2662,7 @@ impl Tab {
             }
             Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
         };
-        let _ = tokio::time::timeout(Duration::from_millis(500), intercept).await;
+        let _ = tokio::time::timeout(PAGE_WAIT, intercept).await;
     }
 
     pub async fn choose_files(&self, session: &str, input: &str, paths: &[String]) -> Res<()> {

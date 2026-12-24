@@ -1,5 +1,6 @@
 import type { AvatarColor, AvatarHue } from "./ipc-agent-identity";
 import type { BrowserTabProfile } from "./ipc-browser-profiles";
+import type { BrowserViewContextMenu } from "./team-protocol/browser-view-v1";
 
 export interface BrowserTab {
   id: string;
@@ -381,7 +382,8 @@ export type BrowserLiveViewEvent =
   | { type: "stopped"; tabId: string; reason: string }
   | { type: "copied"; tabId: string; text: string }
   | { type: "copyTooLarge"; tabId: string }
-  | { type: "dialog"; tabId: string; dialog: BrowserLiveViewDialog | null };
+  | { type: "dialog"; tabId: string; dialog: BrowserLiveViewDialog | null }
+  | ({ type: "contextMenu"; tabId: string } & BrowserViewContextMenu);
 
 export interface BrowserLiveViewDialog {
   id: string;

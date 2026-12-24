@@ -5,7 +5,7 @@
 //! -> host `viewport` with the display scale factor and a screencast box that matches. One host call at a time.
 use super::inputs::{LiveViewDrop, VIEW_MAX_CLIPBOARD_TEXT, ViewInput};
 use super::text::{AppError, AppResult};
-use super::remote::RemoteViews;
+use super::remote::{RemoteViews, context_menu};
 use super::sessions::Hosts;
 use crate::host::PaneFrame;
 use crate::screencast::Frame;
@@ -495,11 +495,11 @@ impl Pane {
     /// One `paneInput` call at a time per pane (the host runs every request in its own task).
     async fn run_inputs(&self, id: u64) {
         loop {
-            let (next, host_tab_id, tab_id) = {
+            let (next, host_tab_id, tab_id, owner) = {
                 let mut s = lock(&self.state);
                 let Some(view) = s.view.as_mut().filter(|v| v.id == id) else { return };
                 match view.input_queue.pop_front() {
-                    Some(next) => (next, view.host_tab_id.clone(), view.tab_id.clone()),
+                    Some(next) => (next, view.host_tab_id.clone(), view.tab_id.clone(), view.owner.clone()),
                     None => {
                         view.input_busy = false;
                         return;
@@ -511,8 +511,17 @@ impl Pane {
             {
                 self.hooks.pressed(&tab_id, *x, *y).await;
             }
-            if let Err(e) = self.call("paneInput", json!({"tabId": host_tab_id, "input": next.value(), "picksFiles": true})).await {
-                self.hooks.error("paneInput", &e.message);
+            match self.call("paneInput", json!({"tabId": host_tab_id, "input": next.value(), "ownView": true})).await {
+                Ok(answer) if answer["menu"].is_object() => {
+                    let mut menu = context_menu(&answer["menu"]);
+                    if menu["items"].as_array().is_some_and(|items| !items.is_empty()) {
+                        menu["type"] = json!("contextMenu");
+                        menu["tabId"] = json!(tab_id);
+                        self.hooks.emit(&owner, menu);
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => self.hooks.error("paneInput", &e.message),
             }
         }
     }

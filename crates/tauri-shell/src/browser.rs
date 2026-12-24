@@ -24,7 +24,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 use crate::features::window_state::{self, Rect, Screen};
-use crate::shell;
+use crate::{effects, shell};
 
 mod agents;
 mod sessions;
@@ -205,7 +205,11 @@ impl AppShell for Side {
     fn pick_files(&self, owner: &str, multiple: bool) -> BoxFuture<Option<Vec<String>>> {
         use tauri_plugin_dialog::DialogExt;
         if shell::test_mode() {
-            return Box::pin(async { None });
+            let mut paths = effects::test_open_paths(std::env::var_os(effects::TEST_OPEN_PATHS_ENV));
+            if !multiple {
+                paths.truncate(1);
+            }
+            return Box::pin(async move { (!paths.is_empty()).then_some(paths) });
         }
         let mut dialog = self.0.app.dialog().file();
         if let Some(window) = self.0.app.get_webview_window(owner) {

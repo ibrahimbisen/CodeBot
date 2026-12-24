@@ -1066,11 +1066,13 @@ impl Host {
             } }).await,
             "paneInput" => arm(move || async move { {
                 let (tab, input) = (self.tab(&p).await?, crate::pane::PaneInput::parse(&p["input"])?);
-                if p["picksFiles"] == json!(true) {
+                let own_view = p["ownView"] == json!(true);
+                if own_view {
                     tab.expect_file_chooser(&input).await;
+                    tab.watch_context_menu(&input).await;
                 }
                 tab.pane_input(&input).await?;
-                Ok(json!({"ok": true}))
+                Ok(json!({"ok": true, "menu": if own_view { tab.context_menu(&input).await } else { Value::Null }}))
             } }).await,
             "chooseFiles" => arm(move || async move { {
                 self.tab(&p).await?.choose_files(need(&p, "session")?, need(&p, "input")?, &texts(&p["paths"])).await?;

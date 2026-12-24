@@ -12,7 +12,8 @@
 //! - save dialog: the answer of `test_input::save_answer` (`CODEBOT_SHELL_TEST_SAVE_DIR/<name>`), else canceled;
 //! - open a file, show it in its folder: one `[shell-effect]` line (`open-path`, `show-item-in-folder`; never the
 //!   path), nothing opens;
-//! - message box: one `[shell-effect]` line (`message-box`), the answer is the cancel button;
+//! - message box: one `[shell-effect]` line (`message-box`), the answer is the button with the number of
+//!   `CODEBOT_SHELL_TEST_MESSAGE_ANSWER`, else the cancel button;
 //! - the Downloads folder is `CODEBOT_SHELL_TEST_SAVE_DIR` (none without it), never the user's.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -28,6 +29,7 @@ use crate::{dialogs, shell, test_input};
 
 /// The answer of the open dialog in the test mode.
 pub const TEST_OPEN_PATHS_ENV: &str = "CODEBOT_SHELL_TEST_OPEN_PATHS";
+const TEST_MESSAGE_ANSWER_ENV: &str = "CODEBOT_SHELL_TEST_MESSAGE_ANSWER";
 
 /// The clipboard of the test mode: the last text, never the user's clipboard.
 #[derive(Default)]
@@ -40,16 +42,19 @@ impl TestClipboard {
     }
 }
 
-/// The answer of the open dialog in the test mode: the absolute paths of `value` (`std::env::split_paths`), canceled
-/// when there is none.
-pub fn test_open_answer(value: Option<std::ffi::OsString>) -> Value {
-    let paths: Vec<String> = value
+pub fn test_open_paths(value: Option<std::ffi::OsString>) -> Vec<String> {
+    value
         .map(|value| std::env::split_paths(&value).filter(|path| path.is_absolute()).collect::<Vec<PathBuf>>())
         .unwrap_or_default()
         .into_iter()
         .map(|path| path.to_string_lossy().into_owned())
-        .collect();
-    dialogs::open_result(paths)
+        .collect()
+}
+
+/// The answer of the open dialog in the test mode: the absolute paths of `value` (`std::env::split_paths`), canceled
+/// when there is none.
+pub fn test_open_answer(value: Option<std::ffi::OsString>) -> Value {
+    dialogs::open_result(test_open_paths(value))
 }
 
 /// `HTML_BROWSER_COPY_FOLDER`.
@@ -144,6 +149,23 @@ async fn blocking<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(work).await.map_err(failed)?.map_err(failed)
 }
 
+pub async fn choose_save_file(app: &AppHandle, options: &Value) -> Result<Option<String>, String> {
+    let request = dialogs::parse_save(options);
+    match test_input::save_answer(request.file_name.as_deref()) {
+        Some(answer) => Ok(answer.map(|path| path.to_string_lossy().into_owned())),
+        None => dialogs::save(app, &request).await,
+    }
+}
+
+pub async fn show_message(app: &AppHandle, window: &str, request: &dialogs::MessageRequest) -> Result<usize, String> {
+    if shell::test_mode() {
+        eprintln!("[shell-effect] {}", json!({ "effect": "message-box" }));
+        let answer = std::env::var(TEST_MESSAGE_ANSWER_ENV).ok().and_then(|text| text.parse().ok());
+        return Ok(answer.filter(|answer| *answer < request.buttons.len()).unwrap_or(request.cancel_index));
+    }
+    dialogs::message_in(app, window, request).await
+}
+
 #[async_trait]
 impl ShellEffects for Effects {
     async fn open_link(&self, url: &str) -> Result<(), ServiceError> {
@@ -185,21 +207,13 @@ impl ShellEffects for Effects {
     }
 
     async fn show_save_dialog(&self, options: Value) -> Result<Value, ServiceError> {
-        let request = dialogs::parse_save(&options);
-        if let Some(answer) = test_input::save_answer(request.file_name.as_deref()) {
-            return Ok(dialogs::save_result(answer.map(|path| path.to_string_lossy().into_owned())));
-        }
-        let path = dialogs::save(&self.app, &request).await.map_err(failed)?;
-        Ok(dialogs::save_result(path))
+        Ok(dialogs::save_result(choose_save_file(&self.app, &options).await.map_err(failed)?))
     }
 
     async fn show_message_box(&self, options: Value) -> Result<Value, ServiceError> {
         let request = dialogs::parse_message(&options).map_err(failed)?;
-        if self.test_mode {
-            eprintln!("[shell-effect] {}", json!({ "effect": "message-box" }));
-            return Ok(dialogs::message_result(request.cancel_index));
-        }
-        Ok(dialogs::message_result(dialogs::message(&self.app, &request).await.map_err(failed)?))
+        let choice = show_message(&self.app, shell::MAIN_LABEL, &request).await.map_err(failed)?;
+        Ok(dialogs::message_result(choice))
     }
 
     async fn open_path(&self, path: &Path) -> Result<String, ServiceError> {

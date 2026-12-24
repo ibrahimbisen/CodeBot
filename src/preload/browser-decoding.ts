@@ -35,6 +35,7 @@ import {
   requiredString,
 } from "@codebot/contracts/ipc-decoding";
 import { type DynamicRecord, isBoolean, isNumber, isOneOf, isString } from "@codebot/contracts/runtime-values";
+import { BROWSER_VIEW_CONTEXT_MENU_ITEMS } from "@codebot/contracts/team-protocol/browser-view-v1";
 
 const CONTROL_PHASES = ["acting", "waiting"] as const;
 const DIALOG_TYPES = ["alert", "confirm"] as const;
@@ -109,6 +110,17 @@ export function decodeBrowserLiveViewEvent(value: unknown): BrowserLiveViewEvent
         type: "dialog",
         tabId,
         dialog: { id: requiredString(dialog, "id"), type: dialog.type, message: requiredString(dialog, "message") },
+      };
+    }
+    case "contextMenu": {
+      const { items } = event;
+      if (!Array.isArray(items)) throw new Error("Invalid browser context menu.");
+      return {
+        type: "contextMenu",
+        tabId,
+        items: BROWSER_VIEW_CONTEXT_MENU_ITEMS.filter((item) => items.includes(item)),
+        ...(isString(event.link) ? { link: event.link } : {}),
+        ...(isString(event.image) ? { image: event.image } : {}),
       };
     }
     default:
