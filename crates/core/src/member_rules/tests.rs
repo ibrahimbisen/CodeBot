@@ -438,6 +438,54 @@ async fn the_agent_of_a_member_gets_no_login_for_every_agent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_saved_card_goes_to_its_agents_and_remembers_the_allowed_page() {
+    use codebot_connectors::vault::inputs::{SaveInput, SaveItem, SaveScope};
+    let world = World::new().await;
+    world.host();
+    world.claim("agent-of-member");
+    let connectors = crate::channels::vault::connectors(&world.context);
+    connectors.vault().load();
+    let card = |scope: SaveScope| SaveInput {
+        item: SaveItem::Card {
+            id: None,
+            label: "Main".into(),
+            name_on_card: "Ada Lovelace".into(),
+            exp_month: 4,
+            exp_year: 2031,
+            billing_contact_id: None,
+            number: Some("4242424242424242".into()),
+            security_code: Some("987".into()),
+            fill_sites: None,
+        },
+        scope,
+    };
+    connectors.vault().save(card(SaveScope::Everyone)).await.unwrap();
+    connectors.vault().save(card(SaveScope::Agents(vec!["agent-of-owner".into()]))).await.unwrap();
+    let cards = connectors.vault().record().cards.clone();
+    let id = |own: bool| cards.iter().find(|card| card.agents.is_some() == own).unwrap().id.clone();
+    let (shared, own) = (id(false), id(true));
+    let vault = crate::agent_vault::for_test(&world.context);
+    let expected = json!({ "number": "4242424242424242", "securityCode": "987", "expMonth": 4, "expYear": 2031, "nameOnCard": "Ada Lovelace" });
+    for card in [&shared, &own] {
+        assert_eq!(vault.card_secret(card, "agent-of-owner"), Some(expected.clone()));
+        assert_eq!(vault.card_secret(card, "agent-of-member"), None);
+    }
+    assert_eq!((vault.card_secret(&shared, "agent-3").is_some(), vault.card_secret(&own, "agent-3")), (true, None));
+
+    let (page, frame) = ("https://shop.example.com", "https://pay.example.com".to_string());
+    let both = [page.to_string(), frame.clone()];
+    assert!(!vault.card_fill_approved(&own, page, &both[..1]));
+    vault.approve_card_fill(&own, page, &both[..1]).unwrap();
+    assert!(vault.card_fill_approved(&own, page, &both[..1]));
+    assert!(!vault.card_fill_approved(&own, page, &both));
+    assert!(!vault.card_fill_approved(&own, "https://other.example.com", &both[..1]));
+    assert!(!vault.card_fill_approved(&shared, page, &both[..1]));
+    vault.approve_card_fill(&own, page, &[frame]).unwrap();
+    assert!(vault.card_fill_approved(&own, page, &both));
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn agents_read_the_vault_keys_and_the_agent_of_a_member_does_not() {
     use codebot_agent_host::tools::api_keys;
     let world = World::new().await;

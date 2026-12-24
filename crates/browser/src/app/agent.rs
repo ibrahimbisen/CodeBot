@@ -2,15 +2,17 @@
 //! on the tabs of this app. The agent runtime checks the arguments with the tool schemas first; each tool here runs in
 //! the tab's queue, on the host tab, and answers a `DynamicToolResult` (`{ success, contentItems }`).
 //!
-//! Ported: `open`, `list_tabs`, `status`, `snapshot`, `navigate`, `click`, `type`, `press`, `hover`, `scroll`,
-//! `select_option`, `set_checked`, `drag`, `wait_for`, `evaluate`, `screenshot`, `handle_dialog`, `close_tab` and
-//! `run_script` (the QuickJS sandbox of [`super::script`]). The other tools (`fill_fields`, `fill_card`, `act`,
-//! `set_environment`, `recording_*`) answer that this app does not have them yet.
+//! `run_script` runs in the QuickJS sandbox of [`super::script`]; the page readings are in `agent_snapshot`, the device
+//! sizes and recordings in `environment`, the forms in `forms`, the page dialogs in `page_dialogs`.
+use super::agent_snapshot::closed_tab;
+use super::chats::{TabOwner, of_another_chat, tabs_out_of_reach};
+use super::forms::CardVault;
+use super::page_dialogs::PageDialog;
 use super::script::{self, ScriptOptions, StepOutcome, StepParse, StepRequest};
-use super::{AppTab, BrowserApp, lock};
+use super::{AppTab, BROWSER_PAGE_CRASH_KEPT, BrowserApp, lock};
 use crate::app::inputs::{NavigateInput, OpenInput};
 use crate::app::text::{AppError, AppResult};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// `BROWSER_SCRIPT_DEFAULT_TIMEOUT_MS`, `BROWSER_SCRIPT_MAX_STEPS`, `BROWSER_SCRIPT_EVALUATE_MAX_BYTES`.
@@ -19,9 +21,10 @@ const SCRIPT_MAX_STEPS: usize = 200;
 const SCRIPT_EVALUATE_MAX_BYTES: u64 = 1024 * 1024;
 /// `BROWSER_VALUE_TEXT_LIMIT`.
 const VALUE_TEXT_LIMIT: usize = 16_000;
-/// `THIS_CHAT`, `NO_CHAT`.
-const THIS_CHAT: &str = "this chat";
-const OTHER_CHAT: &str = "another chat of this agent";
+const OTHER_CHAT_NOTE: &str = "A tab whose chat is not \"this chat\" belongs to another chat of this agent, and this chat can use it. When otherChatWorking is true, another chat used the tab in the last 2 minutes and can still work in it: do not navigate, type in, or close it. Open a new tab instead, or wait.";
+const PROTECTED: &str = "Browser inspection is protected during authentication. Use takeover.";
+
+pub type SiteMemories = Arc<dyn Fn(&str) -> Vec<Value> + Send + Sync>;
 
 /// One tool call of an agent.
 pub struct AgentToolCall {
@@ -33,10 +36,12 @@ pub struct AgentToolCall {
     pub owner_agent_id: Option<String>,
     /// `parseBrowserStep` for `run_script`.
     pub parse_step: StepParse,
+    pub cards: Option<Arc<dyn CardVault>>,
+    pub site_memories: Option<SiteMemories>,
 }
 
 /// `textResult(value)`.
-fn text_result(value: &Value) -> Value {
+pub(super) fn text_result(value: &Value) -> Value {
     json!({ "success": true, "contentItems": [{ "type": "inputText", "text": value.to_string() }] })
 }
 
@@ -147,7 +152,7 @@ fn with_element_lines(snapshot: &Value) -> Value {
 }
 
 /// `snapshotTextResult(value)`.
-fn snapshot_text_result(value: &Value) -> Value {
+pub(super) fn snapshot_text_result(value: &Value) -> Value {
     let shown = if value.get("elements").is_some() {
         with_element_lines(value)
     } else if let Some(snapshot) = value.get("snapshot") {
@@ -254,101 +259,80 @@ fn input_action(tool: &str, args: &Value) -> AppResult<(&'static str, Value)> {
 }
 
 impl BrowserApp {
-    /// `#canUseToolTab`: the tab of this chat, a tab shared with this chat, or a tab of the same agent.
-    fn tool_can_use(tab: &AppTab, call: &AgentToolCall) -> bool {
-        Self::tab_usable(tab, &call.thread_id, call.owner_agent_id.as_deref())
-    }
-
-    pub(super) fn tab_usable(tab: &AppTab, thread_id: &str, owner_agent_id: Option<&str>) -> bool {
-        if tab.private.is_some() {
-            return false;
-        }
-        if tab.owner_thread_id.as_deref() == Some(thread_id) {
-            return tab.owner_agent_id.is_none() || tab.owner_agent_id.as_deref() == owner_agent_id;
-        }
-        let Some(owner) = &tab.owner_agent_id else { return false };
-        Some(owner.as_str()) == owner_agent_id
-    }
-
     /// `#requireToolTab`: the tab can be used by this call, and no person controls it.
-    fn require_tool_tab(&self, call: &AgentToolCall, tab_id: &str) -> AppResult<()> {
+    pub(super) fn require_tool_tab(&self, call: &AgentToolCall, tab_id: &str, dialog_tool: bool) -> AppResult<()> {
+        let dialog = self.require_free_tab(&call.thread_id, call.owner_agent_id.as_deref(), tab_id)?;
+        self.note_tool_use(call, tab_id);
+        match dialog.filter(|_| !dialog_tool) {
+            Some(dialog) => Err(AppError::new(dialog.refusal(&call.thread_id, Some(&call.turn_id)))),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn require_free_tab(&self, thread_id: &str, owner_agent_id: Option<&str>, tab_id: &str) -> AppResult<Option<PageDialog>> {
+        let usable = self.agent_can_use_tab(thread_id, owner_agent_id, tab_id);
         let s = lock(&self.state);
-        let tab = s.tab(tab_id).filter(|tab| Self::tool_can_use(tab, call));
-        if tab.is_none() {
-            if let Some(message) = self.closed_tab_message(tab_id) {
-                return Err(AppError::new(message));
-            }
-            return Err(AppError::new(format!("Unknown browser tab: {tab_id}")));
+        let Some(tab) = s.tab(tab_id).filter(|_| usable) else {
+            let closed = self.closed_tab_message(tab_id);
+            return Err(AppError::new(closed.unwrap_or_else(|| format!("Unknown browser tab: {tab_id}"))));
+        };
+        if tab.secret_running {
+            return Err(AppError::new(PROTECTED));
+        }
+        if s.takeover.contains(tab_id) {
+            return Err(AppError::new(format!("Browser tab is under user takeover: {tab_id}")));
         }
         if s.user_control.contains(tab_id) {
             return Err(AppError::new(format!(
                 "A person controls the browser tab {tab_id} now. Wait until they give it back, then take a fresh snapshot."
             )));
         }
-        Ok(())
+        Ok(tab.dialog.clone())
     }
 
     fn tab_arg(args: &Value) -> AppResult<String> {
         args.get("tabId").and_then(Value::as_str).map(str::to_string).ok_or_else(|| AppError::new("tabId is required."))
     }
 
-    /// The host's snapshot of the tab (`readTabSnapshot`), as `BrowserSnapshot`.
-    async fn agent_snapshot(&self, tab_id: &str) -> AppResult<Value> {
-        let id = tab_id.to_string();
-        self.enqueue(tab_id, |host_id| async move {
-            let mut snapshot = self.host_call("snapshot", json!({ "tabId": host_id, "settle": true, "timeoutMs": 10_000 })).await?;
-            let revision = snapshot["elements"]
-                .as_array()
-                .and_then(|elements| elements.first())
-                .and_then(|element| element["ref"].as_str())
-                .and_then(|reference| reference.split(':').next())
-                .and_then(|revision| revision.parse::<u64>().ok());
-            let mut out = Map::new();
-            out.insert("tabId".into(), json!(id));
-            if let Some(revision) = revision {
-                out.insert("revision".into(), json!(revision));
-            }
-            if let Some(fields) = snapshot.as_object_mut() {
-                for (key, value) in std::mem::take(fields) {
-                    out.insert(key, value);
-                }
-            }
-            Ok(Value::Object(out))
-        })
-        .await
-    }
-
-    /// `readActionStatus`: the page status after an action.
-    async fn agent_status(&self, tab_id: &str) -> AppResult<Value> {
-        let id = tab_id.to_string();
-        self.enqueue(tab_id, |host_id| async move {
-            let page = self.host_call("url", json!({ "tabId": host_id })).await?;
-            Ok(json!({ "tabId": id, "url": page["url"], "title": page["title"] }))
-        })
-        .await
-    }
-
     /// An input action on the tab (`#runInputTool` without its result).
     async fn agent_input(&self, tab_id: &str, tool: &str, args: &Value) -> AppResult<()> {
         let (method, params) = input_action(tool, args)?;
-        let id = tab_id.to_string();
         self.enqueue(tab_id, |host_id| async move {
             let mut params = params;
             params["tabId"] = json!(host_id);
             let outcome = self.host_call(method, params).await?;
-            if outcome.get("navigated") == Some(&json!(true))
-                && let Some(tab) = lock(&self.state).tab_mut(&id)
-            {
-                tab.documents += 1;
-            }
-            self.refresh_info(&id, &host_id).await;
+            self.dialog_of_input(tab_id, &outcome).await;
+            self.refresh_info(tab_id, &host_id).await;
             Ok(())
         })
         .await
     }
 
+    async fn dialog_or<T>(&self, call: &AgentToolCall, tab_id: &str, work: impl Future<Output = AppResult<T>>) -> AppResult<Result<T, PageDialog>> {
+        let _watch = self.watch_dialogs(tab_id, call);
+        match self.or_dialog(tab_id, work).await {
+            Ok(outcome) => outcome.map(Ok),
+            Err(dialog) => Ok(Err(dialog)),
+        }
+    }
+
+    pub(super) async fn agent_action(&self, call: &AgentToolCall, tab_id: &str, tool: &str, args: &Value, snapshot: bool) -> AppResult<Value> {
+        let work = async {
+            let sent = self.agent_input(tab_id, tool, args).await;
+            if lock(&self.state).tab(tab_id).is_none() {
+                return Ok(text_result(&closed_tab(tab_id)));
+            }
+            sent?;
+            self.agent_page_result(call, tab_id, snapshot).await
+        };
+        Ok(match self.dialog_or(call, tab_id, work).await? {
+            Ok(result) => result,
+            Err(dialog) => text_result(&dialog.result(tab_id)),
+        })
+    }
+
     /// `#navigate` of the tool (an address or a direction).
-    async fn agent_navigate(&self, tab_id: &str, args: &Value) -> AppResult<()> {
+    pub(super) async fn agent_navigate(&self, tab_id: &str, args: &Value) -> AppResult<()> {
         let url = args.get("url").and_then(Value::as_str).map(str::to_string);
         let direction = args.get("direction").and_then(Value::as_str);
         match (url, direction) {
@@ -386,54 +370,87 @@ impl BrowserApp {
     }
 
     async fn agent_evaluate(&self, tab_id: &str, expression: &str, await_promise: bool, timeout: u64, max_bytes: Option<u64>) -> AppResult<Value> {
-        let mut params = json!({ "expression": expression, "awaitPromise": await_promise, "timeoutMs": timeout, "undefinedAsNull": true });
+        let mut params = json!({
+            "expression": expression,
+            "awaitPromise": await_promise,
+            "timeoutMs": timeout,
+            "undefinedAsNull": true,
+            "overflowNote": script::BROWSER_VALUE_TOO_LARGE,
+        });
         if let Some(max) = max_bytes {
             params["maxBytes"] = json!(max);
         }
-        // Agent code runs in this page: a saved login is not filled into it (the code could read the field).
-        if let Some(tab) = lock(&self.state).tab_mut(tab_id) {
-            let origin = super::secret::web_origin(&tab.current_url()).unwrap_or_default();
-            tab.agent_code = Some((origin, tab.documents));
-        }
         self.enqueue(tab_id, |host_id| async move {
+            self.require_no_secret_document(tab_id, "Page evaluation")?;
+            // Agent code runs in this page: a saved login is not filled into it (the code could read the field).
+            self.note_agent_code(tab_id, None);
             params["tabId"] = json!(host_id);
-            let answer = self.host_call("evaluate", params).await?;
-            Ok(answer.get("value").cloned().unwrap_or(Value::Null))
+            let answer = self.host_call("evaluate", params).await;
+            let address = self.host_call("url", json!({ "tabId": host_id })).await.ok();
+            self.note_agent_code(tab_id, address.as_ref().and_then(|address| address["url"].as_str()));
+            Ok(answer?["value"].take())
         })
         .await
     }
 
     /// The tabs that this call can use (`#toolTabs`).
-    fn agent_tabs(&self, call: &AgentToolCall) -> Value {
-        let s = lock(&self.state);
-        let tabs: Vec<Value> = s
-            .tabs
-            .iter()
-            .filter(|tab| Self::tool_can_use(tab, call))
-            .map(|tab| {
+    async fn agent_tabs(&self, call: &AgentToolCall) -> Value {
+        let others = self.other_chats(call);
+        let (found, active) = {
+            let s = lock(&self.state);
+            let found = s.tabs.iter().map(|tab| {
                 let mut listed = self.public_tab(&s, tab, false);
-                let chat = if tab.owner_thread_id.as_deref() == Some(call.thread_id.as_str()) { THIS_CHAT } else { OTHER_CHAT };
-                listed["chat"] = json!(chat);
-                listed
-            })
-            .collect();
-        let ids: Vec<&str> = tabs.iter().filter_map(|tab| tab["id"].as_str()).collect();
-        let active = s
-            .active
-            .as_deref()
-            .filter(|active| ids.contains(active))
-            .map(str::to_string)
-            .or_else(|| ids.last().map(|id| id.to_string()));
-        json!({ "tabs": tabs, "activeTabId": active })
+                if others.used_lately(tab) {
+                    listed["otherChatWorking"] = json!(true);
+                }
+                if let Some(dialog) = &tab.dialog {
+                    listed["dialog"] = dialog.listed();
+                }
+                (TabOwner::of(tab), tab.host_id.clone(), listed)
+            });
+            (found.collect::<Vec<_>>(), s.active.clone())
+        };
+        let mut notes = Vec::new();
+        let (mut tabs, out_of_reach) = {
+            let chats = self.chats_of(call);
+            let (usable, rest): (Vec<_>, Vec<_>) = found.into_iter().partition(|(owner, _, _)| chats.may_use(owner));
+            let labelled = usable.into_iter().map(|(owner, host_id, mut listed)| {
+                let label = chats.label(&owner);
+                if notes.is_empty() && of_another_chat(&label) {
+                    notes.push(OTHER_CHAT_NOTE.to_string());
+                }
+                listed["chat"] = json!(label);
+                (host_id, listed)
+            });
+            (labelled.collect::<Vec<_>>(), rest.iter().filter(|(owner, _, _)| chats.of_agent(owner)).count())
+        };
+        for (host_id, tab) in &mut tabs {
+            for key in ["title", "url"] {
+                tab[key] = json!(self.scrub(host_id.as_deref(), tab[key].as_str().unwrap_or_default()).await);
+            }
+        }
+        let tabs: Vec<Value> = tabs.into_iter().map(|(_, tab)| tab).collect();
+        let active = active.map(Value::from).filter(|active| tabs.iter().any(|tab| tab["id"] == *active));
+        let active = active.or_else(|| tabs.last().map(|tab| tab["id"].clone()));
+        let mut listed = json!({ "tabs": tabs, "activeTabId": active });
+        if out_of_reach > 0 {
+            listed["otherChatTabs"] = json!(out_of_reach);
+            notes.push(tabs_out_of_reach(out_of_reach));
+        }
+        if !notes.is_empty() {
+            listed["note"] = json!(notes.join(" "));
+        }
+        listed
     }
 
     /// `handleDynamicTool(params)`: a failure of the operation is a failed result, as in the TS host.
     pub async fn handle_agent_tool(self: &Arc<Self>, call: AgentToolCall) -> Value {
         let _running = self.begin_call(&call);
-        match self.agent_tool(&call).await {
+        let result = match self.agent_tool(&call).await {
             Ok(result) => result,
             Err(error) => failed_result(&self.shell.redact(&error.message)),
-        }
+        };
+        self.with_download_notes(&call, result)
     }
 
     async fn agent_tool(self: &Arc<Self>, call: &AgentToolCall) -> AppResult<Value> {
@@ -448,160 +465,154 @@ impl BrowserApp {
                     focus: false,
                 };
                 // The agent's tab at this address opens again instead of a second one.
-                let reused = self.reuse_agent_tab(&call.thread_id, call.owner_agent_id.as_deref(), &input.url).await;
+                let reused = self.reuse_agent_tab(call, &input.url).await?;
                 let tab = match reused {
                     Some(tab) => tab,
                     None => self.open_tab(input, false).await?,
                 };
                 let tab_id = tab["id"].as_str().unwrap_or_default().to_string();
-                match self.agent_snapshot(&tab_id).await {
+                self.note_tool_use(call, &tab_id);
+                match self.agent_snapshot(call, &tab_id, None).await {
                     Ok(snapshot) => Ok(snapshot_text_result(&snapshot)),
                     Err(error) => Ok(text_result(&json!({ "tab": tab, "snapshotError": self.shell.redact(&error.message) }))),
                 }
             }
-            "list_tabs" => Ok(text_result(&self.agent_tabs(call))),
+            "list_tabs" => Ok(text_result(&self.agent_tabs(call).await)),
             "status" => {
-                let mut tabs = self.agent_tabs(call);
-                tabs["control"] = self.control_state();
+                let mut tabs = self.agent_tabs(call).await;
+                tabs["control"] = json!({ "sessions": self.sessions_of(|thread| thread == call.thread_id) });
                 Ok(text_result(&tabs))
-            }
-            "snapshot" => {
-                let tab_id = Self::tab_arg(args)?;
-                self.require_tool_tab(call, &tab_id)?;
-                let snapshot = self.agent_snapshot(&tab_id).await?;
-                let mut result = snapshot_text_result(&snapshot);
-                if args.get("image").and_then(Value::as_str) == Some("always") {
-                    let image = self.agent_screenshot(&tab_id, None).await?;
-                    if let Some(items) = result["contentItems"].as_array_mut() {
-                        items.push(json!({ "type": "inputImage", "imageUrl": image }));
-                    }
-                }
-                Ok(result)
-            }
-            "navigate" => {
-                let tab_id = Self::tab_arg(args)?;
-                self.require_tool_tab(call, &tab_id)?;
-                self.agent_navigate(&tab_id, args).await?;
-                Ok(snapshot_text_result(&self.agent_snapshot(&tab_id).await?))
-            }
-            "click" | "type" | "press" | "hover" | "scroll" | "select_option" | "set_checked" | "drag" | "upload_files" => {
-                let tab_id = Self::tab_arg(args)?;
-                self.require_tool_tab(call, &tab_id)?;
-                self.agent_input(&tab_id, &call.tool, args).await?;
-                if lock(&self.state).tab(&tab_id).is_none() {
-                    return Ok(text_result(&json!({ "tabId": tab_id, "closed": true })));
-                }
-                if args.get("snapshot") == Some(&json!(true)) {
-                    Ok(snapshot_text_result(&self.agent_snapshot(&tab_id).await?))
-                } else {
-                    Ok(text_result(&self.agent_status(&tab_id).await?))
-                }
-            }
-            "wait_for" => {
-                let tab_id = Self::tab_arg(args)?;
-                self.require_tool_tab(call, &tab_id)?;
-                self.agent_wait_for(&tab_id, args).await?;
-                Ok(snapshot_text_result(&self.agent_snapshot(&tab_id).await?))
-            }
-            "evaluate" => {
-                let tab_id = Self::tab_arg(args)?;
-                self.require_tool_tab(call, &tab_id)?;
-                let expression = args.get("expression").and_then(Value::as_str).unwrap_or_default();
-                let await_promise = args.get("awaitPromise").and_then(Value::as_bool).unwrap_or(true);
-                let value = self.agent_evaluate(&tab_id, expression, await_promise, timeout_ms(args), None).await?;
-                Ok(value_text_result(&value))
-            }
-            "screenshot" => {
-                let tab_id = Self::tab_arg(args)?;
-                self.require_tool_tab(call, &tab_id)?;
-                let target = args.get("ref").and_then(Value::as_str).map(|reference| json!({ "kind": "ref", "ref": reference }));
-                let image = self.agent_screenshot(&tab_id, target).await?;
-                Ok(json!({ "success": true, "contentItems": [{ "type": "inputImage", "imageUrl": image }] }))
-            }
-            "handle_dialog" => {
-                let tab_id = Self::tab_arg(args)?;
-                self.require_tool_tab(call, &tab_id)?;
-                let accept = args.get("accept") == Some(&json!(true));
-                self.enqueue(&tab_id, |host_id| async move {
-                    self.host_call("handleDialog", json!({ "tabId": host_id, "accept": accept })).await.map(|_| ())
-                })
-                .await?;
-                let mut status = self.agent_status(&tab_id).await?;
-                status["answered"] = json!(if accept { "accepted" } else { "dismissed" });
-                Ok(text_result(&status))
             }
             "close_tab" => {
                 let tab_id = Self::tab_arg(args)?;
                 if lock(&self.state).tab(&tab_id).is_some() {
-                    self.require_tool_tab(call, &tab_id)?;
+                    self.require_tool_tab(call, &tab_id, true)?;
                 }
                 self.close(&tab_id).await?;
                 Ok(text_result(&json!({ "closed": true })))
             }
-            "run_script" => self.agent_run_script(call).await,
             "submit_secret" | "request_takeover" | "list_logins" | "list_vault_items" | "save_vault_item" | "request_vault_item"
             | "delete_vault_item" => Err(AppError::new("This tool is answered by the takeover and Vault flows.")),
-            other => Err(AppError::new(format!(
-                "The browser tool {other} is not available in this app yet. Use run_script, or the other browser tools."
-            ))),
+            tool => {
+                let tab_id = Self::tab_arg(args)?;
+                self.require_tool_tab(call, &tab_id, tool == "handle_dialog")?;
+                let crashes = self.crashes_of(&tab_id);
+                let answer = self.agent_tab_tool(call, tool, &tab_id).await;
+                match self.crash_since(&tab_id, crashes) {
+                    Some(text) if answer.is_err() => Err(AppError::new(text)),
+                    _ => answer,
+                }
+            }
         }
     }
 
-    /// `screenshot(tabId, target)`: the image as a data URL.
-    async fn agent_screenshot(&self, tab_id: &str, target: Option<Value>) -> AppResult<String> {
-        self.enqueue(tab_id, |host_id| async move {
-            let mut params = json!({ "tabId": host_id, "format": "png" });
-            if let Some(target) = target {
-                params["target"] = target;
+    fn crashes_of(&self, tab_id: &str) -> u64 {
+        lock(&self.state).tab(tab_id).map_or(0, |tab| tab.crashes)
+    }
+
+    fn crash_since(&self, tab_id: &str, crashes: u64) -> Option<&'static str> {
+        lock(&self.state).tab(tab_id).filter(|tab| tab.crashes != crashes).map(AppTab::crash_text)
+    }
+
+    async fn agent_tab_tool(self: &Arc<Self>, call: &AgentToolCall, tool: &str, tab_id: &str) -> AppResult<Value> {
+        let args = &call.args;
+        match tool {
+            "snapshot" => self.agent_snapshot_tool(call, tab_id).await,
+            "navigate" => {
+                self.unless_dialog(call, tab_id, self.agent_navigate(tab_id, args)).await?;
+                self.agent_page_result(call, tab_id, true).await
             }
-            let shot = self.host_call("screenshot", params).await?;
-            let data = shot["data"].as_str().unwrap_or_default();
-            Ok(format!("data:image/png;base64,{data}"))
-        })
-        .await
+            "click" | "type" | "press" | "hover" | "scroll" | "select_option" | "set_checked" | "drag" | "upload_files" => {
+                self.agent_action(call, tab_id, tool, args, args.get("snapshot") == Some(&json!(true))).await
+            }
+            "wait_for" => {
+                self.unless_dialog(call, tab_id, self.agent_wait_for(tab_id, args)).await?;
+                Ok(snapshot_text_result(&self.agent_snapshot(call, tab_id, None).await?))
+            }
+            "evaluate" => {
+                let expression = args.get("expression").and_then(Value::as_str).unwrap_or_default();
+                let await_promise = args.get("awaitPromise").and_then(Value::as_bool).unwrap_or(true);
+                let work = self.agent_evaluate(tab_id, expression, await_promise, timeout_ms(args), None);
+                Ok(match self.dialog_or(call, tab_id, work).await? {
+                    Ok(value) => value_text_result(&value),
+                    Err(dialog) => text_result(&dialog.result(tab_id)),
+                })
+            }
+            "screenshot" => {
+                let target = args.get("ref").and_then(Value::as_str).map(|reference| json!({ "kind": "ref", "ref": reference }));
+                let image = self.agent_screenshot(call, tab_id, target).await?;
+                Ok(json!({ "success": true, "contentItems": [{ "type": "inputImage", "imageUrl": image }] }))
+            }
+            "handle_dialog" => {
+                let id = args.get("dialogId").and_then(Value::as_str).unwrap_or_default();
+                let answered = self.answer_agent_dialog(call, tab_id, id, args.get("accept") == Some(&json!(true))).await?;
+                Ok(text_result(&answered))
+            }
+            "fill_fields" => self.agent_fill_fields(call, tab_id).await,
+            "fill_card" => self.agent_fill_card(call, tab_id).await,
+            "act" => self.agent_act(call, tab_id).await,
+            "set_environment" => Ok(snapshot_text_result(&self.agent_set_environment(call, tab_id).await?)),
+            "recording_start" => Ok(text_result(&self.agent_recording_start(call, tab_id).await?)),
+            "recording_stop" => Ok(text_result(&self.agent_recording_stop(call, tab_id).await?)),
+            "run_script" => self.agent_run_script(call, tab_id).await,
+            other => Err(AppError::new(format!("Unknown browser tool: {other}"))),
+        }
     }
 
     /// `#runStep`: one step of a `run_script` script.
-    async fn agent_step(&self, call: &AgentToolCall, tab_id: &str, step: &Value) -> StepOutcome {
-        if let Err(error) = self.require_tool_tab(call, tab_id) {
-            if lock(&self.state).tab(tab_id).is_none() {
-                return StepOutcome::TabClosed;
-            }
-            if lock(&self.state).user_control.contains(tab_id) {
-                return StepOutcome::UserControl;
-            }
-            return StepOutcome::Error(self.shell.redact(&error.message));
+    async fn agent_step(&self, call: &AgentToolCall, tab_id: &str, step: &Value, crashes: u64) -> StepOutcome {
+        if self.crash_since(tab_id, crashes).is_some() {
+            return StepOutcome::PageCrashed;
         }
-        let action = step["action"].as_str().unwrap_or_default();
-        let outcome: AppResult<Option<Value>> = match action {
-            "navigate" => self.agent_navigate(tab_id, step).await.map(|_| None),
-            "wait_for" => self.agent_wait_for(tab_id, step).await.map(|_| None),
-            "evaluate" => {
-                let expression = step["expression"].as_str().unwrap_or_default();
-                let await_promise = step["awaitPromise"].as_bool().unwrap_or(true);
-                self.agent_evaluate(tab_id, expression, await_promise, timeout_ms(step), Some(SCRIPT_EVALUATE_MAX_BYTES)).await.map(Some)
+        if let Err(error) = self.require_tool_tab(call, tab_id, false) {
+            return self.ended_step(tab_id).unwrap_or_else(|| StepOutcome::Error(self.shell.redact(&error.message)));
+        }
+        let work = async {
+            match step["action"].as_str().unwrap_or_default() {
+                "navigate" => self.agent_navigate(tab_id, step).await.map(|_| None),
+                "wait_for" => self.agent_wait_for(tab_id, step).await.map(|_| None),
+                "evaluate" => {
+                    let expression = step["expression"].as_str().unwrap_or_default();
+                    let await_promise = step["awaitPromise"].as_bool().unwrap_or(true);
+                    self.agent_evaluate(tab_id, expression, await_promise, timeout_ms(step), Some(SCRIPT_EVALUATE_MAX_BYTES)).await.map(Some)
+                }
+                "snapshot" => self.agent_snapshot(call, tab_id, None).await.map(Some),
+                action @ ("click" | "type" | "press" | "hover" | "scroll" | "select_option" | "set_checked") => {
+                    self.agent_input(tab_id, action, step).await.map(|_| None)
+                }
+                other => Err(AppError::new(format!("Unknown browser step: {other}"))),
             }
-            "snapshot" => self.agent_snapshot(tab_id).await.map(Some),
-            "click" | "type" | "press" | "hover" | "scroll" | "select_option" | "set_checked" => {
-                self.agent_input(tab_id, action, step).await.map(|_| None)
-            }
-            other => Err(AppError::new(format!("Unknown browser step: {other}"))),
         };
+        let outcome = self.dialog_or(call, tab_id, work).await;
+        if let Some(ended) = self.ended_step(tab_id) {
+            return ended;
+        }
+        if self.crash_since(tab_id, crashes).is_some() {
+            return StepOutcome::PageCrashed;
+        }
         match outcome {
-            Ok(value) if lock(&self.state).tab(tab_id).is_some() => StepOutcome::Ok(value),
-            Ok(_) => StepOutcome::TabClosed,
-            Err(_) if lock(&self.state).tab(tab_id).is_none() => StepOutcome::TabClosed,
+            Ok(Ok(value)) => StepOutcome::Ok(value),
+            Ok(Err(dialog)) => {
+                let mut result = dialog.result(tab_id);
+                StepOutcome::Dialog { dialog: result["dialog"].take(), note: result["note"].as_str().unwrap_or_default().to_string() }
+            }
             Err(error) => StepOutcome::Error(self.shell.redact(&error.message)),
         }
     }
 
+    fn ended_step(&self, tab_id: &str) -> Option<StepOutcome> {
+        let s = lock(&self.state);
+        if s.tab(tab_id).is_none() {
+            return Some(StepOutcome::TabClosed);
+        }
+        (s.user_control.contains(tab_id) || s.takeover.contains(tab_id)).then_some(StepOutcome::UserControl)
+    }
+
     /// `run_script`: the script in the sandbox, its steps on the tab, then the final snapshot.
-    async fn agent_run_script(self: &Arc<Self>, call: &AgentToolCall) -> AppResult<Value> {
+    async fn agent_run_script(self: &Arc<Self>, call: &AgentToolCall, tab_id: &str) -> AppResult<Value> {
         let args = &call.args;
-        let tab_id = Self::tab_arg(args)?;
-        self.require_tool_tab(call, &tab_id)?;
         let me = Arc::downgrade(self);
-        let url_tab = tab_id.clone();
+        let url_tab = tab_id.to_string();
         let options = ScriptOptions {
             script: args.get("script").and_then(Value::as_str).unwrap_or_default().to_string(),
             timeout_ms: args.get("timeoutMs").and_then(Value::as_u64).unwrap_or(SCRIPT_DEFAULT_TIMEOUT_MS),
@@ -613,6 +624,7 @@ impl BrowserApp {
                 s.tab(&url_tab).map(AppTab::current_url)
             }),
         };
+        let crashes = self.crashes_of(tab_id);
         let (steps, mut requests) = tokio::sync::mpsc::unbounded_channel::<StepRequest>();
         let mut sandbox = tokio::task::spawn_blocking(move || script::run_script_blocking(options, steps));
         let mut open = true;
@@ -620,7 +632,7 @@ impl BrowserApp {
             tokio::select! {
                 request = requests.recv(), if open => match request {
                     Some(request) => {
-                        let outcome = self.agent_step(call, &tab_id, &request.step).await;
+                        let outcome = self.agent_step(call, tab_id, &request.step, crashes).await;
                         let _ = request.reply.send(outcome);
                     }
                     None => open = false,
@@ -639,7 +651,10 @@ impl BrowserApp {
                 payload["valueCut"] = json!(note);
             }
         }
-        if let Some(error) = &run.error {
+        let crash_kept = run.status == "page_crashed" && self.crash_since(tab_id, crashes) == Some(BROWSER_PAGE_CRASH_KEPT);
+        if crash_kept {
+            payload["error"] = json!(BROWSER_PAGE_CRASH_KEPT);
+        } else if let Some(error) = &run.error {
             payload["error"] = json!(self.shell.redact(error));
         }
         if let Some(dialog) = &run.dialog {
@@ -647,10 +662,11 @@ impl BrowserApp {
         }
         let mut snapshot_error = None;
         if args.get("finalSnapshot") != Some(&json!(false))
+            && !crash_kept
             && !matches!(run.status, "user_control" | "tab_closed" | "dialog")
-            && lock(&self.state).tab(&tab_id).is_some()
+            && lock(&self.state).tab(tab_id).is_some()
         {
-            match self.agent_snapshot(&tab_id).await {
+            match self.agent_snapshot(call, tab_id, None).await {
                 Ok(snapshot) => payload["snapshot"] = snapshot,
                 Err(error) => snapshot_error = Some(self.shell.redact(&error.message)),
             }
@@ -659,9 +675,9 @@ impl BrowserApp {
             payload["snapshotError"] = json!(error);
         }
         if payload.get("snapshot").is_none() && (run.status != "completed" || snapshot_error.is_some()) {
-            let url = lock(&self.state).tab(&tab_id).map(AppTab::current_url);
-            if let Some(url) = url {
-                payload["url"] = json!(url);
+            let page = lock(&self.state).tab(tab_id).map(|tab| (tab.host_id.clone(), tab.current_url()));
+            if let Some((host_id, url)) = page {
+                payload["url"] = json!(self.scrub(host_id.as_deref(), &url).await);
             }
         }
         let mut result = snapshot_text_result(&payload);
@@ -675,11 +691,6 @@ impl BrowserApp {
         self.list_with(&s)
     }
 
-    /// `toolCanUseTab(params, tabId)`.
-    pub fn agent_can_use_tab(&self, thread_id: &str, owner_agent_id: Option<&str>, tab_id: &str) -> bool {
-        lock(&self.state).tab(tab_id).is_some_and(|tab| Self::tab_usable(tab, thread_id, owner_agent_id))
-    }
-
     /// `beginTakeover(tabId)`: the person takes the tab to sign in or to solve a check. The tab shows in the panel, and
     /// the idle close and the tab limit leave it alone until `end_agent_takeover`.
     pub fn begin_agent_takeover(&self, tab_id: &str) -> AppResult<()> {
@@ -690,7 +701,9 @@ impl BrowserApp {
             }
             s.takeover.insert(tab_id.to_string());
             s.active = Some(tab_id.to_string());
+            s.tab_mut(tab_id).into_iter().for_each(|tab| tab.log.clear());
         }
+        self.drop_recording(tab_id);
         self.apply_view();
         self.emit_changed();
         Ok(())
@@ -698,26 +711,39 @@ impl BrowserApp {
 
     /// `endTakeover(tabId)`.
     pub fn end_agent_takeover(&self, tab_id: &str) {
-        let had = lock(&self.state).takeover.remove(tab_id);
-        if had {
-            self.emit_changed();
+        let host_id = {
+            let mut s = lock(&self.state);
+            if !s.takeover.remove(tab_id) {
+                return;
+            }
+            s.tab_mut(tab_id).and_then(|tab| {
+                tab.log.clear();
+                tab.host_id.clone()
+            })
+        };
+        if let Some(host_id) = host_id {
+            let me = self.me.clone();
+            self.rt.spawn(async move {
+                if let Some(app) = me.upgrade() {
+                    let _ = app.hosts.handle("challengeTakeover", json!({ "tabId": host_id })).await;
+                }
+            });
         }
+        self.emit_changed();
     }
 
     /// `userControlTabFor(params)`: the tab of this call that the person controls now. `open`, `list_tabs` and `status`
     /// name no tab: any tab of the call that the person controls counts.
     pub fn agent_user_control_tab(&self, tool: &str, args: &Value, thread_id: &str, owner_agent_id: Option<&str>) -> Option<String> {
-        let s = lock(&self.state);
-        if matches!(tool, "open" | "list_tabs" | "status") {
-            return s
-                .tabs
-                .iter()
-                .find(|tab| s.user_control.contains(&tab.id) && Self::tab_usable(tab, thread_id, owner_agent_id))
-                .map(|tab| tab.id.clone());
-        }
-        let tab_id = args.get("tabId").and_then(Value::as_str)?;
-        let tab = s.tab(tab_id)?;
-        (s.user_control.contains(tab_id) && Self::tab_usable(tab, thread_id, owner_agent_id)).then(|| tab_id.to_string())
+        let named = args.get("tabId").and_then(Value::as_str);
+        let any = matches!(tool, "open" | "list_tabs" | "status");
+        let held: Vec<(String, TabOwner)> = {
+            let s = lock(&self.state);
+            let held = s.tabs.iter().filter(|tab| s.user_control.contains(&tab.id) && (any || named == Some(tab.id.as_str())));
+            held.map(|tab| (tab.id.clone(), TabOwner::of(tab))).collect()
+        };
+        let chats = self.chats(thread_id, owner_agent_id);
+        held.into_iter().find(|(_, owner)| chats.may_use(owner)).map(|(id, _)| id)
     }
 
     /// `awaitUserControlRelease(tabId)`: ends when the person gives the tab back or the tab closes.

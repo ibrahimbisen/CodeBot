@@ -256,7 +256,7 @@ impl Pane {
         lock(&self.state).view.as_ref().map(|v| v.owner.clone())
     }
 
-    pub async fn start(&self, tab_id: &str, host_tab_id: &str, owner: &str) -> AppResult<()> {
+    pub async fn start(&self, tab_id: &str, host_tab_id: &str, owner: &str, dialog: Option<(String, String)>) -> AppResult<()> {
         self.stop(None).await;
         {
             let mut s = lock(&self.state);
@@ -283,6 +283,9 @@ impl Pane {
                 dialog_seq: 0,
             });
         }
+        if let Some((kind, message)) = dialog {
+            self.dialog_opened(host_tab_id, &kind, &message).await;
+        }
         self.sync(false).await
     }
 
@@ -305,7 +308,7 @@ impl Pane {
 
     /// The hosted tab shown in the panel (or none) and the panel size. A size change waits 80 ms.
     pub fn show(&self, shown: Option<(String, Geometry)>, protected_reason: Option<String>) {
-        let next = shown.map(|(id, g)| (id, clamp_geometry(g)));
+        let next = shown;
         let stopped = {
             let mut s = lock(&self.state);
             let previous = s.shown.take();

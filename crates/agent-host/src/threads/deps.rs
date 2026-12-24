@@ -542,7 +542,9 @@ pub async fn memory_forget_thread(host: &Arc<AgentHost>, agent_id: &str, thread_
 }
 
 /// `#browser.unshareThread(threadId)`.
-pub fn unshare_browser_thread(_host: &Arc<AgentHost>, _thread_id: &str) {}
+pub fn unshare_browser_thread(host: &Arc<AgentHost>, thread_id: &str) {
+    host.services().browser().unshare_thread(thread_id);
+}
 
 // ---- the host settings (HOSTADMIN) ----
 

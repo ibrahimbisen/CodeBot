@@ -1029,6 +1029,14 @@ impl AgentService for AgentHost {
         .unwrap_or_default()
     }
 
+    fn agent_chat(&self, thread_id: &str) -> Option<codebot_app_services::AgentChat> {
+        if let Some(agent_id) = self.store().ok()?.main_thread_agent_id(thread_id) {
+            return Some(codebot_app_services::AgentChat { agent_id, side_thread: None });
+        }
+        let thread = crate::threads::tasks::store(self).task_for_thread(thread_id).ok()??;
+        Some(codebot_app_services::AgentChat { agent_id: thread.agent_id, side_thread: Some((thread.task_id, thread.title)) })
+    }
+
     async fn provider_spawn_settings_changed(&self, provider: &str) -> Result<(), ServiceError> {
         let provider = provider.to_string();
         Ok(on_agent_thread(self, move |host| async move {

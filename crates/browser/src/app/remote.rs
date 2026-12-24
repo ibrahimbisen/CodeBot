@@ -239,6 +239,10 @@ impl RemoteViews {
         }
     }
 
+    fn views_of(&self, host_tab_id: &str) -> Vec<(u64, mpsc::UnboundedSender<RemoteViewEvent>)> {
+        lock(&self.state).views.iter().filter(|(_, watch)| watch.host_tab_id == host_tab_id).map(|(id, watch)| (*id, watch.tx.clone())).collect()
+    }
+
     /// `tab.closed` / `tab.crashed` of the host: the views of the tab end.
     pub(crate) fn tab_gone(&self, host_tab_id: &str, crashed: bool) {
         let reason = if crashed { "The page crashed." } else { "The tab was closed." };
@@ -280,6 +284,7 @@ impl BrowserApp {
         if let Some(queue) = queue {
             drop(queue.lock().await);
         }
+        self.require_no_shown_secret(tab_id, "Browser view")?;
         let host_id = lock(&self.state).tab(tab_id).and_then(|t| t.host_id.clone());
         let Some(host_id) = host_id else { return Err(AppError::new("This tab is not shown by the Rust browser.")) };
         let (tx, events) = mpsc::unbounded_channel();
@@ -291,6 +296,9 @@ impl BrowserApp {
             s.views.insert(id, watch);
             id
         };
+        if let Some((kind, message)) = self.open_dialog_text(tab_id) {
+            self.remote_dialog_opened(&host_id, &kind, &message).await;
+        }
         if options.cursor {
             let _ = self.host_call("cursorWatch", json!({"tabId": host_id, "enabled": true})).await;
         }
@@ -376,6 +384,18 @@ impl BrowserApp {
             return;
         }
         let _ = self.host_call("screencastStop", json!({"tabId": watch.host_tab_id})).await;
+    }
+
+    pub(super) fn end_remote_views(&self, host_tab_id: &str, reason: &str) {
+        for (id, events) in self.remote.views_of(host_tab_id) {
+            let _ = events.send(RemoteViewEvent::Ended(reason.to_string()));
+            let me = self.me.clone();
+            self.rt.spawn(async move {
+                if let Some(app) = me.upgrade() {
+                    app.stop_remote_view(id).await;
+                }
+            });
+        }
     }
 
     /// `dispatchViewInput`: a `BrowserViewInput` (pointer, key, paste, cut, ime) of the view; a pointer's fractions are

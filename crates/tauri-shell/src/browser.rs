@@ -17,7 +17,7 @@ use std::time::Duration;
 use codebot_browser::app::inputs::{self, Bounds, ViewTarget};
 use codebot_browser::app::text::{AppError, AppResult};
 use codebot_browser::app::sessions::TabSessionOptions;
-use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, WindowMetrics};
+use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ThreadChat, WindowMetrics};
 use codebot_browser::screencast::Frame;
 use serde_json::{Value, json};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -202,6 +202,12 @@ impl AppShell for Side {
             dialog.pick_file(move |file| drop(tx.send(file.map(|file| paths(vec![file])))));
         }
         Box::pin(async move { rx.await.ok().flatten() })
+    }
+
+    fn agent_chat(&self, thread_id: &str) -> Option<ThreadChat> {
+        let services = self.0.app.try_state::<Arc<crate::core::Core>>()?.app_services();
+        let chat = services.agents().agent_chat(thread_id)?;
+        Some(ThreadChat { agent_id: chat.agent_id, side_thread: chat.side_thread })
     }
 
     fn running_agent_threads(&self) -> BoxFuture<Vec<String>> {

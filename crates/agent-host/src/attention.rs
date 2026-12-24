@@ -22,6 +22,7 @@
 //!
 //! Owner: AGENT-ATTN. Each channel is added to [`METHODS`] when its handler is registered here (the Tauri shell passes
 //! only these names to the core).
+mod cards;
 mod inputs;
 pub mod ports;
 pub mod vault;
@@ -315,8 +316,8 @@ pub fn browser(host: &Arc<AgentHost>) -> Arc<RegistryAttention> {
     let attention = host.attention();
     Arc::clone(attention.browser.get_or_init(|| {
         let cell: Arc<dyn AttentionCell> = Arc::new(HostCell(Arc::downgrade(host)));
-        // No Vault cards until CONN gives the Vault (`vaultItems` is null: no card fills).
-        Arc::new(RegistryAttention::new(cell, None, attention.fills.clone()))
+        let cards = Arc::new(cards::HostCards(Arc::downgrade(host)));
+        Arc::new(RegistryAttention::new(cell, Some(cards), attention.fills.clone()))
     }))
 }
 

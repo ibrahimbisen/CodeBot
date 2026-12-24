@@ -105,8 +105,8 @@ fn error_code(error: &AgentError) -> Option<&str> {
 fn assert_idle(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<()> {
     let usage_limit_holds = !host.usage_limits().may_drain(agent_id);
     let pending_work = if usage_limit_holds {
-        // `channels.queueHold(agentId) !== null`: no channel holds a queue until the channels part lands.
         host.mailbox().with(|mailbox| mailbox.has_started_delivery(agent_id))
+            || crate::channels::queue_hold(host, agent_id)?.is_object()
     } else {
         host.mailbox().with(|mailbox| mailbox.has_unfinished_delivery(agent_id))
     };

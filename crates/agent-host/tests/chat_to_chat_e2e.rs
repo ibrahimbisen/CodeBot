@@ -11,9 +11,10 @@ use codebot_agent_host::providers::runtime::{CliLookup, provider_for_agent};
 use codebot_agent_host::providers::{BoxFuture, ClientFactory, ProviderContext};
 use codebot_agent_host::host::HostHooks;
 use codebot_agent_host::{AgentHost, AgentHostConfig};
-use codebot_app_services::AppServices;
+use codebot_app_services::{AgentBrowser, AgentBrowserCall, AgentChat, AgentService, AppServices, ServiceError};
 use codebot_bridge::server::{Registry, ServerConfig, serve};
 use codebot_db::endpoints::MainDb;
+use codebot_db::memory::{AgentMemoryStore, SaveInput};
 use codebot_runtime::agent_client::Capabilities;
 use codebot_runtime::attention_approvals::registry::PortError;
 use codebot_runtime::tools::net::BoxFuture as VaultFuture;
@@ -73,7 +74,13 @@ pub struct Log {
     turns: Mutex<Vec<(String, String, String)>>,
     /// The answers of `item/tool/call`, by call id.
     answers: Mutex<Vec<(String, Value)>>,
+    steers: Mutex<Vec<String>>,
     next_call: AtomicU64,
+}
+
+fn input_text(params: &Value) -> String {
+    let items = params["input"].as_array().into_iter().flatten();
+    items.filter_map(|item| item["text"].as_str()).collect::<Vec<_>>().join("\n")
 }
 
 impl FakeCodex {
@@ -179,13 +186,14 @@ impl RuntimeClient for FakeCodex {
                 let turn = format!("turn_{}", self.turns.fetch_add(1, Ordering::SeqCst) + 1);
                 let hang = params.to_string().contains("please hang");
                 let subagent = params.to_string().contains("fake-subagent-run");
-                let text = params["input"]
-                    .as_array()
-                    .map(|items| items.iter().filter_map(|item| item["text"].as_str()).collect::<Vec<_>>().join("\n"))
-                    .unwrap_or_default();
+                let text = input_text(&params);
                 lock(&self.log.turns).push((params["threadId"].as_str().unwrap_or_default().into(), turn.clone(), text.clone()));
                 self.run_turn(params["threadId"].clone(), turn.clone(), hang, subagent, text);
                 json!({ "turn": { "id": turn, "status": "inProgress" } })
+            }
+            "turn/steer" => {
+                lock(&self.log.steers).push(input_text(&params));
+                json!({ "turnId": params["expectedTurnId"] })
             }
             "turn/interrupt" => {
                 let note = json!({ "threadId": params["threadId"], "turn": { "id": params["turnId"], "status": "interrupted" } });
@@ -383,13 +391,17 @@ fn thread_call(arguments: Value) -> String {
 
 async fn idle_main(client: &mut Client) {
     client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "hello" })).await.expect("queued");
+    main_is_idle(client).await;
+}
+
+async fn main_is_idle(client: &mut Client) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
         if answer(&conversation).as_deref() == Some("hello") && conversation["activeTurnId"].is_null() {
             return;
         }
-        assert!(Instant::now() < deadline, "the first turn of the main chat did not end: {conversation}");
+        assert!(Instant::now() < deadline, "the turn of the main chat did not end: {conversation}");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
@@ -615,7 +627,10 @@ async fn the_windows_hear_that_a_question_got_its_answer() {
     assert!(told, "no snapshot without the question: {:?}", client.events.iter().map(|event| event["type"].clone()).collect::<Vec<_>>());
 }
 
-struct OneItemVault;
+#[derive(Default)]
+struct OneItemVault {
+    filled: Mutex<Vec<(String, String, Vec<String>)>>,
+}
 
 impl AgentVault for OneItemVault {
     fn ready(&self) -> bool {
@@ -625,7 +640,7 @@ impl AgentVault for OneItemVault {
         "ready".into()
     }
     fn list_for_agent(&self, _agent_id: &str) -> Result<Value, String> {
-        Ok(json!({ "logins": [], "cards": [], "contacts": [] }))
+        Ok(json!({ "logins": [], "cards": [{ "id": "card-1", "label": "Main", "last4": "4242" }], "contacts": [] }))
     }
     fn password_connected(&self) -> bool {
         false
@@ -651,7 +666,16 @@ impl AgentVault for OneItemVault {
     fn delete(&self, id: &str, _agent_id: &str) -> Result<Option<Value>, PortError> {
         Ok(Some(json!({ "id": id, "kind": "login", "name": "example.com" })))
     }
-    fn approve_card_fill(&self, _card_id: &str, _page: &str, _frames: &[String]) -> Result<(), PortError> {
+    fn card_secret(&self, card_id: &str, agent_id: &str) -> Option<Value> {
+        (card_id == "card-1" && agent_id == "agent-1").then(|| {
+            json!({ "number": "4242424242424242", "securityCode": "987", "expMonth": 4, "expYear": 2031, "nameOnCard": "Ada Lovelace" })
+        })
+    }
+    fn card_fill_approved(&self, card_id: &str, page: &str, frames: &[String]) -> bool {
+        lock(&self.filled).contains(&(card_id.into(), page.into(), frames.to_vec()))
+    }
+    fn approve_card_fill(&self, card_id: &str, page: &str, frames: &[String]) -> Result<(), PortError> {
+        lock(&self.filled).push((card_id.into(), page.into(), frames.to_vec()));
         Ok(())
     }
     fn reload(&self) -> VaultFuture<'_, ()> {
@@ -667,7 +691,7 @@ async fn the_chat_shows_that_an_agent_deleted_a_vault_item() {
     codebot_agent_host::register(&mut registry, &host);
     let mut client = Client::start(registry);
     idle_main(&mut client).await;
-    host.attention().set_vault(Some(Arc::new(OneItemVault)));
+    host.attention().set_vault(Some(Arc::new(OneItemVault::default())));
     let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
     let params = json!({ "ownerAgentId": "agent-1", "threadId": conversation["threadId"], "turnId": "turn_1",
         "arguments": { "id": "item-1" } });
@@ -707,4 +731,188 @@ async fn an_agent_makes_a_new_agent_after_the_user_accepts() {
     let answer = tool_calls_answered(&factory.log)[0].to_string();
     assert!(answer.contains("Third"), "{answer}");
     until("the new agent starts", || !turns_with_any(&factory.log, "hello third").is_empty()).await;
+}
+
+struct ShopBrowser;
+
+#[async_trait]
+impl AgentBrowser for ShopBrowser {
+    async fn handle_dynamic_tool(&self, call: AgentBrowserCall) -> Result<Value, ServiceError> {
+        let shop = "https://shop.example.com";
+        let frames = [shop.to_string()];
+        let cards = call.cards.expect("the cards of the Vault");
+        let id = call.args["cardId"].as_str().unwrap_or_default();
+        let card = cards.card(id).map(|card| format!("{} {}/{} {} {}", card.number, card.exp_month, card.exp_year, card.name_on_card, card.security_code));
+        let known = cards.approved(id, shop, &frames);
+        let agreed = match (&card, known) {
+            (Some(_), false) => cards.approve(id, shop, &frames).await.map_err(|error| error.message),
+            _ => Ok(known),
+        };
+        let memories = call.site_memories.expect("the memories of the agent")("shop.example.com");
+        let expected = card.as_deref() == Some("4242424242424242 4/2031 Ada Lovelace 987");
+        let text = json!({ "card": expected, "known": known, "agreed": agreed.ok(), "memories": memories }).to_string();
+        Ok(json!({ "success": true, "contentItems": [{ "type": "inputText", "text": text }] }))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_browser_tool_gets_the_card_that_the_owner_allows_and_the_memories_of_the_website() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    host.services().install_browser(Arc::new(ShopBrowser));
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    host.attention().set_vault(Some(Arc::new(OneItemVault::default())));
+    for (text, site) in [("The cart is under the bag icon", "example.com"), ("Another website", "other.test")] {
+        let memory = SaveInput { text: text.into(), origin: "automatic".into(), site: Some(Some(site.into())), ..SaveInput::default() };
+        host.with_db(|db| AgentMemoryStore::new(db).save("agent-1", &memory)).expect("the database").expect("a memory");
+    }
+    let fill = json!({ "tool": "tool_call", "arguments": { "name": "codebot_browser.fill_card", "arguments": {
+        "tabId": "tab-1", "cardId": "card-1", "targets": { "number": { "kind": "css", "selector": "#number" } } } } });
+
+    for (round, decision) in [(1, "decline"), (2, "accept"), (3, "")] {
+        client.call("agent:send-message", json!({ "agentId": "agent-1", "text": format!("TOOLCALL {fill}") })).await.expect("queued");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !decision.is_empty() {
+            let snapshot = client.call("agent:get-runtime-snapshot", Value::Null).await.expect("the snapshot");
+            let card = &snapshot["pendingApprovals"][0];
+            if card.is_object() {
+                assert!(!card.to_string().contains("4242424242424242"), "{card}");
+                let answer = json!({ "requestId": card["requestId"], "decision": decision });
+                client.call("agent:respond-to-approval", answer).await.expect("the answer is taken");
+                break;
+            }
+            assert!(Instant::now() < deadline, "no approval card: {:?}", tool_calls_answered(&factory.log));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        until("the tool answers", || tool_calls_answered(&factory.log).len() == round).await;
+        let answer = tool_calls_answered(&factory.log)[round - 1].clone();
+        let text = answer["contentItems"][0]["text"].as_str().unwrap_or_default().to_string();
+        let result: Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("{answer}"));
+        assert_eq!((&result["card"], &result["known"], &result["agreed"]), (&json!(true), &json!(round == 3), &json!(round > 1)), "{answer}");
+        assert_eq!(result["memories"].as_array().map(Vec::len), Some(1), "{answer}");
+        assert_eq!(result["memories"][0]["text"], "The cart is under the bag icon", "{answer}");
+        main_is_idle(&mut client).await;
+    }
+}
+
+#[derive(Default)]
+struct TabBrowser {
+    shared: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl AgentBrowser for TabBrowser {
+    fn tagged_tab(&self, tab_id: &str, agent_id: &str, thread_id: Option<&str>) -> Option<(String, String)> {
+        lock(&self.shared).push(format!("{tab_id} {agent_id} {}", thread_id.unwrap_or("none")));
+        (tab_id == "tab-1").then(|| ("Cart".to_string(), "https://shop.example.com/cart".to_string()))
+    }
+    fn unshare_thread(&self, thread_id: &str) {
+        lock(&self.shared).push(format!("unshare {thread_id}"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_browser_tab_that_the_user_names_goes_to_the_chat() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let browser = Arc::new(TabBrowser::default());
+    host.services().install_browser(browser.clone());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let main_thread = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation")["threadId"].as_str().expect("a thread").to_string();
+    let text = "Read @[Old name](tab:tab-1) and @[Gone](tab:tab-2)";
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": text })).await.expect("queued");
+    until("the turn starts", || !turns_with_any(&factory.log, "Read ").is_empty()).await;
+    let told = turns_with_any(&factory.log, "Read ")[0].2.clone();
+    assert!(told.contains("\"Cart\" (browser tabId tab-1, shop.example.com/cart)"), "{told}");
+    assert!(told.contains("\"Gone\" (closed browser tab)"), "{told}");
+    assert!(lock(&browser.shared).contains(&format!("tab-1 agent-1 {main_thread}")), "{:?}", lock(&browser.shared));
+
+    let task = client
+        .call("agent:tasks:start", json!({ "agentId": "agent-1", "text": "a quiet thread", "clientMessageId": "t1" }))
+        .await
+        .expect("thread");
+    until("the thread ends its first turn", || !turns_with_any(&factory.log, "a quiet thread").is_empty()).await;
+    let (task_id, thread_id) = (task["id"].as_str().expect("task id"), task["threadId"].as_str().expect("thread id"));
+    assert_eq!(host.agent_chat(&main_thread), Some(AgentChat { agent_id: "agent-1".into(), side_thread: None }));
+    let side = host.agent_chat(thread_id).expect("the chat of the thread");
+    assert_eq!((side.agent_id.as_str(), side.side_thread.map(|(id, _)| id).as_deref()), ("agent-1", Some(task_id)));
+    assert_eq!(host.agent_chat("another-thread"), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_event_that_the_user_sends_into_a_running_turn_brings_its_waits() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let services = host.services().clone();
+    services.install_agents(host.clone());
+    let agents = services.agents();
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let owner = json!({ "kind": "agent", "id": "agent-1" });
+    let input = json!({ "name": "Build", "instruction": "A build ended", "active": true, "timezone": "UTC",
+        "trigger": { "kind": "webhook", "eventType": "build", "filters": [], "secretCiphertext": "c2VjcmV0" } });
+    let routine = agents.save_routine_record(owner.clone(), None, input).await.expect("a routine");
+    let routine_id = routine["id"].as_str().expect("routine id").to_string();
+    let call = json!({ "tool": "tool_call", "arguments": { "name": "codebot.await_event",
+        "arguments": { "routineId": routine_id, "note": "look at the build log" } } });
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": format!("TOOLCALL {call}") })).await.expect("queued");
+    until("the tool answers", || !tool_calls_answered(&factory.log).is_empty()).await;
+    main_is_idle(&mut client).await;
+
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+    until("the turn runs", || !turns_with_any(&factory.log, "please hang").is_empty()).await;
+    let event = json!({ "deliveryId": "d-1", "eventType": "build", "data": { "status": "green" },
+        "occurredAt": "2026-12-01T10:00:00.000Z", "receivedAt": "2026-12-01T10:00:01.000Z" });
+    agents.receive_routine_webhook(owner, &routine_id, event).await.expect("a delivery");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (delivery, turn) = loop {
+        let queue = client.call("agent:list-queue", json!("agent-1")).await.expect("the queue");
+        let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+        let waiting = queue["deliveries"].as_array().into_iter().flatten().find(|item| item["sender"]["kind"] == "routine" && item["status"] == "queued");
+        if let (Some(waiting), true) = (waiting, conversation["activeTurnId"].is_string()) {
+            break (waiting["id"].clone(), conversation["activeTurnId"].clone());
+        }
+        assert!(Instant::now() < deadline, "the event does not wait: {queue}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let steer = json!({ "agentId": "agent-1", "deliveryId": delivery, "expectedTurnId": turn });
+    client.call("agent:steer-queued-message", steer).await.expect("steered");
+    let told = lock(&factory.log.steers)[0].clone();
+    assert!(told.contains("Run type: webhook run") && told.contains("green"), "{told}");
+    assert!(told.contains("open waits that this run wakes") && told.contains("Your note: look at the build log"), "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_step_of_a_workflow_tells_the_agent_how_its_run_started() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let services = host.services().clone();
+    services.install_agents(host.clone());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let rows = "PRAGMA foreign_keys = OFF;
+        INSERT INTO workflow_runs (run_id, workflow_id, number, source, idempotency_key, graph_revision, graph_json, status, started_at, updated_at)
+        VALUES ('wf-run-1', 'workflow-1', 1, 'webhook', 'k', 0, '{}', 'running', '2026-12-15T10:00:00.000Z', '2026-12-15T10:00:00.000Z');
+        PRAGMA foreign_keys = ON;";
+    host.with_db(|db| db.connection().execute_batch(rows)).expect("the database").expect("a workflow run");
+    let handoff = json!({
+        "run": { "id": "wf-run-1", "routineId": "workflow-1", "routineName": "Weekly report", "scheduledFor": "2026-12-15T10:00:00.000Z" },
+        "agentId": "agent-1",
+        "text": "Write the weekly report",
+        "idempotencyKey": "workflow-step:s1",
+    });
+    services.agents().enqueue_routine_handoff(handoff).await.expect("the handoff is queued");
+    until("the step starts", || !turns_with_any(&factory.log, "Write the weekly report").is_empty()).await;
+    let told = turns_with_any(&factory.log, "Write the weekly report")[0].2.clone();
+    assert!(told.contains("Run type: webhook run"), "{told}");
 }

@@ -102,14 +102,14 @@ pub fn session_settings_overrides(agent: &Value) -> Value {
 struct HostTags {
     host: Weak<AgentHost>,
     agent_id: String,
+    thread_id: Option<String>,
 }
 
 impl TagSource for HostTags {
     fn tab(&self, tab_id: &str) -> Option<TabInfo> {
         let host = self.host.upgrade()?;
-        let tab = host.services().browser().list_tabs().into_iter().find(|tab| tab.get("id").and_then(Value::as_str) == Some(tab_id))?;
-        let text = |key: &str| tab.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
-        Some(TabInfo { title: text("title"), url: text("url") })
+        let (title, url) = host.services().browser().tagged_tab(tab_id, &self.agent_id, self.thread_id.as_deref())?;
+        Some(TabInfo { title, url })
     }
 
     fn thread(&self, task_id: &str) -> Option<ThreadInfo> {
@@ -238,10 +238,8 @@ fn resolved_pieces(host: &Arc<AgentHost>, redactor: &Redactor, context: &Value, 
         .and_then(Value::as_object)
         .map(|names| names.iter().map(|(id, name)| (id.clone(), name.as_str().unwrap_or_default().to_string())).collect())
         .unwrap_or_default();
-    let tags = sources.get("tags").and_then(|tags| tags.get("agentId")).and_then(Value::as_str).map(|agent_id| HostTags {
-        host: Arc::downgrade(host),
-        agent_id: agent_id.to_string(),
-    });
+    let tagged = |key: &str| sources.get("tags").and_then(|tags| tags.get(key)).and_then(Value::as_str).map(str::to_string);
+    let tags = tagged("agentId").map(|agent_id| HostTags { host: Arc::downgrade(host), agent_id, thread_id: tagged("threadId") });
     let with_tags = DisplayOptions { file_headings: true, tags: tags.as_ref().map(|tags| tags as &dyn TagSource), home_skills: None };
     let without_tags = DisplayOptions::default();
     let message_text = text(delivery, "text").unwrap_or_default();
