@@ -16,8 +16,9 @@ import { SettingsBackIcon } from "@codebot/ui/components/SettingsPanel";
 import type { AgentProfile } from "@codebot/ui/data";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
 import { AgentAvatar } from "../agents/AgentAvatar";
+import type { SettingsCrumb } from "../settings/SettingsDialogShell";
 import { FileList } from "./FileList";
 import {
   type AgentStorageRow,
@@ -62,6 +63,7 @@ export interface StorageOverviewProps {
   onPreviewFile: (file: StoredFileRow) => void;
   onFileAction: (file: StoredFileRow, action: StoredFileAction) => void | Promise<void>;
   machine?: JSX.Element;
+  onDetailChange?: ((detail: SettingsCrumb | null) => void) | undefined;
 }
 
 const LARGEST_CHATS = 5;
@@ -70,6 +72,11 @@ export function StorageOverview(props: StorageOverviewProps) {
   const { t, format } = useText();
   const headingId = `storage-${createUniqueId()}`;
   const [showFiles, setShowFiles] = createSignal(false);
+  createEffect(showFiles, (shown) => {
+    if (!shown) return;
+    props.onDetailChange?.({ title: t("files.storage.allFiles"), back: () => setShowFiles(false) });
+    return () => props.onDetailChange?.(null);
+  });
   const total = createMemo(() => storageTotal(props.breakdown));
   const groups = createMemo(() => storageGroupTotals(props.breakdown, t));
   const removable = createMemo((): CleanupEntry[] => [

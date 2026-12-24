@@ -39,8 +39,8 @@ export function AgenticAIDefinition() {
       </p>
       <p>
         <strong>It can leave you a real deliverable.</strong> An answer in chat can be helpful, but a saved brief or
-        draft is easier to review, edit, and pass along. An CodeBot agent can use files and a built-in browser as part
-        of the job.
+        draft is easier to review, edit, and pass along. A CodeBot agent can use files and a built-in browser as part of
+        the job.
       </p>
       <p>
         <strong>It can work with another agent.</strong> A research agent can share its notes with a writing agent. A

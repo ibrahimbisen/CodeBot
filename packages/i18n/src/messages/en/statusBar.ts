@@ -21,7 +21,7 @@ export const messages = defineMessages("statusBar", {
   "statusBar.machine.checked": "Checked {time}",
   "statusBar.machine.lastOnline": "Last online {time}",
   "statusBar.machine.neverOnline": "Never reached yet",
-  "statusBar.machine.gpuNone": "No GPU status. Add a GPU status URL in the settings of this machine.",
+  "statusBar.machine.gpuNone": "No GPU status. Add a GPU status address in the settings of this machine.",
   "statusBar.machine.gpuError": "GPU status failed: {error}",
   "statusBar.machine.gpuLabel": "GPU {index}",
   "statusBar.machine.gpuLoad": "Load",

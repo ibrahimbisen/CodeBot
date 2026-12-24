@@ -21,7 +21,7 @@ async function agentTemplateHead(template: AgentTemplateDetail, siteUrl: string)
   const card = template.cardUrl
     ? {
         url: new URL(template.cardUrl, siteUrl).toString(),
-        alt: `${template.name}, an CodeBot agent by ${template.creatorName}`,
+        alt: `${template.name}, a CodeBot agent by ${template.creatorName}`,
       }
     : { url: CODEBOT_SOCIAL_IMAGE_URL, alt: CODEBOT_SOCIAL_IMAGE_ALT };
   return {

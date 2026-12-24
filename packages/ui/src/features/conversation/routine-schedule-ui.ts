@@ -69,7 +69,7 @@ export function routineScheduleSummary(
       return sentence ? t("routine.summary.monthlySentence", params) : t("routine.summary.monthly", params);
     }
     case "interval":
-      return t(INTERVAL_SUMMARY[schedule.unit], { amount: schedule.amount });
+      return t(INTERVAL_SUMMARY[schedule.unit], { count: schedule.amount });
     case "advanced":
       return t("routine.summary.advanced");
     case "custom":

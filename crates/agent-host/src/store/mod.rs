@@ -894,7 +894,7 @@ impl AgentStore {
     pub fn bind_provider_session(&self, id: &str, provider: &str, external_session_id: &str) -> AgentResult<Value> {
         let agent = self.get(id).ok_or_else(|| unknown_agent(id))?;
         let Some(thread) = text(&agent, "threadId").filter(|thread| !thread.is_empty()).map(str::to_string) else {
-            return Err(AgentError::new(format!("Agent {id} does not have an CodeBot thread.")));
+            return Err(AgentError::new(format!("Agent {id} does not have a CodeBot thread.")));
         };
         let model = agent.get("model").cloned().unwrap_or(Value::Null);
         let effort = agent.get("reasoningEffort").cloned().unwrap_or(Value::Null);

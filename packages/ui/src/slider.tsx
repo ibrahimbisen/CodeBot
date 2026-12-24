@@ -28,11 +28,52 @@ const SLIDER_STEP_KEYS = new Set([
   "PageDown",
 ]);
 
+function createSliderEdit(readValue: () => number, finish: (value: number) => void) {
+  let editing = false;
+  let latest = 0;
+  function start(): void {
+    editing = true;
+    latest = readValue();
+  }
+  function end(value: number): void {
+    if (!editing) return;
+    editing = false;
+    finish(value);
+  }
+  function endPointer(): void {
+    document.removeEventListener("pointerup", endPointer, true);
+    document.removeEventListener("pointercancel", endPointer, true);
+    end(latest);
+  }
+  function startPointer(): void {
+    start();
+    document.addEventListener("pointerup", endPointer, true);
+    document.addEventListener("pointercancel", endPointer, true);
+  }
+  return {
+    active: () => editing,
+    move: (value: number) => {
+      latest = value;
+    },
+    start,
+    startPointer,
+    end,
+  };
+}
+
 export function SliderField(props: SliderFieldProps): JSX.Element {
   const percent = () => ((props.value - props.minValue) / (props.maxValue - props.minValue)) * 100;
+  const edit = createSliderEdit(
+    () => props.value,
+    (value) => props.onChangeEnd?.(value),
+  );
+  const startPointerChange = () => {
+    if (!props.disabled) edit.startPointer();
+  };
   let reportedThisTask = false;
   function reportChange(value: number): void {
     if (reportedThisTask) return;
+    edit.move(value);
     reportedThisTask = true;
     queueMicrotask(() => {
       reportedThisTask = false;
@@ -50,7 +91,7 @@ export function SliderField(props: SliderFieldProps): JSX.Element {
       disabled={props.disabled ?? false}
       getValueLabel={(params) => props.formatValue(params.values[0] ?? props.value)}
       onChange={(values) => reportChange(values[0] ?? props.value)}
-      onChangeEnd={(values) => props.onChangeEnd?.(values[0] ?? props.value)}
+      onChangeEnd={(values) => edit.end(values[0] ?? props.value)}
     >
       <div class="ui-slider-header">
         <SliderPrimitive.Label class="ui-slider-label">{props.label}</SliderPrimitive.Label>
@@ -63,6 +104,7 @@ export function SliderField(props: SliderFieldProps): JSX.Element {
         class="ui-slider-track"
         data-cuelume-select={props.disabled ? undefined : ""}
         data-cuelume-emphasis="subtle"
+        onPointerDown={startPointerChange}
       >
         <SliderPrimitive.Fill class="ui-slider-fill" />
         <SliderPrimitive.Thumb
@@ -70,8 +112,12 @@ export function SliderField(props: SliderFieldProps): JSX.Element {
           style={{ left: `${percent()}%` }}
           aria-valuetext={props.formatValue(props.value)}
           aria-disabled={props.disabled ? "true" : undefined}
+          onPointerDown={startPointerChange}
+          onKeyDown={(event) => {
+            if (SLIDER_STEP_KEYS.has(event.key)) edit.start();
+          }}
           onKeyUp={(event) => {
-            if (SLIDER_STEP_KEYS.has(event.key)) props.onChangeEnd?.(props.value);
+            if (SLIDER_STEP_KEYS.has(event.key)) edit.end(props.value);
           }}
         />
       </SliderPrimitive.Track>
@@ -94,30 +140,19 @@ export interface SeekSliderProps {
 
 export function SeekSlider(props: SeekSliderProps): JSX.Element {
   const percent = () => (props.maxValue > 0 ? (props.value / props.maxValue) * 100 : 0);
-  let userChange = false;
-  let lastValue = props.value;
-  const startUserChange = () => {
-    userChange = true;
-    lastValue = props.value;
-  };
-  const startPointerChange = () => {
-    startUserChange();
-    document.addEventListener("pointerup", () => endChange(lastValue), { once: true });
-  };
+  const edit = createSliderEdit(
+    () => props.value,
+    (value) => props.onChangeEnd(value),
+  );
   let reportedThisTask = false;
   function reportChange(value: number): void {
-    if (!userChange || reportedThisTask) return;
-    lastValue = value;
+    if (!edit.active() || reportedThisTask) return;
+    edit.move(value);
     reportedThisTask = true;
     queueMicrotask(() => {
       reportedThisTask = false;
     });
     props.onChange?.(value);
-  }
-  function endChange(value: number): void {
-    if (!userChange) return;
-    userChange = false;
-    props.onChangeEnd(value);
   }
   return (
     <SliderPrimitive.Root
@@ -130,10 +165,10 @@ export function SeekSlider(props: SeekSliderProps): JSX.Element {
       disabled={props.disabled ?? false}
       getValueLabel={(params) => props.formatValue(params.values[0] ?? props.value)}
       onChange={(values) => reportChange(values[0] ?? props.value)}
-      onChangeEnd={(values) => endChange(values[0] ?? props.value)}
+      onChangeEnd={(values) => edit.end(values[0] ?? props.value)}
     >
       <SliderPrimitive.Track class="ui-seek-slider-track">
-        <span class="ui-seek-slider-picture" onPointerDown={startPointerChange}>
+        <span class="ui-seek-slider-picture" onPointerDown={edit.startPointer}>
           {props.children}
         </span>
         <SliderPrimitive.Thumb
@@ -142,12 +177,12 @@ export function SeekSlider(props: SeekSliderProps): JSX.Element {
           aria-label={props.label}
           aria-valuetext={props.formatValue(props.value)}
           aria-disabled={props.disabled ? "true" : undefined}
-          onPointerDown={startPointerChange}
+          onPointerDown={edit.startPointer}
           onKeyDown={(event) => {
-            if (SLIDER_STEP_KEYS.has(event.key)) startUserChange();
+            if (SLIDER_STEP_KEYS.has(event.key)) edit.start();
           }}
           onKeyUp={(event) => {
-            if (SLIDER_STEP_KEYS.has(event.key)) endChange(props.value);
+            if (SLIDER_STEP_KEYS.has(event.key)) edit.end(props.value);
           }}
         />
       </SliderPrimitive.Track>

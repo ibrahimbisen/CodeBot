@@ -207,7 +207,7 @@ export const GROK_BOT_COMPARISON: Comparison = {
     {
       question: "Does CodeBot have a mobile app?",
       answer:
-        "Yes. The CodeBot apps for iPhone and Android connect to the computer that runs your agents, over an encrypted connection. That computer must stay on, and remote access needs an CodeBot account. Your chats and files stay on that computer.",
+        "Yes. The CodeBot apps for iPhone and Android connect to the computer that runs your agents, over an encrypted connection. That computer must stay on, and remote access needs a CodeBot account. Your chats and files stay on that computer.",
     },
     {
       question: "How much do CodeBot and Grok Bot cost?",

@@ -259,7 +259,7 @@
   line-height: var(--codebot-leading-md);
 }
 
-.settings-modal .ui-item-description {
+:is(.settings-modal, .settings-modal-row) .ui-item-description {
   overflow: visible;
   text-overflow: clip;
   white-space: normal;

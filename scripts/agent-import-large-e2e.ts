@@ -195,7 +195,7 @@ try {
   const local = service();
   const preview = await run(local.stage(infoZip));
   assert.equal(preview.agents[0]?.fileCount, 4);
-  assert.deepEqual(preview.warnings, [sourceText("error.import.foldersSkipped", { number: 3 })]);
+  assert.deepEqual(preview.warnings, [sourceText("error.import.foldersSkipped", { count: 3 })]);
   const result = await run(local.apply({ token: preview.token, keys: ["alpha"], channelKeys: [] }));
   const written = await tree(importedFolder(result.agents[0]?.id));
   assert.deepEqual(written, expected, "The files arrive unchanged, without .git and node_modules.");

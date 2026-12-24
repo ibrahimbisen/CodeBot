@@ -386,7 +386,7 @@
  "error.team.ownerEmailRequired": "Sign in with the CodeBot email that created this host.",
  "error.team.ownerIdentityMismatch": "The control-plane owner identity does not match this host.",
  "error.team.ownerMembershipConflict": "The control-plane owner membership conflicts with this host.",
- "error.team.ownerNotLinked": "This host is not linked to an CodeBot owner account.",
+ "error.team.ownerNotLinked": "This host is not linked to a CodeBot owner account.",
  "error.team.ownerRequired": "Only the owner of this server can do this.",
  "error.team.ownerTransferUnsupported": "Transferring ownership is not supported by this server.",
  "error.team.passwordLength": "Password must contain 12 to 256 characters.",
