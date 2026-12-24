@@ -731,6 +731,29 @@ async function removal(): Promise<void> {
   );
 }
 
+/** The connections of an account end with its sign-out, and the next sign-in brings them back. */
+async function signOutAndIn(): Promise<void> {
+  const client = world.client;
+  if (!client) return;
+  await until("the Mac client is online before the sign-out", serverState, (state) => state === "online", 90_000);
+  await client.call(`async () => { await window.codebot.auth.logout(); return true; }`);
+  const left = await until("the host is offline after the sign-out", serverState, (state) => state !== "online", 20_000)
+    .then((state) => state)
+    .catch(() => "online");
+  checks.add(
+    "after a sign-out the Mac client has no connection to the host",
+    left !== "online" && !(await readsWork()),
+    left,
+  );
+  await world.signInApp(client, world.owner, false);
+  const back = await until("the host is online", serverState, (state) => state === "online", 60_000).catch(() => null);
+  checks.add(
+    "after the next sign-in the Mac client is online again and its reads work",
+    back !== null && (await until("reads", readsWork, Boolean, 30_000).catch(() => false)),
+    back,
+  );
+}
+
 async function soak(): Promise<void> {
   const who = "Ada Owner";
   await world.online(who);
@@ -770,6 +793,7 @@ try {
     ["resilience", "the network, Signal, account service and host", resilience],
     ["afterwards", "the Mac client after the host restart", macClientAfterwards],
     ["removal", "removal of a member", removal],
+    ["account", "sign-out and sign-in of the Mac client", signOutAndIn],
   ];
   if (long) scenarios.push(["soak", "soak", soak]);
   for (const [key, name, run] of scenarios)

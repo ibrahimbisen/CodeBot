@@ -173,6 +173,10 @@ pub trait RemoteServers: Send + Sync {
     /// `index.ts`). No servers: nothing is saved.
     async fn forget_saved_pictures(&self) {}
 
+    /// `disconnectRemoteSessions()`: the connections to the joined servers and what the app kept of them end with the
+    /// account that they belong to. No servers: no connections.
+    async fn disconnect_remote_sessions(&self) {}
+
     /// `downloadServerLogo(serverId, version): RemotePicture` (the `codebot-remote-server-logo` scheme of the shell).
     async fn download_server_logo(&self, server_id: &str, version: &str) -> Result<Value, ServiceError> {
         not_found()

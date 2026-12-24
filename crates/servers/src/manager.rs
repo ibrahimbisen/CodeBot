@@ -559,6 +559,28 @@ impl RemoteServerManager {
         Ok(())
     }
 
+    /// `disconnectRemoteSessions()`: this device signed out or changed its account. Every connection of the old account
+    /// ends, and what the app kept of the servers (sessions, pictures, attachments, presence) is dropped.
+    pub async fn disconnect_remote_sessions(&self) {
+        let inner = &self.0;
+        let Ok(_operation) = inner.owned() else { return };
+        lock(&inner.webrtc_hosts).account_hidden.clear();
+        inner.pictures.clear().await;
+        inner.webrtc.forget_stored_sessions().await;
+        let ids: Vec<String> =
+            lock(&inner.store).servers.iter().filter(|server| server.is_webrtc()).map(|server| server.id().to_string()).collect();
+        for result in futures_util::future::join_all(ids.iter().map(|id| inner.webrtc.disconnect(id))).await {
+            if let Err(failure) = result {
+                tracing::warn!(error = %failure.message(), "The connection to a server did not close cleanly");
+            }
+        }
+        for id in &ids {
+            inner.clear_server_connection_state(id);
+        }
+        inner.initialize_connection_states();
+        inner.emit_changed();
+    }
+
     pub async fn accept_chat_invitation(&self, invite_id: &str, host_id: &str, user_id: &str) -> Outcome<String> {
         let _operation = self.0.owned()?;
         self.0.accept_chat_invitation(invite_id, host_id, user_id).await

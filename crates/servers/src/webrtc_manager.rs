@@ -1105,6 +1105,24 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn the_connections_end_with_the_sign_in_of_the_account() {
+        let account = Arc::new(Account::default());
+        let (manager, _folder) = joined(&account).await;
+        let inner = &manager.0;
+        let support = crate::error::HostSupport { app_version: "0.80.353".into(), minimum: 1, maximum: 10, capabilities: vec![] };
+        lock(&inner.connections).mark_connected(HOST);
+        lock(&inner.connections).set_compatibility(HOST, crate::status::webrtc(Some("0.80.353"), &support));
+        inner.accept_presence(HOST, json!({ "serverId": HOST, "members": [{ "id": "m-1", "online": true }], "updatedAt": "" }));
+        let state = || manager.list().iter().find(|item| item["id"] == HOST).map(|item| item["state"].clone());
+        assert_eq!(state(), Some(json!("online")));
+        manager.disconnect_remote_sessions().await;
+        assert_eq!(state(), Some(json!("offline")));
+        assert!(!inner.has_presence(HOST), "nobody is shown online on a computer of the old account");
+        let host_version = lock(&inner.connections).compatibility_for(HOST).and_then(|known| known.host_app_version.clone());
+        assert_eq!(host_version, None, "the next connection asks the computer again what it can do");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_lost_connection_reads_the_list_of_computers_again() {
         let account = Arc::new(Account::default());
         let (manager, _folder) = joined(&account).await;

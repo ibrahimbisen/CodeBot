@@ -47,3 +47,5 @@
 - You can delete a server on this computer that your account does not know any more. Before, this gave an error.
 - A server on this computer registers with your account later when the account service did not answer at the start.
   Before, it waited until you restarted CodeBot.
+- When you sign out, or sign in with another account, the connections to the computers of the old account end at once.
+  Before, they stayed open, and the app went on to show those computers as online.
