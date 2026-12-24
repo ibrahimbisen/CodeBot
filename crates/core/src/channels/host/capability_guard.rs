@@ -57,7 +57,6 @@ const NOT_A_FEATURE: &[(&str, &str)] = &[
     ("chat-invitations-v1", "served only when the host has its WebRTC gateway"),
     ("host-voice-model-v1", "only a local server child has its own voice model"),
     ("hosted-site-event-markers", "the client sends it, the host reads it"),
-    ("live-voice-account-v1", "served only when live voice is ready on the host"),
     ("mac-apps-limit-v1", "the name says that Mac apps are limited on the server"),
     ("opencode", "the app uses this word as the name of a provider"),
     ("prompt-detail-v1", "the client sends it, the host reads it"),
