@@ -965,6 +965,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     const HOST: &str = "436be359-9459-41b2-9fb2-5db276b6d239";
+    const LOGO: &[u8] = b"\x89PNG\r\n\x1a\nlogo";
 
     struct Cipher;
     impl crate::store::TokenCipher for Cipher {
@@ -979,6 +980,7 @@ mod tests {
     #[derive(Default)]
     struct Account {
         lists: AtomicUsize,
+        logos: AtomicUsize,
         down: AtomicBool,
     }
 
@@ -990,6 +992,14 @@ mod tests {
                 return Err(ServiceError::new("fetch failed"));
             }
             Ok(vec![json!({ "hostId": HOST, "name": "Studio", "role": "member", "membershipId": "m-1", "hidden": false })])
+        }
+
+        async fn download_remote_host_logo(&self, host_id: &str, version: &str) -> Result<(Vec<u8>, String), ServiceError> {
+            assert_eq!((host_id, version), (HOST, "v2"));
+            if self.logos.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(ServiceError::new("Not found."));
+            }
+            Ok((LOGO.to_vec(), "image/png".into()))
         }
     }
 
@@ -1053,6 +1063,17 @@ mod tests {
             settle(&account).await;
             assert_eq!(account.lists.load(Ordering::SeqCst), 1);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_picture_of_a_computer_comes_from_the_account_also_just_after_a_change() {
+        let account = Arc::new(Account::default());
+        let (manager, _folder) = joined(&account).await;
+        let patch = json!({ "logoVersion": "v2" });
+        manager.0.update(HOST, patch.as_object().unwrap()).await.unwrap();
+        let logo = manager.download_server_logo(HOST, "v2").await.unwrap();
+        assert_eq!((logo.bytes.as_slice(), logo.mime_type.as_str()), (LOGO, "image/png"));
+        assert_eq!(account.logos.load(Ordering::SeqCst), 2);
     }
 
     /// Without the word of the account, the client does not connect again.

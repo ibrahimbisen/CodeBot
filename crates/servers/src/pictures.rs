@@ -22,7 +22,7 @@ pub struct Picture {
     pub mime_type: String,
 }
 
-/// `RemotePictureKey`: `kind` is `agent` or `channel`.
+/// `RemotePictureKey`: `kind` is `agent`, `channel` or `server`.
 #[derive(Debug, Clone)]
 pub struct PictureKey {
     pub account: String,

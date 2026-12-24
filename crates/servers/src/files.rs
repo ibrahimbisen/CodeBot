@@ -46,6 +46,8 @@ const WORKSPACE_FILE_EXACT_PATH_QUERY: &str = "exact";
 /// `CHANNEL_PICTURE_CAPABILITY`.
 pub const CHANNEL_PICTURE_CAPABILITY: &str = "channel-picture-v1";
 
+const ACCOUNT_LOGO_WAITS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(4)];
+
 const ATTACHMENTS_ROUTE: &str = "/v1/attachments";
 const CHANNEL_IMAGE_ROUTE: &str = "/v1/channels/image";
 const TEAM_LOGO_ROUTE: &str = "/v1/team/logo";
@@ -658,6 +660,18 @@ impl Inner {
         Ok(Picture { bytes: response.body?, mime_type })
     }
 
+    async fn account_logo(&self, server_id: &str, version: &str) -> Outcome<Picture> {
+        let account = self.config.services.account();
+        let mut waits = ACCOUNT_LOGO_WAITS.iter();
+        loop {
+            match (account.download_remote_host_logo(server_id, version).await, waits.next()) {
+                (Ok((bytes, mime_type)), _) => return Ok(Picture { bytes, mime_type }),
+                (Err(_), Some(wait)) => tokio::time::sleep(*wait).await,
+                (Err(error), None) => return Err(error.into()),
+            }
+        }
+    }
+
     /// `post(route, contentType, body)` of `stageAgentImportInParts`: the answer's JSON.
     async fn post_json(self: &Arc<Self>, server: &StoredServer, route: &str, content_type: &'static str, body: Vec<u8>) -> Outcome<Value> {
         let url = http::resolve_url(server.api_url(), route)?;
@@ -829,8 +843,13 @@ impl RemoteServerManager {
         if server.logo_version().flatten() != Some(version) {
             return Err(Failure::plain("Server logo version is not current."));
         }
-        let url = route_url(&server, TEAM_LOGO_ROUTE, &[("v", version)])?;
-        let picture = inner.fetch_picture(&server, &url, "").await?;
+        let picture = if server.is_webrtc() {
+            let download = inner.account_logo(server.id(), version);
+            inner.saved_picture(server.id(), "server", server.id(), version, download).await?
+        } else {
+            let url = route_url(&server, TEAM_LOGO_ROUTE, &[("v", version)])?;
+            inner.fetch_picture(&server, &url, "").await?
+        };
         if !codebot_account::inputs::is_valid_avatar_image(&picture.mime_type, &picture.bytes) {
             return Err(Failure::plain("Server logo response is invalid."));
         }
