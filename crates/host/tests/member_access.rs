@@ -298,6 +298,7 @@ struct Setup {
     chat: Arc<Chat>,
     app: Arc<App>,
     browser: Arc<Browser>,
+    agents: Arc<Agents>,
     _folder: tempfile::TempDir,
 }
 
@@ -368,15 +369,17 @@ async fn setup() -> Setup {
     });
     let app = Arc::new(App::default());
     let browser = Arc::new(Browser::default());
-    let (set_chat, set_app, set_browser) = (Arc::clone(&chat), Arc::clone(&app), Arc::clone(&browser));
+    let agents = Arc::new(agents);
+    let (set_chat, set_app, set_browser, set_agents) =
+        (Arc::clone(&chat), Arc::clone(&app), Arc::clone(&browser), Arc::clone(&agents));
     api.install_routes(move |routes| {
-        routes.set_agents(Arc::new(agents));
+        routes.set_agents(set_agents);
         routes.set_chat_agents(set_chat);
         routes.set_app(set_app);
         routes.set_browser(set_browser);
     });
     let port = api.start().await.expect("start").expect("a port");
-    Setup { api, port, tokens, ids, chat, app, browser, _folder: folder }
+    Setup { api, port, tokens, ids, chat, app, browser, agents, _folder: folder }
 }
 
 impl Setup {
@@ -647,6 +650,26 @@ async fn typing_to_a_hidden_agent_is_ignored_and_a_hidden_agent_is_not_in_the_pr
         }
     }
     setup.api.stop().await.expect("stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connected_member_gets_the_agents_again_when_the_access_changes() {
+    let setup = setup().await;
+    let peer = Peer::open(&setup, "outsider").await;
+    peer.say(json!({ "type": "agent-event-scope", "includeConversations": false, "capabilities": ["open-providers-v1"] }));
+    tokio::time::sleep(SETTLE).await;
+    let lists = || {
+        let frames = peer.frames.lock().unwrap();
+        let ids = |frame: &Value| frame["bots"].as_array().unwrap().iter().map(|agent| agent["id"].clone()).collect::<Vec<_>>();
+        frames.iter().filter(|frame| frame["type"] == "bots-changed").map(ids).collect::<Vec<_>>()
+    };
+    assert!(lists().is_empty(), "{:?}", lists());
+    for (level, seen) in [("chat", vec![json!(OPEN), json!(CLOSED)]), ("none", vec![json!(OPEN)])] {
+        setup.agents.levels.lock().unwrap().insert(setup.ids["outsider"].clone(), level);
+        TeamApi::agent_access_changed(&setup.api);
+        tokio::time::sleep(SETTLE).await;
+        assert_eq!(lists().last(), Some(&seen), "the agents after the level {level}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

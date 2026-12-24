@@ -82,7 +82,7 @@ fn root() -> PathBuf {
 }
 
 /// The text of the source files under `folder`, by the path from the repository.
-fn sources(folder: &str, extensions: &[&str], files: &mut BTreeMap<String, String>) {
+pub(super) fn sources(folder: &str, extensions: &[&str], files: &mut BTreeMap<String, String>) {
     for entry in std::fs::read_dir(root().join(folder)).unwrap_or_else(|error| panic!("{folder}: {error}")) {
         let name = entry.expect("an entry").file_name().to_string_lossy().into_owned();
         let path = format!("{folder}/{name}");
@@ -148,8 +148,7 @@ fn looked_up() -> BTreeMap<String, String> {
     found
 }
 
-/// What the app's host advertises, with the names of the ports that the desktop shell installs at its start.
-fn advertised() -> BTreeSet<String> {
+pub(super) fn test_context() -> (Context, tempfile::TempDir) {
     crate::channels::use_test_keys(None);
     let folder = tempfile::tempdir().expect("a folder");
     let user_data = folder.path().to_path_buf();
@@ -162,6 +161,12 @@ fn advertised() -> BTreeSet<String> {
         services.background.clone(),
         Renderer { app_windows: None, main_window: None },
     );
+    (context, folder)
+}
+
+/// What the app's host advertises, with the names of the ports that the desktop shell installs at its start.
+fn advertised() -> BTreeSet<String> {
+    let (context, _folder) = test_context();
     let mut names: BTreeSet<String> = super::app_host(&context).team_api().served_capabilities().into_iter().collect();
     let shell = [
         codebot_host::api_routes::host_update::UPDATE_CAPABILITY,

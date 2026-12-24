@@ -754,6 +754,10 @@ impl TeamApi for LoopbackTeamApi {
         self.inner.refresh_appearance();
     }
 
+    fn agent_access_changed(&self) {
+        self.inner.routes.access_changed();
+    }
+
     fn set_local_typing(&self, agent_id: Option<String>, typing: bool) -> bool {
         let mut live = self.inner.live();
         let next = if typing && live.running { agent_id } else { None };

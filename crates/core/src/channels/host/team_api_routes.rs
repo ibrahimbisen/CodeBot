@@ -59,6 +59,8 @@ pub fn install(
     );
     routes.set_project_sharing(Arc::clone(&sharing));
     let access_end = connect_access_end(&crate::channels::agent::host(context), &service_for_end, &sharing, admin.access());
+    let access_changed = routes.access_notifier();
+    admin.access().subscribe(Box::new(move |_, _| access_changed()));
     routes.set_agents(Arc::new(super::team_routes::AppAgents {
         services: context.services.clone(),
         access,
