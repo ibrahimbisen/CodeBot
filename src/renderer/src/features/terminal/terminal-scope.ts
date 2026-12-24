@@ -1,9 +1,12 @@
-import { LOCAL_SERVER_ID, projectAgentWorkspace, projectFolders } from "@codebot/contracts/ipc";
-import { createEffect, createMemo, createSignal, untrack } from "solid-js";
+import { LOCAL_SERVER_ID, type ProjectSummary, projectAgentWorkspace, projectFolders } from "@codebot/contracts/ipc";
+import { toast } from "@codebot/ui";
+import { useText } from "@codebot/ui/text";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { usePlatform } from "../../platform";
 import { useAgents } from "../agents/agents-context";
 import { useConversationViewScope } from "../conversation/conversation-scope";
-import { devServersPort, stopDevServersIn } from "../dev-servers/dev-servers-store";
+import { devServersPort, runSetupScript, stopDevServersIn } from "../dev-servers/dev-servers-store";
+import { onNewChat } from "../dev-servers/new-chats";
 import { useProjects } from "../projects/projects-context";
 import { useServers } from "../servers/servers-context";
 import {
@@ -26,6 +29,17 @@ function agentScopeKey(serverId: string, agentId: string): string {
   return `${serverId}\u0000agent\u0000${agentId}`;
 }
 
+function agentTerminalTarget(
+  serverId: string,
+  agent: { id: string; workspacePath?: string | undefined },
+  projects: readonly ProjectSummary[],
+): TerminalTarget {
+  const project = projects.find((entry) => entry.archivedAt === null && entry.agentIds.includes(agent.id));
+  return project
+    ? { scope: projectScopeKey(serverId, project.id), cwd: projectAgentWorkspace(project, agent.id) }
+    : { scope: agentScopeKey(serverId, agent.id), cwd: agent.workspacePath || null };
+}
+
 export function toggleCurrentTerminal(): boolean {
   const target = currentTarget();
   if (!target) return false;
@@ -42,12 +56,7 @@ export function useConversationTerminal(): () => TerminalTarget | null {
     const server = props.server;
     const agent = props.agent;
     if (!projects || channel || !server || server.kind !== "local" || !agent) return null;
-    const project = projects.state.projects.find(
-      (entry) => entry.archivedAt === null && entry.agentIds.includes(agent.id),
-    );
-    if (project)
-      return { scope: projectScopeKey(server.id, project.id), cwd: projectAgentWorkspace(project, agent.id) };
-    return { scope: agentScopeKey(server.id, agent.id), cwd: agent.workspacePath || null };
+    return agentTerminalTarget(server.id, agent, projects.state.projects);
   });
 }
 
@@ -92,6 +101,27 @@ export function closeTerminalsOfRemovedOwners(): void {
       ]);
       for (const scope of terminalScopesOfServer(server)) if (!live.has(scope)) closeTerminalScope(scope);
     },
+  );
+}
+
+/** Starts the setup script of the folder when the user starts a new thread or a new chat of an agent there. */
+export function runSetupScriptsOfNewChats(): void {
+  if (!devServersPort() || !terminalPort()) return;
+  const { t, errorMessage } = useText();
+  const agents = useAgents();
+  const projects = useProjects();
+  onCleanup(
+    onNewChat(({ serverId, agentId }) => {
+      if (serverId !== LOCAL_SERVER_ID) return;
+      const target = untrack(() => {
+        const agent = agents.agentList().find((entry) => entry.id === agentId);
+        return agent && agentTerminalTarget(serverId, agent, projects.state.projects);
+      });
+      if (!target?.cwd) return;
+      runSetupScript(target.scope, target.cwd).catch((error) =>
+        toast.error(errorMessage(error, t("panel.devServers.failed"))),
+      );
+    }),
   );
 }
 

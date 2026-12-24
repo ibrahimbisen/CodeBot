@@ -138,6 +138,7 @@ async function serveCalls(threadId, turnId, folder) {
     if (!running.has(turnId)) return "";
     const step = JSON.parse(fs.readFileSync(file, "utf8"));
     if (step.end !== undefined) return step.end;
+    if (fs.existsSync(path.join(folder, `${number}.out.json`))) continue;
     const reply = await ask(threadId, turnId, step.namespace, step.tool, step.args);
     const answer = { success: Boolean(reply?.result?.success), text: toolText(reply), reply };
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(answer));

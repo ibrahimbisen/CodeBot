@@ -225,3 +225,5 @@
 - CodeBot saves only the new messages of a chat after each turn. Before, it saved all your recent messages of
   the chat again two or three times for each turn, so its database grew fast in long chats. CodeBot removes
   the old copies in the background.
+- The switch "Run the setup script when a new chat starts" works: the setup script starts when you begin a new
+  thread or a new chat with an agent of that folder. Before, nothing happened.
