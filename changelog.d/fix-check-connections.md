@@ -53,3 +53,4 @@
   computer. Before, the window stayed as it was until you opened that computer in the main window.
 - A computer that is added, renamed or removed in the first seconds after CodeBot starts, or while the connection is
   down for a moment, shows in the server menu. Before, that change could stay out of the menu for up to 15 minutes.
+- The message about an update that cannot be verified names a download page that exists.

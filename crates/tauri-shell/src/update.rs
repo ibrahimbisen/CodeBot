@@ -45,7 +45,7 @@ pub mod text {
     pub const INSTALL_FAILED: &str = "Could not install the update. Quit and reopen CodeBot, then try again.";
     pub const NOT_INSTALLED: &str = "The last restart did not install the update. Restart to try again.";
     pub const DOWNLOAD_FAILED: &str = "Could not download the update. Try again.";
-    pub const SIGNATURE_NOT_CONFIRMED: &str = "CodeBot could not verify the update. Try again. If this error continues, download CodeBot from codebot.example/download.";
+    pub const SIGNATURE_NOT_CONFIRMED: &str = "CodeBot could not verify the update. Try again. If this error continues, download CodeBot from github.com/ibrahimbisen/CodeBot/releases.";
     pub const CHECK_FAILED: &str = "Could not check for updates. Try again.";
     pub const CHECK_STALLED: &str = "The update check stopped responding. Try again.";
     pub const CHECK_OFFLINE: &str =
