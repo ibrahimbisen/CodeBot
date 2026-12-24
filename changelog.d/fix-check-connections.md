@@ -4,3 +4,8 @@
   connection or a time without the account service, CodeBot reads your list of computers again, and it also does this
   every 15 minutes while you use the app. Before, a change that happened in that time stayed out of the menu until the
   next start.
+- Files and pictures from the shared folder of another computer open again. Before, a `Shared/…` link or picture in a
+  chat on a joined computer always gave the error "Route not found".
+- The picture of a joined computer shows in the server menu. Before, only its first letters were visible.
+- A computer that starts without a network, for example after a power cut, is online as soon as the network is back.
+  Before, it could stay offline for up to 10 more minutes.

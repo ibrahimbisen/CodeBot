@@ -231,6 +231,15 @@ impl TeamAppCalls for App {
         let found = if path == "page.html" { Ok(self.1.clone()) } else { Err(ServiceFailure::Failed("Outside.".into())) };
         Box::pin(async move { found })
     }
+    fn shared_file<'a>(&'a self, path: &'a str) -> Answer<'a, std::path::PathBuf> {
+        self.0.lock().unwrap().push(("shared".into(), json!(path)));
+        let found = match path {
+            "Shared/page.html" => Ok(self.1.clone()),
+            "Shared/folder" => Err(ServiceFailure::Conflict("Shared path is a folder, not a file.".into())),
+            _ => Err(ServiceFailure::Failed("Outside.".into())),
+        };
+        Box::pin(async move { found })
+    }
     fn member_projects_root(&self) -> BoxFuture<'_, Option<std::path::PathBuf>> {
         Box::pin(async { None })
     }
@@ -944,4 +953,21 @@ async fn only_an_owner_or_admin_opens_a_file_of_an_agent_and_no_browser_runs_it(
     let large = std::fs::File::create(folder.path().join("page.html")).expect("a file");
     large.set_len(100 * 1024 * 1024 + 1).expect("a large file");
     assert_eq!(world.owner.get(&route("open", "page.html")).await.0, 413);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_owner_or_admin_opens_a_file_of_the_shared_folder() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    std::fs::write(folder.path().join("page.html"), "plan").expect("a file");
+    let route = |path: &str| format!("/v1/shared-files?path={path}");
+    assert_eq!(world.member.get(&route("Shared/page.html")).await.0, 403);
+    assert_eq!(world.owner.get("/v1/shared-files").await.0, 400);
+    assert_eq!(world.count(), 0);
+    let (status, head, body) = world.owner.exchange("GET", &route("Shared/page.html"), b"").await;
+    assert_eq!((status, body.as_str()), (200, "plan"));
+    assert!(head.contains("content-disposition: attachment; filename*=utf-8''page.html"), "{head}");
+    assert!(head.contains("x-content-type-options: nosniff"), "{head}");
+    assert_eq!(world.owner.get(&route("Shared/folder")).await.0, 400);
+    assert_eq!(world.owner.get(&route("../codebot.db")).await.0, 404);
 }

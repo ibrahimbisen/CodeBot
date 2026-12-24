@@ -214,6 +214,17 @@ async function settingsOfTheClientApp(): Promise<void> {
     const failure = await call(name);
     checks.add(`Server settings read: servers.${name} works on the joined host`, failure === "", failure);
   }
+  const shared = join(world.runDir, "host", "home", "CodeBot", "Shared");
+  mkdirSync(shared, { recursive: true });
+  writeFileSync(join(shared, "team plan.md"), "The plan of the team");
+  const preview = await client.call<string>(
+    `async (id) => window.codebot.agent.previewSharedFile({ path: "Shared/team plan.md" }, id).then(
+      (file) => new TextDecoder().decode(new Uint8Array(file.bytes ?? [])) || JSON.stringify(file),
+      (error) => String(error?.message ?? error),
+    )`,
+    id,
+  );
+  checks.add("a file of the shared folder opens on the joined host", preview.includes("The plan of the team"), preview);
   const sweepResult = await client.call<Array<[string, string, string]>>(
     `async (serverId) => {
       const out = [];

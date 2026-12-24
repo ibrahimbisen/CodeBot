@@ -799,6 +799,20 @@ impl TeamAppCalls for AppCalls {
         })
     }
 
+    fn shared_file<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<std::path::PathBuf, ServiceFailure>> {
+        Box::pin(async move {
+            let not_files = ["error.backend.sharedPathIsFolder", "error.backend.sharedPathNotFile"];
+            let file = self.context.services.agents().resolve_shared_file(path, false, false).await.map_err(|error| {
+                if not_files.iter().any(|key| error.message == codebot_host::texts::text(key)) {
+                    ServiceFailure::Conflict(error.message)
+                } else {
+                    ServiceFailure::Failed(error.message)
+                }
+            })?;
+            Ok(std::path::PathBuf::from(file["path"].as_str().unwrap_or_default()))
+        })
+    }
+
     fn member_projects_root(&self) -> BoxFuture<'_, Option<std::path::PathBuf>> {
         Box::pin(async move {
             let shared = self.context.services.agents().shared_root().await.ok()?;
