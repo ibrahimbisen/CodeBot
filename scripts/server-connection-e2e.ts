@@ -225,6 +225,45 @@ async function settingsOfTheClientApp(): Promise<void> {
     id,
   );
   checks.add("a file of the shared folder opens on the joined host", preview.includes("The plan of the team"), preview);
+  const size = 24 * 1024 * 1024;
+  const transfer = await client.call<{ uploaded: number[]; downloaded: number[]; failure: string }>(
+    `async ({ id, size }) => {
+      const uploaded = [];
+      const downloaded = [];
+      const agent = window.codebot.agent;
+      await window.codebot.servers.select(id);
+      const file = await new Promise((done, failed) => {
+        const off = agent.onAttachmentImport((event) => {
+          if (event.type === "progress") uploaded.push(event.sent);
+          if (event.type === "completed") done(event.attachments[0]);
+          if (event.type === "error") failed(new Error(event.message));
+          if (event.type === "completed" || event.type === "error") off();
+        });
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File([new Uint8Array(size)], "large file.bin"));
+        window.dispatchEvent(new ClipboardEvent("paste", { clipboardData }));
+      });
+      const off = agent.onAttachmentDownload((event) => {
+        downloaded.push(event.received);
+        if (event.received > 0) void agent.stopAttachmentDownload(file.id, id);
+      });
+      const failure = await agent.openAttachment({ attachmentId: file.id, action: "open", size }, id).then(
+        () => "",
+        (error) => String(error?.message ?? error),
+      );
+      off();
+      await window.codebot.servers.select("local");
+      return { uploaded, downloaded, failure };
+    }`,
+    { id, size },
+  );
+  const parts = (steps: number[]) => steps.filter((step) => step > 0 && step < size).length;
+  checks.add("an upload to the joined host shows its progress", parts(transfer.uploaded) > 0, transfer.uploaded);
+  checks.add(
+    "a download from the joined host shows its progress and stops",
+    transfer.failure === "" && parts(transfer.downloaded) > 0 && !transfer.downloaded.includes(size),
+    transfer,
+  );
   const sweepResult = await client.call<Array<[string, string, string]>>(
     `async (serverId) => {
       const out = [];

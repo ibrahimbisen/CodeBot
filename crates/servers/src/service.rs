@@ -201,9 +201,9 @@ impl RemoteServers for RemoteServerManager {
         mime_type: &str,
         bytes: Vec<u8>,
         server_id: &str,
-        _request_id: Option<&str>,
+        request_id: Option<&str>,
     ) -> Result<Value, ServiceError> {
-        RemoteServerManager::upload_attachment(self, name, mime_type, bytes, server_id).await.map_err(service_error)
+        RemoteServerManager::upload_attachment(self, name, mime_type, bytes, server_id, request_id).await.map_err(service_error)
     }
 
     async fn download_shared_file(

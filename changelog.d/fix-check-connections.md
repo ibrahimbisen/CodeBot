@@ -9,3 +9,5 @@
 - The picture of a joined computer shows in the server menu. Before, only its first letters were visible.
 - A computer that starts without a network, for example after a power cut, is online as soon as the network is back.
   Before, it could stay offline for up to 10 more minutes.
+- A file that you send to a joined computer, or open from it, shows how much is done, and "Stop" ends the transfer.
+  Before, the bar stayed at 0% until the end, and after "Stop" the other computer went on sending the file.
