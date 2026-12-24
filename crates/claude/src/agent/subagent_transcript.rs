@@ -2,7 +2,7 @@
 //! A card keeps only the last 40 steps; this file has all of them.
 use super::subagent_cards::tool_step;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const STEP_LIMIT: usize = 400;
 const STEP_TEXT_LIMIT: usize = 4_000;
@@ -16,8 +16,18 @@ pub(crate) fn is_task_id(task_id: &str) -> bool {
 }
 
 /// The file of a subagent next to the session file `session_file`.
-pub(crate) fn path_of(session_file: &Path, task_id: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn path_of(session_file: &Path, task_id: &str) -> Option<PathBuf> {
     is_task_id(task_id).then(|| session_file.with_extension("").join("subagents").join(format!("agent-{task_id}.jsonl")))
+}
+
+/// The file of a subagent whose chat is not open: its card came from the saved messages of the app.
+pub(crate) fn find(config_directory: &Path, task_id: &str) -> Option<PathBuf> {
+    let folders = |path: PathBuf| {
+        let entries = std::fs::read_dir(path).into_iter().flatten().flatten();
+        entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())).map(|entry| entry.path())
+    };
+    let mut sessions = folders(config_directory.join("projects")).flat_map(folders);
+    sessions.find_map(|session| path_of(&session, task_id).filter(|file| file.is_file()))
 }
 
 fn head(text: &str, limit: usize) -> String {

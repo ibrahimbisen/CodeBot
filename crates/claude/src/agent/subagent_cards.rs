@@ -1,6 +1,6 @@
 use super::subagent_transcript::FirstReply;
 use codebot_runtime::turn_lifecycle::subagents::{
-    clamp_conversation_subagents, end_subagent, push_subagent_report, push_subagent_step,
+    clamp_conversation_subagents, end_subagent, push_subagent_report, push_subagent_step, subagents_from_notification,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -94,6 +94,18 @@ impl SubagentCards {
         let running = self.turns.iter().flat_map(|(_, turn)| turn.subagents.iter());
         let finished = self.finished.iter().flat_map(|(_, subagents)| subagents.iter());
         running.chain(finished).any(|subagent| text(subagent, "taskId") == Some(task_id))
+    }
+
+    /// `restoreSubagentCards`: the finished cards that the app saved, so a subagent that Claude resumes after a restart goes
+    /// on in its own card.
+    pub(crate) fn restore(&mut self, cards: Option<&Value>) {
+        let cards = cards.and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        for card in &cards[cards.len().saturating_sub(FINISHED_TURN_LIMIT)..] {
+            let (Some(turn_id), Some(subagents)) = (text(card, "turnId"), subagents_from_notification(card)) else { continue };
+            if self.turn_at(turn_id).is_none() && self.finished.iter().all(|(known, _)| known != turn_id) {
+                self.keep_finished(turn_id, subagents);
+            }
+        }
     }
 
     pub(crate) fn lacks_effort(&self) -> bool {

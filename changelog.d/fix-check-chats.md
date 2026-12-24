@@ -159,3 +159,11 @@
 - "Ultra" effort works in a chat with Claude that is open already. Before, it needed a new process.
 - A step with Claude in a workflow sees its pictures. Before, it got only the text.
 - CodeBot deletes the settings files of a chat with Claude when Claude no longer needs them.
+- The task list of Claude shows as the plan of the chat. Before, it did not show at all.
+- When an MCP server asks something in a chat with Claude, you see a card. Before, the answer was "no" without
+  a word to you.
+- The app tells you when an MCP server did not start for Claude. A server that you signed in works at once.
+- When another provider goes on with a chat of Claude, it gets the work steps too, not only the messages.
+- You can open the transcript of a Claude subagent after a restart of the app. A subagent that goes on after
+  the restart keeps its card.
+- When you write a message instead of an answer to the plan of Claude, Claude gets your message.
