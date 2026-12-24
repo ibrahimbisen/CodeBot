@@ -22,6 +22,7 @@ import {
   isAgentModelOption,
   LOCAL_SERVER_ID,
   parseAgentAnalyticsInput,
+  parseAgentCheckerListInput,
   parseAgentGoalInput,
   parseAskSideQuestion,
   parseChannelCommand,
@@ -29,6 +30,7 @@ import {
   parseChannelInvites,
   parseChannelRead,
   parseChannelTyping,
+  parseControlAgentChecker,
   parseDraftGitText,
   parseGenerateAgentProfile,
   parseHostAnalyticsInput,
@@ -44,6 +46,7 @@ import {
   parseSetSidebarArchiveInput,
   parseSetSidebarPinsInput,
   parseSetSidebarPlacementsInput,
+  parseStartAgentChecker,
   parseUpdateAgentGoal,
   remoteBrowserSecretResponse,
   type SetSidebarPinsInput,
@@ -334,6 +337,10 @@ const modelLogger = createCodeBotLogger("provider-models");
 const colorLogger = createCodeBotLogger("agent-colors");
 const createOperationId = retryOperationIds(randomUUID);
 const accountLogger = createCodeBotLogger("provider-accounts");
+
+function noCheckers() {
+  return { checkers: [] };
+}
 
 function goalsUnsupported(): never {
   throw new Error(sourceText("error.agent.goalsUnsupported"));
@@ -1634,6 +1641,9 @@ export function agentIpcHandlers({
             }),
           ),
       }),
+      listCheckers: scopedHandler(parseAgentCheckerListInput, { local: noCheckers, remote: noCheckers }),
+      startChecker: scopedHandler(parseStartAgentChecker, { local: noCheckers, remote: noCheckers }),
+      controlChecker: scopedHandler(parseControlAgentChecker, { local: noCheckers, remote: noCheckers }),
       getGoal: scopedHandler(parseAgentGoalInput, { local: () => null, remote: () => null }),
       setGoal: scopedHandler(parseSetAgentGoal, { local: goalsUnsupported, remote: goalsUnsupported }),
       updateGoal: scopedHandler(parseUpdateAgentGoal, { local: goalsUnsupported, remote: goalsUnsupported }),

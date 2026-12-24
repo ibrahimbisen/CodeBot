@@ -1729,6 +1729,11 @@
    "name": "peer-agents-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "agent-checker-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3441,7 +3446,8 @@
     "visiting-agents-v1",
     "project-sharing-v1",
     "chat-commands-v1",
-    "peer-agents-v1"
+    "peer-agents-v1",
+    "agent-checker-v1"
    ]
   },
   {
@@ -3793,7 +3799,8 @@
     "visiting-agents-v1",
     "project-sharing-v1",
     "chat-commands-v1",
-    "peer-agents-v1"
+    "peer-agents-v1",
+    "agent-checker-v1"
    ]
   },
   {
@@ -4145,7 +4152,8 @@
     "visiting-agents-v1",
     "project-sharing-v1",
     "chat-commands-v1",
-    "peer-agents-v1"
+    "peer-agents-v1",
+    "agent-checker-v1"
    ]
   },
   {
@@ -4497,7 +4505,8 @@
     "visiting-agents-v1",
     "project-sharing-v1",
     "chat-commands-v1",
-    "peer-agents-v1"
+    "peer-agents-v1",
+    "agent-checker-v1"
    ]
   }
  ],

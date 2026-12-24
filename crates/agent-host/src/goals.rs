@@ -232,7 +232,7 @@ pub fn verdict(answer: &str) -> Verdict {
     if last_line.trim_end_matches(['*', '_', ')']).ends_with('?') { Verdict::Question } else { Verdict::Continue }
 }
 
-fn turn_answer(messages: &[Value], turn_id: &str) -> Option<String> {
+pub(crate) fn turn_answer(messages: &[Value], turn_id: &str) -> Option<String> {
     messages.iter().rev().find_map(|message| {
         let field = |name: &str| message.get(name).and_then(Value::as_str);
         let text = field("text").unwrap_or_default();
@@ -254,7 +254,7 @@ async fn read_turn_answer(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) 
     turn_answer(page.get("messages")?.as_array()?, turn_id)
 }
 
-fn main_thread_of(host: &Arc<AgentHost>, agent_id: &str) -> Option<String> {
+pub(crate) fn main_thread_of(host: &Arc<AgentHost>, agent_id: &str) -> Option<String> {
     let agent = host.store().ok()?.get(agent_id)?;
     agent.get("threadId").and_then(Value::as_str).map(str::to_owned)
 }
@@ -267,7 +267,7 @@ fn has_queued_message(host: &Arc<AgentHost>, agent_id: &str) -> bool {
         .is_some_and(|deliveries| deliveries.iter().any(|delivery| delivery.get("status").and_then(Value::as_str) == Some("queued")))
 }
 
-fn waiting_for_user(host: &Arc<AgentHost>, agent_id: &str) -> Option<&'static str> {
+pub(crate) fn waiting_for_user(host: &Arc<AgentHost>, agent_id: &str) -> Option<&'static str> {
     let waits = crate::attention::waits_for(host, agent_id).unwrap_or_default();
     if waits.contains(&"approval") {
         Some("approval")

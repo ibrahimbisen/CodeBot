@@ -47,6 +47,7 @@ mod capability {
     pub const SESSION_SETTINGS: &str = "agent-session-settings-v1";
     pub const SIDE_QUESTION: &str = "side-question-v1";
     pub const SIDE_QUESTION_THREADS: &str = "side-question-threads-v1";
+    pub const AGENT_CHECKER: &str = "agent-checker-v1";
     pub const SKILL_LEARNING: &str = "skill-learning-v1";
     pub const CHANNEL_DELETE: &str = "channel-delete-v1";
     pub const MESSAGE_DELETE: &str = "message-delete-v1";
@@ -101,6 +102,9 @@ mod route {
     pub const SESSION_SETTINGS_SET: &str = "/v1/admin/agents/session-settings/set";
     pub const SESSION_SETTINGS_RESET: &str = "/v1/admin/agents/session-settings/reset";
     pub const SIDE_QUESTION: &str = "/v1/side-questions/ask";
+    pub const CHECKERS_LIST: &str = "/v1/agent-checkers/list";
+    pub const CHECKERS_START: &str = "/v1/agent-checkers/start";
+    pub const CHECKERS_CONTROL: &str = "/v1/agent-checkers/control";
     pub const SKILL_LEARNING_SAVE: &str = "/v1/skill-suggestions/save";
     pub const CHANNELS_LIST: &str = "/v1/channels";
     pub const CHANNELS_READ: &str = "/v1/channels/read";
@@ -869,6 +873,19 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
                 body["taskId"] = payload["taskId"].clone();
             }
             post_long(remote, route::SIDE_QUESTION, body, object)
+        }),
+        "agent:checker:list" => agent_id_of(payload).and_then(|agent_id| {
+            if !remote.supports(capability::AGENT_CHECKER) {
+                return Err(Failure::text(text("error.team.checkerUnsupported")));
+            }
+            remote.post(route::CHECKERS_LIST, json!({ "agentId": agent_id }), object)
+        }),
+        "agent:checker:start" | "agent:checker:control" => agent_id_of(payload).and_then(|_| {
+            if !remote.supports(capability::AGENT_CHECKER) {
+                return Err(Failure::text(text("error.team.checkerUnsupported")));
+            }
+            let path = if method == "agent:checker:start" { route::CHECKERS_START } else { route::CHECKERS_CONTROL };
+            remote.post(path, payload.clone(), object)
         }),
         "agent:draft-git-text" => Err(Failure::text(text("error.explorer.gitActionRemote"))),
         "agent:save-skill-suggestion" => checked(codebot_agent_host::skill_suggestion::parse, payload).and_then(|(agent_id, message_id)| {

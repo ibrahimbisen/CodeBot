@@ -1216,6 +1216,25 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         })
                         .await
                 }
+                "agent:checker:start" => {
+                    use codebot_agent_host::checkers;
+                    let parsed = input(checkers::parse_start(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            codebot_agent_host::startup::ready(&host).await;
+                            checkers::start(&host, parsed, sender, codebot_workflows::timer::system_clock())
+                        })
+                        .await
+                }
+                "agent:checker:control" => {
+                    use codebot_agent_host::checkers;
+                    let parsed = input(checkers::parse_control(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            Ok(checkers::control(&host, &parsed, sender, codebot_workflows::timer::system_clock()))
+                        })
+                        .await
+                }
                 "agent:tasks:branch" => {
                     use codebot_agent_host::threads::{inputs, service};
                     let parsed = input(inputs::branch(&payload))?;

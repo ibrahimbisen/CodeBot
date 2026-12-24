@@ -80,6 +80,9 @@ pub const GROUP: Group = Group {
         "agent:goal:update",
         "agent:goal:stop",
         "agent:goal:clear",
+        "agent:checker:list",
+        "agent:checker:start",
+        "agent:checker:control",
         // conversation and delivery (RT-WIRE3)
         "agent:read-conversation",
         "agent:send-message",

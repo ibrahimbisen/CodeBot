@@ -11,6 +11,7 @@ export * from "./ipc-agent-access";
 export * from "./ipc-agent-admin";
 export * from "./ipc-agent-analytics";
 export * from "./ipc-agent-background-processes";
+export * from "./ipc-agent-checkers";
 export * from "./ipc-agent-colors";
 export * from "./ipc-agent-dock";
 export * from "./ipc-agent-events";

@@ -51,6 +51,12 @@ import type {
 } from "./ipc-agent-admin";
 import type { AgentAnalytics, AgentAnalyticsInput } from "./ipc-agent-analytics";
 import type {
+  AgentCheckerList,
+  AgentCheckerListInput,
+  ControlAgentCheckerInput,
+  StartAgentCheckerInput,
+} from "./ipc-agent-checkers";
+import type {
   AgentDockAction,
   AgentDockDisplayInfo,
   AgentDockDragPhase,
@@ -1882,6 +1888,9 @@ export const IPC_ENDPOINTS = {
     acknowledgeFailedTurn: scopedRequest<AcknowledgeFailedTurnInput, void>()("agent:acknowledge-failed-turn"),
     cancelQueuedMessage: scopedRequest<CancelQueuedMessageInput, void>()("agent:cancel-queued-message"),
     steerQueuedMessage: scopedRequest<SteerQueuedMessageInput, void>()("agent:steer-queued-message"),
+    listCheckers: scopedRequest<AgentCheckerListInput, AgentCheckerList>()("agent:checker:list"),
+    startChecker: scopedRequest<StartAgentCheckerInput, AgentCheckerList>()("agent:checker:start"),
+    controlChecker: scopedRequest<ControlAgentCheckerInput, AgentCheckerList>()("agent:checker:control"),
     getGoal: scopedRequest<AgentGoalInput, AgentGoal | null>()("agent:goal:get"),
     setGoal: scopedRequest<SetAgentGoalInput, AgentGoal | null>()("agent:goal:set"),
     updateGoal: scopedRequest<UpdateAgentGoalInput, AgentGoal | null>()("agent:goal:update"),

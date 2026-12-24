@@ -34,6 +34,7 @@ pub const SIDE_QUESTION: &str = "side-question-v1";
 pub const SIDE_QUESTION_THREADS: &str = "side-question-threads-v1";
 pub const TURN_STEP_DETAILS: &str = "turn-step-details-v1";
 pub const BACKGROUND_PROCESSES: &str = "background-processes-v1";
+pub const AGENT_CHECKER: &str = "agent-checker-v1";
 
 /// `AGENT_WELCOME_CAPABILITY`: `POST /v1/agents` keeps the first message of a new agent out of the chat.
 const AGENT_WELCOME: &str = "agent-welcome-v1";
@@ -52,6 +53,7 @@ pub const AGENT_CAPABILITIES: &[&str] = &[
     AGENT_WAITS,
     SIDE_QUESTION,
     SIDE_QUESTION_THREADS,
+    AGENT_CHECKER,
 ];
 
 /// `AGENT_WAITS_REQUEST_TEXT_LIMIT`.
@@ -97,6 +99,9 @@ fn unsupported(path: &str) -> Option<(&'static str, &'static str)> {
         "/v1/hidden-agents" | "/v1/hidden-agents/set" => (AGENT_HIDDEN, "error.team.agentHideUnsupported"),
         "/v1/agent-waits/list" | "/v1/agent-waits/cancel" => (AGENT_WAITS, "error.team.agentWaitsUnsupported"),
         "/v1/side-questions/ask" => (SIDE_QUESTION, "error.team.sideQuestionUnsupported"),
+        "/v1/agent-checkers/list" | "/v1/agent-checkers/start" | "/v1/agent-checkers/control" => {
+            (AGENT_CHECKER, "error.team.checkerUnsupported")
+        }
         "/v1/agents/turn-step-details" => (TURN_STEP_DETAILS, "error.project.replyUnsupported"),
         "/v1/admin/background-processes/list" | "/v1/admin/background-processes/stop" => {
             (BACKGROUND_PROCESSES, "error.team.backgroundProcessesUnsupported")
@@ -306,6 +311,18 @@ pub async fn route_chat_extras(
                     other => http(other),
                 })?;
             done()
+        }
+        "/v1/agent-checkers/list" | "/v1/agent-checkers/start" | "/v1/agent-checkers/control" => {
+            let agent_id = agent_of(&body, view, "chat")?;
+            let mut input = body.clone();
+            input.insert("agentId".into(), json!(agent_id));
+            let channel = match path {
+                "/v1/agent-checkers/list" => "agent:checker:list",
+                "/v1/agent-checkers/start" => "agent:checker:start",
+                _ => "agent:checker:control",
+            };
+            let answer = agents.call_as(channel, Value::Object(input), &caller).await.map_err(http)?;
+            Ok(Some(RouteAnswer::Json(200, answer)))
         }
         "/v1/side-questions/ask" => {
             let agent_id = agent_of(&body, view, "chat")?;
