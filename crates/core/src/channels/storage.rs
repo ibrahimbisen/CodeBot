@@ -13,6 +13,7 @@ mod library;
 mod parity;
 mod library_channels;
 mod library_service;
+mod library_tools;
 mod usage;
 use super::{Context, Group};
 use crate::agent_groups::{Failure, inputs};
@@ -106,6 +107,11 @@ fn storage(context: &Context) -> Arc<Storage> {
 /// `libraryFolders.removeAgent(agentId)` of the app's Library folders.
 pub(crate) fn remove_agent_library_folders(context: &Context, agent_id: &str) -> Result<(), String> {
     storage(context).library.remove_agent(agent_id).map(drop).map_err(|failure| failure.message)
+}
+
+/// `libraryFolders.forAgents()`: the Library folders for the tools of the agents.
+pub(crate) fn agent_library(context: &Context) -> Arc<dyn codebot_agent_host::tools::library::AgentLibrary> {
+    Arc::new(library_tools::AgentTools(Arc::clone(&storage(context).library)))
 }
 
 /// The storage of the Team API routes (`options.storage.usage(input, visibleFile)`).

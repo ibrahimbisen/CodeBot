@@ -101,6 +101,11 @@ pub trait SkillService: Send + Sync {
         not_ready()
     }
 
+    /// `requireLocalLibrary().listWithUnreadable()`: `{ skills, unreadable: [{ skillId, error }] }`.
+    async fn library_listing(&self) -> Result<Value, ServiceError> {
+        not_ready()
+    }
+
     /// `requireLocalLibrary().create(agentId, sourcePath): MarketplaceSkillDetail` (`sourcePath`: a folder relative to
     /// the agent's workspace, `/` separated).
     async fn library_create(&self, agent_id: &str, source_path: &str) -> Result<Value, ServiceError> {

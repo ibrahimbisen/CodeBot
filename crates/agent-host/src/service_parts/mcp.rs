@@ -29,6 +29,8 @@ use std::sync::{Arc, OnceLock, PoisonError, RwLock, Weak};
 pub type AgentAccess = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
 /// `credentials.mcpToolRuntimes()`: the app's tool runtimes (bin folders, command aliases, catalog command).
 pub type ToolRuntimesSource = Arc<dyn Fn() -> McpToolRuntimes + Send + Sync>;
+/// `options.prepareMcpTest(config)`: waits until the app's own runner is ready when the server needs it.
+pub type TestPreparation = Arc<dyn Fn(&McpServerConfig) -> BoxFuture<'static, ()> + Send + Sync>;
 /// `computerUseMcpServer()`: the built-in computer use server, when it is on.
 pub type ComputerUseSource = Arc<dyn Fn() -> Option<McpServerConfig> + Send + Sync>;
 
@@ -40,6 +42,7 @@ pub struct McpPart {
     gateway: OnceLock<McpGateway>,
     agent_access: RwLock<Option<AgentAccess>>,
     tool_runtimes: Arc<RwLock<Option<ToolRuntimesSource>>>,
+    test_preparation: RwLock<Option<TestPreparation>>,
     computer_use: Arc<RwLock<Option<ComputerUseSource>>>,
     github: Arc<RwLock<Option<GitHubSource>>>,
     /// The app's secret cipher for the MCP sign-in file (`codebot-mcp-oauth-v1.json`).
@@ -201,6 +204,19 @@ pub fn set_agent_access(host: &AgentHost, access: AgentAccess) {
 /// Sets `credentials.mcpToolRuntimes` (the provider runtimes' bin folders and aliases).
 pub fn set_tool_runtimes(host: &AgentHost, source: ToolRuntimesSource) {
     *host.parts().mcp.tool_runtimes.write().unwrap_or_else(PoisonError::into_inner) = Some(source);
+}
+
+/// Sets `prepareMcpTest` (the provider runtimes' install of the app's own runner).
+pub fn set_test_preparation(host: &AgentHost, preparation: TestPreparation) {
+    *host.parts().mcp.test_preparation.write().unwrap_or_else(PoisonError::into_inner) = Some(preparation);
+}
+
+/// `prepareTest?.(config)` of `mcpServersFromGateway`.
+pub(crate) async fn prepare_test(host: &AgentHost, config: &McpServerConfig) {
+    let preparation = host.parts().mcp.test_preparation.read().unwrap_or_else(PoisonError::into_inner).clone();
+    if let Some(preparation) = preparation {
+        preparation(config).await;
+    }
 }
 
 /// Sets the app's secret cipher of the MCP sign-in file (the core's host builder). Until it is set, no MCP sign-in is

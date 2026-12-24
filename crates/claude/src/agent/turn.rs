@@ -786,7 +786,7 @@ fn prompt_lifecycle(inner: &Inner, state: &mut State, thread_id: &str, uuid: Opt
 
 pub(crate) fn complete_turn(inner: &Inner, state: &mut State, thread_id: &str, status: &str, error: Option<String>, process_ends: bool) {
     let api_key = inner.uses_api_key(state);
-    let claude_account = state.signed_in_claude_account;
+    let claude_account = status == "failed" && inner.on_claude_account();
     let em = &inner.emitter;
     let Some(rt) = state.threads.get_mut(thread_id) else { return };
     let Some(turn) = rt.active_turn.as_ref() else { return };

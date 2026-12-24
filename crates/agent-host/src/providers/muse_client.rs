@@ -1,6 +1,6 @@
 use super::client::{ClientFailure, RequestOptions, RuntimeClient, RuntimeEvent};
 use super::mcp_bridge::{ActiveTurn, BridgeCall, BridgeSession, CallSignal, McpBridge, ToolCaller, ToolNamespace};
-use super::{McpServerSource, ProviderContext, cli};
+use super::{AgentGitConfig, EnvironmentSource, McpServerSource, ProviderContext, cli};
 use crate::texts::{Param, text, text_with};
 use async_trait::async_trait;
 use base64::Engine;
@@ -304,7 +304,7 @@ struct Shared {
     cli: cli::CliInfo,
     request_timeout: Duration,
     api_key: Option<String>,
-    extra_env: Vec<(String, String)>,
+    extra_env: EnvironmentSource,
     confinement: Option<super::confinement::ProcessConfinement>,
     out: Mutex<Option<mpsc::UnboundedSender<RuntimeEvent>>>,
     pending: Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>,
@@ -421,7 +421,7 @@ impl Host {
         if let Some(key) = &shared.api_key {
             lock(&shared.secrets).push(key.clone());
         }
-        let env = spawn_environment(&shared.cli, &shared.extra_env, shared.api_key.as_deref());
+        let env = spawn_environment(&shared.cli, &(shared.extra_env)(), shared.api_key.as_deref());
         let mut connection = MspConnection::spawn(
             &shared.cli,
             &["serve", "--trust-workspace", "--disable-sandbox"],
@@ -1326,6 +1326,13 @@ fn terminal_status(terminal: &str) -> &'static str {
     }
 }
 
+/// `extraEnv: () => ({ ...context.agentEnvironment?.() })` and the variables of the provider, read at each start.
+pub(super) fn environment(context: &dyn ProviderContext) -> EnvironmentSource {
+    let agent = context.agent_environment_reader(AgentGitConfig::Parameters);
+    let variables = context.provider_environment("muse");
+    Arc::new(move || agent().into_iter().chain(variables.iter().cloned()).collect())
+}
+
 pub struct MuseRuntimeClient {
     shared: Arc<Shared>,
     root: Arc<Host>,
@@ -1337,13 +1344,11 @@ pub struct MuseRuntimeClient {
 impl MuseRuntimeClient {
     pub fn create(cli: &cli::CliInfo, request_timeout: Duration, context: &dyn ProviderContext) -> Self {
         let (sender, events) = mpsc::unbounded_channel();
-        let mut extra_env = context.agent_environment();
-        extra_env.extend(context.provider_environment("muse"));
         let shared = Arc::new(Shared {
             cli: cli.clone(),
             request_timeout,
             api_key: context.api_key("muse"),
-            extra_env,
+            extra_env: environment(context),
             confinement: context.confinement(),
             out: Mutex::new(Some(sender)),
             pending: Mutex::default(),
@@ -1404,7 +1409,7 @@ impl MuseRuntimeClient {
                 Ok(json!({}))
             }
             "account/read" => {
-                let verified = read_account(&self.shared.cli, self.shared.api_key.clone(), self.shared.extra_env.clone()).await.ok();
+                let verified = read_account(&self.shared.cli, self.shared.api_key.clone(), (self.shared.extra_env)()).await.ok();
                 if verified.is_none() && !self.shared.reported_unknown_auth.swap(true, Ordering::SeqCst) {
                     self.shared.emit(RuntimeEvent::Diagnostic { message: UNVERIFIED_NOTE.into(), during_stop: false, stderr: false });
                 }

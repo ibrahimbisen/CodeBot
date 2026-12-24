@@ -105,6 +105,7 @@ impl CustomEndpoints for SavedEndpoints {
 
 fn connect_tool_runtimes(host: &AgentHost, context: &Context) {
     mcp::set_tool_runtimes(host, crate::channels::mcp_servers::agent_tool_runtimes(context));
+    mcp::set_test_preparation(host, crate::channels::mcp_servers::agent_test_preparation(context));
 }
 
 fn connect_github(host: &AgentHost, context: &Context) {

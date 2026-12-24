@@ -590,6 +590,12 @@ async fn read_agent(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
         }
     }
     out.insert("notifications".into(), agent.get("notifications").cloned().unwrap_or(Value::Null));
+    if host.member_of_agent(sender).is_none()
+        && let Some((profile, names)) = super::owner_settings::browser_profile_view(host, &agent).await
+    {
+        out.insert("browserProfile".into(), profile);
+        out.insert("browserProfileNames".into(), Value::Array(names));
+    }
     match skills {
         Ok(skills) => {
             let listed: Vec<Value> = skills
@@ -655,11 +661,14 @@ pub(super) fn load_avatar(path: &str, workspace: &str) -> Fail<(String, Vec<u8>)
     let Some(mime) = AVATAR_MIME_TYPES.iter().find(|mime| is_valid_avatar_image(mime, &bytes)) else {
         return Err(if bytes.starts_with(b"GIF8") { GIF_ERROR } else { "Choose a valid PNG, JPEG, or WebP avatar image." }.into());
     };
-    if *mime == "image/webp" {
+    let drawable = if *mime == "image/webp" {
         let declared = bytes.get(4..8).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-        if bytes.len() < 8 + declared {
-            return Err(DAMAGED_ERROR.into());
-        }
+        bytes.len() >= 8 + declared
+    } else {
+        image::load_from_memory(&bytes).is_ok()
+    };
+    if !drawable {
+        return Err(DAMAGED_ERROR.into());
     }
     Ok(((*mime).to_string(), bytes))
 }

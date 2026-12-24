@@ -243,6 +243,7 @@ impl McpHost for HostMcp {
         let gateway = crate::service_parts::mcp::gateway(self.host());
         Box::pin(async move {
             self.require_member_may(config)?;
+            crate::service_parts::mcp::prepare_test(self.host(), config).await;
             let outcome = gateway.inspect(config, tested).await.map_err(failure)?;
             McpProbeOutcome::from_json(&outcome.to_json())
                 .ok_or_else(|| ToolError::Failed("The MCP server test gave no answer.".to_string()))
@@ -280,6 +281,7 @@ impl McpHost for HostMcp {
     ) -> BoxFuture<'a, Result<McpCallAnswer, ToolError>> {
         let gateway = crate::service_parts::mcp::gateway(self.host());
         Box::pin(async move {
+            crate::service_parts::mcp::prepare_test(self.host(), config).await;
             Ok(match gateway.call_tool(config, name, arguments).await.map_err(failure)? {
                 codebot_mcp::probe::CallOutcome::Result(result) => McpCallAnswer::Result(result),
                 codebot_mcp::probe::CallOutcome::Error { error, .. } => McpCallAnswer::Error(error),

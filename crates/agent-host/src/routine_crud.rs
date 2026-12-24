@@ -543,7 +543,16 @@ pub async fn delete(host: &Arc<AgentHost>, input: &Value, options: &Value, webho
     {
         tracing::warn!(agent_id, error = %error.message, "The thread of a deleted routine could not be archived.");
     }
+    drop_webhook_key(host, &agent_id, &routine_id);
     Ok(())
+}
+
+/// `removeWebhookSecretKey`: the signing secret of a deleted webhook routine leaves the API keys of the agent.
+fn drop_webhook_key(host: &AgentHost, agent_id: &str, routine_id: &str) {
+    let name = format!("WEBHOOK_SECRET_{}", routine_id.replace('-', "").to_uppercase());
+    if crate::tools::api_keys::has(host, agent_id, &name) && crate::tools::api_keys::remove(host, agent_id, &name).is_err() {
+        tracing::warn!("The key of an old webhook routine signing secret was not removed.");
+    }
 }
 
 async fn delete_locked(host: &Arc<AgentHost>, agent_id: &str, routine_id: &str, record: &Value, schedule_routine: bool, options: &Options) -> AgentResult<()> {

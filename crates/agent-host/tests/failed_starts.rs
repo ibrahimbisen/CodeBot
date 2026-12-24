@@ -55,6 +55,8 @@ struct Script {
     refusals: Mutex<Vec<(String, ClientFailure)>>,
     turns: AtomicU64,
     threads: AtomicU64,
+    /// The threads with a running turn.
+    busy: Mutex<Vec<String>>,
 }
 
 impl Script {
@@ -78,6 +80,9 @@ struct FakeCodex {
 impl FakeCodex {
     fn run_turn(&self, thread: Value, turn: String) {
         let sender = self.sender.clone();
+        let script = Arc::clone(&self.script);
+        let busy = thread.as_str().unwrap_or_default().to_string();
+        lock(&script.busy).push(busy.clone());
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
             let note = |method: &str, params: Value| {
@@ -89,6 +94,7 @@ impl FakeCodex {
                 "item/completed",
                 json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": format!("msg_{turn}"), "text": text } }),
             );
+            lock(&script.busy).retain(|thread| *thread != busy);
             note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "completed" } }));
         });
     }
@@ -111,7 +117,7 @@ impl RuntimeClient for FakeCodex {
     }
     async fn request(&self, method: &str, params: Value, _timeout: Option<Duration>) -> Result<Value, ClientFailure> {
         let thread = params["threadId"].as_str().unwrap_or_default().to_string();
-        lock(&self.script.requests).push((method.to_string(), thread));
+        lock(&self.script.requests).push((method.to_string(), thread.clone()));
         {
             let mut refusals = lock(&self.script.refusals);
             if let Some(at) = refusals.iter().position(|(name, _)| name == method) {
@@ -119,6 +125,7 @@ impl RuntimeClient for FakeCodex {
             }
         }
         Ok(match method {
+            "turn/steer" if !lock(&self.script.busy).contains(&thread) => return Err(rpc("no active turn to steer")),
             "initialize" => json!({ "userAgent": "fake-codex/0" }),
             "account/read" => json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } }),
             "model/list" => json!({ "data": [{ "id": "gpt-5.5", "model": "gpt-5.5", "displayName": "GPT-5.5" }], "nextCursor": null }),
