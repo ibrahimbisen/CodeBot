@@ -203,6 +203,7 @@ export class RemoteVideoTrackSender {
   private inFlight = 0;
   private repeats: Uint8Array[] = [];
   private newestHeard = 0;
+  private askedUpTo = 0;
   private kbps = START_KBPS;
   private toldKbps = 0;
   private slowStart = SLOW_START_BYTES;
@@ -296,7 +297,7 @@ export class RemoteVideoTrackSender {
       if (at + FEEDBACK_ENTRY_BYTES > data.byteLength) break;
       const sequence = view.getUint32(at);
       const sent = this.sent.get(sequence);
-      this.newestHeard = Math.max(this.newestHeard, sequence);
+      this.newestHeard = Math.max(this.newestHeard, sequence === 0 ? this.askedUpTo : sequence);
       if (!sent) continue;
       const roundTrip = Math.max(0.1, now - sent.at - view.getFloat32(at + 4));
       this.arrived.push({ at: now - view.getFloat32(at + 4), bytes: sent.bytes });
@@ -406,6 +407,7 @@ export class RemoteVideoTrackSender {
     this.sent.clear();
     this.repeats = [];
     this.newestHeard = 0;
+    this.askedUpTo = 0;
     this.inFlight = 0;
     this.samples = [];
     this.received = [];
@@ -501,6 +503,7 @@ export class RemoteVideoTrackSender {
     if (now - Math.max(this.heardAt, this.lastSentAt) < this.repeatAfter()) return;
     const question = new Uint8Array(CHUNK_HEADER_BYTES);
     new DataView(question.buffer).setUint32(0, this.epoch);
+    this.askedUpTo = this.sequence + 1;
     this.repeats.push(question);
     this.stats.questions += 1;
     this.ports.poke();

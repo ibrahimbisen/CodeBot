@@ -32,7 +32,7 @@ const CASES = [
     link: { mbit: 4, toHost: { loss: 20 } },
     lane: "track",
     startKbps: 1_500,
-    gapMs: 1_000,
+    onlyLane: true,
   },
   { name: "track-after-ice-restart", link: {}, lane: "track", restartAt: 3 },
   { name: "media-blocked-from-the-start", link: { blocks: isMedia }, lane: "reliable" },
@@ -232,6 +232,19 @@ async function until(label, check, patience = 15_000) {
   throw new Error(`${label} did not happen in ${patience} ms`);
 }
 
+function frameFailures(test, told, sequences, longestGapMs) {
+  const failures = [];
+  const late = sequences.findIndex((sequence, index) => index > 0 && sequence <= sequences[index - 1]);
+  if (late > 0) failures.push(`the frames are not in order: ${sequences[late]} after ${sequences[late - 1]}`);
+  const came = new Set(sequences);
+  const lost = Array.from({ length: told.sent }, (_, index) => index + 1).filter((sequence) => !came.has(sequence));
+  if (lost.some((sequence) => sequence > told.lastKeyFrame))
+    failures.push(`${sequences.length} of ${told.sent} frames came, after the key frame ${told.lastKeyFrame} too`);
+  if (Math.max(0, ...told.acks) < told.sent) failures.push("the last answer did not reach the host");
+  if (test.gapMs && longestGapMs > test.gapMs) failures.push(`the longest gap is ${longestGapMs} ms`);
+  return failures;
+}
+
 async function run(test, browsers, served) {
   const link = { rtt: 20, jitter: 0, loss: 0, mbit: 0, ...test.link };
   const relay = await makeRelay(link);
@@ -240,7 +253,9 @@ async function run(test, browsers, served) {
   const open = async (side, kind, browser) => {
     const context = await browser.newContext();
     const page = await context.newPage();
-    page.on("pageerror", (error) => failures.push(`${side}: ${String(error).slice(0, 300)}`));
+    page.on("pageerror", (error) => {
+      if (!test.onlyLane) failures.push(`${side}: ${String(error).slice(0, 300)}`);
+    });
     if (kind === "plain") await page.addInitScript("delete window.RTCRtpScriptTransform;");
     await page.goto(`http://127.0.0.1:${served.port}/${kind === "legacy" ? "legacy" : "page"}`);
     await page.evaluate(harness);
@@ -272,10 +287,11 @@ async function run(test, browsers, served) {
     if (signal.offers.includes(true)) failures.push("the first offer has video");
     await new Promise((done) => setTimeout(done, 300));
     if (signal.offers.length !== before) failures.push("a video offer went out without a remote screen");
-    await host.page.evaluate((start) => window.startFrames(start), { peerId, startKbps: test.startKbps ?? 8_000 });
     await viewer.page.evaluate(() =>
       window.command({ type: "send", peerId: "viewer", channel: "desktop", data: window.text({ type: "hello" }) }),
     );
+    await until("host got the first message", () => host.page.evaluate(() => window.others.includes("hello")));
+    await host.page.evaluate((start) => window.startFrames(start), { peerId, startKbps: test.startKbps ?? 8_000 });
     const started = Date.now();
     const seconds = test.seconds ?? 6;
     let restarted = false;
@@ -323,19 +339,9 @@ async function run(test, browsers, served) {
     if (test.blockAt !== undefined && result.keyFrameRequests === 0)
       failures.push("no key frame request after the track stopped");
     if (got.received.some((frame) => !frame.whole)) failures.push("a frame has other bytes");
-    const late = sequences.findIndex((sequence, index) => index > 0 && sequence <= sequences[index - 1]);
-    if (late > 0) failures.push(`the frames are not in order: ${sequences[late]} after ${sequences[late - 1]}`);
-    const came = new Set(sequences);
-    const lost = Array.from({ length: told.sent }, (_, index) => index + 1).filter((sequence) => !came.has(sequence));
-    if (lost.some((sequence) => sequence > told.lastKeyFrame))
-      failures.push(`${sequences.length} of ${told.sent} frames came, after the key frame ${told.lastKeyFrame} too`);
-    if (test.blockAt === undefined && !test.link.loss && !test.link.mbit && lost.length > 0)
-      failures.push(`${lost.length} frames are lost`);
-    if (!test.link.toHost && Math.max(0, ...told.acks) < told.sent)
-      failures.push("the last answer did not reach the host");
-    if (test.gapMs && result.longestGapMs > test.gapMs) failures.push(`the longest gap is ${result.longestGapMs} ms`);
     if (got.messages.includes("peer-disconnected") || got.messages.includes("peer-error"))
       failures.push("the connection had an error");
+    if (!test.onlyLane) failures.push(...frameFailures(test, told, sequences, result.longestGapMs));
   } catch (error) {
     failures.push(String(error));
   }

@@ -53,8 +53,9 @@ A short Wi-Fi stall only delays packets and loses none. So while the feedback st
 the oldest part must wait 115 ms longer than the round trip (not 45 ms) before the sender starts again.
 
 A feedback message can be lost too. When parts are on the way and nothing is heard for two round trips and 12 ms, the
-sender sends an empty part with the number 0. The viewer has no use for it, but answers it with its feedback. Without
-this question, one lost message with a full window stops the picture until the 1.5 s of step 4 are over.
+sender sends an empty part with the number 0. The viewer has no use for it, but answers it with its feedback. The sender
+sends the parts again that went out before the question and are not in the answer. Without this question, one lost
+message with a full window stops the picture until the 1.5 s of step 4 are over.
 
 When nothing came back between a new start of the sender and the change to the data channel, the network was gone and
 not slow. The sender then goes back to the track with the speed from before the break.
