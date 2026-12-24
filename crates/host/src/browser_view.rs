@@ -15,7 +15,7 @@
 //! more than the 256 KB of the event socket.
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use codebot_team::server::{EventSocket, HttpResponse, SocketMessage, SocketSender};
@@ -25,10 +25,14 @@ use tokio::time::Instant;
 
 use crate::api_routes::browser::{TeamBrowser, ViewEvent, ViewOptions};
 use crate::api_routes::ServiceFailure;
+use crate::api_server::LoopbackTeamApi;
+use crate::ports::{BoxFuture, BrowserControl, ControlHolder, HostResult};
 use crate::texts::text;
 
 /// `MAX_SESSIONS`.
 pub const MAX_SESSIONS: usize = 4;
+/// A session whose peer never opened the stream (the link broke in between) gives its place back after this time.
+const UNUSED_SESSION: Duration = Duration::from_secs(60);
 const MAX_BUFFERED_FRAME_BYTES: usize = 4 * 1024 * 1024;
 const MAX_FRAMES_IN_FLIGHT: usize = 4;
 const HELD_FRAME_DEADLINE: Duration = Duration::from_millis(1_000);
@@ -122,8 +126,13 @@ struct Session {
     tab_id: String,
     member_id: String,
     team_session_id: String,
+    created: Instant,
     /// The connection that serves the session now: its number and its control channel.
     live: Option<(u64, mpsc::UnboundedSender<Control>)>,
+}
+
+fn drop_unused(sessions: &mut HashMap<String, Session>, now: Instant) {
+    sessions.retain(|_, session| session.live.is_some() || now.duration_since(session.created) < UNUSED_SESSION);
 }
 
 /// What the peer asked for in the stream URL.
@@ -159,6 +168,7 @@ impl BrowserViewGateway {
     /// `createSession({ memberId, teamSessionId, tabId })`: `{ id, tabId, streamPath }`.
     pub fn create_session(&self, member_id: &str, team_session_id: &str, tab_id: &str) -> Result<Value, ServiceFailure> {
         let mut sessions = self.sessions();
+        drop_unused(&mut sessions, Instant::now());
         if sessions.len() >= MAX_SESSIONS {
             return Err(ServiceFailure::Failed(text("error.backend.browserViewLimit")));
         }
@@ -170,6 +180,7 @@ impl BrowserViewGateway {
                 tab_id: tab_id.to_string(),
                 member_id: member_id.to_string(),
                 team_session_id: team_session_id.to_string(),
+                created: Instant::now(),
                 live: None,
             },
         );
@@ -321,6 +332,34 @@ impl BrowserViewGateway {
         if sessions.get(session_id).and_then(|session| session.live.as_ref()).is_some_and(|(live, _)| *live == number) {
             sessions.remove(session_id);
         }
+    }
+}
+
+/// The [`BrowserControl`] of a host whose browser comes with the routes of its Team API.
+#[derive(Default)]
+pub struct TeamBrowserControl(OnceLock<Weak<LoopbackTeamApi>>);
+
+impl TeamBrowserControl {
+    pub fn attach(&self, api: &Arc<LoopbackTeamApi>) {
+        let _ = self.0.set(Arc::downgrade(api));
+    }
+
+    fn gateway(&self) -> Option<Arc<BrowserViewGateway>> {
+        self.0.get()?.upgrade()?.routes().browser_view().cloned()
+    }
+}
+
+impl BrowserControl for TeamBrowserControl {
+    fn release_user_control_held_by(&self, holder: ControlHolder) {
+        let (Some(gateway), Ok(runtime)) = (self.gateway(), tokio::runtime::Handle::try_current()) else { return };
+        runtime.spawn(async move { gateway.port.release_member_control(Box::new(move |_, current| current.is(&holder))).await });
+    }
+
+    fn revoke_view_session(&self, session_id: String) -> BoxFuture<'_, HostResult<()>> {
+        if let Some(gateway) = self.gateway() {
+            gateway.revoke_team_session(&session_id);
+        }
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -696,6 +735,23 @@ mod tests {
         assert_eq!(stream_session_id(&stream_path("ab_1")), Some("ab_1"));
         assert_eq!(stream_session_id("/v1/browser/view/sessions//stream"), None);
         assert_eq!(stream_session_id("/v1/browser/view/sessions/a.b/stream"), None);
+    }
+
+    #[test]
+    fn a_view_that_never_connected_gives_its_place_back() {
+        let session = |live| Session {
+            tab_id: "tab".into(),
+            member_id: "member".into(),
+            team_session_id: "session".into(),
+            created: Instant::now(),
+            live,
+        };
+        let (control, _events) = mpsc::unbounded_channel();
+        let mut sessions = HashMap::from([("open".to_string(), session(Some((1, control)))), ("lost".to_string(), session(None))]);
+        drop_unused(&mut sessions, Instant::now());
+        assert_eq!(sessions.len(), 2, "the peer still has time to connect");
+        drop_unused(&mut sessions, Instant::now() + UNUSED_SESSION);
+        assert_eq!(sessions.keys().collect::<Vec<_>>(), ["open"]);
     }
 
     #[test]

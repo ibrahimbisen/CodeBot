@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::agent_view::AgentView;
 use super::{RouteAnswer, RouteRequest, ServiceFailure};
 use crate::browser_view::BrowserViewGateway;
-use crate::ports::BoxFuture;
+use crate::ports::{BoxFuture, ControlHolder};
 use crate::texts::text;
 
 /// `INPUT_LIMITS.browserUrl`.
@@ -101,6 +101,26 @@ pub enum TabAction {
     Preview,
 }
 
+/// The member and the team session that control a tab (`BrowserUserControlHolder` of kind `member`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabHolder {
+    pub member_id: String,
+    pub session_id: String,
+}
+
+impl TabHolder {
+    /// The holder is the member, or the session, whose access or connection ended.
+    pub fn is(&self, ended: &ControlHolder) -> bool {
+        match ended {
+            ControlHolder::Member(member_id) => self.member_id == *member_id,
+            ControlHolder::Session(session_id) => self.session_id == *session_id,
+        }
+    }
+}
+
+/// `true` for a tab and its holder when the control ends.
+pub type ControlEnded = Box<dyn Fn(&str, &TabHolder) -> bool + Send + Sync>;
+
 /// The app's browser (`TeamApiBrowser` and the `browser` of `BrowserViewGatewayOptions`). Errors are redacted
 /// texts.
 pub trait TeamBrowser: Send + Sync {
@@ -132,14 +152,16 @@ pub trait TeamBrowser: Send + Sync {
     fn start_view(&self, tab_id: String, options: ViewOptions) -> BoxFuture<'_, Result<StartedView, ServiceFailure>>;
     /// The context menu (`BrowserViewContextMenu`) of a right click at `fraction` of the frame the peer saw.
     fn view_context_menu(&self, view_id: u64, fraction: (f64, f64), frame: (u32, u32)) -> BoxFuture<'_, Result<Value, ServiceFailure>>;
-    /// `takeUserControl(tabId)`.
-    fn take_user_control(&self, tab_id: String) -> BoxFuture<'_, Result<(), ServiceFailure>>;
+    /// `takeUserControl(tabId, holder)`.
+    fn take_user_control(&self, tab_id: String, holder: TabHolder) -> BoxFuture<'_, Result<(), ServiceFailure>>;
     /// `releaseUserControl(tabId)`.
     fn release_user_control(&self, tab_id: String) -> BoxFuture<'_, ()>;
-    /// `startTeach(tabId)`.
-    fn start_teach(&self, tab_id: String) -> BoxFuture<'_, Result<(), ServiceFailure>>;
-    /// `stopTeach(tabId, save)`: the saved steps.
-    fn stop_teach(&self, tab_id: String, save: bool) -> BoxFuture<'_, Value>;
+    /// `releaseUserControlHeldBy` and `releaseUserControlRefused`: the agents get back the tabs that `ended` names.
+    fn release_member_control(&self, ended: ControlEnded) -> BoxFuture<'_, ()>;
+    /// `startTeach(tabId, holder)`.
+    fn start_teach(&self, tab_id: String, holder: TabHolder) -> BoxFuture<'_, Result<(), ServiceFailure>>;
+    /// `stopTeach(tabId, holder, save)`: the saved steps.
+    fn stop_teach(&self, tab_id: String, holder: TabHolder, save: bool) -> BoxFuture<'_, Value>;
     /// `stop(tabId)`: the page stops loading.
     fn stop_loading(&self, tab_id: String) -> BoxFuture<'_, Result<(), ServiceFailure>>;
     /// `answerPermission(answer)` (`BrowserPermissionAnswer` JSON, checked by the browser).
@@ -288,6 +310,7 @@ pub async fn route_browser(
         hidden_ids.extend(browser.private_tabs().await);
     }
     let hidden = |id: &str| hidden_ids.iter().any(|hidden| hidden == id);
+    let holder = || TabHolder { member_id: request.member.id.clone(), session_id: request.session_id().unwrap_or_default().to_string() };
     let tab_id = |body: &serde_json::Map<String, Value>| -> Result<String, HttpError> {
         let id = string_field(body, "tabId", false, IDENTIFIER_LIMIT)?;
         if hidden(&id) {
@@ -386,7 +409,7 @@ pub async fn route_browser(
             }
             let body = request.body()?;
             match path {
-                "/v1/browser/user-control/take" => browser.take_user_control(tab_id(&body)?).await.map_err(failure)?,
+                "/v1/browser/user-control/take" => browser.take_user_control(tab_id(&body)?, holder()).await.map_err(failure)?,
                 "/v1/browser/user-control/release" => browser.release_user_control(tab_id(&body)?).await,
                 _ => {}
             }
@@ -399,13 +422,13 @@ pub async fn route_browser(
             }
             let body = request.body()?;
             if path.ends_with("start") {
-                browser.start_teach(tab_id(&body)?).await.map_err(failure)?;
+                browser.start_teach(tab_id(&body)?, holder()).await.map_err(failure)?;
                 return Ok(Some(RouteAnswer::Json(200, json!({}))));
             }
             let Some(save) = body.get("save").and_then(Value::as_bool) else {
                 return Err(HttpError::new(400, "save is required."));
             };
-            let steps = browser.stop_teach(tab_id(&body)?, save).await;
+            let steps = browser.stop_teach(tab_id(&body)?, holder(), save).await;
             let steps: Vec<Value> = steps.as_array().map(|steps| steps.iter().take(TEACH_MAX_STEPS).cloned().collect()).unwrap_or_default();
             Ok(Some(RouteAnswer::Json(200, json!({ "steps": steps }))))
         }

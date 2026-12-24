@@ -17,7 +17,7 @@ use std::time::Duration;
 use codebot_browser::app::inputs::{self, Bounds, ViewTarget};
 use codebot_browser::app::text::{AppError, AppResult};
 use codebot_browser::app::sessions::TabSessionOptions;
-use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, WindowMetrics};
+use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ControlHolder, WindowMetrics};
 use codebot_browser::screencast::Frame;
 use serde_json::{Value, json};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -362,7 +362,7 @@ impl Browser {
             }
             "browser:take-control" => {
                 let tab = inputs::tab_id(value)?;
-                self.service().await.take_control(&tab).await.map(done)
+                self.service().await.take_control(&tab, ControlHolder::Local).await.map(done)
             }
             "browser:release-control" => {
                 let tab = inputs::tab_id(value)?;
@@ -379,11 +379,11 @@ impl Browser {
             }
             "browser:teach-start" => {
                 let tab = inputs::tab_id(value)?;
-                self.service().await.start_teach(&tab).await.map(done)
+                self.service().await.start_teach(&tab, ControlHolder::Local).await.map(done)
             }
             "browser:teach-stop" => {
                 let (tab, save) = inputs::parse_teach_stop(value)?;
-                Ok(self.service().await.stop_teach(&tab, save).await)
+                Ok(self.service().await.stop_teach(&tab, &ControlHolder::Local, save).await)
             }
             "browser:list-tabs" => Ok(self.service().await.list_tabs()),
             "browser:get-display-state" => Ok(self.service().await.display_state()),
@@ -838,7 +838,17 @@ pub fn renderer_gone(webview: &tauri::Webview) {
         && let Some(browser) = browser(webview.app_handle())
     {
         browser.main_page_gone();
+        release_local_control(webview.app_handle());
     }
+}
+
+/// `releaseUserControlHeldBy({ kind: "local" })`: the person at this computer closed the window, so the agents get back
+/// the tabs that the person controlled.
+pub fn release_local_control(app: &AppHandle) {
+    let Some(service) = browser(app).and_then(|browser| browser.service.get().cloned()) else { return };
+    tauri::async_runtime::spawn(async move {
+        service.release_control_where(|_, holder| *holder == ControlHolder::Local).await;
+    });
 }
 
 /// The quit: the live view stops, the tabs are saved and the browser ends (at most 5 s).

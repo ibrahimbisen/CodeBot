@@ -6,7 +6,7 @@ mod common;
 use base64::Engine;
 use codebot_browser::app::inputs;
 use codebot_browser::app::text::source_text;
-use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, WindowMetrics};
+use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ControlHolder, WindowMetrics};
 use codebot_browser::screencast::Frame;
 use common::*;
 use serde_json::{Value, json};
@@ -243,20 +243,20 @@ async fn live_pane_input_dialogs_popups_and_teach_steps() {
     assert!(until(5_000, || app.list_tabs()[0]["shown"] == true).await, "the panel shows the tab");
     assert!(shell.with(|r| r.frames.iter().all(|f| f.0 == "main")));
 
-    app.start_teach(&id).await.unwrap();
+    app.start_teach(&id, ControlHolder::Local).await.unwrap();
     assert_eq!(app.list_tabs()[0]["userControl"], true);
     click(&app, &shell, &id, 100.0, 450.0).await;
     let next = format!("http://127.0.0.1:{port}/02-links.html");
     let moved = until_tab(&app, 10_000, &id, |t| t["url"] == next.as_str() && t["title"] == "02-links").await;
     assert_eq!(moved["url"], next.as_str(), "the click on the link loads the next page: {moved}");
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let steps = app.stop_teach(&id, true).await;
+    let steps = app.stop_teach(&id, &ControlHolder::Local, true).await;
     let steps = steps.as_array().unwrap();
     assert_eq!(steps.first(), Some(&json!({"kind": "page", "host": "127.0.0.1", "path": "/app-page.html", "title": "App page"})), "{steps:?}");
     assert!(steps.contains(&json!({"kind": "click", "host": "127.0.0.1", "path": "/app-page.html", "role": "link", "name": "Next page"})), "{steps:?}");
     assert!(steps.iter().any(|s| s["kind"] == "page" && s["path"] == "/02-links.html"), "{steps:?}");
     assert!(app.list_tabs()[0].get("userControl").is_none(), "the end of teaching ends the person's control");
-    assert_eq!(app.stop_teach(&id, true).await, json!([]));
+    assert_eq!(app.stop_teach(&id, &ControlHolder::Local, true).await, json!([]));
 
     app.navigate(inputs::parse_navigate(&json!({"tabId": id, "url": page})).unwrap()).await.unwrap();
     click(&app, &shell, &id, 100.0, 250.0).await;
@@ -298,15 +298,41 @@ async fn control_questions_and_refusals() {
     let tab = app.open(inputs::parse_open(&json!({"url": format!("http://127.0.0.1:{port}/01-form.html"), "ownerThreadId": "t"})).unwrap()).await.unwrap();
     let id = tab["id"].as_str().unwrap().to_string();
 
-    let teach = app.start_teach(&id).await.unwrap_err();
+    let teach = app.start_teach(&id, ControlHolder::Local).await.unwrap_err();
     assert_eq!(teach.message, source_text("error.backend.browserTeachUnavailable", &[]));
-    assert_eq!(app.start_teach("nope").await.unwrap_err().message, source_text("error.backend.browserTabNotFound", &[]));
-    assert_eq!(app.take_control("nope").await.unwrap_err().message, source_text("error.backend.browserTabNotFound", &[]));
-    app.take_control(&id).await.unwrap();
-    app.take_control(&id).await.unwrap();
+    assert_eq!(app.start_teach("nope", ControlHolder::Local).await.unwrap_err().message, source_text("error.backend.browserTabNotFound", &[]));
+    assert_eq!(app.take_control("nope", ControlHolder::Local).await.unwrap_err().message, source_text("error.backend.browserTabNotFound", &[]));
+    app.take_control(&id, ControlHolder::Local).await.unwrap();
+    app.take_control(&id, ControlHolder::Local).await.unwrap();
     assert_eq!(app.list_tabs()[0]["userControl"], true);
     app.release_control(&id).await;
     assert!(app.list_tabs()[0].get("userControl").is_none());
+
+    let member = |member: &str, session: &str| ControlHolder::Member { member_id: member.into(), session_id: session.into() };
+    let session_ended = |ended: &'static str| move |_: &str, holder: &ControlHolder| matches!(holder, ControlHolder::Member { session_id, .. } if session_id == ended);
+    app.take_control(&id, member("ann", "phone")).await.unwrap();
+    app.release_control_where(session_ended("laptop")).await;
+    assert_eq!(app.list_tabs()[0]["userControl"], true, "another session of a person ends: the control stays");
+    app.take_control(&id, ControlHolder::Local).await.unwrap();
+    app.release_control_where(|_, holder| *holder == ControlHolder::Local).await;
+    assert_eq!(app.list_tabs()[0]["userControl"], true, "the control stays with the person who took it first");
+    let waiting = app.clone();
+    let tab = id.clone();
+    let agent = tokio::spawn(async move { waiting.await_agent_control_release(&tab).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!agent.is_finished(), "the agent waits for the person");
+    app.release_control_where(session_ended("phone")).await;
+    assert!(app.list_tabs()[0].get("userControl").is_none(), "the person is gone: the control is free");
+    tokio::time::timeout(Duration::from_secs(5), agent).await.expect("the agent goes on").unwrap();
+
+    let owned = app.open(inputs::parse_open(&json!({"url": format!("http://127.0.0.1:{port}/02-links.html"), "ownerThreadId": "u", "ownerAgentId": "agent-1"})).unwrap()).await.unwrap();
+    let owned = owned["id"].as_str().unwrap().to_string();
+    app.start_teach(&owned, member("ann", "phone")).await.unwrap();
+    let busy = app.start_teach(&owned, ControlHolder::Local).await.unwrap_err();
+    assert_eq!(busy.message, source_text("error.backend.browserTeachBusy", &[]));
+    assert_eq!(app.stop_teach(&owned, &ControlHolder::Local, true).await, json!([]), "another person cannot take the steps");
+    assert_eq!(app.stop_teach(&owned, &member("ann", "phone"), true).await.as_array().map(Vec::len), Some(1));
+    app.close(&owned).await.unwrap();
 
     let cancel = app.answer_http_sign_in(inputs::parse_http_sign_in_answer(&json!({"tabId": id, "cancel": true})).unwrap()).await.unwrap_err();
     assert_eq!(cancel.message, source_text("error.backend.browserHttpSignInInactive", &[]));

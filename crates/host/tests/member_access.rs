@@ -11,9 +11,10 @@ use codebot_host::api_routes::ServiceFailure;
 use codebot_host::api_routes::agent_view::TeamAgents;
 use codebot_host::api_routes::agents::{AttachmentOwners, Caller, TeamAgentApi};
 use codebot_host::api_routes::app_calls::TeamAppCalls;
-use codebot_host::api_routes::browser::{StartedView, TabAction, TeamBrowser, ViewOptions};
+use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewOptions};
 use codebot_host::api_server::LoopbackTeamApi;
-use codebot_host::ports::{BoxFuture, IdleRemoteScreen, NoBrowser, TeamApi};
+use codebot_host::browser_view::TeamBrowserControl;
+use codebot_host::ports::{BoxFuture, IdleRemoteScreen, TeamApi};
 use codebot_team::auth::TeamRole;
 use codebot_team::store::{SharedTeamStore, TeamStore};
 use futures_util::{SinkExt, StreamExt};
@@ -209,16 +210,20 @@ impl TeamAppCalls for App {
 #[derive(Default)]
 struct Browser {
     opened: Mutex<Vec<(Option<String>, Option<String>)>>,
+    /// Who controls each tab.
+    control: Mutex<HashMap<String, TabHolder>>,
+}
+
+fn tabs() -> Value {
+    json!([
+        { "id": "tab-open", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": OPEN, "ownerThreadId": "task-open" },
+        { "id": "tab-closed", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": CLOSED, "ownerThreadId": "task-closed" }
+    ])
 }
 
 impl TeamBrowser for Browser {
     fn list_tabs(&self) -> BoxFuture<'_, Value> {
-        Box::pin(async {
-            json!([
-                { "id": "tab-open", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": OPEN, "ownerThreadId": "task-open" },
-                { "id": "tab-closed", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": CLOSED, "ownerThreadId": "task-closed" }
-            ])
-        })
+        Box::pin(async { tabs() })
     }
     fn display_state(&self) -> BoxFuture<'_, Value> {
         Box::pin(async { Value::Null })
@@ -243,16 +248,21 @@ impl TeamBrowser for Browser {
     fn view_context_menu(&self, _: u64, _: (f64, f64), _: (u32, u32)) -> Answer<'_, Value> {
         Box::pin(async { Ok(Value::Null) })
     }
-    fn take_user_control(&self, _: String) -> Answer<'_, ()> {
+    fn take_user_control(&self, tab: String, holder: TabHolder) -> Answer<'_, ()> {
+        self.control.lock().unwrap().insert(tab, holder);
         Box::pin(async { Ok(()) })
     }
     fn release_user_control(&self, _: String) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
-    fn start_teach(&self, _: String) -> Answer<'_, ()> {
+    fn release_member_control(&self, ended: ControlEnded) -> BoxFuture<'_, ()> {
+        self.control.lock().unwrap().retain(|tab, holder| !ended(tab, holder));
+        Box::pin(async {})
+    }
+    fn start_teach(&self, _: String, _: TabHolder) -> Answer<'_, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn stop_teach(&self, _: String, _: bool) -> BoxFuture<'_, Value> {
+    fn stop_teach(&self, _: String, _: TabHolder, _: bool) -> BoxFuture<'_, Value> {
         Box::pin(async { json!([]) })
     }
     fn stop_loading(&self, _: String) -> Answer<'_, ()> {
@@ -291,7 +301,7 @@ impl TeamBrowser for Browser {
 const PEOPLE: [&str; 5] = ["owner", "admin", "chatter", "viewer", "outsider"];
 
 struct Setup {
-    api: LoopbackTeamApi,
+    api: Arc<LoopbackTeamApi>,
     port: u16,
     tokens: HashMap<&'static str, String>,
     ids: HashMap<&'static str, String>,
@@ -354,13 +364,10 @@ async fn setup() -> Setup {
     let store = SharedTeamStore::new(store);
     let agents = Agents { store: Some(store.clone()), ..Agents::default() };
     agents.levels.lock().unwrap().extend([(ids["chatter"].clone(), "chat"), (ids["viewer"].clone(), "view")]);
-    let api = LoopbackTeamApi::new(
-        store,
-        Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
-        Arc::new(NoBrowser),
-        None,
-        None,
-    );
+    let control = Arc::new(TeamBrowserControl::default());
+    let screen = Arc::new(IdleRemoteScreen::new("darwin", false, false, None));
+    let api = Arc::new(LoopbackTeamApi::new(store, screen, control.clone(), None, None));
+    control.attach(&api);
     let chat = Arc::new(Chat {
         file: file.display().to_string(),
         accepted: Mutex::default(),
@@ -666,10 +673,63 @@ async fn a_connected_member_gets_the_agents_again_when_the_access_changes() {
     assert!(lists().is_empty(), "{:?}", lists());
     for (level, seen) in [("chat", vec![json!(OPEN), json!(CLOSED)]), ("none", vec![json!(OPEN)])] {
         setup.agents.levels.lock().unwrap().insert(setup.ids["outsider"].clone(), level);
-        TeamApi::agent_access_changed(&setup.api);
+        TeamApi::agent_access_changed(&*setup.api);
         tokio::time::sleep(SETTLE).await;
         assert_eq!(lists().last(), Some(&seen), "the agents after the level {level}");
     }
+}
+
+impl Setup {
+    async fn take_control(&self, who: &str, tab: &str) {
+        let (status, body) = self.send(who, "POST", "/v1/browser/user-control/take", Some(json!({ "tabId": tab }))).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        assert!(self.controlled().contains(&tab.to_string()));
+    }
+
+    fn controlled(&self) -> Vec<String> {
+        self.browser.control.lock().unwrap().keys().cloned().collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_gets_its_tab_back_when_the_person_who_controls_it_disconnects() {
+    let setup = setup().await;
+    let (first, second) = (Peer::open(&setup, "admin").await, Peer::open(&setup, "admin").await);
+    let other = Peer::open(&setup, "owner").await;
+    tokio::time::sleep(SETTLE).await;
+    setup.take_control("admin", "tab-open").await;
+    drop(first);
+    drop(other);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(setup.controlled(), ["tab-open"], "the person is still connected");
+    drop(second);
+    tokio::time::sleep(SETTLE).await;
+    assert!(setup.controlled().is_empty(), "the person is gone");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_who_loses_the_agent_loses_the_control_and_the_view_of_its_tab() {
+    let setup = setup().await;
+    let level = |level: &'static str| setup.agents.levels.lock().unwrap().insert(setup.ids["outsider"].clone(), level);
+    level("manage");
+    let peer = Peer::open(&setup, "outsider").await;
+    setup.api.browser_changed(&json!({ "tabs": tabs(), "activeTabId": null }));
+    setup.take_control("outsider", "tab-closed").await;
+    setup.take_control("owner", "tab-open").await;
+    let (status, view) = setup.send("outsider", "POST", "/v1/browser/view/sessions", Some(json!({ "tabId": "tab-closed" }))).await;
+    assert_eq!(status, 201, "{view}");
+    let view: Value = serde_json::from_str(&view).expect("JSON");
+    tokio::time::sleep(SETTLE).await;
+    level("none");
+    TeamApi::agent_access_changed(&*setup.api);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(setup.controlled(), ["tab-open"], "only the control of the member ends");
+    let gone = setup.send("outsider", "DELETE", &format!("/v1/browser/view/sessions/{}", view["id"].as_str().expect("an id")), None).await;
+    assert_eq!(gone.0, 404, "the view is closed: {}", gone.1);
+    let frames = peer.frames.lock().unwrap();
+    let last = frames.iter().rfind(|frame| frame["type"] == "browser-changed").expect("the tabs again");
+    let shown: Vec<_> = last["tabs"].as_array().unwrap().iter().map(|tab| tab["id"].clone()).collect();
+    assert_eq!(shown, [json!("tab-open")]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -142,7 +142,7 @@ impl BrowserApp {
             if !usable {
                 return Err(AppError::new(format!("Unknown browser tab: {tab_id}")));
             }
-            if s.user_control.contains(&tab_id) {
+            if s.user_control.contains_key(&tab_id) {
                 return Err(AppError::new(format!("A person controls the browser tab {tab_id} now.")));
             }
         }

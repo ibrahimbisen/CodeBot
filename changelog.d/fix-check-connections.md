@@ -13,3 +13,9 @@
   Before, the bar stayed at 0% until the end, and after "Stop" the other computer went on sending the file.
 - When an owner gives a member an agent, or takes it away, the member sees the change at once. Before, the list of the
   member stayed the same until the member connected again.
+- An agent gets its browser tab back when the person who controls it from another computer or phone disconnects or
+  closes the app. Before, the agent waited without an end.
+- When an owner takes an agent away from a member, the live picture and the control of its browser tabs end at once.
+  Before, an open live picture went on.
+- The live picture of a browser tab opens again after several tries that did not connect. Before, four such tries
+  blocked every new one until the other computer started again.

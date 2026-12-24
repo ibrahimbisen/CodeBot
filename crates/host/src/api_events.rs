@@ -346,17 +346,18 @@ impl Inner {
         tokio::spawn(async move { inner.run_events(socket, token, member_id, protocol).await });
     }
 
-    /// A change of a share, of a project or of the agents of a project: each member gets the agents that they may see now
-    /// and a new runtime snapshot. The filters read the shares at each event, so nothing is cached per connection; this
-    /// is what tells a client who showed more before.
+    /// A change of a share, of a project or of the agents of a project: each member gets the agents and the browser tabs
+    /// that they may see now and a new runtime snapshot. The filters read the shares at each event, so nothing is cached
+    /// per connection; this is what tells a client who showed more before.
     fn start_access_refresh(self: &Arc<Self>) {
         let inner = Arc::downgrade(self);
         self.routes.on_access_change(Box::new(move || {
-            let Some(inner) = inner.upgrade() else { return };
-            if inner.events.is_empty() {
-                return;
-            }
-            tokio::spawn(async move {
+            let (Some(inner), Ok(runtime)) = (inner.upgrade(), tokio::runtime::Handle::try_current()) else { return };
+            runtime.spawn(async move {
+                inner.refresh_browser_access().await;
+                if inner.events.is_empty() {
+                    return;
+                }
                 let agents = inner.routes.learn_agents().await;
                 inner.broadcast_agent_event(&json!({ "type": "agents-changed", "agents": agents }), None);
                 let ids: Vec<u64> = inner.events.lock().iter().map(|client| client.id).collect();

@@ -15,7 +15,7 @@ use crate::error::HostError;
 use crate::events::EventsApp;
 use crate::guest_chats::{GuestChats, GuestChatsConfig};
 use crate::api_server::LoopbackTeamApi;
-use crate::ports::{AppLockedAccess, NoBrowser, NoMemberStores, app_platform};
+use crate::ports::{AppLockedAccess, NoMemberStores, app_platform};
 use crate::service::{HostConfig, HostOptions, HostPorts, HostService, StatusListener, central_user};
 
 /// A host error as the shared services give it: the text and the reference the renderer reads.
@@ -96,7 +96,7 @@ impl HostApp {
         // The remote screen serves when the app gives it the screen and the input (`install_team_screen`).
         let remote_screen = crate::remote_screen::RemoteScreenGateway::new(platform, Some(Arc::clone(&locked)));
         let screen: Arc<dyn crate::ports::RemoteScreen> = Arc::clone(&remote_screen) as Arc<dyn crate::ports::RemoteScreen>;
-        let browser: Arc<dyn crate::ports::BrowserControl> = Arc::new(NoBrowser);
+        let browser = Arc::new(crate::browser_view::TeamBrowserControl::default());
         let store = open_team_store(user_data);
         // `onPresence: (snapshot) => this.emit("presence", snapshot)`: the core sends it as `servers:presence` of
         // the local server.
@@ -106,10 +106,11 @@ impl HostApp {
         let api = Arc::new(LoopbackTeamApi::new(
             store.clone(),
             Arc::clone(&screen),
-            Arc::clone(&browser),
+            Arc::clone(&browser) as Arc<dyn crate::ports::BrowserControl>,
             options.app_version.clone(),
             Some(on_presence),
         ));
+        browser.attach(&api);
         // The WebRTC gateway of the phones and desktop clients, over the shell's bridge (none in a local server child or
         // a process without the hidden page).
         let gateway = if options.local_server_child {

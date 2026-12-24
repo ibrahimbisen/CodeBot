@@ -29,7 +29,7 @@ fn meta(s: &State, t: &AppTab) -> TabMeta {
         last_used_at: t.last_used_at,
         held: t.pending_operations > 0
             || s.shown.as_deref() == Some(t.id.as_str())
-            || s.user_control.contains(&t.id)
+            || s.user_control.contains_key(&t.id)
             || s.takeover.contains(&t.id)
             || s.teach.contains_key(&t.id),
         ..Default::default()
@@ -174,7 +174,7 @@ fn call_sessions(calls: &[ActiveCall]) -> Vec<ControlSession> {
 pub(super) fn reusable(s: &State, thread: &str, agent: Option<&str>, url: &str) -> Option<String> {
     s.tabs
         .iter()
-        .filter(|t| !t.user_opened && t.private.is_none() && !s.user_control.contains(&t.id))
+        .filter(|t| !t.user_opened && t.private.is_none() && !s.user_control.contains_key(&t.id))
         .filter(|t| match agent {
             Some(a) => t.owner_agent_id.as_deref() == Some(a),
             None => t.owner_agent_id.is_none() && t.owner_thread_id.as_deref() == Some(thread),

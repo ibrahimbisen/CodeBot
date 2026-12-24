@@ -280,7 +280,7 @@ impl BrowserApp {
             }
             return Err(AppError::new(format!("Unknown browser tab: {tab_id}")));
         }
-        if s.user_control.contains(tab_id) {
+        if s.user_control.contains_key(tab_id) {
             return Err(AppError::new(format!(
                 "A person controls the browser tab {tab_id} now. Wait until they give it back, then take a fresh snapshot."
             )));
@@ -567,7 +567,7 @@ impl BrowserApp {
             if lock(&self.state).tab(tab_id).is_none() {
                 return StepOutcome::TabClosed;
             }
-            if lock(&self.state).user_control.contains(tab_id) {
+            if lock(&self.state).user_control.contains_key(tab_id) {
                 return StepOutcome::UserControl;
             }
             return StepOutcome::Error(self.shell.redact(&error.message));
@@ -712,19 +712,19 @@ impl BrowserApp {
             return s
                 .tabs
                 .iter()
-                .find(|tab| s.user_control.contains(&tab.id) && Self::tab_usable(tab, thread_id, owner_agent_id))
+                .find(|tab| s.user_control.contains_key(&tab.id) && Self::tab_usable(tab, thread_id, owner_agent_id))
                 .map(|tab| tab.id.clone());
         }
         let tab_id = args.get("tabId").and_then(Value::as_str)?;
         let tab = s.tab(tab_id)?;
-        (s.user_control.contains(tab_id) && Self::tab_usable(tab, thread_id, owner_agent_id)).then(|| tab_id.to_string())
+        (s.user_control.contains_key(tab_id) && Self::tab_usable(tab, thread_id, owner_agent_id)).then(|| tab_id.to_string())
     }
 
     /// `awaitUserControlRelease(tabId)`: ends when the person gives the tab back or the tab closes.
     pub async fn await_agent_control_release(&self, tab_id: &str) {
-        while lock(&self.state).user_control.contains(tab_id) {
+        while lock(&self.state).user_control.contains_key(tab_id) {
             let released = self.control_released.notified();
-            if !lock(&self.state).user_control.contains(tab_id) {
+            if !lock(&self.state).user_control.contains_key(tab_id) {
                 return;
             }
             // The timeout covers a release between the check and the wait.

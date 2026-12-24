@@ -47,6 +47,7 @@ use crate::guest_door::GuestGate;
 mod api_events;
 use api_events::{EventClients, encode_for};
 use crate::chat::TeamChatStore;
+use crate::api_routes::browser::TabHolder;
 use crate::ports::{
     BoxFuture, BrowserControl, ControlHolder, HostResult, RemoteScreen, TeamApi, direct_messages_unavailable,
     presence_snapshot,
@@ -137,6 +138,8 @@ struct Inner {
     /// The owner agent of each tab, from the last display state.
     browser_owners: Mutex<std::collections::HashMap<String, String>>,
     browser_private: Mutex<HashSet<String>>,
+    /// The last display state, for a change of the access between two changes of the browser.
+    browser_display: Mutex<Option<Value>>,
     /// The last `host-restart` event (`#hostRestart`): a client that declares the update capabilities later gets it.
     host_restart: Mutex<Option<Value>>,
     /// The services of the route groups (`options.vault`, ...).
@@ -197,6 +200,7 @@ impl LoopbackTeamApi {
                 browser_events: Mutex::default(),
                 browser_owners: Mutex::default(),
                 browser_private: Mutex::default(),
+                browser_display: Mutex::default(),
                 host_restart: Mutex::default(),
                 routes: RouteServices::default(),
                 guests,
@@ -265,6 +269,7 @@ impl LoopbackTeamApi {
     /// `browser.on("changed")`: the display state (`{ tabs, activeTabId }`) goes to each event socket as
     /// `browser-changed`, without the tabs of agents hidden from its member (`#peerView`).
     pub fn browser_changed(&self, display: &Value) {
+        *self.inner.browser_display.lock().unwrap_or_else(PoisonError::into_inner) = Some(display.clone());
         self.inner.publish_browser_changed(display);
         if let (Some(gateway), Ok(runtime)) = (self.inner.routes.browser_view(), tokio::runtime::Handle::try_current()) {
             let port = Arc::clone(gateway.port());
@@ -433,6 +438,24 @@ impl Inner {
         *self.browser_owners.lock().unwrap_or_else(PoisonError::into_inner) = owners.clone();
         *self.browser_private.lock().unwrap_or_else(PoisonError::into_inner) = private.clone();
         self.publish_browser_tab_states(display, &owners, &private);
+    }
+
+    /// `#endClosedAgentTabs` after a change of the access: each member gets the tabs that they see now, and loses the
+    /// live view and the control of the other tabs.
+    async fn refresh_browser_access(&self) {
+        let Some(display) = self.browser_display.lock().unwrap_or_else(PoisonError::into_inner).clone() else { return };
+        self.browser_events.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.publish_browser_changed(&display);
+        let Some(gateway) = self.routes.browser_view() else { return };
+        let hidden: std::collections::HashMap<String, HashSet<String>> = {
+            let owners = self.browser_owners.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let private = self.browser_private.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let hidden_for = self.hidden_tabs_for(&owners, &private);
+            let members = self.store.lock().list_members().unwrap_or_default();
+            members.into_iter().filter(|member| !member.disabled).map(|member| (member.id.clone(), hidden_for(&member.id))).collect()
+        };
+        let refused = move |tab: &str, holder: &TabHolder| hidden.get(&holder.member_id).is_none_or(|hidden| hidden.contains(tab));
+        gateway.port().release_member_control(Box::new(refused)).await;
     }
 
     /// The tabs that each member does not see (`hiddenTabTest`): the tabs of the agents hidden from the member, and the
