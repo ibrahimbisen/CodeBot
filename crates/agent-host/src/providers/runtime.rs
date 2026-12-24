@@ -638,7 +638,7 @@ impl ProviderRuntime {
             hooks: RwLock::new(Arc::new(IdleHooks)),
             context: RwLock::new(Arc::new(EmptyContext)),
             visibility: RwLock::new(Arc::new(super::AllModelsVisible)),
-            factory: RwLock::new(Arc::new(DriverFactory)),
+            factory: RwLock::new(Arc::new(DriverFactory::default())),
             cli_lookup: RwLock::new(Arc::new(SystemCli)),
             bind: RwLock::new(None),
             host: RwLock::new(Weak::new()),

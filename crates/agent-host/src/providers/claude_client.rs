@@ -380,7 +380,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_driver_factory_makes_a_claude_client_that_starts() {
-        let client = DriverFactory
+        let client = DriverFactory::default()
             .create("claude", &cli_info(), Duration::from_secs(5), &EmptyContext)
             .expect("claude has a client");
         assert_eq!(client.provider(), "claude");

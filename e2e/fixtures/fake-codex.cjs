@@ -39,6 +39,9 @@ const config = {
   ],
 };
 
+const TURN_CONTEXT =
+  /^<codebot_(?:saved_memories|saved_memories_update|section_teammates|agent_instructions|saved_logins|turn_style)>\n/u;
+
 function directive(prompt, name) {
   const match = new RegExp(`\\[${name}((?:\\s+[a-z]+=[^\\s\\]]+)*)\\]`, "u").exec(prompt);
   if (!match) return null;
@@ -186,11 +189,16 @@ function emitText(turn, turnId, delta) {
   write({ method: "item/agentMessage/delta", params: { threadId: turn.threadId, turnId, itemId: turn.itemId, delta } });
 }
 
-function startTurn(threadId, turnId, prompt) {
+function startTurn(threadId, turnId, prompt, context) {
   const itemId = `message-${turnId}`;
   const turn = { threadId, itemId, text: "", timer: undefined, steers: directive(prompt, "steers") !== null };
   running.set(turnId, turn);
-  log({ turnStarted: turnId, threadId, prompt: prompt.slice(0, 300) });
+  log({
+    turnStarted: turnId,
+    threadId,
+    prompt: prompt.slice(0, 300),
+    context: context.map((text) => text.slice(0, 2_000)),
+  });
   const tools = directive(prompt, "tools");
   const serve = directive(prompt, "serve");
   const slow = directive(prompt, "slow");
@@ -338,8 +346,10 @@ function answer(message) {
       write({ id: message.id, result: { turn: { id: turnId, status: "inProgress", items: [] } } });
       write({ method: "turn/started", params: { threadId: params.threadId, turn: { id: turnId } } });
       if (sideProcess) return answerSideTurn(params.threadId, turnId);
-      const prompt = (params.input || []).map((item) => item.text || "").join("\n");
-      return startTurn(params.threadId, turnId, prompt);
+      const texts = (params.input || []).map((item) => item.text || "");
+      const context = texts.filter((text) => TURN_CONTEXT.test(text));
+      const prompt = texts.filter((text) => !TURN_CONTEXT.test(text)).join("\n");
+      return startTurn(params.threadId, turnId, prompt, context);
     }
     case "thread/compact/start": {
       const turnId = `${prefix}turn-${++turns}`;
