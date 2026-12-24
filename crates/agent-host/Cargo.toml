@@ -34,6 +34,7 @@ codebot-runtime = { path = "../runtime", features = ["rpc", "memory-db"] }
 # Workspace folders and files of the agents (AGENT-ATTN: `workspace_files`).
 codebot-workspace = { path = "../workspace" }
 codebot-workflows = { path = "../workflows" }
+codebot-workflow-app = { path = "../workflow-app" }
 serde = { version = "1", features = ["derive"] }
 # The Hermes settings file of the Hermes driver (`hermes-settings.ts`), as app-catalog and claude.
 serde_yaml_ng = "0.10"
