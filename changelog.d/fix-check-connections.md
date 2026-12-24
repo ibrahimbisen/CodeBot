@@ -127,3 +127,4 @@
 - "Ask on this computer" for remote desktop now says that the owner is not asked.
 - On a Mac, "Sign in on this computer" also opens a site without a secure connection (http://). Before, the window
   closed at once and CodeBot said that it could not load the page.
+- "Update" on the page My computers says when the other computer finds no newer version. Before, nothing happened.
