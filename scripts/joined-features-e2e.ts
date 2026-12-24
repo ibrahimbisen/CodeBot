@@ -165,6 +165,7 @@ try {
     checkSavedFiles(client, "own");
   }
   if (!ownOnly) {
+    if (second) makeFiles(client, join(client.dir, "home"));
     const server = second ? await world.secondServer(client, "Second studio") : await joinHost(client);
     await client.call(`async (id) => { await window.codebot.servers.select(id); return true; }`, server);
     await features(client, server);

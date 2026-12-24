@@ -56,6 +56,7 @@ try {
   await world.start();
   await world.startHost();
   await world.startPage();
+  for (const name of [LAPTOP, PHONE, MEMBER]) await world.addPeer(name);
   const app = world.host;
   const server = await world.secondServer(app, NAME);
   const agent = await newAgent("Studio helper", server);
