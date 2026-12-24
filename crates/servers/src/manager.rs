@@ -17,7 +17,7 @@ use crate::http::{self, Decoder};
 use crate::invite::{self, InviteOptions};
 use crate::js;
 use crate::levels::{AgentNotificationLevelStore, OWNER_NOTIFICATION_KEY};
-use crate::ports::{LocalServers, NoLocalServers};
+use crate::ports::{LocalChats, LocalServers, NoLocalChats, NoLocalServers};
 use crate::status::Compatibility;
 use crate::store::{self, Loaded, StoreFile, StoreState, StoredServer, TokenCipher};
 use crate::urls;
@@ -83,6 +83,7 @@ pub struct ManagerConfig {
     /// `allowLocalDevelopmentInvites` and `selfHostedApiOrigin`.
     pub invites: InviteOptions,
     pub local_servers: Arc<dyn LocalServers>,
+    pub local_chats: Arc<dyn LocalChats>,
     /// `headlessHost` (server mode): no event connections.
     pub headless_host: bool,
     /// `remoteSessionReuse.keepBetweenRuns`: the sessions of the `webrtc-v2` servers are kept for the next run
@@ -101,6 +102,7 @@ impl ManagerConfig {
             local_levels: None,
             invites: InviteOptions::default(),
             local_servers: Arc::new(NoLocalServers),
+            local_chats: Arc::new(NoLocalChats),
             headless_host: false,
             keep_sessions_between_runs: true,
         }
@@ -156,6 +158,7 @@ pub(crate) struct Inner {
     stopped: AtomicBool,
     pub(crate) stream: Mutex<crate::events::StreamState>,
     pub(crate) refresh: Mutex<crate::refresh::RefreshState>,
+    pub(crate) attention: Mutex<crate::attention::AttentionState>,
     /// The attachment caches and the stops of the running downloads.
     pub(crate) files: crate::files::FileState,
     /// `#pictures`: the saved agent and channel pictures (`<userData>/remote-pictures`).
@@ -246,6 +249,7 @@ impl RemoteServerManager {
             stopped: AtomicBool::new(false),
             stream: Mutex::new(crate::events::StreamState::default()),
             refresh: Mutex::new(crate::refresh::RefreshState::default()),
+            attention: Mutex::new(crate::attention::AttentionState::default()),
             files: crate::files::FileState::default(),
             pictures,
             operations: AtomicUsize::new(0),
@@ -295,6 +299,7 @@ impl RemoteServerManager {
                     return;
                 }
                 let Some(inner) = weak.upgrade() else { return };
+                inner.publish_attention(LOCAL_SERVER_ID);
                 inner.emit_changed();
                 let mut event = Map::new();
                 event.insert("type".into(), json!("agent-notification-levels-changed"));
@@ -370,6 +375,10 @@ impl RemoteServerManager {
         &self.0.config.local_servers
     }
 
+    pub fn local_attention_event(&self, event: &Value) {
+        self.0.local_attention_event(event);
+    }
+
     /// `request(serverId, path, decoder, init)`.
     pub async fn request(&self, server_id: &str, path: &str, decoder: &Decoder, init: RequestInit) -> Outcome<Value> {
         let _operation = self.0.owned()?;
@@ -387,6 +396,7 @@ impl RemoteServerManager {
             return Err(Failure::text("error.remote.serverNotFound"));
         }
         let previous = lock(&inner.store).selection();
+        let left = self.active_server_id();
         let revision = inner.set_active_server_id(server_id);
         inner.sync_scopes();
         if let Err(failure) = inner.persist().await {
@@ -400,6 +410,9 @@ impl RemoteServerManager {
         inner.resume_after_bad_data(server_id);
         self.start_event_connections().await;
         inner.retry_now(server_id);
+        if left != server_id {
+            inner.attention_read(&left);
+        }
         Ok(inner.list())
     }
 
@@ -1485,6 +1498,13 @@ impl Inner {
             summaries(&state, &connections, &this_computer)
         };
         self.add_account_fields(&mut servers);
+        for server in &mut servers {
+            let online = server.get("state").and_then(Value::as_str) == Some("online");
+            let summary = server.get("id").and_then(Value::as_str).and_then(|id| self.attention_of(id));
+            if online && let (Some(summary), Value::Object(entry)) = (summary, server) {
+                entry.insert("attention".into(), summary);
+            }
+        }
         let state = lock(&self.store);
         for server in &mut servers {
             let id = server.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -1675,6 +1695,7 @@ impl Inner {
         lock(&self.compatibility_requests).remove(server_id);
         lock(&self.presence).remove(server_id);
         self.files.forget(server_id);
+        self.forget_attention(server_id);
     }
 
     /// `#clearHostedStart(serverId)`: the connects of the server no longer wait for its host.

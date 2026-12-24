@@ -30,6 +30,7 @@ codebot-os = { path = "../os" }
 codebot-tls = { path = "../tls" }
 base64 = "0.23.1"
 futures-util = "0.3.34"
+image = { version = "0.25", default-features = false, features = ["png"] }
 rand = "0.9"
 # `scrub.rs`: the TS `\p{L}` / `\p{N}` classes (general categories); already in Cargo.lock.
 regex = "1"
@@ -49,6 +50,8 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 # Turns on feature `db` for this crate's own tests (tests/db_stores.rs).
 codebot-browser = { path = ".", features = ["db"] }
 tokio = { version = "1.54.1", features = ["test-util", "rt-multi-thread", "macros"] }
+rcgen = { version = "0.13", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 # tests/cookie_import.rs: an Electron cookie database made in the test.
 rusqlite = { version = "0.43", features = ["bundled"] }
 

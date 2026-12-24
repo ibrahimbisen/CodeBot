@@ -71,6 +71,7 @@ pub struct DialogInfo {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Download {
     pub guid: String,
+    pub frame_id: String,
     pub url: String,
     pub suggested_filename: String,
     pub state: String,
@@ -160,6 +161,7 @@ pub(crate) struct TabState {
     session: String,
     alive: std::sync::atomic::AtomicBool,
     dialog: watch::Sender<Option<DialogInfo>>,
+    inputs: watch::Sender<usize>,
     token: CancellationToken,
     targets: Mutex<HashMap<String, TargetRecord>>,
     revision: AtomicU64,
@@ -192,6 +194,21 @@ pub(crate) struct TabState {
     /// The tab itself already pauses document requests for a sign-in (`Inner::fetch_baseline`), so the secret guard needs
     /// `Fetch` only for the frames in other processes and must never turn the tab's own `Fetch` off.
     baseline_fetch: bool,
+}
+
+struct RunningInput(Arc<TabState>);
+
+impl RunningInput {
+    fn start(tab: &Arc<TabState>) -> RunningInput {
+        tab.inputs.send_modify(|count| *count += 1);
+        RunningInput(tab.clone())
+    }
+}
+
+impl Drop for RunningInput {
+    fn drop(&mut self) {
+        self.0.inputs.send_modify(|count| *count = count.saturating_sub(1));
+    }
 }
 
 /// Chrome errors that only mean "the page is between two documents": the caller asks again.
@@ -698,6 +715,7 @@ impl Browser {
             session: session.clone(),
             alive: true.into(),
             dialog,
+            inputs: watch::channel(0).0,
             token: self.inner.token.child_token(),
             targets: Mutex::default(),
             revision: AtomicU64::new(0),
@@ -1183,6 +1201,7 @@ async fn pump(
                 let guid = p["guid"].as_str().unwrap_or("").to_string();
                 let d = Download {
                     guid: guid.clone(),
+                    frame_id: p["frameId"].as_str().unwrap_or("").into(),
                     url: p["url"].as_str().unwrap_or("").into(),
                     suggested_filename: p["suggestedFilename"].as_str().unwrap_or("").into(),
                     state: "inProgress".into(),
@@ -1202,10 +1221,10 @@ async fn pump(
                         d.received = p["receivedBytes"].as_f64().unwrap_or(0.0);
                         d.total = p["totalBytes"].as_f64().unwrap_or(0.0);
                         if d.state == "completed" {
-                            d.path = inner
-                                .download_dir
-                                .as_ref()
-                                .map(|dir| dir.join(&d.suggested_filename));
+                            d.path = match p["filePath"].as_str().filter(|path| !path.is_empty()) {
+                                Some(path) => Some(PathBuf::from(path)),
+                                None => inner.download_dir.as_ref().map(|dir| dir.join(&d.suggested_filename)),
+                            };
                         }
                         d.clone()
                     })
@@ -1534,6 +1553,17 @@ impl Tab {
         Ok(())
     }
 
+    pub async fn set_media(&self, color_scheme: Option<&str>, reduced_motion: bool) -> Res<()> {
+        let mut features = vec![];
+        if let Some(scheme) = color_scheme.filter(|scheme| matches!(*scheme, "light" | "dark")) {
+            features.push(json!({"name": "prefers-color-scheme", "value": scheme}));
+        }
+        if reduced_motion {
+            features.push(json!({"name": "prefers-reduced-motion", "value": "reduce"}));
+        }
+        self.call("Emulation.setEmulatedMedia", json!({"features": features})).await.map(|_| ())
+    }
+
     pub async fn keep_visible(&self, on: bool) -> Res<()> {
         if self.st.kept_visible.swap(on, Ordering::Relaxed) == on {
             return Ok(());
@@ -1678,7 +1708,9 @@ impl Tab {
         self.st.pressed.lock().unwrap().take();
         let mut dialog_rx = self.st.dialog.subscribe();
         let token = self.st.token.clone();
+        let running = RunningInput::start(&self.st);
         let mut task = tokio::spawn(async move {
+            let _running = running;
             tokio::select! { _ = token.cancelled() => Ok(()), r = fut => r }
         });
         loop {
@@ -1690,6 +1722,11 @@ impl Tab {
                 c = dialog_rx.changed() => { if c.is_err() { return err("tab closed"); } }
             }
         }
+    }
+
+    pub async fn inputs_end(&self, timeout: Duration) -> bool {
+        let mut inputs = self.st.inputs.subscribe();
+        tokio::time::timeout(timeout, inputs.wait_for(|count| *count == 0)).await.is_ok()
     }
 
     pub async fn click_at(
@@ -2058,6 +2095,19 @@ impl Tab {
         p["clip"] = json!({"x": x + px, "y": y + py, "width": w, "height": h, "scale": 1});
         let r = self.call("Page.captureScreenshot", p).await?;
         Ok(base64::engine::general_purpose::STANDARD.decode(r["data"].as_str().unwrap_or(""))?)
+    }
+
+    pub async fn screenshot_fit(&self, target: Option<&Target>) -> Res<Vec<u8>> {
+        let clip = match target {
+            Some(target) => Some(self.element_clip(target).await?),
+            None => None,
+        };
+        let shot = self.screenshot(ImageFormat::Png, false).await?;
+        let page_width = match self.viewport() {
+            Some((width, _, _)) => f64::from(width),
+            None => self.call("Page.getLayoutMetrics", json!({})).await?["cssLayoutViewport"]["clientWidth"].as_f64().unwrap_or(0.0),
+        };
+        tokio::task::spawn_blocking(move || crate::shots::fit(shot, page_width, clip)).await?
     }
 
     /// TS `pageContainsText`: the page and every attached frame process (at most 12 documents), in order.

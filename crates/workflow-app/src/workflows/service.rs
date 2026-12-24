@@ -276,6 +276,17 @@ impl Workflows {
         }
     }
 
+    /// `watchGitHub()` at the start: the relay watches the triggers that are there already.
+    pub async fn watch_github_now(self: &Arc<Self>) {
+        let watched = self.blocking(|this, db| {
+            this.watch_github(db);
+            Ok(())
+        });
+        if let Err(failure) = watched.await {
+            tracing::warn!(cause = %failure.message, "The GitHub triggers were not read.");
+        }
+    }
+
     /// `changed`, `rearm()` and `watchGitHub()` after a change of a workflow's triggers.
     pub(super) fn announce(&self, db: &CodeBotDb, workflow_id: &str, agent_id: Option<&str>) {
         self.changed(workflow_id, agent_id);

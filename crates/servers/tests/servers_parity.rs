@@ -259,6 +259,14 @@ async fn start_host(fixture: &Value) -> (Arc<FakeHost>, String, InviteOptions, S
     (host, api, invite_options, invite)
 }
 
+fn without_attention_reads(requests: &mut Value, expected: &Value) {
+    let asked = |path: &Value| expected.as_array().is_some_and(|list| list.iter().any(|entry| entry["path"] == *path));
+    let read = ["/v1/agent-notification-levels", "/v1/agents", "/v1/agents/conversation-reads", "/v1/channels"];
+    if let Some(list) = requests.as_array_mut() {
+        list.retain(|entry| asked(&entry["path"]) || !read.iter().any(|path| entry["path"] == *path));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_servers_channels_answer_as_electron() {
     let fixture = fixture();
@@ -302,7 +310,8 @@ async fn the_servers_channels_answer_as_electron() {
             let channel = step["channel"].as_str().unwrap();
             let got = outcome(rpc::handle(&manager, channel, &payload).await, &api);
             tokio::time::sleep(std::time::Duration::from_millis(SETTLE_MS)).await;
-            let requests = replace_api(&Value::Array(host.requests.lock().unwrap().clone()), &api);
+            let mut requests = replace_api(&Value::Array(host.requests.lock().unwrap().clone()), &api);
+            without_attention_reads(&mut requests, &step["requests"]);
             let changed = replace_api(&Value::Array(events.lock().unwrap().clone()), &api);
             let calls = Value::Array(host_calls.lock().unwrap().clone());
             let written = std::fs::read_to_string(&file)

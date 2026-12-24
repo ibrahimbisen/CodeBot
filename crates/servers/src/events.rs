@@ -521,10 +521,12 @@ impl Inner {
         }
         let servers: Vec<(String, bool)> =
             lock(&self.store).servers.iter().map(|server| (server.id().to_string(), server.is_webrtc())).collect();
+        self.attention_read(crate::LOCAL_SERVER_ID);
         for (server_id, webrtc) in servers {
             if self.stream().authentication_paused.contains(&server_id) {
                 continue;
             }
+            self.attention_read(&server_id);
             self.stream().clear_reconnect_backoff(&server_id);
             if webrtc {
                 self.ensure_transport(&server_id, true);
@@ -938,7 +940,10 @@ impl Inner {
                 connections.set_compatibility(&server_id, compatibility);
             }
             self.stream().authentication_paused.remove(&server_id);
+            self.clear_live_attention(&server_id);
             self.emit_changed();
+            self.attention_read(&server_id);
+            self.attention_read(crate::LOCAL_SERVER_ID);
             let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let buffered: Arc<std::sync::Mutex<Vec<Value>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
             if self.supports_runtime_snapshots(&server_id, &protocol) {

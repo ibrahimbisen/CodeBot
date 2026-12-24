@@ -847,6 +847,35 @@ impl AgentService for AgentHost {
         .await?)
     }
 
+    async fn workflow_media_providers(&self) -> Value {
+        on_agent_thread(self, |host| async move { Ok(crate::service_parts::workflow_media::providers(&host)) })
+            .await
+            .unwrap_or_else(|_| serde_json::json!({ "sunra": false, "higgsfield": false, "accounts": [] }))
+    }
+
+    async fn workflow_media_credits(&self, only: Option<&str>) -> Result<Value, ServiceError> {
+        let only = only.map(str::to_owned);
+        Ok(on_agent_thread(self, move |host| async move {
+            Ok(crate::service_parts::workflow_media::credits(&host, only.as_deref()).await)
+        })
+        .await?)
+    }
+
+    async fn workflow_media_catalog(&self, only: Option<&str>) -> Result<Value, ServiceError> {
+        let only = only.map(str::to_owned);
+        Ok(on_agent_thread(self, move |host| async move {
+            Ok(crate::service_parts::workflow_media::catalog(&host, only.as_deref()).await)
+        })
+        .await?)
+    }
+
+    async fn workflow_media_price(&self, request: Value) -> Result<Value, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move {
+            Ok(crate::service_parts::workflow_media::price(&host, &request).await)
+        })
+        .await?)
+    }
+
     async fn generate_workflow_media(&self, request: Value) -> Result<String, ServiceError> {
         Ok(on_agent_thread(self, move |host| async move {
             crate::profile::workflow::generate_workflow_media(&host, &request).await
@@ -1042,6 +1071,14 @@ impl AgentService for AgentHost {
         })
         .await
         .unwrap_or_default()
+    }
+
+    fn agent_chat(&self, thread_id: &str) -> Option<codebot_app_services::AgentChat> {
+        if let Some(agent_id) = self.store().ok()?.main_thread_agent_id(thread_id) {
+            return Some(codebot_app_services::AgentChat { agent_id, side_thread: None });
+        }
+        let thread = crate::threads::tasks::store(self).task_for_thread(thread_id).ok()??;
+        Some(codebot_app_services::AgentChat { agent_id: thread.agent_id, side_thread: Some((thread.task_id, thread.title)) })
     }
 
     async fn provider_spawn_settings_changed(&self, provider: &str) -> Result<(), ServiceError> {

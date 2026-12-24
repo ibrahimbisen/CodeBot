@@ -101,9 +101,6 @@ fn item_text<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
     item.get(key).and_then(Value::as_str).filter(|text| !text.is_empty())
 }
 
-/// `generateWorkflowMedia(...)` for a picture of Codex, on the sign-in of the person (the ChatGPT plan, no API key): a
-/// tool-less Codex thread with only its image tool. The picture becomes an attachment; the answer is its id. A video
-/// and the other providers are not made here: they fail with `modelUnavailable`.
 /// The picture cut to `width` x `height`: it is scaled to cover the size, then the middle part is kept (PNG bytes).
 fn crop_to_size(bytes: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     let picture = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
@@ -147,8 +144,15 @@ pub async fn size_workflow_picture(host: &Arc<AgentHost>, attachment_id: &str, s
     stored.get("id").and_then(Value::as_str).map(str::to_string).ok_or_else(|| AgentError::text("error.workflow.mediaFailed"))
 }
 
+/// `generateWorkflowMedia(...)` for a picture of Codex, on the sign-in of the person (the ChatGPT plan, no API key): a
+/// tool-less Codex thread with only its image tool. The picture becomes an attachment; the answer is its id. Sunra and
+/// Higgsfield make pictures and videos on their credits; other providers fail with `modelUnavailable`.
 pub async fn generate_workflow_media(host: &Arc<AgentHost>, input: &Value) -> AgentResult<String> {
     let provider = text_of(input, "provider").unwrap_or_default().to_string();
+    if let Some(service) = codebot_mcp::media::Service::of(&provider) {
+        stopping(host)?;
+        return crate::service_parts::workflow_media::generate(host, service, input).await;
+    }
     if provider != "codex" || text_of(input, "kind") != Some("image") {
         return Err(AgentError::text("error.workflow.modelUnavailable"));
     }

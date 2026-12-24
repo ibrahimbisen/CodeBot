@@ -29,6 +29,9 @@ impl std::fmt::Display for ClipboardError {
 
 /// `clipboard.writeText(text)`.
 pub fn write_text(text: &str) -> Result<(), ClipboardError> {
+    if crate::shell::test_mode() {
+        return Ok(());
+    }
     platform::write_text(text)
 }
 
@@ -46,6 +49,9 @@ pub fn file_paths() -> Vec<String> {
 /// The image of a PNG file on the clipboard.
 pub fn write_png(png: &[u8]) -> Result<(), ClipboardError> {
     let image = Image::from_bytes(png).map_err(|error| ClipboardError::Image(error.to_string()))?;
+    if crate::shell::test_mode() {
+        return Ok(());
+    }
     platform::write_image(png, image.rgba(), image.width(), image.height())
 }
 

@@ -1,5 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
-import { writeClipboardText } from "../../clipboard";
+import { copyText } from "../../clipboard";
 
 /** The drag data type of a native file drop (`crates/tauri-shell/web/src/drop-paths.ts`). */
 const PATHS_TYPE = "application/x-codebot-paths";
@@ -41,7 +41,7 @@ export function clipboardKey(term: Terminal, event: KeyboardEvent, platform: str
   // Ctrl+C without a selection stops the program, as always.
   if (letter === "c" && (event.shiftKey || term.hasSelection())) {
     event.preventDefault();
-    if (term.hasSelection()) void writeClipboardText(cleanSelection(term.getSelection())).catch(() => undefined);
+    if (term.hasSelection()) void copyText(cleanSelection(term.getSelection()));
     if (!event.shiftKey) term.clearSelection();
     return false;
   }

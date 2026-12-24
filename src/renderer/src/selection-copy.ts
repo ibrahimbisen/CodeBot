@@ -158,7 +158,7 @@ function copyText(node: Text, parent: Node, range: Range): void {
   const owner = node.parentElement;
   if (!owner) return;
   const style = getComputedStyle(owner);
-  if (style.userSelect === "none" || style.visibility !== "visible") return;
+  if ((style.userSelect || style.webkitUserSelect) === "none" || style.visibility !== "visible") return;
   const start = node === range.startContainer ? range.startOffset : 0;
   const end = node === range.endContainer ? range.endOffset : node.data.length;
   const value = node.data.slice(start, end);

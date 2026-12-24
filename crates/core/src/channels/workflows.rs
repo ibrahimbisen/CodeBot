@@ -6,8 +6,13 @@
 //! Another server: the channels of `remote` go to it (workflows-v1 routes); `export-file` saves its file here.
 use super::{Context, Group};
 use codebot_bridge::server::Registry;
+use codebot_messaging::ingress::Ingress as _;
+use codebot_messaging_app::github::{GitHubWorkflows, WorkflowsGitHubHandler};
 use codebot_workflow_app::db::Database;
+use codebot_workflow_app::workflows::github_side::ConnectorGitHub;
+use serde_json::Value;
 use codebot_workflow_app::workflows::{self, Workflows, WorkflowsConfig};
+use std::pin::Pin;
 use std::sync::Arc;
 
 pub const GROUP: Group = Group {
@@ -76,10 +81,56 @@ fn register(registry: &mut Registry, context: &Context) {
         has_secret: Arc::new(|text| codebot_runtime::redaction::redact_secrets(text) != text),
     });
     workflows.start();
+    connect_github(context, &workflows);
     // The schedule triggers of the workflows wake with the routines (`WorkflowTriggers` is a source of the routine
     // timer in the TS app). Without this no scheduled workflow run starts.
     context.core.routines.add_source(workflows::triggers::WorkflowTriggers::new(Arc::clone(&workflows)));
     workflows::register(registry, &workflows);
+}
+
+/// GitHub in the workflows: the lists, outputs and "last event" run over the app's GitHub connection, and the events of
+/// the watched repositories come over the relay socket (application-services.ts: `githubRest`, `githubRelay`).
+fn connect_github(context: &Context, workflows: &Arc<Workflows>) {
+    let github = Arc::clone(super::vault::connectors(context).github());
+    let messaging = super::messaging::app(context);
+    let relay = Arc::clone(messaging.github_relay());
+    let watched = Arc::clone(&relay);
+    workflows.set_github(Arc::new(ConnectorGitHub::new(
+        Arc::clone(&github),
+        Arc::new(move |repositories| watched.set_repositories(&repositories)),
+    )));
+    relay.handle(Some(Arc::new(WorkflowsGitHubHandler(Arc::new(RelayWorkflows(Arc::clone(workflows)))))));
+    // A new or removed sign-in needs a new route ticket for the repositories that are watched.
+    let held = Arc::clone(&relay);
+    github.on_agent_access_changed(Arc::new(move || {
+        if !held.repositories().is_empty() {
+            messaging.relay_ingress().reconnect();
+        }
+    }));
+    let workflows = Arc::clone(workflows);
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(async move { workflows.watch_github_now().await });
+    }
+}
+
+type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The workflows as the GitHub relay gives them its deliveries (`receiveGitHubDelivery`).
+struct RelayWorkflows(Arc<Workflows>);
+
+impl GitHubWorkflows for RelayWorkflows {
+    fn receive_github(&self, event: String, delivery_id: String, body: Value) -> BoxFuture<'static, Result<String, String>> {
+        let workflows = Arc::clone(&self.0);
+        Box::pin(async move {
+            let kind = workflows.receive_github(&event, &delivery_id, &body).await.map_err(|failure| failure.message)?;
+            Ok(kind.to_owned())
+        })
+    }
+
+    fn github_offline(&self, from: u64, to: u64) -> BoxFuture<'static, Result<(), String>> {
+        let workflows = Arc::clone(&self.0);
+        Box::pin(async move { workflows.github_offline(from, to).await.map_err(|failure| failure.message) })
+    }
 }
 
 /// Gives the agents' workflow tools (`codebot.list_workflows`, `edit_workflow`, ..., `workflow_answer`) the app's one

@@ -16,6 +16,7 @@ import {
 import { TEAM_MESSAGE_CLIENT_ID_CAPABILITY } from "@codebot/contracts/team-protocol/current";
 import { isQueueEditRejected, TEAM_QUEUE_EDIT_CAPABILITY } from "@codebot/contracts/team-protocol/queue-edit-v1";
 import type { QuestionPromptComposerAnswer } from "@codebot/ui/components/QuestionPromptBubble";
+import type { AgentMessage } from "@codebot/ui/data";
 import { registerThumbnails, thumbnailOf } from "@codebot/ui/features/conversation/attachment-thumbnails";
 import {
   type ComposerPasteResult,
@@ -28,7 +29,12 @@ import { playActionSound } from "../../../action-sounds";
 import { claimDictatedSend, forgetDictatedMessage } from "../../speech/speech-replies";
 import { rememberAttachmentKinds } from "../attachment-analytics";
 import { chatModelConfirm } from "../chat-model-confirm";
-import { localImagePreviews, type PastedComposerCopy, rememberComposerFile } from "../composer-clipboard";
+import {
+  attachmentFile,
+  localImagePreviews,
+  type PastedComposerCopy,
+  rememberComposerFile,
+} from "../composer-clipboard";
 import {
   copyComposerDraft,
   draftAfterEndedEdit,
@@ -302,7 +308,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     text?: string,
   ): Promise<ComposerPasteResult | undefined> {
     const target = deps.currentTarget();
-    if (!target || deps.submitting()) return;
+    if (!target) return;
     const before = deps.currentDraft().text;
     const key = composerDraftKey(target);
     const insert = (text: string, chips = false): ComposerPasteResult | undefined => {
@@ -326,6 +332,11 @@ export function createComposerActions(deps: ComposerActionsDeps) {
         deps.setDrafts((drafts) => ({ ...drafts, [key]: { ...(drafts[key] ?? EMPTY_DRAFT), text: result.value } }));
       return result;
     };
+    if (deps.submitting()) {
+      const inserted = fallback();
+      if (!inserted) deps.setConversationError(target, t("composer.error.pasteWhileSending"));
+      return inserted;
+    }
     const requestId = crypto.randomUUID();
     const runtime = conversationRuntime(deps.props);
     deps.attachmentImports.set(requestId, target);
@@ -1013,6 +1024,46 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     return true;
   }
 
+  async function sendMessageAgain(
+    message: Pick<AgentMessage, "body" | "attachments" | "replyToMessageId">,
+  ): Promise<boolean> {
+    const target = deps.currentTarget();
+    if (!target || deps.submitting() || !deps.agentReady()) return false;
+    const confirmModel = chatModelConfirm(deps.props, target, message.body);
+    if (confirmModel && !((await confirmModel()) && targetShown(target))) return false;
+    const originals = message.attachments ?? [];
+    const runtime = originals.length > 0 ? conversationRuntime(deps.props) : undefined;
+    const reads = await Promise.allSettled(originals.map((item) => attachmentFile(item, runtime?.previewAttachment)));
+    const unreadable = originals.filter((_, index) => reads[index]?.status === "rejected");
+    if (unreadable.length > 0) {
+      const names = unreadable.map((item) => item.name).join(", ");
+      deps.setConversationError(target, t("composer.error.retryFilesGone", { names }));
+      return false;
+    }
+    let attachments: DraftAttachment[] = [];
+    if (runtime) {
+      try {
+        attachments = await importPastedFiles(
+          reads.flatMap((read) => (read.status === "fulfilled" ? [read.value] : [])),
+          () => 0,
+          (data) => runtime.agent.importAttachmentData(data, target.serverId),
+        );
+        if (attachments.length !== originals.length) throw new Error(t("composer.error.attachFailed"));
+      } catch (error) {
+        for (const item of attachments) void runtime.agent.discardDraftAttachment(item.id, target.serverId);
+        deps.setConversationError(target, errorMessage(error, t("composer.error.attachFailed")));
+        return false;
+      }
+    }
+    const replacements = new Map(originals.map((item, index) => [item.id, attachments[index]]));
+    const text = rewriteAttachmentReferences(message.body, (reference) => {
+      const attachment = replacements.get(reference.attachmentId);
+      return attachment ? { attachmentId: attachment.id, name: attachment.name } : null;
+    });
+    queueSend(target, { text, attachments, replyToMessageId: message.replyToMessageId ?? null }, text);
+    return true;
+  }
+
   async function sendCardReplyNow(body: string, target = deps.currentTarget()): Promise<boolean> {
     if (!target || !targetShown(target) || sendWaits(target)) return false;
     return sendCardMessage(body, target);
@@ -1052,6 +1103,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     composerAnswersPrompt,
     sendSelectionInstruction,
     sendCardMessage,
+    sendMessageAgain,
     sendCardReplyNow,
     sendCardFile,
     retryPendingSend,

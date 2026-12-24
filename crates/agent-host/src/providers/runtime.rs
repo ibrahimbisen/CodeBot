@@ -43,6 +43,8 @@ const PROVIDER_IDLE_RELEASE: Duration = Duration::from_millis(10 * 60_000);
 const CODEX_IDLE_RELEASE: Duration = Duration::from_millis(30 * 60_000);
 const PROVIDER_UNASSIGNED_RELEASE: Duration = Duration::from_millis(60_000);
 const PROVIDER_IDLE_CHECK: Duration = Duration::from_millis(60_000);
+/// `PROVIDER_RESTART_POLL_MS`.
+const PROVIDER_RESTART_POLL: Duration = Duration::from_millis(1_000);
 const LAUNCH_START_CONCURRENCY: usize = 2;
 const SIGN_IN_FILE_POLL: Duration = Duration::from_millis(2_000);
 const SIGN_IN_RECHECK_DELAYS: [Duration; 3] =
@@ -275,6 +277,8 @@ struct State {
     provider_starts: HashMap<String, StartCompletion>,
     connection_commands: HashMap<String, StartCompletion>,
     replacing_cli: HashSet<String>,
+    /// `#restartsWhenIdle`: the providers whose restart waits for the end of their turns, with the timer of the next look.
+    idle_restarts: HashMap<String, Option<Timer>>,
     /// `#removingCustomRuntime`.
     removing_custom_runtime: bool,
     released: OrderedSet,
@@ -598,6 +602,7 @@ impl ProviderRuntime {
                 provider_starts: HashMap::new(),
                 connection_commands: HashMap::new(),
                 replacing_cli: HashSet::new(),
+                idle_restarts: HashMap::new(),
                 removing_custom_runtime: false,
                 released: OrderedSet::default(),
                 environment_reload_pending: HashSet::new(),
@@ -855,6 +860,9 @@ impl ProviderRuntime {
                 if state.setting_off.contains(&id) {
                     next.insert("off".into(), json!(true));
                 }
+                if state.idle_restarts.contains_key(&id) {
+                    next.insert("restartPending".into(), json!(true));
+                }
                 Value::Object(next)
             })
             .collect();
@@ -1057,7 +1065,8 @@ impl ProviderRuntime {
 
     /// `isReplacingCli(provider)`.
     pub fn is_replacing_cli(&self, provider: &str) -> bool {
-        self.state().replacing_cli.contains(provider)
+        let state = self.state();
+        state.replacing_cli.contains(provider) || state.idle_restarts.contains_key(provider)
     }
 
     /// `reloadPending(provider)`.
@@ -1288,6 +1297,7 @@ impl ProviderRuntime {
         busy || state.provider_starts.contains_key(provider)
             || state.connection_commands.contains_key(provider)
             || state.replacing_cli.contains(provider)
+            || state.idle_restarts.contains_key(provider)
     }
 
     fn count_activation(&self, provider: &str) {
@@ -1370,6 +1380,7 @@ impl ProviderRuntime {
             let timer = self.interval(PROVIDER_IDLE_CHECK, |runtime| {
                 Box::pin(async move {
                     runtime.release_idle_providers().await;
+                    runtime.hooks().after_idle_check().await;
                     runtime.reread_models().await;
                 })
             });
@@ -4116,16 +4127,25 @@ impl ProviderRuntime {
         self.set_status(patch);
     }
 
-    pub fn cancel_provider_restart(&self, _provider: &str) -> Value {
+    /// `cancelProviderRestart(provider)`: ends a restart that waits for the provider's turns.
+    pub fn cancel_provider_restart(&self, provider: &str) -> Value {
+        let waits = matches!(self.state().idle_restarts.get(provider), Some(Some(_)));
+        if waits {
+            self.end_idle_restart(provider);
+        }
         self.status()
     }
 
+    /// `restartProviderWhenIdle(provider)`: now, or after the turns that run. New turns wait for the restart.
     pub async fn restart_provider(&self, provider: &str) -> Result<Value, ProviderError> {
-        let (has_client, released) = {
+        let (has_client, released, waits) = {
             let mut state = self.state();
             state.start_failures.remove(provider);
-            (state.has_client(provider), state.released.contains(provider))
+            (state.has_client(provider), state.released.contains(provider), state.idle_restarts.contains_key(provider))
         };
+        if waits {
+            return Ok(self.status());
+        }
         if !has_client {
             if released {
                 let _ = self.ensure_provider(provider).await;
@@ -4134,11 +4154,79 @@ impl ProviderRuntime {
             return self.refresh_provider(provider).await;
         }
         if self.hooks().is_provider_busy(provider) {
-            return Err(ProviderError::Other(with_provider("error.provider.cliBusyRetry", provider)));
+            self.state().idle_restarts.insert(provider.to_string(), None);
+            self.hooks().on_provider_held(provider);
+            self.touch_status();
+            self.check_idle_restart(provider).await;
+            return Ok(self.status());
         }
         let runtime = self.arc();
         let key = provider.to_string();
         self.run_provider_connection_command(provider, true, move || runtime.reprobe_provider(&key, false)).await
+    }
+
+    /// `#checkRestartWhenIdle(provider)`: looks again each second until the provider is idle, then restarts it.
+    fn check_idle_restart(&self, provider: &str) -> BoxFuture<()> {
+        let runtime = self.arc();
+        let provider = provider.to_string();
+        Box::pin(async move {
+            if !runtime.waits_for_restart(&provider) {
+                return;
+            }
+            let busy = runtime.hooks().is_provider_busy(&provider);
+            let starting = {
+                let state = runtime.state();
+                state.provider_starts.contains_key(&provider)
+                    || state.connection_commands.contains_key(&provider)
+                    || state.replacing_cli.contains(&provider)
+            };
+            if busy || starting || runtime.signs_in(&provider) || !runtime.is_ready() {
+                if busy {
+                    runtime.hooks().release_person_waits(&provider);
+                }
+                runtime.look_again_for_restart(&provider);
+                return;
+            }
+            runtime.state().idle_restarts.insert(provider.clone(), None);
+            let disposals = runtime.state().disposals;
+            let (command, key) = (Arc::clone(&runtime), provider.clone());
+            let result = runtime
+                .run_provider_connection_command(&provider, true, move || {
+                    Box::pin(async move {
+                        if command.state().has_client(&key) { command.reprobe_provider(&key, false).await } else { Ok(command.status()) }
+                    })
+                })
+                .await;
+            if runtime.disposed(disposals) || !runtime.waits_for_restart(&provider) {
+                return;
+            }
+            if result.is_ok() || !runtime.hooks().is_provider_busy(&provider) {
+                runtime.end_idle_restart(&provider);
+            } else {
+                runtime.look_again_for_restart(&provider);
+            }
+        })
+    }
+
+    fn waits_for_restart(&self, provider: &str) -> bool {
+        self.state().idle_restarts.contains_key(provider)
+    }
+
+    fn look_again_for_restart(&self, provider: &str) {
+        let key = provider.to_string();
+        let timer = self.timer(PROVIDER_RESTART_POLL, move |runtime| Box::pin(async move { runtime.check_idle_restart(&key).await }));
+        self.state().idle_restarts.insert(provider.to_string(), Some(timer));
+    }
+
+    /// `#endRestartWhenIdle(provider)`.
+    fn end_idle_restart(&self, provider: &str) {
+        let ended = self.state().idle_restarts.remove(provider);
+        let Some(timer) = ended else { return };
+        if let Some(timer) = timer {
+            timer.clear();
+        }
+        self.touch_status();
+        self.hooks().on_provider_resumed(provider);
     }
 
     pub async fn choose_installed_cli(&self, provider: &str, installed: bool) -> Result<Value, ProviderError> {
@@ -4175,6 +4263,9 @@ impl ProviderRuntime {
         let mut state = self.state();
         state.disposals += 1;
         for (_, timer) in state.restart_timers.drain() {
+            timer.clear();
+        }
+        for timer in state.idle_restarts.drain().filter_map(|(_, timer)| timer) {
             timer.clear();
         }
         for (_, recheck) in state.sign_in_rechecks.drain() {

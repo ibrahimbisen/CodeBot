@@ -288,7 +288,7 @@ impl Pane {
 
     /// The hosted tab shown in the panel (or none) and the panel size. A size change waits 80 ms.
     pub fn show(&self, shown: Option<(String, Geometry)>, protected_reason: Option<String>) {
-        let next = shown.map(|(id, g)| (id, clamp_geometry(g)));
+        let next = shown;
         let stopped = {
             let mut s = lock(&self.state);
             let previous = s.shown.take();

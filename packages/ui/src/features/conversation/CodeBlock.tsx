@@ -1,5 +1,6 @@
 import type { AppTextKey, AppTranslate } from "@codebot/i18n";
 import { Button, Check, Copy } from "@codebot/ui";
+import { copyText } from "@codebot/ui/clipboard";
 import type { JSX } from "@solidjs/web";
 import { type ShjLanguage, type ShjToken, tokenize } from "@speed-highlight/core";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
@@ -174,14 +175,10 @@ export function CodeBlock(props: {
   });
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(props.block.code);
-      setCopied(true);
-      if (copiedTimer) clearTimeout(copiedTimer);
-      copiedTimer = setTimeout(() => setCopied(false), 1_500);
-    } catch {
-      setCopied(false);
-    }
+    const written = await copyText(props.block.code);
+    setCopied(written);
+    if (copiedTimer) clearTimeout(copiedTimer);
+    if (written) copiedTimer = setTimeout(() => setCopied(false), 1_500);
   };
 
   const code = (
