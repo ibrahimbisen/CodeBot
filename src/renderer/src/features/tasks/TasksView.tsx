@@ -55,6 +55,8 @@ import {
 } from "../conversation/composer-draft";
 import { latestVisibleAgentMessageId } from "../conversation/conversation-read-state";
 import { naturalThreadRows } from "../conversation/narration-rows";
+import { ViewOnlyNote } from "../conversation/ProjectChatNotices";
+import { agentProjectScope, viewOnlyAgent } from "../conversation/project-scope";
 import { importPastedFiles, type PastePreview, pastePreviewTracker } from "../conversation/stores/composer-actions";
 import { createTurnSteps } from "../conversation/turn-steps";
 import { createTurnStreamHold } from "../conversation/turn-stream-hold";
@@ -278,9 +280,10 @@ export function TasksView(props: TasksViewProps) {
   }
 
   const savedAgentId = createMemo(() => readAgentSelection(TASK_AGENT_STORAGE_KEY)[props.serverId] ?? "");
-  const isListed = (id: string) => props.agents.some((agent) => agent.id === id);
+  const startAgents = createMemo(() => props.agents.filter((agent) => !viewOnlyAgent(agent.id)));
+  const isListed = (id: string) => startAgents().some((agent) => agent.id === id);
   const agentId = () =>
-    isListed(state.agentId) ? state.agentId : isListed(savedAgentId()) ? savedAgentId() : (props.agents[0]?.id ?? "");
+    isListed(state.agentId) ? state.agentId : isListed(savedAgentId()) ? savedAgentId() : (startAgents()[0]?.id ?? "");
   const agentOf = (id: string) => props.agents.find((agent) => agent.id === id);
 
   const tasks = createMemo<AgentTask[]>(() => {
@@ -882,7 +885,12 @@ export function TasksView(props: TasksViewProps) {
               onAttachmentAction={props.onAttachmentAction}
               mediaSource={props.mediaSource}
               downloads={props.downloads}
-              approval={approval()}
+              approval={viewOnlyAgent(agent().id) ? undefined : approval()}
+              readOnlyNote={
+                viewOnlyAgent(agent().id) ? (
+                  <ViewOnlyNote owner={agentProjectScope(agent().id)?.ownerName ?? null} />
+                ) : undefined
+              }
               onRespondApproval={async (decision) => {
                 const current = approval();
                 return current ? props.onRespondApproval(current, decision) : false;
@@ -915,6 +923,7 @@ export function TasksView(props: TasksViewProps) {
       onBack={props.onBack}
       frame={headerFrame()}
       agents={props.agents}
+      startAgents={startAgents()}
       tasks={tasks()}
       loaded={props.agents.length > 0 && props.agents.every((agent) => state.snapshots[agent.id] !== undefined)}
       loadError={state.loadError}

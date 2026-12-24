@@ -1199,9 +1199,11 @@ export function ConversationComposer() {
                   ? props.agentsConnecting
                     ? t("common.connecting")
                     : props.runtime
-                      ? props.server?.state === "online"
-                        ? t("composer.placeholder.hostSetup")
-                        : t("composer.placeholder.connectHost")
+                      ? props.server?.state !== "online"
+                        ? t("composer.placeholder.connectHost")
+                        : props.loaded
+                          ? t("composer.placeholder.hostSetup")
+                          : messageLabel()
                       : t("composer.placeholder.cliSetup")
                   : replyTarget()
                     ? t("composer.placeholder.reply")

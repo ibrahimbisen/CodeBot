@@ -1,5 +1,5 @@
-import type { ChannelPage } from "@codebot/contracts/ipc";
-import { Button, ErrorReference, UsersRound, WifiOff } from "@codebot/ui";
+import type { Channel, ChannelPage } from "@codebot/contracts/ipc";
+import { Button, UsersRound, WifiOff } from "@codebot/ui";
 import { SettingsPanel, SettingsPanelContent, SettingsPanelHeader } from "@codebot/ui/components/SettingsPanel";
 import { ChannelAvatar } from "@codebot/ui/features/channels/ChannelAvatar";
 import {
@@ -10,6 +10,7 @@ import {
 import { ChannelStoppedTasks } from "@codebot/ui/features/channels/ChannelStoppedTasks";
 import { GroupTypingLine } from "@codebot/ui/features/channels/GroupChatParts";
 import { type HostFolderPick, HostFolderPicker } from "@codebot/ui/features/conversation/HostFolderPicker";
+import { ServerConnectionNotice } from "@codebot/ui/features/servers/ServerConnectionNotice";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, createStore, For, Show, untrack } from "solid-js";
 import { createSidePanelWidth, readSidePanelWidth, saveSidePanelWidth } from "../../components/side-panel-width";
@@ -44,19 +45,32 @@ function useOpenChannel(channelId: string) {
   };
 }
 
+function useKnownChannel(channelId: () => string | null) {
+  const channels = useChannels();
+  return () => {
+    const id = channelId();
+    const page = channels.state.page;
+    return page?.channel.id === id ? page?.channel : channels.state.channels.find((channel) => channel.id === id);
+  };
+}
+
 export function ChannelErrorNotice() {
   const channels = useChannels();
   const { t, sourceText } = useText();
+  const channel = useKnownChannel(() => channels.state.selectedId);
   return (
     <Show when={channels.state.error}>
       {(error) => (
-        <p role="alert">
-          {sourceText(error())}
-          <ErrorReference reference={channels.state.errorReference} />
-          <Button variant="ghost" onClick={() => void channels.retry()}>
-            {t("common.retry")}
-          </Button>
-        </p>
+        <ServerConnectionNotice
+          name={channel()?.name ?? ""}
+          title={channel() ? undefined : t("channel.error.load")}
+          phase="blocked"
+          initial={false}
+          detail={sourceText(error())}
+          reference={channels.state.errorReference}
+          hideDetails
+          onRetry={() => void channels.retry()}
+        />
       )}
     </Show>
   );
@@ -85,20 +99,20 @@ export function ChannelHeaderTitle(props: {
 }) {
   const channels = useChannels();
   const { t, format } = useText();
-  const page = useOpenChannel(props.channelId);
+  const channel = useKnownChannel(() => props.channelId);
   const [peopleOpen, setPeopleOpen] = createSignal(false);
   const group = () => (props.group?.isGroup() ? props.group : undefined);
-  const subtitle = (current: ChannelPage) => {
-    const title = current.channel.title.trim();
+  const subtitle = (current: Channel) => {
+    const title = current.title.trim();
     if (title) return title;
     const names = group()
       ?.others()
       .map((person) => person.name);
     const listed = names?.length ? format.list(names) : "";
-    return listed === current.channel.name.trim() ? "" : listed;
+    return listed === current.name.trim() ? "" : listed;
   };
   return (
-    <Show when={page()}>
+    <Show when={channel()}>
       {(current) => (
         <>
           <Button
@@ -107,20 +121,20 @@ export function ChannelHeaderTitle(props: {
             class="conversation-title channel-title no-drag"
             aria-label={t("channel.settings.title")}
             onClick={props.onOpenSettings}
-            disabled={current().channel.archived}
+            disabled={current().archived}
           >
             <ChannelAvatar
-              members={current().channel.members}
-              people={current().channel.people}
+              members={current().members}
+              people={current().people}
               profiles={channels.people()}
               agents={channels.agents()}
-              icon={current().channel.icon}
-              imageUrl={current().channel.imageUrl}
-              channelId={current().channel.id}
-              name={current().channel.name}
+              icon={current().icon}
+              imageUrl={current().imageUrl}
+              channelId={current().id}
+              name={current().name}
             />
             <span class="channel-header-copy">
-              <h1>{current().channel.name}</h1>
+              <h1>{current().name}</h1>
               <Show when={subtitle(current())}>{(title) => <span class="channel-header-title">{title()}</span>}</Show>
             </span>
           </Button>
@@ -135,7 +149,7 @@ export function ChannelHeaderTitle(props: {
                   onClick={() => setPeopleOpen(true)}
                 >
                   <UsersRound aria-hidden="true" />
-                  <span>{current().channel.people?.length ?? 0}</span>
+                  <span>{current().people?.length ?? 0}</span>
                 </Button>
                 <Show when={peopleOpen()}>
                   <ChannelPeopleDialog

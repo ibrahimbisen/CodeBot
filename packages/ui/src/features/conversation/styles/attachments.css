@@ -187,7 +187,7 @@
 }
 
 .message-attachment[data-download="failed"] small {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .agent-queue-panel {
@@ -257,6 +257,10 @@
   grid-template-columns: minmax(0, 1fr) var(--codebot-control-sm) var(--codebot-control-sm);
   gap: var(--codebot-space-2);
   padding: var(--codebot-space-3);
+}
+
+.message-attachment[data-media]:has(> .attachment-load-button) {
+  grid-template-columns: minmax(0, 1fr) repeat(3, var(--codebot-control-sm));
 }
 
 .message-attachment[data-media] .attachment-file-visual {

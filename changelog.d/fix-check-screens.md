@@ -177,3 +177,35 @@
 - On a slow connection, the Library and the server settings show that they load. Before, they looked empty.
 - With "Reduce motion" on, the next date of a routine shows completely. Before, its end could be cut.
 - After you delete a routine, no error message shows. The history of a routine shows only its own runs.
+- In the web app, a chat that cannot load says why and has "Retry", and its message field no longer asks you to set up a
+  provider.
+- When a group chat cannot load, its title stays, and the message has a normal size and a "Retry" button.
+- In the web app, a page that needs time to load shows a sign. Before, it was empty.
+- A member of a server sees how much storage their agents use. Before, the storage page said "0 B" and "Nothing stored
+  yet", also when the agents had files.
+- When you can only read the chats of an agent, a note takes the place of the message field. Before, you could write a
+  message that the server refused. The Threads page offers only agents that you can give work to.
+- In the web app, the buttons of a sound file stay in one row. When a sound or a video cannot be played, its card says so.
+- When your access to a server ends, the web app no longer shows the names of its group chats.
+- When the web app cannot load your servers, it says so and has "Try again". Before, it showed the help for a first
+  server.
+- The left bar no longer says "Connecting…" for a server that has another version, or "No agents yet" before it knows
+  the agents.
+- In the light look, amber and green texts are easy to read, for example "Waiting for you", "Not connected" and the
+  warnings. Texts on blue buttons and marks are white.
+- In the light look, the CodeBot logo has its eyes in "What’s new" and in the window to join a server, and the picture
+  of a shared agent shows its name and description.
+- An empty checkbox is easy to see, and its mark is white.
+- The note about a new update in the left bar shows its complete text.
+- Error texts have a red that is easier to read, in the dark and in the light look.
+- The hints and reasons in the list of AI providers show completely, for example "Finish the sign-in if a browser page
+  opens". Before, their end was cut.
+- The audit log of a server shows each change completely, also in a narrow window.
+- In a narrow chat, the row of a routine or of a message to an agent shows the complete name. Before, it could show only
+  one letter.
+- The label of a file in the message field, for example "DOCX", is complete.
+- A picture below a text in a message has a small space above it.
+- The short descriptions of the apps in the Marketplace are complete, also in a narrow window.
+- A size of 100 MB or more shows without a decimal place, so that the progress of a download fits its card.
+- A long page name at the top of a page, or a long server name, ends with dots. Before, it was cut in the middle of a
+  letter.

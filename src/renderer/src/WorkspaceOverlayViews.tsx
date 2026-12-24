@@ -27,6 +27,7 @@ import {
 import type { MarketplaceCalls } from "./features/settings/marketplace-calls";
 import type { MarketplaceAgentRow } from "./features/settings/marketplace-controller";
 import { MARKETPLACE_PLUGINS } from "./features/settings/marketplace-plugin-catalog";
+import { WindowPageLoading } from "./features/window/WindowPageLoading";
 import {
   AgentTemplateInstall,
   GlobalSearch,
@@ -114,7 +115,7 @@ export function MarketplaceOverlay(props: {
 
   return (
     <Show when={props.open}>
-      <Loading>
+      <Loading fallback={<WindowPageLoading />}>
         <MarketplaceModal
           open={true}
           calls={props.calls}

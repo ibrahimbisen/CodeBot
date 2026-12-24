@@ -11,7 +11,7 @@
 
 .slash-screen-error {
   margin: 0 var(--codebot-space-3) var(--codebot-space-2);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
 }
 

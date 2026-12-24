@@ -85,11 +85,7 @@ import { useConversationController } from "./conversation-controller-context";
 import { messagePromptRequestKey, promptRequestKey } from "./conversation-keys";
 import { createConversationRewind } from "./conversation-rewind";
 import type { ConversationFolderProject, ConversationThreads } from "./conversation-types";
-import {
-  createAgentMessageDeleteAccess,
-  desktopAgentMessageDeleteAccess,
-  readerCanDeleteMessage,
-} from "./message-delete-access";
+import { deletesAnyMessageOf, readerCanDeleteMessage } from "./message-delete-access";
 import { EndedChat } from "./ProjectChatNotices";
 import { createPeerAgentList, isPeerAgentId, peerMentionAgents, withPeerAgents } from "./peer-agents";
 import { createEndedChat } from "./project-ended-chat";
@@ -271,10 +267,12 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   });
   const remoteAgentSettings = remoteAgentAdmin.settings;
 
+  const contextLocked = (agentId: string) => memberBelowManage(agentId) || viewOnlyAgent(agentId);
+
   const clearActiveAgentContext = createMemo(() => {
     const agent = activeAgent();
     const server = activeServer();
-    if (!agent || !server || memberBelowManage(agent.id) || !serverSupportsCapability(server, "context-reset-v1"))
+    if (!agent || !server || contextLocked(agent.id) || !serverSupportsCapability(server, "context-reset-v1"))
       return undefined;
     return async () => {
       await turnsPort().agent.clearContext(agent.id, server.id);
@@ -282,7 +280,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     };
   });
 
-  const deletesAnyAgentMessage = createAgentMessageDeleteAccess(desktopAgentMessageDeleteAccess(activeServer));
+  const deletesAnyAgentMessage = (agentId: string | undefined) => deletesAnyMessageOf(activeServer(), agentId);
 
   const deleteActiveAgentHistory = createMemo(() => {
     const agent = activeAgent();
@@ -303,7 +301,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   const compactActiveAgentContext = createMemo(() => {
     const agent = activeAgent();
     const server = activeServer();
-    if (!agent || !server || memberBelowManage(agent.id) || !serverSupportsCapability(server, "context-compact-v1"))
+    if (!agent || !server || contextLocked(agent.id) || !serverSupportsCapability(server, "context-compact-v1"))
       return undefined;
     return () => turnsPort().agent.compactContext(agent.id, server.id);
   });

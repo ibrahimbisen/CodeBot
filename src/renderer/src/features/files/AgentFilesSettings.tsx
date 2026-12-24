@@ -34,6 +34,7 @@ export function AgentFilesSettings(
       error={props.storage.error()}
       onRetry={() => void props.storage.refresh(true)}
       breakdown={usage()?.breakdown ?? []}
+      agentUsage={usage()?.agents ?? []}
       conversations={usage()?.conversations ?? []}
       files={usage()?.files ?? []}
       onBack={props.onBack}

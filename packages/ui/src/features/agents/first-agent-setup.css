@@ -177,7 +177,7 @@
 
 .first-agent-error {
   margin: 0;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
   line-height: var(--codebot-leading-sm);
   text-align: center;

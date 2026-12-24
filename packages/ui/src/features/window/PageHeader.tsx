@@ -63,7 +63,7 @@ export function PageHeader(props: {
               data-cuelume-tap="navigate"
               onClick={() => parent.onSelect()}
             >
-              {parent.title}
+              <span>{parent.title}</span>
             </Button>
             <ChevronRight class="page-header-separator" aria-hidden="true" />
           </>

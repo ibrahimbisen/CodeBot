@@ -215,6 +215,42 @@ interface WebWorkspaceState {
   reads: Record<string, ConversationReadState>;
 }
 
+function dropServerData(draft: WebWorkspaceState): void {
+  Object.assign(draft, {
+    workspaceLoaded: false,
+    synced: false,
+    restartReady: false,
+    agents: [],
+    agentsLoaded: false,
+    agentsFromFrame: false,
+    frameChannels: [],
+    selectedId: null,
+    conversations: {},
+    queues: {},
+    approvals: [],
+    prompts: [],
+    progress: {},
+    takeovers: [],
+    contextStates: {},
+    threadContextStates: {},
+    backgroundWork: {},
+    subagentCounts: {},
+    subagentThreadCounts: {},
+    browserTabs: [],
+    noticedBrowserTabIds: null,
+    activeBrowserTabId: null,
+    browserControlState: { sessions: [] },
+    presence: null,
+    capabilities: [],
+    duplicatingAgentIds: [],
+    sidebarLayout: defaultSidebarLayout(),
+    userHiddenAgents: [],
+    agentColors: [],
+    chatColors: { agents: [], members: [] },
+    reads: {},
+  } satisfies Partial<WebWorkspaceState>);
+}
+
 export type WebRuntimeFactory = (
   accountId: string,
   events: WebRuntimeEvents,
@@ -1116,37 +1152,11 @@ export function createWebWorkspace(
           recovery.dispose();
           recovery = makeRecovery();
           selectedId = null;
+          setStepLines({});
           setState((draft) => {
+            dropServerData(draft);
             draft.host = null;
-            draft.workspaceLoaded = false;
-            draft.synced = false;
             draft.memberId = null;
-            draft.selectedId = null;
-            draft.agents = [];
-            draft.agentsLoaded = false;
-            draft.conversations = {};
-            draft.queues = {};
-            draft.approvals = [];
-            draft.contextStates = {};
-            draft.backgroundWork = {};
-            draft.subagentCounts = {};
-            draft.subagentThreadCounts = {};
-            draft.threadContextStates = {};
-            draft.prompts = [];
-            draft.progress = {};
-            setStepLines({});
-            draft.takeovers = [];
-            draft.browserTabs = [];
-            draft.noticedBrowserTabIds = null;
-            draft.activeBrowserTabId = null;
-            draft.browserControlState = { sessions: [] };
-            draft.sidebarLayout = defaultSidebarLayout();
-            draft.userHiddenAgents = [];
-            draft.agentColors = [];
-            draft.reads = {};
-            draft.chatColors = { agents: [], members: [] };
-            draft.duplicatingAgentIds = [];
-            draft.capabilities = [];
             draft.status = "offline";
             draft.error =
               leftHostIds.has(refreshHostId) || refreshHostId === earlyHostId
@@ -1258,38 +1268,10 @@ export function createWebWorkspace(
     generation += 1;
     restartCapable = false;
     selectedId = null;
+    setStepLines({});
     setState((draft) => {
+      dropServerData(draft);
       draft.revocationRevision += 1;
-      draft.restartReady = false;
-      draft.workspaceLoaded = false;
-      draft.synced = false;
-      draft.agents = [];
-      draft.agentsLoaded = false;
-      draft.conversations = {};
-      draft.queues = {};
-      draft.selectedId = null;
-      draft.approvals = [];
-      draft.contextStates = {};
-      draft.backgroundWork = {};
-      draft.subagentCounts = {};
-      draft.subagentThreadCounts = {};
-      draft.threadContextStates = {};
-      draft.prompts = [];
-      draft.progress = {};
-      setStepLines({});
-      draft.takeovers = [];
-      draft.browserTabs = [];
-      draft.noticedBrowserTabIds = null;
-      draft.activeBrowserTabId = null;
-      draft.browserControlState = { sessions: [] };
-      draft.sidebarLayout = defaultSidebarLayout();
-      draft.userHiddenAgents = [];
-      draft.agentColors = [];
-      draft.reads = {};
-      draft.chatColors = { agents: [], members: [] };
-      draft.capabilities = [];
-      draft.presence = null;
-      draft.duplicatingAgentIds = [];
     });
   }
   function blockAccess(error: unknown): boolean {
@@ -1732,7 +1714,7 @@ export function createWebWorkspace(
           if (!item) return;
           item.loading = false;
           if (older) item.olderError = currentText().errorMessage(error, currentText().t("chat.history.olderFailed"));
-          else item.error = currentText().t("webClient.error.requestFailed");
+          else item.error = currentText().errorMessage(error, currentText().t("webClient.error.requestFailed"));
         });
       throw error;
     } finally {
@@ -1891,7 +1873,7 @@ export function createWebWorkspace(
     try {
       await load(id);
     } catch (error) {
-      if (disposed || current !== generation) return;
+      if (disposed || current !== generation || state.conversations[id]?.error) return;
       report(error);
     }
   }
@@ -2150,7 +2132,9 @@ export function createWebWorkspace(
       : [];
   createHostRestartToasts(() => hostViews().filter((host) => !followsServerUpdate(host.id)));
   onSettled(() => {
-    void refreshHosts().catch(report);
+    void refreshHosts().catch((error) => {
+      if (state.host) report(error);
+    });
     const pageFocus = () => setPageFocused(!document.hidden && document.hasFocus());
     const focus = () => {
       pageFocus();

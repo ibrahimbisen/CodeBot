@@ -291,7 +291,7 @@ export const messages = defineMessages("settings", {
   "settings.agentDock.display.title": "Display",
   "settings.agentDock.display.description":
     "If that display is not connected, the dock goes to the display of the CodeBot window.",
-  "settings.agentDock.display.window": "With the CodeBot window",
+  "settings.agentDock.display.window": "Same as CodeBot",
   "settings.agentDock.display.primary": "Main display",
   "settings.agentDock.display.all": "All displays",
   "settings.agentDock.display.unnamed": "Display {number}",

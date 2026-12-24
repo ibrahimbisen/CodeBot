@@ -44,7 +44,7 @@ function MessageBodySurface(props: {
   return (
     <Bubble
       align={author() === "user" ? "end" : "start"}
-      variant={props.variant ?? (author() === "user" ? "default" : "muted")}
+      variant={props.variant ?? (author() === "user" ? "secondary" : "muted")}
       data-author={author()}
       style={{ width: props.width, "max-width": "calc(100vw - 32px)" }}
     >

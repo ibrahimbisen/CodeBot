@@ -9,6 +9,7 @@ import type { Store, StoreSetter } from "solid-js";
 import { serverSupportsCapability } from "../../servers/server-capabilities";
 import { conversationPort } from "../conversation-port";
 import type { ConversationProps } from "../conversation-types";
+import { viewOnlyAgent } from "../project-scope";
 
 const { t, errorMessage } = currentText();
 
@@ -43,6 +44,7 @@ export function createSideQuestionStore(deps: SideQuestionStoreDeps) {
       : serverSupportsCapability(deps.props.server, SIDE_QUESTION_THREADS_CAPABILITY);
   const openTaskId = () => (threadsAvailable() ? deps.props.threads?.open?.id : undefined);
   const sideQuestionAvailable = () =>
+    !viewOnlyAgent(deps.props.agent?.id) &&
     (deps.props.runtime
       ? Boolean(deps.props.runtime.askSideQuestion)
       : serverSupportsCapability(deps.props.server, SIDE_QUESTION_CAPABILITY)) &&

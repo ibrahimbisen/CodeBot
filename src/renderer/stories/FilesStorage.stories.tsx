@@ -76,7 +76,11 @@ export const StorageReady: Story = {
 
 export const StorageMember: Story = {
   name: "Storage: Member",
-  render: () => <OverviewStage args={{ ...overviewArgs(), hostName: "Studio server", canManage: false }} />,
+  render: () => (
+    <OverviewStage
+      args={{ ...overviewArgs(), hostName: "Studio server", canManage: false, breakdown: [], freeBytes: null }}
+    />
+  ),
 };
 
 export const StorageScanning: Story = {
@@ -201,9 +205,13 @@ const agentPanelArgs = {
   onSetAgentAvatar: fn(async () => undefined),
 };
 
-function AgentFilesStory(props: { initiallyOpen: boolean; loading?: boolean; empty?: boolean }) {
+function AgentFilesStory(props: { initiallyOpen: boolean; loading?: boolean; empty?: boolean; oldServer?: boolean }) {
   const [open, setOpen] = createSignal(props.initiallyOpen);
-  const breakdown = () => (props.empty ? [] : FILES_CHIEF_BREAKDOWN);
+  const breakdown = () => {
+    if (props.oldServer) return [];
+    return props.empty ? FILES_CHIEF_BREAKDOWN.map((row) => ({ ...row, bytes: 0 })) : FILES_CHIEF_BREAKDOWN;
+  };
+  const agentUsage = () => (props.empty ? [] : FILES_AGENT_USAGE.filter((row) => row.agentId === "chief"));
   return (
     <main class="agent-memories-story-stage">
       <AgentSettingsPanel
@@ -213,7 +221,11 @@ function AgentFilesStory(props: { initiallyOpen: boolean; loading?: boolean; emp
           <SettingsLinkGroup>
             <SettingsLinkRow label="Memories" value="12 saved" onClick={fn()} />
             <SettingsLinkRow label="Skills" value="3 assigned" onClick={fn()} />
-            <SettingsLinkRow label="Files" value={agentFilesLinkValue(breakdown())} onClick={() => setOpen(true)} />
+            <SettingsLinkRow
+              label="Files"
+              value={agentFilesLinkValue({ breakdown: breakdown(), agents: agentUsage() })}
+              onClick={() => setOpen(true)}
+            />
             <SettingsLinkRow label="Routines" value="2 configured" onClick={fn()} />
           </SettingsLinkGroup>
         }
@@ -223,6 +235,7 @@ function AgentFilesStory(props: { initiallyOpen: boolean; loading?: boolean; emp
             agentName={STORY_AGENT.name}
             loading={props.loading}
             breakdown={breakdown()}
+            agentUsage={agentUsage()}
             conversations={props.empty ? [] : FILES_CHIEF_CONVERSATIONS}
             files={props.empty ? [] : FILES_CHIEF_ROWS}
             now={FILES_NOW}
@@ -253,6 +266,11 @@ export const AgentFilesReady: Story = {
 export const AgentFilesEmpty: Story = {
   name: "Agent files: Empty",
   render: () => <AgentFilesStory initiallyOpen empty />,
+};
+
+export const AgentFilesOldServer: Story = {
+  name: "Agent files: Member of an older server",
+  render: () => <AgentFilesStory initiallyOpen oldServer />,
 };
 
 export const AgentFilesLoading: Story = {

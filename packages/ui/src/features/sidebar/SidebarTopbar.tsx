@@ -50,7 +50,7 @@ export function SidebarTopbar() {
             onClick={(event) => props.onOpenServerSettings?.(event.currentTarget)}
           >
             <span class="sidebar-server-name-label" dir="auto">
-              {props.serverName}
+              <span>{props.serverName}</span>
             </span>
           </Button>
         }
