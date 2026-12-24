@@ -58,3 +58,5 @@
   My computers.
 - You can drag files from the Finder into a chat again, files into a page of the browser, and folders into the folders
   of an agent. Before, the app showed an error.
+- A file of more than about 12 MB that you add to a chat with the + button gets in. Before, the app said that the
+  frame was too large.
