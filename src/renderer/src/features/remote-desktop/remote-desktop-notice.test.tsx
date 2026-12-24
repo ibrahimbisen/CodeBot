@@ -40,7 +40,7 @@ function mount(state: "online" | "offline") {
       onDisconnect={vi.fn(async () => undefined)}
     />
   ));
-  const frame = screen.getByTitle("Sunshine remote desktop");
+  const frame = screen.getByTitle("Remote desktop");
   if (!(frame instanceof HTMLIFrameElement)) throw new Error("no viewer frame");
   return frame;
 }

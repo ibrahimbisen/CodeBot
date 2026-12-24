@@ -253,6 +253,7 @@ import { agentTakeoverTabIds } from "../agents/agent-thread-attention";
 import { agentsShownFirst } from "../agents/agents-shown-first";
 import { muteEndKey, readChatMuteEnds, reviewChatMuteEnds, writeChatMuteEnds } from "../agents/chat-mute-ends";
 import { withHostAccountUsage, withHostProfileAccount } from "../agents/host-provider-accounts";
+import { createKeptAgent } from "../agents/kept-agent";
 import { createRemoteAgentAdmin, updateRemoteAgent } from "../agents/remote-agent-admin";
 import {
   conversationSubagentCount,
@@ -1187,7 +1188,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
         ),
     }),
   );
-  const conversationAgent = createMemo(() => {
+  const conversationAgent = createKeptAgent(() => {
     const selected = workspace.selected();
     const host = providerAdmin.hostAccounts.host();
     const agent = selected && host ? withHostProfileAccount(selected, host) : selected;

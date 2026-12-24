@@ -29,7 +29,6 @@ textarea:not(.ui-textarea):focus-visible {
     scroll-behavior: auto;
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
-    transition-duration: 0.01ms;
   }
 }
 

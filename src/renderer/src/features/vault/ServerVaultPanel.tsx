@@ -1,3 +1,5 @@
+import { Spinner } from "@codebot/ui";
+import { LoadFailed } from "@codebot/ui/components/LoadFailed";
 import type { SettingsCrumb } from "@codebot/ui/features/settings/SettingsDialogShell";
 import { type VaultAgentChoice, VaultPanel } from "@codebot/ui/features/vault/VaultPanel";
 import { useText } from "@codebot/ui/text";
@@ -23,6 +25,7 @@ export function ServerVaultPanel(
 ) {
   const { t, errorMessage } = useText();
   const [agents, setAgents] = createSignal<readonly VaultAgent[]>([]);
+  const [loadError, setLoadError] = createSignal<string | null>(null);
   let request = 0;
   createEffect(
     () => props.listAgents,
@@ -37,17 +40,40 @@ export function ServerVaultPanel(
       );
     },
   );
+  const load = () => {
+    props.store.refresh().then(
+      () => setLoadError(null),
+      (error: unknown) => {
+        const message = errorMessage(error, t("vault.loadFailed"));
+        if (props.store.state.vault) actionToast.error(message);
+        else setLoadError(message);
+      },
+    );
+  };
   onSettled(() => {
-    const store = props.store;
-    const unsubscribe = store.subscribe();
-    store.refresh().catch((error: unknown) => actionToast.error(errorMessage(error, t("vault.loadFailed"))));
+    const unsubscribe = props.store.subscribe();
+    load();
     return () => {
       unsubscribe();
     };
   });
   const onCodes = () => (props.twoStep ? props.store.codes : undefined);
   return (
-    <Show when={props.store.state.vault}>
+    <Show
+      when={props.store.state.vault}
+      fallback={
+        <Show
+          when={loadError()}
+          fallback={
+            <div class="server-settings-loading">
+              <Spinner label={t("common.loading")} />
+            </div>
+          }
+        >
+          {(message) => <LoadFailed title={t("vault.loadFailedTitle")} description={message()} onRetry={load} />}
+        </Show>
+      }
+    >
       {(vault) => (
         <VaultPanel
           state={vault()}

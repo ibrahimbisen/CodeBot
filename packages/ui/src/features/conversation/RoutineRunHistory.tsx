@@ -25,6 +25,7 @@ interface RoutineHistoryDeliveries {
 
 interface RoutineRunHistoryProps {
   runs: RoutineRunFields[];
+  loading?: boolean | undefined;
   onOpenRun?: ((messageId: string) => void) | undefined;
   activity?: RoutineHistoryActivity | undefined;
   deliveries?: RoutineHistoryDeliveries | undefined;
@@ -111,7 +112,10 @@ export function RoutineRunHistory(props: RoutineRunHistoryProps) {
           </Text>
         )}
       </Show>
-      <Show when={entries().length > 0} fallback={<p class="agent-routines-empty">{t("routine.history.empty")}</p>}>
+      <Show
+        when={entries().length > 0}
+        fallback={<p class="agent-routines-empty">{t(props.loading ? "common.loading" : "routine.history.empty")}</p>}
+      >
         <div class="agent-routine-run-list">
           <For each={entries()}>
             {(entry) => (

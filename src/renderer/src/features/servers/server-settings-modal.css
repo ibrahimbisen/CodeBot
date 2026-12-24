@@ -502,15 +502,15 @@
   gap: var(--codebot-space-1);
 }
 
-.server-settings-routine-feed-loading {
+.server-settings-loading {
   display: grid;
   place-items: center;
   padding: var(--codebot-space-6);
-  animation: server-settings-routine-feed-loading-in var(--codebot-duration-normal) var(--codebot-ease-out)
+  animation: server-settings-loading-in var(--codebot-duration-normal) var(--codebot-ease-out)
     var(--codebot-loading-indicator-delay) both;
 }
 
-@keyframes server-settings-routine-feed-loading-in {
+@keyframes server-settings-loading-in {
   from {
     opacity: 0;
   }
