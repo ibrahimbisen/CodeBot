@@ -15,6 +15,11 @@ pub const REPOSITORIES_ROUTE: &str = "/v1/admin/connectors/github/repositories";
 const STATES: [&str; 4] = ["disconnected", "pending", "connected", "expired"];
 const STATUS_KEYS: [&str; 7] = ["available", "state", "login", "avatarUrl", "userCode", "verificationUri", "error"];
 
+/// The main-only methods for a person on another computer: the answer has the addresses of the pages, and no page opens
+/// on this computer.
+pub const FOR_ANOTHER_COMPUTER: [&str; 4] =
+    ["github-connector:app.status", "github-connector:app.connect", "github-connector:app.cancel", "github-connector:app.disconnect"];
+
 fn failure(error: GitHubError) -> ConnError {
     ConnError::new(error.message())
 }
@@ -109,6 +114,20 @@ pub fn register(registry: &mut Registry, connectors: &Arc<Connectors>) {
     on(registry, connectors, "github-connector:open-install", |connectors, _| async move {
         connectors.github().open_install().await;
         Ok(Value::Null)
+    });
+    let [status, connect, cancel, disconnect] = FOR_ANOTHER_COMPUTER;
+    on(registry, connectors, status, |connectors, _| async move { Ok(connectors.github().host_status()) });
+    on(registry, connectors, connect, |connectors, _| async move {
+        connectors.github().connect(false).await.map_err(failure)?;
+        Ok(connectors.github().host_status())
+    });
+    on(registry, connectors, cancel, |connectors, _| async move {
+        connectors.github().cancel();
+        Ok(connectors.github().host_status())
+    });
+    on(registry, connectors, disconnect, |connectors, _| async move {
+        connectors.github().disconnect(false).await.map_err(failure)?;
+        Ok(connectors.github().host_status())
     });
     on_routed(
         registry,

@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 const IDENTIFIER_LIMIT: usize = 128;
 pub const CAPABILITY: &str = "onepassword-connector-v1";
+/// The main-only method for a person on another computer: the state, after the vaults were asked for new logins.
+pub const STATUS_FOR_ANOTHER_COMPUTER: &str = "onepassword-connector:app.status";
 pub const STATUS_ROUTE: &str = "/v1/admin/connectors/onepassword/status";
 pub const CONNECT_ROUTE: &str = "/v1/admin/connectors/onepassword/connect";
 pub const DISCONNECT_ROUTE: &str = "/v1/admin/connectors/onepassword/disconnect";
@@ -80,6 +82,7 @@ pub fn register(registry: &mut Registry, connectors: &Arc<Connectors>) {
     });
     on(registry, connectors, "onepassword-connector:cancel", |connectors, _| async move { Ok(connectors.onepassword().cancel()) });
     on(registry, connectors, "onepassword-connector:disconnect", |connectors, _| async move { connectors.onepassword().disconnect().await });
+    on(registry, connectors, STATUS_FOR_ANOTHER_COMPUTER, |connectors, _| async move { Ok(connectors.onepassword().refresh_logins().await) });
     on_routed(
         registry,
         connectors,

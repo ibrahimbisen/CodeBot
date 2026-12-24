@@ -772,6 +772,8 @@ impl TeamAppCalls for AppCalls {
     fn has(&self, channel: &str) -> bool {
         // The sharing channels are Team API only: they have no renderer channel.
         matches!(channel, "projects:get-sharing" | "projects:set-sharing" | "projects:list-share-chats" | "projects:leave")
+            || codebot_messaging_app::FOR_ANOTHER_COMPUTER.contains(&channel)
+            || codebot_connectors::FOR_ANOTHER_COMPUTER.contains(&channel)
             // The explorer's channels have no group module (`routes_remote`).
             || crate::channels::renderer_may_call(channel) || codebot_workspace::handlers::SCOPED_EXPLORER.contains(&channel)
     }

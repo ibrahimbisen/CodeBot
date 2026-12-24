@@ -13,10 +13,8 @@ use super::capability_guard::{sources, test_context};
 /// Paths, or the start of paths, that this host does not answer in a test, each with the reason.
 const NOT_SERVED: &[(&str, &str)] = &[
     ("/v1/account", "a path of Stripe"),
-    ("/v1/admin/connectors/", "the host does not have connectors-v1"),
     ("/v1/admin/host/audit", "the host does not have server-audit-v1"),
     ("/v1/admin/host/machine/", "the host does not have machine-resources-v1"),
-    ("/v1/admin/password-managers/", "the host does not have password-managers-v1"),
     ("/v1/admin/sign-in-relay/provider/v2/", "the host does not have provider-sign-in-relay-v2"),
     ("/v1/admin/vault", "the start of the vault paths"),
     ("/v1/agent-import/", "the host does not have agent-import-v1"),

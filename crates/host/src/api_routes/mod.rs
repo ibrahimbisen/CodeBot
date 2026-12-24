@@ -30,6 +30,7 @@ pub mod channels;
 pub mod chat_extras;
 pub mod client_browser;
 pub mod chat_more;
+mod connections;
 pub mod features;
 pub mod files;
 pub mod folders;

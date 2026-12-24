@@ -168,6 +168,73 @@ const APP_CHANNELS: &[&str] = &[
 /// The channels that the app runs for a member.
 const MEMBER_CHANNELS: &[&str] = &["leftover:", "crm:"];
 
+/// The connections of the computer.
+const CONNECTION_CHANNELS: &[&str] =
+    &["messaging:", "github-connector:", "onepassword-connector:", "bitwarden-connector:", "password-managers:"];
+
+/// The answers of the connections, with the fields that only this computer may see.
+fn connection_answer(channel: &str) -> Value {
+    let roles = json!([{ "id": "1", "name": "Team" }]);
+    let manager = json!({
+        "manager": "protonpass", "state": "connecting", "step": null, "methods": ["browser"],
+        "signInUrl": "https://example.test/sign-in", "vaultNames": [], "loginCount": null, "expiresAt": null,
+        "error": null, "errorCode": null
+    });
+    match channel {
+        "github-connector:host-repositories" => json!({ "repositories": [], "total": 0 }),
+        "messaging:host-overview" => json!({ "connections": [] }),
+        "messaging:app.connectPage" | "messaging:app.reconnectPage" => {
+            json!({ "url": "https://example.test/install", "nonce": "n-1" })
+        }
+        "messaging:app.completePage" => json!({ "accepted": true }),
+        "messaging:host-add-orchestrator" | "messaging:host-add-whatsapp-orchestrator" => {
+            json!({ "agentId": "open", "sectionId": null })
+        }
+        "messaging:host-get-discord-access" | "messaging:host-set-discord-access" => json!({ "allowedRoles": roles }),
+        "messaging:host-list-discord-roles" => json!({ "roles": roles }),
+        "messaging:host-get-whatsapp-overview" => json!({ "connections": [], "accounts": [{
+            "workspaceId": "w-1", "ownNumber": false, "pendingRequests": [], "statusReactions": false,
+            "allowedSenders": [{ "id": "s-1", "kind": "contact", "name": "Ann", "readOnly": true }]
+        }] }),
+        "messaging:host-start-whatsapp-link" | "messaging:host-get-whatsapp-link-state" => {
+            json!({ "status": "waiting", "qr": null, "code": null, "workspaceId": null, "error": null })
+        }
+        "messaging:host-list-whatsapp-groups" => json!({ "groups": [] }),
+        "password-managers:host-list" => json!([manager]),
+        _ if channel.starts_with("messaging:") => Value::Null,
+        _ if channel.starts_with("password-managers:") => manager,
+        _ if channel.starts_with("bitwarden-connector:") => json!({
+            "connected": true, "connecting": false, "email": "ann@example.test", "serverUrl": "https://vault.example.test",
+            "error": null
+        }),
+        _ if channel.starts_with("onepassword-connector:") => json!({
+            "state": "connected", "vaultNames": ["Team"], "loginCount": 2, "accounts": [{ "email": "ann@example.test" }],
+            "error": null
+        }),
+        _ => json!({
+            "available": true, "state": "pending", "login": null, "avatarUrl": null, "userCode": "AB-12",
+            "verificationUri": "https://example.test/device", "error": null, "installUrl": null, "revokeUrl": null
+        }),
+    }
+}
+
+/// The smallest value that a wire format takes.
+fn sample(format: &Value) -> Value {
+    match format["op"].as_str().expect("a kind") {
+        "fields" => {
+            let fields = format["required"].as_object().expect("fields").iter();
+            fields.map(|(name, field)| (name.clone(), sample(field))).collect()
+        }
+        "variant" => sample(format["cases"].as_object().and_then(|cases| cases.values().next()).expect("a case")),
+        "oneOf" => format["choices"][0].clone(),
+        "boolean" => json!(true),
+        "nullable" => Value::Null,
+        "list" => json!([]),
+        "identifier" | "string" => json!("w-1"),
+        other => panic!("no sample of {other}"),
+    }
+}
+
 const AT: &str = "2026-12-01T10:00:00.000Z";
 
 /// A routine as the routine channels give it.
@@ -270,12 +337,15 @@ impl TeamAppCalls for App {
                 })
             }
             "events:delete-routine" | "events:test-routine" | "events:set-secret" => Value::Null,
+            _ if CONNECTION_CHANNELS.iter().any(|group| channel.starts_with(group)) => connection_answer(channel),
             _ => json!({}),
         };
         Box::pin(async move { Ok(answer) })
     }
     fn has(&self, channel: &str) -> bool {
-        channel.starts_with("servers:mcp:") || APP_CHANNELS.contains(&channel)
+        channel.starts_with("servers:mcp:")
+            || APP_CHANNELS.contains(&channel)
+            || CONNECTION_CHANNELS.iter().any(|group| channel.starts_with(group))
     }
     fn call_for<'a>(&'a self, member: &'a MemberSummary, channel: &'a str, payload: Value) -> Answer<'a, Value> {
         self.0.lock().unwrap().push((channel.into(), json!([member.username, payload])));
@@ -639,6 +709,15 @@ async fn a_joined_server_advertises_the_names_that_its_routes_serve() {
         "routine-results-whatsapp-v1",
         "leftover-limits-v1",
         "crm-v1",
+        "connectors-v1",
+        "discord-access-v1",
+        "whatsapp-connector-v1",
+        "whatsapp-read-only-v1",
+        "whatsapp-status-reactions-v1",
+        "whatsapp-working-message-v1",
+        "bitwarden-connector-v1",
+        "onepassword-connector-v1",
+        "password-managers-v1",
     ]) {
         assert!(names.contains(name), "advertises {name}");
     }
@@ -1121,4 +1200,38 @@ async fn only_an_owner_or_admin_uses_the_agent_programs_and_the_places_for_resul
     let (status, refused) = world.owner.post("/v1/admin/acp-registry/remove", registry).await;
     let reason = refused["error"].as_str().unwrap_or_default();
     assert!(status == 409 && reason.starts_with("spawn /w/one") && !reason.contains("0123456789abcdef"), "{status} {refused}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_owner_or_admin_uses_the_connections_of_the_computer() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    let formats: Value = serde_json::from_str(include_str!("../../team/data/wire-schemas.json")).expect("the wire formats");
+    let connection = |path: &String| path.starts_with("/v1/admin/connectors/") || path.starts_with("/v1/admin/password-managers/");
+    let formats: Vec<_> = formats.as_object().expect("a map").iter().filter(|(path, _)| connection(path)).collect();
+    assert!(formats.len() > 40, "{}", formats.len());
+    for (path, format) in &formats {
+        assert_eq!(world.member.post(path, sample(&format["request"])).await.0, 403, "{path}");
+    }
+    assert_eq!(world.count(), 0, "a refused request reaches no service");
+    let mut answers = std::collections::HashMap::new();
+    for (path, format) in &formats {
+        let (status, answer) = world.owner.post(path, sample(&format["request"])).await;
+        assert_eq!(status, 200, "{path}: {answer}");
+        answers.insert(path.trim_start_matches("/v1/admin/"), answer);
+    }
+    assert_eq!(world.count(), formats.len());
+
+    let opened = |channel: &str| world.calls.lock().unwrap().iter().any(|(name, _)| name == channel);
+    for channel in ["messaging:host-connect", "messaging:host-reconnect", "github-connector:host-connect"] {
+        assert!(!opened(channel), "{channel} opens a page on this computer");
+    }
+    assert_eq!(answers["connectors/messaging/connect"], json!({ "url": "https://example.test/install", "nonce": "n-1" }));
+    assert_eq!(world.last("password-managers:host-cancel"), "w-1");
+    assert_eq!(answers["password-managers/list"]["managers"][0]["signInUrl"], "https://example.test/sign-in");
+    assert_eq!(answers["connectors/whatsapp/read-only"], json!({ "numbers": [{ "workspaceId": "w-1", "readOnly": ["s-1"] }] }));
+    let bitwarden = json!({ "state": "connected", "serverUrl": "https://vault.example.test", "error": null });
+    assert_eq!(answers["connectors/bitwarden/status"], bitwarden);
+    let onepassword = json!({ "state": "connected", "vaultNames": ["Team"], "loginCount": 2, "error": null });
+    assert_eq!(answers["connectors/onepassword/status"], onepassword, "the accounts stay on this computer");
 }

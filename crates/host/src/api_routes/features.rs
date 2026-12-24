@@ -1,6 +1,7 @@
 //! The routes that pass a request on to one channel of the app: the leftover limits, the customer list (CRM), the custom
 //! agents, the registry of ACP agents and the places for the results of routines (`route-leftover-limits.ts`,
-//! `route-crm.ts`, `route-custom-agents.ts`, `route-acp-registry.ts`, `route-routine-results.ts`).
+//! `route-crm.ts`, `route-custom-agents.ts`, `route-acp-registry.ts`, `route-routine-results.ts`). The connections are in
+//! `connections.rs`.
 use std::sync::Arc;
 
 use codebot_team::error::HttpError;
@@ -9,7 +10,7 @@ use serde_json::{Value, json};
 use super::agent_view::require_admin;
 use super::app_calls::TeamAppCalls;
 use super::threads::BODY_BUDGET;
-use super::{RouteAnswer, RouteRequest};
+use super::{RouteAnswer, RouteRequest, connections};
 use crate::texts::text;
 
 const LEFTOVER_CAPABILITY: &str = "leftover-limits-v1";
@@ -25,7 +26,7 @@ const PLACE_LIMIT: usize = 10_000;
 
 /// Who may ask, and which texts of a refusal the other computer gets.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Rule {
+pub(super) enum Rule {
     /// Each member, for the member: the texts of the app.
     Member,
     /// Owners and admins, with the name of the person: the texts of the app.
@@ -36,14 +37,14 @@ enum Rule {
     AdminAnyText,
 }
 
-struct Feature {
-    capability: &'static str,
+pub(super) struct Feature {
+    pub capability: &'static str,
     /// The answer when this app or the other one does not have the feature.
-    unsupported: &'static str,
-    rule: Rule,
+    pub unsupported: &'static str,
+    pub rule: Rule,
     /// The status of a refusal of the app.
-    refused: u16,
-    routes: &'static [(&'static str, &'static str)],
+    pub refused: u16,
+    pub routes: &'static [(&'static str, &'static str)],
 }
 
 const FEATURES: &[Feature] = &[
@@ -116,6 +117,10 @@ const FEATURES: &[Feature] = &[
     },
 ];
 
+fn features() -> impl Iterator<Item = &'static Feature> {
+    FEATURES.iter().chain(connections::FEATURES)
+}
+
 impl Feature {
     fn by_person(&self) -> bool {
         matches!(self.rule, Rule::Member | Rule::NamedAdmin)
@@ -129,7 +134,7 @@ impl Feature {
 /// The names whose channels the app answers.
 pub fn served(app: &dyn TeamAppCalls) -> Vec<&'static str> {
     let mut served: Vec<&str> =
-        FEATURES.iter().filter(|feature| feature.answered(app)).map(|feature| feature.capability).collect();
+        features().filter(|feature| feature.answered(app)).map(|feature| feature.capability).collect();
     if served.contains(&ROUTINE_RESULTS_CAPABILITY) {
         served.push(ROUTINE_RESULTS_WHATSAPP_CAPABILITY);
     }
@@ -141,7 +146,7 @@ pub async fn route_features(
     request: &RouteRequest<'_>,
     app: Option<&Arc<dyn TeamAppCalls>>,
 ) -> Result<Option<RouteAnswer>, HttpError> {
-    let found = FEATURES.iter().find_map(|feature| {
+    let found = features().find_map(|feature| {
         feature.routes.iter().find(|(path, _)| *path == request.path).map(|(_, channel)| (feature, *channel))
     });
     let Some((feature, channel)) = found.filter(|_| request.method == "POST") else { return Ok(None) };
@@ -157,6 +162,9 @@ pub async fn route_features(
         | "acp-registry:status" | "routine-results:options" => Value::Null,
         "acp-registry:search" => body.get("query").cloned().unwrap_or(Value::Null),
         "acp-registry:cancel" | "acp-registry:remove" => body.get("registryId").cloned().unwrap_or(Value::Null),
+        "password-managers:host-cancel" | "password-managers:host-disconnect" => {
+            body.get("manager").cloned().unwrap_or(Value::Null)
+        }
         _ => Value::Object(body),
     };
     let answer = if feature.by_person() {
@@ -182,7 +190,7 @@ pub async fn route_features(
             json!({ "destination": if shown { answer } else { Value::Null } })
         }
         _ if answer.is_null() => json!({}),
-        _ => answer,
+        _ => connections::wire(feature.capability, request.path, answer),
     };
     Ok(Some(RouteAnswer::Json(200, answer)))
 }
