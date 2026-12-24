@@ -166,6 +166,10 @@ pub trait RuntimeClient: Send + Sync {
     fn image_input(&self, _external_thread_id: &str) -> bool {
         false
     }
+    /// `structuredOutput?`: the client answers `outputSchema` of a tool-less thread with JSON of that form.
+    fn structured_output(&self) -> bool {
+        false
+    }
     /// `releaseThread?(threadId, resumes)`.
     async fn release_thread(&self, _thread_id: &str, _resumes: bool) -> Result<(), ClientFailure> {
         Ok(())

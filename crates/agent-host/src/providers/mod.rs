@@ -581,6 +581,18 @@ pub trait ClientFactory: Send + Sync {
     ) -> Result<Arc<dyn RuntimeClient>, String> {
         self.create(provider, cli, request_timeout, context)
     }
+
+    /// `driver.createMediaClient ?? driver.createProfileClient`: the client of a one-shot turn that makes a picture or
+    /// a video.
+    fn create_media(
+        &self,
+        provider: &str,
+        cli: &cli::CliInfo,
+        request_timeout: Duration,
+        context: &dyn ProviderContext,
+    ) -> Result<Arc<dyn RuntimeClient>, String> {
+        self.create_profile(provider, cli, request_timeout, context)
+    }
 }
 
 /// The clients of the Rust provider crates: Codex (`codebot_providers::codex`) and the providers that TS sends to the
@@ -652,6 +664,18 @@ impl ClientFactory for DriverFactory {
                 }),
             _ => self.create(provider, cli, request_timeout, context),
         }
+    }
+
+    /// Grok gets a client with only its media tools. Codex turns its other tools off in the thread params.
+    fn create_media(
+        &self,
+        provider: &str,
+        cli: &cli::CliInfo,
+        request_timeout: Duration,
+        context: &dyn ProviderContext,
+    ) -> Result<Arc<dyn RuntimeClient>, String> {
+        let grok = (provider == "grok").then(|| acp_client::create_grok_media(cli, request_timeout, context)).flatten();
+        grok.map_or_else(|| self.create_profile(provider, cli, request_timeout, context), Ok)
     }
 }
 

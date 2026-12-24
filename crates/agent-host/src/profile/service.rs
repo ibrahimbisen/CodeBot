@@ -255,10 +255,10 @@ pub async fn ask_side_question_with(host: &Arc<AgentHost>, input: &QuestionInput
     match generation::generate_text_without_tools(&client, &Value::Object(with_effort), &prompt, &|| run.cancelled(), timeout).await {
         Ok(answer) => Ok(Value::String(answer)),
         Err(error) => {
-            tracing::warn!(provider = provider.as_str(), error = error.message(), "Could not answer a side question.");
+            tracing::warn!(provider = provider.as_str(), error = error.message(), said = error.said(), "Could not answer a side question.");
             Err(failed(match error {
                 GenerationFailure::UsageLimit { .. } => "error.provider.usageLimitReached",
-                GenerationFailure::Failed(_) => "error.agent.sideQuestionFailed",
+                GenerationFailure::Failed(_) | GenerationFailure::Refused { .. } => "error.agent.sideQuestionFailed",
             }))
         }
     }

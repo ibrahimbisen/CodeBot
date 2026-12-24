@@ -298,6 +298,10 @@ impl RuntimeClient for ClaudeRuntimeClient {
         codebot_claude::agent::IMAGE_INPUT
     }
 
+    fn structured_output(&self) -> bool {
+        true
+    }
+
     async fn holds_background_work(&self, thread_id: &str) -> Result<bool, ClientFailure> {
         Ok(self.client.holds_background_work(thread_id))
     }

@@ -2,7 +2,8 @@
 //! `src/backend/agent/provider-runtime.ts` (AGENT-MODEL): a fresh client of a provider that is connected, for a
 //! one-shot generation (profile, side question). The caller starts it, takes its events and stops it.
 //!
-//! The profile variants of the drivers (`driver.createProfileClient`) come from [`ClientFactory::create_profile`].
+//! The variants of the drivers (`driver.createProfileClient`, `driver.createMediaClient`) come from
+//! [`ClientFactory::create_profile`] and [`ClientFactory::create_media`].
 use super::*;
 
 impl ProviderRuntime {
@@ -13,6 +14,15 @@ impl ProviderRuntime {
 
     /// `createProfileClient(provider, accountId)`.
     pub fn create_profile_client(&self, provider: &str, account_id: Option<&str>) -> Result<Arc<ClientHandle>, ProviderError> {
+        self.side_client(provider, account_id, false)
+    }
+
+    /// `createMediaClient(provider, accountId)`: the client of a turn that makes a picture or a video.
+    pub fn create_media_client(&self, provider: &str, account_id: Option<&str>) -> Result<Arc<ClientHandle>, ProviderError> {
+        self.side_client(provider, account_id, true)
+    }
+
+    fn side_client(&self, provider: &str, account_id: Option<&str>, media: bool) -> Result<Arc<ClientHandle>, ProviderError> {
         self.require_provider_on(provider)?;
         let cli = {
             let state = self.state();
@@ -28,9 +38,13 @@ impl ProviderRuntime {
             Some(account) => (self.account_context(&account)?, self.account_cli(&account, cli)),
             None => (self.context(), cli),
         };
-        let created =
-            read(&self.factory).create_profile(provider, &cli, self.request_timeout, &*context).map_err(ProviderError::Other)?;
-        let client = ClientHandle::new(created, Some(self.io.clone()));
+        let factory = read(&self.factory);
+        let created = if media {
+            factory.create_media(provider, &cli, self.request_timeout, &*context)
+        } else {
+            factory.create_profile(provider, &cli, self.request_timeout, &*context)
+        };
+        let client = ClientHandle::new(created.map_err(ProviderError::Other)?, Some(self.io.clone()));
         self.describe(&client);
         Ok(client)
     }

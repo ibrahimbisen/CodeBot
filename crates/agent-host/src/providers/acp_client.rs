@@ -128,6 +128,8 @@ pub struct SpecExtras {
     pub cursor: Option<CursorAccount>,
     /// `savedKeyRefusedMessage`.
     pub key_refused_message: Option<String>,
+    /// `mediaGeneration`: a one-shot client that makes a picture or a video (Grok).
+    pub media_generation: bool,
 }
 
 /// The OpenCode readers and the custom endpoints of the OpenCode harness.
@@ -1113,6 +1115,7 @@ impl AcpFacadeRuntimeClient {
                 )
             }),
             profile_generation: spec.profile_generation,
+            media_generation: spec.extras.media_generation,
             confined: spec.confine.is_some(),
             label: spec.label.clone(),
             additional_models: spec.extras.additional_models.clone(),
@@ -1720,6 +1723,44 @@ pub fn create_profile(
 ) -> Option<Arc<dyn RuntimeClient>> {
     facade_spec_for(provider, cli, request_timeout, context, true).map(|mut spec| {
         spec.profile_generation = true;
+        Arc::new(AcpFacadeRuntimeClient::new(spec)) as Arc<dyn RuntimeClient>
+    })
+}
+
+/// `GROK_NON_MEDIA_TOOLS`: the tools that a client for pictures and videos does not get.
+const GROK_NON_MEDIA_TOOLS: [&str; 22] = [
+    "run_terminal_command",
+    "read_file",
+    "search_replace",
+    "write",
+    "list_dir",
+    "grep",
+    "kill_command_or_subagent",
+    "get_command_or_subagent_output",
+    "todo_write",
+    "scheduler_create",
+    "scheduler_delete",
+    "scheduler_list",
+    "monitor",
+    "search_tool",
+    "use_tool",
+    "workflow",
+    "enter_plan_mode",
+    "exit_plan_mode",
+    "ask_user_question",
+    "send_feedback",
+    "web_search",
+    "web_fetch",
+];
+
+/// `createMediaClient` of the Grok driver: a one-shot client whose only tools make pictures and videos.
+pub fn create_grok_media(cli: &cli::CliInfo, request_timeout: Duration, context: &dyn ProviderContext) -> Option<Arc<dyn RuntimeClient>> {
+    facade_spec_for("grok", cli, request_timeout, context, true).map(|mut spec| {
+        let denied = GROK_NON_MEDIA_TOOLS.iter().chain(&["mcp__*"]).flat_map(|tool| ["--deny", tool]);
+        let options = ["--no-auto-update", "--no-subagents", "--disable-web-search"];
+        spec.args = options.into_iter().chain(denied).chain(["agent", "stdio"]).map(str::to_string).collect();
+        spec.profile_generation = true;
+        spec.extras.media_generation = true;
         Arc::new(AcpFacadeRuntimeClient::new(spec)) as Arc<dyn RuntimeClient>
     })
 }

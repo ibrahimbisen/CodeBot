@@ -2,6 +2,8 @@ use codebot_runtime::js_text::{js_trim, utf16_head, utf16_tail};
 use codebot_runtime::redaction::redact_text;
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub(crate) const BACKGROUND_PROCESS_UPDATED_METHOD: &str = "codebot/background-process";
@@ -16,6 +18,9 @@ const COMMAND_LIMIT: usize = 1_000;
 const SUMMARY_LIMIT: usize = 500;
 const OUTPUT_LIMIT: usize = 1_000;
 const TIME_LIMIT: usize = 160;
+/// How much of the end of an output file is read.
+const OUTPUT_TAIL_BYTES: u64 = 4_096;
+const OUTPUT_FILE_SUFFIX: &str = ".output";
 
 #[derive(Debug, Clone)]
 struct ProcessStart {
@@ -29,6 +34,7 @@ pub(crate) struct ProcessState {
     processes: Vec<(String, Value)>,
     pending: Vec<(String, ProcessStart)>,
     commands: Vec<(String, String)>,
+    output_files: Vec<(String, String)>,
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -154,6 +160,9 @@ impl ProcessState {
             }
             Some("task_notification") => {
                 self.take_pending(task_id);
+                if let Some(file) = text(message, "output_file").filter(|file| !file.is_empty() && self.has_task(task_id)) {
+                    keep_bounded(&mut self.output_files, task_id, file.to_string(), FINISHED_LIMIT);
+                }
                 let Some(process) = self.process_mut(task_id) else { return Vec::new() };
                 let summary = text(message, "summary").filter(|summary| !summary.is_empty());
                 let status = ended_status(message.get("status")).unwrap_or("completed");
@@ -225,8 +234,23 @@ impl ProcessState {
             "output": null,
         });
         self.processes.push((task_id.to_string(), process.clone()));
+        self.output_files.retain(|(id, _)| id != task_id);
         self.prune_finished();
         Some(process)
+    }
+
+    /// `takeProcessOutputFile`: where Claude wrote the output of a command that ended.
+    pub(crate) fn take_output_file(&mut self, task_id: &str) -> Option<PathBuf> {
+        let at = self.output_files.iter().position(|(id, _)| id == task_id)?;
+        let file = self.output_files.remove(at).1;
+        Some(PathBuf::from(&file)).filter(|path| path.is_absolute() && file.ends_with(OUTPUT_FILE_SUFFIX))
+    }
+
+    /// `setProcessOutput`: `None` when the command runs again, or wrote nothing.
+    pub(crate) fn set_output(&mut self, task_id: &str, ended_at: &Value, output: &str) -> Option<Value> {
+        let process = self.process_mut(task_id).filter(|process| process["endedAt"] == *ended_at && !js_trim(output).is_empty())?;
+        process["output"] = json!(output);
+        Some(process.clone())
     }
 
     fn prune_finished(&mut self) {
@@ -247,6 +271,20 @@ impl ProcessState {
             .filter_map(|(_, process)| end_process(process, "stopped", now, None).then(|| process.clone()))
             .collect()
     }
+}
+
+/// `readProcessOutputTail`: the last part of the file, empty when it is not readable.
+pub(crate) fn read_output_tail(path: &Path) -> String {
+    let read = || -> std::io::Result<Vec<u8>> {
+        let mut file = std::fs::File::open(path)?;
+        let size = file.metadata()?.len();
+        file.seek(SeekFrom::Start(size.saturating_sub(OUTPUT_TAIL_BYTES)))?;
+        let mut bytes = Vec::new();
+        file.take(OUTPUT_TAIL_BYTES).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    let bytes = read().unwrap_or_default();
+    String::from_utf8_lossy(&bytes).trim_start_matches('\u{FFFD}').to_string()
 }
 
 fn one_line(value: &str) -> String {
@@ -291,6 +329,30 @@ mod tests {
             "t1",
         );
         assert_eq!((text(&ended[0], "status"), ended[0]["exitCode"].clone()), (Some("failed"), json!(2)));
+    }
+
+    #[test]
+    fn a_command_that_ended_shows_the_end_of_its_output() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("b1.output");
+        std::fs::write(&file, format!("{}\nAll tests passed.\n", "é".repeat(5_000))).unwrap();
+        let mut state = ProcessState::default();
+        let started = json!({ "type": "system", "subtype": "task_started", "task_id": "b1", "task_type": "local_bash" });
+        let ended = json!({ "type": "system", "subtype": "task_notification", "task_id": "b1", "status": "completed", "output_file": file });
+        state.fold(&started, "t0");
+        let ended_at = state.fold(&ended, "t1")[0]["endedAt"].clone();
+        let path = state.take_output_file("b1").expect("the file of the command");
+        assert_eq!(state.take_output_file("b1"), None);
+        let output = read_output_tail(&path);
+        assert!(output.len() <= 4_096 && output.ends_with("All tests passed.\n") && !output.contains('\u{FFFD}'), "{output}");
+        assert_eq!(state.set_output("b1", &json!("t0"), &output), None);
+        assert_eq!(state.set_output("b1", &ended_at, &output).unwrap()["output"], json!(output));
+
+        state.fold(&started, "t2");
+        let elsewhere = json!({ "type": "system", "subtype": "task_notification", "task_id": "b1", "output_file": "/etc/hosts" });
+        state.fold(&elsewhere, "t3");
+        assert_eq!(state.take_output_file("b1"), None);
+        assert_eq!(read_output_tail(&folder.path().join("missing.output")), "");
     }
 
     #[test]

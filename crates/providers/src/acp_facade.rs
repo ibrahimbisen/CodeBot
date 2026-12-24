@@ -147,6 +147,8 @@ pub struct FacadeOptions {
     pub opencode: Option<crate::opencode_usage::OpenCodeAccount>,
     /// `profileGeneration`: a client for tool-less profile turns; it cancels every permission request.
     pub profile_generation: bool,
+    /// `mediaGeneration`: a profile client whose turns make a picture or a video; it allows only the tools for that.
+    pub media_generation: bool,
     /// `confine`: the agent process runs in a sandbox, so its commands and the app's own tools need no card.
     pub confined: bool,
     /// `additionalModels` (Cline): models that the agent serves but does not list, added after the listed ones.
@@ -196,6 +198,7 @@ impl Default for FacadeOptions {
             kimi: None,
             opencode: None,
             profile_generation: false,
+            media_generation: false,
             confined: false,
             additional_models: None,
             encodes_model_ids: false,

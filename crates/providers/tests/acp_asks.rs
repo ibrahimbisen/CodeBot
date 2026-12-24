@@ -3,8 +3,8 @@
 #[path = "support/acp_world.rs"]
 mod acp_world;
 
-use acp_world::{World, answers, text, world};
-use codebot_providers::acp_facade::{FacadeEvent, MCP_SERVER_FAILED_METHOD};
+use acp_world::{World, answers, text, world, world_with};
+use codebot_providers::acp_facade::{FacadeEvent, FacadeOptions, MCP_SERVER_FAILED_METHOD};
 use codebot_providers::acp_flavor::Flavor;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -336,4 +336,44 @@ async fn a_chat_that_the_agent_lost_is_forgotten_so_that_a_new_one_can_open() {
     let turn = json!({"threadId": "s1", "input": input, "model": "large"});
     assert_eq!(at_start.facade.request("turn/start", &turn).await.unwrap_err().to_string(), "ACP session not found: s1");
     assert_eq!(at_start.facade.request("turn/start", &turn).await.unwrap_err().to_string(), "Unknown ACP session: s1");
+}
+
+/// Before, a picture of Grok was only a tool step in the chat, without the picture.
+#[tokio::test(start_paused = true)]
+async fn the_pictures_and_videos_of_grok_show_as_files() {
+    let mut world = world(Flavor::Grok, false, answers(json!({})));
+    let thread = world.thread().await;
+    world.turn(&thread).await;
+    let made = json!({"type": "ImageToVideo", "path": "/files/1.mp4"});
+    world.update(json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "Video", "status": "in_progress",
+        "_meta": {"x.ai/tool": {"name": "image_to_video"}}, "rawInput": {"prompt": "A red apple rolls", "duration": 6}}));
+    assert_eq!(
+        world.told("item/started").await["item"],
+        json!({"id": "c1", "type": "videoGeneration", "status": "in_progress", "prompt": "A red apple rolls", "duration": 6})
+    );
+    world.update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "rawOutput": made}));
+    let item = world.told("item/completed").await["item"].clone();
+    assert_eq!((&item["type"], &item["status"], &item["saved_path"]), (&json!("videoGeneration"), &json!("completed"), &json!("/files/1.mp4")));
+    world.update(json!({"sessionUpdate": "tool_call", "toolCallId": "c2", "title": "ls", "status": "completed", "rawOutput": "a.txt"}));
+    assert_eq!(world.told("item/completed").await["item"]["type"], "toolCall");
+}
+
+/// A one-shot client runs no tools, and the one for pictures and videos runs only Grok's media tools.
+#[tokio::test(start_paused = true)]
+async fn a_client_for_pictures_allows_only_the_media_tools() {
+    for (media, answer) in [(false, json!({"outcome": "cancelled"})), (true, json!({"outcome": "selected", "optionId": "once"}))] {
+        let options = FacadeOptions { label: "Grok".into(), grok: true, profile_generation: true, media_generation: media, ..FacadeOptions::default() };
+        let world = world_with(Flavor::Grok, options, answers(json!({})));
+        let thread = world.thread().await;
+        world.turn(&thread).await;
+        let choices = json!([{"optionId": "always", "kind": "allow_always"}, {"optionId": "once", "kind": "allow_once"}]);
+        let ask = |id: u64, title: &str| {
+            let call = json!({"toolCallId": title, "title": title, "kind": "other"});
+            world.ask(id, "session/request_permission", json!({"sessionId": "s1", "toolCall": call, "options": choices}));
+        };
+        ask(71, "image_gen");
+        ask(72, "run_terminal_command");
+        assert_eq!(world.reply(71).await["outcome"], answer);
+        assert_eq!(world.reply(72).await["outcome"], json!({"outcome": "cancelled"}));
+    }
 }

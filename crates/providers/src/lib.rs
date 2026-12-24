@@ -31,6 +31,7 @@ pub mod cline_models;
 pub mod codex;
 pub mod cursor_usage;
 pub mod grok_account;
+pub mod grok_media;
 pub mod kimi;
 pub mod models;
 pub mod opencode_config;

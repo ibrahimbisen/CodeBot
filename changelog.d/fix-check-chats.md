@@ -124,3 +124,13 @@
   on. Before, they were on as soon as Grok had a settings file.
 - The first custom agent that you add is in the model list at once, and the last one that you remove leaves it.
   Before, this needed a restart of the app.
+- When a step with an AI model fails in a workflow, it says why: a used-up limit, a sign-in that ended, no
+  connection or the words of the provider. Before, each failure had the same sentence.
+- A model step with ChatGPT uses another provider that is ready when ChatGPT is off or not signed in.
+- The tokens of workflow steps, memory reviews and learned skills count in the usage.
+- When the lead of a group chat reached its limit, the chat goes on with the lead's backup model or waits for
+  the new limit. When the lead cannot answer for another reason, the notice names it.
+- Pictures and videos that Grok makes show in the chat. "Grok Imagine" works in workflows, also with your own
+  pictures, a transparent background and a video.
+- The details of a background command that ended show its last output. Before, they always said that no output
+  was saved.

@@ -7,8 +7,8 @@
 //!
 //! Subagent cards (`#foldSubagentTool`, `endSubagentTurn`) go through the client's [`SubagentHook`].
 //! The failures that Gemini sends as answers (`sdkHarness`) are in [`crate::acp_gemini`]. The caller does steering, the
-//! watch of background tasks and the end of the agent process. Not here: wake and echo turns, media tools and approved
-//! edit sweeps.
+//! watch of background tasks and the end of the agent process. The pictures and videos of Grok (`mediaTools`) are in
+//! [`crate::grok_media`]. Not here: wake and echo turns and approved edit sweeps.
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -23,6 +23,7 @@ use crate::acp_flavor::{
 use crate::acp_gemini::{self, Failure, TurnFacts};
 use crate::acp_slash::decode_acp_available_commands;
 use crate::acp_subagents::{SubagentHook, ToolCall};
+use crate::grok_media::{self, Media};
 
 /// A facade notification (`method` + `params`) for the app.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +123,7 @@ pub struct TurnMapper {
     tool_kinds: Vec<(String, String)>,
     tool_items: Vec<(String, Map<String, Value>)>,
     tool_locations: Vec<(String, Value)>,
+    media_kinds: Vec<(String, Media)>,
     received_output: bool,
     reasoned: bool,
     showed_plan_or_compaction: bool,
@@ -186,6 +188,7 @@ impl TurnMapper {
             tool_kinds: Vec::new(),
             tool_items: Vec::new(),
             tool_locations: Vec::new(),
+            media_kinds: Vec::new(),
             received_output: false,
             reasoned: false,
             showed_plan_or_compaction: false,
@@ -960,18 +963,37 @@ impl TurnMapper {
         let has_diff = content
             .and_then(Value::as_array)
             .is_some_and(|entries| entries.iter().any(|e| e.get("type").and_then(Value::as_str) == Some("diff")));
-        let mut shown = Value::Object(item.clone());
+        let shown = match self.media_kind(&id, update) {
+            Some(kind) => grok_media::item(kind, &item, content),
+            None => Value::Object(item.clone()),
+        };
+        let mut detailed = shown.clone();
         if has_diff {
-            shown["detailContent"] = content.cloned().unwrap_or(Value::Null);
+            detailed["detailContent"] = content.cloned().unwrap_or(Value::Null);
         }
-        params.insert("item".into(), shown);
+        params.insert("item".into(), detailed);
         out.push(note(if done { "item/completed" } else { "item/started" }, Value::Object(params)));
         if done {
-            self.messages.push(Value::Object(item.clone()));
+            self.messages.push(shown);
             self.tool_items.retain(|(k, _)| *k != id);
             self.tool_locations.retain(|(k, _)| *k != id);
+            self.media_kinds.retain(|(k, _)| *k != id);
             self.count_repeated_failure(if reported.as_deref() == Some("failed") { Some(&item) } else { None });
         }
+    }
+
+    /// The kind of file that the call makes (`mediaKinds`): the first updates of a call do not always name it.
+    fn media_kind(&mut self, id: &str, update: &Value) -> Option<Media> {
+        if self.options.flavor != Flavor::Grok {
+            return None;
+        }
+        let held = self.media_kinds.iter().position(|(known, _)| known == id);
+        let kind = grok_media::kind(update).or_else(|| held.map(|at| self.media_kinds[at].1))?;
+        match held {
+            Some(at) => self.media_kinds[at].1 = kind,
+            None => self.media_kinds.push((id.to_string(), kind)),
+        }
+        Some(kind)
     }
 
     fn count_repeated_failure(&mut self, failed: Option<&Map<String, Value>>) {
@@ -1234,6 +1256,7 @@ impl TurnMapper {
             }
         }
         self.tool_locations.clear();
+        self.media_kinds.clear();
         if let Some(hook) = &self.subagents {
             out.extend(hook.end_turn(self.turn()));
         }
