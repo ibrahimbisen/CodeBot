@@ -88,3 +88,5 @@
   internal names like "agent-turn".
 - "Provider settings" in the settings of an agent stay up to date while they are open, for example after a change on
   another computer. Before, they showed the old value until you opened them again.
+- A link to a page of another computer, for example http://localhost:3000 from an agent on a joined computer, opens in
+  the browser of that agent. Before, it opened a dead page on your own computer.

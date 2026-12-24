@@ -62,6 +62,12 @@ function returnsToBrowserComputer(redirect: string): boolean {
   return !/^https?:$/iu.test(protocol) || LOOPBACK_HOST.test(hostname);
 }
 
+export function isPageOfAgentComputer(url: string): boolean {
+  const page = URL.parse(url);
+  if (page?.protocol !== "http:" && page?.protocol !== "https:") return false;
+  return LOOPBACK_HOST.test(page.hostname) || page.hostname === "0.0.0.0";
+}
+
 function isLoopbackOAuthPage(url: string): boolean {
   if (!URL.canParse(url)) return false;
   const redirect = new URL(url).searchParams.get("redirect_uri");

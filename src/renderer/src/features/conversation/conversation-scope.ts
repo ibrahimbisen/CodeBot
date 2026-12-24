@@ -77,7 +77,7 @@ import {
 } from "./quoted-text";
 import type { SkillSuggestionSaveResult } from "./SkillSuggestionChatCard";
 import { createActivityStore } from "./stores/activity-store";
-import { createBrowserStore } from "./stores/browser-store";
+import { createBrowserStore, isPageOfAgentComputer } from "./stores/browser-store";
 import { createComposerActions } from "./stores/composer-actions";
 import { conversationOwnerId, createComposerStore, currentConversationTarget } from "./stores/composer-store";
 import { createMcpServersStore } from "./stores/mcp-servers-store";
@@ -2505,21 +2505,20 @@ export function createConversationViewScope(props: ConversationProps) {
     }
   });
 
+  function opensInBrowserOfAgent(url: string): boolean {
+    if (props.browserEnabled === false || !builtInBrowserPage(url)) return false;
+    return props.server?.kind === "remote" ? isPageOfAgentComputer(url) : props.openLinksInBrowser === true;
+  }
+
   async function openExternalMessageUrl(url: string, options: { ownBrowser?: boolean } = {}) {
     const intent = options.ownBrowser ? undefined : takeLinkIntent();
     const target = currentTarget();
     const runtime = conversationRuntime(props);
     try {
-      if (
-        !options.ownBrowser &&
-        props.openLinksInBrowser &&
-        props.server?.kind !== "remote" &&
-        props.browserEnabled !== false &&
-        builtInBrowserPage(url) &&
-        (await openBrowserAddress(url, true, intent === undefined))
-      ) {
-        if (intent === undefined) setActiveRightPanel("browser");
-        return;
+      if (!options.ownBrowser && opensInBrowserOfAgent(url)) {
+        const tab = await openBrowserAddress(url, true, intent === undefined);
+        if (tab && intent === undefined) setActiveRightPanel("browser");
+        if (tab || props.server?.kind === "remote") return;
       }
       if (intent === "background-only") return;
       if (target && runtime.agent.openMessageLink) {
