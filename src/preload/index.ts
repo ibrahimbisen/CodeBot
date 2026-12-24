@@ -690,7 +690,8 @@ async function runAttachmentImport(
   });
   try {
     const input: ImportAttachmentsInput = { paths: [], data: [], requestId };
-    for (const { file, name } of named) {
+    if (!retryable) input.unreadSizes = named.map(({ file }) => file.size);
+    for (const { file, name } of retryable ? named : []) {
       const path = await grantedPathForFile(file);
       if (path) input.paths.push(path);
       else {

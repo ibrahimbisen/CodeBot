@@ -226,6 +226,34 @@ async function settingsOfTheClientApp(): Promise<void> {
   );
   checks.add("a file of the shared folder opens on the joined host", preview.includes("The plan of the team"), preview);
   const size = 24 * 1024 * 1024;
+  const own = await client.call<string[]>(
+    `async (sizes) => {
+      const agent = window.codebot.agent;
+      await window.codebot.servers.select("local");
+      const paste = (size) => new Promise((done) => {
+        const off = agent.onAttachmentImport((event) => {
+          if (event.type !== "completed" && event.type !== "error") return;
+          off();
+          if (event.type === "error") return done(event.message);
+          const file = event.attachments[0];
+          void agent.discardDraftAttachment(file.id, "local").then(() => done(String(file.size)));
+        });
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File([new Uint8Array(size)], "large file.bin"));
+        window.dispatchEvent(new ClipboardEvent("paste", { clipboardData }));
+      });
+      const answers = [];
+      for (const size of sizes) answers.push(await paste(size));
+      return answers;
+    }`,
+    [size, 101 * 1024 * 1024],
+  );
+  checks.add("a large file attaches on the own computer", own[0] === String(size), own[0]);
+  checks.add(
+    "a file over the limit says so",
+    own[1]?.includes("A file exceeds the 100 MB limit.") === true,
+    own[1]?.slice(0, 200),
+  );
   const transfer = await client.call<{ uploaded: number[]; downloaded: number[]; failure: string }>(
     `async ({ id, size }) => {
       const uploaded = [];

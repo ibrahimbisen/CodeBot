@@ -114,9 +114,23 @@ fn too_many() -> String {
     source_text("error.attachment.tooMany", &[("limit", &ATTACHMENTS.to_string())])
 }
 
+/// The limit that files break whose bytes the page did not read (`unreadSizes`): the text of that limit.
+fn broken_limit(sizes: &Value) -> String {
+    let sizes: Option<Vec<u64>> = sizes.as_array().and_then(|sizes| sizes.iter().map(Value::as_u64).collect());
+    match sizes {
+        Some(sizes) if sizes.len() > ATTACHMENTS => too_many(),
+        Some(sizes) if sizes.iter().any(|size| *size > FILE_BYTES as u64) => source_text("error.attachment.fileTooLarge", &[]),
+        Some(sizes) if sizes.iter().sum::<u64>() > TOTAL_BYTES as u64 => source_text("error.attachment.totalTooLarge", &[]),
+        _ => "Invalid attachment import.".into(),
+    }
+}
+
 /// `parseImportAttachments`.
 fn parse_import(value: &Value) -> Checked<Import> {
     let record = inputs::object(value).ok_or("Invalid attachment import.")?;
+    if let Some(sizes) = record.get("unreadSizes") {
+        return Err(broken_limit(sizes));
+    }
     let (Some(paths), Some(data)) = (record.get("paths").and_then(Value::as_array), record.get("data").and_then(Value::as_array))
     else {
         return Err("Invalid attachment import.".into());
@@ -1355,6 +1369,11 @@ mod tests {
         let many = json!({ "paths": vec!["/a"; 11], "data": [] });
         assert_eq!(parse_import(&many).unwrap_err(), "Choose at most 10 files.");
         assert_eq!(parse_import(&json!({ "paths": [""], "data": [] })).unwrap_err(), "Invalid attachment path.");
+        let unread = |sizes: Value| parse_import(&json!({ "paths": [], "data": [], "unreadSizes": sizes })).unwrap_err();
+        assert_eq!(unread(json!(vec![1; 11])), "Choose at most 10 files.");
+        assert_eq!(unread(json!([1, FILE_BYTES + 1])), "A file exceeds the 100 MB limit.");
+        assert_eq!(unread(json!([FILE_BYTES, FILE_BYTES, FILE_BYTES])), "Attachments exceed the 250 MB total limit.");
+        assert_eq!(unread(json!([1])), "Invalid attachment import.");
         assert_eq!(parse_choose(&json!({ "filter": "x" })).unwrap_err(), "Invalid attachment picker filter.");
         assert_eq!(max_bytes(Some(&json!(0))).unwrap_err(), "Invalid preview size limit.");
         let workspace = parse_preview_workspace(&json!({ "agentId": "a1", "path": "p", "exactPath": false })).unwrap();

@@ -19,3 +19,5 @@
   Before, an open live picture went on.
 - The live picture of a browser tab opens again after several tries that did not connect. Before, four such tries
   blocked every new one until the other computer started again.
+- You can attach files of up to 100 MB again with the attach button and by paste. Before, a file of more than about
+  12 MB always failed with "The frame is … bytes, over the 16777216 byte limit".

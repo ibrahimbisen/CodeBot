@@ -1,9 +1,9 @@
 // Replaces the `electron` module for src/preload/index.ts when it is bundled for Tauri.
 // ipcRenderer.invoke -> Tauri command `ipc_invoke` (rejections shaped like Electron's), except `velm:save-file`, whose
-// bytes go to the command `velm_save_file` as a raw body, and big `agent:import-attachment-data` imports, whose bytes go
-// to the command `attachment_import_data` as a raw body; ipcRenderer.on -> Tauri event `codebot://ipc`, for this
-// window only (tauri-global.ts), except `browser:live-view-event`, which comes on the page's own channel
-// (browser-live-view.ts).
+// bytes go to the command `velm_save_file` as a raw body, and big imports (`agent:import-attachments`,
+// `agent:import-attachment-data`), whose bytes go to the command `attachment_import_data` as a raw body;
+// ipcRenderer.on -> Tauri event `codebot://ipc`, for this window only (tauri-global.ts), except
+// `browser:live-view-event`, which comes on the page's own channel (browser-live-view.ts).
 // Bytes: a `Uint8Array` in the arguments goes as `{"$bytes": base64}`, and that form in an answer or an event comes back
 // as a `Uint8Array` (ipc-bytes.ts), as Electron's structured clone keeps them.
 // contextBridge.exposeInMainWorld -> plain window assignment (Tauri has no context isolation).
@@ -132,7 +132,12 @@ async function invokeVelmSaveFile(input: unknown): Promise<VelmFileSaved> {
   return answer;
 }
 
-/** The app call of pasted and dropped file bytes (`IPC_ENDPOINTS.agentAttachments.importAttachmentData`). */
+/**
+ * The app calls that carry the bytes of files: pasted and picked files of the composer
+ * (`IPC_ENDPOINTS.attachmentImports.importAttachments`), and the files of other places
+ * (`IPC_ENDPOINTS.agentAttachments.importAttachmentData`).
+ */
+const IMPORT_ATTACHMENTS = "agent:import-attachments";
 const IMPORT_ATTACHMENT_DATA = "agent:import-attachment-data";
 /**
  * Imports whose files hold more bytes than this go to the shell command `attachment_import_data`
@@ -148,12 +153,30 @@ interface ImportFile {
   bytes: Uint8Array;
 }
 
-/** `{serverId, payload: [{name, mimeType, bytes}]}` with more than [`BIG_IMPORT_BYTES`] of bytes; else `null`. */
-function bigImport(input: unknown): { serverId: string; files: ImportFile[] } | null {
-  if (!isDynamicRecord(input) || typeof input.serverId !== "string" || !Array.isArray(input.payload)) return null;
-  const payload: readonly unknown[] = input.payload;
+interface BigImport {
+  serverId: string;
+  files: ImportFile[];
+  requestId?: string;
+}
+
+/** The files of an import call: `[{name, mimeType, bytes}]`, or `{paths: [], data: [...], requestId}`. */
+function importCall(channel: string, payload: unknown): { data: unknown; requestId?: string } | null {
+  if (channel === IMPORT_ATTACHMENT_DATA) return { data: payload };
+  if (channel !== IMPORT_ATTACHMENTS || !isDynamicRecord(payload)) return null;
+  if (!Array.isArray(payload.paths) || payload.paths.length > 0) return null;
+  return typeof payload.requestId === "string"
+    ? { data: payload.data, requestId: payload.requestId }
+    : { data: payload.data };
+}
+
+/** An import call with more than [`BIG_IMPORT_BYTES`] of bytes; else `null`. */
+function bigImport(channel: string, input: unknown): BigImport | null {
+  if (!isDynamicRecord(input) || typeof input.serverId !== "string") return null;
+  const call = importCall(channel, input.payload);
+  if (!call || !Array.isArray(call.data)) return null;
+  const data: readonly unknown[] = call.data;
   const files: ImportFile[] = [];
-  for (const item of payload) {
+  for (const item of data) {
     if (
       !isDynamicRecord(item) ||
       typeof item.name !== "string" ||
@@ -164,25 +187,33 @@ function bigImport(input: unknown): { serverId: string; files: ImportFile[] } | 
     files.push({ name: item.name, mimeType: item.mimeType, bytes: item.bytes });
   }
   const total = files.reduce((sum, file) => sum + file.bytes.length, 0);
-  return total > BIG_IMPORT_BYTES ? { serverId: input.serverId, files } : null;
+  if (total <= BIG_IMPORT_BYTES) return null;
+  return { serverId: input.serverId, files, ...(call.requestId === undefined ? {} : { requestId: call.requestId }) };
 }
 
-/**
- * A big import as the raw body of `attachment_import_data`: the files' bytes one after the other, and the list of the
- * files (name, MIME type, size) with the server as percent-encoded JSON in the header `x-codebot-import`. The shell
- * checks everything again and answers the core's `DraftAttachment[]`.
- */
-async function invokeBigImport(input: { serverId: string; files: ImportFile[] }): Promise<IpcValue> {
-  const total = input.files.reduce((sum, file) => sum + file.bytes.length, 0);
-  const body = new Uint8Array(total);
+/** The files' bytes one after the other (the bytes of a single file as they are, without a copy). */
+function importBody(files: readonly ImportFile[]): Uint8Array {
+  const [first] = files;
+  if (first && files.length === 1) return first.bytes;
+  const body = new Uint8Array(files.reduce((sum, file) => sum + file.bytes.length, 0));
   let offset = 0;
-  for (const file of input.files) {
+  for (const file of files) {
     body.set(file.bytes, offset);
     offset += file.bytes.length;
   }
+  return body;
+}
+
+/**
+ * A big import as the raw body of `attachment_import_data`: the bytes of the files, and the list of the files (name,
+ * MIME type, size) with the server and the request id as percent-encoded JSON in the header `x-codebot-import`. The
+ * shell checks everything again and answers the core's `DraftAttachment[]`.
+ */
+async function invokeBigImport(input: BigImport): Promise<IpcValue> {
   const list = {
     serverId: input.serverId,
     files: input.files.map((file) => ({ name: file.name, mimeType: file.mimeType, size: file.bytes.length })),
+    ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
   };
   let header: string;
   try {
@@ -190,7 +221,9 @@ async function invokeBigImport(input: { serverId: string; files: ImportFile[] })
   } catch {
     throw new Error("Invalid attachment data.");
   }
-  const answer = await tauri().core.invoke("attachment_import_data", body, { headers: { "x-codebot-import": header } });
+  const answer = await tauri().core.invoke("attachment_import_data", importBody(input.files), {
+    headers: { "x-codebot-import": header },
+  });
   return decodeBytes(answer);
 }
 
@@ -225,7 +258,7 @@ export const ipcRenderer = {
       tauri()
         .core.invoke("ipc_invoke", { channel, args: encodeBytes(args) })
         .then(decodeBytes);
-    const big = channel === IMPORT_ATTACHMENT_DATA ? bigImport(args[0]) : null;
+    const big = bigImport(channel, args[0]);
     const call =
       channel === VELM_SAVE_FILE
         ? invokeVelmSaveFile(args[0])
