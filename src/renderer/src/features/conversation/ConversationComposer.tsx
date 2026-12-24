@@ -63,7 +63,7 @@ import { appPort } from "../../app-port";
 import { reportErrorBanner, reportNotification } from "../../error-reports";
 import { currentShortcut, shortcutLabel } from "../../keyboard-shortcut-preference";
 import { deviceSendShortcut, sendShortcutAriaKey, sendShortcutHintKey } from "../../send-shortcut-preference";
-import { readableAgentError } from "../agents/agent-error-text";
+import { isCloudFilesError, readableAgentError } from "../agents/agent-error-text";
 import { folderAccessError, folderPrivacyPane } from "../agents/folder-access";
 import { customProviderRestartMessage } from "../custom-providers/custom-provider-restart";
 import { devServersPort, loadProjectScripts, projectScriptsOf } from "../dev-servers/dev-servers-store";
@@ -549,7 +549,7 @@ export function ConversationComposer() {
   const folderAccessAction = () => {
     const error = currentChatError();
     const kind = folderAccessError(error);
-    if (!error || !kind) return undefined;
+    if (!error || !(kind || isCloudFilesError(error))) return undefined;
     const local = (props.server?.id ?? LOCAL_SERVER_ID) === LOCAL_SERVER_ID;
     const privacy = kind === "blocked" && local && props.platform === "darwin";
     const retry = () => {

@@ -1,62 +1,177 @@
-//! Before Claude Code starts: the setup files that it loads (`.claude/`, `CLAUDE.md`, `.mcp.json`) of the working folder,
-//! of its parent folders and of the added folders must be on this computer.
-//!
-//! On macOS a cloud folder (File Provider) can keep a file "online-only" (flag `SF_DATALESS`). Claude Code reads such a
-//! file at its start, the read blocks while the cloud is out of reach, and `initialize` gets no answer (the user saw
-//! "control request timed out" after 60 s). This check reads only metadata (a read is what blocks), asks for a
-//! download with a helper process that it can kill, and fails at once with the folder name when a file stays online-only.
+use crate::agent::texts::source_text;
+use async_trait::async_trait;
+use codebot_runtime::folder_access;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::Duration;
+use tokio::sync::{Semaphore, oneshot, watch};
+use tokio::task::JoinSet;
+use tokio::time::Instant;
 
-/// The time that the download of the online-only files may take.
-pub const DOWNLOAD_LIMIT: Duration = Duration::from_secs(10);
 const MAX_ENTRIES_PER_FOLDER: usize = 3000;
 const MAX_DEPTH: usize = 6;
 const MAX_IMPORT_DEPTH: usize = 3;
-/// Helpers that read online-only files at the same time. A blocked file holds one slot; the others go on.
-const SLOTS: usize = 8;
-/// Folders of `.claude/` whose `*.md` files Claude Code reads at its start.
-const MARKDOWN_FOLDERS: [&str; 3] = ["agents", "commands", "rules"];
+const DOWNLOADS_AT_ONCE: usize = 64;
+const FETCH_ATTEMPTS: u32 = 5;
+const SCAN_LIMIT: Duration = Duration::from_secs(10);
+const NAMES_SHOWN: usize = 3;
+const INSTRUCTION_FILES: [&str; 3] = ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"];
+const EXTRA_FOLDERS: [&str; 2] = ["agents", "commands"];
 const SETTINGS_FILES: [&str; 2] = ["settings.json", "settings.local.json"];
-const MEMORY_FILES: [&str; 2] = ["CLAUDE.md", "CLAUDE.local.md"];
 
-/// Whether the file is online-only (macOS `SF_DATALESS`).
-pub fn is_online_only(path: &Path) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::macos::fs::MetadataExt;
-        const SF_DATALESS: u32 = 0x4000_0000;
-        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.st_flags() & SF_DATALESS != 0)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    Required,
+    Optional,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetupFile {
+    pub path: PathBuf,
+    pub need: Need,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct StartFolders {
+    pub cwd: Option<PathBuf>,
+    pub added: Vec<PathBuf>,
+    pub config_directory: Option<PathBuf>,
+    pub excluded: Vec<PathBuf>,
+    pub project: bool,
+    pub user: bool,
+    pub all_required: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub required: Duration,
+    pub optional: Duration,
+    pub notice_after: Duration,
+    pub poll: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            required: Duration::from_secs(90),
+            optional: Duration::from_secs(15),
+            notice_after: Duration::from_millis(700),
+            poll: Duration::from_millis(200),
+        }
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = path;
+}
+
+#[async_trait]
+pub trait CloudFiles: Send + Sync + 'static {
+    async fn missing(&self, folders: &StartFolders) -> Vec<SetupFile>;
+    async fn still_missing(&self, files: Vec<SetupFile>) -> Vec<SetupFile>;
+    async fn fetch(&self, path: PathBuf) -> Result<(), String>;
+}
+
+struct Scan<'a> {
+    online_only: &'a dyn Fn(&Path) -> bool,
+    home: Option<PathBuf>,
+    excluded: &'a [PathBuf],
+    seen: HashSet<PathBuf>,
+    found: Vec<SetupFile>,
+}
+
+impl Scan<'_> {
+    fn is_local(&mut self, path: &Path, need: Need) -> bool {
+        if self.excluded.iter().any(|excluded| path.starts_with(excluded)) {
+            return false;
+        }
+        if !(self.online_only)(path) {
+            return true;
+        }
+        if self.seen.insert(path.to_path_buf()) {
+            self.found.push(SetupFile { path: path.to_path_buf(), need });
+        }
         false
     }
-}
 
-/// The `*.md` files below `dir` (agents, commands, rules).
-fn markdown_files(dir: &Path, depth: usize, budget: &mut usize, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
-        if *budget == 0 {
+    fn markdown(&mut self, dir: &Path, need: Need, depth: usize, budget: &mut usize) {
+        if !self.is_local(dir, need) {
             return;
         }
-        *budget -= 1;
-        let path = entry.path();
-        let Ok(kind) = entry.file_type() else { continue };
-        if kind.is_dir() {
-            if depth < MAX_DEPTH {
-                markdown_files(&path, depth + 1, budget, out);
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            if *budget == 0 {
+                return;
             }
-        } else if path.extension().is_some_and(|ext| ext == "md") {
-            out.push(path);
+            *budget -= 1;
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                if depth < MAX_DEPTH {
+                    self.markdown(&path, need, depth + 1, budget);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "md") {
+                self.is_local(&path, need);
+            }
         }
+    }
+
+    fn skills(&mut self, dir: &Path) {
+        if !self.is_local(dir, Need::Optional) {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for skill in entries.flatten().take(MAX_ENTRIES_PER_FOLDER) {
+            if self.is_local(&skill.path(), Need::Optional) {
+                self.is_local(&skill.path().join("SKILL.md"), Need::Optional);
+            }
+        }
+    }
+
+    fn instructions(&mut self, file: &Path, need: Need, depth: usize, visited: &mut HashSet<PathBuf>) {
+        if !visited.insert(file.to_path_buf()) || !self.is_local(file, need) || depth >= MAX_IMPORT_DEPTH || !file.is_file() {
+            return;
+        }
+        for import in imports_of(file, self.home.as_deref()) {
+            self.instructions(&import, need, depth + 1, visited);
+        }
+    }
+
+    fn instruction_set(&mut self, files: &[PathBuf], rules: &Path, need: Need) {
+        let mut visited = HashSet::new();
+        for file in files {
+            self.instructions(file, need, 0, &mut visited);
+        }
+        self.markdown(rules, need, 0, &mut { MAX_ENTRIES_PER_FOLDER });
+    }
+
+    fn extras(&mut self, claude: &Path) {
+        for name in EXTRA_FOLDERS {
+            self.markdown(&claude.join(name), Need::Optional, 0, &mut { MAX_ENTRIES_PER_FOLDER });
+        }
+        self.skills(&claude.join("skills"));
+    }
+
+    fn folder(&mut self, dir: &Path, settings: Need, instructions: Need) {
+        let claude = dir.join(".claude");
+        let claude_is_local = self.is_local(&claude, if settings == Need::Required { settings } else { instructions });
+        if claude_is_local {
+            for name in SETTINGS_FILES {
+                self.is_local(&claude.join(name), settings);
+            }
+        }
+        let files: Vec<PathBuf> =
+            INSTRUCTION_FILES.iter().filter(|name| claude_is_local || !name.starts_with(".claude")).map(|name| dir.join(name)).collect();
+        if claude_is_local {
+            self.instruction_set(&files, &claude.join("rules"), instructions);
+            self.extras(&claude);
+        } else {
+            let mut visited = HashSet::new();
+            for file in &files {
+                self.instructions(file, instructions, 0, &mut visited);
+            }
+        }
+        self.is_local(&dir.join(".mcp.json"), Need::Optional);
     }
 }
 
-/// `@path` imports of a memory file (only when the file itself is readable at once).
 fn imports_of(file: &Path, home: Option<&Path>) -> Vec<PathBuf> {
     let Ok(text) = std::fs::read_to_string(file) else { return Vec::new() };
     let base = file.parent().unwrap_or(Path::new("."));
@@ -72,262 +187,346 @@ fn imports_of(file: &Path, home: Option<&Path>) -> Vec<PathBuf> {
         .collect()
 }
 
-fn memory_with_imports(file: PathBuf, depth: usize, home: Option<&Path>, out: &mut Vec<PathBuf>) {
-    if out.contains(&file) {
-        return;
-    }
-    let readable = !is_online_only(&file) && file.is_file();
-    out.push(file.clone());
-    if readable && depth < MAX_IMPORT_DEPTH {
-        for import in imports_of(&file, home) {
-            memory_with_imports(import, depth + 1, home, out);
+pub fn online_only_files(folders: &StartFolders, online_only: &dyn Fn(&Path) -> bool) -> Vec<SetupFile> {
+    let mut scan =
+        Scan { online_only, home: folder_access::home_dir(), excluded: &folders.excluded, seen: HashSet::new(), found: Vec::new() };
+    if let Some(config) = &folders.config_directory {
+        scan.is_local(&config.join("settings.json"), Need::Required);
+        if folders.user {
+            scan.instruction_set(&[config.join("CLAUDE.md")], &config.join("rules"), Need::Required);
+            scan.extras(config);
         }
     }
-}
-
-/// The files that Claude Code reads at its start, in `dir`: the memory files and their imports, `.mcp.json`, and in
-/// `.claude/` the agents, commands, rules, skill files (`skills/*/SKILL.md`) and the settings. Other files (skill assets,
-/// scripts, documents) are not read at the start, so they never block it.
-fn start_files(dir: &Path, home: Option<&Path>) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for name in MEMORY_FILES {
-        memory_with_imports(dir.join(name), 0, home, &mut out);
-    }
-    out.push(dir.join(".mcp.json"));
-    let claude = dir.join(".claude");
-    for name in SETTINGS_FILES {
-        out.push(claude.join(name));
-    }
-    let mut budget = MAX_ENTRIES_PER_FOLDER;
-    for name in MARKDOWN_FOLDERS {
-        markdown_files(&claude.join(name), 0, &mut budget, &mut out);
-    }
-    if let Ok(skills) = std::fs::read_dir(claude.join("skills")) {
-        for skill in skills.flatten().take(MAX_ENTRIES_PER_FOLDER) {
-            out.push(skill.path().join("SKILL.md"));
+    if folders.project {
+        for dir in folders.cwd.iter().flat_map(|cwd| cwd.ancestors()).filter(|dir| !dir.as_os_str().is_empty()) {
+            let settings = if folders.cwd.as_deref() == Some(dir) { Need::Required } else { Need::Optional };
+            scan.folder(dir, settings, Need::Required);
         }
     }
-    out
-}
-
-/// The online-only files that block the start, of the folders and of all their parent folders.
-pub fn online_only_config(folders: &[PathBuf], probe: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
-    let home = codebot_runtime::folder_access::home_dir();
-    let mut seen: Vec<PathBuf> = Vec::new();
-    let mut found: Vec<PathBuf> = Vec::new();
-    for folder in folders {
-        for dir in folder.ancestors() {
-            if dir.as_os_str().is_empty() || seen.iter().any(|s| s == dir) {
-                continue;
-            }
-            seen.push(dir.to_path_buf());
-            for file in start_files(dir, home.as_deref()) {
-                if probe(&file) && !found.contains(&file) {
-                    found.push(file);
-                }
-            }
+    for dir in &folders.added {
+        scan.folder(dir, Need::Optional, Need::Optional);
+    }
+    let mut found = scan.found;
+    if folders.all_required {
+        for file in &mut found {
+            file.need = Need::Required;
         }
     }
     found
 }
 
-/// Reads every file with a helper process; at most [`SLOTS`] helpers run together, all stop after `limit`.
-/// A helper that blocks on one file holds one slot only.
-pub fn run_helpers(files: &[PathBuf], limit: Duration, slots: usize, command: &dyn Fn(&Path) -> Command) {
-    let start = Instant::now();
-    let mut queue = files.iter();
-    let mut running: Vec<std::process::Child> = Vec::new();
-    loop {
-        running.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
-        if start.elapsed() >= limit {
-            break;
+fn files_text(count: usize) -> String {
+    if count == 1 { "1 setup file".to_string() } else { format!("{count} setup files") }
+}
+
+fn names_text(files: &[PathBuf], cwd: Option<&Path>) -> String {
+    let home = folder_access::home_dir();
+    let mut names: Vec<String> = files
+        .iter()
+        .take(NAMES_SHOWN)
+        .map(|file| match cwd.and_then(|cwd| file.strip_prefix(cwd).ok()) {
+            Some(inside) => inside.to_string_lossy().into_owned(),
+            None => folder_access::display_path(&file.to_string_lossy(), home.as_deref()),
+        })
+        .collect();
+    if files.len() > NAMES_SHOWN {
+        names.push(format!("{} more", files.len() - NAMES_SHOWN));
+    }
+    names.join(", ")
+}
+
+fn text_for(key: &str, files: &[PathBuf], cwd: Option<&Path>) -> String {
+    source_text(key, &[("files", files_text(files.len())), ("names", names_text(files, cwd))])
+}
+
+pub fn skipped_text(files: &[PathBuf], cwd: Option<&Path>) -> String {
+    text_for("status.provider.claudeCloudFilesSkipped", files, cwd)
+}
+
+struct Downloads {
+    running: JoinSet<(PathBuf, Result<(), String>)>,
+    attempts: HashMap<PathBuf, u32>,
+    active: HashSet<PathBuf>,
+    slots: Arc<Semaphore>,
+}
+
+impl Downloads {
+    fn new() -> Self {
+        Self { running: JoinSet::new(), attempts: HashMap::new(), active: HashSet::new(), slots: Arc::new(Semaphore::new(DOWNLOADS_AT_ONCE)) }
+    }
+
+    fn start(&mut self, cloud: &Arc<dyn CloudFiles>, files: &[SetupFile]) {
+        for file in files {
+            let attempts = self.attempts.get(&file.path).copied().unwrap_or(0);
+            if attempts >= FETCH_ATTEMPTS || !self.active.insert(file.path.clone()) {
+                continue;
+            }
+            self.attempts.insert(file.path.clone(), attempts + 1);
+            let (cloud, slots, path) = (cloud.clone(), self.slots.clone(), file.path.clone());
+            let pause = if attempts == 0 { Duration::ZERO } else { Duration::from_secs(1 << (attempts - 1)) };
+            self.running.spawn(async move {
+                tokio::time::sleep(pause).await;
+                let _slot = slots.acquire_owned().await;
+                let result = cloud.fetch(path.clone()).await;
+                (path, result)
+            });
         }
-        while running.len() < slots {
-            let Some(file) = queue.next() else { break };
-            if let Ok(child) = command(file).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-                running.push(child);
+    }
+
+    fn collect_ended(&mut self) {
+        while let Some(ended) = self.running.try_join_next() {
+            let Ok((path, result)) = ended else { continue };
+            if let Err(error) = result {
+                tracing::warn!(path = %path.display(), error, "A setup file did not download from the cloud.");
+            }
+            self.active.remove(&path);
+        }
+    }
+
+    fn gave_up(&self, file: &SetupFile) -> bool {
+        !self.active.contains(&file.path) && self.attempts.get(&file.path).is_some_and(|attempts| *attempts >= FETCH_ATTEMPTS)
+    }
+}
+
+pub async fn prepare(
+    folders: &StartFolders,
+    cloud: Arc<dyn CloudFiles>,
+    limits: Limits,
+    on_wait: &(dyn Fn(String) + Send + Sync),
+) -> Result<Vec<PathBuf>, String> {
+    let mut missing = cloud.missing(folders).await;
+    if missing.is_empty() {
+        return Ok(Vec::new());
+    }
+    let started = Instant::now();
+    let mut downloads = Downloads::new();
+    let mut told = false;
+    loop {
+        downloads.start(&cloud, &missing);
+        tokio::time::sleep(limits.poll).await;
+        downloads.collect_ended();
+        let waiting = missing.len();
+        missing = cloud.still_missing(missing).await;
+        if missing.len() < waiting && missing.iter().all(|file| file.need == Need::Optional) {
+            for file in cloud.missing(folders).await {
+                if !missing.iter().any(|known| known.path == file.path) {
+                    missing.push(file);
+                }
             }
         }
-        if running.is_empty() {
-            return;
+        if missing.is_empty() {
+            return Ok(Vec::new());
         }
-        std::thread::sleep(Duration::from_millis(20));
+        let waited = started.elapsed();
+        let required = missing.iter().any(|file| file.need == Need::Required);
+        let hopeless = missing.iter().filter(|file| !required || file.need == Need::Required).all(|file| downloads.gave_up(file));
+        if hopeless || waited >= if required { limits.required } else { limits.optional } {
+            let left = |need: Need| missing.iter().filter(|file| file.need == need).map(|file| file.path.clone()).collect::<Vec<_>>();
+            return if required {
+                Err(text_for("error.provider.claudeCloudFiles", &left(Need::Required), folders.cwd.as_deref()))
+            } else {
+                Ok(left(Need::Optional))
+            };
+        }
+        if !told && waited >= limits.notice_after {
+            told = true;
+            on_wait(source_text("status.provider.claudeCloudFilesDownloading", &[("files", files_text(missing.len()))]));
+        }
     }
-    for child in &mut running {
-        let _ = child.kill();
-        let _ = child.wait();
+}
+
+pub fn folders_of_plan(plan: &crate::spawn_plan::SpawnPlan) -> StartFolders {
+    let sources = plan.args.iter().find_map(|arg| arg.strip_prefix("--setting-sources="));
+    let has = |name: &str| sources.is_none_or(|sources| sources.split(',').any(|source| source == name));
+    let variable = |name: &str| plan.env.iter().find(|(key, value)| key == name && !value.is_empty()).map(|(_, value)| PathBuf::from(value));
+    StartFolders {
+        cwd: plan.cwd.as_ref().map(PathBuf::from),
+        added: plan.args.iter().filter_map(|arg| arg.strip_prefix("--add-dir=")).map(PathBuf::from).collect(),
+        config_directory: variable("CLAUDE_CONFIG_DIR").or_else(|| variable("HOME").map(|home| home.join(".claude"))),
+        excluded: Vec::new(),
+        project: has("project") || has("local"),
+        user: has("user"),
+        all_required: false,
     }
 }
 
-/// Asks the system to download the files (a helper reads each one).
-pub fn download(files: &[PathBuf], limit: Duration) {
-    run_helpers(files, limit, SLOTS, &|file| {
-        let mut command = Command::new("/bin/cat");
-        command.arg(file);
-        command
-    });
+pub async fn prepare_plan(plan: &crate::spawn_plan::SpawnPlan, launch: &crate::launch::Launch) -> Result<Vec<PathBuf>, String> {
+    let mut folders = folders_of_plan(plan);
+    folders.all_required = *launch != crate::launch::Launch::Direct;
+    prepare(&folders, Arc::new(SystemCloud), Limits::default(), &|_| {}).await
 }
 
-/// The text of a refused start.
-pub fn message(files: &[PathBuf]) -> String {
-    let home = codebot_runtime::folder_access::home_dir();
-    let folder = files
-        .first()
-        .and_then(|file| file.ancestors().find(|a| a.file_name().is_some_and(|n| n == ".claude")).or_else(|| file.parent()))
-        .map(|dir| codebot_runtime::folder_access::display_path(&dir.to_string_lossy(), home.as_deref()))
-        .unwrap_or_default();
-    format!(
-        "Claude can't start: {} setup file(s) in {folder} are only in the cloud, and they did not download in time. Connect to the network, or keep this folder downloaded, then send the message again.",
-        files.len()
-    )
+pub struct SystemCloud;
+
+type FetchResult = Option<Result<(), String>>;
+
+static FETCHES: LazyLock<Mutex<HashMap<PathBuf, watch::Receiver<FetchResult>>>> = LazyLock::new(Mutex::default);
+
+fn fetches() -> std::sync::MutexGuard<'static, HashMap<PathBuf, watch::Receiver<FetchResult>>> {
+    FETCHES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `Ok` when all setup files are local (or become local within `limit`), else the text for the user.
-pub fn ensure_local(folders: &[PathBuf], probe: &dyn Fn(&Path) -> bool, fetch: &dyn Fn(&[PathBuf]), ) -> Result<(), String> {
-    let missing = online_only_config(folders, probe);
-    if missing.is_empty() {
-        return Ok(());
+async fn without_downloads<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (send, answer) = oneshot::channel();
+    std::thread::Builder::new()
+        .name("codebot-cloud-scan".into())
+        .spawn(move || {
+            platform::set_thread_downloads(false);
+            let _ = send.send(work());
+        })
+        .ok()?;
+    tokio::time::timeout(SCAN_LIMIT, answer).await.ok()?.ok()
+}
+
+#[async_trait]
+impl CloudFiles for SystemCloud {
+    async fn missing(&self, folders: &StartFolders) -> Vec<SetupFile> {
+        if !cfg!(target_os = "macos") {
+            return Vec::new();
+        }
+        let folders = folders.clone();
+        without_downloads(move || online_only_files(&folders, &platform::is_online_only)).await.unwrap_or_default()
     }
-    fetch(&missing);
-    let still: Vec<PathBuf> = missing.into_iter().filter(|file| probe(file)).collect();
-    if still.is_empty() { Ok(()) } else { Err(message(&still)) }
+
+    async fn still_missing(&self, files: Vec<SetupFile>) -> Vec<SetupFile> {
+        let known = files.clone();
+        without_downloads(move || files.into_iter().filter(|file| platform::is_online_only(&file.path)).collect()).await.unwrap_or(known)
+    }
+
+    async fn fetch(&self, path: PathBuf) -> Result<(), String> {
+        let mut result = {
+            let mut fetches = fetches();
+            match fetches.get(&path) {
+                Some(running) => running.clone(),
+                None => {
+                    let (send, result) = watch::channel(None);
+                    let file = path.clone();
+                    std::thread::Builder::new()
+                        .name("codebot-cloud-download".into())
+                        .spawn(move || {
+                            platform::set_thread_downloads(true);
+                            let outcome = platform::download(&file);
+                            crate::cloud_config::fetches().remove(&file);
+                            let _ = send.send(Some(outcome));
+                        })
+                        .map_err(|error| error.to_string())?;
+                    fetches.insert(path, result.clone());
+                    result
+                }
+            }
+        };
+        let outcome = result.wait_for(Option::is_some).await.map_err(|_| "The download stopped.".to_string())?;
+        outcome.clone().unwrap_or(Ok(()))
+    }
 }
 
-/// [`ensure_local`] with the real probe and download.
-pub fn ensure_local_real(folders: &[PathBuf]) -> Result<(), String> {
-    ensure_local(folders, &is_online_only, &|files| download(files, DOWNLOAD_LIMIT))
+#[cfg(target_os = "macos")]
+pub(crate) mod platform {
+    use objc2::rc::{Retained, autoreleasepool};
+    use objc2_foundation::{NSError, NSFileCoordinator, NSFileCoordinatorReadingOptions, NSFileManager, NSString, NSURL};
+    use std::cell::RefCell;
+    use std::ffi::c_int;
+    use std::path::Path;
+    use std::ptr::NonNull;
+
+    const SF_DATALESS: u32 = 0x4000_0000;
+    const EDEADLK: i32 = 11;
+    const MATERIALIZE_DATALESS_FILES: c_int = 3;
+    const SCOPE_PROCESS: c_int = 0;
+    const SCOPE_THREAD: c_int = 1;
+    const MATERIALIZE_OFF: c_int = 1;
+    const MATERIALIZE_ON: c_int = 2;
+
+    #[allow(unsafe_code)]
+    unsafe extern "C" {
+        fn setiopolicy_np(iotype: c_int, scope: c_int, policy: c_int) -> c_int;
+    }
+
+    #[allow(unsafe_code)]
+    fn set_downloads(scope: c_int, on: bool) -> c_int {
+        unsafe { setiopolicy_np(MATERIALIZE_DATALESS_FILES, scope, if on { MATERIALIZE_ON } else { MATERIALIZE_OFF }) }
+    }
+
+    pub fn set_thread_downloads(on: bool) {
+        if set_downloads(SCOPE_THREAD, on) != 0 {
+            tracing::warn!("The system did not take the cloud download policy of a thread.");
+        }
+    }
+
+    pub fn refuse_process_downloads() -> std::io::Result<()> {
+        if set_downloads(SCOPE_PROCESS, false) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    }
+
+    pub fn is_online_only(path: &Path) -> bool {
+        use std::os::macos::fs::MetadataExt;
+        let blocked = |read: std::io::Result<std::fs::Metadata>| match read {
+            Ok(meta) => meta.st_flags() & SF_DATALESS != 0,
+            Err(error) => error.raw_os_error() == Some(EDEADLK),
+        };
+        blocked(std::fs::symlink_metadata(path)) || blocked(std::fs::metadata(path))
+    }
+
+    fn read(path: &Path) -> Result<(), String> {
+        let read = if path.is_dir() {
+            std::fs::read_dir(path).map(|entries| entries.for_each(drop))
+        } else {
+            std::fs::File::open(path).and_then(|mut file| std::io::copy(&mut file, &mut std::io::sink())).map(drop)
+        };
+        read.map_err(|error| error.to_string())
+    }
+
+    fn coordinated_read(url: &NSURL, path: &Path) -> Result<(), String> {
+        let outcome = RefCell::new(None);
+        let reader = |_: NonNull<NSURL>| {
+            outcome.replace(Some(read(path)));
+        };
+        let block = block2::StackBlock::new(reader);
+        let mut refused: Option<Retained<NSError>> = None;
+        NSFileCoordinator::new().coordinateReadingItemAtURL_options_error_byAccessor(
+            url,
+            NSFileCoordinatorReadingOptions::empty(),
+            Some(&mut refused),
+            &block,
+        );
+        if let Some(error) = refused {
+            return Err(error.localizedDescription().to_string());
+        }
+        outcome.take().unwrap_or_else(|| Err("The system did not open the file.".to_string()))
+    }
+
+    pub fn download(path: &Path) -> Result<(), String> {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if path.is_dir() {
+            return read(&path);
+        }
+        autoreleasepool(|_| {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+            let manager = NSFileManager::defaultManager();
+            if manager.isUbiquitousItemAtURL(&url)
+                && let Err(error) = manager.startDownloadingUbiquitousItemAtURL_error(&url)
+            {
+                tracing::warn!(path = %path.display(), error = %error.localizedDescription(), "iCloud did not start a download.");
+            }
+            coordinated_read(&url, &path)
+        })
+    }
 }
 
-/// The check for a start plan: its working folder and its added folders. Runs off the async threads, with a total limit.
-pub async fn check_plan(plan: &crate::spawn_plan::SpawnPlan) -> Result<(), String> {
-    let folders: Vec<PathBuf> = plan
-        .cwd
-        .iter()
-        .cloned()
-        .chain(plan.args.iter().filter_map(|arg| arg.strip_prefix("--add-dir=").map(str::to_string)))
-        .map(PathBuf::from)
-        .collect();
-    let checked = tokio::task::spawn_blocking(move || ensure_local_real(&folders));
-    match tokio::time::timeout(Duration::from_secs(20), checked).await {
-        Ok(Ok(result)) => result,
-        _ => Ok(()),
+#[cfg(not(target_os = "macos"))]
+pub(crate) mod platform {
+    use std::path::Path;
+
+    pub fn set_thread_downloads(_on: bool) {}
+
+    pub fn is_online_only(_path: &Path) -> bool {
+        false
+    }
+
+    pub fn download(_path: &Path) -> Result<(), String> {
+        Ok(())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-    use std::collections::HashSet;
-
-    fn tree() -> (tempfile::TempDir, PathBuf) {
-        let root = tempfile::tempdir().unwrap();
-        let project = root.path().join("Applications/Project");
-        std::fs::create_dir_all(&project).unwrap();
-        std::fs::create_dir_all(root.path().join("Applications/.claude/agents")).unwrap();
-        std::fs::write(root.path().join("Applications/.claude/agents/a.md"), "x").unwrap();
-        (root, project)
-    }
-
-    #[test]
-    fn a_parent_file_that_stays_online_only_fails_fast_with_the_folder() {
-        let (root, project) = tree();
-        let file = root.path().join("Applications/.claude/agents/a.md");
-        let started = Instant::now();
-        let error = ensure_local(&[project], &|p| p == file, &|_| {}).unwrap_err();
-        assert!(error.contains(".claude") && error.contains("only in the cloud"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(2));
-    }
-
-    #[test]
-    fn a_file_that_downloads_in_time_lets_the_start_go_on() {
-        let (root, project) = tree();
-        let file = root.path().join("Applications/.claude/agents/a.md");
-        let local = RefCell::new(HashSet::new());
-        let probe = |p: &Path| p == file && !local.borrow().contains(p);
-        ensure_local(&[project], &probe, &|files| local.borrow_mut().extend(files.iter().cloned())).unwrap();
-    }
-
-    #[test]
-    fn a_local_project_asks_for_no_download() {
-        let (_root, project) = tree();
-        ensure_local(&[project], &|_| false, &|_| panic!("no download")).unwrap();
-    }
-
-    #[test]
-    fn more_than_200_files_all_download() {
-        let dir = tempfile::tempdir().unwrap();
-        let files: Vec<PathBuf> = (0..350).map(|i| dir.path().join(format!("f{i}"))).collect();
-        run_helpers(&files, Duration::from_secs(20), SLOTS, &|file| {
-            let mut c = Command::new("/usr/bin/touch");
-            c.arg(format!("{}.done", file.display()));
-            c
-        });
-        assert!(files.iter().all(|f| PathBuf::from(format!("{}.done", f.display())).exists()));
-    }
-
-    #[test]
-    fn one_blocked_file_does_not_stop_the_others_and_ends_at_the_limit() {
-        let dir = tempfile::tempdir().unwrap();
-        let files: Vec<PathBuf> = (0..40).map(|i| dir.path().join(format!("f{i}"))).collect();
-        let started = Instant::now();
-        run_helpers(&files, Duration::from_secs(2), SLOTS, &|file| {
-            let mut c = Command::new("/bin/sh");
-            if file.ends_with("f3") {
-                c.args(["-c", "sleep 30"]);
-            } else {
-                c.arg("-c").arg(format!("touch '{}.done'", file.display()));
-            }
-            c
-        });
-        assert!(started.elapsed() < Duration::from_secs(4));
-        for f in files.iter().filter(|f| !f.ends_with("f3")) {
-            assert!(PathBuf::from(format!("{}.done", f.display())).exists(), "{f:?}");
-        }
-    }
-
-    #[test]
-    fn a_skill_asset_does_not_block_but_a_skill_file_does() {
-        let (root, project) = tree();
-        let skill = root.path().join("Applications/.claude/skills/x");
-        std::fs::create_dir_all(skill.join("assets")).unwrap();
-        std::fs::write(skill.join("SKILL.md"), "x").unwrap();
-        std::fs::write(skill.join("assets/big.bin"), "x").unwrap();
-        let asset = skill.join("assets/big.bin");
-        ensure_local(&[project.clone()], &|p| p == asset, &|_| panic!("asset must not block")).unwrap();
-        let md = skill.join("SKILL.md");
-        assert!(ensure_local(&[project], &|p| p == md, &|_| {}).is_err());
-    }
-
-    #[test]
-    fn a_large_unrelated_folder_does_not_hide_a_blocking_file() {
-        let (root, project) = tree();
-        let other = root.path().join("Applications/.claude/projects");
-        std::fs::create_dir_all(&other).unwrap();
-        for i in 0..6000 {
-            std::fs::write(other.join(format!("t{i}.jsonl")), "x").unwrap();
-        }
-        let file = root.path().join("Applications/.claude/agents/a.md");
-        assert_eq!(online_only_config(&[project], &|p| p == file), vec![file]);
-    }
-
-    #[test]
-    fn an_import_of_a_memory_file_blocks() {
-        let (root, project) = tree();
-        std::fs::write(project.join("CLAUDE.md"), "see @docs/rules.md please").unwrap();
-        let imported = project.join("docs/rules.md");
-        assert_eq!(online_only_config(&[project], &|p| p == imported), vec![imported]);
-        let _ = root;
-    }
-
-    #[test]
-    fn the_download_helper_is_killed_at_the_limit() {
-        let started = Instant::now();
-        // `/bin/cat` of a fifo blocks like a read of an online-only file.
-        let dir = tempfile::tempdir().unwrap();
-        let fifo = dir.path().join("f");
-        assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
-        download(&[fifo], Duration::from_millis(300));
-        assert!(started.elapsed() < Duration::from_secs(3));
-    }
-}
+#[path = "cloud_config_tests.rs"]
+mod tests;

@@ -13,6 +13,7 @@ pub mod query;
 pub mod texts;
 mod turn;
 
+use crate::cloud_config::{self, CloudFiles, StartFolders, SystemCloud};
 use crate::launch::Launch;
 use crate::slash::{ClaudeSessionCommands, HostPlugins};
 use crate::spawn_plan::{self, J};
@@ -122,6 +123,12 @@ pub trait ClaudeHost: Send + Sync {
     }
     async fn agent_launch_path(&self) -> Option<String> {
         None
+    }
+    fn cloud_files(&self) -> Arc<dyn CloudFiles> {
+        Arc::new(SystemCloud)
+    }
+    fn cloud_limits(&self) -> cloud_config::Limits {
+        cloud_config::Limits::default()
     }
     fn redactor(&self) -> Redactor {
         Redactor::new()
@@ -375,6 +382,8 @@ pub(crate) struct Runtime {
     /// The folder lock of the thread (`lockPlan.context`), `None` without a lock.
     pub lock_gate: Option<Arc<lock_gate::LockGate>>,
     pub command_time: command_time::Limits,
+    pub cloud_files_note: Option<String>,
+    pub cloud_files_arrived: bool,
 }
 
 pub(crate) struct State {
@@ -1105,8 +1114,37 @@ impl ClaudeAgentClient {
         }
     }
 
+    async fn download_setup_files(&self, thread_id: &str, config: &ThreadConfig, container: bool) -> Result<Vec<PathBuf>, ClaudeFailure> {
+        let host = &self.inner.host;
+        let user_setup = !config.profile_generation && config.private_temporary_folder().is_none() && host.user_setup();
+        let sources = options::setting_sources(config, user_setup);
+        let cwd = PathBuf::from(&config.cwd);
+        let mut excluded: Vec<PathBuf> = config.excluded_instruction_files.iter().map(|file| cwd.join(file)).collect();
+        if !user_setup {
+            let own = host.os_home().join(".claude");
+            excluded.extend(["CLAUDE.md", "rules"].map(|name| own.join(name)));
+        }
+        let folders = StartFolders {
+            added: options::sdk_directories(config, &sources).iter().map(PathBuf::from).collect(),
+            cwd: Some(cwd),
+            config_directory: Some(self.inner.config_directory()),
+            excluded,
+            project: sources.contains(&"project"),
+            user: user_setup,
+            all_required: container,
+        };
+        let tell = |message: String| {
+            if let Some(agent) = config.agent_id.as_ref().filter(|_| !config.profile_generation) {
+                self.inner.emitter.notify("warning", json!({"threadId": thread_id, "agentId": agent, "message": message}));
+            }
+        };
+        cloud_config::prepare(&folders, host.cloud_files(), host.cloud_limits(), &tell).await.map_err(other)
+    }
+
     async fn start_thread(&self, thread_id: &str, config: ThreadConfig, resume: bool) -> Result<(), ClaudeFailure> {
         let lock = self.lock_plan(&config).await?;
+        let container = lock.as_ref().is_some_and(|plan| plan.container.is_some());
+        let skipped = self.download_setup_files(thread_id, &config, container).await?;
         let plan = self.thread_plan(thread_id, &config, resume, lock.as_ref()).await;
         let spawn = spawn_plan::plan(&plan.options, &plan.process_env).map_err(other)?;
         if !self.running() {
@@ -1116,7 +1154,7 @@ impl ClaudeAgentClient {
             Some(container) => Launch::Container(container),
             None => Launch::Direct,
         };
-        let (query, outputs) = Query::start(spawn, launch);
+        let (query, outputs) = Query::start_prepared(spawn, launch, !skipped.is_empty());
         if !resume {
             // A new session counts as started only when Claude answers `initialize`. A failed start must not
             // leave a session id that the app saves and resumes later ("No conversation found").
@@ -1173,6 +1211,8 @@ impl ClaudeAgentClient {
                 host_plugins: plan.host_plugins,
                 lock_gate: lock.map(|plan| plan.gate),
                 command_time: plan.command_time,
+                cloud_files_note: (!skipped.is_empty()).then(|| cloud_config::skipped_text(&skipped, Some(Path::new(&config.cwd)))),
+                cloud_files_arrived: false,
                 config,
             };
             state.released.remove(thread_id);
@@ -1182,6 +1222,9 @@ impl ClaudeAgentClient {
         let id = thread_id.to_string();
         tokio::spawn(turn::consume(inner, id.clone(), serial, outputs));
         tokio::spawn(idle_release::watch(self.inner.clone(), id.clone(), serial));
+        if !skipped.is_empty() {
+            tokio::spawn(idle_release::watch_cloud_files(self.inner.clone(), id.clone(), serial, skipped));
+        }
         if !profile_generation {
             let inner = self.inner.clone();
             tokio::spawn(async move {
@@ -1293,6 +1336,9 @@ impl ClaudeAgentClient {
             return Err(turn_active_error(turn));
         }
         turn::begin_turn(&inner.emitter, runtime, &turn_id, false);
+        if let Some(note) = runtime.cloud_files_note.take() {
+            inner.emitter.notify("warning", json!({"threadId": thread_id, "turnId": turn_id, "message": note}));
+        }
         let context = state.turn_context.take(thread_id, text.starts_with('/'), &state.redactor);
         take_prompt(&runtime.prompt_ids, &turn_id);
         let content = if context.is_empty() {

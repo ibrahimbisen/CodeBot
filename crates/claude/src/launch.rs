@@ -62,6 +62,7 @@ pub struct ProcessCommand {
     pub windows_verbatim: bool,
     pub own_group: bool,
     pub tree_kill: bool,
+    pub refuse_cloud_downloads: bool,
 }
 
 impl ProcessCommand {
@@ -90,6 +91,7 @@ pub fn process_command(plan: &SpawnPlan, launch: &Launch, platform: Platform, co
                 windows_verbatim: target.windows_verbatim,
                 own_group: platform != Platform::Windows,
                 tree_kill: platform == Platform::Windows,
+                refuse_cloud_downloads: false,
             }
         }
         Launch::Container(container) => {
@@ -104,6 +106,7 @@ pub fn process_command(plan: &SpawnPlan, launch: &Launch, platform: Platform, co
                 windows_verbatim: false,
                 own_group: false,
                 tree_kill: false,
+                refuse_cloud_downloads: false,
             }
         }
     }
