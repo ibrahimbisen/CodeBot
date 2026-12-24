@@ -4,11 +4,12 @@ import {
   dragPoint,
   dragPointScale,
   dropPayload,
+  droppedEntries,
+  droppedFile,
   droppedPaths,
   fileIds,
   filesForPaths,
   installDropPaths,
-  pathKinds,
 } from "./drop-paths";
 import { webUtils } from "./electron-shim";
 
@@ -78,10 +79,37 @@ describe("dropped file paths in the Tauri shell", () => {
     }
   });
 
-  it("reads the shell's folder answer only when it has one flag per dropped path", () => {
-    expect(pathKinds([true, false], 2)).toEqual([true, false]);
-    for (const value of [null, "x", [true], [true, false, true], [true, "false"], [1, 0], { 0: true, length: 1 }])
-      expect(pathKinds(value, 2)).toBeNull();
+  it("reads the shell's answer about the dropped paths only when it has one entry per path", () => {
+    const folder = { folder: true, size: null };
+    const file = { folder: false, size: 12 };
+    expect(droppedEntries([folder, file], 2)).toEqual([folder, file]);
+    for (const value of [null, "x", [folder], [folder, file, folder], [folder, true], [folder, { size: 1 }]])
+      expect(droppedEntries(value, 2)).toBeNull();
+  });
+
+  it("gives a dropped file its type, size and content", async () => {
+    const read = vi.fn(() => Promise.resolve(new TextEncoder().encode("hello").buffer));
+    const small = await droppedFile("/a/pic.png", { folder: false, size: 5 }, true, read);
+    expect([small.name, small.type, small.size, await small.text()]).toEqual(["pic.png", "image/png", 5, "hello"]);
+    expect(read).toHaveBeenCalledTimes(1);
+
+    const big = await droppedFile("/a/film.mp4", { folder: false, size: 5 }, false, read);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect([big.name, big.type, big.size, await big.text()]).toEqual(["film.mp4", "video/mp4", 5, "hello"]);
+    expect((await big.arrayBuffer()).byteLength).toBe(5);
+    expect(read).toHaveBeenLastCalledWith("/a/film.mp4");
+  });
+
+  it("does not make a file that cannot be read look like an empty file", async () => {
+    const read = () => Promise.reject(new Error("no permission"));
+    for (const entry of [undefined, { folder: false, size: null }, { folder: false, size: 5 }])
+      for (const early of [true, false])
+        await expect((await droppedFile("/a/b.txt", entry, early, read)).arrayBuffer()).rejects.toThrow(
+          "no permission",
+        );
+    const empty = await droppedFile("/a/empty.txt", { folder: false, size: 0 }, true, read);
+    expect((await empty.arrayBuffer()).byteLength).toBe(0);
+    expect((await droppedFile("/a/folder", { folder: true, size: null }, false, read)).size).toBe(0);
   });
 
   it("does not listen for drops without the webview label or outside Tauri", () => {
