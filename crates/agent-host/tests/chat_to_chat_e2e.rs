@@ -92,6 +92,8 @@ pub struct Log {
     slow_start: AtomicBool,
     /// The provider tells when it compacts a session.
     tells_compactions: AtomicBool,
+    /// The steps of the plan and the answer (or none) of each next turn.
+    plans: Mutex<Vec<(Value, &'static str)>>,
     next_call: AtomicU64,
     next_turn: AtomicU64,
     next_thread: AtomicU64,
@@ -161,10 +163,20 @@ impl FakeCodex {
                 note("turn/subagents/updated", json!({ "threadId": thread, "turnId": turn, "subagents": subagents }));
                 return;
             }
-            let item = |text: &str| json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": format!("msg_{turn}"), "text": text } });
-            note("item/started", item(""));
-            note("item/agentMessage/delta", json!({ "threadId": thread, "turnId": turn, "itemId": format!("msg_{turn}"), "delta": "hello" }));
-            note("item/completed", item("hello"));
+            let planned = {
+                let mut plans = lock(&log.plans);
+                (!plans.is_empty()).then(|| plans.remove(0))
+            };
+            let said = planned.as_ref().map_or("hello", |(_, said)| *said);
+            if let Some((steps, _)) = planned {
+                note("turn/plan/updated", json!({ "threadId": thread, "turnId": turn, "plan": steps }));
+            }
+            if !said.is_empty() {
+                let item = |text: &str| json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": format!("msg_{turn}"), "text": text } });
+                note("item/started", item(""));
+                note("item/agentMessage/delta", json!({ "threadId": thread, "turnId": turn, "itemId": format!("msg_{turn}"), "delta": said }));
+                note("item/completed", item(said));
+            }
             note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "completed" } }));
         });
     }
@@ -1300,6 +1312,73 @@ async fn a_chat_that_waits_starts_after_the_limit_is_higher() {
     assert!(turns_with_any(&factory.log, "count the files").is_empty(), "two chats work with a limit of one");
     limit.store(2, Ordering::SeqCst);
     until("the waiting chat starts", || !turns_with_any(&factory.log, "count the files").is_empty()).await;
+}
+
+fn plan(steps: &[(&str, &str)]) -> Value {
+    steps.iter().map(|(step, status)| json!({ "step": step, "status": status })).collect()
+}
+
+/// Sends `text` and waits until the chat ends on `last`; the texts after the message.
+async fn chat_until(client: &mut Client, text: &str, last: &str) -> Vec<String> {
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": text })).await.expect("queued");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+        let messages = conversation["messages"].as_array().into_iter().flatten();
+        let texts = messages.filter_map(|message| message["text"].as_str()).skip_while(|shown| *shown != text).skip(1);
+        let shown: Vec<String> = texts.map(str::to_string).collect();
+        if conversation["activeTurnId"].is_null() && shown.last().is_some_and(|text| text == last) {
+            return shown;
+        }
+        assert!(Instant::now() < deadline, "the chat does not end on \"{last}\": {shown:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+const NOTE: &str = "CodeBot note, not a message from the user";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_goes_on_by_itself_while_its_plan_has_open_steps() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let earlier = lock(&factory.log.turns).len();
+    lock(&factory.log.plans).extend([
+        (plan(&[("Write the code", "completed"), ("Run the tests", "pending")]), "The code is written."),
+        (plan(&[("Write the code", "completed"), ("Run the tests", "completed")]), "The tests pass."),
+    ]);
+    let shown = chat_until(&mut client, "Build it.", "The tests pass.").await;
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let turns = lock(&factory.log.turns)[earlier..].to_vec();
+    assert_eq!(turns.len(), 2, "{turns:?}");
+    assert_eq!(turns[0].0, turns[1].0, "the agent goes on in the same session");
+    assert!(turns[1].2.contains(NOTE) && turns[1].2.contains("[pending] Run the tests"), "{}", turns[1].2);
+    assert!(!turns[1].2.contains("Write the code"), "{}", turns[1].2);
+    assert!(shown.iter().any(|text| text == "The code is written."), "{shown:?}");
+    assert!(!shown.iter().any(|text| text.contains(NOTE) || text.contains("stopped")), "{shown:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_whose_plan_does_not_move_stops_and_says_so() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let earlier = lock(&factory.log.turns).len();
+    let stuck = plan(&[("Read", "completed"), ("Fix", "inProgress")]);
+    lock(&factory.log.plans).extend([(stuck.clone(), ""), (stuck.clone(), ""), (stuck, "")]);
+    chat_until(&mut client, "Fix it.", "The agent stopped with open steps in its plan. Send a message to continue.").await;
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let turns = lock(&factory.log.turns)[earlier..].to_vec();
+    assert_eq!(turns.len(), 2, "{turns:?}");
+    assert!(turns[1].2.contains("[in progress] Fix"), "{}", turns[1].2);
 }
 
 async fn turn_runs(client: &mut Client) -> String {
