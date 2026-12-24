@@ -756,6 +756,11 @@ impl ProviderRuntime {
         lock(&self.sign_ins.codex).clone()
     }
 
+    /// A sign-in of the provider runs.
+    pub(super) fn signs_in(&self, provider: &str) -> bool {
+        self.cli_login(provider).is_some() || (provider == "codex" && self.codex_login().is_some())
+    }
+
     fn cli_login(&self, provider: &str) -> Option<Arc<CliLogin>> {
         lock(&self.sign_ins.cli).get(provider).cloned()
     }

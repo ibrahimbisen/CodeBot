@@ -1,15 +1,24 @@
 //! Secure authentication of the agents' tabs (`BrowserHost.prepareSecret` and the hosted-page route
 //! `prepareHostedSecret` of `src/backend/browser-rust-pages.ts`). The agent names the fields; the app types the secret
 //! into them. The secret goes only in the arguments of host calls: never in a snapshot, a log or an error text.
-//!
-//! Not here: the hidden password field of a split sign-in form (such a form is not "fillable": the person types), and
-//! the wait for the next page that the TS does with its window events (a poll of the address instead).
+use super::protection::{CONNECTED_SAME_SITE, VIEW_CHANGED};
 use super::text::{AppError, AppResult};
 use super::{BrowserApp, lock};
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::collections::{HashMap, HashSet};
+use std::sync::Weak;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+const STEP_LIMIT: Duration = Duration::from_secs(10);
+const NEXT_PAGE_LIMIT: Duration = Duration::from_secs(5);
+const NEXT_PAGE_POLL: Duration = Duration::from_millis(50);
+const RELOAD_MS: u64 = 10_000;
+const PAGE_CHANGED: &str = "Authentication page changed.";
+const TARGET_CHANGED: &str = "Authentication target changed.";
+const SUBMIT_TIMED_OUT: &str = "Authentication submission timed out.";
+const RELOAD_TIMED_OUT: &str = "Authentication page reload timed out.";
+const EXPIRED: &str = "Authentication request expired.";
 
 /// `SECRET_FINGERPRINT_FIELDS`: the fields that must not change between the target check and the write.
 const FINGERPRINT: &str = r#"function() { return JSON.stringify([this.localName, this.type, this.id, this.name, this.getAttribute('autocomplete'), this.getAttribute('aria-label'), this.form?.action, this.form?.method, [...(this.form?.elements ?? [])].some((element) => element.hasAttribute('formmethod') && element.getAttribute('formmethod').trim().toLowerCase() !== 'post')]); }"#;
@@ -28,7 +37,22 @@ const KIND: &str = r#"function() {
   const shown = (element) => element.checkVisibility({ visibilityProperty: true });
   const formInputs = [...(this.form?.elements ?? [])].filter((element) => element.localName === 'input' && element !== this);
   const hiddenPassword = this.type === 'password' && !shown(this) && formInputs.some((element) => ['text', 'email', 'tel'].includes(element.type) && !element.disabled && !element.readOnly && shown(element)) && !formInputs.some((element) => element.type === 'password' && shown(element));
-  return { password: this.type === 'password' || (this.type === 'text' && !['', 'none'].includes(getComputedStyle(this).getPropertyValue('-webkit-text-security'))), oneTimeCode, hiddenPassword };
+  return { password: this.type === 'password' || (this.type === 'text' && !['', 'none'].includes(getComputedStyle(this).getPropertyValue('-webkit-text-security'))), oneTimeCode, hiddenPassword, network: performance.getEntriesByType('navigation')[0]?.workerStart === 0 };
+}"#;
+
+const HIDDEN_PASSWORD: &str = r#"function() {
+  const shown = (element) => element.checkVisibility({ visibilityProperty: true });
+  if (this.localName !== 'input' || this.type !== 'text' || !shown(this)) return null;
+  const passwords = [...(this.form?.elements ?? [])].filter((element) => element.localName === 'input' && element.type === 'password');
+  const [password] = passwords;
+  return passwords.length === 1 && !shown(password) && !password.disabled && !password.readOnly ? password : null;
+}"#;
+
+const WRITE_HIDDEN: &str = r#"function(origin, text) {
+  if (!this.isConnected || this.ownerDocument !== document || location.origin !== origin || this.disabled || this.readOnly || this.type !== 'password') throw new Error('Authentication target changed.');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(this, text);
+  this.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText' }));
+  if (this.value !== text) throw new Error('Authentication field did not keep the value.');
 }"#;
 
 /// `SECRET_ENTER_VALID_FUNCTION`.
@@ -80,21 +104,72 @@ const SCAN: &str = r#"function(secret) {
   return walk(document);
 }"#;
 
+struct SecretField {
+    target: Value,
+    fingerprint: String,
+    hidden: bool,
+}
+
+struct SecretForm {
+    origin: String,
+    inputs: Vec<SecretField>,
+    button: Option<SecretField>,
+    kinds: Vec<Value>,
+    companion: Option<String>,
+    served_by_worker: bool,
+}
+
 /// A prepared secure input of one tab.
 pub(super) struct SecretEntry {
     tab_id: String,
-    origin: String,
     url: String,
     documents: u64,
-    inputs: Vec<Value>,
-    button: Option<Value>,
-    fingerprints: Vec<String>,
+    form: SecretForm,
     submission: String,
     method: String,
     confirmation: bool,
     with_code: bool,
     code_fields: usize,
     digits: u64,
+}
+
+impl SecretEntry {
+    fn values(&self, secret: &str, vault: bool, code: Option<&str>) -> AppResult<Vec<String>> {
+        let length = if vault && self.code_fields == 1 { 4..=12 } else { self.digits as usize..=self.digits as usize };
+        let digits = |text: &str| length.contains(&text.chars().count()) && text.chars().all(|c| c.is_ascii_digit());
+        if (self.method != "password" && !digits(secret)) || (self.with_code && (!vault || !code.is_some_and(digits))) {
+            return Err(AppError::new("Enter the requested number of digits."));
+        }
+        let spread = |value: &str| -> Vec<String> {
+            if self.code_fields == 1 { vec![value.to_string()] } else { value.chars().map(String::from).collect() }
+        };
+        if self.method != "password" {
+            return Ok(spread(secret));
+        }
+        let mut values = vec![secret.to_string()];
+        if self.confirmation {
+            values.push(secret.to_string());
+        } else if let Some(code) = code.filter(|_| self.with_code) {
+            values.extend(spread(code));
+        }
+        Ok(values)
+    }
+}
+
+struct SecretRun {
+    app: Weak<BrowserApp>,
+    tab_id: String,
+}
+
+impl Drop for SecretRun {
+    fn drop(&mut self) {
+        let Some(app) = self.app.upgrade() else { return };
+        if let Some(tab) = lock(&app.state).tab_mut(&self.tab_id) {
+            tab.secret_running = false;
+            tab.log.clear();
+        }
+        app.emit_changed();
+    }
 }
 
 /// The answer of `prepare_agent_secret` (`PreparedBrowserSecret`).
@@ -128,23 +203,31 @@ fn target_list(args: &Value) -> Vec<Value> {
 }
 
 impl BrowserApp {
-    async fn secret_call(&self, host_id: &str, target: &Value, declaration: &str, args: Vec<Value>) -> AppResult<Value> {
-        let params = json!({ "tabId": host_id, "target": target, "function": declaration, "args": args, "frameWorld": true });
-        Ok(self.host_call("nodeCall", params).await?["value"].clone())
+    async fn secret_call(&self, host_id: &str, target: &Value, declaration: &str, args: Value, extra: Value) -> AppResult<Value> {
+        let mut params = json!({ "tabId": host_id, "target": target, "function": declaration, "args": args, "frameWorld": true });
+        if let (Some(params), Value::Object(extra)) = (params.as_object_mut(), extra) {
+            params.extend(extra);
+        }
+        Ok(self.host_call("nodeCall", params).await?["value"].take())
+    }
+
+    async fn secret_print(&self, host_id: &str, target: &Value, extra: Value) -> Option<String> {
+        self.secret_call(host_id, target, FINGERPRINT, json!([]), extra).await.ok()?.as_str().map(str::to_string)
+    }
+
+    fn secret_page_ended(&self, entry: &SecretEntry) -> bool {
+        lock(&self.state).tab(&entry.tab_id).is_none_or(|tab| tab.documents != entry.documents)
+    }
+
+    fn secret_was_blocked(&self, entry: &SecretEntry) -> bool {
+        lock(&self.state).tab(&entry.tab_id).is_some_and(|tab| tab.secret_blocked)
     }
 
     /// `prepareSecret(params)`: checks the tab and the field targets, and keeps them for `submit_agent_secret`.
     pub async fn prepare_agent_secret(&self, thread_id: &str, owner_agent_id: Option<&str>, args: &Value) -> AppResult<PreparedAgentSecret> {
         let tab_id = args.get("tabId").and_then(Value::as_str).ok_or_else(|| AppError::new("tabId is required."))?.to_string();
-        {
-            let s = lock(&self.state);
-            let usable = s.tab(&tab_id).is_some_and(|tab| Self::tab_usable(tab, thread_id, owner_agent_id));
-            if !usable {
-                return Err(AppError::new(format!("Unknown browser tab: {tab_id}")));
-            }
-            if s.user_control.contains_key(&tab_id) {
-                return Err(AppError::new(format!("A person controls the browser tab {tab_id} now.")));
-            }
+        if let Some(dialog) = self.require_free_tab(thread_id, owner_agent_id, &tab_id)? {
+            return Err(AppError::new(dialog.refusal(thread_id, None)));
         }
         if lock(&self.secrets).values().any(|entry| entry.tab_id == tab_id) {
             return Err(AppError::new("Authentication is already active."));
@@ -160,7 +243,7 @@ impl BrowserApp {
             return Err(AppError::new("Authentication codes require 4\u{2013}12 digits."));
         }
         let count_wrong = if method == "password" {
-            digit_fields && (!login || targets.len() as u64 != digits + 1)
+            targets.is_empty() || (digit_fields && (!login || targets.len() as u64 != digits + 1))
         } else {
             targets.len() != 1 && targets.len() as u64 != digits
         };
@@ -175,87 +258,116 @@ impl BrowserApp {
                 format!("Invalid authentication targets: use one field target for the whole code, or {digits} digit field targets.")
             }));
         }
-        let (host_id, documents) = {
-            let s = lock(&self.state);
-            let tab = s.tab(&tab_id).ok_or_else(|| AppError::text("error.backend.browserTabNotFound", &[]))?;
-            (tab.host_id.clone(), tab.documents)
-        };
-        let Some(host_id) = host_id else { return Err(failed("The tab has no page.")) };
-        let url = self.host_call("url", json!({ "tabId": host_id })).await?["url"].as_str().unwrap_or_default().to_string();
-        let Some(page_origin) = web_origin(&url) else { return Err(AppError::new("Secure authentication requires HTTP or HTTPS.")) };
-        let mut all: Vec<Value> = targets.clone();
-        all.extend(submit_target.clone());
-        let mut origin = String::new();
-        let mut fingerprints = Vec::new();
-        let mut kinds: Vec<Value> = Vec::new();
-        for (index, target) in all.iter().enumerate() {
-            let input = index < targets.len();
-            let label = if input { if targets.len() == 1 { "The field target".to_string() } else { format!("Field target {}", index + 1) } } else { "submitTarget".to_string() };
-            let valid = self.secret_call(&host_id, target, TARGET, vec![json!(input)]).await.map_err(|e| failed(&format!("{label}: {}", e.message)))?;
-            let Some(valid) = valid.as_str().map(str::to_string) else {
-                return Err(failed(&if input {
-                    format!("{label} is not an enabled, editable password, text, tel, or number input of this page. Target the input itself, not its label or container.")
-                } else {
-                    format!("{label} is not on this page. Take a fresh snapshot and target the page's submit button.")
-                }));
-            };
-            if !origin.is_empty() && origin != valid {
-                return Err(failed(&format!("{label} is in another frame than the first field target. Target one form.")));
-            }
-            origin = valid;
-            let print = self.secret_call(&host_id, target, FINGERPRINT, vec![]).await.ok().and_then(|v| v.as_str().map(str::to_string));
-            let Some(print) = print else { return Err(failed(&format!("{label} is no longer available. Take a fresh snapshot."))) };
-            fingerprints.push(print);
-            if input {
-                kinds.push(self.secret_call(&host_id, target, KIND, vec![]).await.unwrap_or(Value::Null));
-            }
-        }
-        if origin != page_origin {
-            return Err(failed("The field target is in a frame of another site. Use browser takeover for this form."));
-        }
-        let flag = |kind: &Value, key: &str| kind.get(key) == Some(&json!(true));
-        let confirmation = method == "password" && targets.len() == 2 && kinds.get(1).is_some_and(|kind| flag(kind, "password"));
+        let lone_password = method == "password" && targets.len() == 1;
+        let tab = tab_id.as_str();
+        let (read_targets, read_button, read_submission) = (&targets, submit_target.as_ref(), submission.as_str());
+        let (url, documents, form, scripted) = self
+            .enqueue(tab, |host_id| async move {
+                let url = self.host_call("url", json!({ "tabId": host_id })).await?["url"].as_str().unwrap_or_default().to_string();
+                let Some(page) = web_origin(&url) else { return Err(AppError::new("Secure authentication requires HTTP or HTTPS.")) };
+                self.require_isolated(tab, &page)?;
+                self.discard_recording(&host_id).await;
+                let documents = lock(&self.state).tab_mut(tab).map_or(0, |tab| {
+                    tab.log.clear();
+                    tab.documents
+                });
+                let read = self.read_secret_form(&host_id, read_targets, read_button, lone_password, read_submission);
+                let form = tokio::time::timeout(STEP_LIMIT, read)
+                    .await
+                    .map_err(|_| failed("Authentication target resolution timed out."))?
+                    .map_err(|error| failed(&error.message))?;
+                if form.origin != page {
+                    return Err(failed("The field target is in a frame of another site. Use browser takeover for this form."));
+                }
+                let scripted = self.agent_code_can_read(tab, &host_id, &[page], form.served_by_worker).await;
+                if lock(&self.state).tab(tab).is_none_or(|tab| tab.documents != documents) {
+                    return Err(failed(PAGE_CHANGED));
+                }
+                Ok((url, documents, form, scripted))
+            })
+            .await?;
+        let flag = |index: usize, key: &str| form.kinds.get(index).is_some_and(|kind| kind[key] == json!(true));
+        let confirmation = method == "password" && targets.len() == 2 && flag(1, "password");
         let with_code = method == "password" && targets.len() > 1 && !confirmation;
-        if confirmation && !kinds.first().is_some_and(|kind| flag(kind, "password")) {
+        if confirmation && !flag(0, "password") {
             return Err(failed("A password and its confirmation must both be password fields."));
         }
         if with_code && !login {
             return Err(failed("A password and its confirmation must both be password fields. A form that also asks for the authenticator code needs loginId."));
         }
-        let code_fields = if method == "password" { targets.len().saturating_sub(1) } else { targets.len() };
-        let vault_fillable = kinds.iter().enumerate().all(|(index, kind)| {
-            if flag(kind, "hiddenPassword") {
-                return false;
-            }
-            if method == "password" && (index == 0 || confirmation) { flag(kind, "password") } else { (method != "password" || with_code) && flag(kind, "oneTimeCode") }
-        });
-        let agent_scripted = lock(&self.state).tab(&tab_id).is_some_and(|tab| tab.agent_code.as_ref().is_some_and(|(code_origin, doc)| *code_origin == origin && *doc == documents));
+        let code_fields = if method == "password" { targets.len() - 1 } else { targets.len() };
+        let vault_fillable = form.companion.is_some()
+            || (0..form.kinds.len()).all(|index| {
+                if method == "password" && (index == 0 || confirmation) {
+                    flag(index, "password")
+                } else {
+                    (method == "authenticator" || with_code) && flag(index, "oneTimeCode")
+                }
+            });
         let handle = format!("secret-{}", HANDLES.fetch_add(1, Ordering::Relaxed));
-        let entry = SecretEntry {
-            tab_id,
-            origin: origin.clone(),
-            url,
-            documents,
-            inputs: targets,
-            button: submit_target,
-            fingerprints,
-            submission,
-            method: method.clone(),
-            confirmation,
-            with_code,
-            code_fields,
-            digits,
-        };
+        let origin = form.origin.clone();
+        let entry = SecretEntry { tab_id, url, documents, form, submission, method: method.clone(), confirmation, with_code, code_fields, digits };
         lock(&self.secrets).insert(handle.clone(), entry);
         Ok(PreparedAgentSecret {
             handle,
             method,
             origin,
             digits: if with_code { 6 } else { digits },
-            agent_scripted_origin: agent_scripted,
+            agent_scripted_origin: scripted,
             vault_fillable,
             with_code,
         })
+    }
+
+    async fn read_secret_form(&self, host_id: &str, targets: &[Value], button: Option<&Value>, lone_password: bool, submission: &str) -> AppResult<SecretForm> {
+        let mut form = SecretForm { origin: String::new(), inputs: vec![], button: None, kinds: vec![], companion: None, served_by_worker: false };
+        let mut nodes = HashSet::new();
+        for (index, target) in targets.iter().chain(button).enumerate() {
+            let input = index < targets.len();
+            let label = match (input, targets.len()) {
+                (false, _) => "submitTarget".to_string(),
+                (true, 1) => "The field target".to_string(),
+                (true, _) => format!("Field target {}", index + 1),
+            };
+            let resolved = self.host_call("resolveTarget", json!({ "tabId": host_id, "target": target })).await;
+            let resolved = resolved.map_err(|error| AppError::new(format!("{label}: {}", error.message)))?;
+            let origin = self.secret_call(host_id, target, TARGET, json!([input]), json!({})).await.unwrap_or_default();
+            let Some(origin) = origin.as_str().map(str::to_string) else {
+                return Err(AppError::new(if input {
+                    format!("{label} is not an enabled, editable password, text, tel, or number input of this page. Target the input itself, not its label or container.")
+                } else {
+                    format!("{label} is not on this page. Take a fresh snapshot and target the page's submit button.")
+                }));
+            };
+            if index > 0 && origin != form.origin {
+                return Err(AppError::new(format!("{label} is in another frame than the first field target. Target one form.")));
+            }
+            form.origin = origin;
+            let print = self.secret_print(host_id, target, json!({})).await;
+            let fingerprint = print.ok_or_else(|| AppError::new(format!("{label} is no longer available. Take a fresh snapshot.")))?;
+            let mut field = SecretField { target: target.clone(), fingerprint, hidden: false };
+            if !input {
+                form.button = Some(field);
+                continue;
+            }
+            if !nodes.insert(format!("{} {}", resolved["targetId"], resolved["backendNodeId"])) {
+                return Err(AppError::new("Authentication fields must be distinct."));
+            }
+            let kind = self.secret_call(host_id, target, KIND, json!([]), json!({})).await?;
+            field.hidden = kind["hiddenPassword"] == json!(true);
+            form.served_by_worker |= kind["network"] != json!(true);
+            form.kinds.push(kind);
+            form.inputs.push(field);
+        }
+        if lone_password && form.kinds[0]["password"] != json!(true) {
+            form.companion = self.secret_print(host_id, &targets[0], json!({ "through": HIDDEN_PASSWORD })).await;
+        }
+        if submission == "enter" && form.inputs.last().is_some_and(|field| field.hidden) {
+            return Err(AppError::new(
+                "The password field is hidden, so Enter cannot be pressed in it. Use submission=click with the page's sign-in button as submitTarget.",
+            ));
+        }
+        Ok(form)
     }
 
     /// `secret.cancel()`.
@@ -265,15 +377,16 @@ impl BrowserApp {
 
     /// `secret.submit(secret, vault, code)`: `"submitted"`, or `"takeover"` when the person must look at the page.
     pub async fn submit_agent_secret(&self, handle: &str, secret: &str, vault: bool, code: Option<&str>) -> Result<&'static str, String> {
-        let entry = lock(&self.secrets).remove(handle).ok_or_else(|| "Authentication request expired.".to_string())?;
+        let entry = lock(&self.secrets).remove(handle).ok_or_else(|| EXPIRED.to_string())?;
         // The reason that the agent may read: a known step of the secure input, never the secret or the page text.
-        const REASONS: [&str; 6] = [
-            "Authentication page changed.",
-            "Authentication target changed.",
+        const REASONS: [&str; 7] = [
+            PAGE_CHANGED,
+            TARGET_CHANGED,
             "Authentication submit button is not ready.",
             "Authentication field did not keep the value.",
-            "Authentication submission timed out.",
-            "Authentication page reload timed out.",
+            SUBMIT_TIMED_OUT,
+            RELOAD_TIMED_OUT,
+            CONNECTED_SAME_SITE,
         ];
         self.enter_secret(&entry, secret, vault, code).await.map_err(|error| {
             REASONS.iter().find(|reason| error.message.contains(**reason)).map(|reason| (*reason).to_string()).unwrap_or_default()
@@ -281,149 +394,141 @@ impl BrowserApp {
     }
 
     async fn enter_secret(&self, entry: &SecretEntry, secret: &str, vault: bool, code: Option<&str>) -> AppResult<&'static str> {
-        let (host_id, documents) = {
-            let s = lock(&self.state);
-            let tab = s.tab(&entry.tab_id).ok_or_else(|| AppError::new("Authentication request expired."))?;
-            (tab.host_id.clone(), tab.documents)
-        };
-        let Some(host_id) = host_id else { return Err(AppError::new("Authentication request expired.")) };
-        if documents != entry.documents {
-            return Err(AppError::new("Authentication request expired."));
-        }
-        let length = if vault && entry.code_fields == 1 { "4,12".to_string() } else { entry.digits.to_string() };
-        let digit_ok = |text: &str| {
-            let (low, high) = length.split_once(',').map_or((entry.digits as usize, entry.digits as usize), |(a, b)| (a.parse().unwrap_or(4), b.parse().unwrap_or(12)));
-            (low..=high).contains(&text.chars().count()) && text.chars().all(|c| c.is_ascii_digit())
-        };
-        if (entry.method != "password" && !digit_ok(secret)) || (entry.with_code && (!vault || code.is_none_or(|c| !digit_ok(c)))) {
-            return Err(AppError::new("Enter the requested number of digits."));
-        }
-        let spread = |value: &str, fields: usize| -> Vec<String> { if fields == 1 { vec![value.to_string()] } else { value.chars().map(String::from).collect() } };
-        let values: Vec<String> = if entry.method != "password" {
-            spread(secret, entry.code_fields)
-        } else if entry.confirmation {
-            vec![secret.to_string(), secret.to_string()]
-        } else {
-            let mut values = vec![secret.to_string()];
-            if let Some(code) = code.filter(|_| entry.with_code) {
-                values.extend(spread(code, entry.code_fields));
-            }
-            values
-        };
+        let values = entry.values(secret, vault, code)?;
         let mut secrets = vec![secret.to_string()];
         secrets.extend(code.filter(|_| entry.with_code).map(str::to_string));
-        let queue = lock(&self.state).tab(&entry.tab_id).map(|tab| tab.queue.clone()).ok_or_else(|| AppError::new("Authentication request expired."))?;
-        let _held = queue.lock().await;
-        if vault {
-            self.host_call("secretGuardStart", json!({ "tabId": host_id, "secrets": secrets })).await?;
-        }
-        let entered = tokio::time::timeout(Duration::from_secs(10), self.type_secret(entry, &host_id, &values)).await;
-        let entered = match entered {
+        let (values, secrets) = (&values, &secrets);
+        self.enqueue(&entry.tab_id, |host_id| async move {
+            self.require_isolated(&entry.tab_id, &entry.form.origin)?;
+            let _run = {
+                let mut s = lock(&self.state);
+                let tab = s.tab_mut(&entry.tab_id).filter(|tab| tab.documents == entry.documents).ok_or_else(|| AppError::new(EXPIRED))?;
+                tab.secret_running = true;
+                tab.secret_blocked = false;
+                tab.preview = None;
+                SecretRun { app: self.me.clone(), tab_id: entry.tab_id.clone() }
+            };
+            self.end_remote_views(&host_id, VIEW_CHANGED);
+            if vault {
+                self.host_call("secretGuardStart", json!({ "tabId": host_id, "secrets": secrets })).await?;
+            }
+            let entered = self.enter_and_clear(entry, &host_id, values, secrets, vault).await;
+            let mut leaked = self.secret_was_blocked(entry);
+            if vault {
+                leaked |= self.host_call("secretGuardEnd", json!({ "tabId": host_id })).await.is_ok_and(|end| end["leaked"] == json!(true));
+            }
+            if self.secret_page_ended(entry) {
+                let _ = self.host_call("historyClear", json!({ "tabId": host_id })).await;
+                self.refresh_history(&entry.tab_id).await;
+            }
+            self.refresh_info(&entry.tab_id, &host_id).await;
+            entered?;
+            Ok(if leaked { "takeover" } else { "submitted" })
+        })
+        .await
+    }
+
+    async fn enter_and_clear(&self, entry: &SecretEntry, host_id: &str, values: &[String], secrets: &[String], vault: bool) -> AppResult<()> {
+        let sent = AtomicBool::new(false);
+        let entered = match tokio::time::timeout(STEP_LIMIT, self.type_secret(entry, host_id, values, vault, &sent)).await {
             Ok(entered) => entered,
-            Err(_) => Err(AppError::new("Authentication submission timed out.")),
+            Err(_) if sent.load(Ordering::Relaxed) && self.secret_page_ended(entry) => Ok(()),
+            Err(_) => Err(AppError::new(SUBMIT_TIMED_OUT)),
         };
-        let mut leaked = false;
-        let mut cleared = false;
-        let sent = match entered {
-            Ok(done) => done,
-            Err(error) => {
-                if vault {
-                    let _ = self.host_call("secretGuardEnd", json!({ "tabId": host_id })).await;
-                }
-                let _ = self.wipe_secret(entry, &host_id, &secrets).await;
-                return Err(error);
-            }
-        };
-        if sent && entry.submission != "on_input" {
-            // The next page: poll the address for a change, as the TS waits for the navigation (5 s).
-            for _ in 0..20 {
-                tokio::time::sleep(Duration::from_millis(250)).await;
-                let now = self.host_call("url", json!({ "tabId": host_id })).await.ok().and_then(|v| v["url"].as_str().map(str::to_string));
-                if now.as_deref() != Some(entry.url.as_str()) {
-                    break;
-                }
+        if entered.is_ok() {
+            let end = Instant::now() + NEXT_PAGE_LIMIT;
+            while Instant::now() < end && !self.secret_page_ended(entry) && !self.secret_was_blocked(entry) {
+                tokio::time::sleep(NEXT_PAGE_POLL).await;
             }
         }
-        if vault {
-            leaked = self.host_call("secretGuardEnd", json!({ "tabId": host_id })).await.map(|v| v["leaked"] == json!(true)).unwrap_or(false);
+        if self.secret_page_ended(entry) {
+            return entered;
         }
-        let still_here = self.host_call("url", json!({ "tabId": host_id })).await.ok().and_then(|v| v["url"].as_str().map(str::to_string)).as_deref() == Some(entry.url.as_str());
-        if still_here {
-            cleared = self.wipe_secret(entry, &host_id, &secrets).await;
+        let cleared = tokio::time::timeout(STEP_LIMIT, self.wipe_secret(entry, host_id, secrets)).await.unwrap_or(false);
+        if self.secret_page_ended(entry) {
+            return entered;
         }
-        let kept = !still_here || cleared;
-        if kept {
-            for value in &secrets {
-                let _ = self.host_call("documentSecret", json!({ "tabId": host_id, "secret": value, "shown": still_here && !cleared })).await;
-            }
-        } else {
-            drop(_held);
-            let _ = self.reload(&entry.tab_id).await;
+        if !cleared && self.secret_was_blocked(entry) {
+            let again = json!({ "tabId": host_id, "url": entry.url, "waitUntil": "load", "timeoutMs": RELOAD_MS });
+            self.host_call("navigate", again).await.map_err(|_| AppError::new(RELOAD_TIMED_OUT))?;
+            return entered;
         }
-        self.refresh_info(&entry.tab_id, &host_id).await;
-        Ok(if !leaked && kept { "submitted" } else { "takeover" })
+        for value in secrets {
+            self.host_call("documentSecret", json!({ "tabId": host_id, "secret": value, "shown": !cleared })).await?;
+        }
+        if let Some(tab) = lock(&self.state).tab_mut(&entry.tab_id).filter(|tab| tab.documents == entry.documents) {
+            tab.secret_document = true;
+            tab.secret_shown |= !cleared;
+        }
+        entered
     }
 
     /// The page steps of `enter`: the fields are re-checked, then written, then the form goes.
-    async fn type_secret(&self, entry: &SecretEntry, host_id: &str, values: &[String]) -> AppResult<bool> {
-        let changed = || AppError::new("Authentication target changed.");
-        let sequence: Vec<&Value> = entry.inputs.iter().chain(entry.button.iter()).collect();
-        for (index, node) in sequence.iter().enumerate() {
-            let print = self.secret_call(host_id, node, FINGERPRINT, vec![]).await?;
-            if print.as_str() != entry.fingerprints.get(index).map(String::as_str) {
+    async fn type_secret(&self, entry: &SecretEntry, host_id: &str, values: &[String], vault: bool, sent: &AtomicBool) -> AppResult<()> {
+        let form = &entry.form;
+        let changed = || AppError::new(TARGET_CHANGED);
+        let same_page = || if self.secret_page_ended(entry) { Err(AppError::new(PAGE_CHANGED)) } else { Ok(()) };
+        for (index, field) in form.inputs.iter().chain(&form.button).enumerate() {
+            let input = index < form.inputs.len();
+            let valid = self.secret_call(host_id, &field.target, ENTER_VALID, json!([form.origin, input]), json!({})).await?;
+            if valid != json!(true) || self.secret_print(host_id, &field.target, json!({})).await.as_ref() != Some(&field.fingerprint) {
                 return Err(changed());
             }
-            let valid = self.secret_call(host_id, node, ENTER_VALID, vec![json!(entry.origin), json!(index < entry.inputs.len())]).await?;
-            if valid != json!(true) {
+        }
+        let through = json!({ "through": HIDDEN_PASSWORD });
+        if let Some(companion) = form.companion.as_ref().filter(|_| vault) {
+            let first = &form.inputs[0].target;
+            if self.secret_print(host_id, first, through.clone()).await.as_ref() != Some(companion) {
                 return Err(changed());
             }
-        }
-        for (index, node) in entry.inputs.iter().enumerate() {
-            let text = values.get(index).ok_or_else(changed)?;
-            let params = json!({ "tabId": host_id, "target": node, "function": SELECT, "args": [entry.origin], "frameWorld": true, "focus": true, "insertText": text });
-            self.host_call("nodeCall", params).await?;
-            if self.page_url(host_id).await.as_deref() != Some(entry.url.as_str()) {
-                return Err(AppError::new("Authentication page changed."));
+            self.secret_call(host_id, first, WRITE_HIDDEN, json!([form.origin, values[0]]), through).await?;
+        } else {
+            for (field, text) in form.inputs.iter().zip(values) {
+                same_page()?;
+                if field.hidden {
+                    self.secret_call(host_id, &field.target, WRITE_HIDDEN, json!([form.origin, text]), json!({})).await?;
+                    continue;
+                }
+                self.secret_call(host_id, &field.target, SELECT, json!([form.origin]), json!({ "focus": true, "insertText": text })).await?;
+                same_page()?;
             }
         }
-        if entry.submission == "on_input" {
-            return Ok(false);
+        if entry.submission == "on_input" || self.secret_page_ended(entry) {
+            return Ok(());
         }
-        if entry.submission == "click" {
-            if let Some(button) = &entry.button {
-                let expected = entry.fingerprints.last().cloned().map_or(Value::Null, Value::from);
-                self.secret_call(host_id, button, BUTTON_READY, vec![json!(entry.origin), expected]).await?;
-                self.host_call("click", json!({ "tabId": host_id, "target": button })).await?;
-                return Ok(true);
-            }
-        } else if entry.submission == "enter" {
-            let last = entry.inputs.last().ok_or_else(changed)?;
-            let print = self.secret_call(host_id, last, FINGERPRINT, vec![]).await?;
-            if print.as_str() != entry.fingerprints.get(entry.inputs.len() - 1).map(String::as_str) {
-                return Err(changed());
-            }
-            let params = json!({ "tabId": host_id, "target": last, "function": "function() { return true; }", "args": [], "frameWorld": true, "focus": true });
-            self.host_call("nodeCall", params).await?;
-            self.host_call("press", json!({ "tabId": host_id, "key": "Enter" })).await?;
-            return Ok(true);
+        if let Some(button) = &form.button {
+            self.secret_call(host_id, &button.target, BUTTON_READY, json!([form.origin, button.fingerprint]), json!({})).await?;
+            same_page()?;
+            sent.store(true, Ordering::Relaxed);
+            self.host_call("click", json!({ "tabId": host_id, "target": button.target })).await?;
+            return Ok(());
         }
-        Ok(false)
-    }
-
-    async fn page_url(&self, host_id: &str) -> Option<String> {
-        self.host_call("url", json!({ "tabId": host_id })).await.ok().and_then(|v| v["url"].as_str().map(str::to_string))
+        let last = form.inputs.last().ok_or_else(changed)?;
+        if self.secret_print(host_id, &last.target, json!({})).await.as_ref() != Some(&last.fingerprint) {
+            return Err(changed());
+        }
+        self.secret_call(host_id, &last.target, "function() { return true; }", json!([]), json!({ "focus": true })).await?;
+        sent.store(true, Ordering::Relaxed);
+        self.host_call("press", json!({ "tabId": host_id, "key": "Enter" })).await?;
+        Ok(())
     }
 
     /// `clear(secrets)`: the fields are emptied and the page holds no copy of the secret.
     async fn wipe_secret(&self, entry: &SecretEntry, host_id: &str, secrets: &[String]) -> bool {
-        for node in &entry.inputs {
-            if self.secret_call(host_id, node, WIPE, vec![]).await.ok() != Some(json!(true)) {
+        let done = |answer: AppResult<Value>, wanted: bool| answer.ok() == Some(json!(wanted));
+        let form = &entry.form;
+        for field in &form.inputs {
+            if !done(self.secret_call(host_id, &field.target, WIPE, json!([]), json!({})).await, true) {
                 return false;
             }
         }
+        let first = &form.inputs[0].target;
+        if form.companion.is_some() && !done(self.secret_call(host_id, first, WIPE, json!([]), json!({ "through": HIDDEN_PASSWORD })).await, true) {
+            return false;
+        }
         for value in secrets {
             let scan = self.host_call("automationCall", json!({ "tabId": host_id, "function": SCAN, "args": [value] })).await;
-            if scan.map(|v| v["value"].clone()).ok() != Some(json!(false)) {
+            if !done(scan.map(|mut answer| answer["value"].take()), false) {
                 return false;
             }
         }

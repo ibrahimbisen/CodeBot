@@ -208,6 +208,62 @@ pub fn catalog_media_model(entry: &Value) -> Option<Value> {
     Some(model)
 }
 
+/// `workflowFixedCatalogModel(model, provider)`: a built-in model as an entry of a service's catalog.
+fn fixed_catalog_model(model: &Value, provider: &str) -> Value {
+    let kind = model["kinds"][0].as_str().unwrap_or("image");
+    let video = kind == "video";
+    let or = |key: &str, otherwise: Value| if model[key].is_null() { otherwise } else { model[key].clone() };
+    let aspects = if video { VIDEO_ASPECTS } else { IMAGE_ASPECTS };
+    json!({
+        "id": model["id"], "provider": provider, "providerModel": model["providerModel"], "name": model["name"],
+        "maker": model["maker"], "kinds": [kind], "aspects": or("aspects", json!(aspects)),
+        "durations": if video { or("durations", json!([6, 10])) } else { json!([]) },
+        "resolutions": or("resolutions", if video { json!(VIDEO_RESOLUTIONS) } else { json!([]) }),
+        "transparent": !video && model["transparent"] == true,
+    })
+}
+
+/// The media service's answer as a `WorkflowMediaCatalog`: a signed-in service whose list could not be read (named in
+/// `fallback`) shows the built-in models.
+pub fn with_fixed_models(answer: Value) -> Value {
+    let mut models = answer["models"].as_array().cloned().unwrap_or_default();
+    for provider in answer["fallback"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        let fixed = fixed_models();
+        models.extend(fixed.iter().filter(|model| model["provider"] == provider).map(|model| fixed_catalog_model(model, provider)));
+    }
+    json!({ "models": models })
+}
+
+/// What a price of a `WorkflowMediaPriceRequest` is asked for: the model of the catalog and the specs the step would
+/// run with. None when the catalog does not have the model.
+pub fn price_request(request: &Value, catalog: &Value) -> Option<Value> {
+    let model = catalog["models"]
+        .as_array()?
+        .iter()
+        .filter_map(catalog_media_model)
+        .find(|model| model["id"] == request["model"] && model["kinds"][0] == request["kind"])?;
+    let mut fields = Map::new();
+    for (field, key) in [("media", "kind"), ("aspect", "aspect"), ("duration", "duration"), ("resolution", "resolution")] {
+        if !request[key].is_null() {
+            fields.insert(field.into(), request[key].clone());
+        }
+    }
+    let background = if request["transparent"] == true { "transparent" } else { "solid" };
+    fields.insert("background".into(), json!(background));
+    let chosen: Map<String, Value> = request["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|option| Some((option["name"].as_str()?.to_owned(), option["value"].clone())))
+        .collect();
+    if !chosen.is_empty() {
+        fields.insert("options".into(), json!(Value::Object(chosen).to_string()));
+    }
+    let specs = media_specs(&fields, request["kind"].as_str()?, Some(&model));
+    let provider_model = if model["providerModel"].is_null() { &model["id"] } else { &model["providerModel"] };
+    Some(json!({ "model": model["id"], "providerModel": provider_model, "kind": request["kind"], "specs": specs.to_value() }))
+}
+
 /// `workflowMediaModel(fields, catalog)`: the chosen model of the live catalog, else of the fixed list, when it makes
 /// this kind.
 pub fn media_model(fields: &Map<String, Value>, catalog: &[Value]) -> Option<Value> {
@@ -440,5 +496,20 @@ mod tests {
         assert!(catalog_media_model(&json!({ "kinds": ["video"], "aspects": ["1:1"], "durations": [] })).is_none());
         assert_eq!(catalog_source("codebot-x"), Some("codebot"));
         assert_eq!(resolution_for_size(&["2K".into(), "1K".into()], (1500.0, 800.0)).as_deref(), Some("2K"));
+    }
+
+    #[test]
+    fn a_service_without_a_list_shows_the_built_in_models_and_prices_them() {
+        let catalog = with_fixed_models(json!({ "models": [], "fallback": ["sunra"] }));
+        let models = catalog["models"].as_array().unwrap();
+        assert!(!models.is_empty() && models.iter().all(|model| model["provider"] == "sunra"), "{catalog}");
+        assert!(models.iter().all(|model| catalog_media_model(model).is_some()), "{catalog}");
+        let request = json!({ "model": "sunra-veo-3.1", "kind": "video", "aspect": "1:1", "duration": 7, "resolution": null,
+            "transparent": false });
+        let asked = price_request(&request, &catalog).unwrap();
+        assert_eq!(asked["providerModel"], "veo-3.1");
+        // The model has no square video and no 7 seconds: the price is of what the step would run with.
+        assert_eq!((&asked["specs"]["aspect"], &asked["specs"]["duration"]), (&json!("16:9"), &json!(6)));
+        assert!(price_request(&json!({ "model": "sunra-none", "kind": "video" }), &catalog).is_none());
     }
 }

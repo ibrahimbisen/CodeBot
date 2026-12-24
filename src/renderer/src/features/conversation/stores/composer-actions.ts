@@ -302,7 +302,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     text?: string,
   ): Promise<ComposerPasteResult | undefined> {
     const target = deps.currentTarget();
-    if (!target || deps.submitting()) return;
+    if (!target) return;
     const before = deps.currentDraft().text;
     const key = composerDraftKey(target);
     const insert = (text: string, chips = false): ComposerPasteResult | undefined => {
@@ -326,6 +326,11 @@ export function createComposerActions(deps: ComposerActionsDeps) {
         deps.setDrafts((drafts) => ({ ...drafts, [key]: { ...(drafts[key] ?? EMPTY_DRAFT), text: result.value } }));
       return result;
     };
+    if (deps.submitting()) {
+      const inserted = fallback();
+      if (!inserted) deps.setConversationError(target, t("composer.error.pasteWhileSending"));
+      return inserted;
+    }
     const requestId = crypto.randomUUID();
     const runtime = conversationRuntime(deps.props);
     deps.attachmentImports.set(requestId, target);

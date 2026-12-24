@@ -9,3 +9,37 @@
   once. Before, these tools stayed hidden from them.
 - A chat shows a note when an agent adds or changes an item in the Vault.
 - A question of an agent ends when you close its thread. Before, the question stayed open.
+- A message box of a website (alert, confirm, prompt) no longer stops an agent. Before, the page and the
+  agent waited for a minute and the step failed.
+- A browser tab whose page crashed loads again when you or an agent use it. Before, the tab stayed dead.
+- A password or a card that an agent fills stays out of screenshots, recordings and the view of people who
+  watch from another computer until the page is left.
+- An agent can fill a card of the Vault into a page after you accept it.
+- Agents see their own notes about a website, the errors of a page and their finished downloads.
+- A sign-in on a page that keeps its address counts as signed in. Before, the agent asked you to take over.
+- The browser screenshots of an agent have the size of the page. Before, they were four times too large on
+  a Retina display.
+- A browser tab that you name with @ goes to the chat. In a channel, an agent uses only its tabs
+  of that channel and the tabs that you give it.
+- Stop ends a running browser step of an agent at once.
+- An event or a run of a routine that you send into a running turn keeps its meaning and its waits.
+  Before, the agent read it as a new planned run.
+- A step of a workflow tells the agent how the run started.
+- When an agent reaches its usage limit and only work in a channel waits, it changes to its backup model too,
+  and the channel says which model works now. Before, the work waited without a note.
+- After a change of the model or the account, an agent starts a new session in its channels. Before, it tried to go on
+  with the old session.
+- The queue of a chat says when the agent works in a channel first.
+- The read marks of your channels stay when you sign in.
+- A chat goes on when the program of its AI provider ends by itself. Before, a chat with an added account or
+  with "Workspace only" access worked forever, and its queue stopped.
+- Work in a channel ends when the program of the AI provider ended. Before, it stayed open until the app
+  started again.
+- "Restart" of a provider that works waits for the running turns, shows that it waits, and you can cancel it.
+  Before, it gave an error.
+- A queue that waited while you edited a message goes on after a restart of the app.
+- An agent goes on after you sign in to its added account again.
+- An agent whose folder was in use is deleted when the folder is free. Before, the delete waited until the
+  next start of the app.
+- A chat that waits because of the limit of working chats starts when a place is free or the limit is higher.
+- A click of an agent that opens a new page no longer fails now and then with "could not read candidates".
