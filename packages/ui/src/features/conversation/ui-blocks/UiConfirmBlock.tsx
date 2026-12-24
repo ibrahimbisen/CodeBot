@@ -45,7 +45,7 @@ function UiConfirmPreview(props: { children: JSX.Element }) {
 
   function measure(): void {
     if (!preview || expanded()) return;
-    setClamped(preview.scrollHeight > preview.clientHeight);
+    setClamped(preview.scrollHeight > preview.clientHeight + 1);
   }
 
   function toggle(): void {
