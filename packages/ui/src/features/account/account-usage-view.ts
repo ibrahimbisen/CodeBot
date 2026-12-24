@@ -48,17 +48,24 @@ export interface AccountUsageProviderRow {
   readFailed: boolean;
   signInRequired: boolean;
   inUse?: boolean;
+  accountKey?: string | undefined;
+  email?: string | undefined;
 }
 
 export interface ComputerUsageGroup {
   id: string;
   name: string;
   rows: AccountUsageProviderRow[];
-  status: "loading" | "ready" | "failed";
+  status: "loading" | "ready" | "failed" | "connecting" | "offline";
+  platform?: ComputerPlatform | undefined;
 }
+
+type ComputerPlatform = "darwin" | "win32" | "linux";
 
 export interface ComputersUsage {
   thisComputer: string;
+  /** Set when the computer in the first box is a server that this computer joined. */
+  thisRemote?: { platform: ComputerPlatform | undefined; online: boolean } | undefined;
   others: readonly ComputerUsageGroup[];
 }
 
@@ -71,12 +78,17 @@ export function computersUsageFor(
     const rows = group.rows.filter((row) => providers.has(row.provider));
     return rows.length > 0 || group.status !== "ready" ? [{ ...group, rows }] : [];
   });
-  return others.length > 0 ? { thisComputer: computers.thisComputer, others } : undefined;
+  return others.length > 0 ? { ...computers, others } : undefined;
 }
 
 export function accountUsageProviderRows(
   usage: AccountUsage | null,
-  providers?: ReadonlyArray<{ id: string; state: string; accounts?: readonly ProviderAccountStatus[] | undefined }>,
+  providers?: ReadonlyArray<{
+    id: string;
+    state: string;
+    email?: string | null | undefined;
+    accounts?: readonly ProviderAccountStatus[] | undefined;
+  }>,
   text: UsageText = currentText(),
 ): AccountUsageProviderRow[] {
   const allAccountsOf = (provider: AgentProviderId) =>
@@ -88,9 +100,16 @@ export function accountUsageProviderRows(
   const named = (row: AccountUsageProviderRow): AccountUsageProviderRow => {
     const accounts = allAccountsOf(row.provider);
     const account = accounts.find((candidate) => candidate.id === (row.accountId ?? DEFAULT_PROVIDER_ACCOUNT_ID));
-    return account && (account.label || account.email)
-      ? { ...row, accountName: providerAccountName(text.t, accounts, account.id) }
-      : row;
+    const ownEmail =
+      row.accountId === null ? providers?.find((candidate) => candidate.id === row.provider)?.email : undefined;
+    const email = account?.email ?? ownEmail ?? undefined;
+    return {
+      ...row,
+      ...(email ? { email } : {}),
+      ...(account && (account.label || account.email)
+        ? { accountName: providerAccountName(text.t, accounts, account.id) }
+        : {}),
+    };
   };
   const rows = new Map<string, AccountUsageProviderRow>();
   for (const limit of usage?.limits ?? []) {
@@ -169,6 +188,7 @@ export function accountUsageCardRows(
           ...row,
           name: `${agentProviderName(id)} · ${accountName}`,
           accountName,
+          ...(account.email ? { email: account.email } : {}),
           ...(signedOut ? { windows: [], ringWindows: [], remainingPercent: null, tone: usageTone(null) } : {}),
           signInRequired: signedOut || row.signInRequired,
           readFailed: !signedOut && (row.readFailed || (account.state === "error" && row.windows.length === 0)),
@@ -277,7 +297,15 @@ function usageRow(
     sharedQuotaWith: limit?.sharedQuotaWith ?? null,
     readFailed: limit?.readFailed === true && windows.length === 0,
     signInRequired: limit?.signInRequired === true && windows.length === 0,
+    ...(limit?.accountKey ? { accountKey: limit.accountKey } : {}),
   };
+}
+
+/** The same rule as the usage page: the key of the sign-in, else the email address. */
+export function sameUsageAccount(left: AccountUsageProviderRow, right: AccountUsageProviderRow): boolean {
+  if (left.provider !== right.provider) return false;
+  if (left.accountKey && right.accountKey) return left.accountKey === right.accountKey;
+  return left.email !== undefined && left.email.toLowerCase() === right.email?.toLowerCase();
 }
 
 export function usageWindowLabel(durationMins: number | null, text: UsageText = currentText()): string {

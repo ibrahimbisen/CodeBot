@@ -2,7 +2,7 @@ import type { ServerSummary } from "@codebot/contracts/ipc";
 import { computersUsageFor } from "@codebot/ui/features/account/account-usage-view";
 import { describe, expect, it } from "vitest";
 import { FALLBACK_STATUS } from "../../app-defaults";
-import { computerUsageRows, ownOtherComputers } from "./computers-usage-model";
+import { computerUsageRows, ownOtherComputers, unreadComputerStatus } from "./computers-usage-model";
 
 function server(id: string, extra: Partial<ServerSummary>): ServerSummary {
   const base: ServerSummary = {
@@ -25,7 +25,7 @@ function server(id: string, extra: Partial<ServerSummary>): ServerSummary {
 const week = { usedPercent: 40, windowDurationMins: 10_080, resetsAt: 2_000_000_000 };
 
 describe("computers usage", () => {
-  it("lists only the other online computers of the owner", () => {
+  it("lists the other computers of the owner, also offline ones", () => {
     const servers = [
       server("local", { kind: "local", role: null }),
       server("mini", {}),
@@ -33,8 +33,9 @@ describe("computers usage", () => {
       server("team", { role: "member" }),
       server("off", { state: "offline" }),
     ];
-    expect(ownOtherComputers(servers, "local").map((item) => item.id)).toEqual(["mini"]);
-    expect(ownOtherComputers(servers, "mini").map((item) => item.id)).toEqual(["local"]);
+    expect(ownOtherComputers(servers, "local").map((item) => item.id)).toEqual(["mini", "off"]);
+    expect(ownOtherComputers(servers, "mini").map((item) => item.id)).toEqual(["local", "off"]);
+    expect(servers.map(unreadComputerStatus)).toEqual([null, null, null, null, "offline"]);
   });
 
   it("names each account of another computer and keeps only usage", () => {
