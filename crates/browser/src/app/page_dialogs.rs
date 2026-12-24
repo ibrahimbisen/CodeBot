@@ -81,7 +81,7 @@ enum Plan {
 
 fn plan(s: &State, tab: &AppTab, kind: &str, now: u64) -> Plan {
     let owned = tab.owner_thread_id.is_some() || tab.owner_agent_id.is_some();
-    let held = s.user_control.contains_key(&tab.id) || s.takeover.contains(&tab.id);
+    let held = s.user_control.contains_key(&tab.id) || s.takeover.contains_key(&tab.id);
     let person = held || now.saturating_sub(tab.person_input_at) < PERSON_INPUT_MS;
     let agent_runs = owned && !person;
     match kind {

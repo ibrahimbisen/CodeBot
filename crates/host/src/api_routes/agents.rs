@@ -474,7 +474,7 @@ pub async fn route_agents(
             let id = request_id(body.get("requestId"))?;
             require_request_agent(agents, view, &id, caller).await?;
             let input = json!({ "requestId": id, "decision": decision });
-            call("agent:respond-to-browser-takeover", input).await?;
+            call_as("agent:respond-to-browser-takeover", input).await?;
             return Ok(Some(RouteAnswer::Empty(204)));
         }
         ("POST", "/v1/agent-approvals/read") => {

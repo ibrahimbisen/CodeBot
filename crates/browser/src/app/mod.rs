@@ -392,8 +392,9 @@ struct State {
     target: ViewTarget,
     shown: Option<String>,
     user_control: HashMap<String, ControlHolder>,
-    /// The tabs of an agent takeover: the person signs in or solves a check; the agent's tools wait.
-    takeover: HashSet<String>,
+    /// The tabs of an agent takeover: the person signs in or solves a check; the agent's tools wait. The value: a
+    /// sign-in came into the tab since then.
+    takeover: HashMap<String, bool>,
     teach: HashMap<String, Teach>,
     write_path: PathBuf,
     crashes: Vec<u64>,
@@ -568,7 +569,7 @@ impl BrowserApp {
                     target: ViewTarget::Main,
                     shown: None,
                     user_control: HashMap::new(),
-                    takeover: HashSet::new(),
+                    takeover: HashMap::new(),
                     teach: HashMap::new(),
                     write_path,
                     crashes: vec![],
@@ -1805,6 +1806,7 @@ impl BrowserApp {
             _ => 0,
         };
         if set > 0 || stored > 0 {
+            self.note_sign_in(tab_id);
             let _ = self.reload(tab_id).await;
         }
         Ok((set, stored))
@@ -1836,8 +1838,16 @@ impl BrowserApp {
             t.http_sign_in = None;
         }
         self.emit_changed();
+        self.note_sign_in(&tab_id);
         let _ = self.reload(&tab_id).await;
         Ok(())
+    }
+
+    /// `#takeoverSignInTabIds.add(tabId)`: only while the person has the tab in a takeover.
+    fn note_sign_in(&self, tab_id: &str) {
+        if let Some(arrived) = lock(&self.state).takeover.get_mut(tab_id) {
+            *arrived = true;
+        }
     }
 
     async fn dialog_text(&self, tab_id: &str, text: &str) -> String {
@@ -2125,7 +2135,7 @@ impl BrowserApp {
             let s = &mut *s;
             let (user_control, takeover) = (&s.user_control, &s.takeover);
             s.tabs.iter_mut().find(|t| t.host_id.as_deref() == Some(host_id)).map(|t| {
-                let held = user_control.contains_key(&t.id) || takeover.contains(&t.id) || t.secret_running || t.filled_card;
+                let held = user_control.contains_key(&t.id) || takeover.contains_key(&t.id) || t.secret_running || t.filled_card;
                 let reload = t.page_crashed(now_ms()) && !held;
                 t.pending_restore = reload;
                 t.crash_kept = !reload;

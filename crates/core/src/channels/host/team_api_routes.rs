@@ -1204,6 +1204,14 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         })
                         .await
                 }
+                "agent:respond-to-browser-takeover" => {
+                    let parsed = input(attention::parse_browser_takeover_response(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            attention::respond_to_browser_takeover(&host, &parsed, true).map(|()| Value::Null)
+                        })
+                        .await
+                }
                 "agent:edit-queued-message" => {
                     self.host
                         .run(move |host| async move {

@@ -62,7 +62,7 @@ impl BrowserApp {
         loop {
             {
                 let s = lock(&self.state);
-                if s.tab(tab_id).is_none() || s.user_control.contains_key(tab_id) || s.takeover.contains(tab_id) {
+                if s.tab(tab_id).is_none() || s.user_control.contains_key(tab_id) || s.takeover.contains_key(tab_id) {
                     return;
                 }
             }
