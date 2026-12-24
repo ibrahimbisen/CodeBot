@@ -56,7 +56,7 @@ import {
   type SettingsPagePlacement,
 } from "@codebot/ui/features/settings/SettingsDialogShell";
 import { useText } from "@codebot/ui/text";
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { type ServerBrowserProfilesOptions, ServerBrowserProfilesPanel } from "../browser/ServerBrowserProfilesPanel";
 import type { CrmHost } from "../crm/crm-port";
@@ -313,6 +313,7 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
   };
   const [busy, setBusy] = createSignal<string | null>(null);
   const [modalElement, setModalElement] = createSignal<HTMLElement | undefined>();
+  const [toastElement, setToastElement] = createSignal<HTMLElement | undefined>();
   const [toastHeight, setToastHeight] = createSignal(0);
   let syncedServerId = "";
 
@@ -541,15 +542,14 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
       element?.style.setProperty("--settings-modal-floating-space", `${height}px`);
     },
   );
-  function measureToast(element: HTMLElement): void {
-    const observer = new ResizeObserver(() => setToastHeight(element.offsetHeight));
+  createEffect(toastElement, (element) => {
+    if (!element) return;
+    const measure = () => setToastHeight(element.offsetHeight);
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
-    setToastHeight(element.offsetHeight);
-    onCleanup(() => {
-      observer.disconnect();
-      setToastHeight(0);
-    });
-  }
+    measure();
+    return () => observer.disconnect();
+  });
   const saveBarDocked = () => section() === "general" && general.identityDirty();
 
   createEffect(
@@ -678,7 +678,7 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
         floatingContent={
           <Show when={(props.loadError || linkProblem()) && (section() === "general" || section() === "members")}>
             <Alert
-              ref={measureToast}
+              ref={setToastElement}
               class="server-settings-error-toast"
               data-with-save-bar={saveBarDocked() ? "" : undefined}
               tone="danger"

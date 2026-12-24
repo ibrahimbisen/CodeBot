@@ -111,3 +111,5 @@
   but it refused every connection until its clock was right.
 - When you drop a folder on the chat of an agent on another computer, the app now says that only files can be attached.
   Before, it only said "Upload failed" and offered to try again.
+- A button of a notice no longer covers the text of the notice, for example "Keep this rule" on the page Sharing.
+  Before, a part of the sentence was hidden behind the button.
