@@ -27,6 +27,7 @@ use std::time::Duration;
 
 /// `GITHUB_CONNECTOR_MCP_SERVER_ID`.
 pub const GITHUB_CONNECTOR_MCP_SERVER_ID: &str = "codebot-github";
+pub const GITHUB_CONNECTOR_MCP_SERVER_NAME: &str = "github";
 /// `SIGN_IN_FAILURE_CHECK_MS`.
 const SIGN_IN_FAILURE_CHECK: Duration = Duration::from_millis(5_000);
 /// The error code of a server that a provider did not get.

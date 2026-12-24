@@ -43,7 +43,7 @@ pub(crate) mod web_search;
 mod mcp_servers;
 mod skills;
 pub mod feedback;
-mod html_preview;
+pub mod html_preview;
 pub mod member_tools;
 mod read_image;
 mod read_video;
@@ -103,6 +103,8 @@ type Key = (String, String);
 
 /// The advanced-feature switches and the browser gate (`toolGate()` of the TS).
 pub type GateReader = Arc<dyn Fn() -> Gate + Send + Sync>;
+pub type ChosenTimezone = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+pub type MissingPermissions = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -217,6 +219,8 @@ pub struct Tools {
     pub(crate) feedback_facts: OnceLock<codebot_runtime::tools::net::feedback::FeedbackFacts>,
     /// The app's CRM for the CRM tools ([`crm::CrmTools`]).
     pub(crate) crm: std::sync::RwLock<Option<std::sync::Arc<dyn crm::CrmTools>>>,
+    chosen_timezone: OnceLock<ChosenTimezone>,
+    missing_permissions: OnceLock<MissingPermissions>,
 }
 
 impl Tools {
@@ -225,6 +229,31 @@ impl Tools {
     /// browser is allowed).
     pub fn set_gate(&self, reader: GateReader) -> bool {
         self.gate.set(reader).is_ok()
+    }
+
+    pub fn set_chosen_timezone(&self, zone: ChosenTimezone) -> bool {
+        self.chosen_timezone.set(zone).is_ok()
+    }
+
+    pub(crate) fn chosen_timezone(&self) -> Option<String> {
+        self.chosen_timezone.get().and_then(|zone| zone())
+    }
+
+    pub(crate) fn timezone(&self) -> String {
+        self.chosen_timezone().unwrap_or_else(|| {
+            jiff::tz::TimeZone::system()
+                .iana_name()
+                .and_then(codebot_workflows::zone::resolved_name)
+                .unwrap_or_else(|| "UTC".to_owned())
+        })
+    }
+
+    pub fn set_missing_permissions(&self, permissions: MissingPermissions) -> bool {
+        self.missing_permissions.set(permissions).is_ok()
+    }
+
+    pub fn missing_permissions(&self) -> Vec<String> {
+        self.missing_permissions.get().map(|permissions| permissions()).unwrap_or_default()
     }
 
     /// `toolGate()`.

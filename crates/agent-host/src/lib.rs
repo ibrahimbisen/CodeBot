@@ -230,6 +230,8 @@ pub(crate) fn install_parts(host: &Arc<AgentHost>) {
     // MCP (AGENT-ATTN): the thread lifecycle's MCP options, its `mcpShapes.*`, `toolRuntimes.catalogCommand` and
     // `hooks.reportMcpDrops` ports (after `engine_routes`, whose log-only `reportMcpDrops` it replaces), the redactor.
     service_parts::mcp::install(host);
+    memory_review::install(host);
+    admin::install(host);
     // The mailbox (AGENT-MAILBOX): the app's redactor for its texts, and its `mailbox.*` and `mailboxSync.*` ports.
     mailbox::install(host);
     mailbox::ports::register_ports(host, turns::SCOPE);

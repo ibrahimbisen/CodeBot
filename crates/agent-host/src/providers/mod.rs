@@ -130,10 +130,10 @@ pub trait ProviderHooks: Send + Sync {
 }
 
 pub type ClaudeUserMcpSource =
-    Arc<dyn Fn() -> BoxFuture<Option<codebot_claude::user_mcp::UserMcpChoice>> + Send + Sync>;
+    Arc<dyn Fn(Option<String>) -> BoxFuture<Option<codebot_claude::user_mcp::UserMcpChoice>> + Send + Sync>;
 
 pub fn no_user_mcp() -> ClaudeUserMcpSource {
-    Arc::new(|| done(None))
+    Arc::new(|_| done(None))
 }
 
 /// The hooks of a service with nothing in it.
@@ -343,6 +343,9 @@ impl ProviderContext for ConfinedContext {
     fn claude_user_setup(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         self.inner.claude_user_setup()
     }
+    fn claude_user_mcp(&self) -> ClaudeUserMcpSource {
+        self.inner.claude_user_mcp()
+    }
     fn claude_chrome(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         self.inner.claude_chrome()
     }
@@ -420,7 +423,8 @@ impl ProviderContext for ConfinedContext {
     }
     fn serves_model(&self) -> Option<Arc<dyn Fn(&str) -> bool + Send + Sync>> {
         self.inner.serves_model()
-    }    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
+    }
+    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
         self.inner.agent_environment_reader()
     }
     fn api_key_reader(&self, provider: &str) -> Arc<dyn Fn() -> Option<String> + Send + Sync> {
@@ -556,6 +560,7 @@ impl ClientFactory for DriverFactory {
                 let mut config = codebot_providers::codex::CodexConfig::new(cli.executable.clone());
                 config.request_timeout = request_timeout;
                 config.extra_env = cli::cli_path_environment(cli);
+                config.extra_env.push(crate::background_processes::agent_process_marker());
                 config.extra_env.extend(context.account_environment());
                 config.extra_env.extend(variables);
                 config.config_overrides = overrides;

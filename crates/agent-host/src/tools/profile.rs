@@ -669,6 +669,10 @@ async fn read_agent(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
     out.insert("computerUse".into(), json!(computer_use));
     if computer_use {
         out.insert("computerUseReady".into(), json!(computer_use_ready));
+        let missing = if computer_use_ready { Vec::new() } else { host.tools().missing_permissions() };
+        if !missing.is_empty() {
+            out.insert("computerUseMissingPermissions".into(), json!(missing));
+        }
     }
     out.insert("notifications".into(), agent.get("notifications").cloned().unwrap_or(Value::Null));
     match skills {

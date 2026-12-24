@@ -344,7 +344,7 @@ async fn run_tool(env: &HostEnv, params: &Value, sender: &str, by_person: &dyn F
             let agent_id = agent_arg(host, args, sender)?;
             let active = active_arg(args, json!(true))?;
             let timezone = match args.get("timezone") {
-                None => default_timezone(),
+                None => host.tools().timezone(),
                 some => tool_string(some, "timezone", 128, "A routine timezone is required.")?,
             };
             let name = tool_string(args.get("name"), "name", limit("routineName"), "A routine name is required.")?;
@@ -391,7 +391,7 @@ async fn run_tool(env: &HostEnv, params: &Value, sender: &str, by_person: &dyn F
                 json!(tool_string(args.get("instruction"), "instruction", limit("routineInstruction"), "A routine instruction is required.")?),
             );
             body.insert("active".into(), active);
-            body.insert("timezone".into(), json!(default_timezone()));
+            body.insert("timezone".into(), json!(host.tools().timezone()));
             let (event_type, filters) = webhook_trigger(args, None)?;
             body.insert("eventType".into(), event_type);
             body.insert("filters".into(), filters);
@@ -521,14 +521,6 @@ async fn run_tool(env: &HostEnv, params: &Value, sender: &str, by_person: &dyn F
         }
         _ => Ok(None),
     }
-}
-
-/// The scheduler's time zone (the system's).
-pub(super) fn default_timezone() -> String {
-    jiff::tz::TimeZone::system()
-        .iana_name()
-        .and_then(codebot_workflows::zone::resolved_name)
-        .unwrap_or_else(|| "UTC".to_owned())
 }
 
 /// `routines.handleTool(params, agentId, requestedByPerson)`: `None` for a tool that is not a routine tool.

@@ -61,7 +61,11 @@ impl ClaudeMcp {
     }
 
     pub async fn choice(self: &Arc<Self>) -> UserMcpChoice {
-        UserMcpChoice { switches: self.read_switches().await, app_names: server_names(&self.app_servers().await) }
+        UserMcpChoice {
+            switches: self.read_switches().await,
+            app_names: server_names(&self.app_servers().await),
+            locations: Some(locations()),
+        }
     }
 
     async fn found() -> Vec<UserMcpServer> {

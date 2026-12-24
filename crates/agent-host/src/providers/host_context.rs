@@ -60,18 +60,22 @@ impl super::ExternalToolGate for HostToolGate {
     }
 }
 
+fn marked(environment: Vec<(String, String)>) -> Vec<(String, String)> {
+    std::iter::once(crate::background_processes::agent_process_marker()).chain(environment).collect()
+}
+
 impl ProviderContext for HostContext {
     fn api_key(&self, provider: &str) -> Option<String> {
         self.inner.api_key(provider)
     }
     fn agent_environment(&self) -> Vec<(String, String)> {
-        self.inner.agent_environment()
+        marked(self.inner.agent_environment())
     }
     fn has_provider_account(&self, provider: &str, account_id: &str) -> bool {
         self.inner.has_provider_account(provider, account_id)
     }
     fn tool_gate(&self) -> codebot_runtime::tool_catalog::Gate {
-        self.inner.tool_gate()
+        self.host.upgrade().map_or_else(|| self.inner.tool_gate(), |host| host.tools().gate())
     }
     fn provider_environment(&self, provider: &str) -> Vec<(String, String)> {
         self.inner.provider_environment(provider)
@@ -87,6 +91,13 @@ impl ProviderContext for HostContext {
     }
     fn claude_user_setup(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         self.inner.claude_user_setup()
+    }
+    fn claude_user_mcp(&self) -> super::ClaudeUserMcpSource {
+        let (source, host) = (self.inner.claude_user_mcp(), self.host.clone());
+        Arc::new(move |agent_id: Option<String>| {
+            let of_member = |host: Arc<AgentHost>| agent_id.as_deref().is_some_and(|id| host.member_of_agent(id).is_some());
+            if host.upgrade().is_some_and(of_member) { super::done(None) } else { source(agent_id) }
+        })
     }
     fn claude_chrome(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         self.inner.claude_chrome()
@@ -136,13 +147,25 @@ impl ProviderContext for HostContext {
         self.inner.save_provider_use(provider, on)
     }
     fn configured_mcp_server(&self, message: &str) -> Option<(String, bool)> {
-        self.inner.configured_mcp_server(message)
+        match self.host.upgrade() {
+            Some(host) => crate::service_parts::mcp_failures::server_in_diagnostic(&host, message),
+            None => self.inner.configured_mcp_server(message),
+        }
     }
     fn mcp_startup_failure(&self, provider: &str, key: &str, message: &str) -> Option<McpStartupFailure> {
-        self.inner.mcp_startup_failure(provider, key, message)
+        match self.host.upgrade() {
+            Some(host) => crate::service_parts::mcp_failures::startup_failure(&host, provider, key),
+            None => self.inner.mcp_startup_failure(provider, key, message),
+        }
     }
     fn report_mcp_sign_in(&self, provider: &str, server: &str, text: &str) -> bool {
-        self.inner.report_mcp_sign_in(provider, server, text)
+        match self.host.upgrade() {
+            Some(host) => {
+                crate::service_parts::mcp::gateway(&host).report_sign_in_failure(provider, server, text);
+                true
+            }
+            None => self.inner.report_mcp_sign_in(provider, server, text),
+        }
     }
     fn save_installed_cli_choice(&self, provider: &str, installed: bool) -> BoxFuture<Result<(), String>> {
         self.inner.save_installed_cli_choice(provider, installed)
@@ -184,8 +207,13 @@ impl ProviderContext for HostContext {
         }
         let host = self.host.clone();
         Some(Arc::new(move |model: &str| host.upgrade().is_none_or(|host| host.endpoints().serves(model, "opencode"))))
-    }    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
-        self.inner.agent_environment_reader()
+    }
+    fn confinement(&self) -> Option<super::confinement::ProcessConfinement> {
+        self.inner.confinement()
+    }
+    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
+        let environment = self.inner.agent_environment_reader();
+        Arc::new(move || marked(environment()))
     }
     fn api_key_reader(&self, provider: &str) -> Arc<dyn Fn() -> Option<String> + Send + Sync> {
         self.inner.api_key_reader(provider)

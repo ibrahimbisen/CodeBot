@@ -463,6 +463,10 @@ impl ToolEnv for HostEnv {
         Ok(())
     }
 
+    fn chosen_timezone(&self) -> Res<Option<String>> {
+        Ok(self.host.tools().chosen_timezone())
+    }
+
     fn turn_sender_timezone(&self, _agent_id: &str, _turn_id: &str) -> Res<Option<String>> {
         Ok(None)
     }

@@ -39,6 +39,10 @@ const READ_CONCURRENCY: usize = 16;
 pub const AGENT_PROCESS_VARIABLE: &str = "CODEBOT_AGENT_PROCESS";
 const MARKER: &str = "CODEBOT_AGENT_PROCESS=1";
 
+pub fn agent_process_marker() -> (String, String) {
+    (AGENT_PROCESS_VARIABLE.to_owned(), "1".to_owned())
+}
+
 /// `NodeJS.Platform` as the module tests it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
