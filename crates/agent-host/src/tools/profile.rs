@@ -14,6 +14,7 @@ use crate::contracts::{
     AVATAR_STORED_BYTES, DEFAULT_PROVIDER_ACCOUNT_ID, IDENTIFIER_LIMIT, PATH_LIMIT, is_avatar_hue, is_avatar_seed,
     is_provider_account_id, is_valid_avatar_image,
 };
+use crate::host::AgentHost;
 use crate::providers::failover::same_model_choice;
 use crate::providers::model_choice::{new_agent_model, provider_can_run, provider_not_ready_text};
 use crate::texts::{Param, text, text_with};
@@ -157,6 +158,10 @@ fn parse(schema: &Z, params: &Value, report_input: bool) -> Res<Value> {
 
 // ------------------------------------------------------------------ the host's values
 
+fn provider_statuses(host: &AgentHost) -> Vec<Value> {
+    host.providers().status().get("providers").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
 struct Hooks<'a> {
     env: &'a HostEnv,
 }
@@ -177,7 +182,7 @@ impl Hooks<'_> {
         crate::providers::failover::agent_models(self.env.host(), &Value::Object(choice))
     }
     fn statuses(&self) -> Vec<Value> {
-        self.env.host().providers().status().get("providers").and_then(Value::as_array).cloned().unwrap_or_default()
+        provider_statuses(self.env.host())
     }
     /// `providerAccounts(provider)`: no account rows in the host yet.
     fn accounts(&self, _provider: &str) -> Option<Vec<Value>> {
@@ -486,6 +491,12 @@ fn require_runnable_change(target: &Value, runtime: &Map<String, Value>, statuse
     Err(provider_not_ready_text(model, label(provider), row))
 }
 
+pub(crate) fn runnable_change(host: &AgentHost, target: &Value, request: &Value) -> Result<Map<String, Value>, String> {
+    let runtime = requested_runtime(target, &ModelRequest::of(request), &crate::status::list_models(host))?;
+    require_runnable_change(target, &runtime, &provider_statuses(host))?;
+    Ok(runtime)
+}
+
 /// `agentReasoningEffort(agent, models)`.
 fn agent_reasoning_effort(agent: &Value, models: &[Value], out: &mut Map<String, Value>) {
     let model = models.iter().find(|m| s(m, "provider") == s(agent, "provider") && s(m, "id") == s(agent, "model"));
@@ -669,6 +680,10 @@ async fn read_agent(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
     out.insert("computerUse".into(), json!(computer_use));
     if computer_use {
         out.insert("computerUseReady".into(), json!(computer_use_ready));
+        let missing = if computer_use_ready { Vec::new() } else { host.tools().missing_permissions() };
+        if !missing.is_empty() {
+            out.insert("computerUseMissingPermissions".into(), json!(missing));
+        }
     }
     out.insert("notifications".into(), agent.get("notifications").cloned().unwrap_or(Value::Null));
     match skills {

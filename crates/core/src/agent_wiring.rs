@@ -2,10 +2,8 @@
 //! AGENT-ENGINES), owner CORE3. Electron passes them to the agent service in `src/main/application-services.ts`:
 //! `replyRule: () => replyRule.rule()`, `workingStyle: () => workingStyle.get().style` (PREFS's stores, `crate::prefs`),
 //! and to the agent store `agentDefaults: () => agentDefaults.get()` (the app's agent defaults preference).
-//! RT-WIRE3's `channels::agent::host` calls [`connect`] once the host is made.
-//!
-//! Not set here yet (the host answers as an app without a value): `skillLearning` (the skill learning store) and `computerUseInputRefused` (the Wayland computer-use driver)
-//! have no Rust store; the other names of `OPTION_SOURCES` belong to other streams (AGENT-ATTN, CONN, AGENT-PROV, RT-WIRE3).
+//! RT-WIRE3's `channels::agent::host` calls [`connect`] once the host is made. The switches of the server settings and
+//! the parts that give the agents their tools are in `crate::agent_features`.
 use std::sync::Arc;
 
 use codebot_agent_host::AgentHost;
@@ -50,16 +48,6 @@ pub fn connect(host: &Arc<AgentHost>, context: &Context) {
         let admin = crate::channels::host_admin::host_admin(context);
         move || switch(&admin.stores().claude_user_setup, false)
     };
-    let admin = crate::channels::host_admin::host_admin(context);
-    host.tools().set_gate(Arc::new(move || {
-        let mut gate = codebot_agent_host::tools::default_gate();
-        let features = admin.stores().advanced_features.get().unwrap_or_default();
-        for (name, on) in &mut gate.features {
-            *on = features[name.as_str()].as_bool().unwrap_or(*on);
-        }
-        gate.browser = switch(&admin.stores().browser_switch, true);
-        gate
-    }));
     // `responseStyle: () => serverPersonality.responseStyle()`: the server personality (the "natural" or "classic" style).
     let personality = {
         let admin = crate::channels::host_admin::host_admin(context);
@@ -106,6 +94,7 @@ pub fn connect(host: &Arc<AgentHost>, context: &Context) {
     // The Vault and the password managers for the agents' saved logins.
     crate::agent_vault::connect(host, context);
     crate::channels::crm::connect_agent_tools(host, context);
+    crate::agent_features::connect(host, context);
 }
 
 /// The app's channel handlers, kept for the agents' tools ([`AppRequests`]).
@@ -249,7 +238,7 @@ impl ProviderContext for AppProviderContext {
 
     fn claude_user_mcp(&self) -> codebot_agent_host::providers::ClaudeUserMcpSource {
         let claude = crate::channels::mcp_servers::claude_mcp(&self.0);
-        Arc::new(move || {
+        Arc::new(move |_| {
             let claude = Arc::clone(&claude);
             Box::pin(async move { Some(claude.choice().await) })
         })
@@ -420,7 +409,7 @@ pub fn user_instructions(config: &std::path::Path) -> String {
 }
 
 /// The `enabled` flag of a host switch store; `fallback` when the file cannot be read.
-fn switch(store: &codebot_host_admin::store::Store, fallback: bool) -> bool {
+pub(crate) fn switch(store: &codebot_host_admin::store::Store, fallback: bool) -> bool {
     store.get().ok().and_then(|value| value["enabled"].as_bool()).unwrap_or(fallback)
 }
 

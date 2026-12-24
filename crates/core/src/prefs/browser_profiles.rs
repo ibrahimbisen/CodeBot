@@ -3,10 +3,8 @@
 //! app database), the proxy password cipher (`safeStorageCipher("error.app.secretStorageUnavailable")`) and the input
 //! decoders of packages/contracts `ipc-browser-profiles.ts` and `ipc-browser-proxies.ts`.
 //!
-//! The browser side (`BrowserHost`: tab sessions, closing tabs, proxy failures) is [`BrowserSessions`]. The Tauri
-//! browser keeps every tab in one Chrome profile, without the tab sessions of the Electron host, so its answer is the
-//! Electron host's answer with no session tab and no session data: [`NoSessions`]. A browser with tab sessions
-//! installs its own with [`super::Prefs::install_browser`].
+//! The browser side (`BrowserHost`: tab sessions, closing tabs, proxy failures) is [`BrowserSessions`]. The browser of
+//! the app installs its own with [`super::Prefs::install_browser`]; without one the answer is [`NoSessions`].
 use std::cmp::Ordering;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 
@@ -46,7 +44,7 @@ pub enum TabSession {
 }
 
 /// The `BrowserHost` methods of the service. The defaults are the answers of a host without session tabs and without
-/// session data (the Tauri browser).
+/// session data.
 pub trait BrowserSessions: Send + Sync {
     /// `tabIdsInSession(tabSession)`.
     fn tab_ids_in_session(&self, _session: &TabSession) -> Vec<String> {
@@ -87,7 +85,7 @@ pub trait BrowserSessions: Send + Sync {
     }
 }
 
-/// The browser of the Tauri app today: no tab sessions.
+/// No browser: no tab sessions.
 pub struct NoSessions;
 
 impl BrowserSessions for NoSessions {}

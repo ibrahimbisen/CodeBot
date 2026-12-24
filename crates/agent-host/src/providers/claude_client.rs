@@ -49,8 +49,8 @@ const CLAUDE_MCP_USER_AGENT: &str = "claude-code-mcp-client";
 
 #[async_trait]
 impl ClaudeHost for Host {
-    async fn user_mcp(&self) -> Option<codebot_claude::user_mcp::UserMcpChoice> {
-        (self.user_mcp)().await
+    async fn user_mcp(&self, agent_id: Option<String>) -> Option<codebot_claude::user_mcp::UserMcpChoice> {
+        (self.user_mcp)(agent_id).await
     }
     fn user_setup(&self) -> bool {
         (self.user_setup)()

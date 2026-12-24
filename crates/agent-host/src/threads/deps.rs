@@ -388,12 +388,9 @@ fn origin_link_id(host: &Arc<AgentHost>, delivery_id: &str) -> Option<String> {
     origin.get("linkId").and_then(Value::as_str).map(str::to_string)
 }
 
-/// `this.messaging.inMessagingLane(agentId, threadId)`: false until the lanes install the mailbox probe
-/// (`mailbox.useMessagingLane`, `agent-service.ts` "restore channel links": not the agent's own chat link and a
-/// provider with `concurrentTurns`). The mailbox's default probe says true for every link, so reading the link here
-/// alone would put every linked thread in a lane.
-pub fn in_messaging_lane(_host: &Arc<AgentHost>, _agent_id: &str, _thread_id: &str) -> AgentResult<bool> {
-    Ok(false)
+/// `this.messaging.inMessagingLane(agentId, threadId)`.
+pub fn in_messaging_lane(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) -> AgentResult<bool> {
+    crate::messaging_threads::in_lane(host, agent_id, thread_id)
 }
 
 /// `this.messaging.threadForDelivery(deliveryId)`: the thread of the delivery's messaging link.
@@ -419,9 +416,9 @@ pub fn lane_execution_threads(host: &Arc<AgentHost>) -> AgentResult<Vec<Value>> 
         .collect())
 }
 
-/// `this.messaging.deliverySettled(deliveryId, status)`: not yet (the lanes' turn state and their posts to the
-/// messaging app are not ported); nothing is settled.
-pub fn lane_delivery_settled(_host: &Arc<AgentHost>, _delivery_id: &str, _status: &str) -> AgentResult<()> {
+/// `this.messaging.deliverySettled(deliveryId, status)`.
+pub fn lane_delivery_settled(host: &Arc<AgentHost>, delivery_id: &str, status: &str) -> AgentResult<()> {
+    crate::messaging_threads::settled(host, delivery_id, status, None);
     Ok(())
 }
 

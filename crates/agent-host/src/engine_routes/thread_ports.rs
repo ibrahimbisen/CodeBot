@@ -87,7 +87,7 @@ pub fn auto_approves(host: &AgentHost, agent_id: &str) -> bool {
 }
 
 /// The answer of the source of an option, `None` when no source is set.
-pub(super) fn option(host: &AgentHost, name: &str, args: &[Value]) -> Option<Value> {
+pub(crate) fn option(host: &AgentHost, name: &str, args: &[Value]) -> Option<Value> {
     source(host, name, args)
 }
 

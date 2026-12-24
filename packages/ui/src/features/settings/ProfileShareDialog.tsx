@@ -1,5 +1,6 @@
 import { Button, Copy, Dialog, Download, IconButton, Text, toast, X } from "@codebot/ui";
 import { createSignal, onCleanup, Show, untrack } from "solid-js";
+import { saveFile } from "../../save-file";
 import { useText } from "../../text";
 
 export function blobDataUrl(blob: Blob): Promise<string> {
@@ -33,11 +34,9 @@ function ProfileShareContent(props: { createImage: () => Promise<Blob>; onClose:
   const { t, errorMessage } = useText();
   const [image, setImage] = createSignal<{ blob: Blob; url: string } | null>(null);
   const [error, setError] = createSignal<string | null>(null);
-  const downloads = new Set<string>();
   let disposed = false;
   onCleanup(() => {
     disposed = true;
-    for (const url of downloads) URL.revokeObjectURL(url);
   });
 
   void untrack(() => props.createImage())
@@ -58,13 +57,12 @@ function ProfileShareContent(props: { createImage: () => Promise<Blob>; onClose:
     }
   }
 
-  function save(blob: Blob) {
-    const url = URL.createObjectURL(blob);
-    downloads.add(url);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = t("settings.profile.share.fileName");
-    link.click();
+  async function save(blob: Blob) {
+    try {
+      await saveFile(blob, t("settings.profile.share.fileName"));
+    } catch (cause) {
+      toast.error(errorMessage(cause, t("settings.profile.share.saveFailed")));
+    }
   }
 
   return (
@@ -118,7 +116,7 @@ function ProfileShareContent(props: { createImage: () => Promise<Blob>; onClose:
           disabled={!image()}
           onClick={() => {
             const current = image();
-            if (current) save(current.blob);
+            if (current) void save(current.blob);
           }}
         >
           <Download size={16} aria-hidden="true" />

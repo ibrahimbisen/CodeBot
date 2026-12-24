@@ -800,6 +800,11 @@ impl AgentService for AgentHost {
         .ok()?
     }
 
+    async fn messaging_threads(&self, call: &str, input: Value) -> Result<Value, ServiceError> {
+        let call = call.to_owned();
+        Ok(on_agent_thread(self, move |host| async move { crate::messaging_threads::answer(&host, &call, &input).await }).await?)
+    }
+
     async fn approval_owner_only(&self, request_id: Value) -> bool {
         on_agent_thread(self, move |host| async move {
             crate::attention::step(&host, |registry, _| registry.approval_owner_only(&request_id))
@@ -898,6 +903,16 @@ impl AgentService for AgentHost {
     async fn notify_browser_profiles_changed(&self) {
         if let Some(host) = self.arc() {
             host.emit(json!({ "type": "browser-profiles-changed" }));
+        }
+    }
+
+    async fn browser_tabs_closed(&self, open_tabs: Vec<Value>) {
+        let cancelled = on_agent_thread(self, move |host| async move {
+            crate::attention::step(&host, |registry, ports| registry.cancel_takeovers_for_missing_tabs(ports, &open_tabs))
+        })
+        .await;
+        if let Err(error) = cancelled {
+            tracing::warn!(error = %error.message, "The questions about a closed browser tab were not ended.");
         }
     }
 
@@ -1492,7 +1507,7 @@ fn agent_owner(owner: &Value) -> Option<String> {
 }
 
 /// `latestTurnAnswer(store.database.readTurnAssistantMessages(agentId, turnId), turnId)?.text ?? null`.
-fn stored_turn_answer(host: &AgentHost, agent_id: &str, turn_id: &str) -> crate::error::AgentResult<Option<String>> {
+pub(crate) fn stored_turn_answer(host: &AgentHost, agent_id: &str, turn_id: &str) -> crate::error::AgentResult<Option<String>> {
     let messages = host
         .with_db(|db| codebot_db::conversation_queries::read_turn_assistant_messages(db.connection(), agent_id, turn_id))?
         .map_err(|error| AgentError::new(error.to_string()))?;

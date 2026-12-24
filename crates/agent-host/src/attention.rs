@@ -30,7 +30,6 @@ use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::ports::SharedClient;
 use crate::request::scoped_payload;
-use codebot_app_services::BROWSER_TABS_CHANGED;
 use codebot_bridge::server::Registry;
 use codebot_runtime::agent_client::{RequestId, ServerRequest};
 use codebot_runtime::attention_approvals::registry::{
@@ -40,7 +39,7 @@ use codebot_runtime::attention_approvals::{ApprovalFailure, AwaitOptions, Decisi
 use codebot_runtime::tools::net::browser::attention::{AttentionCell, CardFills, RegistryAttention};
 use serde_json::{Map, Value, json};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use tokio::sync::oneshot;
 
@@ -707,27 +706,7 @@ fn channel<T: Send + 'static>(
     });
 }
 
-/// `browser.onChanged(tabs)` of `AgentService`: a takeover of a tab that closed ends, so its agent does not wait for it.
-fn end_takeovers_of_closed_tabs(host: &Arc<AgentHost>) {
-    let weak = Arc::downgrade(host);
-    let open = Mutex::new(HashSet::new());
-    let on_tabs = move |name: &str, args: &Value| {
-        let Some(host) = weak.upgrade().filter(|_| name == BROWSER_TABS_CHANGED) else { return };
-        let tabs = args[0].as_array().cloned().unwrap_or_default();
-        let now: HashSet<String> = tabs.iter().filter_map(|tab| tab["id"].as_str().map(str::to_string)).collect();
-        let before = std::mem::replace(&mut *lock(&open), now.clone());
-        if before.is_subset(&now) {
-            return;
-        }
-        host.spawn(move |host| async move {
-            let _ = step(&host, |registry, ports| registry.cancel_takeovers_for_missing_tabs(ports, &tabs));
-        });
-    };
-    host.services().shell_events().subscribe(on_tabs).keep();
-}
-
 pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
-    end_takeovers_of_closed_tabs(host);
     channel(registry, host, RESPOND_TO_PROMPT, parse_prompt_response, |host, input| {
         Box::pin(async move { respond_to_prompt(&host, &input).await.map(|()| Value::Null) })
     });

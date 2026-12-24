@@ -321,3 +321,11 @@
   > .ui-bubble-content {
   --message-glass-solid-opacity: 90%;
 }
+
+:root[data-codebot-window-glass][data-codebot-palette]:not([data-codebot-palette="codebot-high-contrast"])
+  .app-window
+  .message-entry-user
+  .ui-bubble.message-bubble-solid.message-bubble-solid-themed-dark-text:not(.message-bubble-solid-dark-text)
+  > .ui-bubble-content {
+  --message-glass-solid-opacity: 100%;
+}

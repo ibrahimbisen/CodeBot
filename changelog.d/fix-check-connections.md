@@ -26,10 +26,6 @@
 - On a joined computer, the browser of an agent works from your computer: the browser panel shows its tabs, and the
   buttons to open, close, control and look at a tab act on that computer. Before, these buttons acted on your own
   computer, or did nothing.
-- The browser panel shows at once when an agent on your computer opens or closes a tab. Before, the list changed only
-  after you opened the panel again.
-- When an agent asks you to take over a browser tab and the tab closes, the agent goes on. Before, it waited without an
-  end.
 - "Stop all remote control" ends the control of your computer. Before, the other computer connected again by itself
   about one second later.
 - A person who loses the right to control your computer is disconnected at once, also when you change the setting "who

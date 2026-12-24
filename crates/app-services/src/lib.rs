@@ -46,7 +46,7 @@ pub use events::{Events, Subscription};
 pub use host::{HostService, NotReadyHost};
 pub use parent::{AccountSession, LocalServerChild, MarketplaceAccount, ParentApp, ParentSession, marketplace_account};
 pub use servers::{Decoder, NoRemoteServers, RemoteDesktopFailure, RemoteRequestInit, RemoteServers};
-pub use shell::{BROWSER_TABS_CHANGED, MAIN_WINDOW_FOCUS, NoShell, ShellEffects};
+pub use shell::{MAIN_WINDOW_FOCUS, NoShell, ShellEffects};
 pub use skills::{NotReadySkills, SkillService};
 
 use std::sync::{Arc, PoisonError, RwLock};
@@ -217,8 +217,7 @@ impl AppServices {
     }
 
     /// The events that the shell publishes (owner CORE3): `mainWindowFocus` with `[focused]` (Electron's
-    /// `mainWindow.on("focus")` / `on("blur")`, and once at the start when the main window has the focus), and
-    /// `browserTabsChanged` with `[tabs]`.
+    /// `mainWindow.on("focus")` / `on("blur")`, and once at the start when the main window has the focus).
     pub fn shell_events(&self) -> &Arc<Events> {
         &self.0.shell_events
     }

@@ -139,7 +139,7 @@ pub trait ClaudeHost: Send + Sync {
     async fn user_mcp_servers(&self, _agent_id: Option<String>, _computer_use: bool) -> Vec<(String, Value)> {
         Vec::new()
     }
-    async fn user_mcp(&self) -> Option<crate::user_mcp::UserMcpChoice> {
+    async fn user_mcp(&self, _agent_id: Option<String>) -> Option<crate::user_mcp::UserMcpChoice> {
         None
     }
 }
@@ -458,8 +458,9 @@ impl Inner {
 
     /// The enabled MCP servers of the user's Claude Code setup for the thread's folder, except the names in `taken`.
     async fn claude_setup_mcp_servers(&self, config: &ThreadConfig, taken: &[String]) -> Vec<(String, Value)> {
-        let Some(choice) = self.host.user_mcp().await else { return Vec::new() };
-        let locations = crate::user_mcp::Locations::new(&self.host.os_home(), self.config_directory_variable().as_deref());
+        let Some(choice) = self.host.user_mcp(config.agent_id.clone()).await else { return Vec::new() };
+        let own = || crate::user_mcp::Locations::new(&self.host.os_home(), self.config_directory_variable().as_deref());
+        let locations = choice.locations.clone().unwrap_or_else(own);
         let found = crate::user_mcp::for_folder(&locations, &config.cwd);
         crate::user_mcp::launch_servers(&found, &choice, taken).into_iter().collect()
     }

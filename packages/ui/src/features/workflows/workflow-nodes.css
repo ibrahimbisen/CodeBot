@@ -17,6 +17,10 @@
   --codebot-focus-ring: 0 0 0 1px var(--codebot-text-muted);
 }
 
+:root[data-codebot-no-blur] :where(.wfn-stage, .wfn-menu, .wfn-popover) {
+  --wfn-glass: var(--window-solid-surface-raised, var(--codebot-bg-surface-raised));
+}
+
 :root[data-codebot-color-scheme="light"] :where(.wfn-stage, .wfn-menu, .wfn-popover) {
   --wfn-card: var(--codebot-bg-surface);
   --wfn-field: var(--codebot-bg-control-hover);
@@ -3266,6 +3270,10 @@ fieldset.wfn-picker-group {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.wfn-row[data-static] .wfn-row-text {
+  white-space: normal;
 }
 
 .wfn-row-arrow {

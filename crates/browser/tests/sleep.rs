@@ -2,6 +2,7 @@
 //! paused tokio clock. The held/in-use signal from the caller decides what may sleep.
 mod common;
 use codebot_browser::host::{Host, sweep_loop};
+use base64::Engine;
 use common::*;
 use serde_json::{Value, json};
 use std::{
@@ -111,6 +112,54 @@ async fn idle_tabs_freeze_sleep_and_wake() {
     let r = host2.handle("tabsSleepSweep", json!({"nowMs": 10_000 + 2 * MIN + 1_500})).await.unwrap();
     assert_eq!(r["slept"], json!([ids[1].clone(), ids[0].clone()]), "{r}");
     host2.shutdown().await;
+    host.shutdown().await;
+    server.abort();
+}
+
+async fn picture_of(rx: &mut tokio::sync::mpsc::Receiver<Value>, tab: &str, ms: u64) -> Option<(u16, u16)> {
+    let end = tokio::time::Instant::now() + Duration::from_millis(ms);
+    while let Ok(Some(ev)) = tokio::time::timeout_at(end, rx.recv()).await {
+        let frame = &ev["payload"];
+        if frame["kind"] == "screencast.frame" && frame["tabId"] == tab {
+            let bytes = base64::engine::general_purpose::STANDARD.decode(frame["data"].as_str().unwrap()).unwrap();
+            return jpeg_size(&bytes);
+        }
+    }
+    None
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_tab_in_use_is_visible_and_sends_new_pictures() {
+    if chrome().is_none() {
+        eprintln!("SKIP: no Chrome install found");
+        return;
+    }
+    let (port, server) = serve().await;
+    let (host, _root, mut rx) = host("rest", json!({"sweepMs": 3_600_000})).await;
+    let mut ids = vec![];
+    for _ in 0..3 {
+        ids.push(open(&host, &format!("http://127.0.0.1:{port}/02-links.html"), 1_000).await);
+    }
+    let run = |id: String, expression: &'static str, now: u64| {
+        let host = host.clone();
+        async move { host.handle("eval", json!({"tabId": id, "expression": expression, "nowMs": now})).await.unwrap()["value"].clone() }
+    };
+    for id in &ids {
+        assert_eq!(run(id.clone(), "document.visibilityState", 1_000).await, "visible");
+    }
+    let middle = ids[1].clone();
+    host.handle("viewport", json!({"tabId": middle, "width": 900, "height": 500, "nowMs": 1_000})).await.unwrap();
+    host.handle("screencastStart", json!({"tabId": middle, "maxWidth": 900, "maxHeight": 500, "nowMs": 1_000})).await.unwrap();
+    while picture_of(&mut rx, &middle, 700).await.is_some() {}
+    run(middle.clone(), "document.body.style.background = 'red'", 1_000).await;
+    assert_eq!(picture_of(&mut rx, &middle, 5_000).await, Some((900, 500)), "a change of the page is a new picture");
+
+    assert_eq!(host.rest_idle_tabs(MIN).await, Vec::<String>::new(), "all tabs were used less than a minute ago");
+    assert_eq!(host.rest_idle_tabs(MIN + 1_000).await, vec![ids[0].clone(), ids[2].clone()], "a tab with a live view does not rest");
+    assert_eq!(run(ids[2].clone(), "document.visibilityState", 2 * MIN).await, "visible", "a use ends the rest");
+    assert_eq!(host.rest_idle_tabs(2 * MIN).await, Vec::<String>::new());
+    host.handle("screencastStop", json!({"tabId": middle, "nowMs": 1_000})).await.unwrap();
+    assert_eq!(host.rest_idle_tabs(2 * MIN).await, vec![middle]);
     host.shutdown().await;
     server.abort();
 }

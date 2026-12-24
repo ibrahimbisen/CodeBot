@@ -53,6 +53,7 @@ mod native_guard;
 // Dynamic Island, agent dock and Picture in Picture windows (on; CODEBOT_TAURI_OVERLAYS=0 turns them off).
 mod overlays;
 mod page_preview;
+mod page_save;
 mod prefs;
 // The quit steps of Tauri's exit requests and of the system's quit on macOS (Dock, log out, shut down).
 mod quit;
@@ -601,6 +602,7 @@ fn main() {
             team_webrtc::team_webrtc_post,
             team_webrtc::team_webrtc_read,
             velm_save_file,
+            page_save::page_save_file,
             attachment_import_data,
             spike_report,
             test_render::shell_test_snapshot,

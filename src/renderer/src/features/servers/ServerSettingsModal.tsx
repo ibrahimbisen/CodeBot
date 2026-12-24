@@ -752,7 +752,11 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
                       <Show when={item.group !== navSections()[index() - 1]?.group && item.group}>
                         {(group) => <SettingsNavGroupLabel label={t(group())} />}
                       </Show>
-                      <Tabs.Trigger class="settings-modal-nav-item" value={item.value}>
+                      <Tabs.Trigger
+                        class="settings-modal-nav-item"
+                        value={item.value}
+                        onClick={() => crumbDetail()?.back()}
+                      >
                         <Icon aria-hidden="true" />
                         <span>{t(sections[item.value].title)}</span>
                       </Tabs.Trigger>

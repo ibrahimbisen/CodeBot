@@ -6,6 +6,7 @@
 //! `select_option`, `set_checked`, `drag`, `wait_for`, `evaluate`, `screenshot`, `handle_dialog`, `close_tab` and
 //! `run_script` (the QuickJS sandbox of [`super::script`]). The other tools (`fill_fields`, `fill_card`, `act`,
 //! `set_environment`, `recording_*`) answer that this app does not have them yet.
+use super::dialogs::Acted;
 use super::script::{self, ScriptOptions, StepOutcome, StepParse, StepRequest};
 use super::{AppTab, BrowserApp, lock};
 use crate::app::inputs::{NavigateInput, OpenInput};
@@ -36,7 +37,7 @@ pub struct AgentToolCall {
 }
 
 /// `textResult(value)`.
-fn text_result(value: &Value) -> Value {
+pub(super) fn text_result(value: &Value) -> Value {
     json!({ "success": true, "contentItems": [{ "type": "inputText", "text": value.to_string() }] })
 }
 
@@ -271,7 +272,7 @@ impl BrowserApp {
     }
 
     /// `#requireToolTab`: the tab can be used by this call, and no person controls it.
-    fn require_tool_tab(&self, call: &AgentToolCall, tab_id: &str) -> AppResult<()> {
+    fn require_free_tab(&self, call: &AgentToolCall, tab_id: &str) -> AppResult<()> {
         let s = lock(&self.state);
         let tab = s.tab(tab_id).filter(|tab| Self::tool_can_use(tab, call));
         if tab.is_none() {
@@ -280,12 +281,20 @@ impl BrowserApp {
             }
             return Err(AppError::new(format!("Unknown browser tab: {tab_id}")));
         }
+        if s.takeover.contains(tab_id) {
+            return Err(AppError::new(format!("Browser tab is under user takeover: {tab_id}")));
+        }
         if s.user_control.contains_key(tab_id) {
             return Err(AppError::new(format!(
                 "A person controls the browser tab {tab_id} now. Wait until they give it back, then take a fresh snapshot."
             )));
         }
         Ok(())
+    }
+
+    fn require_tool_tab(&self, call: &AgentToolCall, tab_id: &str) -> AppResult<()> {
+        self.require_free_tab(call, tab_id)?;
+        self.require_no_dialog(call, tab_id)
     }
 
     fn tab_arg(args: &Value) -> AppResult<String> {
@@ -319,7 +328,7 @@ impl BrowserApp {
     }
 
     /// `readActionStatus`: the page status after an action.
-    async fn agent_status(&self, tab_id: &str) -> AppResult<Value> {
+    pub(super) async fn agent_status(&self, tab_id: &str) -> AppResult<Value> {
         let id = tab_id.to_string();
         self.enqueue(tab_id, |host_id| async move {
             let page = self.host_call("url", json!({ "tabId": host_id })).await?;
@@ -336,6 +345,7 @@ impl BrowserApp {
             let mut params = params;
             params["tabId"] = json!(host_id);
             let outcome = self.host_call(method, params).await?;
+            self.dialog_of_action(&outcome).await;
             if outcome.get("navigated") == Some(&json!(true))
                 && let Some(tab) = lock(&self.state).tab_mut(&id)
             {
@@ -481,35 +491,47 @@ impl BrowserApp {
             "navigate" => {
                 let tab_id = Self::tab_arg(args)?;
                 self.require_tool_tab(call, &tab_id)?;
-                self.agent_navigate(&tab_id, args).await?;
-                Ok(snapshot_text_result(&self.agent_snapshot(&tab_id).await?))
+                let work = async {
+                    self.agent_navigate(&tab_id, args).await?;
+                    Ok(snapshot_text_result(&self.agent_snapshot(&tab_id).await?))
+                };
+                self.answer_with_dialogs(call, &tab_id, work).await
             }
             "click" | "type" | "press" | "hover" | "scroll" | "select_option" | "set_checked" | "drag" | "upload_files" => {
                 let tab_id = Self::tab_arg(args)?;
                 self.require_tool_tab(call, &tab_id)?;
-                self.agent_input(&tab_id, &call.tool, args).await?;
-                if lock(&self.state).tab(&tab_id).is_none() {
-                    return Ok(text_result(&json!({ "tabId": tab_id, "closed": true })));
-                }
-                if args.get("snapshot") == Some(&json!(true)) {
-                    Ok(snapshot_text_result(&self.agent_snapshot(&tab_id).await?))
-                } else {
-                    Ok(text_result(&self.agent_status(&tab_id).await?))
-                }
+                let work = async {
+                    self.agent_input(&tab_id, &call.tool, args).await?;
+                    if lock(&self.state).tab(&tab_id).is_none() {
+                        return Ok(text_result(&json!({ "tabId": tab_id, "closed": true })));
+                    }
+                    if args.get("snapshot") == Some(&json!(true)) {
+                        Ok(snapshot_text_result(&self.agent_snapshot(&tab_id).await?))
+                    } else {
+                        Ok(text_result(&self.agent_status(&tab_id).await?))
+                    }
+                };
+                self.answer_with_dialogs(call, &tab_id, work).await
             }
             "wait_for" => {
                 let tab_id = Self::tab_arg(args)?;
                 self.require_tool_tab(call, &tab_id)?;
-                self.agent_wait_for(&tab_id, args).await?;
-                Ok(snapshot_text_result(&self.agent_snapshot(&tab_id).await?))
+                let work = async {
+                    self.agent_wait_for(&tab_id, args).await?;
+                    Ok(snapshot_text_result(&self.agent_snapshot(&tab_id).await?))
+                };
+                self.answer_with_dialogs(call, &tab_id, work).await
             }
             "evaluate" => {
                 let tab_id = Self::tab_arg(args)?;
                 self.require_tool_tab(call, &tab_id)?;
                 let expression = args.get("expression").and_then(Value::as_str).unwrap_or_default();
                 let await_promise = args.get("awaitPromise").and_then(Value::as_bool).unwrap_or(true);
-                let value = self.agent_evaluate(&tab_id, expression, await_promise, timeout_ms(args), None).await?;
-                Ok(value_text_result(&value))
+                let work = async {
+                    let value = self.agent_evaluate(&tab_id, expression, await_promise, timeout_ms(args), None).await?;
+                    Ok(value_text_result(&value))
+                };
+                self.answer_with_dialogs(call, &tab_id, work).await
             }
             "screenshot" => {
                 let tab_id = Self::tab_arg(args)?;
@@ -520,20 +542,13 @@ impl BrowserApp {
             }
             "handle_dialog" => {
                 let tab_id = Self::tab_arg(args)?;
-                self.require_tool_tab(call, &tab_id)?;
-                let accept = args.get("accept") == Some(&json!(true));
-                self.enqueue(&tab_id, |host_id| async move {
-                    self.host_call("handleDialog", json!({ "tabId": host_id, "accept": accept })).await.map(|_| ())
-                })
-                .await?;
-                let mut status = self.agent_status(&tab_id).await?;
-                status["answered"] = json!(if accept { "accepted" } else { "dismissed" });
-                Ok(text_result(&status))
+                self.require_free_tab(call, &tab_id)?;
+                Ok(text_result(&self.agent_answer_dialog(call, &tab_id).await?))
             }
             "close_tab" => {
                 let tab_id = Self::tab_arg(args)?;
                 if lock(&self.state).tab(&tab_id).is_some() {
-                    self.require_tool_tab(call, &tab_id)?;
+                    self.require_free_tab(call, &tab_id)?;
                 }
                 self.close(&tab_id).await?;
                 Ok(text_result(&json!({ "closed": true })))
@@ -572,8 +587,18 @@ impl BrowserApp {
             }
             return StepOutcome::Error(self.shell.redact(&error.message));
         }
+        match self.with_dialogs(call, tab_id, self.run_step(tab_id, step)).await {
+            Ok(Acted::Dialog(dialog)) => StepOutcome::Dialog { note: dialog.note.to_string(), dialog: dialog.dialog },
+            Ok(Acted::Done(value)) if lock(&self.state).tab(tab_id).is_some() => StepOutcome::Ok(value),
+            Ok(Acted::Done(_)) => StepOutcome::TabClosed,
+            Err(_) if lock(&self.state).tab(tab_id).is_none() => StepOutcome::TabClosed,
+            Err(error) => StepOutcome::Error(self.shell.redact(&error.message)),
+        }
+    }
+
+    async fn run_step(&self, tab_id: &str, step: &Value) -> AppResult<Option<Value>> {
         let action = step["action"].as_str().unwrap_or_default();
-        let outcome: AppResult<Option<Value>> = match action {
+        match action {
             "navigate" => self.agent_navigate(tab_id, step).await.map(|_| None),
             "wait_for" => self.agent_wait_for(tab_id, step).await.map(|_| None),
             "evaluate" => {
@@ -586,12 +611,6 @@ impl BrowserApp {
                 self.agent_input(tab_id, action, step).await.map(|_| None)
             }
             other => Err(AppError::new(format!("Unknown browser step: {other}"))),
-        };
-        match outcome {
-            Ok(value) if lock(&self.state).tab(tab_id).is_some() => StepOutcome::Ok(value),
-            Ok(_) => StepOutcome::TabClosed,
-            Err(_) if lock(&self.state).tab(tab_id).is_none() => StepOutcome::TabClosed,
-            Err(error) => StepOutcome::Error(self.shell.redact(&error.message)),
         }
     }
 

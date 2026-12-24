@@ -10,14 +10,15 @@
 //! | `codebot-remote-avatar://<server>/<id>?v=` and `<server>/channel/<id>?v=` | a server's picture |
 //! | `codebot-server-logo://local/?v=` | the team logo of this computer |
 //! | `codebot-remote-server-logo://<server>/logo?v=` | a server's logo |
+//! | `codebot-visual://file/<id>` | an HTML mailbox file as a chat page (`chatVisualDocument`) |
+//! | `codebot-visual://preview/<uuid>` and `/<path>` | a file preview page (`FilePreviewPages`), its pictures and styles |
+//! | `codebot-remote-visual://<server>/<id>` | a server's HTML file as a chat page |
 //!
 //! The headers are Electron's: `Cache-Control` (`no-store` for files, a year for versioned pictures), `nosniff`, the
 //! CORS answer for the app's own page, `Content-Security-Policy: sandbox` for documents, `Content-Disposition` inline
 //! with the file name, and byte ranges (206, 416) for local files and playable remote media.
 //!
-//! Not served yet (404 as for an unknown file), see `69bec9a41:docs/rust-migration/status/shell-features.md`:
-//! `codebot-visual` and `codebot-remote-visual` need the port of `chatVisualDocument` (`packages/contracts/src/
-//! chat-visual.ts`) and the core's preview page store (`FilePreviewPages`, REV-BD); `codebot-video`; `codebot-app` (the Tauri app serves its page itself).
+//! Not served (404 as for an unknown file): `codebot-video`; `codebot-app` (the Tauri app serves its page itself).
 //!
 //! On Windows WebView2 serves a custom scheme at `http://<scheme>.localhost/<host>/...` only. The page writes that form
 //! there (`web/src/app-schemes.ts`), and wry hands it on as `<scheme>://localhost/<host>/...` ([`Asked::of`]).
@@ -28,6 +29,9 @@ use serde_json::Value;
 use tauri::http::{Request, Response, StatusCode};
 
 use codebot_app_services::AppServices;
+use codebot_core::agent_groups::chat_visual;
+use codebot_core::agent_groups::preview_pages::{FilePreviewPages, is_chat_visual_mime_type};
+use codebot_core::channels::agent_attachments::preview_pages;
 
 /// The schemes this module serves.
 pub const SCHEMES: &[&str] = &[
@@ -37,6 +41,8 @@ pub const SCHEMES: &[&str] = &[
     "codebot-remote-avatar",
     "codebot-server-logo",
     "codebot-remote-server-logo",
+    "codebot-visual",
+    "codebot-remote-visual",
 ];
 
 /// `LOCAL_SERVER_ID` (`packages/contracts/src/ipc-team-host.ts`).
@@ -45,6 +51,7 @@ const LOCAL_SERVER_ID: &str = "local";
 const REMOTE_MEDIA_RANGE_BYTES: usize = 64 * 1024 * 1024;
 const PICTURE_CACHE: &str = "private, max-age=31536000, immutable";
 const DOCUMENT_MIME_TYPES: &[&str] = &["text/html", "application/xhtml+xml", "image/svg+xml"];
+const VISUAL_POLICY: &str = "sandbox allow-scripts allow-forms";
 
 /// One answer before it becomes an HTTP response.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,6 +201,35 @@ fn file_headers(mime_type: &str, name: &str, origin: Option<&str>) -> Vec<(Strin
     all
 }
 
+fn page_headers(mime_type: &str) -> Vec<(String, String)> {
+    headers(&[("Content-Type", mime_type), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")])
+}
+
+fn visual_answer(page: String) -> Answer {
+    let mut headers = page_headers("text/html; charset=utf-8");
+    headers.push(("Content-Security-Policy".into(), VISUAL_POLICY.into()));
+    Answer { status: 200, headers, body: page.into_bytes() }
+}
+
+fn preview_page(pages: &FilePreviewPages, url: &url::Url) -> Option<Answer> {
+    if let Some(page) = pages.page(url) {
+        if page.pdf {
+            return Some(Answer { status: 200, headers: page_headers("application/pdf"), body: page.bytes });
+        }
+        let base = page.base(&frame_address(url)).unwrap_or_default();
+        return chat_visual::page(&page.bytes, &base).map(visual_answer);
+    }
+    let (bytes, mime_type) = pages.read_asset(url)?;
+    let mut headers = page_headers(mime_type);
+    headers.extend(document_headers(mime_type));
+    Some(Answer { status: 200, headers, body: bytes })
+}
+
+fn frame_address(url: &url::Url) -> String {
+    let (scheme, host, path) = (url.scheme(), url.host_str().unwrap_or_default(), url.path());
+    if cfg!(windows) { format!("http://{scheme}.localhost/{host}{path}") } else { format!("{scheme}://{host}{path}") }
+}
+
 fn picture_headers(mime_type: &str) -> Vec<(String, String)> {
     headers(&[("Content-Type", mime_type), ("Cache-Control", PICTURE_CACHE), ("X-Content-Type-Options", "nosniff")])
 }
@@ -257,6 +293,8 @@ pub async fn answer(services: &AppServices, scheme: &str, asked: &Asked<'_>) -> 
         "codebot-remote-avatar" => remote_avatar(services, asked).await,
         "codebot-server-logo" => server_logo(services, asked).await,
         "codebot-remote-server-logo" => remote_server_logo(services, asked).await,
+        "codebot-visual" => visual(services, asked).await,
+        "codebot-remote-visual" => remote_visual(services, asked).await,
         _ => None,
     }
     .unwrap_or_else(Answer::not_found)
@@ -288,6 +326,38 @@ async fn attachment(services: &AppServices, asked: &Asked<'_>) -> Option<Answer>
     let (path, mime_type) = (text(&file, "path")?, text(&file, "mimeType")?);
     let name = text(&file, "name").unwrap_or_default();
     Some(file_answer(Path::new(&path), file_headers(&mime_type, &name, asked.origin), Some(asked.range)))
+}
+
+async fn visual(services: &AppServices, asked: &Asked<'_>) -> Option<Answer> {
+    if asked.url.host_str() != Some("file") {
+        return None;
+    }
+    let id = asked.url.path().split('/').rfind(|segment| !segment.is_empty())?.to_owned();
+    let file = services.agents().resolve_attachment(&id).await.ok()??;
+    if !is_chat_visual_mime_type(&text(&file, "mimeType")?) {
+        return None;
+    }
+    chat_visual::page_of_file(Path::new(&text(&file, "path")?)).map(visual_answer)
+}
+
+async fn remote_visual(services: &AppServices, asked: &Asked<'_>) -> Option<Answer> {
+    let server = asked.host();
+    let id = asked.segments().into_iter().next().unwrap_or_default();
+    if server.is_empty() || id.is_empty() {
+        return None;
+    }
+    let downloaded = match services.servers().download_attachment(&id, &server, serde_json::json!({})).await {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::warn!(error = %error.message, "A remote visual reply could not be shown.");
+            return None;
+        }
+    };
+    let (bytes, mime_type, _) = remote_bytes(&downloaded)?;
+    if !is_chat_visual_mime_type(&mime_type) {
+        return None;
+    }
+    chat_visual::page(&bytes, "").map(visual_answer)
 }
 
 async fn remote_attachment(services: &AppServices, asked: &Asked<'_>) -> Option<Answer> {
@@ -404,6 +474,10 @@ pub fn register(mut builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri
                     (Some(core), Some(asked)) if *scheme == "codebot-attachment" && asked.url.host_str() == Some("explorer") => {
                         if get { explorer_file(&core, &asked).await } else { None }.unwrap_or_else(Answer::not_found)
                     }
+                    (Some(core), Some(asked)) if *scheme == "codebot-visual" && asked.url.host_str() == Some("preview") => {
+                        let pages = core.context().filter(|_| get).map(preview_pages);
+                        pages.and_then(|pages| preview_page(&pages, &asked.url)).unwrap_or_else(Answer::not_found)
+                    }
                     (Some(core), Some(asked)) => answer(&core.app_services(), scheme, &asked).await,
                     _ => Answer::not_found(),
                 };
@@ -412,6 +486,15 @@ pub fn register(mut builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri
         });
     }
     builder
+}
+
+pub fn forget_preview_pages(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(core) = app.try_state::<std::sync::Arc<crate::core::Core>>()
+        && let Some(context) = core.context()
+    {
+        preview_pages(context).clear();
+    }
 }
 
 #[cfg(test)]
@@ -474,6 +557,31 @@ mod tests {
         let ts = source("src/main/chat-visual-protocol.ts");
         assert!(ts.contains(r#"new Set(["text/html", "application/xhtml+xml", "image/svg+xml"])"#));
         assert!(source("src/main/session-configuration.ts").contains(&format!("\"Cache-Control\": \"{PICTURE_CACHE}\"")));
+    }
+
+    #[test]
+    fn a_preview_page_is_a_sandboxed_document_with_the_pictures_of_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().canonicalize().unwrap();
+        std::fs::write(folder.join("a.svg"), b"<svg/>").unwrap();
+        let pages = FilePreviewPages::default();
+        let page = pages.add("text/html", b"<h1>Report</h1><img src=a.svg>", 0, Some(folder)).unwrap();
+        let url = |text: &str| url::Url::parse(text).unwrap();
+        let shown = preview_page(&pages, &url(&format!("{page}#codebot-theme=x"))).unwrap();
+        assert_eq!((shown.status, shown.header("Content-Type")), (200, Some("text/html; charset=utf-8")));
+        assert_eq!(shown.header("Content-Security-Policy"), Some(VISUAL_POLICY));
+        let html = String::from_utf8(shown.body).unwrap();
+        assert!(html.contains("<h1>Report</h1>") && html.contains("codebotPage"), "{html}");
+        let base = html.split("<base href=\"").nth(1).and_then(|rest| rest.split('"').next()).unwrap();
+        assert_eq!(base, if cfg!(windows) { page.replace("codebot-visual://", "http://codebot-visual.localhost/") + "/" } else { format!("{page}/") });
+        let picture = preview_page(&pages, &url(&format!("{page}/a.svg"))).unwrap();
+        assert_eq!((picture.header("Content-Type"), picture.header("Content-Security-Policy")), (Some("image/svg+xml"), Some("sandbox")));
+        assert!(preview_page(&pages, &url(&format!("{page}/../secret.svg"))).is_none());
+        let pdf = pages.add("application/pdf", b"%PDF-1", 0, None).unwrap();
+        let pdf = preview_page(&pages, &url(&pdf)).unwrap();
+        assert_eq!((pdf.header("Content-Type"), pdf.body.as_slice()), (Some("application/pdf"), b"%PDF-1".as_slice()));
+        assert!(source("packages/contracts/src/chat-visual.ts").contains(r#"CHAT_VISUAL_FRAME_SANDBOX = "allow-scripts allow-forms""#));
+        assert!(source("src/main/chat-visual-protocol.ts").contains(r#""Content-Security-Policy": `sandbox ${CHAT_VISUAL_FRAME_SANDBOX}`"#));
     }
 
     #[test]

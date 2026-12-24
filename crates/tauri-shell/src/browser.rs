@@ -29,6 +29,7 @@ use crate::shell;
 
 mod agents;
 mod joined;
+mod sessions;
 mod team;
 
 /// The request channels of the groups `browser` (without Picture in Picture) and `browserInput`.
@@ -125,6 +126,7 @@ struct Shared {
     team: std::sync::OnceLock<codebot_core::channels::host::BrowserChanged>,
     /// The browser of the open joined server.
     joined: std::sync::OnceLock<codebot_core::channels::servers::OpenServerBrowser>,
+    open_tabs: Mutex<HashSet<String>>,
     /// The app data folder: the browsing memory setting and the steps file of the user are in it.
     user_data: PathBuf,
 }
@@ -147,6 +149,16 @@ impl Shared {
 
 struct Side(Arc<Shared>);
 
+fn tabs_event(state: &Value) -> Value {
+    json!({ "type": "browser-changed", "tabs": state["tabs"], "activeTabId": state["activeTabId"] })
+}
+
+fn a_tab_closed(open: &mut HashSet<String>, tabs: &[Value]) -> bool {
+    let now: HashSet<String> = tabs.iter().filter_map(|tab| tab["id"].as_str().map(str::to_string)).collect();
+    let before = std::mem::replace(open, now);
+    before.iter().any(|id| !open.contains(id))
+}
+
 /// `interfaceSize.zoomFactor` of the app windows; other windows keep zoom 1.
 pub(crate) fn window_zoom(app: &AppHandle, label: &str) -> f64 {
     if !shell::zooms(label) {
@@ -167,14 +179,13 @@ impl AppShell for Side {
         if let Some(state) = state.as_object_mut() {
             state.remove("privateTabIds");
         }
-        if let Some(core) = self.0.app.try_state::<Arc<crate::core::Core>>() {
-            core.app_services().shell_events().publish(codebot_app_services::BROWSER_TABS_CHANGED, &json!([state["tabs"]]));
+        let tabs = state["tabs"].as_array().cloned().unwrap_or_default();
+        let services = self.0.app.try_state::<Arc<crate::core::Core>>().map(|core| core.app_services());
+        if let Some(services) = services.filter(|_| a_tab_closed(&mut lock(&self.0.open_tabs), &tabs)) {
+            tauri::async_runtime::spawn(async move { services.agents().browser_tabs_closed(tabs).await });
         }
-        let mut event = json!({ "type": "browser-changed" });
-        if let (Some(event), Some(state)) = (event.as_object_mut(), state.as_object()) {
-            event.extend(state.clone());
-        }
-        let _ = shell::emit_to_all_windows(&self.0.app, "agent:event", json!({ "serverId": "local", "event": event }));
+        let event = json!({ "serverId": "local", "event": tabs_event(&state) });
+        let _ = shell::emit_to_all_windows(&self.0.app, "agent:event", event);
         if self.0.joined.get().is_none_or(|joined| joined.server_now().is_none()) {
             let _ = shell::emit_to_all_windows(&self.0.app, DISPLAY_STATE_EVENT, state);
         }
@@ -302,22 +313,6 @@ struct Detached {
     bounds: Option<Rect>,
 }
 
-struct MemberSessions(Arc<codebot_core::member_rules::AppMemberRules>);
-
-impl TabSessionOptions for MemberSessions {
-    fn browser_profile(&self, agent_id: &str) -> Result<Value, String> {
-        Ok(self.0.browser_profile(agent_id))
-    }
-
-    fn profile_exists(&self, _profile_id: &str) -> Result<bool, String> {
-        Ok(true)
-    }
-
-    fn profile_proxy(&self, _profile_id: &str) -> Result<Option<Value>, String> {
-        Ok(None)
-    }
-}
-
 /// The browser of the app, kept by Tauri (`Arc<Browser>`).
 pub struct Browser {
     shared: Arc<Shared>,
@@ -333,9 +328,12 @@ impl Browser {
     async fn service(&self) -> Arc<BrowserApp> {
         self.service
             .get_or_init(|| {
-                let sessions = self.shared.app.try_state::<Arc<crate::core::Core>>().and_then(|core| core.context().cloned()).map(|context| {
-                    Arc::new(MemberSessions(codebot_core::member_rules::member_rules(&context))) as Arc<dyn TabSessionOptions>
-                });
+                let sessions = self
+                    .shared
+                    .app
+                    .try_state::<Arc<crate::core::Core>>()
+                    .and_then(|core| core.context().cloned())
+                    .map(|context| Arc::new(sessions::ProfileOptions::new(&context)) as Arc<dyn TabSessionOptions>);
                 BrowserApp::start_with(self.config.clone(), Arc::new(Side(self.shared.clone())), sessions)
             })
             .await
@@ -781,6 +779,7 @@ pub fn start(app: &AppHandle, user_data: PathBuf) {
             picture_in_picture: Mutex::default(),
             team: std::sync::OnceLock::new(),
             joined: std::sync::OnceLock::new(),
+            open_tabs: Mutex::default(),
             user_data: config.user_data.clone(),
         }),
         config,
@@ -797,6 +796,7 @@ pub fn start(app: &AppHandle, user_data: PathBuf) {
         let _ = browser.shared.team.set(changed);
         let windows = Arc::new(joined::Windows(browser.shared.clone()));
         let _ = browser.shared.joined.set(codebot_core::channels::servers::OpenServerBrowser::new(context, windows));
+        sessions::install(context, &browser);
     }
     // The agents' browser tools (`codebot_browser`): the agent host reads the browser from the app services.
     if let Some(core) = app.try_state::<Arc<crate::core::Core>>() {
@@ -935,6 +935,26 @@ mod tests {
         let header: Value = serde_json::from_slice(&message[8..8 + length]).unwrap();
         assert_eq!(header, json!({"type": "frame", "tabId": "t"}));
         assert_eq!(&message[8 + length..], &[1, 2, 3]);
+    }
+
+    #[test]
+    fn the_windows_get_the_tabs_as_an_agent_event_of_the_contract() {
+        let state = json!({ "tabs": [{ "id": "a", "url": "https://example.com/" }], "activeTabId": "a", "visible": true });
+        assert_eq!(
+            tabs_event(&state),
+            json!({ "type": "browser-changed", "tabs": [{ "id": "a", "url": "https://example.com/" }], "activeTabId": "a" })
+        );
+        assert_eq!(tabs_event(&json!({ "tabs": [], "activeTabId": null })), json!({ "type": "browser-changed", "tabs": [], "activeTabId": null }));
+    }
+
+    #[test]
+    fn a_closed_tab_is_noticed_once() {
+        let mut open = HashSet::new();
+        let tabs = |ids: &[&str]| ids.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>();
+        assert!(!a_tab_closed(&mut open, &tabs(&["a", "b"])));
+        assert!(!a_tab_closed(&mut open, &tabs(&["b", "a", "c"])));
+        assert!(a_tab_closed(&mut open, &tabs(&["a", "c"])));
+        assert!(!a_tab_closed(&mut open, &tabs(&["a", "c"])));
     }
 
     #[test]

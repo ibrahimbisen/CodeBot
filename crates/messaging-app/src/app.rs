@@ -239,6 +239,10 @@ impl MessagingApp {
         &self.engine
     }
 
+    pub fn connection(&self, connection_id: &str) -> Option<ConnectionRecord> {
+        self.store.connection(connection_id)
+    }
+
     /// `keysUnreadable` of the outbound source: the connection's tokens cannot be read.
     pub fn keys_unreadable(&self, connection_id: &str) -> bool {
         self.store

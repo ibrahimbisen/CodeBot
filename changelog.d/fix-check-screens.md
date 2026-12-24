@@ -1,0 +1,51 @@
+### Fixed
+
+- The switches in Settings > Advanced and the browser switch now change what the agents can use. Before, an agent
+  kept the tools of a feature that you turned off, for example the browser or Computer Use.
+- Agents get the tools of a GitHub account that you connect in Settings > Connectors, and Git in their terminal
+  signs in with it. Before, the connection showed as ready but no agent could use it.
+- Computer Use gives its tools to the agents again, and an agent can name the macOS permission that is missing.
+- The agents can use the Python and Node.js that you install in the settings of the server.
+- The turn limit and the time zone of the server settings now apply to the agents.
+- A model that you hide or rename in the settings is now hidden or renamed in the model picker and in the choices of
+  the agents too, and the models of your own endpoints are in the picker.
+- An agent in Claude gets the MCP servers of your Claude Code setup again.
+- An MCP server that does not start, or that needs a new sign-in, now shows as failed with its name. Before, only the
+  chat got a raw error text.
+- The browser profile of an agent ("own" or a named one) works: its sign-ins and cookies are separate from the shared
+  browser, and its proxy carries its pages. Before, each agent used the shared browser without the proxy.
+- "Clear browser data" and the deletion of a browser profile now remove the cookies and the sign-ins.
+- A proxy that does not answer or refuses the sign-in is shown in the browser profiles and in the error of the page.
+- When you turn the browser off, its open tabs close at once.
+- HTML pages show again: the visual replies of agents, HTML and PDF file previews, and your own HTML backdrops.
+  Before, the frame stayed empty.
+- A message to the bot in Telegram, Slack, Discord or WhatsApp reaches the agent again, and the answer goes back to
+  the chat. Before, you could connect the app, but each message got no answer.
+- Workflows can start from a message in a chat app and can send their result to a chat app again.
+- "Local scripts" in the agent settings works again: a script on this computer can send a message to an agent that
+  allows it.
+- MCP servers that you installed from the catalog get the new version of their setup when the app starts.
+- In the server settings, a click on the open section goes back to the first page of the section.
+- The Browser tab of the side panel shows the open tabs, their titles and the address at once. Before, it could say
+  "No browser tabs" while tabs were open, and the address stayed on the first page.
+- The live picture of every browser tab moves again, also of a tab behind another one. Before, only one tab was live,
+  and the pages in the other tabs acted as if nobody looked at them.
+- When you close a browser tab, the question of the agent to take control of it ends too.
+- The chat list shows the last message of an agent again. Before, it kept your own message there.
+- "Export" in the CRM asks where to save the file and then saves it, and "Save image" in your profile works. Before,
+  the app said "Exported", but there was no file.
+- New files show in the Library at once. Before, this could take a minute.
+- In the Explorer, Escape and Enter close the name field of a new or renamed file again.
+- Your own messages stay easy to read in each color with the glass window.
+- The buttons and tabs in the top row are in the middle again on macOS 26 and later. Before, some were cut at the top.
+- The rows of a short CRM table keep their normal height.
+- With the background blur off, the menus of the workflow canvas and the cards over a chat are solid. Before, the text
+  under them showed through.
+- A new terminal tab comes into view when the row of tabs is full.
+- A webhook trigger of a workflow tells you when its address comes. Before, the button looked as if it did nothing.
+- When a click of an agent opens a message box on a page, the agent now reads the message and can answer it. Before, the
+  agent waited without a result, and the tab stayed blocked.
+- A web page goes on after you answer its message box. Before, the page stayed frozen until you opened it again.
+- The Browser tab shows a page while it still loads. Before, it said "Connecting to the page" until the end.
+- When a page asks if you want to leave it, the question has a text.
+- The size of a file and other small texts in your own messages are easy to read.

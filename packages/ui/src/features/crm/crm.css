@@ -1049,7 +1049,7 @@
   border-bottom: 0;
 }
 
-.crm-sheet tbody tr:last-child > td {
+.crm-sheet tbody tr:has(+ .crm-sheet-fill) > td {
   border-bottom: 0;
 }
 

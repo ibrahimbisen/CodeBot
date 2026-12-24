@@ -75,7 +75,7 @@ fn thrown(message: String) -> ToolError {
 
 /// A failure of a host part: its message, as the TS error.
 /// `decodeLink(row)` of `messaging-store.ts`: `None` for no row; a row without a required column fails.
-pub(super) fn decode_link(row: &Value) -> Result<Option<Value>, String> {
+pub(crate) fn decode_link(row: &Value) -> Result<Option<Value>, String> {
     if row.is_null() {
         return Ok(None);
     }
@@ -461,6 +461,10 @@ impl ToolEnv for HostEnv {
     fn note_paused_by_run(&self, agent_id: &str, routine_id: &str, scheduled_for: &str) -> Res<()> {
         super::routines::note_paused_by_run(&self.host, agent_id, routine_id, scheduled_for);
         Ok(())
+    }
+
+    fn chosen_timezone(&self) -> Res<Option<String>> {
+        Ok(self.host.tools().chosen_timezone())
     }
 
     fn turn_sender_timezone(&self, _agent_id: &str, _turn_id: &str) -> Res<Option<String>> {
