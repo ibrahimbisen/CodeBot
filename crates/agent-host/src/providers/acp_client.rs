@@ -5,9 +5,8 @@
 //! settings, `codebot/*`); this adapter starts and stops it, forwards requests and answers, maps its events and
 //! errors, and keeps what the TS adapter keeps (open threads, the active turn of each thread, image input, reopening).
 //!
-//! [`facade_spec`] is the gate of `createRustAcpFacadeClient` plus the `acpClient` switch of `provider-drivers.ts`:
-//! TS sends only the built-in Kimi provider and the custom agents (`acp`) to the facade; the custom agents need the
-//! multi-agent client (`CustomAcpAgentsClient`), which is not in Rust, so only Kimi is served here.
+//! [`facade_spec`] is the gate of `createRustAcpFacadeClient` plus the `acpClient` switch of `provider-drivers.ts`. The
+//! custom agents (`acp`) come from [`super::custom_agents_client`].
 //!
 //! The app's tools reach the agent through the CodeBot MCP bridge (`#prepare`, [`super::mcp_bridge`]): each thread with
 //! dynamic tools gets a bridge session, its servers go to the facade as `codebotBridgeServers`, and each tool call
@@ -19,8 +18,7 @@
 //! A Workspace only agent's own process starts confined (`confine`, [`super::confinement`]), and the MCP servers that a
 //! flavor loads itself keep their names (`ownMcpServerNames`).
 //!
-//! Not here (no Rust part yet; see `69bec9a41:docs/rust-migration/status/agent-prov.md`): `servesModel`, the image fitter, the
-//! private temp folder, `redactValues`.
+//! Not here: the private temp folder of the Antigravity CLI on Windows.
 //!
 //! Owner: AGENT-PROV.
 use super::client::{ClientFailure, ClientProcess, RequestOptions, RuntimeClient, RuntimeEvent};
@@ -33,14 +31,18 @@ use crate::texts::{Param, text, text_with};
 use async_trait::async_trait;
 use codebot_providers::acp::{AcpClient, AcpConfig};
 use codebot_providers::acp_facade::{AcpFacade, FacadeEvent, FacadeOptions, MCP_SERVER_FAILED_METHOD};
-use codebot_providers::acp_flavor::{Flavor, flavor_flag, flavor_from_key, flavor_value};
+use codebot_providers::acp_flavor::{Flavor, OPENCODE_INTERNAL_FAILURE, flavor_flag, flavor_from_key, flavor_value};
+use codebot_providers::acp_gemini::GeminiOptions;
 use codebot_providers::acp_mcp::{McpForm, acp_mcp_server_name, acp_mcp_servers};
+use codebot_providers::antigravity_usage::AntigravityAccount;
 use codebot_providers::codex::ClientError;
+use codebot_providers::cursor_usage::CursorAccount;
 use codebot_providers::rpc::RpcError;
 use codebot_runtime::agent_client::{Capabilities, ClientMembers, ContextCompaction};
 use codebot_runtime::tool_catalog::{Gate, with_catalog_tools, with_channel_tools};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -59,6 +61,12 @@ const SESSION_STOPPED: &str = "ACP session stopped.";
 
 /// `MCP_TOOL_CALL_ANSWER_MARGIN_MS`: how long before the time limit of the agent a waiting tool call gets an answer.
 const ANSWER_MARGIN_MS: u64 = 15_000;
+
+/// `ACP_PROMPT_IMAGE_FIT_BYTES`: a larger picture is made smaller before it goes into a prompt.
+const PICTURE_FIT_BYTES: u64 = 1024 * 1024;
+
+/// The ACP error code of a request that needs a sign-in.
+const AUTH_REQUIRED: i64 = -32_000;
 
 /// `KIMI_ENV` of `provider-drivers.ts`.
 const KIMI_ENV: [(&str, &str); 1] = [("KIMI_CLI_NO_AUTO_UPDATE", "1")];
@@ -116,6 +124,12 @@ pub struct SpecExtras {
     pub refused_start: Option<String>,
     /// The models that the first process of this agent listed ([`session_processes`]).
     pub known_models: Option<Vec<codebot_providers::acp_config::AcpModel>>,
+    /// `readRateLimits` of Cursor (`readCursorUsage`).
+    pub cursor: Option<CursorAccount>,
+    /// `savedKeyRefusedMessage`.
+    pub key_refused_message: Option<String>,
+    /// `mediaGeneration`: a one-shot client that makes a picture or a video (Grok).
+    pub media_generation: bool,
 }
 
 /// The OpenCode readers and the custom endpoints of the OpenCode harness.
@@ -168,12 +182,13 @@ pub struct KimiReaders {
 }
 
 /// What the Antigravity facade needs besides the common spec.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct AntigravityOptions {
     /// `readAccount`: the email of the token file, `None` when a saved key is used.
     pub email: Option<String>,
-    /// A saved Gemini API key is in the CLI's environment: `authenticate` with `gemini-api-key`.
-    pub uses_key: bool,
+    /// The saved key (`authenticate` with `gemini-api-key`), the account of the usage limits and the texts of a failed
+    /// sign-in.
+    pub gemini: GeminiOptions,
 }
 
 /// The facade spec of `provider`, or `None` when TS would not send the provider to the facade (the `acpClient`
@@ -318,10 +333,23 @@ fn facade_spec_for(
             let account_state = account.clone();
             env.extend(account);
             if let Some(key) = &key {
+                codebot_runtime::redaction::register_secret_value(key, false);
                 env.push(("GEMINI_API_KEY".into(), key.clone()));
             }
             env.extend(variables);
-            let email = if key.is_some() { None } else { antigravity::read_email(&app_data.join(antigravity::TOKEN_FILE)) };
+            let token_file = app_data.join(antigravity::TOKEN_FILE);
+            let email = if key.is_some() { None } else { antigravity::read_email(&token_file) };
+            let unreadable = if account_state.is_empty() {
+                "error.provider.geminiSettingsUnreadable"
+            } else {
+                "error.provider.geminiAccountSettingsUnreadable"
+            };
+            let gemini = GeminiOptions {
+                app_data,
+                uses_key: key.is_some(),
+                account: (key.is_none() && !profile).then(|| AntigravityAccount::new(token_file)),
+                settings_unreadable: text(unreadable),
+            };
             let discovery = std::env::temp_dir().join("codebot-custom-agents").join("antigravity");
             let _ = std::fs::create_dir_all(&discovery);
             Some(FacadeSpec {
@@ -340,7 +368,7 @@ fn facade_spec_for(
                 kimi: None,
                 authenticate: None,
                 profile_generation: false,
-                antigravity: Some(AntigravityOptions { email, uses_key: key.is_some() }),
+                antigravity: Some(AntigravityOptions { email, gemini }),
                 tool_gate: context.tool_gate(),
                 confine: confinement.map(|confinement| {
                     Confine::new(confinement, move || {
@@ -354,12 +382,14 @@ fn facade_spec_for(
                     })
                 }),
                 own_mcp_server_names: Some(antigravity::own_mcp_server_names),
-                extras: SpecExtras::default(),
+                extras: SpecExtras {
+                    key_refused_message: key.map(|_| text("error.provider.geminiKeyRefused")),
+                    ..SpecExtras::default()
+                },
             })
         }
         // The `cursor` driver: `acpClient(cli, timeout, { provider: "cursor", flavor: CURSOR_ACP_FLAVOR, argv: ["acp"],
-        // env: {}, extraEnv: agentEnvironment, signInMessage, ... })`. Not ported yet: the usage reader
-        // (`readCursorUsage`).
+        // env: {}, extraEnv: agentEnvironment, signInMessage, readRateLimits, ... })`.
         "cursor" => {
             let mut env = cli::cli_path_environment(cli);
             if !profile {
@@ -369,7 +399,9 @@ fn facade_spec_for(
                 env.extend(super::confinement::cursor_confined_env());
             }
             // A key account (`keyEnvironment(key)`): the account's key in place of the own sign-in.
-            env.extend(context.account_environment());
+            let account = context.account_environment();
+            let own_sign_in = account.is_empty();
+            env.extend(account);
             Some(FacadeSpec {
                 provider: "cursor".into(),
                 label: super::drivers::provider_name("cursor").into(),
@@ -391,7 +423,12 @@ fn facade_spec_for(
                 confine: confinement
                     .map(|confinement| Confine::new(confinement, || super::confinement::cursor_state_paths(&Env(&[])))),
                 own_mcp_server_names: None,
-                extras: SpecExtras::default(),
+                extras: SpecExtras {
+                    cursor: (own_sign_in && !profile).then(CursorAccount::default),
+                    key_refused_message: (!own_sign_in && !profile)
+                        .then(|| text_with("error.provider.accountKeyRefused", &[("provider", Param::Text("Cursor"))])),
+                    ..SpecExtras::default()
+                },
             })
         }
         other => super::acp_drivers::spec(other, cli, request_timeout, context, profile, confinement),
@@ -414,8 +451,44 @@ fn grok_auth_method(agent_environment: &[(String, String)]) -> String {
     .into()
 }
 
-/// `grokMcpStartupEnvironment` and `grokFeatureEnvironment` of `grok-client.ts`. The feature switches go to `0` only
-/// when the user has no Grok config file or inline config (the TS code reads the TOML layers; this port does not).
+/// `GROK_FEATURE_SWITCHES`: the key in Grok's configuration and the variable.
+const GROK_FEATURE_SWITCHES: [(&[&str], &str); 4] = [
+    (&["features", "feedback"], "GROK_FEEDBACK_ENABLED"),
+    (&["workflows", "enabled"], "GROK_WORKFLOWS"),
+    (&["features", "turn_summary"], "GROK_TURN_SUMMARY"),
+    (&["compat", "claude", "skills"], "GROK_CLAUDE_SKILLS_ENABLED"),
+];
+
+/// `grokConfigLayers(env, grokHome)`: `None` when one of them cannot be read.
+fn grok_config_layers(home: &Path, config_path: Option<String>, inline: Option<String>) -> Option<Vec<Value>> {
+    let files = [Some(home.join("managed_config.toml")), Some(home.join("config.toml")), config_path.map(PathBuf::from)];
+    let mut layers = Vec::new();
+    for file in files.into_iter().flatten() {
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        let json = file.extension().is_some_and(|extension| extension == "json");
+        layers.push(if json { serde_json::from_str(&text).ok()? } else { toml::from_str::<Value>(&text).ok()? });
+    }
+    if let Some(inline) = inline {
+        layers.push(serde_json::from_str(&inline).ok()?);
+    }
+    layers.iter().all(Value::is_object).then_some(layers)
+}
+
+/// `grokFeatureEnvironment(env, home)`: the features that the user did not set are off.
+fn grok_feature_environment(get: impl Fn(&str) -> Option<String>, home: &Path) -> Vec<(String, String)> {
+    let Some(layers) = grok_config_layers(home, get("GROK_CONFIG_PATH"), get("GROK_CONFIG")) else { return Vec::new() };
+    let is_set = |key: &[&str]| {
+        layers.iter().any(|layer| key.iter().try_fold(layer, |value, part| value.as_object()?.get(*part)).is_some())
+    };
+    let off = GROK_FEATURE_SWITCHES.iter().filter(|(key, name)| get(name).is_none() && !is_set(key));
+    off.map(|(_, name)| (name.to_string(), "0".to_string())).collect()
+}
+
+/// `grokMcpStartupEnvironment` and `grokFeatureEnvironment` of `grok-client.ts`.
 fn grok_extra_env(agent_environment: &[(String, String)]) -> Vec<(String, String)> {
     let get = |name: &str| {
         agent_environment
@@ -424,7 +497,8 @@ fn grok_extra_env(agent_environment: &[(String, String)]) -> Vec<(String, String
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.clone())
             .or_else(|| std::env::var(name).ok())
-            .filter(|value| !value.trim().is_empty())
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
     };
     let mut out = Vec::new();
     if get("MCP_TIMEOUT").is_none() && get("GROK_MCP_STARTUP_TIMEOUT_SECS").is_none() {
@@ -434,25 +508,10 @@ fn grok_extra_env(agent_environment: &[(String, String)]) -> Vec<(String, String
         ));
     }
     let home = get("GROK_HOME")
-        .map(std::path::PathBuf::from)
+        .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|home| home.join(".grok")))
         .unwrap_or_default();
-    let has_config = home.join("managed_config.toml").exists()
-        || home.join("config.toml").exists()
-        || get("GROK_CONFIG_PATH").is_some()
-        || get("GROK_CONFIG").is_some();
-    if !has_config {
-        for name in [
-            "GROK_FEEDBACK_ENABLED",
-            "GROK_WORKFLOWS",
-            "GROK_TURN_SUMMARY",
-            "GROK_CLAUDE_SKILLS_ENABLED",
-        ] {
-            if get(name).is_none() {
-                out.push((name.to_string(), "0".to_string()));
-            }
-        }
-    }
+    out.extend(grok_feature_environment(get, &home));
     out
 }
 
@@ -468,7 +527,8 @@ fn id_text(id: &Value) -> String {
 }
 
 /// `hostFailure(error, method, label)`: a timeout, a busy session, a turn the agent started and an ended agent keep
-/// their kind; anything else is a plain error with the facade's text.
+/// their kind, and so do the two answers that the runtime knows by their code (a refused sign-in, an internal failure
+/// of OpenCode); anything else is a plain error with the facade's text.
 fn facade_failure(error: ClientError, method: &str, label: &str) -> ClientFailure {
     match error {
         ClientError::Rpc(RpcError::Timeout { .. }) => {
@@ -479,9 +539,30 @@ fn facade_failure(error: ClientError, method: &str, label: &str) -> ClientFailur
             ClientFailure::TurnActive(text_with("error.provider.acpSessionBusy", &[("provider", Param::Text(label))]))
         }
         ClientError::TurnActive(_) => ClientFailure::TurnActive(format!("{label} is in a turn that it started itself.")),
+        ClientError::SignIn(message) => ClientFailure::SignIn(message),
         ClientError::Rpc(RpcError::ProcessExit { message, detail }) => ClientFailure::ProcessExit { message, detail },
+        ClientError::Rpc(RpcError::Remote { code, message, data })
+            if code == AUTH_REQUIRED || message == OPENCODE_INTERNAL_FAILURE =>
+        {
+            ClientFailure::Rpc { code, message, data }
+        }
         other => ClientFailure::Other(other.to_string()),
     }
+}
+
+/// `#withPreparedImages`: the large pictures of a message, fitted for the model.
+fn with_fitted_pictures(mut params: Value) -> Value {
+    for item in params.get_mut("input").and_then(Value::as_array_mut).into_iter().flatten() {
+        let is_picture = item.get("type").and_then(Value::as_str) == Some("localImage");
+        let Some(path) = item.get("path").and_then(Value::as_str).filter(|_| is_picture).map(str::to_string) else { continue };
+        if !std::fs::metadata(&path).is_ok_and(|file| file.len() > PICTURE_FIT_BYTES) {
+            continue;
+        }
+        if let Some((mime, data)) = std::fs::read(&path).ok().and_then(|file| crate::tools::fitted_picture(&file)) {
+            *item = json!({ "type": "preparedImage", "path": path, "mimeType": mime, "data": data });
+        }
+    }
+    params
 }
 
 /// The turn bookkeeping of the TS adapter (`#activeTurns`, `#finishedTurns`).
@@ -1017,11 +1098,15 @@ impl AcpFacadeRuntimeClient {
             sign_in_message: spec.sign_in_message.clone(),
             account: spec.antigravity.as_ref().map(|options| json!({ "email": options.email })),
             authenticate: spec.authenticate.clone().or_else(|| {
-                spec.antigravity.as_ref().filter(|options| options.uses_key).map(|_| antigravity::GEMINI_API_KEY_METHOD.to_string())
+                spec.antigravity.as_ref().filter(|options| options.gemini.uses_key).map(|_| antigravity::GEMINI_API_KEY_METHOD.to_string())
             }),
             session_meta: spec.antigravity.as_ref().map(|_| json!({"antigravity": {"disabledTools": ["schedule", "run_workflow"]}})),
             record_history: self.history.is_some(),
             request_timeout: spec.request_timeout,
+            grok: self.flavor == Flavor::Grok,
+            gemini: spec.antigravity.as_ref().map(|options| options.gemini.clone()),
+            cursor: spec.extras.cursor.clone(),
+            key_refused_message: spec.extras.key_refused_message.clone(),
             kimi: spec.kimi.as_ref().map(|readers| {
                 codebot_providers::kimi::KimiAccount::new(
                     readers.python,
@@ -1030,6 +1115,7 @@ impl AcpFacadeRuntimeClient {
                 )
             }),
             profile_generation: spec.profile_generation,
+            media_generation: spec.extras.media_generation,
             confined: spec.confine.is_some(),
             label: spec.label.clone(),
             additional_models: spec.extras.additional_models.clone(),
@@ -1396,6 +1482,13 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         let turn_thread =
             if method == "turn/start" { params.get("threadId").and_then(Value::as_str).map(str::to_string) } else { None };
         let _opening = turn_thread.as_ref().map(|thread| Opening::new(&self.turns, thread));
+        let params = if matches!(method, "turn/start" | "turn/steer") {
+            tokio::task::spawn_blocking(move || with_fitted_pictures(params))
+                .await
+                .map_err(|error| ClientFailure::Other(error.to_string()))?
+        } else {
+            params
+        };
         let prepared = if matches!(method, "thread/start" | "thread/resume" | "codebot/historyFragments") {
             Some(self.prepare(method, params.clone()).await?)
         } else {
@@ -1634,6 +1727,44 @@ pub fn create_profile(
     })
 }
 
+/// `GROK_NON_MEDIA_TOOLS`: the tools that a client for pictures and videos does not get.
+const GROK_NON_MEDIA_TOOLS: [&str; 22] = [
+    "run_terminal_command",
+    "read_file",
+    "search_replace",
+    "write",
+    "list_dir",
+    "grep",
+    "kill_command_or_subagent",
+    "get_command_or_subagent_output",
+    "todo_write",
+    "scheduler_create",
+    "scheduler_delete",
+    "scheduler_list",
+    "monitor",
+    "search_tool",
+    "use_tool",
+    "workflow",
+    "enter_plan_mode",
+    "exit_plan_mode",
+    "ask_user_question",
+    "send_feedback",
+    "web_search",
+    "web_fetch",
+];
+
+/// `createMediaClient` of the Grok driver: a one-shot client whose only tools make pictures and videos.
+pub fn create_grok_media(cli: &cli::CliInfo, request_timeout: Duration, context: &dyn ProviderContext) -> Option<Arc<dyn RuntimeClient>> {
+    facade_spec_for("grok", cli, request_timeout, context, true).map(|mut spec| {
+        let denied = GROK_NON_MEDIA_TOOLS.iter().chain(&["mcp__*"]).flat_map(|tool| ["--deny", tool]);
+        let options = ["--no-auto-update", "--no-subagents", "--disable-web-search"];
+        spec.args = options.into_iter().chain(denied).chain(["agent", "stdio"]).map(str::to_string).collect();
+        spec.profile_generation = true;
+        spec.extras.media_generation = true;
+        Arc::new(AcpFacadeRuntimeClient::new(spec)) as Arc<dyn RuntimeClient>
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1650,6 +1781,58 @@ mod tests {
         assert_eq!(turns.active.get("t").map(String::as_str), Some("2"));
     }
 
+    /// Before, any Grok configuration file kept all four features on.
+    #[test]
+    fn grok_features_that_the_user_did_not_set_are_off() {
+        let home = tempfile::tempdir().unwrap();
+        let off = |variables: &[(&str, &str)]| {
+            let get = |name: &str| variables.iter().find(|(known, _)| *known == name).map(|(_, value)| value.to_string());
+            let names: Vec<String> = grok_feature_environment(get, home.path()).into_iter().map(|(name, _)| name).collect();
+            names.join(" ")
+        };
+        let all = "GROK_FEEDBACK_ENABLED GROK_WORKFLOWS GROK_TURN_SUMMARY GROK_CLAUDE_SKILLS_ENABLED";
+        assert_eq!(off(&[]), all);
+        let config = home.path().join("config.toml");
+        std::fs::write(&config, "[cli]\nchannel = \"stable\"\n").unwrap();
+        assert_eq!(off(&[]), all);
+        std::fs::write(&config, "[features]\nturn_summary = true\n[compat.claude]\nskills = false\n").unwrap();
+        assert_eq!(off(&[]), "GROK_FEEDBACK_ENABLED GROK_WORKFLOWS");
+        assert_eq!(off(&[("GROK_WORKFLOWS", "1"), ("GROK_CONFIG", r#"{"features":{"feedback":true}}"#)]), "");
+        std::fs::write(&config, "[features").unwrap();
+        assert_eq!(off(&[]), "", "a file that cannot be read changes nothing");
+    }
+
+    #[test]
+    fn a_large_picture_is_made_smaller_for_the_model() {
+        let folder = tempfile::tempdir().unwrap();
+        let write = |name: &str, width: u32, height: u32| {
+            let mut seed = 7_u32;
+            let noise = image::RgbImage::from_fn(width, height, |_, _| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                image::Rgb([(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8])
+            });
+            let path = folder.path().join(name);
+            noise.save(&path).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let (large, small) = (write("large.png", 2_600, 400), write("small.png", 60, 40));
+        let input = json!([
+            { "type": "text", "text": "Look" },
+            { "type": "localImage", "path": large },
+            { "type": "localImage", "path": small },
+            { "type": "localImage", "path": "/missing.png" },
+        ]);
+        let mut fitted = with_fitted_pictures(json!({ "input": input }));
+        let data = fitted["input"][1]["data"].take();
+        assert_eq!(fitted["input"][1], json!({ "type": "preparedImage", "path": large, "mimeType": "image/png", "data": null }));
+        for index in [0, 2, 3] {
+            assert_eq!(fitted["input"][index], input[index]);
+        }
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data.as_str().unwrap()).unwrap();
+        let picture = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((picture.width(), picture.height()), (2_048, 315));
+    }
+
     #[test]
     fn host_failures_keep_their_kind() {
         let timeout = facade_failure(
@@ -1660,8 +1843,20 @@ mod tests {
         assert_eq!(timeout.message(), "kimi request timed out: model/list");
         let busy = facade_failure(ClientError::SessionBusy, "turn/start", "kimi");
         assert_eq!(busy.message(), "kimi still finishes a stopped turn. Try again in a moment.");
+        let refused = facade_failure(ClientError::SignIn("The key is refused.".into()), "initialize", "Gemini");
+        assert_eq!(refused, ClientFailure::SignIn("The key is refused.".into()));
         let active = facade_failure(ClientError::TurnActive("x".into()), "turn/start", "kimi");
         assert_eq!(active.message(), "kimi is in a turn that it started itself.");
+        let remote = |code: i64, message: &str| {
+            let data = Some(json!({ "errorName": "ServiceUnavailableError" }));
+            facade_failure(ClientError::Rpc(RpcError::Remote { code, message: message.into(), data }), "initialize", "opencode")
+        };
+        for (code, message) in [(AUTH_REQUIRED, "Sign in first."), (-32_603, OPENCODE_INTERNAL_FAILURE)] {
+            let kept = remote(code, message);
+            assert!(matches!(&kept, ClientFailure::Rpc { code: kept, data: Some(_), .. } if *kept == code), "{kept:?}");
+        }
+        assert_eq!(remote(-32_603, "Broken.").message(), "Broken.");
+        assert!(matches!(remote(-32_603, "Broken."), ClientFailure::Other(_)));
     }
 
     #[test]

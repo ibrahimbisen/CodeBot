@@ -87,7 +87,7 @@ pub struct ServicesConfig {
 impl ServicesConfig {
     /// Every agent scope resolves to the same folders (a test setting).
     pub fn with_shared_folders(folders: Vec<String>) -> Self {
-        let source: codebot_workspace::handlers::FolderSource = Arc::new(move |_agent| Some(folders.clone()));
+        let source: codebot_workspace::handlers::FolderSource = Arc::new(move |_agent, _fresh| Some(folders.clone()));
         Self {
             workspace: WorkspaceConfig { folders: Some(source), ..WorkspaceConfig::default() },
             user_data: None,

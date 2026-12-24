@@ -5,7 +5,7 @@ use crate::host::AgentHost;
 use crate::profile::generation::{GENERATION_TIMEOUT, GenerationFailure, generate_with_web_search};
 use crate::texts::text;
 use codebot_runtime::tools::ToolError;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::Arc;
 
 fn failed(key: &str) -> ToolError {
@@ -14,18 +14,7 @@ fn failed(key: &str) -> ToolError {
 
 /// `#sideCodexModel()`.
 pub(crate) fn side_codex_model(host: &AgentHost) -> Option<Value> {
-    let models: Vec<Value> =
-        crate::status::list_models(host).into_iter().filter(|model| model.get("provider") == Some(&json!("codex"))).collect();
-    let default = crate::contracts::PROVIDER_MODELS.iter().find(|provider| provider.id == "codex").map(|provider| provider.default_model);
-    let mut model = models.iter().find(|model| model.get("id").and_then(Value::as_str) == default).or(models.first())?.clone();
-    let low = model
-        .get("supportedReasoningEfforts")
-        .and_then(Value::as_array)
-        .is_some_and(|efforts| efforts.iter().any(|effort| effort == "low" || effort.get("reasoningEffort") == Some(&json!("low"))));
-    if low {
-        model["defaultReasoningEffort"] = json!("low");
-    }
-    Some(model)
+    crate::providers::model_choice::side_model(host, "codex")
 }
 
 pub async fn search(host: &Arc<AgentHost>, agent_id: &str, query: &str) -> Res<String> {
@@ -60,8 +49,8 @@ pub async fn search(host: &Arc<AgentHost>, agent_id: &str, query: &str) -> Res<S
     match generate_with_web_search(&client, &model, query, &|| run.cancelled(), GENERATION_TIMEOUT, Some(&observe)).await {
         Ok(answer) => Ok(answer),
         Err(GenerationFailure::UsageLimit { .. }) => Err(failed("error.provider.usageLimitReached")),
-        Err(GenerationFailure::Failed(error)) => {
-            tracing::warn!(agent_id, error = %error, "Could not search the web.");
+        Err(error) => {
+            tracing::warn!(agent_id, error = error.message(), said = error.said(), "Could not search the web.");
             Err(failed("error.agent.webSearchFailed"))
         }
     }

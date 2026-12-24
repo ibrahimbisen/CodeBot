@@ -708,6 +708,28 @@ async fn a_group_chat_uses_its_own_tabs_and_the_tabs_that_a_person_gives_it() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_takeover_knows_that_a_sign_in_came_from_another_computer() {
+    let Some(agent) = Agent::start("agent-takeover").await else { return };
+    let (tab, _) = agent.open("/links").await;
+    let cookie = |value: &str| json!({ "name": "session", "value": value, "domain": "127.0.0.1", "path": "/", "secure": false, "httpOnly": true });
+    let arrived = || agent.app.agent_takeover_sign_in_arrived(&tab);
+
+    agent.app.begin_agent_takeover(&tab).unwrap();
+    assert!(!arrived());
+    let set = agent.app.import_sign_in(&tab, &[cookie("one")], None).await.unwrap();
+    assert_eq!((set, arrived()), ((1, 0), true));
+    agent.app.end_agent_takeover(&tab, true);
+    assert!(!arrived());
+
+    agent.app.import_sign_in(&tab, &[cookie("two")], None).await.unwrap();
+    assert!(!arrived(), "a sign-in without a takeover counts");
+    agent.app.begin_agent_takeover(&tab).unwrap();
+    assert!(!arrived(), "a sign-in of before counts for the next takeover");
+    agent.app.end_agent_takeover(&tab, false);
+    agent.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_agent_hears_where_a_download_is() {
     let Some(agent) = Agent::start("agent-download").await else { return };
     let (tab, _) = agent.open("/files").await;

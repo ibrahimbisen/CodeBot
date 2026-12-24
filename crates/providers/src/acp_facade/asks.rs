@@ -64,6 +64,10 @@ impl AcpFacade {
         match method {
             "session/request_permission" => {
                 let session = params.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
+                if let Some(option_id) = self.media_permission(&params) {
+                    let _ = client.respond(acp_id, json!({"outcome": {"outcome": "selected", "optionId": option_id}}));
+                    return;
+                }
                 if self.inner.options.profile_generation || self.replaying(&session) {
                     let _ = client.respond(acp_id, json!({"outcome": {"outcome": "cancelled"}}));
                     return;
@@ -92,6 +96,17 @@ impl AcpFacade {
             }
             _ => self.ask_user(acp_id, method, params),
         }
+    }
+
+    /// The answer that lets a client for pictures and videos run one of Grok's media tools once.
+    fn media_permission(&self, params: &Value) -> Option<Value> {
+        let options = &self.inner.options;
+        if !(options.media_generation && options.profile_generation && self.inner.flavor == Flavor::Grok) {
+            return None;
+        }
+        crate::grok_media::tool_kind(params.get("toolCall")?)?;
+        let once = |option: &&Value| option.get("kind").and_then(Value::as_str) == Some("allow_once");
+        params.get("options")?.as_array()?.iter().find(once)?.get("optionId").cloned()
     }
 
     /// `#requestUserInput` for the agent's own question methods (Grok) and for any method that carries `questions`.

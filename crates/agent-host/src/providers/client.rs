@@ -57,6 +57,8 @@ pub enum ClientFailure {
     /// `MissingPiSessionError` (and the other "this session is gone" errors of a client): the engine resumes or
     /// starts the thread again. Until the engine's `ClientError` has the kind, it goes as `Other(message)`.
     MissingSession(String),
+    /// `ProviderSignInError`: the saved sign-in or key does not work.
+    SignIn(String),
     /// Any other failure (`Error` with this message).
     Other(String),
 }
@@ -71,6 +73,7 @@ impl ClientFailure {
             | ClientFailure::TurnActive(message)
             | ClientFailure::ProcessExit { message, .. }
             | ClientFailure::MissingSession(message)
+            | ClientFailure::SignIn(message)
             | ClientFailure::Other(message) => message.clone(),
         }
     }
@@ -161,6 +164,10 @@ pub trait RuntimeClient: Send + Sync {
     }
     /// `imageInput?(externalThreadId)`.
     fn image_input(&self, _external_thread_id: &str) -> bool {
+        false
+    }
+    /// `structuredOutput?`: the client answers `outputSchema` of a tool-less thread with JSON of that form.
+    fn structured_output(&self) -> bool {
         false
     }
     /// `releaseThread?(threadId, resumes)`.
@@ -474,6 +481,7 @@ pub(crate) fn engine_error(provider: &str, failure: ClientFailure) -> engine::Cl
         ClientFailure::ProcessExit { message, .. }
         | ClientFailure::TimedOut(message)
         | ClientFailure::MissingSession(message)
+        | ClientFailure::SignIn(message)
         | ClientFailure::Other(message) => engine::ClientError::Other(message),
     }
 }

@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 const RETRY_NOTICE_ATTEMPTS: i64 = 3;
 const CAPACITY_CAUSE: &str = "provider_unavailable";
 const TEXT_RESET_MARGIN_MS: f64 = 60_000.0;
-pub(crate) const FAILOVER_CAUSES: [&str; 11] =
+pub const FAILOVER_CAUSES: [&str; 11] =
     ["billing", "usage_limit", "provider_unavailable", "rate_limit", "authentication", "network", "timeout", "empty_answer", "model_not_found", "invalid_request", "provider_internal_error"];
 pub(crate) const CONTINUE_CAUSES: [&str; 5] = ["authentication", "provider_unavailable", "rate_limit", "network", "timeout"];
 const POOL_PASS_OVER_CAUSES: [&str; 4] = ["usage_limit", "provider_unavailable", "authentication", "model_not_found"];

@@ -775,10 +775,18 @@ impl ProviderRuntime {
     }
 
     async fn stop_account_clients(&self, account_id: &str) {
+        self.stop_clients(|client| client.account_id == account_id).await;
+    }
+
+    /// The own processes of the agents of a provider (`#confined`): all of them, or those that use its own sign-in.
+    pub(super) async fn stop_own_clients(&self, provider: &str, own_sign_in: bool) {
+        self.stop_clients(|client| client.client.provider() == provider && !(own_sign_in && !client.account_id.is_empty())).await;
+    }
+
+    async fn stop_clients(&self, stops: impl Fn(&AccountClient) -> bool) {
         let stopped: Vec<AccountClient> = {
             let mut clients = lock(&self.accounts.clients);
-            let agents: Vec<String> =
-                clients.iter().filter(|(_, client)| client.account_id == account_id).map(|(agent, _)| agent.clone()).collect();
+            let agents: Vec<String> = clients.iter().filter(|(_, client)| stops(client)).map(|(agent, _)| agent.clone()).collect();
             agents.into_iter().filter_map(|agent| clients.remove(&agent)).collect()
         };
         for stopped in stopped {
@@ -1547,6 +1555,15 @@ impl ProviderRuntime {
         Some(message)
     }
 
+    /// `#reportTurnSignedOut(client, params)`: a turn on an added account failed because its sign-in ended.
+    pub(super) fn turn_signed_out(&self, client: &Arc<ClientHandle>) {
+        let account_id =
+            lock(&self.accounts.clients).values().find(|own| own.client.id == client.id).map(|own| own.account_id.clone());
+        if let Some(account) = self.stored_account(client.provider(), account_id.as_deref()) {
+            self.found_signed_out(&account);
+        }
+    }
+
     pub async fn account_usage_limits_of_all(&self) -> Vec<Value> {
         self.account_usage_limits(None).await
     }
@@ -1713,17 +1730,15 @@ impl ProviderRuntime {
 
     pub(super) async fn release_idle_account_clients(&self) {
         let hooks = self.hooks();
-        let idle: Vec<String> = lock(&self.accounts.clients)
-            .iter()
-            .filter(|(agent, client)| {
-                account_client_is_idle(
-                    client.last_used.elapsed(),
-                    hooks.is_agent_busy(agent),
-                    client.client.client.can_release_process(),
-                )
-            })
-            .map(|(agent, _)| agent.clone())
-            .collect();
+        let mut idle: Vec<String> = Vec::new();
+        for (agent, client) in lock(&self.accounts.clients).iter_mut() {
+            let (works, can_release) = (hooks.is_agent_busy(agent), client.client.client.can_release_process());
+            if account_client_is_idle(client.last_used.elapsed(), works, can_release) {
+                idle.push(agent.clone());
+            } else if works || can_release == Some(false) {
+                client.last_used = Instant::now();
+            }
+        }
         for agent in idle {
             tracing::info!(agent_id = agent.as_str(), "Stopped an idle provider account CLI.");
             self.stop_agent_account_client(&agent).await;

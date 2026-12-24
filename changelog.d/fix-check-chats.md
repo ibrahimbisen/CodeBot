@@ -27,8 +27,8 @@
 - A step of a workflow tells the agent how the run started.
 - When an agent reaches its usage limit and only work in a channel waits, it changes to its backup model too,
   and the channel says which model works now. Before, the work waited without a note.
-- After a change of the model or the account, an agent starts a new session in its channels. Before, it tried to go on
-  with the old session.
+- After a change of the model or the account, an agent starts a new session in its channels. Before, it tried to
+  go on with the old session.
 - The queue of a chat says when the agent works in a channel first.
 - The read marks of your channels stay when you sign in.
 - A chat goes on when the program of its AI provider ends by itself. Before, a chat with an added account or
@@ -98,6 +98,39 @@
 - When the agents of a routine are connected, the answer of one agent goes on to the next one. Before, the
   connection was saved, but the next agent never got work.
 - A search hit in your own message is readable. Before, the word was a black box.
-- When you send a message while an old part of the chat is open, the chat goes to the newest messages. Before, the
-  answer showed above your question, right after the old messages.
+- When you send a message while an old part of the chat is open, the chat goes to the newest messages. Before,
+  the answer showed above your question, right after the old messages.
 - "Rewind to here" is there after a search in the newest part of a chat.
+- The search in a chat works while the agent answers. Before, it showed 0/0 until the answer was complete.
+- When the sign-in of one of your AI accounts ends during a task, the task goes on with the next account.
+- OpenCode gets more time when it still loads. Before, you had to connect it again.
+- When a new version of an AI provider's program does not start, CodeBot goes back to the version before. An
+  update waits until the agents of that provider have no work.
+- CodeBot shows the account and the usage limits of Grok, and the usage limits of Gemini and Cursor.
+- You can send a message to Grok and Gemini while they work. A message that the agent did not read before it
+  ended goes back to the queue.
+- When Gemini reaches a usage limit or loses its connection, the chat shows an error with the reason, and
+  another account or model can take over. Before, the error looked like a normal answer.
+- When Google must check your account, the chat has the link for it.
+- Stop ends a turn of Gemini at once. A long step of Gemini without a sign of work is no longer stopped after
+  5 minutes.
+- When a saved key of Gemini or Cursor does not work, the provider says so and asks for another one.
+- A large picture is made smaller before it goes to Grok, Gemini, Cursor, Kimi and the other ACP providers.
+  Before, they got the full file, which some models refuse.
+- After a sign-in with another account or a new key, CodeBot reads the usage limits at once. Before, the old
+  limits stayed for up to 4 minutes, and agents counted with them.
+- When the sign-in of a provider ends, its "Workspace only" agents stop to use it too.
+- Grok starts without its feedback questions, its own workflows and turn summaries when you did not turn them
+  on. Before, they were on as soon as Grok had a settings file.
+- The first custom agent that you add is in the model list at once, and the last one that you remove leaves it.
+  Before, this needed a restart of the app.
+- When a step with an AI model fails in a workflow, it says why: a used-up limit, a sign-in that ended, no
+  connection or the words of the provider. Before, each failure had the same sentence.
+- A model step with ChatGPT uses another provider that is ready when ChatGPT is off or not signed in.
+- The tokens of workflow steps, memory reviews and learned skills count in the usage.
+- When the lead of a group chat reached its limit, the chat goes on with the lead's backup model or waits for
+  the new limit. When the lead cannot answer for another reason, the notice names it.
+- Pictures and videos that Grok makes show in the chat. "Grok Imagine" works in workflows, also with your own
+  pictures, a transparent background and a video.
+- The details of a background command that ended show its last output. Before, they always said that no output
+  was saved.

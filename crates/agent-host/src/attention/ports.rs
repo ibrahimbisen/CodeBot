@@ -355,8 +355,8 @@ impl AttentionPorts for HostPorts<'_> {
         stand_in::end_takeover(self.host, tab_id, completed);
     }
 
-    fn takeover_sign_in_arrived(&mut self, _tab_id: &str) -> Option<bool> {
-        None
+    fn takeover_sign_in_arrived(&mut self, tab_id: &str) -> Option<bool> {
+        self.host.services().browser().takeover_sign_in_arrived(tab_id)
     }
 
     fn prepare_secret(&mut self, params: &Value) -> Result<PreparedSecret, Option<String>> {
@@ -732,8 +732,8 @@ pub mod stand_in {
     }
 
     /// `browser.endTakeover(tabId, completed)`.
-    pub fn end_takeover(host: &Arc<AgentHost>, tab_id: &str, _completed: bool) {
-        host.services().browser().end_takeover(tab_id);
+    pub fn end_takeover(host: &Arc<AgentHost>, tab_id: &str, completed: bool) {
+        host.services().browser().end_takeover(tab_id, completed);
     }
 
     /// `browser.endControl(threadId, turnId)` (the turn engine's port).

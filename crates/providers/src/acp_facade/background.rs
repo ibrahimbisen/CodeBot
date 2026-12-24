@@ -397,9 +397,15 @@ impl AcpFacade {
         if !mapper.is_unprompted() {
             let serial = guard.turn_serial;
             drop(guard);
-            self.abandon_after_grace(thread_id, &thread, serial);
+            let at_once = self.flag("cancelLocallyThenResume") == json!(true);
+            if !at_once {
+                self.abandon_after_grace(thread_id, &thread, serial);
+            }
             let cancelled = self.inner.client.cancel(thread_id);
             self.cancel_requests(&thread, serial);
+            if at_once {
+                self.abandon_turn(thread_id, &thread, serial, "interrupted", None, None);
+            }
             cancelled?;
             return Ok(json!({}));
         }

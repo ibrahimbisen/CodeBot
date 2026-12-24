@@ -283,16 +283,17 @@ impl Ports for HostPorts {
         if user_asked { !clients.busy() } else { clients.has_spare() }
     }
     async fn generate(&self, agent: &Value, model: &Value, prompt: &str) -> Result<String, String> {
-        use crate::profile::generation::{GENERATION_TIMEOUT, generate_text_without_tools};
+        use crate::profile::generation::{GENERATION_TIMEOUT, generate_text_observed};
         let provider = agent.get("provider").and_then(Value::as_str).unwrap_or_default();
         let account = agent.get("providerAccountId").and_then(Value::as_str);
         let providers = self.host.providers();
         let client = providers.create_profile_client(provider, account).map_err(|error| error.message())?;
         let run = providers.profile_clients().begin(provider);
         let model = crate::profile::service::with_background_effort(model);
-        generate_text_without_tools(&client, &model, prompt, &|| run.cancelled(), GENERATION_TIMEOUT)
+        let observe = crate::memory_review::usage_observer(&self.host, agent, provider, &model);
+        generate_text_observed(&client, &model, prompt, &|| run.cancelled(), GENERATION_TIMEOUT, &observe)
             .await
-            .map_err(|error| error.message().to_string())
+            .map_err(|error| error.said().unwrap_or(error.message()).to_string())
     }
     async fn read(&self, skill_id: &str) -> Result<Source, String> {
         let read = self.host.services().skills().learner_read(skill_id).await.map_err(|error| error.to_string())?;

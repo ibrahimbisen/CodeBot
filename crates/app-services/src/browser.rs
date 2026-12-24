@@ -96,8 +96,13 @@ pub trait AgentBrowser: Send + Sync {
         Err("The browser tab is not available.".to_string())
     }
 
-    /// `endTakeover(tabId)`.
-    fn end_takeover(&self, tab_id: &str) {}
+    /// `endTakeover(tabId, completed)`: `completed` is false when the person did not say that the work in the tab is done.
+    fn end_takeover(&self, tab_id: &str, completed: bool) {}
+
+    /// `takeoverSignInArrived(tabId)`: a sign-in came into the tab in this takeover (`None` without a browser).
+    fn takeover_sign_in_arrived(&self, tab_id: &str) -> Option<bool> {
+        None
+    }
 
     /// `userControlTabFor(params)`: the tab of this call that the person controls now.
     fn user_control_tab_for(&self, tool: &str, args: &Value, thread_id: &str, owner_agent_id: Option<&str>) -> Option<String> {

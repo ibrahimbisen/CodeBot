@@ -6,7 +6,6 @@ use async_trait::async_trait;
 use codebot_agent_host::attention::vault::AgentVault;
 use codebot_agent_host::delivery::{parse_send_message, send_message};
 use codebot_agent_host::engine_routes::thread_ports::set_option_source;
-use codebot_agent_host::engine_routes::workspace::{ProjectContextSource, set_project_context_source};
 use codebot_agent_host::lifecycle::removal::AgentPlaces;
 use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
@@ -959,14 +958,6 @@ async fn a_browser_tool_gets_the_card_that_the_owner_allows_and_the_memories_of_
         assert_eq!(result["memories"].as_array().map(Vec::len), Some(1), "{answer}");
         assert_eq!(result["memories"][0]["text"], "The cart is under the bag icon", "{answer}");
         main_is_idle(&mut client).await;
-    }
-}
-
-struct OneProject(String);
-
-impl ProjectContextSource for OneProject {
-    fn context_of(&self, _agent_id: &str) -> Option<Value> {
-        Some(json!({ "projectId": "p1", "workspace": self.0, "mainFolder": self.0, "folders": [self.0], "accessLevel": "open" }))
     }
 }
 

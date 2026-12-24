@@ -40,6 +40,9 @@ pub enum ClientError {
     TurnActive(String),
     #[error("{0} still finishes a stopped turn. Try again in a moment.")]
     AcpSessionBusy(String),
+    /// `ProviderSignInError`: the saved sign-in or key does not work.
+    #[error("{0}")]
+    SignIn(String),
 }
 
 /// What the app layer sees. Same four streams as the TS `ClientEvents`.

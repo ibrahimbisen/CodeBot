@@ -182,6 +182,10 @@ impl ModelCatalog {
         self.models.iter().filter(|model| model.provider == provider).cloned().collect()
     }
 
+    pub fn forget(&mut self, provider: &str) {
+        self.models.retain(|model| model.provider != provider);
+    }
+
     /// The per-provider reads of `refresh()`, done by the caller (`reads`: the result of [`read`] for each provider
     /// with a client); this applies the TS decisions and keeps the new list.
     pub fn apply_refresh(

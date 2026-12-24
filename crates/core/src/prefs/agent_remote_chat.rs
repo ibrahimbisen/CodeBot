@@ -218,6 +218,14 @@ fn decode_usage_credits(value: &Value) -> Decoded {
     }
 }
 
+/// `decodeSideQuestionResponse`: only the text, as the window gets it from its own computer.
+fn decode_side_question(value: &Value) -> Decoded {
+    match value.get("answer") {
+        Some(Value::String(answer)) => Ok(json!(answer)),
+        _ => Err("Invalid side question answer.".to_owned()),
+    }
+}
+
 /// Sends or removes the picture of an agent or of a group chat of a joined computer.
 fn set_picture(
     remote: &Remote<'_>,
@@ -562,7 +570,9 @@ fn duplicate_agent(remote: &Remote<'_>, agent_id: &str) -> Outcome<Value> {
     if answer.as_ref().is_err_and(|failure| !refused(failure)) {
         *unanswered() = Some((key, id, Instant::now()));
     }
-    answer
+    let mut copy = answer?;
+    copy["agent"] = colored(remote, copy["agent"].take());
+    Ok(copy)
 }
 
 fn create_agent(remote: &Remote<'_>, payload: &Value) -> Outcome<Value> {
@@ -753,7 +763,7 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
         "agent:set-avatar" => checked(codebot_agent_host::lifecycle::inputs::parse_set_agent_avatar, payload)
             .and_then(|input| {
                 let route = route::agent(&input.agent_id, "/avatar");
-                set_picture(remote, &route, &[], input.image, agent_summary)
+                set_picture(remote, &route, &[], input.image, agent_summary).map(|agent| colored(remote, agent))
             }),
         "agent:read-conversation" => {
             agent_id_of(payload).and_then(|agent_id| get(remote, &route::agent(&agent_id, "/conversation"), object))
@@ -910,21 +920,22 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
             if threaded {
                 body["taskId"] = payload["taskId"].clone();
             }
-            post_long(remote, route::SIDE_QUESTION, body, object)
+            post_long(remote, route::SIDE_QUESTION, body, decode_side_question)
         }),
-        "agent:checker:list" => agent_id_of(payload).and_then(|agent_id| {
-            if !remote.supports(capability::AGENT_CHECKER) {
-                return Err(Failure::text(text("error.team.checkerUnsupported")));
-            }
-            remote.post(route::CHECKERS_LIST, json!({ "agentId": agent_id }), object)
-        }),
-        "agent:checker:start" | "agent:checker:control" => agent_id_of(payload).and_then(|_| {
-            if !remote.supports(capability::AGENT_CHECKER) {
-                return Err(Failure::text(text("error.team.checkerUnsupported")));
-            }
-            let path = if method == "agent:checker:start" { route::CHECKERS_START } else { route::CHECKERS_CONTROL };
-            remote.post(path, payload.clone(), object)
-        }),
+        "agent:checker:list" | "agent:checker:start" | "agent:checker:control" => {
+            use codebot_agent_host::checkers;
+            let (path, parsed) = match method {
+                "agent:checker:list" => (route::CHECKERS_LIST, checked(checkers::parse_agent, payload).map(drop)),
+                "agent:checker:start" => (route::CHECKERS_START, checked(checkers::parse_start, payload).map(drop)),
+                _ => (route::CHECKERS_CONTROL, checked(checkers::parse_control, payload).map(drop)),
+            };
+            parsed.and_then(|()| {
+                if !remote.supports(capability::AGENT_CHECKER) {
+                    return Err(Failure::text(text("error.team.checkerUnsupported")));
+                }
+                remote.post(path, payload.clone(), object)
+            })
+        }
         "agent:draft-git-text" => Err(Failure::text(text("error.explorer.gitActionRemote"))),
         "agent:save-skill-suggestion" => checked(codebot_agent_host::skill_suggestion::parse, payload).and_then(|(agent_id, message_id)| {
             if !remote.supports(capability::SKILL_LEARNING) {

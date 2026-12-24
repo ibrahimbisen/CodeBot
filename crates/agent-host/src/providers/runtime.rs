@@ -18,6 +18,7 @@ use super::{BoxFuture, ClientFactory, DriverFactory, EmptyContext, IdleHooks, Pr
 use crate::host::AgentHost;
 use crate::ports::SharedClient;
 use crate::texts::{Param, text, text_with};
+use codebot_providers::acp_flavor::OPENCODE_INTERNAL_FAILURE;
 use codebot_runtime::agent_client::ClientEvent;
 use codebot_runtime::js_text::utf16_head;
 use codebot_runtime::redaction::redact_text;
@@ -120,7 +121,10 @@ impl From<CliError> for ProviderError {
 
 impl From<ClientFailure> for ProviderError {
     fn from(failure: ClientFailure) -> Self {
-        ProviderError::Client(failure)
+        match failure {
+            ClientFailure::SignIn(message) => ProviderError::SignIn(message),
+            other => ProviderError::Client(other),
+        }
     }
 }
 
@@ -505,6 +509,7 @@ pub trait CliLookup: Send + Sync {
 }
 
 mod accounts;
+mod cli_update;
 mod custom_usage;
 mod side_client;
 mod sign_in;
@@ -1282,6 +1287,7 @@ impl ProviderRuntime {
                 hooks.is_provider_busy_apart_from(provider, agent).unwrap_or_else(|| hooks.is_provider_busy(provider))
             }
         };
+        let busy = busy || self.signs_in(provider);
         let state = self.state();
         busy || state.provider_starts.contains_key(provider)
             || state.connection_commands.contains_key(provider)
@@ -1514,6 +1520,7 @@ impl ProviderRuntime {
     /// `#checkSignInFiles()`.
     fn check_sign_in_files(&self) {
         let mut changed = Vec::new();
+        let signing_in = self.signing_in();
         {
             let mut state = self.state();
             let phase = state.status.get("phase").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -1526,7 +1533,10 @@ impl ProviderRuntime {
                 .map(|(provider, _)| (provider.clone(), state.row(provider).as_ref().and_then(st::row_state).map(String::from)))
                 .collect();
             for (provider, row_state) in rows {
-                if row_state.as_deref() != Some("sign-in-required") || state.connection_commands.contains_key(&provider) {
+                if row_state.as_deref() != Some("sign-in-required")
+                    || state.connection_commands.contains_key(&provider)
+                    || signing_in.contains(&provider)
+                {
                     continue;
                 }
                 let Some((_, file)) = state.sign_in_files.iter_mut().find(|(id, _)| *id == provider) else { continue };
@@ -1603,12 +1613,13 @@ impl ProviderRuntime {
 
     /// `refreshProviders({ automatic })`.
     pub async fn refresh_providers(&self, automatic: bool) -> Result<Value, ProviderError> {
+        let signs_in = !self.signing_in().is_empty();
         let pending = {
             let mut state = self.state();
             if !automatic {
                 state.start_failures.clear();
             }
-            if automatic && !state.connection_commands.is_empty() {
+            if automatic && (signs_in || !state.connection_commands.is_empty()) {
                 None
             } else if let Some(refresh) = &state.provider_refresh {
                 Some(Err(refresh.clone()))
@@ -1774,6 +1785,7 @@ impl ProviderRuntime {
                 state.accounts.remove(provider);
                 version
             };
+            self.forget_usage(provider);
             self.update_row(
                 provider,
                 &st::row([
@@ -1786,6 +1798,7 @@ impl ProviderRuntime {
             );
             client.client.stop().await;
             self.hooks().on_client_stopped(client).await;
+            self.stop_own_clients(provider, true).await;
             Ok(())
         }
         .await;
@@ -2276,7 +2289,7 @@ impl ProviderRuntime {
                 return Ok(None);
             }
             let email = account.get("email").cloned().unwrap_or(Value::Null);
-            {
+            let other_account = {
                 let mut state = self.state();
                 if !state.released.contains(provider) {
                     *state.activations.entry(provider.to_string()).or_default() += 1;
@@ -2285,7 +2298,11 @@ impl ProviderRuntime {
                 state.set_client(provider, Arc::clone(&candidate));
                 state.compaction_modes.insert(provider.to_string(), compaction_mode(&candidate));
                 state.activated_at.insert(provider.to_string(), Instant::now());
-                state.accounts.insert(provider.to_string(), account);
+                let before = state.accounts.insert(provider.to_string(), account.clone());
+                before.is_some_and(|before| !is_same_account(&before, &account))
+            };
+            if other_account {
+                self.forget_usage(provider);
             }
             lock(activated).push(provider.to_string());
             self.update_row(
@@ -2385,6 +2402,21 @@ impl ProviderRuntime {
                 };
             }
         }
+        if provider == "opencode" && let Some(starting) = open_code_internal_failure(&failed) {
+            let retry_message = self.retry_after_timeout(provider, !self.disposed(disposals));
+            if starting {
+                return self.show_open_code_still_starting(failure, retry_message);
+            }
+        }
+        message
+    }
+
+    /// `#showOpenCodeStillStarting(failure, retryMessage)`.
+    fn show_open_code_still_starting(&self, mut failure: Map<String, Value>, retry_message: String) -> String {
+        let waits = self.state().restart_timers.contains_key("opencode");
+        let message = if waits { text("error.provider.opencodeStillStarting") } else { retry_message };
+        failure.insert("message".into(), json!(message));
+        self.update_row("opencode", &failure);
         message
     }
 
@@ -2818,7 +2850,7 @@ impl ProviderRuntime {
                     recheck.timer = None;
                     let busy = state.has_client(&key) || state.connection_commands.contains_key(&key);
                     drop(state);
-                    if runtime.hooks().is_stopping() || busy {
+                    if runtime.hooks().is_stopping() || busy || runtime.signs_in(&key) {
                         runtime.state().sign_in_rechecks.remove(&key);
                         return;
                     }
@@ -3441,6 +3473,7 @@ impl ProviderRuntime {
             && drivers::reports_usage(provider)
         {
             tracing::warn!(provider, message, "A provider reported an exhausted usage limit.");
+            self.refresh_usage_after_limit(&client.shared());
             return;
         }
         let logged_by = match provider {
@@ -3511,6 +3544,9 @@ impl ProviderRuntime {
             }
             CUSTOM_AGENT_MODELS_LISTED => self.relist_late_models(client),
             "account/login/completed" => self.complete_codex_login(client, params),
+            "error" if field("message") == Some(with_provider("error.provider.signInExpired", provider).as_str()) => {
+                self.turn_signed_out(client);
+            }
             _ => {}
         }
     }
@@ -3579,11 +3615,16 @@ impl ProviderRuntime {
             }
             client
         };
-        let Some(client) = client else { return };
-        let hooks = self.hooks();
-        hooks.unload_client_threads(&client);
-        client.client.stop().await;
-        hooks.on_client_stopped(&client).await;
+        if let Some(client) = client {
+            let hooks = self.hooks();
+            hooks.unload_client_threads(&client);
+            client.client.stop().await;
+            hooks.on_client_stopped(&client).await;
+        }
+        self.stop_own_clients(provider, false).await;
+        if provider == "acp" {
+            self.forget_removed_custom_agents();
+        }
     }
 
     /// `#authenticateClient(provider, cli, { startTimeoutMs })`.
@@ -3662,7 +3703,7 @@ impl ProviderRuntime {
             client.client.stop().await;
             return Ok(());
         }
-        let previous = {
+        let (previous, other_account) = {
             let mut state = self.state();
             let previous = state.client(provider);
             let was_released = state.released.remove(provider);
@@ -3676,9 +3717,12 @@ impl ProviderRuntime {
                 state.activated_at.insert(provider.to_string(), Instant::now());
             }
             state.cli.insert(provider.to_string(), cli.clone());
-            state.accounts.insert(provider.to_string(), account.clone());
-            previous
+            let before = state.accounts.insert(provider.to_string(), account.clone());
+            (previous, before.is_some_and(|before| !is_same_account(&before, &account)))
         };
+        if other_account {
+            self.forget_usage(provider);
+        }
         let fresh = self.refresh_model_catalog().await;
         if !self.disposed(disposals) {
             let patch = {
@@ -3838,6 +3882,7 @@ impl ProviderRuntime {
             return Err(error);
         }
         self.count_activation(provider);
+        self.forget_usage(provider);
         self.reprobe_provider(provider, true).await
     }
 
@@ -3890,13 +3935,38 @@ impl ProviderRuntime {
         "restarted"
     }
 
+    /// `reloadCustomAgents()`: the first saved agent starts the process of the custom agents.
+    pub async fn reload_custom_agents(&self) -> &'static str {
+        let starts = {
+            let state = self.state();
+            !state.has_client("acp") && !state.released.contains("acp")
+        };
+        if starts && self.context().saved_custom_agents() > 0 {
+            let _ = self.refresh_provider("acp").await;
+            return if self.state().has_client("acp") { "restarted" } else { "not-running" };
+        }
+        let reloaded = self.reload_custom_provider_config("acp").await;
+        if reloaded == "not-running" {
+            self.forget_removed_custom_agents();
+        }
+        reloaded
+    }
+
+    /// The models of the custom agents leave the list with the last saved agent.
+    fn forget_removed_custom_agents(&self) {
+        if self.context().saved_custom_agents() == 0 {
+            self.state().catalog.forget("acp");
+            self.touch_status();
+        }
+    }
+
     /// `#waitsForEndpoint(harness)`.
     fn waits_for_endpoint(&self, harness: &str) -> bool {
         let waits = {
             let state = self.state();
             !state.off.contains(harness) && !state.connection_commands.contains_key(harness)
         };
-        waits && self.sign_in_required(harness) && self.context().custom_providers_on(harness) > 0
+        waits && !self.signs_in(harness) && self.sign_in_required(harness) && self.context().custom_providers_on(harness) > 0
     }
 
     /// `reloadAgentEnvironment()`: the providers that read the agent's variables at spawn start again with them.
@@ -3913,31 +3983,6 @@ impl ProviderRuntime {
     /// when it is idle (else when it stops being busy).
     pub async fn spawn_settings_changed(&self, provider: &str) {
         self.count_activation(provider);
-        self.reload_agent_environment_for(provider).await;
-    }
-
-    /// `isStopping()`.
-    pub fn app_stopping(&self) -> bool {
-        self.hooks().is_stopping()
-    }
-
-    /// After a download installed a new executable: a provider that does not run yet is checked again. Else its process
-    /// starts again with the new executable when it is idle, as for a change of its variables.
-    pub async fn cli_installed(&self, provider: &str) {
-        let start = self.state().provider_starts.get(provider).cloned();
-        if let Some(start) = start {
-            let _ = start.wait().await;
-        }
-        let first = {
-            let state = self.state();
-            !state.off.contains(provider) && !state.has_client(provider) && !state.released.contains(provider)
-        };
-        if first {
-            let runtime = self.arc();
-            let key = provider.to_string();
-            let _ = self.run_provider_connection_command(provider, true, move || runtime.reprobe_provider(&key, false)).await;
-            return;
-        }
         self.reload_agent_environment_for(provider).await;
     }
 
@@ -4005,8 +4050,10 @@ impl ProviderRuntime {
             if hooks.is_provider_assigned(provider) || hooks.is_provider_busy(provider) {
                 return Err(ProviderError::Other(with_provider("error.provider.inUse", provider)));
             }
+            let signs_in = self.signs_in(provider);
             let mut state = self.state();
-            if state.provider_refresh.is_some()
+            if signs_in
+                || state.provider_refresh.is_some()
                 || state.provider_starts.contains_key(provider)
                 || state.connection_commands.contains_key(provider)
                 || state.row(provider).as_ref().and_then(st::row_state) == Some("checking")
@@ -4071,7 +4118,7 @@ impl ProviderRuntime {
                 let state = self.state();
                 state.provider_starts.contains_key(provider) || state.connection_commands.contains_key(provider)
             };
-            if self.hooks().is_provider_busy(provider) || busy {
+            if self.hooks().is_provider_busy(provider) || busy || self.signs_in(provider) {
                 return Err(ProviderError::Other(text("error.provider.useBusy")));
             }
         }
@@ -4193,6 +4240,11 @@ impl ProviderRuntime {
     /// for that.
     async fn start_settings_changed(&self, provider: &str) {
         self.count_activation(provider);
+        self.restart_when_idle(provider).await;
+    }
+
+    /// `#restartWhenIdle(provider, false)`: new turns do not wait for the restart.
+    async fn restart_when_idle(&self, provider: &str) {
         {
             let mut state = self.state();
             if state.idle_restarts.contains_key(provider) || !state.has_client(provider) {
@@ -4353,6 +4405,12 @@ struct StartOne {
     disposals: u64,
 }
 
+/// The usage limits of `before` are also those of `now`.
+fn is_same_account(before: &Map<String, Value>, now: &Map<String, Value>) -> bool {
+    let field = |account: &Map<String, Value>, key: &str| account.get(key).filter(|value| !value.is_null()).cloned();
+    ["type", "email", "organization", "planType"].into_iter().all(|key| field(before, key) == field(now, key))
+}
+
 /// `client.contextCompaction ?? "unsupported"`.
 fn compaction_mode(client: &ClientHandle) -> String {
     use codebot_runtime::agent_client::ContextCompaction;
@@ -4377,6 +4435,13 @@ fn start_stopped_message(state: &State, provider: &str, reason: Option<&str>) ->
 /// `isCodexServiceUnreachable(error)`.
 fn is_codex_service_unreachable(error: &ProviderError) -> bool {
     matches!(error, ProviderError::Client(ClientFailure::Rpc { message, .. }) if CODEX_SERVICE_UNREACHABLE.contains(&message.as_str()))
+}
+
+/// `isOpenCodeInternalFailure(error)`; `Some(true)`: OpenCode still loads (`isOpenCodeStarting`).
+fn open_code_internal_failure(error: &ProviderError) -> Option<bool> {
+    let ProviderError::Client(ClientFailure::Rpc { code: -32603, message, data }) = error else { return None };
+    let name = data.as_ref().and_then(|data| data.get("errorName")).and_then(Value::as_str);
+    (message == OPENCODE_INTERNAL_FAILURE).then_some(name == Some("ServiceUnavailableError"))
 }
 
 /// The error as `classifyFailure` reads it.

@@ -169,6 +169,19 @@ pub fn provider_can_run(provider: &str, providers: &[Value]) -> bool {
     !row_off(Some(row)) && matches!(text_of(row, "state"), Some("available" | "checking" | "not-started"))
 }
 
+/// `workflowProvider(starting, preference, providers, models)`: a step without a chosen model does not wait for the
+/// built-in default provider when that one cannot run.
+pub fn workflow_provider(starting: &str, preference: &ProviderPreference, providers: &[Value], models: &[Value]) -> String {
+    if starting != DEFAULT_AGENT_PROVIDER || !built_in_default(preference) || provider_can_run(starting, providers) {
+        return starting.to_string();
+    }
+    let runs = |provider: &&str| {
+        status_row(provider, providers).is_some_and(|row| text_of(row, "state") == Some("available"))
+            && models.iter().any(|model| is_provider(model, provider))
+    };
+    PICKER_PROVIDERS.iter().copied().find(runs).unwrap_or(starting).to_string()
+}
+
 /// `providerNotReadyText(model, provider, row)`.
 pub fn provider_not_ready_text(model: &str, provider: &str, row: Option<&Value>) -> String {
     let params = [("model", Param::Text(model)), ("provider", Param::Text(provider))];
@@ -365,6 +378,27 @@ pub fn host_starting_choice(host: &AgentHost) -> Option<ModelChoice> {
     starting_choice(&starting_models(host), &preference(host), host.providers().development_defaults(), &available)
 }
 
+/// The provider of a workflow step that has no provider and no model.
+pub fn host_workflow_provider(host: &AgentHost, starting: String) -> String {
+    workflow_provider(&starting, &preference(host), &status_rows(host), &crate::status::list_models(host))
+}
+
+/// The model of a side turn (web search, voice, a picture): the provider's default model with its low effort.
+pub fn side_model(host: &AgentHost, provider: &str) -> Option<Value> {
+    let models = crate::status::list_models(host);
+    let default = default_provider_model(provider);
+    let mut model = models
+        .iter()
+        .find(|model| is_provider(model, provider) && text_of(model, "id") == Some(default))
+        .or_else(|| starting_model(provider, &models, &preference(host)))?
+        .clone();
+    let is_low = |effort: &Value| effort == "low" || effort.get("reasoningEffort").is_some_and(|effort| effort == "low");
+    if model.get("supportedReasoningEfforts").and_then(Value::as_array).is_some_and(|efforts| efforts.iter().any(is_low)) {
+        model["defaultReasoningEffort"] = Value::from("low");
+    }
+    Some(model)
+}
+
 /// `#runnableStartingChoice()`.
 pub fn host_runnable_starting_choice(host: &AgentHost) -> Option<ModelChoice> {
     let available = |provider: &str| provider_available(host, provider);
@@ -515,6 +549,18 @@ mod tests {
         assert_eq!(chosen.model["defaultReasoningEffort"], "medium");
         let plain = starting_choice(&models, &preference, false, &|_| false).unwrap();
         assert_eq!(plain.provider, "codex");
+    }
+
+    #[test]
+    fn a_workflow_step_moves_off_a_default_provider_that_cannot_run() {
+        let models = vec![model("codex", "gpt-6-luna"), model("claude", "claude-opus-5-5")];
+        let rows = |codex: &str| vec![json!({ "id": "codex", "state": codex }), json!({ "id": "claude", "state": "available" })];
+        let built_in = ProviderPreference { provider: "codex".into(), model: None };
+        assert_eq!(workflow_provider("codex", &built_in, &rows("sign-in-required"), &models), "claude");
+        assert_eq!(workflow_provider("codex", &built_in, &rows("available"), &models), "codex");
+        assert_eq!(workflow_provider("codex", &built_in, &rows("sign-in-required"), &models[..1]), "codex");
+        let chosen = ProviderPreference { provider: "codex".into(), model: Some("gpt-6-luna".into()) };
+        assert_eq!(workflow_provider("codex", &chosen, &rows("sign-in-required"), &models), "codex");
     }
 
     #[test]

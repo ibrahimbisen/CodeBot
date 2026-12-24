@@ -35,7 +35,7 @@ fn meta(s: &State, t: &AppTab) -> TabMeta {
             || t.filled_card
             || s.shown.as_deref() == Some(t.id.as_str())
             || s.user_control.contains_key(&t.id)
-            || s.takeover.contains(&t.id)
+            || s.takeover.contains_key(&t.id)
             || s.teach.contains_key(&t.id),
         ..Default::default()
     }

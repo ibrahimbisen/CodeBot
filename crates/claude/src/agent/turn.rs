@@ -1,4 +1,4 @@
-use super::processes::{BACKGROUND_PROCESS_UPDATED_METHOD, process_for_notification};
+use super::processes::{BACKGROUND_PROCESS_UPDATED_METHOD, process_for_notification, read_output_tail};
 use super::query::QueryOutput;
 use super::subagent_cards::{RESUME_SUBAGENT_TOOL, SUBAGENTS_UPDATED_METHOD, SubagentCards, SubagentChange};
 use super::subagent_transcript;
@@ -17,6 +17,7 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::cell::OnceCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -48,6 +49,18 @@ fn emit_processes(em: &Emitter, thread_id: &str, processes: Vec<Value>) {
     for process in processes {
         em.notify(BACKGROUND_PROCESS_UPDATED_METHOD, json!({"threadId": thread_id, "process": process_for_notification(&process)}));
     }
+}
+
+/// `#readProcessOutput`: the output of a command that ended follows its last status.
+fn read_process_output(inner: &Arc<Inner>, thread_id: &str, process: Value, file: PathBuf) {
+    let (inner, thread_id) = (Arc::clone(inner), thread_id.to_string());
+    tokio::task::spawn_blocking(move || {
+        let output = read_output_tail(&file);
+        let mut state = inner.lock();
+        let Some(commands) = state.processes.get_mut(&thread_id) else { return };
+        let updated = commands.set_output(s(&process, "id").unwrap_or_default(), &process["endedAt"], &output);
+        emit_processes(&inner.emitter, &thread_id, updated.into_iter().collect());
+    });
 }
 
 pub(crate) fn stop_background_cards(em: &Emitter, state: &mut State, thread_id: &str) {
@@ -1097,7 +1110,13 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
         emit_turn_progress(em, rt, source_text("status.provider.retryRecovered", &[("provider", "Claude".into())]));
     }
     if kind == "system" && (subtype == Some("background_tasks_changed") || subtype.is_some_and(|s| s.starts_with("task_"))) {
-        let folded = processes.entry(thread_id.to_string()).or_default().fold(message, &now_iso());
+        let commands = processes.entry(thread_id.to_string()).or_default();
+        let folded = commands.fold(message, &now_iso());
+        for process in folded.iter().filter(|process| s(process, "status") != Some("running")) {
+            if let Some(file) = s(process, "id").and_then(|id| commands.take_output_file(id)) {
+                read_process_output(inner, thread_id, process.clone(), file);
+            }
+        }
         emit_processes(em, thread_id, folded);
     }
     if kind == "system" && subtype == Some("background_tasks_changed") {

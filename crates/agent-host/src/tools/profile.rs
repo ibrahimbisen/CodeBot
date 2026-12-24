@@ -542,6 +542,19 @@ pub(super) async fn handle(env: &HostEnv, request: &ToolRequest, params: &Value,
     }
 }
 
+/// `#permissionLevel(agent)` and `agentPermissionLevels(provider, level)`: the access of the agent, and its choices.
+pub(super) fn permission_levels(env: &HostEnv, agent: &Value) -> (&'static str, Vec<&'static str>) {
+    let level = if workspace_access(agent) {
+        "workspace"
+    } else if crate::engine_routes::thread_ports::auto_approves(env.host(), s(agent, "id").unwrap_or_default()) {
+        "full"
+    } else {
+        "ask"
+    };
+    let all = s(agent, "provider") != Some("claude") || level == "ask";
+    (level, if all { vec!["workspace", "ask", "full"] } else { vec!["workspace", "full"] })
+}
+
 async fn read_agent(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
     let args = parse(&read_agent_schema(), params, false)?;
     let hooks = Hooks { env };
@@ -554,14 +567,7 @@ async fn read_agent(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
     let computer_use_ready = mcp_servers.iter().any(|server| s(server, "id") == Some(codebot_runtime::tools::net::mcp::COMPUTER_USE_MCP_SERVER_ID));
     let skills = host.services().skills().list_installed(&agent_id).await;
     let access = if workspace_access(&agent) { "workspace" } else { "full" };
-    // `approvalAutomation.autoApproves(agentId)`: the saved auto-approve setting.
-    let auto_approve = crate::engine_routes::thread_ports::auto_approves(host, &agent_id);
-    let permissions = if access == "workspace" { "workspace" } else if auto_approve { "full" } else { "ask" };
-    let levels: Vec<&str> = if s(&agent, "provider") != Some("claude") || permissions == "ask" {
-        vec!["workspace", "ask", "full"]
-    } else {
-        vec!["workspace", "full"]
-    };
+    let (permissions, levels) = permission_levels(env, &agent);
     let models = hooks.agent_models(&sv(&agent, "provider"), s(&agent, "providerAccountId"));
     let mut out = Map::new();
     for key in ["id", "name", "title", "description", "provider", "model"] {
