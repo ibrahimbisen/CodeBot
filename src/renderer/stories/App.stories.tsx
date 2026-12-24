@@ -1,4 +1,5 @@
 import type { AgentEvent, TeamRole, WorkflowNode } from "@codebot/contracts/ipc";
+import { CHAT_GUEST_VIEW_CAPABILITY } from "@codebot/contracts/team-protocol/chat-guests-v1";
 import { TEAM_CURRENT_CAPABILITIES } from "@codebot/contracts/team-protocol/current";
 import { EXPLORER_CAPABILITY } from "@codebot/contracts/team-protocol/explorer-v1";
 import type { ServerView } from "@codebot/ui/features/servers/ServerLayoutSubmenu";
@@ -252,33 +253,45 @@ export const DifferentRemoteVersions: Story = {
   ),
 };
 
+const joinedServer = (role: TeamRole, active: boolean, explorer = true) => ({
+  ...storyRemoteServer,
+  active,
+  role,
+  compatibility: {
+    localAppVersion: "44.0.0",
+    hostAppVersion: "44.0.0",
+    localProtocol: { minimum: 1, maximum: 10 },
+    hostProtocol: { minimum: 1, maximum: 10 },
+    negotiatedProtocol: 10,
+    capabilities: TEAM_CURRENT_CAPABILITIES.filter(
+      (capability) =>
+        !capability.startsWith("host-") &&
+        capability !== CHAT_GUEST_VIEW_CAPABILITY &&
+        (explorer || capability !== EXPLORER_CAPABILITY),
+    ),
+  },
+  connectionSequence: 1,
+});
+
 const JoinedServerPlayground = (props: { memberRole: TeamRole; explorer: boolean }) => {
   return (
     <CodeBotPlayground
       options={{
-        servers: [
-          { ...storyLocalServer, active: false },
-          {
-            ...storyRemoteServer,
-            active: true,
-            role: props.memberRole,
-            compatibility: {
-              localAppVersion: "44.0.0",
-              hostAppVersion: "44.0.0",
-              localProtocol: { minimum: 1, maximum: 10 },
-              hostProtocol: { minimum: 1, maximum: 10 },
-              negotiatedProtocol: 10,
-              capabilities: TEAM_CURRENT_CAPABILITIES.filter(
-                (capability) =>
-                  !capability.startsWith("host-") && (props.explorer || capability !== EXPLORER_CAPABILITY),
-              ),
-            },
-            connectionSequence: 1,
-          },
-        ],
+        servers: [{ ...storyLocalServer, active: false }, joinedServer(props.memberRole, true, props.explorer)],
       }}
     />
   );
+};
+
+export const TwoServersAdvanced: Story = {
+  render: () => (
+    <CodeBotPlayground
+      options={{
+        advancedFeatures: { routines: true, channels: true },
+        servers: [storyLocalServer, joinedServer("owner", false)],
+      }}
+    />
+  ),
 };
 
 export const JoinedServerOwner: Story = {

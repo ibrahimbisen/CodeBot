@@ -67,3 +67,5 @@
   Before, they were missing there.
 - CodeBot does not stop any more when an agent uses the browser at the moment when CodeBot looks for browser tabs that
   nobody uses. Before, the two could wait for each other without an end, and the app answered nothing after that.
+- Group chats, routines and the schedule of a joined computer stay in the app when one answer of that computer gets
+  lost. Before, they were gone until you opened another server and came back.
