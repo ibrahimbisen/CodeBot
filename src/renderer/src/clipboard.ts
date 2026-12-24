@@ -1,24 +1,25 @@
+import { toast } from "@codebot/ui";
+import { connectClipboardHost } from "@codebot/ui/clipboard";
 import { currentText } from "@codebot/ui/text";
 
-export async function writeClipboardText(text: string): Promise<void> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return;
-    }
-  } catch {}
-  const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const host = previous?.closest<HTMLElement>("[role='dialog']") ?? document.body;
-  const input = document.createElement("textarea");
-  input.value = text;
-  input.style.position = "fixed";
-  input.style.opacity = "0";
-  host.append(input);
-  try {
-    input.select();
-    if (!document.execCommand("copy")) throw new Error(currentText().t("app.clipboard.copyFailed"));
-  } finally {
-    input.remove();
-    previous?.focus({ preventScroll: true });
+export { copyText, writeClipboardText } from "@codebot/ui/clipboard";
+
+declare global {
+  interface Window {
+    __codebotWriteClipboard?: (text: string) => Promise<unknown>;
   }
 }
+
+const COPY_FAILED_TOAST = "clipboard-copy-failed";
+const NATIVE_COPY_FAILED = "codebot-copy-failed";
+
+function copyFailed(): void {
+  toast.error(currentText().t("app.clipboard.copyFailed"), { id: COPY_FAILED_TOAST });
+}
+
+connectClipboardHost({
+  writeNative: async (text) => (await window.__codebotWriteClipboard?.(text)) === true,
+  copyFailed,
+});
+
+window.addEventListener(NATIVE_COPY_FAILED, copyFailed);

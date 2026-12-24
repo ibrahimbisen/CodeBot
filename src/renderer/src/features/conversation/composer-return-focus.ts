@@ -1,4 +1,8 @@
-import { returnComposerEditor, shouldFocusComposerOnReturn } from "@codebot/ui/features/conversation/composer-focus";
+import {
+  pasteComposerEditor,
+  returnComposerEditor,
+  shouldFocusComposerOnReturn,
+} from "@codebot/ui/features/conversation/composer-focus";
 import { usesTouchLayout } from "@codebot/ui/utils";
 import { createEffect, onCleanup, onSettled, untrack } from "solid-js";
 
@@ -58,10 +62,31 @@ export function createComposerReturnFocus(covered: () => boolean): void {
     const onVisible = () => {
       if (document.visibilityState === "visible" && document.hasFocus() && !focusInFrame) schedule();
     };
+    const pasteEditor = (event: Event): HTMLElement | null => {
+      const scope = document.querySelector(WORKSPACE);
+      if (event.defaultPrevented || !scope || untrack(covered)) return null;
+      return pasteComposerEditor(event.target, scope);
+    };
+    const allowPaste = (event: Event) => {
+      if (pasteEditor(event)) event.preventDefault();
+    };
+    const pasteIntoComposer = (event: ClipboardEvent) => {
+      const editor = event.clipboardData && pasteEditor(event);
+      if (!editor) return;
+      event.preventDefault();
+      editor.focus({ preventScroll: true });
+      const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", { value: event.clipboardData });
+      editor.dispatchEvent(paste);
+    };
+    window.addEventListener("beforepaste", allowPaste);
+    window.addEventListener("paste", pasteIntoComposer);
     window.addEventListener("blur", noteBlur);
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      window.removeEventListener("beforepaste", allowPaste);
+      window.removeEventListener("paste", pasteIntoComposer);
       window.removeEventListener("blur", noteBlur);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);

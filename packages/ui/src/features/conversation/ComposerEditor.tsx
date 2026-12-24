@@ -7,7 +7,7 @@ import {
 } from "@codebot/contracts/chat-tag-references";
 import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
 import type { DraftAttachment, SlashCommandEntry, SlashCommandScreen } from "@codebot/contracts/ipc";
-import { AppWindow, Badge, Blocks, Listbox, Puzzle, Split, UsersRound } from "@codebot/ui";
+import { AppWindow, Badge, Blocks, Listbox, Puzzle, Split, toast, UsersRound } from "@codebot/ui";
 import { usesTouchLayout } from "@codebot/ui/utils";
 import { Dynamic, type JSX, Portal } from "@solidjs/web";
 import {
@@ -62,6 +62,7 @@ import {
   serializeEditor,
 } from "./composer-dom";
 import { shouldRestoreComposerFocus } from "./composer-focus";
+import { pasteContent } from "./composer-paste";
 import {
   type ComposerPersonOption,
   measurePickerFrame,
@@ -185,6 +186,7 @@ const THREAD_SEARCH_MIN_QUERY = 3;
 const THREAD_SEARCH_DELAY_MS = 150;
 const THREAD_SEARCH_ROWS = 5;
 const PASTED_TEXT_FILE_NAME = "pasted-text.txt";
+const PASTE_FAILED_TOAST = "composer-paste-failed";
 
 const PICKER_EXIT_FALLBACK_MS = 300;
 
@@ -1289,25 +1291,20 @@ export function ComposerEditor(props: ComposerEditorProps) {
       finishPaste(pasted);
       return;
     }
-    const files =
-      clipboard.files.length > 0
-        ? Array.from(clipboard.files)
-        : Array.from(clipboard.items).flatMap((item) => {
-            const file = item.kind === "file" ? item.getAsFile() : null;
-            return file ? [file] : [];
-          });
+    const { files, text: pastedText } = pasteContent(clipboard);
     if (files.length > 0) {
-      if (props.onPasteFiles) {
-        event.stopPropagation();
-        finishPaste(props.onPasteFiles(files, selection));
-      }
+      event.stopPropagation();
+      if (props.onPasteFiles) finishPaste(props.onPasteFiles(files, selection));
+      else toast.error(t("composer.error.pasteFiles"), { id: PASTE_FAILED_TOAST });
       return;
     }
 
-    const pastedText = clipboard.getData("text/plain");
     const normalized = pastedText.replace(/\r\n?/g, "\n");
     const text = normalized.slice(0, INPUT_LIMITS.messageText);
-    if (!text) return;
+    if (!text) {
+      toast.error(t("composer.error.pasteEmpty"), { id: PASTE_FAILED_TOAST });
+      return;
+    }
     if (normalized.length > INPUT_LIMITS.pastedText && props.onPasteFiles) {
       event.stopPropagation();
       const file = new File([pastedText], PASTED_TEXT_FILE_NAME, { type: "text/plain" });
