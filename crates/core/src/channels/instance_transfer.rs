@@ -2,8 +2,9 @@
 //! The service and the channels are in `codebot_instance_transfer`; this module gives them the data folder paths.
 //!
 //! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
+mod ports;
+
 use super::{Context, Group};
-use crate::agent_groups::codebot_root;
 use codebot_bridge::server::Registry;
 use codebot_instance_transfer::handlers::InstanceTransferChannels;
 use codebot_instance_transfer::service::{InstanceTransfer, InstanceTransferOptions};
@@ -27,18 +28,27 @@ pub const GROUP: Group = Group {
     register,
 };
 
+fn transfer(context: &Context) -> InstanceTransfer {
+    InstanceTransfer::new(InstanceTransferOptions {
+        services: context.services.clone(),
+        shared_root: super::agent::codebot_folder(context).join("Shared"),
+        upload_directory: None,
+        app_version: context.app_version.clone().unwrap_or_default(),
+    })
+    .with_extras(ports::extras(context))
+    .with_parts(ports::parts(context))
+}
+
 /// One service per app (`Context::shared`): the staged transfer files live in it.
 fn register(registry: &mut Registry, context: &Context) {
     let channels: Arc<InstanceTransferChannels> = context.shared(|context| {
         let emitter = context.clone();
-        let service = InstanceTransfer::new(InstanceTransferOptions {
-            services: context.services.clone(),
-            shared_root: codebot_root().join("Shared"),
-            upload_directory: None,
-            app_version: context.app_version.clone().unwrap_or_default(),
-        })
-        .with_upload_progress(Arc::new(move |progress| emitter.emit("instance-transfer:upload-progress", progress)));
+        let service = transfer(context)
+            .with_upload_progress(Arc::new(move |progress| emitter.emit("instance-transfer:upload-progress", progress)));
         InstanceTransferChannels::new(Arc::new(service))
     });
     codebot_instance_transfer::handlers::register(registry, &channels);
 }
+
+#[cfg(test)]
+mod tests;

@@ -386,6 +386,14 @@ impl Workflows {
 
     /// `create(input)`: `{ title, graph?, paused? }`.
     pub async fn create(self: &Arc<Self>, input: Value) -> Outcome<Value> {
+        self.create_with(input, true).await
+    }
+
+    pub async fn create_copy(self: &Arc<Self>, input: Value) -> Outcome<Value> {
+        self.create_with(input, false).await
+    }
+
+    async fn create_with(self: &Arc<Self>, input: Value, new_values: bool) -> Outcome<Value> {
         self.blocking(move |this, db| {
             let graph = match input.get("graph") {
                 Some(graph) => Some(this.prepare_graph(graph, js::now_ms())?),
@@ -393,7 +401,7 @@ impl Workflows {
             };
             let title = input["title"].as_str().unwrap_or_default();
             let paused = input.get("paused") == Some(&Value::Bool(true));
-            let detail = this.with_store(db, |store| store.create(title, graph.as_ref(), paused, js::now_ms(), true))?;
+            let detail = this.with_store(db, |store| store.create(title, graph.as_ref(), paused, js::now_ms(), new_values))?;
             let workflow_id = detail["summary"]["id"].as_str().unwrap_or_default().to_owned();
             this.announce(db, &workflow_id, None);
             Ok(detail)

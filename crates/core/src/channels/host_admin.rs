@@ -245,9 +245,8 @@ pub fn install_voice(context: &Context, voice: &Arc<Voice>) {
 }
 
 /// The per member stores of the host (`codebot_host::ports::MemberStores`) over the stores of `HostAdmin`: the agent
-/// access roles (`agentAccess.removeMember`) and the server audit log (`serverAudit.record`). The notification levels
-/// and the sidebar pins are stores of other groups (their defaults: nothing kept). The host gets it from
-/// [`member_stores`] (SRV2: `HostPorts.members`).
+/// access roles (`agentAccess.removeMember`) and the server audit log (`serverAudit.record`), and the notification
+/// levels and the sidebar pins of other groups. The host gets it from [`member_stores`] (SRV2: `HostPorts.members`).
 struct HostAdminMembers(Arc<HostAdmin>, Context);
 
 impl MemberStores for HostAdminMembers {
@@ -272,6 +271,23 @@ impl MemberStores for HostAdminMembers {
             SetFailure::Stale => HostError::plain("The agent access changed."),
             SetFailure::Failed(failure) => HostError::plain(failure.message),
         })
+    }
+
+    fn forget_notification_levels(&self, member_id: &str) -> HostResult<()> {
+        let levels = super::servers::notification_levels(&self.1);
+        let member_id = member_id.to_owned();
+        tokio::spawn(async move {
+            if let Err(error) = levels.remove_member(&member_id).await {
+                tracing::warn!(%error, "The notification levels of a removed member did not save.");
+            }
+        });
+        Ok(())
+    }
+
+    fn forget_sidebar_pins(&self, member_id: &str) -> HostResult<()> {
+        let host = super::agent::host(&self.1);
+        codebot_agent_host::admin::with_pins(&host, |pins| pins.remove_member(member_id))
+            .map_err(|error| HostError::plain(error.message))
     }
 
     /// `serverAudit.record(hostId, actor, changes)`: each change is `{ change, at? }` (`at` an ISO text). A failed
