@@ -2021,6 +2021,7 @@ const codebotApi: CodeBotDesktopApi = {
   terminal: bridgeGroup(IPC_ENDPOINTS.terminal, {
     open: decodeTerminalSession,
     write: decodeVoid,
+    shown: decodeVoid,
     resize: decodeVoid,
     kill: decodeVoid,
     reset: decodeVoid,

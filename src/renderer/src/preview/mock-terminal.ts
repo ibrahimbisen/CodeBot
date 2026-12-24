@@ -55,6 +55,7 @@ export function createMockTerminal(): CodeBotDesktopApi["terminal"] {
       }
       if (lines.has(id)) lines.set(id, current);
     },
+    shown: async () => undefined,
     resize: async () => undefined,
     kill: async ({ id }) => {
       if (lines.has(id)) end(id);
