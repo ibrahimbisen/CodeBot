@@ -1445,6 +1445,7 @@ export function createConversationViewScope(props: ConversationProps) {
   let scrollElement: HTMLDivElement | undefined;
   let virtualRoot: HTMLDivElement | undefined;
   let agentActivitySlot: HTMLDivElement | undefined;
+  let liveArea: HTMLDivElement | undefined;
   let requiredInteractionElement: HTMLElement | undefined;
   let scrollResizeObserver: ResizeObserver | undefined;
   let unreadMessagesDivider: HTMLDivElement | undefined;
@@ -1832,8 +1833,7 @@ export function createConversationViewScope(props: ConversationProps) {
     });
     if (scrollElement) scrollResizeObserver.observe(scrollElement);
     if (virtualRoot) scrollResizeObserver.observe(virtualRoot);
-    if (agentActivitySlot) scrollResizeObserver.observe(agentActivitySlot);
-    if (requiredInteractionElement) scrollResizeObserver.observe(requiredInteractionElement);
+    if (liveArea) scrollResizeObserver.observe(liveArea);
     requestAnimationFrame(() => {
       if (!scrollElement) return;
       updateVirtualScrollMargin();
@@ -2688,12 +2688,13 @@ export function createConversationViewScope(props: ConversationProps) {
   };
   const setAgentActivitySlotElement = (element: HTMLDivElement) => {
     agentActivitySlot = element;
+  };
+  const setLiveAreaElement = (element: HTMLDivElement) => {
+    liveArea = element;
     scrollResizeObserver?.observe(element);
   };
   const setRequiredInteractionElement = (element: HTMLElement | undefined) => {
-    if (requiredInteractionElement) scrollResizeObserver?.unobserve(requiredInteractionElement);
     requiredInteractionElement = element;
-    if (element) scrollResizeObserver?.observe(element);
   };
   const setBrowserSurfaceElement = (element: HTMLDivElement | undefined) => {
     setBrowserSurface(element);
@@ -2777,6 +2778,7 @@ export function createConversationViewScope(props: ConversationProps) {
     askSideQuestionNow,
     conversationPanelElement,
     setAgentActivitySlotElement,
+    setLiveAreaElement,
     setBrowserSurfaceElement,
     setBrowserPaneSurfaceElement,
     releaseBrowserPaneSurface,
