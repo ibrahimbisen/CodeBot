@@ -7,10 +7,25 @@ use vellum_flow::{CardId, ColumnId, Slot};
 
 use crate::answer::{Failure, Outcome};
 use crate::args::{Obj, index_path};
+use crate::measure::{LEADING, extent};
 
 const MAX_COLUMNS: usize = 30;
 const MAX_CARDS: usize = 500;
 const MAX_LABEL: usize = 1000;
+
+const WORDS: f64 = 14.0;
+const PADDING: f64 = 20.0;
+const TITLE: f64 = 36.0;
+const COLUMN: f64 = 640.0 / 3.0;
+const LEAST_COLUMN: f64 = 160.0;
+const COLUMN_GAP: f64 = 20.0;
+const HEAD: f64 = 32.0;
+const NAME_SIDES: f64 = 26.0;
+const CARD: f64 = 48.0;
+const CARD_GAP: f64 = 12.0;
+const CARD_SIDES: f64 = 28.0;
+const CARD_ENDS: f64 = 28.0;
+const LEAST_STACK: f64 = CARD * 2.0 + CARD_GAP;
 
 /// The fields a kanban item takes when it is made (`title` is shared with other kinds).
 pub const ADD_FIELDS: &[&str] = &["title", "columns"];
@@ -76,16 +91,36 @@ pub fn build(spec: &Obj<'_>) -> Outcome<Kanban> {
     Ok(board)
 }
 
-/// The box a kanban needs so nothing overflows it: `vellum-flow`'s default metrics (180 minimum per column, 64 per
-/// card), a little wider than the minimum, never smaller than the app's own default (720 × 420).
-pub fn natural_size(board: &Kanban) -> (f64, f64) {
-    let m = vellum_flow::KanbanMetrics::default();
-    let columns = board.columns().len().max(1) as f64;
-    let width = 2.0 * m.padding + columns * (m.min_column_width + 40.0) + (columns - 1.0) * m.column_gap;
-    let tallest = board.columns().iter().map(|c| c.cards().len()).max().unwrap_or(0) as f64;
-    let stack = tallest * m.card_height + (tallest - 1.0).max(0.0) * m.card_gap;
-    let height = m.title_height + 2.0 * m.padding + m.column_header_height + 2.0 * m.column_padding + stack + 48.0;
-    (width.max(720.0), height.max(420.0))
+pub fn natural_size(board: &Kanban, wide: Option<f64>) -> (f64, f64) {
+    let count = board.columns().len().max(1) as f64;
+    let around = PADDING * 2.0 + COLUMN_GAP * (count - 1.0);
+    let width = wide.unwrap_or_else(|| (count * COLUMN + around).round());
+    let column = ((width - around) / count).max(LEAST_COLUMN);
+    let high = |words: &str, sides: f64| extent(words, WORDS, false, Some(column - sides)).1;
+    let number = |cards: usize| extent(&cards.to_string(), WORDS, false, None).0;
+    let names = board
+        .columns()
+        .iter()
+        .map(|column| high(column.title(), NAME_SIDES + number(column.cards().len())))
+        .fold(WORDS * LEADING, f64::max);
+    let stack = board
+        .columns()
+        .iter()
+        .map(|column| {
+            let cards: f64 = column.cards().iter().map(|card| (high(card.label(), CARD_SIDES) + CARD_ENDS).max(CARD)).sum();
+            cards + CARD_GAP * column.cards().len().saturating_sub(1) as f64
+        })
+        .fold(LEAST_STACK, f64::max);
+    (width, (PADDING * 2.0 + TITLE + HEAD + names + stack).round())
+}
+
+pub fn wider(width: f64, had: usize, has: usize) -> f64 {
+    if had == 0 || has == 0 {
+        return width;
+    }
+    let (had, has) = (had as f64, has as f64);
+    let step = ((width - PADDING * 2.0 + COLUMN_GAP) / had).max(LEAST_COLUMN + COLUMN_GAP);
+    width.max(had * step + PADDING * 2.0 - COLUMN_GAP) + step * (has - had)
 }
 
 /// A column by id (`col2`) or by exact title.
@@ -270,6 +305,6 @@ mod tests {
         let spec = json!({});
         let board = build(&Obj::at(&spec, "i").unwrap()).unwrap();
         assert_eq!(board.columns().len(), 3);
-        assert_eq!(natural_size(&board), (720.0, 420.0));
+        assert_eq!(natural_size(&board, None), (720.0, 235.0));
     }
 }

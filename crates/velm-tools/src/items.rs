@@ -24,6 +24,7 @@ use crate::images::{self, Picture, Source};
 use crate::layout::{self, Arrangement, Kind};
 use crate::look::{self, Look};
 use crate::markdown;
+use crate::measure;
 use crate::shapes;
 use crate::widgets::{chart, kanban, mindmap, table};
 
@@ -39,10 +40,13 @@ pub const DASHES: &[&str] = &["solid", "dashed", "dotted"];
 pub const FRAME_PADDING: f64 = 40.0;
 /// The gap left between existing content and new items placed beside it.
 const BESIDE: f64 = 120.0;
-/// `vellum_app::actions::LINK_CARD_SIZE`.
-const LINK_CARD: (f64, f64) = (250.0, 190.0);
-/// `vellum_project::export::DEFAULT_FONT_SIZE`: the size of words with no size of their own.
-pub const DEFAULT_FONT_SIZE: f64 = 14.0;
+const LINK_WIDTH: f64 = 320.0;
+const BANNER: f64 = 1200.0 / 630.0;
+pub const TEXT_WORDS: f64 = 18.0;
+const HEADING_WORDS: [f64; 3] = [48.0, 36.0, 24.0];
+const SHAPE_WIDTHS: [f64; 5] = [200.0, 240.0, 320.0, 400.0, 480.0];
+const SHAPE_WORDS: f64 = 14.0;
+const SHAPE_MARGIN: f64 = 24.0;
 /// `CONNECTOR_THICKNESS` in both front ends.
 pub const CONNECTOR_THICKNESS: f64 = 2.0;
 const MAX_COORD: f64 = 1e7;
@@ -397,7 +401,11 @@ pub fn read(spec: &Obj<'_>) -> Outcome<Draft> {
         height: spec.num_in("height", 1.0, MAX_SIZE)?,
         rotation: spec.num_in("rotation", -360.0, 360.0)?,
         frame,
-        look: if kind == "connector" { connector_look(spec)? } else { look::read(spec, false)? },
+        look: match kind {
+            "connector" => connector_look(spec)?,
+            "text" => text_look(spec)?,
+            _ => look::read(spec, false)?,
+        },
         body,
     })
 }
@@ -405,6 +413,12 @@ pub fn read(spec: &Obj<'_>) -> Outcome<Draft> {
 fn connector_look(spec: &Obj<'_>) -> Outcome<Look> {
     let look = look::read(spec, false)?;
     Ok(Look { color: look.color, opacity: look.opacity, locked: look.locked, ..Look::default() })
+}
+
+fn text_look(spec: &Obj<'_>) -> Outcome<Look> {
+    let look = look::read(spec, false)?;
+    let words = spec.text("text", MAX_TEXT, false)?.and_then(heading_words).unwrap_or(TEXT_WORDS);
+    Ok(Look { font_size: look.font_size.or(Some(Some(words))), ..look })
 }
 
 /// Reads `items` of `velm_add_items`: every spec, and that each `ref` is used once.
@@ -423,33 +437,51 @@ pub fn read_all(list: &[Value], key: &str) -> Outcome<Vec<Draft>> {
     Ok(drafts)
 }
 
-/// Roughly the box a block of text needs at `font_size`: wide enough for its longest line up to 720, as tall as its
-/// wrapped lines. Velm lays the words out itself; this only keeps a new text item from clipping them.
-pub fn text_size(text: &StyledText, font_size: f64) -> (f64, f64) {
-    let plain = text.to_plain();
-    let advance = font_size * 0.56;
-    let longest = plain.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64;
-    let width = (longest * advance + 24.0).clamp(120.0, 720.0);
-    let per_line = ((width - 24.0) / advance).max(1.0);
-    let lines: f64 = plain.lines().map(|l| (l.chars().count() as f64 / per_line).ceil().max(1.0)).sum::<f64>().max(1.0);
-    (width, (lines * font_size * 1.45 + 20.0).max(48.0))
+fn heading_words(markdown: &str) -> Option<f64> {
+    let level = markdown::heading(markdown)?;
+    HEADING_WORDS.get(level - 1).copied()
+}
+
+pub fn link_height(width: f64) -> f64 {
+    let k = (width / LINK_WIDTH).max(0.875 * (width / 220.0).min(1.0));
+    ((width - 16.0 * k) / BANNER + 104.84 * k).round()
+}
+
+fn shape_size(form: &str, text: &StyledText, size: f64, wide: Option<f64>) -> (f64, f64) {
+    let room = shapes::room(&shapes::decode(form));
+    let high = |width: f64| {
+        let words = measure::styled(text, size, Some((width * room.across - SHAPE_MARGIN).max(size))).1;
+        ((words + SHAPE_MARGIN) / room.down).max(width * room.lowest).round()
+    };
+    let width = wide.unwrap_or_else(|| {
+        let [.., widest] = SHAPE_WIDTHS;
+        SHAPE_WIDTHS.into_iter().find(|width| high(*width) <= *width).unwrap_or(widest)
+    });
+    (width, high(width))
 }
 
 /// The size an item is made at when the spec gives none (`ActiveState::default_size`, or the content's own).
 fn natural_size(draft: &Draft, picture: Option<&Picture>) -> (f64, f64) {
+    let wide = draft.width;
+    let words = draft.look.font_size.flatten();
     match &draft.body {
         Body::Item(ItemKind::Sticky { .. }) => (199.0, 228.0),
-        Body::Item(ItemKind::Text { text }) => {
-            text_size(text, draft.look.font_size.flatten().unwrap_or(DEFAULT_FONT_SIZE))
+        Body::Item(ItemKind::Text { text }) => measure::text_box(text, words.unwrap_or(TEXT_WORDS), wide),
+        Body::Item(ItemKind::Shape { form, text }) => shape_size(form, text, words.unwrap_or(SHAPE_WORDS), wide),
+        Body::Item(ItemKind::Table { model }) => {
+            table::decode(model).map_or((480.0, 144.0), |t| table::natural_size(&t, wide))
         }
-        Body::Item(ItemKind::Shape { .. }) => (200.0, 200.0),
-        Body::Item(ItemKind::Table { model }) => table::decode(model).map_or((480.0, 220.0), |t| table::natural_size(&t)),
         Body::Item(ItemKind::Chart { .. }) => (480.0, 320.0),
-        Body::Item(ItemKind::Kanban { board }) => kanban::decode(board).map_or((720.0, 420.0), |k| kanban::natural_size(&k)),
-        Body::Item(ItemKind::MindMap { model }) => {
-            mindmap::decode(model).map_or((520.0, 260.0), |m| mindmap::natural_size(&m))
+        Body::Item(ItemKind::Kanban { board }) => {
+            kanban::decode(board).map_or((720.0, 295.0), |k| kanban::natural_size(&k, wide))
         }
-        Body::Item(ItemKind::LinkPreview { .. }) => LINK_CARD,
+        Body::Item(ItemKind::MindMap { model }) => {
+            mindmap::decode(model).map_or((477.0, 197.0), |m| mindmap::natural(&m).size)
+        }
+        Body::Item(ItemKind::LinkPreview { .. }) => {
+            let width = wide.unwrap_or(LINK_WIDTH);
+            (width, link_height(width))
+        }
         Body::Item(_) => (200.0, 200.0),
         Body::Frame { .. } => (1600.0, 900.0),
         Body::Image(_) => picture.map_or((480.0, 360.0), |p| p.fitted),
@@ -457,16 +489,41 @@ fn natural_size(draft: &Draft, picture: Option<&Picture>) -> (f64, f64) {
     }
 }
 
-/// The size a draft is made at: what it gives, the rest from its natural size (a picture keeps its shape when only
-/// one side is given).
+fn keeps_its_shape(draft: &Draft) -> bool {
+    matches!(draft.body, Body::Image(_) | Body::Item(ItemKind::MindMap { .. }))
+}
+
 fn size_of(draft: &Draft, picture: Option<&Picture>) -> (f64, f64) {
     let (w, h) = natural_size(draft, picture);
     match (draft.width, draft.height) {
         (Some(width), Some(height)) => (width, height),
-        (Some(width), None) if matches!(draft.body, Body::Image(_)) => (width, width * h / w),
-        (None, Some(height)) if matches!(draft.body, Body::Image(_)) => (height * w / h, height),
+        (Some(width), None) if keeps_its_shape(draft) => (width, width * h / w),
+        (None, Some(height)) if keeps_its_shape(draft) => (height * w / h, height),
         (width, height) => (width.unwrap_or(w), height.unwrap_or(h)),
     }
+}
+
+fn seen_of(draft: &Draft, size: (f64, f64)) -> Rect {
+    let whole = Rect::from_center(0.0, 0.0, size.0, size.1);
+    let upright = draft.rotation.is_none_or(|rotation| rotation == 0.0);
+    match &draft.body {
+        Body::Item(ItemKind::Sticky { .. }) if upright => geometry::paper(whole),
+        _ => whole,
+    }
+}
+
+pub fn stands_centred(kind: &ItemKind) -> bool {
+    matches!(kind, ItemKind::Sticky { .. } | ItemKind::Shape { .. })
+}
+
+fn side_by_side(group: &[(&Draft, (f64, f64))], kind: Kind, gap: f64, origin: (f64, f64)) -> Vec<(f64, f64)> {
+    let seen: Vec<Rect> = group.iter().map(|(draft, size)| seen_of(draft, *size)).collect();
+    let sizes: Vec<(f64, f64)> = seen.iter().map(|rect| (rect.width, rect.height)).collect();
+    let mut centres = layout::place(&sizes, kind, gap, origin);
+    if group.iter().all(|(draft, _)| matches!(&draft.body, Body::Item(kind) if stands_centred(kind))) {
+        layout::centred(&sizes, kind, &mut centres);
+    }
+    centres.into_iter().zip(&seen).map(|((x, y), rect)| (x - rect.center().0, y - rect.center().1)).collect()
 }
 
 /// What [`create`] reports for each item.
@@ -593,6 +650,13 @@ fn placement(at: (f64, f64), size: (f64, f64), rotation: Option<f64>) -> Placeme
     Placement { rotation: rotation.unwrap_or(0.0), ..Placement::new(at.0, at.1, size.0, size.1) }
 }
 
+fn seen_at(draft: &Draft, placement: &Placement) -> Rect {
+    match &draft.body {
+        Body::Item(ItemKind::Sticky { .. }) if placement.rotation == 0.0 => geometry::paper(Rect::of(placement)),
+        _ => Rect::of(placement),
+    }
+}
+
 fn check_point(at: (f64, f64), path: &str) -> Outcome<()> {
     if at.0.abs() > MAX_COORD || at.1.abs() > MAX_COORD {
         return Err(Failure::new(format!("{path}: x and y must be within ±{MAX_COORD}.")));
@@ -706,15 +770,15 @@ pub fn plan(board: &Board, drafts: &[Draft], pictures: &HashMap<usize, Picture>,
             Some(origin) => origin,
             None => {
                 let placed = plan.placements.values().map(Rect::of).reduce(Rect::union);
-                let existing = geometry::bounds(board, None);
+                let existing = geometry::seen_bounds(board, None);
                 match existing.into_iter().chain(placed).reduce(Rect::union) {
                     Some(content) => (content.right() + BESIDE, content.top),
                     None => (0.0, 0.0),
                 }
             }
         };
-        let group: Vec<(f64, f64)> = loose.iter().map(|&i| sizes[i]).collect();
-        for (slot, centre) in layout::place(&group, arrangement.kind, arrangement.gap, origin).into_iter().enumerate() {
+        let group: Vec<(&Draft, (f64, f64))> = loose.iter().map(|&i| (&drafts[i], sizes[i])).collect();
+        for (slot, centre) in side_by_side(&group, arrangement.kind, arrangement.gap, origin).into_iter().enumerate() {
             let index = loose[slot];
             plan.placements.insert(index, placement(centre, sizes[index], drafts[index].rotation));
         }
@@ -774,7 +838,7 @@ pub fn plan(board: &Board, drafts: &[Draft], pictures: &HashMap<usize, Picture>,
                     .into_iter()
                     .filter(|c| board.item(*c).is_ok_and(|i| !matches!(i.kind, ItemKind::Connector { .. })))
                     .collect();
-                geometry::bounds(board, Some(&children)).map(|b| b.bottom())
+                geometry::seen_bounds(board, Some(&children)).map(|b| b.bottom())
             }
             Parent::Draft(_) => None,
         };
@@ -782,7 +846,7 @@ pub fn plan(board: &Board, drafts: &[Draft], pictures: &HashMap<usize, Picture>,
             .parents
             .iter()
             .filter(|(i, p)| **p == parent && drafts[**i].at.is_some())
-            .filter_map(|(i, _)| plan.placements.get(i).map(|p| Rect::of(p).bottom()))
+            .filter_map(|(i, _)| plan.placements.get(i).map(|p| seen_at(&drafts[*i], p).bottom()))
             .fold(None, |acc: Option<f64>, b| Some(acc.map_or(b, |a| a.max(b))));
         let top = below.into_iter().chain(placed_here).fold(rect.top + FRAME_PADDING, |a, b| a.max(b + arrangement.gap));
         let origin = (rect.left + FRAME_PADDING, top);
@@ -791,13 +855,13 @@ pub fn plan(board: &Board, drafts: &[Draft], pictures: &HashMap<usize, Picture>,
             Kind::Grid { columns: None } => Kind::Flow { width },
             other => other,
         };
-        let group: Vec<(f64, f64)> = list.iter().map(|&i| sizes[i]).collect();
-        let centres = layout::place(&group, kind, arrangement.gap, origin);
+        let group: Vec<(&Draft, (f64, f64))> = list.iter().map(|&i| (&drafts[i], sizes[i])).collect();
+        let centres = side_by_side(&group, kind, arrangement.gap, origin);
         let mut needed = rect;
         for (slot, centre) in centres.into_iter().enumerate() {
             let index = list[slot];
             let p = placement(centre, sizes[index], drafts[index].rotation);
-            needed = needed.union(Rect::of(&p).inflate(FRAME_PADDING));
+            needed = needed.union(seen_at(&drafts[index], &p).inflate(FRAME_PADDING));
             plan.placements.insert(index, p);
         }
         if needed != rect {
@@ -842,10 +906,10 @@ pub fn plan(board: &Board, drafts: &[Draft], pictures: &HashMap<usize, Picture>,
         let mut content: Option<Rect> = None;
         for (path, target) in contains {
             let rect = match target {
-                Target::Id(id) => geometry::bounds(board, Some(&[*id])).ok_or_else(|| no_item(*id, path))?,
+                Target::Id(id) => geometry::seen_bounds(board, Some(&[*id])).ok_or_else(|| no_item(*id, path))?,
                 Target::Ref(name) => {
                     let other = plan.refs[name];
-                    Rect::of(plan.placements.get(&other).ok_or_else(|| no_ref(name, path))?)
+                    seen_at(&drafts[other], plan.placements.get(&other).ok_or_else(|| no_ref(name, path))?)
                 }
             };
             content = Some(content.map_or(rect, |c| c.union(rect)));
@@ -1072,9 +1136,11 @@ mod tests {
         let mut board = Board::new();
         add(&mut board, json!([{ "type": "shape", "x": 0, "y": 0, "width": 100, "height": 100 }]));
         let made = add(&mut board, json!([{ "type": "sticky" }, { "type": "sticky" }]));
-        let first = board.item(made[0].id).unwrap().placement;
-        assert!((first.x - first.width / 2.0 - (50.0 + BESIDE)).abs() < 1e-9, "{first:?}");
-        assert!((first.y - first.height / 2.0 + 50.0).abs() < 1e-9, "{first:?}");
+        let paper = |at: usize| geometry::paper(Rect::of(&board.item(made[at].id).unwrap().placement));
+        let (first, second) = (paper(0), paper(1));
+        assert!((first.left - (50.0 + BESIDE)).abs() < 1e-9, "{first:?}");
+        assert!((first.top + 50.0).abs() < 1e-9, "{first:?}");
+        assert!((second.left - first.right() - layout::DEFAULT_GAP).abs() < 1e-9, "{first:?} {second:?}");
     }
 
     #[test]
@@ -1131,10 +1197,17 @@ mod tests {
 
     #[test]
     fn a_text_item_is_sized_for_its_words() {
-        let short = text_size(&StyledText::plain("Hi"), 14.0);
-        let long = text_size(&StyledText::plain("word ".repeat(200)), 14.0);
-        assert_eq!(short.1, 48.0);
-        assert_eq!(long.0, 720.0);
-        assert!(long.1 > 100.0);
+        let mut board = Board::new();
+        let made = add(&mut board, json!([
+            { "type": "text", "text": "Hi" },
+            { "type": "text", "text": "word ".repeat(200) },
+            { "type": "text", "text": "## Plan" }
+        ]));
+        let item = |at: usize| board.item(made[at].id).unwrap();
+        let (short, long, title) = (item(0), item(1), item(2));
+        assert!(short.placement.width < 30.0 && short.placement.height < 30.0, "{:?}", short.placement);
+        assert_eq!(long.placement.width, 720.0);
+        assert!(long.placement.height > 200.0);
+        assert_eq!((short.style.font_size, title.style.font_size), (Some(TEXT_WORDS), Some(36.0)));
     }
 }
