@@ -2,10 +2,11 @@
 #[path = "support/agent_world.rs"]
 mod agent_world;
 
-use agent_world::{World, world_in};
-use codebot_app_services::agents::AgentService;
+use agent_world::{World, add_agent, world_in};
 use codebot_agent_host::dev_servers::{Launch, dev_servers};
 use codebot_agent_host::engine_routes::workspace::{ProjectContextSource, check_agent_folders, set_project_context_source};
+use codebot_agent_host::tools::default_gate;
+use codebot_app_services::agents::AgentService;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -123,6 +124,39 @@ async fn a_locked_project_hides_the_other_files_from_every_tool() {
         }
         let shared = world.tool("attach_files_to_response", json!({ "paths": ["Shared/d.png"] })).await;
         assert_eq!(shared.contains("\"attached\""), open[3], "{level}: {shared}");
+    }
+}
+
+/// The app opens the files of a message, and the app has no limits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_locked_agent_sends_only_files_that_it_may_read() {
+    let place = Place::new().await;
+    let world = &place.world;
+    world.host.tools().set_gate(Arc::new(|| {
+        let mut gate = default_gate();
+        gate.features.insert("channels".into(), true);
+        gate
+    }));
+    let ben = add_agent(&world.host, "Ben").await;
+    let (notes, plan) = (place.other.join("notes.txt"), place.project.join("plan.md"));
+    std::fs::write(&notes, "notes").unwrap();
+    std::fs::write(&plan, "plan").unwrap();
+    for (level, open) in [("normal", false), ("strict", false), ("edit", true), ("open", true)] {
+        place.lock(level).await;
+        let send = |path: Value| world.tool("send_message", json!({ "recipientAgentIds": [ben], "text": "Look.", "paths": [path] }));
+        let post = |path: Value| world.tool("send_to_channel", json!({ "channelId": ben, "text": "Look.", "paths": [path] }));
+        for (what, answer) in [("message", send(json!(notes)).await), ("channel", post(json!(notes)).await)] {
+            assert_eq!(answer.contains("Folder lock"), !open, "{level} {what}: {answer}");
+        }
+        let sent = async |path: Value| {
+            let answer = send(path).await;
+            let sent: Value = serde_json::from_str(&answer).unwrap_or_else(|_| panic!("{level}: {answer}"));
+            place.shared().join("Transfers").join(sent["messageId"].as_str().unwrap()).join("plan.md")
+        };
+        let received = sent(json!(plan)).await;
+        for path in [json!("plan.md"), json!(received)] {
+            assert_eq!(std::fs::read_to_string(sent(path).await).unwrap(), "plan", "{level}");
+        }
     }
 }
 

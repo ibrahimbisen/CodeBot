@@ -130,6 +130,10 @@ impl ToolEnv for HostEnv {
         super::member_tools::check(self, agent_id, params)
     }
 
+    fn sent_files<'a>(&'a self, agent_id: &'a str, paths: Vec<String>) -> Fut<'a, Vec<String>> {
+        Box::pin(async move { super::attachments::sent_files(&self.host, agent_id, paths).await.map_err(ToolError::Failed) })
+    }
+
     fn browser_allowed(&self) -> bool {
         self.gate().browser
     }

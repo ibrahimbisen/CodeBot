@@ -1,6 +1,7 @@
 use super::env::{Res, ToolEnv};
 use super::host_env::HostEnv;
 use crate::host::AgentHost;
+use crate::mailbox::files::GeneratedSource;
 use crate::texts::text;
 use codebot_runtime::tools::ToolError;
 use serde_json::{Value, json};
@@ -156,7 +157,8 @@ pub(super) fn check(env: &HostEnv, agent_id: &str, params: &Value) -> Res<Value>
         return Ok(params.clone());
     }
     let mut params = params.clone();
-    params["arguments"]["paths"] = json!(stage(host, agent_id, &paths).map_err(ToolError::Failed)?);
+    let sources = super::attachments::open_sources(host, agent_id, &paths).map_err(ToolError::Failed)?;
+    params["arguments"]["paths"] = json!(stage(host, sources).map_err(ToolError::Failed)?);
     Ok(params)
 }
 
@@ -183,11 +185,13 @@ fn check_request(env: &HostEnv, members: &[String], agent_id: &str, tool: &str, 
     Ok(())
 }
 
-fn stage(host: &Arc<AgentHost>, agent_id: &str, paths: &[String]) -> Result<Vec<String>, String> {
+/// Copies of files that were checked and opened for an agent, so that nobody can change them for others before the app
+/// sends them.
+pub(super) fn stage(host: &Arc<AgentHost>, sources: Vec<GeneratedSource>) -> Result<Vec<String>, String> {
     let root = host.user_data().join(STAGED_FOLDER);
     forget_old(&root);
     let mut staged = Vec::new();
-    for source in super::attachments::open_sources(host, agent_id, paths)? {
+    for source in sources {
         let folder: PathBuf = root.join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
         let name = std::path::Path::new(&source.path).file_name().ok_or("The file has no name.")?.to_owned();
