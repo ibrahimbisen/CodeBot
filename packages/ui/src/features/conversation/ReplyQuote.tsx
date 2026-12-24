@@ -11,7 +11,7 @@ export function ReplyQuote(props: ReplyQuoteProps) {
   let content: HTMLDivElement | undefined;
   const [clipped, setClipped] = createSignal(false);
   onSettled(() => {
-    const measure = () => setClipped(quote !== undefined && quote.scrollHeight > quote.clientHeight);
+    const measure = () => setClipped(quote !== undefined && quote.scrollHeight > quote.clientHeight + 1);
     const observer = new ResizeObserver(measure);
     if (content) observer.observe(content);
     return () => observer.disconnect();
