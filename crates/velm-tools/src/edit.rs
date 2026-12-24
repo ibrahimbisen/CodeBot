@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
-use vellum_doc::{Board, ConnectorEnd, Item, ItemId, ItemKind, Placement, StyledText};
+use vellum_doc::{Align, Board, ConnectorEnd, Item, ItemId, ItemKind, Placement, StyledText};
 
 use crate::answer::{Failure, Outcome};
 use crate::args::Obj;
@@ -16,6 +16,7 @@ use crate::images::{self, Picture, Source};
 use crate::items::{self, ARROWS, DASHES, EndAt, FRAME_PADDING, ROUTINGS, Target};
 use crate::layout::{self, Arrangement, Kind};
 use crate::look::{self, Look};
+use crate::measure;
 use crate::shapes;
 use crate::widgets::{chart, kanban, mindmap, table};
 
@@ -119,6 +120,27 @@ fn rect_of(board: &Board, item: &Item) -> Rect {
     }
 }
 
+const LEAST_AIR: f64 = 0.75;
+
+fn seen_of(board: &Board, item: &Item) -> Rect {
+    match item.kind {
+        ItemKind::Group => {
+            geometry::seen_bounds(board, Some(&board.descendants(item.id))).unwrap_or_else(|| Rect::of(&item.placement))
+        }
+        _ => geometry::seen_rect(board, item),
+    }
+}
+
+fn resize(placement: &mut Placement, size: (f64, f64), corner: (f64, f64)) {
+    let was = placement.scaled_size();
+    let (dx, dy) = (corner.0 + (size.0 - was.0) / 2.0, corner.1 + (size.1 - was.1) / 2.0);
+    let (sin, cos) = placement.rotation.to_radians().sin_cos();
+    placement.x += dx * cos - dy * sin;
+    placement.y += dx * sin + dy * cos;
+    placement.width = size.0 / placement.scale;
+    placement.height = size.1 / placement.scale;
+}
+
 /// After a move: the frame the item's centre now lands on, as the app files a dragged item. Only loose items and
 /// items already on a frame are re-filed; a frame or a connector never is, and a group's member stays in its group.
 pub fn refile(board: &mut Board, id: ItemId) -> Outcome<Option<Option<ItemId>>> {
@@ -151,7 +173,7 @@ fn spot_on_frame(board: &mut Board, frame: ItemId, size: (f64, f64), except: Ite
         .into_iter()
         .filter(|c| *c != except && board.item(*c).is_ok_and(|i| !matches!(i.kind, ItemKind::Connector { .. })))
         .collect();
-    let top = geometry::bounds(board, Some(&others)).map_or(rect.top + FRAME_PADDING, |b| b.bottom() + layout::DEFAULT_GAP);
+    let top = geometry::seen_bounds(board, Some(&others)).map_or(rect.top + FRAME_PADDING, |b| b.bottom() + layout::DEFAULT_GAP);
     let centre = (rect.left + FRAME_PADDING + size.0 / 2.0, top.max(rect.top + FRAME_PADDING) + size.1 / 2.0);
     let needed = rect.union(Rect::from_center(centre.0, centre.1, size.0, size.1).inflate(FRAME_PADDING));
     if needed != rect {
@@ -203,6 +225,24 @@ pub fn apply(board: &mut Board, change: &Change<'_>, picture: Option<&Picture>) 
             ItemKind::Sticky { text: t, .. } | ItemKind::Text { text: t } | ItemKind::Shape { text: t, .. } => *t = text,
             _ => return Err(refuse(change, &item, "text")),
         }
+    }
+    if let (ItemKind::Text { text: was }, ItemKind::Text { text: now }) = (&item.kind, &kind)
+        && !spec.has("height")
+        && let Some(size) = change.look.font_size.unwrap_or(item.style.font_size)
+        && (was != now || change.look.font_size.is_some() || spec.has("width"))
+    {
+        let given = spec.num_in("width", 1.0, 100_000.0)?;
+        let before = item.style.font_size.map(|size| measure::text_box(was, size, None).0);
+        let held = placement.scaled_size().0;
+        let free = before.is_some_and(|width| (width - held).abs() <= size * 0.1);
+        let wide = given.or((!free).then_some(held));
+        let next = measure::text_box(now, size, wide);
+        let held_at = match change.look.align.unwrap_or(item.style.align) {
+            Some(Align::Center) => 0.5,
+            Some(Align::Right) => 1.0,
+            _ => 0.0,
+        };
+        resize(&mut placement, next, ((held - next.0) * held_at, 0.0));
     }
     if spec.has("title") {
         match &mut kind {
@@ -277,12 +317,16 @@ pub fn apply(board: &mut Board, change: &Change<'_>, picture: Option<&Picture>) 
                 spec.path_of(key)
             ))
         };
-        let natural = match &mut kind {
+        let (cw, ch) = placement.scaled_size();
+        let followed = match &mut kind {
             ItemKind::Table { model } => {
                 let mut t = table::decode(model).ok_or_else(unreadable)?;
+                let (columns, needed) = (t.column_count(), table::natural_size(&t, Some(cw)).1);
                 table::edit(&mut t, &edit)?;
                 *model = table::encode(&t);
-                Some(table::natural_size(&t))
+                let width = cw * t.column_count() as f64 / columns.max(1) as f64;
+                let needs = table::natural_size(&t, Some(width)).1;
+                Some(((width, (ch * needs / needed).max(needs * LEAST_AIR)), (0.0, 0.0)))
             }
             ItemKind::Chart { spec: token } => {
                 let mut c = chart::decode(token).ok_or_else(unreadable)?;
@@ -292,33 +336,35 @@ pub fn apply(board: &mut Board, change: &Change<'_>, picture: Option<&Picture>) 
             }
             ItemKind::Kanban { board: token } => {
                 let mut k = kanban::decode(token).ok_or_else(unreadable)?;
+                let (columns, needed) = (k.columns().len(), kanban::natural_size(&k, Some(cw)).1);
                 kanban::edit(&mut k, &edit)?;
                 *token = kanban::encode(&k);
-                Some(kanban::natural_size(&k))
+                let width = kanban::wider(cw, columns, k.columns().len());
+                let needs = kanban::natural_size(&k, Some(width)).1;
+                Some(((width, if ch > needed + 1.0 { ch.max(needs) } else { needs }), (0.0, 0.0)))
             }
             ItemKind::MindMap { model } => {
                 let mut m = mindmap::decode(model).ok_or_else(unreadable)?;
+                let was = mindmap::natural(&m);
                 mindmap::edit(&mut m, &edit)?;
                 *model = mindmap::encode(&m);
-                Some(mindmap::natural_size(&m))
+                let now = mindmap::natural(&m);
+                let k = (cw / was.size.0).min(ch / was.size.1);
+                let corner = |side: f64, own: f64, then: f64, next: f64| (side - own * k) / 2.0 + (then - next) * k;
+                Some((
+                    (now.size.0 * k, now.size.1 * k),
+                    (corner(cw, was.size.0, was.root.0, now.root.0), corner(ch, was.size.1, was.root.1, now.root.1)),
+                ))
             }
             _ => None,
         };
-        // A widget that outgrew its box grows (right and down), or Velm would draw it past its own edge.
-        if let Some((w, h)) = natural
+        if let Some((size, corner)) = followed
             && !spec.has("width")
             && !spec.has("height")
+            && ((size.0 - cw).abs() > 0.5 || (size.1 - ch).abs() > 0.5)
         {
-            let (cw, ch) = placement.scaled_size();
-            if w > cw + 0.5 || h > ch + 0.5 {
-                let rect = Rect::of(&placement);
-                let (nw, nh) = (w.max(cw), h.max(ch));
-                placement.x = rect.left + nw / 2.0;
-                placement.y = rect.top + nh / 2.0;
-                placement.width = nw / placement.scale;
-                placement.height = nh / placement.scale;
-                out.grew = true;
-            }
+            resize(&mut placement, size, corner);
+            out.grew = size.0 > cw + 0.5 || size.1 > ch + 0.5;
         }
     }
 
@@ -427,7 +473,7 @@ pub fn apply(board: &mut Board, change: &Change<'_>, picture: Option<&Picture>) 
                     )));
                 }
                 let now = board.item(id).map_err(doc)?;
-                let rect = rect_of(board, &now);
+                let rect = seen_of(board, &now);
                 let on_it = Rect::of(&holder.placement).inflate(0.5);
                 let (px, py) = rect.center();
                 let inside = px >= on_it.left && px <= on_it.right() && py >= on_it.top && py <= on_it.bottom();
@@ -622,6 +668,7 @@ pub fn delete(board: &mut Board, ids: &[ItemId], connectors: bool) -> Outcome<De
 /// Lays items out in a grid, row, column or flow. With `frame`, on that frame (which grows to hold them).
 pub fn arrange(board: &mut Board, ids: &[ItemId], arrangement: &Arrangement, frame: Option<ItemId>) -> Outcome<Vec<(ItemId, Option<Option<ItemId>>)>> {
     let mut rects = Vec::with_capacity(ids.len());
+    let mut centred = true;
     for (i, id) in ids.iter().enumerate() {
         let path = format!("items[{i}]");
         let item = board.item(*id).map_err(|_| items::no_item(*id, &path))?;
@@ -637,7 +684,8 @@ pub fn arrange(board: &mut Board, ids: &[ItemId], arrangement: &Arrangement, fra
         if frame.is_some() && matches!(item.kind, ItemKind::Frame { .. }) {
             return Err(Failure::new(format!("{path}: a frame cannot be put on another frame.")));
         }
-        rects.push(rect_of(board, &item));
+        centred &= items::stands_centred(&item.kind);
+        rects.push(seen_of(board, &item));
     }
     let mut seen = HashSet::new();
     for (i, id) in ids.iter().enumerate() {
@@ -672,7 +720,10 @@ pub fn arrange(board: &mut Board, ids: &[ItemId], arrangement: &Arrangement, fra
             (arrangement.origin.unwrap_or((all.left, all.top)), arrangement.kind)
         }
     };
-    let centres = layout::place(&sizes, kind, arrangement.gap, origin);
+    let mut centres = layout::place(&sizes, kind, arrangement.gap, origin);
+    if centred {
+        layout::centred(&sizes, kind, &mut centres);
+    }
     let mut needed: Option<Rect> = None;
     for (i, id) in ids.iter().enumerate() {
         let (cx, cy) = rects[i].center();
