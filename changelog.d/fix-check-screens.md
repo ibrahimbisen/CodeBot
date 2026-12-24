@@ -105,3 +105,5 @@
 - Tools from the Marketplace that need Node.js also start on a computer without Node.js.
 - The export guide on Settings > Import can be read and saved again.
 - Versions of AI providers that are known to fail are refused again.
+- The Dynamic Island shows the button that stops an agent when you point at its row, and the parts of the Dynamic
+  Island and the agent dock react to the pointer.
