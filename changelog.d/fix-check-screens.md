@@ -62,3 +62,4 @@
   frame was too large.
 - A voice recording of more than about six minutes becomes text. Before, the app lost it with an error.
 - The display stays on while an agent uses your computer. Before, it went off and the agent stopped.
+- An agent that you make for a chat app stands in the "Integrations" section of the sidebar again.
