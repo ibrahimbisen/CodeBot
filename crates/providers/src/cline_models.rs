@@ -116,6 +116,7 @@ fn parse(body: &Value) -> Option<Vec<UnlistedModel>> {
 fn fetch(url: &str) -> Result<Value, String> {
     let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
+        .tls_config(codebot_tls::for_ureq())
         .timeout_global(Some(FETCH_TIMEOUT))
         .build();
     let agent = ureq::Agent::new_with_config(config);

@@ -274,8 +274,12 @@ type Answer = (u16, Option<String>, Result<Vec<u8>, ()>);
 
 impl GithubSource {
     pub fn new(options: GithubOptions) -> Self {
-        let agent: ureq::Agent =
-            ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(REQUEST_TIMEOUT)).build().into();
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .tls_config(codebot_tls::for_ureq())
+            .timeout_global(Some(REQUEST_TIMEOUT))
+            .build()
+            .into();
         Self { options, agent, downloads: Mutex::new(Vec::new()) }
     }
 

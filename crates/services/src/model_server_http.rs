@@ -31,6 +31,7 @@ impl ServerReader for HttpServerReader {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .max_redirects(0)
             .http_status_as_error(false)
+            .tls_config(codebot_tls::for_ureq())
             .proxy(None)
             .timeout_global(Some(Duration::from_millis(request.timeout_ms.min(LONGEST_READ_MS))))
             .build()
