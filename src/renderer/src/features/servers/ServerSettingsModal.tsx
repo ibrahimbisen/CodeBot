@@ -304,8 +304,10 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
   const [providerDetail, setProviderDetail] = createSignal<ProviderSettingsDetail | null>(null);
   const [importDetail, setImportDetail] = createSignal<ServerImportDetail | null>(null);
   const [vaultDetail, setVaultDetail] = createSignal<SettingsCrumb | null>(null);
+  const [storageDetail, setStorageDetail] = createSignal<SettingsCrumb | null>(null);
   const crumbDetail = () => {
     if (section() === "vault") return vaultDetail();
+    if (section() === "storage") return storageDetail();
     if (section() === "import") return importDetail();
     if (section() === "roles") return roles.crumb();
     if (section() === "agents") return agents.crumb();
@@ -872,7 +874,12 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
         <Show when={props.storage}>
           {(storage) => (
             <Tabs.Content value="storage" class="settings-modal-tab-panel server-settings-panel" data-tab="storage">
-              <ServerStoragePanel serverId={props.server.id} members={props.members} {...storage()} />
+              <ServerStoragePanel
+                serverId={props.server.id}
+                members={props.members}
+                onDetailChange={setStorageDetail}
+                {...storage()}
+              />
             </Tabs.Content>
           )}
         </Show>

@@ -76,7 +76,11 @@ export function AppearanceSelect(props: AppearanceSelectProps): JSX.Element {
     return props.palettes?.find((palette) => palette.id === id)?.name ?? "";
   };
 
-  const shortLabel = (value: AppearanceSelectValue) => label(value).replace(/^CodeBot /u, "");
+  const shortLabel = (value: AppearanceSelectValue) => {
+    const full = label(value);
+    const short = full.replace(/^CodeBot /u, "");
+    return APP_APPEARANCES.some((appearance) => t(APPEARANCE_KEYS[appearance]) === short) ? full : short;
+  };
   const colorsOf = (value: AppearanceSelectValue): AppThemePalette["colors"] | undefined => {
     if (value === "light") return CODEBOT_LIGHT_PALETTE.colors;
     if (value === "dark" || value === "system") return CODEBOT_DARK_PALETTE.colors;
