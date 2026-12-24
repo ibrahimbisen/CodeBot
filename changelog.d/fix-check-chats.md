@@ -227,3 +227,8 @@
   the old copies in the background.
 - The switch "Run the setup script when a new chat starts" works: the setup script starts when you begin a new
   thread or a new chat with an agent of that folder. Before, nothing happened.
+- In a chat with an agent of a project, links to files of the project open, pictures of the project show in the
+  answer, and the file list shows the folder of the project. Before, CodeBot looked only in the private folder
+  of the agent.
+- A file link also opens when the agent worked in a folder inside the project and names the file as it saw it
+  there.

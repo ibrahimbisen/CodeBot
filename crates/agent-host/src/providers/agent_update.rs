@@ -9,14 +9,14 @@
 //! - the channel tasks (`channels.store.contextThreadsForAgent`, `channels.noteModelSwitch`, `channels.wake`,
 //!   `crate::channels`);
 //! - the work steps of a replaced provider session (`#threads.readWorkSteps` / `saveWorkSteps` of the thread
-//!   lifecycle, RT-WIRE3): not in the host yet, so no step is carried over.
+//!   lifecycle).
 //!
 //! Every function runs on the agent thread.
 use super::failover::{
-    DEFAULT_PROVIDER_ACCOUNT_ID, agent_model_choice, agent_models, lock_enforced, pooled, same_model_choice,
-    usage_limit_of,
+    DEFAULT_PROVIDER_ACCOUNT_ID, agent_model_choice, agent_models, pooled, same_model_choice, usage_limit_of,
 };
 use super::model_choice::{model_unavailable_error, new_agent_starting_model, preference};
+use crate::engine_routes::workspace::lock_enforced;
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::store::agent::Agent;
@@ -883,8 +883,8 @@ pub async fn apply_agent_update(
         crate::memories::unload_agent_threads(host, &new_id);
     }
     if let Some(previous) = previous.as_ref()
-        && lock_enforced(&Value::Object(previous.clone()))
-        && !lock_enforced(&Value::Object(agent.clone()))
+        && lock_enforced(host, &Value::Object(previous.clone()))
+        && !lock_enforced(host, &Value::Object(agent.clone()))
     {
         crate::attention::step(host, |registry, ports| registry.answer_granted_requests(ports))?;
     }

@@ -42,7 +42,7 @@ impl ProviderRuntime {
     pub(in crate::providers::runtime) fn agent_lock_enforced(&self, agent: &Value) -> bool {
         match self.agent_host() {
             Some(host) => crate::engine_routes::workspace::lock_enforced(&host, agent),
-            None => crate::providers::failover::lock_enforced(agent),
+            None => crate::engine_routes::workspace::workspace_access_enforced(agent),
         }
     }
 
