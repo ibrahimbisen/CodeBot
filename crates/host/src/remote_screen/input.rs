@@ -767,6 +767,33 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn the_input_of_a_live_test_does_nothing_on_the_computer() {
+        let gateway = RemoteScreenGateway::new("darwin", None);
+        let port = Recorder::new(ALL);
+        gateway.set_port(Arc::clone(&port) as Arc<dyn ScreenPort>);
+        let server = codebot_team::server::listen_loopback(Arc::new(Upgrades(Arc::clone(&gateway))), None).await.expect("a server");
+        let mut socket = viewer(&gateway, server.port(), "team-1", json!({ "type": "hello", "video": ["h264"] })).await;
+        let id = gateway.sessions().keys().next().cloned().expect("a session");
+        gateway.test(&id, "m1", "start").await.unwrap_or_else(|error| panic!("{}", error.message));
+        say(&mut socket, json!({ "type": "pointer", "action": "move", "x": 0.4, "y": 0.5 })).await;
+        say(&mut socket, json!({ "type": "pointer", "action": "down", "x": 0.5, "y": 0.5, "button": "left" })).await;
+        say(&mut socket, json!({ "type": "key", "action": "down", "key": "1", "code": "Digit1" })).await;
+        let mut status = Value::Null;
+        for _ in 0..500 {
+            status = gateway.test(&id, "m1", "status").await.unwrap_or_else(|error| panic!("{}", error.message));
+            if status["mouse"] == true && status["keyboard"] == true {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!((&status["mouse"], &status["keyboard"]), (&json!(true), &json!(true)));
+        assert_eq!(*port.inputs.lock().unwrap(), Vec::<Value>::new(), "nothing is clicked or typed on the computer");
+        gateway.test(&id, "m1", "stop").await.unwrap_or_else(|error| panic!("{}", error.message));
+        say(&mut socket, json!({ "type": "key", "action": "down", "key": "a", "code": "KeyA" })).await;
+        until("the input works after the test", || port.inputs.lock().unwrap().len() == 1).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_computer_without_the_new_input_drops_it() {
         let gateway = RemoteScreenGateway::new("darwin", None);
         let port = Recorder::new(NONE);

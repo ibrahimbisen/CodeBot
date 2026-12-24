@@ -104,7 +104,21 @@ const fleet: { server: ServerSummary; reading?: ComputerReading }[] = [
     server: server("desk-2", "Work PC", { platform: "win32", remoteDesktopAvailable: false }),
     reading: metrics(7, 6, 16),
   },
-  { server: server("nas", "Home server", { platform: "linux", role: "member" }) },
+  {
+    server: server("nas", "Home server", {
+      platform: "linux",
+      role: "member",
+      remoteDesktopAvailable: false,
+      compatibility: {
+        localAppVersion: "0.80.24",
+        hostAppVersion: "0.80.24",
+        localProtocol: { minimum: 1, maximum: 12 },
+        hostProtocol: { minimum: 1, maximum: 12 },
+        negotiatedProtocol: 12,
+        capabilities: ["machine-resources-v1"],
+      },
+    }),
+  },
   {
     server: server("laptop", "Old laptop", {
       platform: "linux",

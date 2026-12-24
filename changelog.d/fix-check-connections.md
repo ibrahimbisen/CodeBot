@@ -113,3 +113,13 @@
   Before, it only said "Upload failed" and offered to try again.
 - A button of a notice no longer covers the text of the notice, for example "Keep this rule" on the page Sharing.
   Before, a part of the sentence was hidden behind the button.
+- Windows: the page Remote desktop is back in the server settings. There you choose who can control the computer, stop
+  a remote session, and allow access when the computer is locked. Before, the app told you to go to this page, but it
+  was missing on Windows.
+- The page Remote desktop in the server settings now names CodeBot. Before, it told you to give the macOS permissions
+  to "Sunshine.app", which this app does not have.
+- The live test on that page only checks that your mouse and keyboard reach the other computer. Before, each click and
+  key of the test also went into the app that was open there.
+- The page My computers no longer asks for an update of a computer that cannot share its screen, for example a Linux
+  computer. It now says so.
+- "Ask on this computer" for remote desktop now says that the owner is not asked.
