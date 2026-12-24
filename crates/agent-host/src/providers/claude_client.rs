@@ -5,10 +5,10 @@
 //!
 //! Gate: [`selected`] (`CODEBOT_RUST_CLAUDE=0` brings back `nativeNotStarted`; the client is on by default).
 //!
-//! The user's MCP servers come from `ProviderContext::mcp_servers` (written to a private `--mcp-config` file), the
-//! prompt cache and compact window from `prompt_cache_ttl` and `claude_compact_window` at each process start. Not
-//! here: the provider state directory; the client's own default applies. The Chrome and user-setup switches
-//! come from `ProviderContext::claude_chrome` and `claude_user_setup`.
+//! The user's MCP servers come from `ProviderContext::mcp_servers`, the prompt cache and compact window from
+//! `prompt_cache_ttl` and `claude_compact_window` at each process start. The private files of a process (its servers and
+//! the sign-in settings) go to the provider state directory. The Chrome and user-setup switches come from
+//! `ProviderContext::claude_chrome` and `claude_user_setup`.
 use super::client::{ClientFailure, ClientProcess, RuntimeClient, RuntimeEvent};
 use super::{McpServerSource, ProviderContext, cli, drivers};
 use async_trait::async_trait;
@@ -16,6 +16,7 @@ use codebot_claude::agent::{AgentEvent, ClaudeAgentClient, ClaudeCli, ClaudeFail
 use codebot_claude::agent_env::{AgentEnvInput, agent_environment};
 use codebot_runtime::agent_client::{Capabilities, ClientMembers, ContextCompaction};
 use serde_json::Value;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -42,6 +43,7 @@ struct Host {
     user_mcp: super::ClaudeUserMcpSource,
     /// The per-call decision about the tools that Claude runs itself.
     gate: Option<Arc<dyn super::ExternalToolGate>>,
+    private_files: PathBuf,
 }
 
 /// `CLAUDE_MCP_USER_AGENT`.
@@ -60,6 +62,9 @@ impl ClaudeHost for Host {
     }
     fn request_timeout(&self) -> Duration {
         self.request_timeout
+    }
+    fn private_file_directory(&self) -> PathBuf {
+        self.private_files.clone()
     }
     fn external_tool_refusal(&self, thread_id: &str, turn_id: &str) -> Option<String> {
         self.gate.as_ref()?.refusal(thread_id, turn_id)
@@ -129,7 +134,7 @@ impl ClaudeRuntimeClient {
         api_key: Option<String>,
     ) -> Self {
         let environment: EnvironmentSource = Arc::new(move || environment.clone());
-        Self::with_switches(cli, request_timeout, environment, api_key, Arc::new(|| false), Arc::new(|| false), None, super::no_user_mcp(), None, Vec::new())
+        Self::with_switches(cli, request_timeout, environment, api_key, Arc::new(|| false), Arc::new(|| false), None, super::no_user_mcp(), None, Vec::new(), None)
     }
 
     pub fn with_switches(
@@ -143,8 +148,10 @@ impl ClaudeRuntimeClient {
         user_mcp: super::ClaudeUserMcpSource,
         gate: Option<Arc<dyn super::ExternalToolGate>>,
         launch_arguments: Vec<String>,
+        state_directory: Option<PathBuf>,
     ) -> Self {
-        let host = Arc::new(Host { request_timeout, environment, api_key, user_setup, chrome, mcp, user_mcp, gate });
+        let private_files = state_directory.unwrap_or_else(|| std::env::temp_dir().join("codebot-claude"));
+        let host = Arc::new(Host { request_timeout, environment, api_key, user_setup, chrome, mcp, user_mcp, gate, private_files });
         let source = match cli.source {
             cli::CliSource::System => CliSource::System,
             cli::CliSource::Managed => CliSource::Managed,
@@ -173,6 +180,7 @@ impl ClaudeRuntimeClient {
             context.claude_user_mcp(),
             context.external_tool_gate(),
             context.launch_arguments(),
+            context.provider_state_directory(),
         )
     }
 }
@@ -280,7 +288,13 @@ impl RuntimeClient for ClaudeRuntimeClient {
     }
 
     fn members(&self) -> ClientMembers {
-        ClientMembers { wakes_after_background_work: true, holds_background_work: true, ..ClientMembers::default() }
+        ClientMembers {
+            wakes_after_background_work: true,
+            wake_after_lost_work: true,
+            release_thread: true,
+            holds_background_work: true,
+            ..ClientMembers::default()
+        }
     }
 
     fn can_release_process(&self) -> Option<bool> {
@@ -309,6 +323,20 @@ impl RuntimeClient for ClaudeRuntimeClient {
 
     async fn wakes_after_background_work(&self, thread_id: &str) -> Result<bool, ClientFailure> {
         Ok(self.client.wakes_after_background_work(thread_id))
+    }
+
+    async fn wake_after_lost_work(&self, thread_id: &str) -> Result<(), ClientFailure> {
+        self.client.wake_after_lost_work(thread_id).await.map_err(failure)
+    }
+
+    async fn release_thread(&self, thread_id: &str, resumes: bool) -> Result<(), ClientFailure> {
+        self.client.release_thread(thread_id, resumes);
+        Ok(())
+    }
+
+    async fn release_idle_threads(&self) -> Result<(), ClientFailure> {
+        self.client.release_idle_threads();
+        Ok(())
     }
 }
 
@@ -373,6 +401,7 @@ mod tests {
             mcp: None,
             user_mcp: crate::providers::no_user_mcp(),
             gate: None,
+            private_files: PathBuf::new(),
         };
         assert!(!host.user_setup());
         flag.store(true, Ordering::SeqCst);

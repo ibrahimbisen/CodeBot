@@ -410,7 +410,7 @@ impl ClaudeAgentClient {
         let (options, env) = self.probe_options();
         let J::Obj(entries) = options else { return Some("no probe options".into()) };
         let mut entries: Vec<(String, J)> =
-            entries.into_iter().filter(|(key, _)| !matches!(key.as_str(), "cwd" | "settingSources" | "settings")).collect();
+            entries.into_iter().filter(|(key, _)| !matches!(key.as_str(), "cwd" | "settingSources")).collect();
         entries.insert(0, ("cwd".into(), J::Str(folder.to_string_lossy().into_owned())));
         entries.push(("settingSources".into(), J::Arr(Vec::new())));
         entries.push(("tools".into(), J::Arr(Vec::new())));
