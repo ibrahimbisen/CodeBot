@@ -17,6 +17,10 @@ export const messages = defineMessages("status.provider", {
     "The model server ran out of memory for this chat. {provider} tries again: attempt {attempt}. A new chat needs less memory.",
   "status.provider.modelRetryRecovered": "The model provider answers again.",
   "status.provider.retryRecovered": "{provider} gets answers from its server again.",
+  "status.provider.claudeCloudFilesDownloading":
+    "Downloading {files} from the cloud. Claude starts after the download.",
+  "status.provider.claudeCloudFilesSkipped":
+    "Claude started without {files} from the cloud, because the download did not finish. The download continues for a later message. Files: {names}",
   "status.provider.claudeFastModeNeedsUsageCredits":
     "Claude answered at the standard speed. Fast mode with a Claude subscription uses usage credits. Turn them on in your Claude account.",
   "status.provider.claudeFastModeNotOnPlan":

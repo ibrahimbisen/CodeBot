@@ -79,6 +79,7 @@ import {
   UserRoundPlus,
   X,
 } from "@codebot/ui";
+import { copyText } from "@codebot/ui/clipboard";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createStore, For, onCleanup, Show } from "solid-js";
 import { PoolOrderPrompt } from "../../components/PoolOrderPrompt";
@@ -1900,7 +1901,7 @@ function RuntimeSection(props: SectionProps) {
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => void navigator.clipboard.writeText(props.option.diagnostics ?? "")}
+                    onClick={() => void copyText(props.option.diagnostics ?? "")}
                   >
                     <Copy aria-hidden="true" />
                     {t("provider.action.copyDiagnostics")}

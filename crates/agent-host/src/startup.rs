@@ -7,8 +7,8 @@
 //! `agent:send-message` waits for a running start with [`ready`].
 //!
 //! Steps of other parts that the host does not have yet are not run (a comment at their place names the owner): the
-//! channel links and the MCP catalog rows (AGENT-TASKS, AGENT-ATTN), the routines (REV-BD), the memory hold and the
-//! live voice (REV-BD, VOICE-B).
+//! channel links and the MCP catalog rows (AGENT-TASKS, AGENT-ATTN), the routines (REV-BD) and the live voice (REV-BD,
+//! VOICE-B).
 //!
 //! Owner: RT-WIRE3.
 use crate::error::{AgentError, AgentResult};
@@ -132,6 +132,8 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     if let Some(timer) = host.routine_timer() {
         timer.arm();
     }
+    // `#memoryHold.start()`.
+    crate::engine_routes::gates::retry_waiting_chats(host);
     // Project sharing: queued messages of a member who has no access any more go (the start-up sweep).
     crate::access_end::schedule(host);
     crate::local_scripts::sync(host).await;

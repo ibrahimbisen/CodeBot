@@ -410,6 +410,34 @@ impl AgentVault for AppVault {
         self.write(async move { vault.agent_delete(id, agent_id).await })
     }
 
+    fn card_secret(&self, card_id: &str, agent_id: &str) -> Option<Value> {
+        let vault = self.connectors.vault();
+        if vault.status() != VaultStatus::Ready {
+            return None;
+        }
+        let own_only = self.own_only(Some(agent_id));
+        let record = vault.record();
+        let card = record.cards.iter().find(|card| card.id == card_id && allows(&card.agents, Some(agent_id), own_only))?;
+        Some(json!({
+            "number": card.number,
+            "securityCode": card.security_code,
+            "expMonth": card.exp_month as u32,
+            "expYear": card.exp_year as u32,
+            "nameOnCard": card.name_on_card,
+        }))
+    }
+
+    fn card_fill_approved(&self, card_id: &str, page: &str, frames: &[String]) -> bool {
+        let vault = self.connectors.vault();
+        if vault.status() != VaultStatus::Ready {
+            return false;
+        }
+        let record = vault.record();
+        let sites = record.cards.iter().find(|card| card.id == card_id).and_then(|card| card.fill_sites.as_ref());
+        let site = sites.and_then(|sites| sites.iter().find(|site| site.page == page));
+        site.is_some_and(|site| frames.iter().all(|frame| site.frames.contains(frame)))
+    }
+
     fn approve_card_fill(&self, card_id: &str, page: &str, frames: &[String]) -> Result<(), PortError> {
         let vault = Arc::clone(self.connectors.vault());
         let (card_id, page, frames) = (card_id.to_string(), page.to_string(), frames.to_vec());

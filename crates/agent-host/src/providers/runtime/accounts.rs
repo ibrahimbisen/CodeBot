@@ -895,6 +895,7 @@ impl ProviderRuntime {
             if running.added {
                 self.account_added(&account.provider, &account);
             }
+            self.hooks().on_account_signed_in(&account.provider, &account.id);
             self.hooks().on_accounts_changed();
         }
         self.touch_status();
@@ -1629,6 +1630,7 @@ impl ProviderRuntime {
         let stopping = Arc::clone(client);
         self.fork(async move { stopping.client.stop().await });
         self.hooks().unload_client_threads(client);
+        self.hooks().on_agent_client_lost(&agent_id, client);
         let provider = client.provider().to_string();
         let error = ProviderError::Other(self.redact_mcp(&error.message()));
         self.emit_provider_error(&provider, "exited", &error, Some(&agent_id));

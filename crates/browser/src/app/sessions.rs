@@ -192,6 +192,10 @@ impl super::BrowserApp {
         stored_session(tab.agent_session.as_deref(), tab.profile.as_deref())
     }
 
+    pub(super) fn tab_partition(tab: &super::AppTab) -> Option<String> {
+        Self::tab_session(tab).as_ref().map(partition)
+    }
+
     /// The options, on a blocking thread (they may read the app database).
     async fn ask<T: Send + 'static>(&self, f: impl FnOnce(&dyn TabSessionOptions) -> Result<T, String> + Send + 'static) -> AppResult<Option<T>> {
         let Some(options) = self.session_options.clone() else { return Ok(None) };
@@ -274,7 +278,7 @@ impl super::BrowserApp {
                     Ok(f) => match me.upgrade() {
                         Some(app) => {
                             app.pane.frame(&f);
-                            app.remote.frame(&f);
+                            app.remote_frame(&f);
                         }
                         None => break,
                     },

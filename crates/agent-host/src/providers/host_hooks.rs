@@ -9,11 +9,10 @@
 //! agent thread ([`AgentHost::spawn`], or [`AgentHost::run`] when the runtime waits for them).
 //!
 //! Not in the host yet (each step logs nothing and is skipped; the owners are in `status/agent-prov.md`):
-//! `channels.recover()` and `#channelRoutines.reconcileAll()` (AGENT-TASKS, REV-BD), `#boot.backfillProviderHistory()`
-//! and `compactThreadEvents()` (AGENT-ENGINES), `#queue.wakeAfterEditHold` (AGENT-MAILBOX),
-//! `#warmGenerations.ownerStopped` (RT-WIRE3) and `#profileClients.usesProvider`
-//! (none: no profile client in the host). The custom endpoint hooks (`captureConfigRevision`, `endpointsPending`,
-//! `onModelsRelisted`, `onProviderActivated`) are [`crate::custom_endpoints`].
+//! `#boot.backfillProviderHistory()` and `compactThreadEvents()` (AGENT-ENGINES), `#warmGenerations.ownerStopped`
+//! (RT-WIRE3) and `#profileClients.usesProvider` (none: no profile client in the host). The custom endpoint hooks
+//! (`captureConfigRevision`, `endpointsPending`, `onModelsRelisted`, `onProviderActivated`) are
+//! [`crate::custom_endpoints`].
 //!
 //! Owner: AGENT-PROV.
 use super::client::ClientHandle;
@@ -113,9 +112,60 @@ async fn providers_ready(host: &Arc<AgentHost>) -> AgentResult<()> {
     if let Err(failure) = crate::engine_routes::boot::reconcile_unresolved_deliveries(host, None).await {
         report(host, "delivery_reconcile_failed", &failure, None);
     }
+    if let Err(failure) = crate::channels::recover::recover(host) {
+        tracing::warn!(error = %failure.message, "The open channel work could not be settled.");
+    }
+    crate::channel_routines::reconcile_all(host);
     let ids: Vec<String> = agents(host).iter().map(id_of).collect();
     crate::engine_routes::drain::schedule_drains(host, &ids);
+    for agent_id in host.mailbox().with(|store| store.agents_with_edit_holds()) {
+        crate::mailbox::queue_controls::wake_after_edit_hold(host, &agent_id);
+    }
     Ok(())
+}
+
+/// `onAgentClientLost(agentId, client)`: as [`provider_lost`], for the own process of one agent. A shared process starts
+/// again by itself; an own process starts at the agent's next turn, so the work is settled here.
+async fn agent_client_lost(host: Arc<AgentHost>, agent_id: String, client: SharedClient) {
+    clear_attention(&host, &client);
+    if let Err(error) = crate::engine_routes::boot::orphan_deliveries_of_agent(&host, &agent_id).await {
+        tracing::warn!(agent_id, error = %error.message, "The deliveries of a lost process could not be orphaned.");
+    }
+    host.compaction().client_ended(&host, &client);
+    host.idle_sessions().client_stopped(&client);
+    host.turns().interrupt_turns_of(&host, client, true).await;
+    let mut waiting = vec![agent_id.clone()];
+    for requester in requesters_of(&host, &agent_id) {
+        if !waiting.contains(&requester) {
+            waiting.push(requester);
+        }
+    }
+    if let Err(failure) = crate::engine_routes::boot::reconcile_unresolved_deliveries(&host, None).await {
+        report(&host, "delivery_reconcile_failed", &failure, Some(&agent_id));
+    } else if let Err(failure) = crate::channels::recover::settle_agent_deliveries(&host, &agent_id) {
+        report(&host, "delivery_reconcile_failed", &failure, Some(&agent_id));
+    }
+    crate::engine_routes::drain::schedule_drains(&host, &waiting);
+}
+
+/// The agents that asked for the unfinished deliveries of `agent_id`.
+fn requesters_of(host: &Arc<AgentHost>, agent_id: &str) -> Vec<String> {
+    let unresolved = host.mailbox().with(|store| store.unresolved_deliveries()).unwrap_or_default();
+    unresolved
+        .iter()
+        .map(|context| &context["delivery"])
+        .filter(|delivery| delivery["recipientAgentId"] == agent_id && delivery["sender"]["kind"] == "agent")
+        .filter_map(|delivery| delivery["sender"]["agentId"].as_str().map(str::to_string))
+        .collect()
+}
+
+fn registry_step<T: Send + 'static>(
+    host: &Arc<AgentHost>,
+    client: &Arc<ClientHandle>,
+    step: impl FnOnce(&mut codebot_runtime::thread_registry::ThreadRegistry, &str) -> T,
+) -> Option<T> {
+    let name = crate::attention::client_id(host, &client.shared());
+    host.conversation().with(host, |runtime| step(&mut runtime.registry, &name)).ok()
 }
 
 /// `onProviderLost(client)`: the deliveries of the provider's agents become orphans, its compactions, idle sessions and
@@ -177,19 +227,60 @@ impl ProviderHooks for HostProviderHooks {
         })
     }
 
+    fn on_agent_client_lost(&self, agent_id: &str, client: &Arc<ClientHandle>) {
+        let Some(host) = self.host() else { return };
+        let (agent_id, shared) = (agent_id.to_string(), client.shared());
+        host.spawn(move |host| agent_client_lost(host, agent_id, shared));
+    }
+
+    fn on_account_signed_in(&self, provider: &str, account_id: &str) {
+        let Some(host) = self.host() else { return };
+        let (provider, account_id) = (provider.to_string(), account_id.to_string());
+        host.spawn(move |host| async move { host.usage_limits().credential_changed(&provider, Some(&account_id)) });
+    }
+
+    fn after_idle_check(&self) -> BoxFuture<()> {
+        let host = self.host();
+        Box::pin(async move {
+            let Some(host) = host else { return };
+            let _ = host.run(|host| async move { crate::lifecycle::removal::delete_released_folders(&host).await }).await;
+        })
+    }
+
+    fn release_person_waits(&self, provider: &str) {
+        let Some(host) = self.host() else { return };
+        let provider = provider.to_string();
+        host.spawn(move |host| async move {
+            if let Err(error) = crate::attention::step(&host, |registry, ports| registry.detach_prompts_of(ports, &provider)) {
+                tracing::warn!(error = %error.message, "The questions of a provider could not leave their turns.");
+            }
+        });
+    }
+
+    fn unload_client_threads(&self, client: &Arc<ClientHandle>) {
+        let Some(host) = self.host() else { return };
+        registry_step(&host, client, |registry, name| registry.unload_client_threads(name));
+    }
+
+    fn client_threads(&self, client: &Arc<ClientHandle>) -> Vec<String> {
+        let Some(host) = self.host() else { return Vec::new() };
+        registry_step(&host, client, |registry, name| registry.client_threads(name)).unwrap_or_default()
+    }
+
     fn is_stopping(&self) -> bool {
         self.host().is_some_and(|host| host.is_stopping())
     }
 
     fn is_provider_busy(&self, provider: &str) -> bool {
         let Some(host) = self.host() else { return false };
-        crate::engine_routes::drain::has_starting_deliveries(&host, provider).unwrap_or(false)
+        host.providers().profile_clients().uses_provider(provider)
+            || crate::engine_routes::drain::has_starting_deliveries(&host, provider).unwrap_or(false)
             || agents(&host).iter().any(|agent| provider_of(agent) == provider && runs_turn(&host, &id_of(agent)))
     }
 
     fn is_provider_busy_apart_from(&self, provider: &str, agent_id: &str) -> Option<bool> {
         let host = self.host()?;
-        Some(agents(&host).iter().any(|agent| {
+        Some(host.providers().profile_clients().uses_provider(provider) || agents(&host).iter().any(|agent| {
             let id = id_of(agent);
             id != agent_id
                 && provider_of(agent) == provider

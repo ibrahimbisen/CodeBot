@@ -84,6 +84,16 @@ pub trait ProviderHooks: Send + Sync {
     fn on_client_stopped(&self, _client: &Arc<ClientHandle>) -> BoxFuture<()> {
         done(())
     }
+    /// `onAgentClientLost(agentId, client)`: the own process of an agent ended by itself.
+    fn on_agent_client_lost(&self, _agent_id: &str, _client: &Arc<ClientHandle>) {}
+    /// `onAccountSignedIn(provider, accountId)`.
+    fn on_account_signed_in(&self, _provider: &str, _account_id: &str) {}
+    /// `afterIdleCheck()`.
+    fn after_idle_check(&self) -> BoxFuture<()> {
+        done(())
+    }
+    /// `releasePersonWaits(provider)`: the questions that wait for the user leave their turns.
+    fn release_person_waits(&self, _provider: &str) {}
     fn is_stopping(&self) -> bool {
         false
     }

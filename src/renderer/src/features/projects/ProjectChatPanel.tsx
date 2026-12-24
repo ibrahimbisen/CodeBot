@@ -15,11 +15,11 @@ import { AgentThreadView } from "@codebot/ui/features/conversation/threads/Agent
 import { useText } from "@codebot/ui/text";
 import type { DockviewPanelApi } from "dockview-core";
 import { createEffect, createMemo, createProjection, createSignal, Loading, onSettled, Show, untrack } from "solid-js";
-import { actionToast } from "../../action-toast";
 import { useShowAgentSteps } from "../../agent-steps-preference";
 import { toAgentMessages } from "../../app-message-projection";
 import { appPort } from "../../app-port";
 import { useChatBubbleStyle } from "../../chat-bubble-style-preference";
+import { copyText } from "../../clipboard";
 import { useCompactMessageActions } from "../../compact-message-actions-preference";
 import { usePlatform } from "../../platform";
 import { useTurns } from "../../turns";
@@ -629,7 +629,7 @@ function ThreadSurface(props: {
               compactMessageActions={compactMessageActions()}
               bubbleStyle={bubbleStyle()}
               onCopyMessage={(message) => {
-                void navigator.clipboard.writeText(message.body).catch(() => actionToast.error(message.body));
+                void copyText(message.body);
               }}
             />
           </div>

@@ -1655,10 +1655,17 @@ let copied = null;
 let copyParts = [];
 let copyId = "";
 const flushCopy = () => {
-  if (copied === null || !navigator.clipboard?.writeText) return;
+  if (copied === null) return;
   const text = copied;
-  navigator.clipboard.writeText(text).then(() => { if (copied === text) copied = null; }, () => undefined);
+  const refused = () => { try { parent.postMessage({ source: "codebot-moonlight", type: "viewer-copied", sessionId: ID, text }, "*"); } catch {} };
+  if (!navigator.clipboard?.writeText) { refused(); return; }
+  navigator.clipboard.writeText(text).then(() => { if (copied === text) copied = null; }, refused);
 };
+addEventListener("message", (event) => {
+  const data = event.data;
+  if (event.source !== parent || !data || data.source !== "codebot-remote-desktop" || data.type !== "copy-written") return;
+  if (data.text === copied) copied = null;
+});
 canvas.addEventListener("pointerdown", () => flushCopy(), true);
 const receiveCopy = (message) => {
   if (typeof message.text !== "string" || typeof message.id !== "string") return;

@@ -285,6 +285,7 @@ const DESKTOP = [
     "english-only-e2e",
     "cloud-sync-login-e2e",
     "live-page-shares-e2e",
+    "clipboard-e2e",
     "live-pages-sync-e2e",
     "live-page-host-smoke",
     "live-page-previews-smoke",

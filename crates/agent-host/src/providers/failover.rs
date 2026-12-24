@@ -667,15 +667,13 @@ fn mailbox_has_waiting_work(host: &AgentHost, agent_id: &str) -> bool {
     })
 }
 
-/// `channels.ownsWaitingWork(agentId)`: the channel tasks that wait for the agent. The channels
-/// (`crate::channels`, AGENT-TASKS) keep no tasks yet, so none waits.
-fn channel_owns_waiting_work(_host: &AgentHost, _agent_id: &str) -> bool {
-    false
+/// `channels.ownsWaitingWork(agentId)`: the channel tasks that wait for the agent.
+fn channel_owns_waiting_work(host: &AgentHost, agent_id: &str) -> bool {
+    crate::channels::owns_waiting_work(host, agent_id).unwrap_or_else(|error| {
+        tracing::warn!(error = %error.message, agent_id, "The waiting channel work of the agent was not read.");
+        false
+    })
 }
-
-/// `channels.noteModelSwitch(agentId, text, itemType)`: a note in each channel task that waits for the agent. The
-/// channels (AGENT-TASKS) keep no tasks yet, so there is no task to note.
-fn note_channel_model_switch(_host: &AgentHost, _agent_id: &str, _text: &str, _item_type: &str) {}
 
 fn haiku_key(agent_id: &str, provider: Option<&str>, model: Option<&str>) -> String {
     json!([agent_id, provider, model]).to_string()
@@ -686,7 +684,8 @@ fn haiku_key(agent_id: &str, provider: Option<&str>, model: Option<&str>) -> Str
 pub fn note_haiku_skipped(host: &Arc<AgentHost>, agent_id: &str) {
     let Some(agent) = agent_of(host, agent_id) else { return };
     let key = haiku_key(agent_id, text(&agent, "provider"), text(&agent, "model"));
-    if host.providers().failover_state().haiku_skipped.contains(&key) || !has_waiting_work(host, agent_id) {
+    let noted = host.providers().failover_state().haiku_skipped.contains(&key);
+    if noted || !has_waiting_work(host, agent_id) {
         return;
     }
     if backups_at_limit(host, agent_id) != Some("haiku") {
@@ -694,7 +693,7 @@ pub fn note_haiku_skipped(host: &Arc<AgentHost>, agent_id: &str) {
     }
     host.providers().failover_state().haiku_skipped.insert(key);
     let note = crate::texts::text("error.agent.backupModelsOnlyHaiku");
-    note_channel_model_switch(host, agent_id, &note, HAIKU_SKIPPED_ITEM_TYPE);
+    crate::channels::note_model_switch(host, agent_id, &note, HAIKU_SKIPPED_ITEM_TYPE);
     let message = json!({
         "id": format!("model-switch-{}", uuid::Uuid::new_v4()),
         "author": "system",

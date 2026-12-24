@@ -224,6 +224,7 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
               stacked={{ view: layout.serverView(), onViewChange: layout.setServerView }}
               servers={serverActions.orderedServers()}
               onSelect={serverActions.select}
+              onOpenChat={serverActions.openServerChat}
               onReorder={serverActions.reorder}
               onAdd={serverActions.add}
               addCreatesServer={serverActions.addCreatesServer()}

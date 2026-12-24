@@ -40,6 +40,18 @@ export function shouldFocusComposerOnReturn(editor: HTMLElement, scope: Element 
   return !scope?.contains(active);
 }
 
+export function pasteComposerEditor(target: EventTarget | null, scope: ParentNode): HTMLElement | null {
+  if (!(target instanceof Element) || popupOpen(target.ownerDocument)) return null;
+  const focused = target.ownerDocument.activeElement;
+  const takesPaste = `${TEXT_ENTRY}, iframe, canvas, [data-node-id], .terminal-host, .browser-live-view`;
+  if ([target, focused].some((element) => element?.closest(takesPaste))) return null;
+  for (let area: Element | null = target; area && scope.contains(area); area = area.parentElement) {
+    const editor = returnComposerEditor(area);
+    if (editor) return editor;
+  }
+  return returnComposerEditor(scope);
+}
+
 // Finds the chat message box in `scope` that can take the focus: the main one, or the open side thread one.
 export function returnComposerEditor(scope: ParentNode): HTMLElement | null {
   const editors = Array.from(scope.querySelectorAll<HTMLElement>(COMPOSER_EDITOR)).filter(shown);

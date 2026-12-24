@@ -1,6 +1,8 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::cloud_config::{Need, SetupFile};
 use super::{Inner, Runtime, State, now_ms, turn};
 
 #[derive(Clone, Copy, Debug)]
@@ -33,6 +35,9 @@ fn due(state: &State, runtime: &Runtime, times: IdleRelease) -> bool {
     if !releasable(state, runtime) {
         return false;
     }
+    if runtime.cloud_files_arrived && runtime.idle_since > 0 {
+        return true;
+    }
     let quiet = Duration::from_millis(now_ms().saturating_sub(runtime.idle_since.max(runtime.last_output_at)));
     let wait = if runtime.idle_since > 0 && !runtime.takes_own_turns { times.after_turn } else { times.own_turn };
     quiet >= wait
@@ -44,6 +49,22 @@ fn release(inner: &Inner, state: &mut State, thread_id: &str) {
         runtime.query.close();
         state.released.insert(thread_id.to_string(), runtime.config);
         tracing::info!(thread_id, "Released an idle Claude process.");
+    }
+}
+
+pub(crate) async fn watch_cloud_files(inner: Arc<Inner>, thread_id: String, serial: u64, skipped: Vec<PathBuf>) {
+    let cloud = inner.host.cloud_files();
+    let mut missing: Vec<SetupFile> = skipped.into_iter().map(|path| SetupFile { path, need: Need::Optional }).collect();
+    while !missing.is_empty() {
+        let pause = inner.idle_release.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).check_every;
+        tokio::time::sleep(pause).await;
+        if inner.lock().threads.get(&thread_id).is_none_or(|runtime| runtime.serial != serial) {
+            return;
+        }
+        missing = cloud.still_missing(missing).await;
+    }
+    if let Some(runtime) = inner.lock().threads.get_mut(&thread_id).filter(|runtime| runtime.serial == serial) {
+        runtime.cloud_files_arrived = true;
     }
 }
 

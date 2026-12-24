@@ -20,9 +20,8 @@ long-job; curl -sS -X POST "$(cat "$CODEBOT_AUTOMATION/url")/v1/agents/<agentId>
 CodeBot puts it in its resources folder:
 
 - macOS: `/Applications/CodeBot.app/Contents/Resources/cli/codebot-cli.mjs`
-- Linux: `resources/cli/codebot-cli.mjs` in the install folder (for an AppImage, copy it out of the image)
-- Windows: `resources\cli\codebot-cli.mjs` in the install folder. The default folder is
-  `%LOCALAPPDATA%\Programs\CodeBot`.
+- Linux: `/usr/lib/CodeBot/cli/codebot-cli.mjs` (for an AppImage, copy it out of the image)
+- Windows: `cli\codebot-cli.mjs` in the install folder. The default folder is `%LOCALAPPDATA%\CodeBot`.
 
 ```sh
 alias codebot-cli='node "/Applications/CodeBot.app/Contents/Resources/cli/codebot-cli.mjs"'

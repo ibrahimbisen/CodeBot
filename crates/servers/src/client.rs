@@ -226,7 +226,7 @@ impl Inner {
         result
     }
 
-    async fn request_server(
+    pub(crate) async fn request_server(
         self: &Arc<Self>,
         server: &StoredServer,
         path: &str,
