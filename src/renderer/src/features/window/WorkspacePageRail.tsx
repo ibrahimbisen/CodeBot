@@ -34,6 +34,7 @@ import { useWhatsNew } from "../updates/whats-new-context";
 import { createComputersUsage } from "../usage/computers-usage";
 import { usePlanLimitRows } from "../usage/plan-limit-rows";
 import { useUsage } from "../usage/usage-context";
+import { usageMenuSignIns } from "../usage/usage-menu-sign-ins";
 import { useVelmActions } from "../velm/velm-actions";
 import { createWorkflowMediaCredits } from "../workflows/workflow-media-credits";
 import { desktopMediaCredits } from "../workflows/workflows-port";
@@ -84,25 +85,25 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
     if (!server || !activeServerHasProviderSettings(server)) return undefined;
     return (button: HTMLElement) => openServerSettings(server.id, button, "providers");
   };
-  const { agentStatus } = useAgents();
+  const { agentStatus, agentList } = useAgents();
   const velm = useVelmActions();
   const browserTabs = useBrowserTabs();
   const browsersAvailable = () => browserTabs.supportsBrowser(activeServer()) && platform.chatWindow === null;
   const providers = useProviders();
   const usageMenu = (row: AccountUsageProviderRow): RailMenuItem[] => {
-    const signIns = (agentStatus().providers ?? [])
-      .filter(
-        (provider) =>
-          provider.off !== true &&
-          (provider.state === "sign-in-required" || (row.signInRequired && provider.id === row.provider)),
-      )
-      .map(
-        (provider): RailMenuItem => ({
-          label: text.t("app.rail.signIn", { name: provider.displayName ?? agentProviderName(provider.id) }),
-          icon: LogIn,
-          open: () => void providers.connectProvider(provider.id),
-        }),
-      );
+    const signIns = usageMenuSignIns({
+      row,
+      rows: usageRows(),
+      providers: agentStatus().providers ?? [],
+      agentProviders: agentList().map((agent) => agent.provider),
+      canConnect: (provider) => providers.connection.connectKind(provider) !== null,
+    }).map(
+      (provider): RailMenuItem => ({
+        label: text.t("app.rail.signIn", { name: provider.displayName ?? agentProviderName(provider.id) }),
+        icon: LogIn,
+        open: () => void providers.connection.connect(provider.id),
+      }),
+    );
     const open = openProviders();
     return [...signIns, ...(open ? [{ label: text.t("app.rail.addProvider"), icon: Plus, open }] : [])];
   };

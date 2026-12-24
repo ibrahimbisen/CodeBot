@@ -160,6 +160,7 @@ function RailButton(props: {
           placement="right-end"
           openDelay={250}
           closeDelay={75}
+          suppressed={menuOpen() && props.menu !== undefined}
           openOnPress={props.cardOnPress}
         >
           {button()}
