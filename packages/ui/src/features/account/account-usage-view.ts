@@ -47,6 +47,7 @@ export interface AccountUsageProviderRow {
   sharedQuotaWith: AgentProviderId | null;
   readFailed: boolean;
   signInRequired: boolean;
+  accountSignIn?: boolean;
   inUse?: boolean;
   accountKey?: string | undefined;
   email?: string | undefined;
