@@ -232,3 +232,5 @@
   of the agent.
 - A file link also opens when the agent worked in a folder inside the project and names the file as it saw it
   there.
+- An agent of a project with a folder lock sends only files that it may open to other agents and group chats.
+- An agent can name a file in its own folder when it sends the file to another agent. Before, this failed.

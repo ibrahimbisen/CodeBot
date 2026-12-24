@@ -54,6 +54,8 @@ A tool of CodeBot (`codebot.*`, `codebot_browser.*`) runs in the process of the 
   card too. The sandbox stays with the server, also after a restart. The scripts that the user starts have no sandbox.
 - A tool that takes the path of a file (`read_image`, `attach_files_to_response`, `upload_files`, avatars and channel
   pictures, board tools) opens it only inside the folders that the agent may read.
+- The files of `send_message` and `send_to_channel` are checked in the same way. The other chat gets copies that are made
+  from the checked files.
 - An agent with limits needs a card of the user before it creates a project, adds or removes an agent, or changes the
   main folder or the access level, also when the user wrote the message.
 
