@@ -164,6 +164,15 @@ function RailButton(props: {
   );
 }
 
+function cardRows(
+  rows: AccountUsageProviderRow[],
+  accounts: readonly AccountUsageProviderRow[] | undefined,
+): AccountUsageProviderRow[] {
+  const providers = new Set(rows.map((row) => row.provider));
+  const listed = accounts?.filter((row) => providers.has(row.provider)) ?? [];
+  return listed.length > 0 ? listed : rows;
+}
+
 function UsageCard(props: {
   rows: AccountUsageProviderRow[];
   onSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
@@ -191,6 +200,7 @@ function UsageCard(props: {
 const RING = { size: 34, stroke: 2.25, spacing: 4.5 };
 
 function UsageRings(props: {
+  accounts?: readonly AccountUsageProviderRow[] | undefined;
   row: AccountUsageProviderRow;
   shared: readonly AccountUsageProviderRow[];
   onOpen: (button: HTMLElement) => void;
@@ -224,7 +234,12 @@ function UsageRings(props: {
     <RailButton
       label={label()}
       card={() => (
-        <UsageCard rows={rows()} onSignIn={props.onSignIn} computers={props.computers} onOpen={props.onCardOpen} />
+        <UsageCard
+          rows={cardRows(rows(), props.accounts)}
+          onSignIn={props.onSignIn}
+          computers={props.computers}
+          onOpen={props.onCardOpen}
+        />
       )}
       class="window-rail-usage"
       menu={props.menu && props.menu.length > 0 ? props.menu : undefined}
@@ -294,6 +309,7 @@ function providerRings(rings: readonly UsageRing[]): UsageRing[] {
 }
 
 function MoreUsageRings(props: {
+  accounts?: readonly AccountUsageProviderRow[] | undefined;
   rings: readonly UsageRing[];
   onOpen: (button: HTMLElement) => void;
   computers?: ComputersUsage | undefined;
@@ -304,7 +320,9 @@ function MoreUsageRings(props: {
   return (
     <RailButton
       label={t("app.rail.moreUsage", { count: rows().length })}
-      card={() => <UsageCard rows={rows()} computers={props.computers} onOpen={props.onCardOpen} />}
+      card={() => (
+        <UsageCard rows={cardRows(rows(), props.accounts)} computers={props.computers} onOpen={props.onCardOpen} />
+      )}
       class="window-rail-usage window-rail-usage-more"
       onClick={props.onOpen}
     >
@@ -481,6 +499,8 @@ export interface PageRailProps {
   pinned: readonly PageRailPinnablePage[];
   onPinChange: (page: PageRailPinnablePage, pinned: boolean) => void;
   usageRows: readonly AccountUsageProviderRow[];
+  /** Each account of this computer, for the pop-up of a ring. Without it, the pop-up shows the rows of the ring. */
+  usageAccounts?: readonly AccountUsageProviderRow[] | undefined;
   usageMenu?: ((row: AccountUsageProviderRow) => readonly RailMenuItem[]) | undefined;
   onUsageSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
   computersUsage?: ComputersUsage | undefined;
@@ -931,6 +951,7 @@ export function PageRail(props: PageRailProps) {
             <For each={ringLayout().shown} keyed={(ring) => accountUsageRowKey(ring.row)}>
               {(ring) => (
                 <UsageRings
+                  accounts={props.usageAccounts}
                   row={ring().row}
                   shared={ring().shared}
                   onOpen={props.onUsage}
@@ -943,6 +964,7 @@ export function PageRail(props: PageRailProps) {
             </For>
             <Show when={ringLayout().more.length > 0}>
               <MoreUsageRings
+                accounts={props.usageAccounts}
                 rings={ringLayout().more}
                 onOpen={props.onUsage}
                 computers={props.computersUsage}

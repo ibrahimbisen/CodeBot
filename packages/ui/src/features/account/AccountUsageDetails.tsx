@@ -1,7 +1,7 @@
 import { ProviderLogo } from "@codebot/brand";
 import { agentProviderName } from "@codebot/contracts/ipc";
 import { usagePaceRemainingPercent } from "@codebot/team-client/plan-limits";
-import { Button, Gauge, RefreshCw } from "@codebot/ui";
+import { Badge, Button, Gauge, RefreshCw } from "@codebot/ui";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { createScrollFades } from "../../components/createScrollFades";
@@ -146,6 +146,14 @@ function UsageRowItem(props: {
     props.byAccount && props.row.accountName
       ? `${agentProviderName(props.row.provider)} · ${props.row.accountName}`
       : props.row.name;
+  const title = () => (
+    <Show when={props.row.inUse} fallback={<strong class="account-usage-provider-name">{name()}</strong>}>
+      <span class="account-usage-provider-title">
+        <strong class="account-usage-provider-name">{name()}</strong>
+        <Badge variant="success-light">{t("provider.account.inUse")}</Badge>
+      </span>
+    </Show>
+  );
   return (
     <li class="account-usage-provider" aria-label={accountUsageRowLabel(props.row, text, props.loading)}>
       <ProviderLogo provider={props.row.provider} class="account-usage-provider-logo" />
@@ -154,7 +162,7 @@ function UsageRowItem(props: {
         fallback={
           <>
             <span class="account-usage-provider-copy">
-              <strong class="account-usage-provider-name">{name()}</strong>
+              {title()}
               <span class="account-usage-provider-meta">
                 {!props.row.reportsUsage
                   ? t("account.usage.providerNotReported")
@@ -174,7 +182,7 @@ function UsageRowItem(props: {
                   ? t("account.usage.value.loading")
                   : t("account.usage.value.unavailable")}
             </strong>
-            <Show when={props.row.signInRequired && !props.loading && props.onSignIn}>
+            <Show when={props.row.signInRequired && props.row.accountId === null && !props.loading && props.onSignIn}>
               {(signIn) => (
                 <Button
                   variant="outline"
@@ -191,7 +199,7 @@ function UsageRowItem(props: {
           </>
         }
       >
-        <strong class="account-usage-provider-name">{name()}</strong>
+        {title()}
         <AccountUsageWindowList windows={props.row.windows} now={props.now} />
       </Show>
     </li>

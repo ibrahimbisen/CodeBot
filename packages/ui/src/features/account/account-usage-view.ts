@@ -7,6 +7,7 @@ import {
   agentProviderName,
   DEFAULT_PROVIDER_ACCOUNT_ID,
   isAgentProvider,
+  type ProviderAccountPool,
   type ProviderAccountStatus,
 } from "@codebot/contracts/ipc";
 import {
@@ -46,6 +47,7 @@ export interface AccountUsageProviderRow {
   sharedQuotaWith: AgentProviderId | null;
   readFailed: boolean;
   signInRequired: boolean;
+  inUse?: boolean;
 }
 
 export interface ComputerUsageGroup {
@@ -124,6 +126,70 @@ export function accountUsageProviderRows(
       (left, right) =>
         agentProviderDescriptor(left.provider).pickerOrder - agentProviderDescriptor(right.provider).pickerOrder ||
         accountOrder(left) - accountOrder(right),
+    );
+}
+
+/**
+ * The rows of the pop-up: each signed-in account of a provider that has two or more accounts, also one without a
+ * reading or one that needs a sign-in. The account that the pool uses comes first, then the order of the settings.
+ */
+export function accountUsageCardRows(
+  rows: readonly AccountUsageProviderRow[],
+  providers:
+    | ReadonlyArray<{
+        id: string;
+        off?: boolean | undefined;
+        accounts?: readonly ProviderAccountStatus[] | undefined;
+        accountPool?: ProviderAccountPool | undefined;
+      }>
+    | undefined,
+  text: UsageText = currentText(),
+): AccountUsageProviderRow[] {
+  const byProvider = new Map<AgentProviderId, AccountUsageProviderRow[]>();
+  for (const row of rows) byProvider.set(row.provider, [...(byProvider.get(row.provider) ?? []), row]);
+  for (const provider of providers ?? []) {
+    const id = provider.id;
+    const accounts = provider.accounts ?? [];
+    if (!isAgentProvider(id) || id === "opencode" || provider.off || accounts.length < 2) continue;
+    const found = byProvider.get(id) ?? [];
+    const listed = accounts.flatMap((account): AccountUsageProviderRow[] => {
+      const own = account.id === DEFAULT_PROVIDER_ACCOUNT_ID;
+      const read = found.find((row) => (row.accountId ?? DEFAULT_PROVIDER_ACCOUNT_ID) === account.id);
+      if (!read) {
+        if (isApiKeyAccount(account.id, id)) return [];
+        // The computer's own sign-in that nobody used, and an account whose first sign-in is not complete.
+        if (own && account.state !== "connected" && !account.email && !account.label) return [];
+        if (account.state === "connecting" && !account.email) return [];
+      }
+      const accountName = providerAccountName(text.t, accounts, account.id);
+      const row = read ?? usageRow(id, own ? null : account.id, accounts, null, text);
+      const signedOut = account.state === "signed-out";
+      return [
+        {
+          ...row,
+          name: `${agentProviderName(id)} · ${accountName}`,
+          accountName,
+          ...(signedOut ? { windows: [], ringWindows: [], remainingPercent: null, tone: usageTone(null) } : {}),
+          signInRequired: signedOut || row.signInRequired,
+          readFailed: !signedOut && (row.readFailed || (account.state === "error" && row.windows.length === 0)),
+          inUse: provider.accountPool?.inUse === account.id && !provider.accountPool.leftOut.includes(account.id),
+        },
+      ];
+    });
+    const unlisted = found.filter(
+      (row) => !accounts.some((account) => account.id === (row.accountId ?? DEFAULT_PROVIDER_ACCOUNT_ID)),
+    );
+    byProvider.set(
+      id,
+      [...listed, ...unlisted].sort((left, right) => Number(right.inUse ?? false) - Number(left.inUse ?? false)),
+    );
+  }
+  return [...byProvider.entries()]
+    .sort(([left], [right]) => agentProviderDescriptor(left).pickerOrder - agentProviderDescriptor(right).pickerOrder)
+    .flatMap(([, list]) => list)
+    .filter(
+      (row) =>
+        row.reportsUsage && (row.windows.length > 0 || row.readFailed || row.signInRequired || row.accountName != null),
     );
 }
 
@@ -270,10 +336,13 @@ export function accountUsageRowLabel(
   loading = false,
 ): string {
   const { t } = text;
-  if (!row.reportsUsage) return t("account.usage.row.notReported", { name: row.name });
-  if (row.remainingPercent === null)
-    return t(loading ? "account.usage.row.loading" : "account.usage.row.unavailable", { name: row.name });
-  const parts = [row.name];
+  const name = row.inUse ? `${row.name}, ${t("provider.account.inUse")}` : row.name;
+  if (!row.reportsUsage) return t("account.usage.row.notReported", { name });
+  if (row.remainingPercent === null) {
+    if (row.signInRequired && !loading) return `${name}, ${t("account.usage.signInRequired")}`;
+    return t(loading ? "account.usage.row.loading" : "account.usage.row.unavailable", { name });
+  }
+  const parts = [name];
   for (const window of row.windows) {
     parts.push(t("account.usage.row.window", { window: window.label, percent: window.remainingPercent }));
     if (window.resetsAtLabel) parts.push(t("account.usage.row.resets", { time: window.resetsAtLabel }));

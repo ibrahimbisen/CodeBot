@@ -96,6 +96,45 @@ describe("computers usage", () => {
       ["quiet", false],
       ["checked", false],
       ["broken", true],
+      ["left", false],
     ]);
+    expect(rows.map((row) => row.signInRequired)).toEqual([false, false, false, false, true]);
+  });
+
+  it("puts the account that the pool uses first and marks it", () => {
+    const accounts = ["default", "second", "third"].map((id) => ({
+      id,
+      label: null,
+      email: `${id}@example.com`,
+      state: "connected" as const,
+      message: null,
+    }));
+    const rows = computerUsageRows(
+      { ...FALLBACK_STATUS, providers: [{ id: "claude", state: "available", version: null, message: null }] },
+      { limits: [{ id: "claude", primary: null, secondary: week }] },
+      {
+        providers: [{ provider: "claude", accounts }],
+        pools: [{ provider: "claude", pool: { inUse: "second", leftOut: [] } }],
+        agents: [],
+      },
+      { limits: [{ id: "claude", accountId: "second", primary: null, secondary: week }] },
+    );
+    expect(rows.map((row) => [row.accountName, row.inUse, row.windows.length])).toEqual([
+      ["second@example.com", true, 1],
+      ["default@example.com", false, 1],
+      ["third@example.com", false, 0],
+    ]);
+  });
+
+  it("does not list an own sign-in that nobody used", () => {
+    const own = { id: "default", label: null, email: null, state: "signed-out" as const, message: null };
+    const added = { ...own, id: "added", email: "work@example.com", state: "connected" as const };
+    const rows = computerUsageRows(
+      { ...FALLBACK_STATUS, providers: [{ id: "claude", state: "sign-in-required", version: null, message: null }] },
+      { limits: [] },
+      { providers: [{ provider: "claude", accounts: [own, added] }], agents: [] },
+      null,
+    );
+    expect(rows.map((row) => row.accountName)).toEqual(["work@example.com"]);
   });
 });

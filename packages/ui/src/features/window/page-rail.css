@@ -193,6 +193,7 @@
 
 .account-usage-popover.window-rail-usage-card {
   display: flex;
+  max-height: min(80vh, 760px);
   overflow: hidden;
   flex-direction: column;
   transition: none;

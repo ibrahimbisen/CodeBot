@@ -1,6 +1,7 @@
 import type { AccountUsage, AgentStatus, HostProviderAccounts, ServerSummary } from "@codebot/contracts/ipc";
 import {
   type AccountUsageProviderRow,
+  accountUsageCardRows,
   accountUsageProviderRows,
 } from "@codebot/ui/features/account/account-usage-view";
 import { currentText } from "@codebot/ui/text";
@@ -33,8 +34,10 @@ export function computerUsageRows(
   const signIns = accountUsage?.signIns ?? usage.limits.filter((limit) => limit.accountId === undefined);
   const added = usage.limits.filter((limit) => limit.accountId !== undefined);
   const merged = { limits: [...signIns, ...(accountUsage?.limits ?? added)] };
-  return accountUsageProviderRows(merged, withHostAccounts(status, hostAccounts).providers, text).filter(
+  const { providers } = withHostAccounts(status, hostAccounts);
+  const rows = accountUsageProviderRows(merged, providers, text).filter(
     (row) =>
       row.reportsUsage && (row.windows.length > 0 || row.readFailed || row.signInRequired || row.accountId !== null),
   );
+  return accountUsageCardRows(rows, providers, text);
 }

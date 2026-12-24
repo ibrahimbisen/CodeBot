@@ -3024,8 +3024,17 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   row-gap: var(--codebot-space-1);
 }
 
-.account-usage-provider > .account-usage-provider-name {
+.account-usage-provider > .account-usage-provider-name,
+.account-usage-provider-title {
   grid-column: 2 / -1;
+}
+
+.account-usage-provider-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--codebot-space-2);
 }
 
 .account-usage-computer,
