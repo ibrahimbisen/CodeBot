@@ -1,6 +1,7 @@
 //! `codebot.show_setting` (`setting-links.ts` and the router step): a search over the settings, the server places and
 //! the chat places, or the card of one setting in the chat. The tables are generated from the TS file
 //! (`tools/gen-setting-links.ts` writes `data/setting-links.json`).
+use super::env::ToolEnv;
 use super::host_env::HostEnv;
 use codebot_runtime::tools::{ToolError, tool_result};
 use serde_json::{Value, json};
@@ -79,6 +80,35 @@ fn summary(id: &str) -> Value {
     json!({ "id": id, "title": entry["title"], "place": entry["place"], "about": entry["about"] })
 }
 
+/// `agentAccessSummary(summary, levels)`: the access setting names the choices of the agent that asks.
+fn with_access_choices(mut shown: Value, levels: &[&str]) -> Value {
+    if shown["id"] != "agent.access" || levels.len() == 3 {
+        return shown;
+    }
+    let names = levels.iter().map(|level| match *level {
+        "workspace" => "Workspace only",
+        "ask" => "Ask first",
+        _ => "Full access",
+    });
+    let choices = names.collect::<Vec<_>>().join(", ");
+    shown["about"] = json!(format!(
+        "What the agent can do without approval. Your choices are: {choices}. For another agent, read_agent gives its choices in permissionLevels."
+    ));
+    shown
+}
+
+/// `#settingForCaller(summary, callerId)`.
+fn setting_for(env: &HostEnv, shown: Value, sender: &str) -> Value {
+    if shown["id"] != "agent.access" {
+        return shown;
+    }
+    let agents = env.list_agents().unwrap_or_default();
+    match agents.iter().find(|agent| text(agent, "id") == sender) {
+        Some(agent) => with_access_choices(shown, &super::profile::permission_levels(env, agent).1),
+        None => shown,
+    }
+}
+
 fn place(entry: &Value) -> Value {
     json!({ "title": entry["title"], "place": entry["place"], "about": entry["about"] })
 }
@@ -139,7 +169,7 @@ pub fn show_setting(env: &HostEnv, params: &Value, sender: &str, execution: &str
     };
     let setting = super::schema::js_trim(setting);
     if !is_setting_id(setting) || setting == "appearance.language" {
-        let matches = search_setting_links(setting);
+        let matches: Vec<Value> = search_setting_links(setting).into_iter().map(|shown| setting_for(env, shown, sender)).collect();
         let server_places = search_server_places(setting);
         let chat_places = search_chat_places(setting);
         let found = !matches.is_empty() || !server_places.is_empty() || !chat_places.is_empty();
@@ -185,7 +215,7 @@ pub fn show_setting(env: &HostEnv, params: &Value, sender: &str, execution: &str
         out.insert("next".into(), json!(next));
         return Ok(tool_result(&Value::Object(out)));
     }
-    let shown = summary(setting);
+    let shown = setting_for(env, summary(setting), sender);
     let title = text(&shown, "title");
     super::cards::post_system_card(
         env,
@@ -206,4 +236,17 @@ pub fn show_setting(env: &HostEnv, params: &Value, sender: &str, execution: &str
         "The card is in the chat. Its Open button shows the row in your agent settings in the side panel. In one or two sentences, tell the user what the setting does and what to choose there. Do not describe the card."
     };
     Ok(tool_result(&json!({ "status": "shown", "setting": shown, "next": next })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_access_setting_names_the_choices_of_the_agent() {
+        let about = |id: &str, levels: &[&str]| with_access_choices(summary(id), levels)["about"].as_str().unwrap().to_string();
+        assert!(about("agent.access", &["workspace", "full"]).contains("Your choices are: Workspace only, Full access."));
+        assert_eq!(about("agent.access", &["workspace", "ask", "full"]), summary("agent.access")["about"]);
+        assert_eq!(about("agent.model", &["workspace", "full"]), summary("agent.model")["about"]);
+    }
 }

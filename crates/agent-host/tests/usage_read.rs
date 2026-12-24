@@ -64,6 +64,7 @@ struct FakeClient {
     running: AtomicBool,
     reads: Arc<AtomicUsize>,
     answer: Arc<Mutex<Result<Value, ClientFailure>>>,
+    account: Arc<Mutex<Value>>,
 }
 
 #[async_trait]
@@ -83,7 +84,7 @@ impl RuntimeClient for FakeClient {
     }
     async fn request(&self, method: &str, _params: Value, _timeout: Option<Duration>) -> Result<Value, ClientFailure> {
         match method {
-            "account/read" => Ok(json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } })),
+            "account/read" => Ok(json!({ "account": lock(&self.account).clone() })),
             "model/list" => Err(ClientFailure::Other("The fake CLI lists no models.".into())),
             "account/rateLimits/read" => {
                 self.reads.fetch_add(1, Ordering::SeqCst);
@@ -107,6 +108,11 @@ impl RuntimeClient for FakeClient {
 struct Fakes {
     reads: Arc<AtomicUsize>,
     answer: Arc<Mutex<Result<Value, ClientFailure>>>,
+    account: Arc<Mutex<Value>>,
+}
+
+fn account(email: &str) -> Value {
+    json!({ "type": "chatgpt", "email": email })
 }
 
 impl ClientFactory for Fakes {
@@ -124,6 +130,7 @@ impl ClientFactory for Fakes {
             running: AtomicBool::new(false),
             reads: Arc::clone(&self.reads),
             answer: Arc::clone(&self.answer),
+            account: Arc::clone(&self.account),
         }))
     }
 }
@@ -172,7 +179,11 @@ fn open_in(folder: std::path::PathBuf) -> World {
         db: Arc::new(MainDb::new(None)),
         services: services.clone(),
     });
-    let fakes = Fakes { reads: Arc::default(), answer: Arc::new(Mutex::new(Ok(rate_limits(10)))) };
+    let fakes = Fakes {
+        reads: Arc::default(),
+        answer: Arc::new(Mutex::new(Ok(rate_limits(10)))),
+        account: Arc::new(Mutex::new(account("tester@example.test"))),
+    };
     let own = Arc::new(FakeOwn { requests: Mutex::new(Vec::new()) });
     host.providers().set_cli_lookup(Arc::new(FakeLookup));
     host.providers().set_client_factory(Arc::new(fakes.clone()));
@@ -233,6 +244,44 @@ async fn reads_are_paced_by_the_gate() {
     // `read_pool_usage` is `usage(undefined, provider)` with the failure ignored.
     world.host.run(|host| async move { host.providers().read_pool_usage("claude").await }).await.expect("run");
     assert_eq!(world.fakes.reads.load(Ordering::SeqCst), 1);
+}
+
+/// Before, the limits of the account before stayed for up to 4 minutes, and agents counted with them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_account_or_key_does_not_keep_the_old_limits() {
+    let world = open();
+    let host = &world.host;
+    let used = async || usage(host, None, Some("claude")).await["limits"][0]["primary"]["usedPercent"].clone();
+    let limits = |percent: u32| *lock(&world.fakes.answer) = Ok(rate_limits(percent));
+    let starts_again = async || {
+        host.run(|host| async move { host.providers().release_shared_process("claude").await }).await.expect("run");
+        start(host, "claude").await;
+    };
+    let refresh = async || {
+        let _ = host.run(|host| async move { host.providers().refresh_providers(false).await.map(drop) }).await.expect("run");
+    };
+    start(host, "claude").await;
+    limits(100);
+    assert_eq!(used().await, 100);
+    limits(90);
+    starts_again().await;
+    assert_eq!(used().await, 100, "the same account keeps its reading");
+
+    *lock(&world.fakes.account) = account("other@example.test");
+    starts_again().await;
+    assert_eq!(used().await, 90, "another account signed in outside of the app");
+
+    limits(5);
+    host.run(|host| async move { host.providers().provider_key_changed("claude").await }).await.expect("run");
+    assert_eq!(used().await, 5, "another key");
+
+    limits(1);
+    *lock(&world.fakes.account) = Value::Null;
+    refresh().await;
+    assert_eq!(usage(host, None, Some("claude")).await, json!({ "limits": [] }));
+    *lock(&world.fakes.account) = account("other@example.test");
+    refresh().await;
+    assert_eq!(used().await, 1, "a new sign-in after the sign-in ended");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

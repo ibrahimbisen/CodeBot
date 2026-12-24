@@ -42,6 +42,7 @@ use codebot_runtime::agent_client::{Capabilities, ClientMembers, ContextCompacti
 use codebot_runtime::tool_catalog::{Gate, with_catalog_tools, with_channel_tools};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -448,8 +449,44 @@ fn grok_auth_method(agent_environment: &[(String, String)]) -> String {
     .into()
 }
 
-/// `grokMcpStartupEnvironment` and `grokFeatureEnvironment` of `grok-client.ts`. The feature switches go to `0` only
-/// when the user has no Grok config file or inline config (the TS code reads the TOML layers; this port does not).
+/// `GROK_FEATURE_SWITCHES`: the key in Grok's configuration and the variable.
+const GROK_FEATURE_SWITCHES: [(&[&str], &str); 4] = [
+    (&["features", "feedback"], "GROK_FEEDBACK_ENABLED"),
+    (&["workflows", "enabled"], "GROK_WORKFLOWS"),
+    (&["features", "turn_summary"], "GROK_TURN_SUMMARY"),
+    (&["compat", "claude", "skills"], "GROK_CLAUDE_SKILLS_ENABLED"),
+];
+
+/// `grokConfigLayers(env, grokHome)`: `None` when one of them cannot be read.
+fn grok_config_layers(home: &Path, config_path: Option<String>, inline: Option<String>) -> Option<Vec<Value>> {
+    let files = [Some(home.join("managed_config.toml")), Some(home.join("config.toml")), config_path.map(PathBuf::from)];
+    let mut layers = Vec::new();
+    for file in files.into_iter().flatten() {
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        let json = file.extension().is_some_and(|extension| extension == "json");
+        layers.push(if json { serde_json::from_str(&text).ok()? } else { toml::from_str::<Value>(&text).ok()? });
+    }
+    if let Some(inline) = inline {
+        layers.push(serde_json::from_str(&inline).ok()?);
+    }
+    layers.iter().all(Value::is_object).then_some(layers)
+}
+
+/// `grokFeatureEnvironment(env, home)`: the features that the user did not set are off.
+fn grok_feature_environment(get: impl Fn(&str) -> Option<String>, home: &Path) -> Vec<(String, String)> {
+    let Some(layers) = grok_config_layers(home, get("GROK_CONFIG_PATH"), get("GROK_CONFIG")) else { return Vec::new() };
+    let is_set = |key: &[&str]| {
+        layers.iter().any(|layer| key.iter().try_fold(layer, |value, part| value.as_object()?.get(*part)).is_some())
+    };
+    let off = GROK_FEATURE_SWITCHES.iter().filter(|(key, name)| get(name).is_none() && !is_set(key));
+    off.map(|(_, name)| (name.to_string(), "0".to_string())).collect()
+}
+
+/// `grokMcpStartupEnvironment` and `grokFeatureEnvironment` of `grok-client.ts`.
 fn grok_extra_env(agent_environment: &[(String, String)]) -> Vec<(String, String)> {
     let get = |name: &str| {
         agent_environment
@@ -458,7 +495,8 @@ fn grok_extra_env(agent_environment: &[(String, String)]) -> Vec<(String, String
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.clone())
             .or_else(|| std::env::var(name).ok())
-            .filter(|value| !value.trim().is_empty())
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
     };
     let mut out = Vec::new();
     if get("MCP_TIMEOUT").is_none() && get("GROK_MCP_STARTUP_TIMEOUT_SECS").is_none() {
@@ -468,25 +506,10 @@ fn grok_extra_env(agent_environment: &[(String, String)]) -> Vec<(String, String
         ));
     }
     let home = get("GROK_HOME")
-        .map(std::path::PathBuf::from)
+        .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|home| home.join(".grok")))
         .unwrap_or_default();
-    let has_config = home.join("managed_config.toml").exists()
-        || home.join("config.toml").exists()
-        || get("GROK_CONFIG_PATH").is_some()
-        || get("GROK_CONFIG").is_some();
-    if !has_config {
-        for name in [
-            "GROK_FEEDBACK_ENABLED",
-            "GROK_WORKFLOWS",
-            "GROK_TURN_SUMMARY",
-            "GROK_CLAUDE_SKILLS_ENABLED",
-        ] {
-            if get(name).is_none() {
-                out.push((name.to_string(), "0".to_string()));
-            }
-        }
-    }
+    out.extend(grok_feature_environment(get, &home));
     out
 }
 
@@ -1715,6 +1738,27 @@ mod tests {
         assert!(turns.active.is_empty());
         turns.note_started("t", "2");
         assert_eq!(turns.active.get("t").map(String::as_str), Some("2"));
+    }
+
+    /// Before, any Grok configuration file kept all four features on.
+    #[test]
+    fn grok_features_that_the_user_did_not_set_are_off() {
+        let home = tempfile::tempdir().unwrap();
+        let off = |variables: &[(&str, &str)]| {
+            let get = |name: &str| variables.iter().find(|(known, _)| *known == name).map(|(_, value)| value.to_string());
+            let names: Vec<String> = grok_feature_environment(get, home.path()).into_iter().map(|(name, _)| name).collect();
+            names.join(" ")
+        };
+        let all = "GROK_FEEDBACK_ENABLED GROK_WORKFLOWS GROK_TURN_SUMMARY GROK_CLAUDE_SKILLS_ENABLED";
+        assert_eq!(off(&[]), all);
+        let config = home.path().join("config.toml");
+        std::fs::write(&config, "[cli]\nchannel = \"stable\"\n").unwrap();
+        assert_eq!(off(&[]), all);
+        std::fs::write(&config, "[features]\nturn_summary = true\n[compat.claude]\nskills = false\n").unwrap();
+        assert_eq!(off(&[]), "GROK_FEEDBACK_ENABLED GROK_WORKFLOWS");
+        assert_eq!(off(&[("GROK_WORKFLOWS", "1"), ("GROK_CONFIG", r#"{"features":{"feedback":true}}"#)]), "");
+        std::fs::write(&config, "[features").unwrap();
+        assert_eq!(off(&[]), "", "a file that cannot be read changes nothing");
     }
 
     #[test]

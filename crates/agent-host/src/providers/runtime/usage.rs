@@ -544,6 +544,7 @@ impl ProviderRuntime {
         state.last.remove(provider);
         state.read_failed.remove(provider);
         state.sign_in_needed.remove(provider);
+        state.own_reset_credits.remove(provider);
         state.released.retain(|(item, _), _| item != provider);
         *state.forgets.entry(provider.to_string()).or_default() += 1;
     }
