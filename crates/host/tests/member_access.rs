@@ -81,8 +81,13 @@ struct Chat {
 fn channel(browser: &Value) -> Value {
     json!({
         "id": "channel-browser", "name": "Team", "title": "", "instructions": "", "leadAgentId": null,
-        "members": [{ "agentId": OPEN }, { "agentId": CLOSED }], "browser": browser, "archived": false, "revision": 1,
-        "createdAt": "2026-11-01T10:00:00.000Z", "unreadCount": 0, "activeTasks": 0, "lastMessage": null
+        "members": [{ "agentId": OPEN }, { "agentId": CLOSED }], "browser": browser, "isolated": false, "archived": false,
+        "revision": 1, "createdAt": "2026-11-01T10:00:00.000Z", "unreadCount": 0, "activeTasks": 0, "openTasks": 2,
+        "threads": [{ "agentId": OPEN, "threadId": "thread-open" }, { "agentId": CLOSED, "threadId": "thread-closed" }],
+        "lastMessage": {
+            "authorName": "Open", "author": { "kind": "agent", "id": OPEN }, "text": "Done.", "status": "completed",
+            "at": "2026-11-01T10:01:00.000Z"
+        }
     })
 }
 
@@ -125,6 +130,9 @@ impl TeamAgentApi for Chat {
                 let stored = self.browser_choice.lock().unwrap().clone();
                 let mut changed = channel(draft.get("browser").unwrap_or(&stored));
                 changed["members"] = draft["members"].clone();
+                if let Some(isolated) = draft.get("isolated") {
+                    changed["isolated"] = isolated.clone();
+                }
                 self.saved.lock().unwrap().push(draft);
                 changed
             }
@@ -392,7 +400,7 @@ async fn setup() -> Setup {
 
 impl Setup {
     async fn send(&self, who: &str, method: &str, target: &str, body: Option<Value>) -> (u16, String) {
-        let capabilities = self.api.served_capabilities().into_iter().collect::<Vec<_>>().join(",") + ",channel-browser-v1";
+        let capabilities = self.api.served_capabilities().into_iter().collect::<Vec<_>>().join(",");
         let mut request = format!(
             "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nCodeBot-Protocol-Version: 10\r\n\
              CodeBot-App-Version: 1.2.3\r\nCodeBot-Capabilities: {capabilities}\r\nAuthorization: Bearer {}\r\n",
@@ -560,6 +568,35 @@ async fn a_member_who_lost_the_browser_agent_still_reads_and_saves_the_channel()
     let (status, _) = setup.send("chatter", "POST", "/v1/channels/commands", Some(save(&[OPEN, CLOSED], json!({ "kind": "none" })))).await;
     assert_eq!(status, 200);
     assert_eq!(setup.chat.saved.lock().unwrap().pop().expect("a save")["browser"], json!({ "kind": "none" }));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_computer_gets_the_switches_and_the_threads_of_a_channel() {
+    let setup = setup().await;
+    let served = setup.api.served_capabilities();
+    for name in ["channel-attention-v1", "channel-browser-v1", "channel-isolation-v1"] {
+        assert!(served.contains(name), "{name}");
+    }
+    let open = json!({ "agentId": OPEN, "threadId": "thread-open" });
+    for (who, threads) in [
+        ("viewer", json!([open, { "agentId": CLOSED, "threadId": "thread-closed" }])),
+        ("outsider", json!([open])),
+    ] {
+        let (status, body) = setup.send(who, "GET", "/v1/channels", None).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        let listed: Value = serde_json::from_str(&body).expect("JSON");
+        assert_eq!(listed[0]["threads"], threads, "{who}");
+        assert_eq!(listed[0]["openTasks"], json!(2), "{who}");
+        assert_eq!(listed[0]["isolated"], json!(false), "{who}");
+        assert_eq!(listed[0]["lastMessage"]["author"], json!({ "kind": "agent", "id": OPEN }), "{who}");
+    }
+    let mut isolated = save(&[OPEN, CLOSED], json!({ "kind": "members" }));
+    isolated["draft"]["isolated"] = json!(true);
+    let (status, body) = setup.send("chatter", "POST", "/v1/channels/commands", Some(isolated)).await;
+    assert_eq!(status, 200, "{body}");
+    let answer: Value = serde_json::from_str(&body).expect("JSON");
+    assert_eq!(answer["isolated"], json!(true));
+    assert_eq!(setup.chat.saved.lock().unwrap().pop().expect("a save")["isolated"], json!(true));
 }
 
 struct Peer {
