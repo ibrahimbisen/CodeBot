@@ -177,6 +177,7 @@ export const messages = defineMessages("status.agent", {
   "status.agent.compactionContinues":
     "The connection stopped while the agent compacted its context. The agent continues.",
   "status.agent.providerExitContinues": "The agent stopped before it finished its answer. The agent continues.",
+  "status.agent.closedDuringTurn": "CodeBot closed before the agent finished. Send a message to continue.",
   "status.agent.branchTitle": "Branched chat",
   "status.agent.importedChatTitle": "Imported chat",
   "status.agent.takeoverLateCompleted":

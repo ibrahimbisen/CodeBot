@@ -1649,6 +1649,62 @@ async fn a_goal_whose_turn_the_app_cut_off_stops_and_says_so() {
     assert!(lock(&factory.log.turns).is_empty(), "{:?}", lock(&factory.log.turns));
 }
 
+/// The texts of a chat, as the page reads them.
+async fn page_texts(client: &mut Client) -> Vec<String> {
+    let input = json!({ "agentId": "agent-1", "anchor": { "type": "latest" }, "limit": 50 });
+    let page = client.call("agent:read-conversation-page", input).await.expect("the page");
+    page["messages"].as_array().into_iter().flatten().filter_map(|message| message["text"].as_str()).map(str::to_string).collect()
+}
+
+/// The app closes while the agent works in its chat and in a thread, and while a second message waits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_says_that_the_app_closed_during_its_turn() {
+    const LINE: &str = "CodeBot closed before the agent finished. Send a message to continue.";
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let start = |folder: &Path, number: u64| {
+        let (host, factory) = open(folder);
+        factory.log.next_turn.store(number * 100, Ordering::SeqCst);
+        let mut registry = Registry::new();
+        codebot_agent_host::register(&mut registry, &host);
+        (Client::start(registry), host, factory)
+    };
+    let task = {
+        let (mut client, host, factory) = start(folder.path(), 0);
+        idle_main(&mut client).await;
+        client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+        turn_runs(&mut client).await;
+        client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "the next one", "busyMessageMode": "queue" })).await.expect("queued");
+        let input = json!({ "agentId": "agent-1", "text": "please hang in the thread", "clientMessageId": "t1" });
+        let task = client.call("agent:tasks:start", input).await.expect("thread");
+        until("the thread works", || !turns_with_any(&factory.log, "please hang in the thread").is_empty()).await;
+        host.run(|host| async move { codebot_agent_host::startup::stop(&host).await }).await.expect("the app closes");
+        task["id"].as_str().expect("the thread").to_string()
+    };
+    for number in 1..=2 {
+        let (mut client, host, factory) = start(folder.path(), number);
+        factory.log.never_hangs.store(true, Ordering::SeqCst);
+        client.call("agent:list", Value::Null).await.expect("the app starts");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let shown = loop {
+            let shown = page_texts(&mut client).await;
+            if shown.iter().skip_while(|text| *text != "the next one").any(|text| text == "hello") {
+                break shown;
+            }
+            assert!(Instant::now() < deadline, "the waiting message does not run: {shown:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        let end: Vec<&str> = shown.iter().map(String::as_str).skip_while(|text| *text != "please hang").collect();
+        assert_eq!(end, ["please hang", LINE, "the next one", "hello"], "start {number}");
+        let live = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+        let live: Vec<&str> = live["messages"].as_array().into_iter().flatten().filter_map(|message| message["text"].as_str()).collect();
+        assert_eq!(live, shown, "start {number}");
+        let thread = client.call("agent:tasks:read", json!({ "agentId": "agent-1", "taskId": task })).await.expect("the thread");
+        let told = thread["messages"].as_array().into_iter().flatten().filter(|message| message["text"] == LINE).count();
+        assert_eq!(told, 1, "{thread}");
+        host.run(|host| async move { codebot_agent_host::startup::stop(&host).await }).await.expect("the app closes");
+    }
+}
+
 async fn turn_runs(client: &mut Client) -> String {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {

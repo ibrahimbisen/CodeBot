@@ -90,6 +90,9 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     // `recover agent state`: `#boot.recoverPersistedTurns()`; the routines' `pauseForAgentsHiddenBeforeWork` and
     // `skipMissed` are REV-BD's.
     crate::engine_routes::boot::recover_persisted_turns(host).await.map_err(failed("recover agent state"))?;
+    if let Err(error) = crate::cut_turns::tell(host) {
+        tracing::error!(error = %error.message, "The chats could not say which turns ended with the app.");
+    }
     if let Err(error) = crate::channels::recover::recover(host) {
         tracing::error!(error = %error.message, "The open channel work could not be settled at the start.");
     }

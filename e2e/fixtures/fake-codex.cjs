@@ -53,6 +53,18 @@ function directive(prompt, name) {
   return options;
 }
 
+const goalTurns = new Map();
+
+function goalEnd(threadId, prompt) {
+  const goal = directive(prompt, "goal");
+  if (!goal) return "";
+  const turns = (goalTurns.get(threadId) ?? 0) + 1;
+  goalTurns.set(threadId, turns);
+  if (turns < Number(goal.turns ?? "1")) return "";
+  goalTurns.delete(threadId);
+  return goal.end === "blocked" ? "\n\nGOAL_BLOCKED: I need the password." : "\n\nGOAL_MET";
+}
+
 function ask(threadId, turnId, namespace, tool, args) {
   const id = `e2e-tool-${++serverRequests}`;
   const callId = `call-${serverRequests}`;
@@ -262,12 +274,13 @@ function startTurn(threadId, turnId, prompt, context) {
     turn.timer = setTimeout(() => finish(turnId, "completed", turn.text), 60);
     return;
   }
+  const end = goalEnd(threadId, prompt);
   const total = slow ? Number(slow.deltas || "600") : 6;
   const gap = slow ? Number(slow.ms || "100") : 30;
   let sent = 0;
   turn.timer = setInterval(() => {
     if (sent >= total) {
-      emitText(turn, turnId, ` [done ${turnId}]`);
+      emitText(turn, turnId, ` [done ${turnId}]${end}`);
       finish(turnId, "completed", turn.text);
       return;
     }

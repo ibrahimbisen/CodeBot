@@ -220,3 +220,5 @@
   change files in these cases. After you approve, the rest of the work runs without plan mode.
 - When another provider or another computer takes over a message in plan mode at a usage limit, the agent hears
   that it must only plan.
+- When CodeBot closed, restarted or crashed while an agent worked on your message, the chat says that the work
+  stopped. Before, the message stood there without an answer and without a word.
