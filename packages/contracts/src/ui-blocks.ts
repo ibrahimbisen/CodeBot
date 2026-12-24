@@ -771,14 +771,16 @@ export function uiBlockFallbackQuestions(spec: UiBlockSpec): AgentPromptQuestion
       return [question(UI_CHOICE_QUESTION_ID, spec.title, `${spec.title}\n\n${listText(labels)}`, null)];
     }
     case "form":
-      return spec.fields.map((field) => {
+      return spec.fields.map((field, index) => {
         const label = field.label ?? field.id;
+        const titled = (body: string) => (index === 0 && spec.title !== body ? `${spec.title}\n\n${body}` : body);
         if (field.kind === "select" || field.kind === "segmented") {
           const options = fittingOptions(field.options);
-          return question(field.id, label, options ? label : `${label}\n\n${listText(field.options)}`, options);
+          const body = options ? label : `${label}\n\n${listText(field.options)}`;
+          return question(field.id, label, titled(body), options);
         }
-        if (field.kind === "date") return question(field.id, label, `${label} (YYYY-MM-DD)`, null);
-        return question(field.id, label, label, null, isSecretFormField(field));
+        if (field.kind === "date") return question(field.id, label, titled(`${label} (YYYY-MM-DD)`), null);
+        return question(field.id, label, titled(label), null, isSecretFormField(field));
       });
   }
 }
