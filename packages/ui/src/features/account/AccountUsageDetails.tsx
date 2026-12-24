@@ -299,7 +299,14 @@ function UsageRowItem(props: {
     </span>
   );
   const signInButton = () => (
-    <Show when={props.row.signInRequired && props.row.accountId === null && !props.loading && props.onSignIn}>
+    <Show
+      when={
+        props.row.signInRequired &&
+        (props.row.accountId === null || props.row.accountSignIn) &&
+        !props.loading &&
+        props.onSignIn
+      }
+    >
       {(signIn) => (
         <Button
           variant="outline"

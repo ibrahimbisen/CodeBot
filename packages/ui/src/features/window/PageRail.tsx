@@ -127,7 +127,7 @@ function RailButton(props: {
               ref={(trigger: HTMLElement) => {
                 element = trigger;
               }}
-              class={`${buttonVariants({ variant: "ghost" })} window-rail-button`}
+              class={[buttonVariants({ variant: "ghost" }), "window-rail-button", props.class]}
               aria-label={props.label}
               aria-current={props.current ? "page" : undefined}
               onPointerEnter={() => props.onPreload?.()}
@@ -314,6 +314,7 @@ function MoreUsageRings(props: {
   accounts?: readonly AccountUsageProviderRow[] | undefined;
   rings: readonly UsageRing[];
   onOpen: (button: HTMLElement) => void;
+  onSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
   computers?: ComputersUsage | undefined;
   onCardOpen?: (() => void) | undefined;
 }) {
@@ -323,7 +324,12 @@ function MoreUsageRings(props: {
     <RailButton
       label={t("app.rail.moreUsage", { count: rows().length })}
       card={() => (
-        <UsageCard rows={cardRows(rows(), props.accounts)} computers={props.computers} onOpen={props.onCardOpen} />
+        <UsageCard
+          rows={cardRows(rows(), props.accounts)}
+          onSignIn={props.onSignIn}
+          computers={props.computers}
+          onOpen={props.onCardOpen}
+        />
       )}
       class="window-rail-usage window-rail-usage-more"
       onClick={props.rings.some((ring) => ring.letter) ? () => undefined : props.onOpen}
@@ -959,6 +965,7 @@ export function PageRail(props: PageRailProps) {
                 accounts={props.usageAccounts}
                 rings={ringLayout().more}
                 onOpen={props.onUsage}
+                onSignIn={props.onUsageSignIn}
                 computers={props.computersUsage}
                 onCardOpen={props.onUsageCardOpen}
               />
