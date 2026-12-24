@@ -514,7 +514,9 @@ fn flow_steps(host: &Arc<AgentHost>, run_id: &str) -> Vec<(String, String)> {
         .with_db(|db| codebot_db::routine_extras::call(db, "q", &json!({ "op": "fSteps", "args": [run_id] })).unwrap())
         .expect("the database");
     let text = |step: &Value, key: &str| step[key].as_str().unwrap_or_default().to_owned();
-    steps.as_array().unwrap().iter().map(|step| (text(step, "agent_id"), text(step, "status"))).collect()
+    let mut steps: Vec<(String, String)> = steps.as_array().unwrap().iter().map(|step| (text(step, "agent_id"), text(step, "status"))).collect();
+    steps.sort();
+    steps
 }
 
 /// The links between the agents of a routine (`connect_routine_agents`): the answer goes on from agent to agent.
@@ -552,9 +554,10 @@ async fn a_routine_passes_its_answer_on_to_the_linked_agents() {
     let run_id = start_run("run-1");
     let event = json!({ "id": run_id, "agentId": ada, "routineId": "r1", "deliveryId": null, "status": "queued" });
     agents.enqueue_routine_run(event).await.expect("the run is queued");
-    let all = |status: &str| ids.iter().map(|id| (id.clone(), status.to_owned())).collect::<Vec<_>>();
+    let mut done: Vec<(String, String)> = ids.iter().map(|id| (id.clone(), "succeeded".to_owned())).collect();
+    done.sort();
     let deadline = Instant::now() + Duration::from_secs(30);
-    while flow_steps(&host, &run_id) != all("succeeded") {
+    while flow_steps(&host, &run_id) != done {
         assert!(Instant::now() < deadline, "the answer did not go on: {:?}", flow_steps(&host, &run_id));
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -570,11 +573,9 @@ async fn a_routine_passes_its_answer_on_to_the_linked_agents() {
     host.with_db(|db| db.connection().execute("UPDATE projection_routine_runs SET status = 'failed' WHERE run_id = ?", [&failed]).unwrap())
         .expect("the database");
     host.run(codebot_agent_host::routine_flows::sweep).await.expect("the sweep");
-    let mut statuses = flow_steps(&host, &failed);
-    statuses.sort();
     let mut expected = vec![(ada.clone(), "failed".to_owned()), (ben.clone(), "skipped".into()), (cy.clone(), "skipped".into())];
     expected.sort();
-    assert_eq!(statuses, expected);
+    assert_eq!(flow_steps(&host, &failed), expected);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
