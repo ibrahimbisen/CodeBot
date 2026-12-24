@@ -18,7 +18,7 @@ use codebot_app_services::MAIN_WINDOW_FOCUS;
 use codebot_bridge::server::{Call, Registry};
 use codebot_servers::levels::AgentNotificationLevelStore;
 use codebot_servers::manager::{ManagerConfig, RemoteServerManager};
-use codebot_servers::ports::AppTokenCipher;
+use codebot_servers::ports::{AppTokenCipher, Fut, LocalChatSources, LocalChats};
 use codebot_servers::{REMOTE_SERVERS_FILE, invite, rpc};
 use serde_json::Value;
 use std::sync::Arc;
@@ -114,6 +114,26 @@ enum Change {
     Host(Value),
 }
 
+struct AppLocalChats(Context);
+
+impl LocalChats for AppLocalChats {
+    fn read(&self) -> Fut<'_, Option<LocalChatSources>> {
+        Box::pin(async move {
+            let host = super::agent::host(&self.0);
+            let chats = codebot_agent_host::reads::own_chats(&host).await.ok()?;
+            let hidden = self.0.services.agents().list_hidden_agents().await.unwrap_or(Value::Null);
+            let field = |name: &str| chats.get(name).cloned().unwrap_or(Value::Null);
+            Some(LocalChatSources {
+                agents: field("agents"),
+                reads: field("reads"),
+                channels: field("channels"),
+                snapshot: field("snapshot"),
+                hidden,
+            })
+        })
+    }
+}
+
 /// The manager of the app, made at the first call (see the module doc).
 pub(super) fn app_servers(context: &Context) -> Arc<AppServers> {
     context.shared(|context| {
@@ -124,6 +144,7 @@ pub(super) fn app_servers(context: &Context) -> Arc<AppServers> {
         config.app_version = context.app_version.clone();
         config.local_levels = Some(notification_levels(context));
         config.keep_sessions_between_runs = context.preferences.keeps_sessions_between_runs();
+        config.local_chats = Arc::new(AppLocalChats(context.clone()));
         config.invites = invite::InviteOptions {
             allow_local_development_api_url: !context.packaged && development_remote_role(),
             self_hosted_api_origin: invite::self_hosted_api_origin(Some(&account_service_url(context))),
@@ -223,6 +244,18 @@ fn forward_events(context: &Context, manager: &RemoteServerManager) {
                     windows.emit(crate::agent_groups::AGENT_EVENT, scoped);
                 }
                 _ => {}
+            }
+        })
+        .keep();
+    let local = manager.clone();
+    context
+        .services
+        .agent_events()
+        .subscribe(move |name, args| {
+            if name == "event"
+                && let Some(event) = args.get(0)
+            {
+                local.local_attention_event(event);
             }
         })
         .keep();

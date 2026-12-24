@@ -60,6 +60,7 @@ impl TurnLifecycle {
         if !is_error && is_non_actionable_codex_warning(&message) {
             return Ok(());
         }
+        let agent_id = agent_id.or_else(|| gs(params, "agentId").filter(|_| !is_error).map(str::to_string));
         let agent = some_text(agent_id.as_deref()).map(str::to_string);
         let thread = some_text(thread_id.as_deref()).map(str::to_string);
         if params.get("willRetry") == Some(&json!(true)) {

@@ -6,6 +6,7 @@ use codebot_runtime::redaction::{self, Redactor};
 
 pub mod mcp;
 pub mod mcp_failures;
+pub mod workflow_media;
 
 /// The parts' state. Its state changes on the agent thread ([`crate::agent_thread`]); the locks are short and never
 /// held across an `.await`.

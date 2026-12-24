@@ -1,13 +1,12 @@
 //! Big pasted files (`agent:import-attachment-data` over [`THRESHOLD_BYTES`]) in the shell.
 //!
-//! Every app call goes to the in-process core as one JSON frame of at most `codebot_bridge::protocol::MAX_FRAME_BYTES`
-//! (16 MiB), and the bytes of a pasted file travel in it as base64 (a third larger). So a pasted picture of about 12 MiB
-//! or more failed with "The frame is ... bytes, over the 16777216 byte limit." The shim (`web/src/electron-shim.ts`)
-//! sends such an import to the command `attachment_import_data` (`main.rs`) instead: the files' bytes, one after the
-//! other, as the raw body of the request, and the list of the files (name, MIME type, size) with the server in the
-//! header [`FILES_HEADER`] (percent-encoded JSON). The shell writes each file into a new private folder of its own
-//! ([`stage`]), asks the core for `agent:import-attachments` with those paths (the core copies each file into its
-//! draft folder, or uploads it to the server), and removes the folder again.
+//! Every app call goes to the in-process core as one JSON frame, and the bytes of a pasted file travel in it as base64
+//! (a third larger), which is slow for a big file. The shim (`web/src/electron-shim.ts`) sends such an import to the
+//! command `attachment_import_data` (`main.rs`) instead: the files' bytes, one after the other, as the raw body of the
+//! request, and the list of the files (name, MIME type, size) with the server in the header [`FILES_HEADER`]
+//! (percent-encoded JSON). The shell writes each file into a new private folder of its own ([`stage`]), asks the core
+//! for `agent:import-attachments` with those paths (the core copies each file into its draft folder, or uploads it to
+//! the server), and removes the folder again.
 //!
 //! The renderer gives nothing here that it could not give before: bytes, a name and a MIME type, as in
 //! `agent:import-attachment-data`, under the same limits. It never names a path: the paths are the shell's own, made
@@ -26,8 +25,8 @@ pub const CHANNEL: &str = "agent:import-attachment-data";
 pub const IMPORT_METHOD: &str = "agent:import-attachments";
 /// The files and the server, percent-encoded JSON: `{"serverId": "...", "files": [{"name", "mimeType", "size"}]}`.
 pub const FILES_HEADER: &str = "x-codebot-import";
-/// The shim uses this command when the files hold more than this many bytes together (well below the frame limit with
-/// base64 and JSON around it); smaller imports stay one app call as before.
+/// The shim uses this command when the files hold more than this many bytes together; smaller imports stay one app
+/// call as before.
 pub const THRESHOLD_BYTES: usize = 8 * 1024 * 1024;
 /// `INPUT_LIMITS.attachments`.
 pub const MAX_FILES: usize = 10;
