@@ -42,6 +42,7 @@ pub const SOURCE_TEXTS: &[(&str, &str)] = &[
     ("dialog.openLinkedFile.reveal", "Show in Finder"),
     ("dialog.openLinkedFile.cancel", "Cancel"),
     ("error.team.workspaceDirectoryUnsupported", "Showing folders is not supported by this connection."),
+    ("error.backend.attachmentNotRegularFile", "Only regular files can be attached: {name}"),
     ("error.attachment.fileTooLarge", "A file exceeds the 100 MB limit."),
     ("error.attachment.unavailable", "This file is no longer available."),
     ("error.attachment.notFound", "Attachment was not found."),

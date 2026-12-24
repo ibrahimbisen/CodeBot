@@ -1562,6 +1562,10 @@ html.ui-textarea-resizing {
   color: var(--codebot-text-muted);
 }
 
+.ui-alert:where(:has(> :is(.ui-alert-content, .ui-alert-description):first-child)) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .ui-alert[data-tone="success"] {
   border-color: var(--codebot-success-soft);
   background: var(--codebot-success-wash);

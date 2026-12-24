@@ -8,6 +8,7 @@ import type { LivePageQuery } from "../src/features/live-pages/live-pages-view";
 import { PlatformProvider } from "../src/platform";
 import { CodeBotPlayground } from "../src/preview/CodeBotPlayground";
 import { createMockLivePages, type MockLivePagesOptions } from "../src/preview/mock-live-pages";
+import { STORY_APP_INFO } from "./fixtures";
 
 const ignore = () => undefined;
 
@@ -28,7 +29,7 @@ function LivePagesStory(props: { seed?: MockLivePagesOptions; account?: CloudSyn
   );
   const folders = createLivePageFolders(pages.accountKey, livePages, ignore);
   return (
-    <PlatformProvider>
+    <PlatformProvider appInfo={STORY_APP_INFO}>
       <div style={{ height: "100vh" }}>
         <LivePagesList
           pages={pages}
