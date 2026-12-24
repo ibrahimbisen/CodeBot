@@ -1,4 +1,5 @@
 import { Button, Check, Copy } from "@codebot/ui";
+import { copyText } from "@codebot/ui/clipboard";
 import type { JSX } from "@solidjs/web";
 import { createSignal, For, onCleanup } from "solid-js";
 import { ScrollEdges } from "../../components/ScrollEdges";
@@ -54,14 +55,10 @@ export function DataTable(props: {
       format === "markdown"
         ? dataTableMarkdown(props.table)
         : dataTableCsv([...(table?.rows ?? [])].map((row) => [...row.cells].map((cell) => cell.innerText.trim())));
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(format);
-      if (copiedTimer) clearTimeout(copiedTimer);
-      copiedTimer = setTimeout(() => setCopied(null), 1_500);
-    } catch {
-      setCopied(null);
-    }
+    const written = await copyText(text);
+    setCopied(written ? format : null);
+    if (copiedTimer) clearTimeout(copiedTimer);
+    if (written) copiedTimer = setTimeout(() => setCopied(null), 1_500);
   };
 
   const copyButton = (format: DataTableFormat, label: string) => (

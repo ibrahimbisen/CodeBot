@@ -57,6 +57,11 @@ const TEXTS: &[(&str, &str)] = &[
         "error.workflow.telegramNoMessage",
         "This output acts on the Telegram message that started the run. Start the run from a Telegram mention, or choose Post in chat.",
     ),
+    ("error.workflow.githubLocked", "This conversation is locked on GitHub."),
+    ("error.workflow.githubNoAccess", "The CodeBot GitHub App cannot see this repository or item. Open GitHub and give it access."),
+    ("error.workflow.githubNoWrite", "The CodeBot GitHub App cannot change this repository. Open GitHub and give it access."),
+    ("error.workflow.githubRefused", "GitHub refused the change: {detail}"),
+    ("error.workflow.githubUnreachable", "CodeBot could not reach GitHub. Run the step again."),
     ("error.workflow.githubNoEvent", "GitHub has no issue or pull request that this trigger starts on."),
     ("error.workflow.githubNotConnected", "Connect GitHub on the computer that runs this workflow."),
     (

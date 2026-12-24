@@ -36,6 +36,7 @@ import {
   untrack,
 } from "solid-js";
 import { actionToast } from "../../action-toast";
+import { copyText as writeText } from "../../clipboard";
 import { explorerGitLetter, explorerGitMark, explorerGitMarks } from "./explorer-git-marks";
 import { explorerIconUrl, loadExplorerIcons } from "./explorer-icons";
 import type { ExplorerPort } from "./explorer-port";
@@ -228,12 +229,7 @@ function ExplorerTreeView(props: ExplorerTreeProps): JSX.Element {
   }
 
   async function copyText(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      actionToast.success(t("explorer.tree.copied"));
-    } catch (error) {
-      fail(error);
-    }
+    if (await writeText(text)) actionToast.success(t("explorer.tree.copied"));
   }
 
   function collapseAll(): void {
