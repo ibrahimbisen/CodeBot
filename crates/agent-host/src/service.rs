@@ -1368,69 +1368,126 @@ impl AgentService for AgentHost {
     }
 
     async fn delete_channel_routine(&self, input: Value) -> Result<(), ServiceError> {
-        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::delete(&host, &input) }).await?)
+        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::delete(&host, &input, false) }).await?)
     }
 
     async fn test_channel_routine(&self, input: Value) -> Result<Value, ServiceError> {
-        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::test(&host, &input).await }).await?)
+        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::test(&host, &input, false).await }).await?)
     }
 
     async fn list_channel_routine_runs(&self, input: Value, with_skipped: bool) -> Result<Vec<Value>, ServiceError> {
         Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::list_runs(&host, &input, with_skipped) }).await?)
     }
 
-    // ----- the routine records of the host events (agent owners) -----
+    // ----- the routine records of the host events (agent and channel owners) -----
 
     async fn routine_owner_exists(&self, owner: Value) -> Result<bool, ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Ok(false) };
-        Ok(on_agent_thread(self, move |host| async move { Ok(crate::routine_crud::owner_exists(&host, &agent_id)) }).await?)
+        let Some(owner) = RoutineOwner::of(&owner) else { return Ok(false) };
+        Ok(on_agent_thread(self, move |host| async move {
+            match &owner {
+                RoutineOwner::Agent(id) => Ok(crate::routine_crud::owner_exists(&host, id)),
+                RoutineOwner::Channel(id) => crate::channel_routines::owner_exists(&host, id),
+            }
+        })
+        .await?)
     }
 
     async fn list_routine_records(&self, owner: Value) -> Result<Vec<Value>, ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Ok(Vec::new()) };
-        Ok(on_agent_thread(self, move |host| async move { crate::routine_crud::list_records(&host, &agent_id) }).await?)
+        let Some(owner) = RoutineOwner::of(&owner) else { return Ok(Vec::new()) };
+        Ok(on_agent_thread(self, move |host| async move {
+            match &owner {
+                RoutineOwner::Agent(id) => crate::routine_crud::list_records(&host, id),
+                RoutineOwner::Channel(id) => crate::channel_routines::list_records(&host, id),
+            }
+        })
+        .await?)
     }
 
     async fn get_routine_record(&self, owner: Value, routine_id: &str) -> Result<Option<Value>, ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Ok(None) };
+        let Some(owner) = RoutineOwner::of(&owner) else { return Ok(None) };
         let routine_id = routine_id.to_owned();
-        Ok(on_agent_thread(self, move |host| async move { crate::routine_crud::get_record(&host, &agent_id, &routine_id) }).await?)
+        Ok(on_agent_thread(self, move |host| async move {
+            match &owner {
+                RoutineOwner::Agent(id) => crate::routine_crud::get_record(&host, id, &routine_id),
+                RoutineOwner::Channel(id) => crate::channel_routines::get_record(&host, id, &routine_id),
+            }
+        })
+        .await?)
     }
 
     async fn list_routine_record_runs(&self, owner: Value, routine_id: &str, limit: u32) -> Result<Vec<Value>, ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Ok(Vec::new()) };
+        let Some(owner) = RoutineOwner::of(&owner) else { return Ok(Vec::new()) };
         let routine_id = routine_id.to_owned();
-        Ok(on_agent_thread(self, move |host| async move { crate::routine_crud::list_record_runs(&host, &agent_id, &routine_id, limit) }).await?)
+        Ok(on_agent_thread(self, move |host| async move {
+            match &owner {
+                RoutineOwner::Agent(id) => crate::routine_crud::list_record_runs(&host, id, &routine_id, limit),
+                RoutineOwner::Channel(id) => crate::channel_routines::list_record_runs(&host, id, &routine_id, limit),
+            }
+        })
+        .await?)
     }
 
     async fn save_routine_record(&self, owner: Value, routine_id: Option<&str>, input: Value) -> Result<Value, ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Err(ServiceError::not_ready()) };
+        let Some(owner) = RoutineOwner::of(&owner) else { return Err(ServiceError::not_ready()) };
         let routine_id = routine_id.map(str::to_owned);
-        Ok(on_agent_thread(self, move |host| async move { crate::routine_crud::save_record(&host, &agent_id, routine_id.as_deref(), &input) }).await?)
+        Ok(on_agent_thread(self, move |host| async move {
+            match &owner {
+                RoutineOwner::Agent(id) => crate::routine_crud::save_record(&host, id, routine_id.as_deref(), &input),
+                RoutineOwner::Channel(id) => crate::channel_routines::save_record(&host, id, routine_id.as_deref(), &input),
+            }
+        })
+        .await?)
     }
 
     async fn receive_routine_webhook(&self, owner: Value, routine_id: &str, event: Value) -> Result<Value, ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Ok(json!({ "kind": "unavailable" })) };
+        let Some(owner) = RoutineOwner::of(&owner) else { return Ok(json!({ "kind": "unavailable" })) };
         let routine_id = routine_id.to_owned();
-        Ok(on_agent_thread(self, move |host| async move { crate::routine_crud::receive_webhook(&host, &agent_id, &routine_id, &event).await }).await?)
+        Ok(on_agent_thread(self, move |host| async move {
+            match &owner {
+                RoutineOwner::Agent(id) => crate::routine_crud::receive_webhook(&host, id, &routine_id, &event).await,
+                RoutineOwner::Channel(id) => crate::channel_routines::receive_webhook(&host, id, &routine_id, &event).await,
+            }
+        })
+        .await?)
     }
 
     async fn routine_records_changed(&self, owner: Value) {
-        if let (Some(agent_id), Some(host)) = (agent_owner(&owner), self.arc()) {
-            crate::routines::state_changed(&host, &agent_id);
+        let Some(host) = self.arc() else { return };
+        match RoutineOwner::of(&owner) {
+            Some(RoutineOwner::Agent(id)) => crate::routines::state_changed(&host, &id),
+            Some(RoutineOwner::Channel(id)) => crate::channel_routines::changed(&host, &id),
+            None => {}
         }
     }
 
     async fn delete_routine_record(&self, owner: Value, routine_id: &str) -> Result<(), ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Err(ServiceError::not_ready()) };
-        let input = json!({ "agentId": agent_id, "routineId": routine_id });
-        Ok(on_agent_thread(self, move |host| async move { crate::routine_crud::delete(&host, &input, &Value::Null, true).await }).await?)
+        let Some(owner) = RoutineOwner::of(&owner) else { return Err(ServiceError::not_ready()) };
+        let routine_id = routine_id.to_owned();
+        Ok(on_agent_thread(self, move |host| async move {
+            match owner {
+                RoutineOwner::Agent(id) => {
+                    crate::routine_crud::delete(&host, &json!({ "agentId": id, "routineId": routine_id }), &Value::Null, true).await
+                }
+                RoutineOwner::Channel(id) => crate::channel_routines::delete(&host, &json!({ "channelId": id, "routineId": routine_id }), true),
+            }
+        })
+        .await?)
     }
 
     async fn test_routine_record(&self, owner: Value, routine_id: &str) -> Result<(), ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Err(ServiceError::not_ready()) };
-        let input = json!({ "agentId": agent_id, "routineId": routine_id });
-        on_agent_thread(self, move |host| async move { crate::routine_crud::run_now(&host, &input, "", "test", None, true).await }).await?;
+        let Some(owner) = RoutineOwner::of(&owner) else { return Err(ServiceError::not_ready()) };
+        let routine_id = routine_id.to_owned();
+        on_agent_thread(self, move |host| async move {
+            match owner {
+                RoutineOwner::Agent(id) => {
+                    crate::routine_crud::run_now(&host, &json!({ "agentId": id, "routineId": routine_id }), "", "test", None, true).await
+                }
+                RoutineOwner::Channel(id) => {
+                    crate::channel_routines::test(&host, &json!({ "channelId": id, "routineId": routine_id }), true).await
+                }
+            }
+        })
+        .await?;
         Ok(())
     }
 
@@ -1501,9 +1558,20 @@ where
     host.run(work).await?
 }
 
-/// The agent id of an `EventRoutineOwner` (`{ kind: "agent", id }`); `None` for a channel.
-fn agent_owner(owner: &Value) -> Option<String> {
-    (owner.get("kind").and_then(Value::as_str) == Some("agent")).then(|| owner.get("id").and_then(Value::as_str).unwrap_or_default().to_owned())
+enum RoutineOwner {
+    Agent(String),
+    Channel(String),
+}
+
+impl RoutineOwner {
+    fn of(owner: &Value) -> Option<Self> {
+        let id = owner.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
+        match owner.get("kind").and_then(Value::as_str) {
+            Some("agent") => Some(Self::Agent(id)),
+            Some("channel") => Some(Self::Channel(id)),
+            _ => None,
+        }
+    }
 }
 
 /// `latestTurnAnswer(store.database.readTurnAssistantMessages(agentId, turnId), turnId)?.text ?? null`.

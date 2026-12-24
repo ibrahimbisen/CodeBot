@@ -661,10 +661,7 @@ impl MessagingApp {
 
     async fn try_delete_orchestrator(&self, agent_id: &str) -> AppResult<()> {
         self.bindings.delete_agent(agent_id).await?;
-        let Some(sidebar) = self.bindings.sidebar() else {
-            return Ok(());
-        };
-        let layout = sidebar.remove_agent(agent_id)?;
+        let layout = self.bindings.sidebar_without_deleted_agent(agent_id).await?;
         let Some(section) = integrations_section(&layout) else {
             return Ok(());
         };
@@ -673,23 +670,19 @@ impl MessagingApp {
             assignments.iter().any(|(id, section_id)| section_id.as_str() == Some(section.as_str()) && chat_ids.contains(id))
         });
         if !used {
-            sidebar.mutate(json!({ "type": "delete", "sectionId": section }), &chat_ids)?;
+            self.bindings.mutate_sidebar(json!({ "type": "delete", "sectionId": section })).await?;
         }
         Ok(())
     }
 
     /// `#placeInIntegrations`: the new orchestrator goes to the Integrations section (made when there is none). The
-    /// section id, or `None` without a sidebar.
+    /// section id.
     pub(crate) async fn place_in_integrations(&self, agent_id: &str) -> AppResult<Option<String>> {
-        let Some(sidebar) = self.bindings.sidebar() else {
-            return Ok(None);
-        };
-        let agent_ids = self.bindings.agent_ids().await?;
-        let action = match integrations_section(&sidebar.snapshot()) {
+        let action = match integrations_section(&self.bindings.sidebar_layout().await?) {
             Some(section) => json!({ "type": "assign", "agentId": agent_id, "sectionId": section }),
             None => json!({ "type": "create", "name": texts::INTEGRATIONS_SECTION, "agentId": agent_id }),
         };
-        let layout = sidebar.mutate(action, &agent_ids)?;
+        let layout = self.bindings.mutate_sidebar(action).await?;
         Ok(layout["agentAssignments"][agent_id].as_str().map(str::to_owned))
     }
 }

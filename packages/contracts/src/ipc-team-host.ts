@@ -1,4 +1,4 @@
-import { type AvatarColor, isAvatarColor } from "./ipc-agent-identity";
+import { type AvatarColor, type AvatarHue, isAvatarColor } from "./ipc-agent-identity";
 import type { AvatarImageInput } from "./ipc-agents";
 import type { IceServer } from "./signal-protocol/messages";
 import type { ClientBrowserCommandEvent } from "./team-protocol/client-browser-v1";
@@ -76,7 +76,24 @@ export interface SetServerNotificationLevelInput {
   level: ServerNotificationLevel;
 }
 
+export interface ServerAttentionChat {
+  kind: "agent" | "channel";
+  id: string;
+  name: string;
+  waiting: boolean;
+  avatarSeed?: string;
+  avatarHue?: AvatarHue | null;
+  avatarColor?: AvatarColor | null;
+  avatarUrl?: string | null;
+}
+
+export interface ServerAttention {
+  chats: ServerAttentionChat[];
+  working: boolean;
+}
+
 export interface ServerSummary {
+  attention?: ServerAttention;
   notificationsMuted: boolean;
   notificationsMutedUntil: number | null;
   notificationLevel: ServerNotificationLevel;

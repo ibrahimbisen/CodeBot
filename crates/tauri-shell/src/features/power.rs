@@ -134,7 +134,7 @@ impl KeepAwake {
         let mut blocker = self.blocker.lock().unwrap_or_else(|e| e.into_inner());
         let wanted = hold(enabled, on_battery_too, on_battery);
         if wanted && blocker.is_none() {
-            *blocker = Some(Blocker::start());
+            *blocker = Some(Blocker::start(Stays::App));
             Some("Keeping this computer awake.")
         } else if !wanted && blocker.is_some() {
             *blocker = None;
@@ -150,7 +150,23 @@ impl KeepAwake {
     }
 }
 
-/// `powerSaveBlocker.start("prevent-app-suspension")`; dropping it is `powerSaveBlocker.stop(id)`.
+static DISPLAY: Mutex<Option<Blocker>> = Mutex::new(None);
+
+pub fn hold_display(wanted: bool) {
+    let mut blocker = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+    if cfg!(target_os = "macos") && wanted != blocker.is_some() {
+        *blocker = wanted.then(|| Blocker::start(Stays::Display));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stays {
+    App,
+    Display,
+}
+
+/// `powerSaveBlocker.start("prevent-app-suspension")` or, on macOS, `"prevent-display-sleep"`; dropping it is
+/// `powerSaveBlocker.stop(id)`.
 struct Blocker {
     #[cfg(target_os = "macos")]
     assertion: Option<u32>,
@@ -179,14 +195,10 @@ mod iokit {
         pub fn CFRelease(value: *const c_void);
     }
 
-    /// `kIOPMAssertionTypeNoIdleSleep` (what Chromium's `prevent-app-suspension` takes).
-    pub const NO_IDLE_SLEEP: &str = "NoIdleSleepAssertion";
-    /// `kIOPMAssertionTypePreventUserIdleDisplaySleep`.
-    pub const NO_DISPLAY_SLEEP: &str = "PreventUserIdleDisplaySleep";
-
-    /// An assertion of the kind at `kIOPMAssertionLevelOn`.
-    pub fn create(kind: &str, reason: &str) -> Option<u32> {
-        let kind = NSString::from_str(kind);
+    /// `kIOPMAssertionTypeNoIdleSleep` or `kIOPMAssertionTypeNoDisplaySleep` at `kIOPMAssertionLevelOn` (what
+    /// Chromium's `prevent-app-suspension` and `prevent-display-sleep` take).
+    pub fn create(display: bool, reason: &str) -> Option<u32> {
+        let kind = NSString::from_str(if display { "NoDisplaySleepAssertion" } else { "NoIdleSleepAssertion" });
         let name = NSString::from_str(reason);
         let mut id = 0u32;
         let result = unsafe {
@@ -262,14 +274,15 @@ mod win {
 }
 
 impl Blocker {
-    fn start() -> Self {
+    fn start(stays: Stays) -> Self {
+        let display = stays == Stays::Display;
         #[cfg(target_os = "macos")]
-        return Self { assertion: iokit::create(iokit::NO_IDLE_SLEEP, BLOCKER_REASON) };
+        return Self { assertion: iokit::create(display, BLOCKER_REASON) };
         #[cfg(windows)]
-        return Self { request: win::create(BLOCKER_REASON) };
+        return Self { request: (!display).then(|| win::create(BLOCKER_REASON)).flatten() };
         #[cfg(not(any(target_os = "macos", windows)))]
         {
-            let _ = BLOCKER_REASON;
+            let _ = (display, BLOCKER_REASON);
             Self {}
         }
     }
@@ -295,7 +308,7 @@ pub struct DisplayOn(Option<u32>);
 #[cfg(target_os = "macos")]
 impl DisplayOn {
     pub fn start() -> Self {
-        Self(iokit::create(iokit::NO_DISPLAY_SLEEP, "A person at another computer watches this screen"))
+        Self(iokit::create(true, "A person at another computer watches this screen"))
     }
 }
 
@@ -553,6 +566,7 @@ pub fn start(app: &AppHandle) {
 /// The end of the app: the blocker goes (`keepAwake.dispose()`).
 pub fn stop(app: &AppHandle) {
     if let Some(power) = app.try_state::<Power>() {
+        hold_display(false);
         power.keep_awake.sync(false, false, false);
         power.serve_awake.sync(None);
     }

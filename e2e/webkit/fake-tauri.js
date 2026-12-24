@@ -2,7 +2,9 @@
   const listeners = [];
   const invokes = [];
   const answers = {
-    shell_drop_path_kinds: (args) => args.paths.map((path) => !/\.[^/]+$/u.test(path)),
+    shell_drop_entries: (args) =>
+      args.paths.map((path) => (/\.[^/]+$/u.test(path) ? { folder: false, size: 5 } : { folder: true, size: null })),
+    shell_drop_read: () => new TextEncoder().encode("hello").buffer,
     shell_pick_color: () => "#336699",
   };
   window.__TAURI_INTERNALS__ = { metadata: { currentWebview: { label: "main" }, currentWindow: { label: "main" } } };

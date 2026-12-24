@@ -185,6 +185,7 @@ impl Inner {
                 "agents": event.get("agents").cloned().unwrap_or(Value::Null),
             });
             self.remember_levels(server_id, snapshot);
+            self.publish_attention(server_id);
         }
         if buffered_live {
             self.hub.publish("agent", &json!([server_id, event, true]));
@@ -410,6 +411,7 @@ impl Inner {
     /// `forward(serverId, event, bufferedLive)`.
     pub(crate) async fn forward_agent_event(self: &Arc<Self>, server_id: &str, event: Value, buffered_live: bool) {
         self.advance(server_id);
+        self.attention_event(server_id, &event);
         let kind = text_of(&event, "type");
         if kind == "runtime-snapshot" {
             self.hub.publish("receivedRuntimeSnapshot", &json!([server_id, event.get("snapshot").cloned().unwrap_or(Value::Null)]));

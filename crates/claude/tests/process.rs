@@ -13,6 +13,7 @@ fn sh(script: &str) -> ProcessCommand {
         windows_verbatim: false,
         own_group: true,
         tree_kill: false,
+        refuse_cloud_downloads: false,
     }
 }
 

@@ -8,6 +8,7 @@
 //!
 //! App channels of this module ([`handles`]): the four `take-pending` link channels and the app behaviour settings.
 pub mod app_behavior;
+pub mod app_icon;
 pub mod app_input;
 pub mod app_menu;
 pub mod chat_invitation_notices;
@@ -195,6 +196,10 @@ pub fn accept_link(app: &AppHandle, link: deep_links::DeepLink) {
 pub fn on_page_load(webview: &tauri::Webview, payload: &PageLoadPayload<'_>) {
     let started = payload.event() == PageLoadEvent::Started;
     renderer_recovery::page_load(webview.app_handle(), webview.label(), payload.url(), started);
+    #[cfg(not(target_os = "macos"))]
+    if started {
+        app_icon::window_loads(webview);
+    }
     if webview.label() != shell::MAIN_LABEL {
         return;
     }

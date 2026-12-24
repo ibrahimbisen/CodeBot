@@ -17,6 +17,7 @@
 //! [`ports`] (the local servers of this computer, the token cipher).
 
 pub mod attachments;
+pub(crate) mod attention;
 pub mod browser;
 pub mod client;
 pub mod connections;

@@ -318,6 +318,8 @@ export const messages = defineMessages("error.provider", {
   "error.provider.acpProcessStopped": "{provider} stopped before it answered. Send the message again.",
   "error.provider.chatgptPageFailed": "CodeBot could not open the ChatGPT connection page.",
   "error.provider.noneReady": "No agent provider is ready.",
+  "error.provider.claudeCloudFiles":
+    "Claude needs {files} from the cloud before it can start, and the download did not finish. Check your internet connection, then try again. Your message is saved in this chat. Files: {names}",
   "error.provider.claudeTurnActive": "Wait for the active Claude turn before refreshing its context.",
   "error.provider.codexLoginRequired": "Codex requires a ChatGPT subscription login. Run `codex login`.",
   "error.provider.cliUpdateFailed": "CodeBot could not update the {provider} CLI. {reason}",

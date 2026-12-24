@@ -272,11 +272,9 @@ impl Host {
         let servers = mcp_servers(&params, &forwarder);
         let strict = params.get("strict").and_then(Value::as_bool).unwrap_or(false);
         let launch = Launch::from_params(params.get("launch")).map_err(RpcError::invalid_params)?;
-        // A setup file that is only in the cloud blocks the CLI's start: fail at once and name the folder.
-        if let Err(text) = crate::cloud_config::check_plan(&plan).await {
-            return Err(rpc(text));
-        }
-        let process = client::plan_process(&plan, &launch);
+        let skipped = crate::cloud_config::prepare_plan(&plan, &launch).await.map_err(rpc)?;
+        let mut process = client::plan_process(&plan, &launch);
+        process.refuse_cloud_downloads = !skipped.is_empty();
         let spawn = json!({"command": process.command, "args": process.args});
         let mut session = match ClaudeSession::start_plan(&plan, process.clone(), servers, strict, Arc::new(forwarder), None).await {
             Ok(session) => session,
