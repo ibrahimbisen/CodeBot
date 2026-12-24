@@ -20,6 +20,7 @@ use crate::texts::{is_fixed_source_text, is_source_text, text};
 
 pub mod admin_tools;
 pub mod agent_access;
+pub mod agent_import;
 pub mod agent_settings;
 pub mod agent_view;
 pub mod agents;
@@ -239,6 +240,7 @@ pub struct RouteServices {
     /// The shared Chrome tabs of the members (`options.clientBrowser`).
     client_browser: Arc<client_browser::ClientBrowserHub>,
     live_voice: Arc<live_voice::LiveVoiceCalls>,
+    agent_import: OnceLock<Arc<dyn agent_import::TeamAgentImport>>,
     live_activity: OnceLock<Arc<dyn push::TeamLiveActivity>>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     live_pages: OnceLock<Arc<dyn live_pages::TeamLivePages>>,
@@ -452,6 +454,11 @@ impl RouteServices {
         &self.live_voice
     }
 
+    /// `options.agentImport`: the agents that a member brings from another app.
+    pub fn set_agent_import(&self, import: Arc<dyn agent_import::TeamAgentImport>) {
+        let _ = self.agent_import.set(import);
+    }
+
     /// `admin.providers`.
     pub fn set_providers(&self, providers: Arc<dyn providers::TeamProviders>) {
         let _ = self.providers.set(providers);
@@ -661,6 +668,9 @@ impl RouteServices {
         }
         if self.live_voice.served() {
             served.insert(live_voice::CAPABILITY.to_string());
+        }
+        if self.agent_import.get().is_some() {
+            served.extend(agent_import::CAPABILITIES.iter().map(|name| (*name).to_string()));
         }
         if self.live_pages.get().is_some() {
             served.insert(live_pages::CAPABILITY.to_string());
@@ -897,6 +907,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = features::route_features(request, app).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = agent_import::route_agent_import(request, self.agent_import.get(), self).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = member_prefs::route_sidebar_folders(request, self.chat_agents.get(), view).await? {

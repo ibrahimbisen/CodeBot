@@ -13,10 +13,7 @@ use crate::channels::{App, Context, MainDb, Renderer};
 
 /// The names that the app looks for and this host does not serve: the feature stays hidden on a joined server.
 const KNOWN_GAPS: &[(&str, &str)] = &[
-    ("agent-import-v1", "no route for the import of agents"),
-    ("agent-import-v2", "no route for the import of agents"),
     ("focus-use-v1", "no routes for Focus"),
-    ("hermes-import-v1", "no route for the import of Hermes"),
     ("instance-transfer-chunks-v1", "no routes for the move of an instance"),
     ("instance-transfer-full-copy-v1", "no routes for the move of an instance"),
     ("instance-transfer-v1", "no routes for the move of an instance"),

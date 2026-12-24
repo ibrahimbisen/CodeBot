@@ -32,6 +32,8 @@ use tokio::task::JoinHandle;
 pub const BODY_LIMIT: usize = 1024 * 1024;
 /// `ATTACHMENT_LIMITS.fileBytes`: the body of an attachment upload (`POST /v1/attachments`, `readBinary`).
 pub const ATTACHMENT_BODY_LIMIT: usize = 100 * 1024 * 1024;
+/// The largest part of an import (`AGENT_IMPORT_V2_CHUNK_BYTES`).
+pub const IMPORT_PART_LIMIT: usize = 8 * 1024 * 1024;
 /// `EVENT_PAYLOAD_LIMIT`: the largest frame a client may send on a socket.
 pub const SOCKET_PAYLOAD_LIMIT: usize = 256 * 1024;
 /// How long `stop` waits for the requests in flight before it drops their connections.
@@ -251,6 +253,16 @@ pub async fn listen_loopback(handler: Arc<dyn Handler>, preferred_port: Option<u
     Ok(LoopbackServer { port, shutdown: Some(shutdown), task: Some(task) })
 }
 
+/// The largest body that a `POST` route reads: a file (`ATTACHMENT_LIMITS.fileBytes`, `AGENT_IMPORT_UPLOAD_BYTES`), one
+/// part of an import (`AGENT_IMPORT_V2_CHUNK_BYTES`), else JSON.
+fn body_limit(path: &str) -> usize {
+    match path {
+        "/v1/attachments" | "/v1/agent-import/stage" => ATTACHMENT_BODY_LIMIT,
+        "/v1/agent-import/v2/chunk" => IMPORT_PART_LIMIT,
+        _ => BODY_LIMIT,
+    }
+}
+
 async fn serve(
     State(handler): State<Arc<dyn Handler>>,
     ConnectInfo(address): ConnectInfo<SocketAddr>,
@@ -273,12 +285,7 @@ async fn serve(
         }
     }
     let upgrade = parts.headers.contains_key(header::UPGRADE);
-    // An attachment upload reads its file (up to `ATTACHMENT_LIMITS.fileBytes`); every other request its JSON.
-    let limit = if parts.method == hyper::Method::POST && parts.uri.path() == "/v1/attachments" {
-        ATTACHMENT_BODY_LIMIT
-    } else {
-        BODY_LIMIT
-    };
+    let limit = if parts.method == hyper::Method::POST { body_limit(parts.uri.path()) } else { BODY_LIMIT };
     let body = if upgrade { Some(Vec::new()) } else { to_bytes(body, limit).await.ok().map(|bytes| bytes.to_vec()) };
     let target = parts.uri.path_and_query().map_or_else(|| parts.uri.path().to_string(), |value| value.to_string());
     let request = HttpRequest {

@@ -1,7 +1,7 @@
 //! The routes that pass a request on to one channel of the app: the leftover limits, the customer list (CRM), the custom
-//! agents, the registry of ACP agents and the places for the results of routines (`route-leftover-limits.ts`,
-//! `route-crm.ts`, `route-custom-agents.ts`, `route-acp-registry.ts`, `route-routine-results.ts`). The connections are in
-//! `connections.rs`.
+//! agents, the registry of ACP agents, the import of Hermes and the places for the results of routines
+//! (`route-leftover-limits.ts`, `route-crm.ts`, `route-custom-agents.ts`, `route-acp-registry.ts`,
+//! `route-hermes-import.ts`, `route-routine-results.ts`). The connections are in `connections.rs`.
 use std::sync::Arc;
 
 use codebot_team::error::HttpError;
@@ -10,13 +10,14 @@ use serde_json::{Value, json};
 use super::agent_view::require_admin;
 use super::app_calls::TeamAppCalls;
 use super::threads::BODY_BUDGET;
-use super::{RouteAnswer, RouteRequest, connections};
+use super::{RouteAnswer, RouteRequest, agent_import, connections};
 use crate::texts::text;
 
 const LEFTOVER_CAPABILITY: &str = "leftover-limits-v1";
 const CRM_CAPABILITY: &str = "crm-v1";
 const CUSTOM_AGENTS_CAPABILITY: &str = "custom-agents-v1";
 const ACP_REGISTRY_CAPABILITY: &str = "acp-registry-v1";
+const HERMES_IMPORT_CAPABILITY: &str = "hermes-import-v1";
 pub const ROUTINE_RESULTS_CAPABILITY: &str = "routine-results-v1";
 const ROUTINE_RESULTS_WHATSAPP_CAPABILITY: &str = "routine-results-whatsapp-v1";
 /// The largest list of connections that the other computer reads.
@@ -105,6 +106,17 @@ const FEATURES: &[Feature] = &[
         ],
     },
     Feature {
+        capability: HERMES_IMPORT_CAPABILITY,
+        unsupported: "error.team.hermesImportUnsupported",
+        rule: Rule::AdminAnyText,
+        refused: 409,
+        routes: &[
+            ("/v1/hermes-import/read", "agent-import:read-hermes"),
+            ("/v1/hermes-import/apply", "agent-import:apply-hermes"),
+            ("/v1/hermes-import/discard", "agent-import:discard-hermes"),
+        ],
+    },
+    Feature {
         capability: ROUTINE_RESULTS_CAPABILITY,
         unsupported: "error.team.routineResultsUnsupported",
         rule: Rule::Admin,
@@ -159,9 +171,10 @@ pub async fn route_features(
     let body = request.body()?;
     let payload = match channel {
         "leftover:overview" | "crm:overview" | "crm:settings" | "custom-agents:list" | "acp-registry:installed"
-        | "acp-registry:status" | "routine-results:options" => Value::Null,
+        | "acp-registry:status" | "routine-results:options" | "agent-import:read-hermes" => Value::Null,
         "acp-registry:search" => body.get("query").cloned().unwrap_or(Value::Null),
         "acp-registry:cancel" | "acp-registry:remove" => body.get("registryId").cloned().unwrap_or(Value::Null),
+        "agent-import:discard-hermes" => body.get("token").cloned().unwrap_or(Value::Null),
         "password-managers:host-cancel" | "password-managers:host-disconnect" => {
             body.get("manager").cloned().unwrap_or(Value::Null)
         }
@@ -189,6 +202,9 @@ pub async fn route_features(
             let shown = is_shown(&answer, platforms(request));
             json!({ "destination": if shown { answer } else { Value::Null } })
         }
+        // `null`: this computer has no Hermes agents.
+        "agent-import:read-hermes" => answer,
+        "agent-import:apply-hermes" => agent_import::with_new_agents(answer),
         _ if answer.is_null() => json!({}),
         _ => connections::wire(feature.capability, request.path, answer),
     };

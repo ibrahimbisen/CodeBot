@@ -156,6 +156,7 @@ pub fn install(
     routes.set_host_sign_ins(Arc::new(HostSignIns(context.services.clone())));
     routes.set_provider_accounts(Arc::new(HostProviderAccounts(context.services.clone(), crate::channels::agent::host(context))));
     routes.live_voice().set_app(Arc::new(LiveVoice(context.services.clone(), crate::channels::agent::host(context))));
+    routes.set_agent_import(Arc::new(super::member_calls::MemberImport(crate::channels::agent_import::shared(context))));
     routes.sign_in_relay().set_replay(Arc::new(RelayReplay));
     let relay = Arc::clone(routes.sign_in_relay());
     context.on_shutdown(RELAY_TEARDOWN_ORDER, "The sign-in relay", move || async move { relay.close() });

@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use codebot_app_services::{AppServices, CentralAuth, ServiceError};
+use codebot_host::api_routes::agent_import::TeamAgentImport;
 use codebot_host::api_routes::agent_view::TeamAgents;
 use codebot_host::api_routes::agents::{Caller, TeamAgentApi};
 use codebot_host::api_routes::app_calls::{TeamAppCalls, TeamMemberPrefs};
@@ -40,10 +41,13 @@ fn agent(id: &str) -> Value {
 
 /// A member has `chat` on `open` and on the archived `quiet`, `view` on `seen`, `manage` on `own`, and nothing on
 /// `secret`.
-struct Levels;
+struct Levels(Calls);
 
 #[async_trait]
 impl TeamAgents for Levels {
+    fn claim(&self, member_id: &str, agent_ids: &[String]) {
+        self.0.lock().unwrap().push(("claim".into(), json!([member_id, agent_ids])));
+    }
     async fn list_agents(&self) -> Vec<Value> {
         let mut quiet = agent("quiet");
         quiet["hiddenAt"] = json!("2026-11-02T10:00:00.000Z");
@@ -163,6 +167,9 @@ const APP_CHANNELS: &[&str] = &[
     "routine-results:options",
     "routine-results:destination",
     "routine-results:set-destination",
+    "agent-import:read-hermes",
+    "agent-import:apply-hermes",
+    "agent-import:discard-hermes",
 ];
 
 /// The channels that the app runs for a member.
@@ -171,6 +178,47 @@ const MEMBER_CHANNELS: &[&str] = &["leftover:", "crm:"];
 /// The connections of the computer.
 const CONNECTION_CHANNELS: &[&str] =
     &["messaging:", "github-connector:", "onepassword-connector:", "bitwarden-connector:", "password-managers:"];
+
+/// The result of an import in this app.
+fn imported() -> Value {
+    json!({ "agents": [agent("new")], "skipped": [], "channels": [], "skippedChannels": [], "warnings": ["Look at it."] })
+}
+
+/// The import of the app: each call with the id of the member.
+struct Import(Calls);
+
+impl Import {
+    fn told<T: Send + 'static>(&self, name: &str, call: Value, answer: T) -> Answer<'static, T> {
+        self.0.lock().unwrap().push((format!("import:{name}"), call));
+        Box::pin(async move { Ok(answer) })
+    }
+}
+
+impl TeamAgentImport for Import {
+    fn stage<'a>(&'a self, zip: &'a [u8], owner: &'a str) -> Answer<'a, Value> {
+        let format: Value = serde_json::from_str(include_str!("../../team/data/wire-schemas.json")).expect("the wire formats");
+        self.told("stage", json!([zip.len(), owner]), sample(&format["/v1/agent-import/stage"]["response"]))
+    }
+    fn open<'a>(&'a self, size: u64, owner: &'a str) -> Answer<'a, String> {
+        self.told("open", json!([size, owner]), "u-1".into())
+    }
+    fn write<'a>(&'a self, upload: &'a str, offset: u64, part: &'a [u8], owner: &'a str) -> Answer<'a, u64> {
+        if offset > 0 {
+            return Box::pin(async { Err(ServiceFailure::Failed(text("error.import.exportClosed"))) });
+        }
+        self.told("write", json!([upload, offset, part.len(), owner]), part.len() as u64)
+    }
+    fn stage_parts<'a>(&'a self, upload: &'a str, owner: &'a str) -> Answer<'a, Value> {
+        self.0.lock().unwrap().push(("import:stage-parts".into(), json!(upload)));
+        self.stage(&[], owner)
+    }
+    fn apply<'a>(&'a self, input: Value, member: &'a MemberSummary) -> Answer<'a, Value> {
+        self.told("apply", json!([input, member.username]), imported())
+    }
+    fn discard(&self, token: &str, owner: &str) {
+        self.0.lock().unwrap().push(("import:discard".into(), json!([token, owner])));
+    }
+}
 
 /// The answers of the connections, with the fields that only this computer may see.
 fn connection_answer(channel: &str) -> Value {
@@ -336,7 +384,8 @@ impl TeamAppCalls for App {
                     "placeId": "c-1", "placeName": "general"
                 })
             }
-            "events:delete-routine" | "events:test-routine" | "events:set-secret" => Value::Null,
+            "events:delete-routine" | "events:test-routine" | "events:set-secret" | "agent-import:read-hermes" => Value::Null,
+            "agent-import:apply-hermes" => imported(),
             _ if CONNECTION_CHANNELS.iter().any(|group| channel.starts_with(group)) => connection_answer(channel),
             _ => json!({}),
         };
@@ -625,7 +674,8 @@ async fn world(folder: &Path) -> World {
     services.install_account(Arc::new(Account { owner: owner_id, calls: Arc::clone(&calls) }));
     let app = HostApp::new(folder, services, None);
     app.team_api().install_routes(|routes| {
-        routes.set_agents(Arc::new(Levels));
+        routes.set_agents(Arc::new(Levels(Arc::clone(&calls))));
+        routes.set_agent_import(Arc::new(Import(Arc::clone(&calls))));
         routes.set_chat_agents(Arc::new(Chat(Arc::clone(&calls))));
         routes.set_app(Arc::new(App(Arc::clone(&calls), folder.join("page.html"))));
         routes.set_vault(Arc::new(Vault));
@@ -718,6 +768,9 @@ async fn a_joined_server_advertises_the_names_that_its_routes_serve() {
         "bitwarden-connector-v1",
         "onepassword-connector-v1",
         "password-managers-v1",
+        "agent-import-v1",
+        "agent-import-v2",
+        "hermes-import-v1",
     ]) {
         assert!(names.contains(name), "advertises {name}");
     }
@@ -1239,4 +1292,55 @@ async fn only_an_owner_or_admin_uses_the_connections_of_the_computer() {
     assert_eq!(answers["connectors/bitwarden/status"], bitwarden);
     let onepassword = json!({ "state": "connected", "vaultNames": ["Team"], "loginCount": 2, "error": null });
     assert_eq!(answers["connectors/onepassword/status"], onepassword, "the accounts stay on this computer");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_brings_agents_from_another_app_and_only_an_admin_those_of_hermes() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = world(folder.path()).await;
+    let member = &world.member;
+    let zip = vec![0_u8; 8 * 1024 * 1024];
+    let (status, preview) = member.send("POST", "/v1/agent-import/stage", &zip).await;
+    assert_eq!((status, &preview["token"]), (200, &json!("w-1")), "{preview}");
+    let staged = world.last("import:stage");
+    assert_eq!(staged[0], json!(zip.len()));
+    let owner = staged[1].as_str().expect("the id of the member").to_owned();
+
+    assert_eq!(member.post("/v1/agent-import/v2/open", json!({ "size": 9_000_000_000_u64 })).await, (200, json!({ "uploadId": "u-1" })));
+    assert_eq!(world.last("import:open"), json!([9_000_000_000_u64, owner]));
+    let chunk = "/v1/agent-import/v2/chunk?upload=u-1&offset=";
+    assert_eq!(member.send("POST", &format!("{chunk}0"), &zip).await, (200, json!({ "received": zip.len() })));
+    assert_eq!(world.last("import:write"), json!(["u-1", 0, zip.len(), owner]));
+    let larger = [zip.clone(), vec![0]].concat();
+    assert_eq!(member.send("POST", &format!("{chunk}0"), &larger).await.0, 413, "one part has a limit");
+    let closed = json!({ "error": text("error.import.exportClosed") });
+    assert_eq!(member.send("POST", &format!("{chunk}5"), &[1]).await, (409, closed));
+    for offset in ["", "-1", "1.5", "x"] {
+        assert_eq!(member.send("POST", &format!("{chunk}{offset}"), &[1]).await.0, 400, "{offset}");
+    }
+    assert_eq!(member.post("/v1/agent-import/v2/stage", json!({ "uploadId": "u-1" })).await.0, 200);
+    assert_eq!(world.last("import:stage-parts"), json!("u-1"));
+
+    let input = json!({ "token": "t-1", "keys": ["a"], "channelKeys": [], "timezone": "Europe/Berlin" });
+    let mut made = imported();
+    made["agents"] = json!([{ "agentId": "new", "name": "new" }]);
+    assert_eq!(member.post("/v1/agent-import/apply", input.clone()).await, (200, made.clone()));
+    assert_eq!(world.last("import:apply"), json!([input, "member.one"]));
+    assert_eq!(world.last("claim"), json!([owner, ["new"]]), "the new agent belongs to the member");
+    assert_eq!(member.post("/v1/agent-import/discard", json!({ "token": "t-1" })).await, (200, json!({})));
+    assert_eq!(world.last("import:discard"), json!(["t-1", owner]));
+
+    let choice = json!({ "token": "t-2", "profiles": [{ "key": "default", "allow": [] }] });
+    let routes = [("read", json!({})), ("apply", choice.clone()), ("discard", json!({ "token": "t-2" }))];
+    let before = world.count();
+    for (route, body) in &routes {
+        assert_eq!(member.post(&format!("/v1/hermes-import/{route}"), body.clone()).await.0, 403, "{route}");
+    }
+    assert_eq!(world.count(), before, "a refused request reaches no service");
+    let [read, apply, discard] = routes.map(|(route, body)| (format!("/v1/hermes-import/{route}"), body));
+    assert_eq!(world.owner.post(&read.0, read.1).await, (200, Value::Null), "a computer without Hermes");
+    assert_eq!(world.owner.post(&apply.0, apply.1).await, (200, made));
+    assert_eq!(world.last("agent-import:apply-hermes"), choice);
+    assert_eq!(world.owner.post(&discard.0, discard.1).await, (200, json!({})));
+    assert_eq!(world.last("agent-import:discard-hermes"), "t-2");
 }
