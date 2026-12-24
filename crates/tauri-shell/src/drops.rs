@@ -1,15 +1,15 @@
-//! The kinds of the paths of a native file drop (TAURI-COMPAT "Folder drops"). The shim (`web/src/drop-paths.ts`)
-//! makes a `File` for each dropped path, so `DataTransferItem.webkitGetAsEntry()` has no folder entry and
-//! `droppedFolders()` (`AgentFolders.tsx`, "add folder" by drop) never sees a folder. With `shell_drop_path_kinds` the
-//! shim can tell folders from files.
+//! The paths of a native file drop (TAURI-COMPAT "Folder drops"). The shim (`web/src/drop-paths.ts`) makes a `File` for
+//! each dropped path: WebKit gives it no path, no content and no folder entry. `shell_drop_entries` tells folders from
+//! files and gives the size, and `shell_drop_read` gives the content of a file of at most [`READ_LIMIT`].
 //!
-//! The command answers only for the paths of the last native drop on the calling window (recorded from Tauri's
-//! `WindowEvent::DragDrop`), so a page cannot use it to look at other paths on the disk.
+//! The commands answer only for the paths of the last native drop on the calling window (recorded from Tauri's
+//! `WindowEvent::DragDrop`), so a page cannot use them to look at other paths on the disk.
 //!
 //! In-page drags (HTML5 drag and drop: sidebar, queue, server rail, explorer) need the patched wry runtime of the
 //! workspace (`[patch.crates-io]`, `vendor/tauri-runtime-wry`): Tauri's handler takes only drags with file paths, so
 //! the other drags reach WebKit.
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -23,6 +23,7 @@ use tauri::{DragDropEvent, Manager, State, Window, WindowEvent};
 pub struct LastDrops(Mutex<HashMap<String, Vec<PathBuf>>>, Mutex<HashMap<String, Vec<(String, PathBuf)>>>);
 
 pub const IDS_PER_WINDOW: usize = 256;
+pub const READ_LIMIT: u64 = 100 * 1024 * 1024;
 /// The refusal of a path that the main side did not hand out.
 pub const NOT_GRANTED: &str = "File not granted. Drop or choose the file again.";
 
@@ -128,32 +129,75 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
-/// For each asked path, true when it is a folder (a link to a folder counts as a folder, as in a file drop of the
-/// Electron app). Every asked path must be a path of `dropped`.
-pub fn kinds(dropped: &[PathBuf], asked: &[String]) -> Result<Vec<bool>, String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Entry {
+    pub folder: bool,
+    pub size: Option<u64>,
+}
+
+fn dropped_path<'a>(dropped: &[PathBuf], asked: &'a str) -> Result<&'a Path, String> {
+    let path = Path::new(asked);
+    if dropped.iter().any(|dropped| dropped == path) {
+        Ok(path)
+    } else {
+        Err(format!("{} is not a path of the last drop on this window.", path.display()))
+    }
+}
+
+/// For each asked path, if it is a folder (a link to a folder counts as a folder, as in a file drop of the Electron
+/// app) and the size of a file (`None` when it cannot be read). Every asked path must be a path of `dropped`.
+pub fn entries(dropped: &[PathBuf], asked: &[String]) -> Result<Vec<Entry>, String> {
     asked
         .iter()
         .map(|path| {
-            let path = Path::new(path);
-            if dropped.iter().any(|dropped| dropped == path) {
-                Ok(path.is_dir())
-            } else {
-                Err(format!("{} is not a path of the last drop on this window.", path.display()))
-            }
+            let found = std::fs::metadata(dropped_path(dropped, path)?).ok();
+            Ok(Entry {
+                folder: found.as_ref().is_some_and(std::fs::Metadata::is_dir),
+                size: found.filter(std::fs::Metadata::is_file).map(|file| file.len()),
+            })
         })
         .collect()
 }
 
-/// `shell_drop_path_kinds {paths}` -> `[bool]` (true: a folder), for paths of the last native drop on the calling
-/// window only.
+pub fn read(dropped: &[PathBuf], asked: &str) -> Result<Vec<u8>, String> {
+    let path = dropped_path(dropped, asked)?;
+    let refused = |reason: String| format!("{}: {reason}", path.display());
+    let found = std::fs::metadata(path).map_err(|error| refused(error.to_string()))?;
+    if !found.is_file() {
+        return Err(refused("not a file".into()));
+    }
+    let mut bytes = Vec::new();
+    if found.len() <= READ_LIMIT {
+        let file = std::fs::File::open(path).map_err(|error| refused(error.to_string()))?;
+        file.take(READ_LIMIT + 1).read_to_end(&mut bytes).map_err(|error| refused(error.to_string()))?;
+    }
+    if found.len().max(bytes.len() as u64) > READ_LIMIT {
+        return Err(refused(format!("over {READ_LIMIT} bytes")));
+    }
+    Ok(bytes)
+}
+
+/// `shell_drop_entries {paths}` -> `[{folder, size}]`, for paths of the last native drop on the calling window only.
 #[tauri::command]
-pub async fn shell_drop_path_kinds(
+pub async fn shell_drop_entries(
     webview: tauri::Webview,
     drops: State<'_, LastDrops>,
     paths: Vec<String>,
-) -> Result<Vec<bool>, String> {
+) -> Result<Vec<Entry>, String> {
     let dropped = drops.paths(webview.label());
-    tauri::async_runtime::spawn_blocking(move || kinds(&dropped, &paths)).await.map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || entries(&dropped, &paths)).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn shell_drop_read(
+    webview: tauri::Webview,
+    drops: State<'_, LastDrops>,
+    path: String,
+) -> Result<tauri::ipc::Response, String> {
+    let dropped = drops.paths(webview.label());
+    let bytes =
+        tauri::async_runtime::spawn_blocking(move || read(&dropped, &path)).await.map_err(|error| error.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 /// `shell_drop_mint {paths}` -> `[id]`: a file id for each path of the last native drop on the calling window (W-17).
@@ -184,21 +228,37 @@ mod tests {
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(&file, "x").unwrap();
         let dropped = vec![folder.clone(), file.clone()];
-        assert_eq!(kinds(&dropped, &[text(&folder), text(&file)]), Ok(vec![true, false]));
-        assert_eq!(kinds(&dropped, &[text(&file)]), Ok(vec![false]));
-        assert_eq!(kinds(&dropped, &[]), Ok(vec![]));
+        let (is_folder, is_file) = (Entry { folder: true, size: None }, Entry { folder: false, size: Some(1) });
+        assert_eq!(entries(&dropped, &[text(&folder), text(&file)]), Ok(vec![is_folder, is_file]));
+        assert_eq!(entries(&dropped, &[text(&file)]), Ok(vec![is_file]));
+        assert_eq!(entries(&dropped, &[]), Ok(vec![]));
         // A dropped path that is gone since: not a folder.
         std::fs::remove_dir(&folder).unwrap();
-        assert_eq!(kinds(&dropped, &[text(&folder)]), Ok(vec![false]));
+        assert_eq!(entries(&dropped, &[text(&folder)]), Ok(vec![Entry { folder: false, size: None }]));
+    }
+
+    #[test]
+    fn a_dropped_file_gives_its_content_and_nothing_else_does() {
+        let temp = tempfile::tempdir().unwrap();
+        let [file, big, other] = ["notes.txt", "big.bin", "other.txt"].map(|name| temp.path().join(name));
+        std::fs::write(&file, "hello").unwrap();
+        std::fs::write(&other, "secret").unwrap();
+        std::fs::File::create(&big).unwrap().set_len(READ_LIMIT + 1).unwrap();
+        let dropped = vec![file.clone(), big.clone(), temp.path().to_path_buf()];
+        assert_eq!(read(&dropped, &text(&file)), Ok(b"hello".to_vec()));
+        assert!(read(&dropped, &text(&other)).unwrap_err().contains("is not a path of the last drop"));
+        assert!(read(&dropped, &text(&big)).unwrap_err().contains("over"));
+        assert!(read(&dropped, &text(temp.path())).unwrap_err().contains("not a file"));
+        assert!(read(&[], &text(&file)).is_err());
     }
 
     #[test]
     fn a_path_that_was_not_dropped_is_refused() {
         let temp = tempfile::tempdir().unwrap();
         let dropped = vec![temp.path().join("a")];
-        let error = kinds(&dropped, &[text(&temp.path().join("a")), text(temp.path())]).unwrap_err();
+        let error = entries(&dropped, &[text(&temp.path().join("a")), text(temp.path())]).unwrap_err();
         assert!(error.contains("is not a path of the last drop"), "{error}");
-        assert!(kinds(&[], &["/".to_owned()]).is_err());
+        assert!(entries(&[], &["/".to_owned()]).is_err());
     }
 
     /// The `[patch.crates-io]` copy is in use: Cargo.lock has the path crate (no registry source), and the copy has the

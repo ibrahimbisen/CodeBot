@@ -239,7 +239,7 @@ import {
   agentErrorDetails,
   claimErrorToast,
   createTurnErrorBanners,
-  isRetryNotice,
+  isQuietNote,
   readableAgentError,
   remoteAgentError,
 } from "../agents/agent-error-text";
@@ -1995,7 +1995,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
         controller.setConversationErrors((current) => ({ ...current, [key]: message }));
         const details = agentErrorDetails(event.message, message);
         const link = event.link;
-        const notice = isRetryNotice(event.message);
+        const notice = isQuietNote(event.message);
         controller.setConversationErrorRuns((current) => {
           if (link || details || notice)
             return {
