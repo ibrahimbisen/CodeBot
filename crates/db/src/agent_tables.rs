@@ -363,10 +363,7 @@ impl AgentTables {
             return Ok(Ok(()));
         }
         create_private_dir(&self.directory).map_err(|error| TablesError(node_fs_message(&error, "mkdir", &self.directory)))?;
-        let sql = format!(
-            "CREATE TABLE IF NOT EXISTS {METADATA_TABLE} (table_name TEXT PRIMARY KEY, owner_agent_id TEXT NOT NULL, created_at TEXT NOT NULL)"
-        );
-        if let Err(message) = self.run(state, Mode::Write, &sql, vec![], true) {
+        if let Err(message) = self.run(state, Mode::Write, &create_metadata(), vec![], true) {
             return Ok(Err(message.message));
         }
         #[cfg(unix)]
@@ -436,6 +433,59 @@ impl AgentTables {
     }
 }
 
+fn create_metadata() -> String {
+    format!(
+        "CREATE TABLE IF NOT EXISTS {METADATA_TABLE} (table_name TEXT PRIMARY KEY, owner_agent_id TEXT NOT NULL, created_at TEXT NOT NULL)"
+    )
+}
+
+/// Copies the tables that `agents` made in the file of `earlier_root` to the file of `shared_root`. A table that is
+/// there already stays as it is, and the earlier file does not change. Gives the names of the copied tables; one that
+/// cannot be copied is left out.
+pub fn copy_tables(earlier_root: &Path, shared_root: &Path, agents: &[String]) -> Result<Vec<String>, String> {
+    let earlier = earlier_root.join(DIRECTORY).join(FILE_NAME);
+    if agents.is_empty() || !earlier.is_file() {
+        return Ok(Vec::new());
+    }
+    let directory = shared_root.join(DIRECTORY);
+    create_private_dir(&directory).map_err(|error| node_fs_message(&error, "mkdir", &directory))?;
+    let copy = || -> rusqlite::Result<Vec<String>> {
+        let db = rusqlite::Connection::open(directory.join(FILE_NAME))?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.pragma_update(None, "foreign_keys", false)?;
+        db.execute("ATTACH DATABASE ? AS earlier", [earlier.to_string_lossy()])?;
+        db.execute_batch(&create_metadata())?;
+        let names: Vec<String> = db
+            .prepare(&format!(
+                "SELECT table_name FROM earlier.{METADATA_TABLE} WHERE owner_agent_id IN (SELECT value FROM json_each(?)) AND table_name NOT IN (SELECT name FROM main.sqlite_master WHERE type = 'table') ORDER BY table_name"
+            ))?
+            .query_map([Value::from(agents.to_vec()).to_string()], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(names.into_iter().filter(|name| copy_table(&db, name).is_ok()).collect())
+    };
+    copy().map_err(|error| error.to_string())
+}
+
+/// The table, its rows, its indexes and triggers, and its owner.
+fn copy_table(db: &rusqlite::Connection, name: &str) -> rusqlite::Result<()> {
+    let texts = |sql: &str| -> rusqlite::Result<Vec<String>> {
+        db.prepare(sql)?.query_map([name], |row| row.get(0))?.collect()
+    };
+    let made = texts("SELECT sql FROM earlier.sqlite_master WHERE tbl_name = ? AND sql IS NOT NULL ORDER BY type <> 'table', type <> 'index'")?;
+    let columns = texts("SELECT name FROM pragma_table_xinfo(?, 'earlier') WHERE hidden = 0")?;
+    let columns = columns.iter().map(|column| format!("\"{}\"", quote(column))).collect::<Vec<_>>().join(", ");
+    let table = quote(name);
+    let work = db.unchecked_transaction()?;
+    let (create, others) = made.split_first().ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    work.execute_batch(create)?;
+    work.execute_batch(&format!("INSERT INTO main.\"{table}\" ({columns}) SELECT {columns} FROM earlier.\"{table}\""))?;
+    for statement in others {
+        work.execute_batch(statement)?;
+    }
+    work.execute(&format!("INSERT INTO main.{METADATA_TABLE} SELECT * FROM earlier.{METADATA_TABLE} WHERE table_name = ?"), [name])?;
+    work.commit()
+}
+
 /// `String(value)` of a result cell.
 fn js_string(value: Option<&Value>) -> String {
     match value {
@@ -466,6 +516,7 @@ fn create_private_dir(directory: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn agent_write(tables: &AgentTables, sql: &str, parameters: Vec<Param>) {
         let mut state = tables.lock();
@@ -556,6 +607,33 @@ mod tests {
         tables.execute("ada", "ALTER TABLE plants RENAME TO trees", vec![], Some(SchemaChange::Alter)).expect("run").expect("renamed");
         let listed = tables.list().expect("list").expect("tables");
         assert_eq!((listed[0].name.as_str(), listed[0].owner_agent_id.as_deref()), ("trees", Some("ada")));
+    }
+
+    #[test]
+    fn the_tables_of_some_agents_are_copied_to_another_file() {
+        let root = tempfile::tempdir().expect("temp");
+        let (earlier, own) = (root.path().join("a"), root.path().join("b"));
+        let first = AgentTables::new(&earlier);
+        let make = |tables: &AgentTables, agent: &str, sql: &str| {
+            tables.execute(agent, sql, vec![], Some(SchemaChange::Create)).expect("run").expect("made")
+        };
+        let add = |tables: &AgentTables, agent: &str, sql: &str| tables.execute(agent, sql, vec![], None).expect("run").expect("added");
+        make(&first, "ada", "CREATE TABLE \"plant list\" (id INTEGER PRIMARY KEY, name TEXT, long INTEGER AS (length(name)))");
+        make(&first, "ada", "CREATE UNIQUE INDEX one_name ON \"plant list\" (name)");
+        add(&first, "ada", "INSERT INTO \"plant list\" (id, name) VALUES (7, 'Rose'), (9, 'Fern')");
+        make(&first, "bo", "CREATE TABLE salaries (amount INTEGER)");
+        make(&first, "ada", "CREATE TABLE trees (name TEXT)");
+        let second = AgentTables::new(&own);
+        make(&second, "ada", "CREATE TABLE trees (name TEXT, height INTEGER)");
+        assert_eq!(copy_tables(&earlier, &own, &["ada".into()]), Ok(vec!["plant list".to_string()]));
+        let rows = second.query("SELECT id, name, long FROM \"plant list\" ORDER BY id", vec![]).expect("run").expect("rows");
+        assert_eq!(json!(rows.rows), json!([[7, "Rose", 4], [9, "Fern", 4]]));
+        let twice = second.execute("ada", "INSERT INTO \"plant list\" (name) VALUES ('Rose')", vec![], None);
+        assert!(twice.expect("run").is_err(), "the index came along");
+        let listed: Vec<_> = second.list_shared().expect("list").into_iter().map(|table| (table.name, table.owner_agent_id)).collect();
+        assert_eq!(listed, [("plant list".to_string(), Some("ada".to_string())), ("trees".into(), Some("ada".into()))]);
+        assert_eq!(first.list_shared().expect("list").len(), 3);
+        assert_eq!(copy_tables(&root.path().join("none"), &own, &["ada".into()]), Ok(vec![]));
     }
 
     #[test]

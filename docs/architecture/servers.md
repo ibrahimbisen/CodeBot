@@ -2193,6 +2193,11 @@ the server as a joined server with `thisComputer: true`. `kind` stays `"remote"`
   item when `CLAUDE_CONFIG_DIR` is set. A server without the folder, made by an earlier build, keeps
   the shared homes (`~/.claude`, `~/.codex` and `~/.grok`): a new home would remove its sign-in and the
   Claude session files that its agents resume from. An earlier build ignores the folder.
+- **Folder and programs.** `LocalServerChild` (`crates/app-services/src/parent.rs`) gives the child its agent root and
+  the folder of the provider programs that the desktop app downloaded. Up to 0.81.35 the Rust child did not use them: its
+  agents and the files of its chats were in `~/CodeBot`, the folder of the first server. The child still reads and
+  removes the files there (`AttachmentFiles::with_earlier`), and copies the data tables of its agents to its own folder
+  one time (`codebot-own-tables-v1` in its user data). The folder of an agent that exists already stays where it is.
 - **Delete.** The desktop stops the child, removes the entry, and moves both folders to the trash
   with `shell.trashItem`. It never deletes them.
 - **Rename.** The `host-admin` identity route, as on any joined server that the user owns. The child has

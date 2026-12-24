@@ -91,7 +91,10 @@ fn storage(context: &Context) -> Arc<Storage> {
     context.shared(|context| {
         let store = Arc::new(library::Store::new(&context.user_data));
         let sources = usage::Sources {
-            roots: usage::Roots::for_app(&context.user_data, &super::agent::codebot_folder(context)),
+            roots: usage::Roots {
+                runtimes: Some(super::provider_admin::runtime_root(context)),
+                ..usage::Roots::for_app(&context.user_data, &super::agent::codebot_folder(context))
+            },
             db: usage::Sources::app_db(Arc::clone(&context.db)),
             services: context.services.clone(),
         };

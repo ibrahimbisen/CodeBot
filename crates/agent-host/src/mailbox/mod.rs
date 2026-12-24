@@ -57,7 +57,11 @@ impl Mailbox {
     /// The mailbox of `user_data` (drafts in `<userData>/attachment-drafts`, the state file
     /// `<userData>/mailbox.json` for the legacy import), with the transfers of `shared_root` (`<shared>/Transfers`).
     pub fn new(user_data: &Path, shared_root: &Path, db: StoreDb) -> Self {
-        let files = AttachmentFiles::new(user_data, shared_root);
+        Self::with_files(user_data, AttachmentFiles::new(user_data, shared_root), db)
+    }
+
+    /// The same with these attachment folders.
+    pub fn with_files(user_data: &Path, files: AttachmentFiles, db: StoreDb) -> Self {
         Self { store: Mutex::new(MailboxStore::new(files.clone(), user_data, db)), files, task_open: RwLock::new(None), sync: sync::SyncState::default(),
             queue: queue_controls::QueueState::default(),
         }

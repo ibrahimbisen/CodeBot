@@ -62,6 +62,9 @@ pub struct HostHooks {
     /// The provider settings at the start (`offProviders`, `installedCliProviders`, the preferred provider and model,
     /// the request timeouts) of the provider runtime.
     pub providers: crate::providers::runtime::ProviderRuntimeOptions,
+    /// The folder of the agents and of their shared files when it is not `<home>/CodeBot`: a server on this computer has
+    /// a folder of its own. The files of messages that it sent from `<home>/CodeBot` stay readable.
+    pub codebot_folder: Option<PathBuf>,
     /// The app's host: the first renderer call of an agent channel starts the service ([`crate::startup::start`], the
     /// `agentInitialization.start()` of the app's launch). False in tests: nothing starts the providers by itself.
     pub start_on_first_call: bool,
@@ -73,6 +76,7 @@ impl Default for HostHooks {
             close_chat_notifications: Box::new(|_, _| {}),
             owner_member_id: Box::new(|| None),
             providers: crate::providers::runtime::ProviderRuntimeOptions::default(),
+            codebot_folder: None,
             start_on_first_call: false,
         }
     }
@@ -238,15 +242,18 @@ impl AgentHost {
         let thread = AgentThread::start();
         let sink = Arc::clone(&events);
         thread.spawn(move || send_agent_events(sent, sink));
+        let home_folder = config.home.join("CodeBot");
+        let own_folder = hooks.codebot_folder.clone().filter(|folder| *folder != home_folder);
+        let earlier_files = own_folder.is_some().then(|| home_folder.join("Shared"));
         let store = Arc::new(crate::store::AgentStore::new(crate::store::StoreConfig {
             user_data: config.user_data.clone(),
-            codebot_root: config.home.join("CodeBot"),
+            codebot_root: own_folder.unwrap_or(home_folder),
             app_version: config.app_version.clone(),
             db: Arc::clone(&config.db),
         }));
-        let mailbox = crate::mailbox::Mailbox::new(
+        let mailbox = crate::mailbox::Mailbox::with_files(
             &config.user_data,
-            store.shared_root(),
+            crate::mailbox::AttachmentFiles::new(&config.user_data, store.shared_root()).with_earlier(earlier_files.as_deref()),
             crate::store::StoreDb::new(Arc::clone(&config.db), &config.user_data, &config.app_version),
         );
         let step_details = crate::step_details::StepDetails::new(&config.user_data);

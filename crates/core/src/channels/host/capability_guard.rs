@@ -171,11 +171,7 @@ fn advertised() -> BTreeSet<String> {
         codebot_host::remote_screen::CAPABILITY,
         codebot_host::remote_screen::SETUP_CAPABILITY,
     ];
-    // The provider accounts are served when the shell gives the host its browser.
-    let with_browser = codebot_host::api_routes::browser::CAPABILITIES
-        .iter()
-        .chain(codebot_host::api_routes::provider_accounts::CAPABILITIES.iter());
-    names.extend(shell.iter().chain(with_browser).map(|name| (*name).to_owned()));
+    names.extend(shell.iter().chain(&codebot_host::api_routes::browser::CAPABILITIES).map(|name| (*name).to_owned()));
     names
 }
 
