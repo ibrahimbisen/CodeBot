@@ -263,6 +263,7 @@ fn body_limit(path: &str) -> usize {
     }
 }
 
+/// One request. Its work goes on to the end when the client does not wait for the answer, as in Node.
 async fn serve(
     State(handler): State<Arc<dyn Handler>>,
     ConnectInfo(address): ConnectInfo<SocketAddr>,
@@ -296,7 +297,8 @@ async fn serve(
         remote_address: address.ip().to_string(),
         upgrade,
     };
-    let answer = handler.handle(request).await;
+    let failed = HttpResponse { status: 500, headers: Vec::new(), body: Vec::new(), accept: None };
+    let answer = tokio::spawn(handler.handle(request)).await.unwrap_or(failed);
     if let Some(accept) = answer.accept {
         return match (on_upgrade, socket_key) {
             (Some(on_upgrade), Some(accept_key)) => open_socket(on_upgrade, accept_key, accept),

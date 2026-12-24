@@ -163,3 +163,5 @@
   away after one second.
 - You can bring agents from another app, and from Hermes, to a joined computer. Before, the page "Import" was missing
   there.
+- A request to a second server on your computer goes on to its end when it takes longer than CodeBot waits for the
+  answer. Before, the server stopped in the middle of the work.
