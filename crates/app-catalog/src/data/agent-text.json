@@ -21,7 +21,10 @@
   "error.import.exportClosed": "The export is no longer open. Choose it again.",
   "error.import.fileRenamed": "{name}: {file} already exists, so this copy is saved as {saved}.",
   "error.import.fileSkipped": "{name}: the file {file} is skipped. {reason}",
-  "error.import.foldersSkipped": "{number} files in .git and node_modules folders are left out. A tool can make them again.",
+  "error.import.foldersSkipped": {
+    "one": "{count} file in .git and node_modules folders is left out. A tool can make it again.",
+    "other": "{count} files in .git and node_modules folders are left out. A tool can make them again."
+  },
   "error.import.hermesClosed": "The Hermes profiles are no longer open. Read them again.",
   "error.import.hermesLinkNotSaved": "{name}: CodeBot could not save which agent came from this profile, so the next import adds it as a new agent.",
   "error.import.hermesNoProfiles": "This folder has no Hermes profiles. Choose the Hermes folder, which holds config.yaml or SOUL.md.",
@@ -35,12 +38,15 @@
   "error.import.manifestMissing": "The export must contain {manifest}.",
   "error.import.manifestNotJson": "{manifest} is not valid JSON.",
   "error.import.membersLeftOut": "{name}: members that are not agents in this export are left out.",
-  "error.import.memoriesSkipped": "{name}: {skipped} memories are skipped because they are empty or longer than {limit} characters.",
+  "error.import.memoriesSkipped": {
+    "one": "{name}: {count} memory is skipped because it is empty or longer than {limit} characters.",
+    "other": "{name}: {count} memories are skipped because they are empty or longer than {limit} characters."
+  },
   "error.import.memoryLimit": "{name}: only the first {limit} memories are imported.",
   "error.import.newerExportSkill": "This export was made by a newer export skill. Update CodeBot and try again.",
   "error.import.noAgents": "The export contains no agents.",
   "error.import.noMembersImported": "None of its agents were imported.",
-  "error.import.notAgentExport": "{manifest} is not an CodeBot agent export.",
+  "error.import.notAgentExport": "{manifest} is not a CodeBot agent export.",
   "error.import.remoteExpandedTooLarge": "The export must expand to under 500 MB and {limit} files.",
   "error.import.remoteZipTooLarge": "To import into a joined server, the export must be a .zip under 100 MB.",
   "error.import.remoteZipTooLargeOldHost": "This server accepts an export of up to 100 MB. Update CodeBot on the server to import a larger export.",
@@ -68,8 +74,14 @@
   },
   "error.import.transferCustomAgentCommand": "{name}: custom agents are not imported, because they run a command. Check the command \"{command}\" and add the agent again in Settings.",
   "error.import.transferEmpty": "The file contains no agents and no settings.",
-  "error.import.transferFilesGone": "{number} files were deleted while the export ran, so they are not in the file.",
-  "error.import.transferFolders": "{name}: it used {number} folders outside its workspace. Add them again in its settings, in Folders.",
+  "error.import.transferFilesGone": {
+    "one": "{count} file was deleted while the export ran, so it is not in the transfer file.",
+    "other": "{count} files were deleted while the export ran, so they are not in the transfer file."
+  },
+  "error.import.transferFolders": {
+    "one": "{name}: it used {count} folder outside its workspace. Add it again in its settings, in Folders.",
+    "other": "{name}: it used {count} folders outside its workspace. Add them again in its settings, in Folders."
+  },
   "error.import.transferGroupChatStays": "The group chat “{name}” is private to its people, so it is not in the file.",
   "error.import.transferHistorySkipped": "{name}: the chat history in the file is invalid, so it is not imported.",
   "error.import.transferLocalScripts": "{name}: “Local scripts” was on for this agent. Turn it on again in its settings if you trust the file.",
@@ -81,7 +93,7 @@
   "error.import.transferModelMissing": "{name}: the model \"{model}\" is not available here yet, so the agent uses the default model. Choose the model again when its provider is ready.",
   "error.import.transferNewer": "A newer version of CodeBot made this file. Update CodeBot and try again.",
   "error.import.transferNoSpace": "There is not enough free disk space on the server for this transfer file.",
-  "error.import.transferNotFile": "This file is not an CodeBot transfer file.",
+  "error.import.transferNotFile": "This file is not a CodeBot transfer file.",
   "error.import.transferPartInvalid": "Part of the transfer file did not arrive correctly. Try again.",
   "error.import.transferPartSkipped": "Some parts of the file could not be imported. The other parts are on this server, so do not import the file again.",
   "error.import.transferPartsClosed": "The transfer with the server stopped. Try again.",
@@ -96,7 +108,10 @@
   },
   "error.import.transferSettingSkipped": "{name} is not imported. {reason}",
   "error.import.transferSettingsInvalid": "The app settings in the file are invalid, so they are not imported.",
-  "error.import.transferSharedKept": "{number} files in the Shared folder are already here, so they are kept as they are.",
+  "error.import.transferSharedKept": {
+    "one": "{count} file in the Shared folder is already here, so it is kept as it is.",
+    "other": "{count} files in the Shared folder are already here, so they are kept as they are."
+  },
   "error.import.transferSharedSkillExists": "A shared skill with this name and other files is already on this server.",
   "error.import.transferSharedSkillsNotAdded": "The shared skills in the file could not be added to this server.",
   "error.import.transferSharedSkillsSkipped": "The shared skills could not be read, so they are not in the file.",

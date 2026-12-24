@@ -75,7 +75,7 @@ const GENERATE_CODE_STEP: DownloadStep = {
 };
 const PHONE_NOTES = [
   "Your chats and files stay on the computer that runs your agents. The phone connects to it over an encrypted connection, directly between your devices when it can, and no cloud stores your chats or files.",
-  "You set up no VPN or tunnel. Remote access needs an CodeBot account.",
+  "You set up no VPN or tunnel. Remote access needs a CodeBot account.",
   "The computer must be on and running CodeBot for the phone to reach your agents.",
   "To remove a phone, open Settings, then Mobile Connect, on the computer and disconnect it. Its access stops at once.",
 ];

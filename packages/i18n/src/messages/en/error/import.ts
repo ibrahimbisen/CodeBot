@@ -2,7 +2,7 @@ import { defineMessages } from "../../../message";
 
 export const messages = defineMessages("error.import", {
   "error.import.manifestNotJson": "{manifest} is not valid JSON.",
-  "error.import.notAgentExport": "{manifest} is not an CodeBot agent export.",
+  "error.import.notAgentExport": "{manifest} is not a CodeBot agent export.",
   "error.import.newerExportSkill": "This export was made by a newer export skill. Update CodeBot and try again.",
   "error.import.noAgents": "The export contains no agents.",
   "error.import.tooManyAgents": "The export contains more than {limit} agents.",
@@ -13,8 +13,10 @@ export const messages = defineMessages("error.import", {
   "error.import.routineLimit": "{name}: only the first {limit} routines are imported.",
   "error.import.routineInvalid":
     '{name}: routine "{routine}" is skipped because its name, text, or schedule is invalid.',
-  "error.import.memoriesSkipped":
-    "{name}: {skipped} memories are skipped because they are empty or longer than {limit} characters.",
+  "error.import.memoriesSkipped": {
+    one: "{name}: {count} memory is skipped because it is empty or longer than {limit} characters.",
+    other: "{name}: {count} memories are skipped because they are empty or longer than {limit} characters.",
+  },
   "error.import.memoryLimit": "{name}: only the first {limit} memories are imported.",
   "error.import.manifestMissing": "The export must contain {manifest}.",
   "error.import.skillFolderMissing": "{name}: the skill folder {skill} has no SKILL.md.",
@@ -38,8 +40,10 @@ export const messages = defineMessages("error.import", {
   "error.import.zipInvalid":
     "The selected file is not a valid .zip. If Grok Bot is still saving it, wait and choose it again.",
   "error.import.entryDamaged": "The file is damaged in the export.",
-  "error.import.foldersSkipped":
-    "{number} files in .git and node_modules folders are left out. A tool can make them again.",
+  "error.import.foldersSkipped": {
+    one: "{count} file in .git and node_modules folders is left out. A tool can make it again.",
+    other: "{count} files in .git and node_modules folders are left out. A tool can make them again.",
+  },
   "error.import.empty": "The export is empty.",
   "error.import.remoteZipTooLarge": "To import into a joined server, the export must be a .zip under 100 MB.",
   "error.import.hostBusy": "The server is reading other exports. Try again in a few minutes.",
@@ -64,7 +68,7 @@ export const messages = defineMessages("error.import", {
     "{name}: CodeBot could not save which agent came from this profile, so the next import adds it as a new agent.",
   "error.import.transferRemoteTooLarge":
     "A transfer file for a joined server must be under 100 MB. Turn off workspace files, or export fewer agents.",
-  "error.import.transferNotFile": "This file is not an CodeBot transfer file.",
+  "error.import.transferNotFile": "This file is not a CodeBot transfer file.",
   "error.import.transferNewer": "A newer version of CodeBot made this file. Update CodeBot and try again.",
   "error.import.transferEmpty": "The file contains no agents and no settings.",
   "error.import.transferTooLarge":
@@ -94,15 +98,20 @@ export const messages = defineMessages("error.import", {
     '{name}: custom agents are not imported, because they run a command. Check the command "{command}" and add the agent again in Settings.',
   "error.import.transferSkillLimit":
     "{name}: only the first {limit} of its {total} skills are in the file, because an agent can have {limit} skills.",
-  "error.import.transferFilesGone": "{number} files were deleted while the export ran, so they are not in the file.",
+  "error.import.transferFilesGone": {
+    one: "{count} file was deleted while the export ran, so it is not in the transfer file.",
+    other: "{count} files were deleted while the export ran, so they are not in the transfer file.",
+  },
   "error.import.transferProviderKey": "{name}: enter its API key again in Settings.",
   "error.import.transferAgentEnv": "{name}: enter the values of {names} again in Settings.",
   "error.import.transferMcpValues":
     "{name}: the MCP server is added turned off. Check its command, enter its values and full address again, and turn it on in Marketplace, Apps.",
   "error.import.transferValuesCleared":
     "{name}: values that can hold a secret were removed from its arguments or address. Enter them again in Settings.",
-  "error.import.transferSharedKept":
-    "{number} files in the Shared folder are already here, so they are kept as they are.",
+  "error.import.transferSharedKept": {
+    one: "{count} file in the Shared folder is already here, so it is kept as it is.",
+    other: "{count} files in the Shared folder are already here, so they are kept as they are.",
+  },
   "error.import.transferPartSkipped":
     "Some parts of the file could not be imported. The other parts are on this server, so do not import the file again.",
   "error.import.transferChannelInvalid": "Channel {number} in the file is invalid, so it is skipped.",
@@ -131,8 +140,10 @@ export const messages = defineMessages("error.import", {
     "{name}: “Agent starts new chats” was on for this agent. Turn it on again in its settings if you trust the file.",
   "error.import.transferAlwaysAllow":
     "{name}: you always allowed this agent on the other computer. Here it asks first until you allow it again.",
-  "error.import.transferFolders":
-    "{name}: it used {number} folders outside its workspace. Add them again in its settings, in Folders.",
+  "error.import.transferFolders": {
+    one: "{name}: it used {count} folder outside its workspace. Add it again in its settings, in Folders.",
+    other: "{name}: it used {count} folders outside its workspace. Add them again in its settings, in Folders.",
+  },
   "error.import.transferPartsClosed": "The transfer with the server stopped. Try again.",
   "error.import.transferPartInvalid": "Part of the transfer file did not arrive correctly. Try again.",
   "error.import.transferStepFailed": "This server did not save it.",

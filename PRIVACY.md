@@ -52,7 +52,7 @@ save, through the encrypted host connection, and do not keep it.
 An owner or admin of a joined server can also share the internet connection of their own computer
 with that server. While their desktop app is open and sharing is on, the pages of the profiles that
 use that computer go through it: the sites see the address of that computer, and the bytes go
-through the encrypted host connection, through an CodeBot TURN relay when no direct path exists.
+through the encrypted host connection, through a CodeBot TURN relay when no direct path exists.
 The computer connects only to public internet addresses, so the server cannot reach its local
 network. Neither computer logs the sites or the bytes. Stop sharing, or a closed app, stops it.
 To show each server's state, the browser also keeps a status connection to each host of the account
@@ -535,7 +535,7 @@ written. For the report, the phone also masks:
 - each server ID, which becomes `server-1`, `server-2`;
 - each network address, which keeps only its kind (`[private-ip]`, `[shared-ip]`, `[public-ip]`,
   `[ipv6]`);
-- each host name that is not an CodeBot service (`codebot.example`), which becomes `[host]`;
+- each host name that is not a CodeBot service (`codebot.example`), which becomes `[host]`;
 - each record ID and hash, which becomes `[id]`, and the name of a user folder.
 
 The message of an error is free text, so it can still hold a word that these rules do not know. The
@@ -676,7 +676,7 @@ provider's token endpoint. From the ID token, it uses only the subject ID and th
 a production account service, a test also asks Cloudflare DNS over HTTPS (`cloudflare-dns.com`) for
 the TXT record `_codebot.<domain>` of each domain.
 
-A person who signs in this way gets an CodeBot account for the email address, or the account that
+A person who signs in this way gets a CodeBot account for the email address, or the account that
 already has it, and joins the server as a member with no invitation, while the server has a free
 seat. A person whom the owner removed, or who left, stays out.
 
@@ -877,7 +877,7 @@ no review reads are deleted after 30 days. Turning the setting off deletes all r
   The log redactor can retain values in memory until exit to mask later messages.
   The Bitwarden CLI keeps its own encrypted vault cache. CodeBot reads login items in the folder
   `Shared with CodeBot`. Agents receive item ids, titles, and usernames; passwords and authenticator
-  codes go through the main process to the browser page. This folder is an CodeBot access rule;
+  codes go through the main process to the browser page. This folder is a CodeBot access rule;
   the CLI session key can decrypt the wider vault. Use a separate Bitwarden account if you need
   the password manager itself to enforce that separation.
   An owner or admin of a joined server can connect that server's Bitwarden or Vaultwarden in
@@ -1001,7 +1001,7 @@ no review reads are deleted after 30 days. Turning the setting off deletes all r
   today and of the previous day for the daily analytics summary and the diagnostics export.
 - `~/Library/Application Support/CodeBot/logs/stall-profiles.ndjson` holds one line for a minute in
   which the main process froze for 2 seconds or more, twice in a row: the functions of CodeBot's code
-  that used the time, and their callers. A line holds function names, the file name of an CodeBot
+  that used the time, and their callers. A line holds function names, the file name of a CodeBot
   file, package names and Node module names. It holds no directories, arguments, values, queries or
   text of the user. It is kept to two files of 256 KB each. The five heaviest functions of a line
   also go out as one product analytics event, at most once in 6 hours.
@@ -1052,10 +1052,10 @@ Desktop media and input use a separate WebRTC connection. The media is the host'
 sound that the host plays; the viewer can mute the sound. A paste in the Remote Desktop viewer
 sends the member's clipboard text to the host, which puts it on the host's clipboard. The live browser view sends compressed
 images of the host's browser tab, and the watching member's pointer and key input, through the
-desktop DataChannel of the Team API connection. ICE uses a direct peer-to-peer path when possible. If a direct path is not possible, encrypted WebRTC traffic uses an CodeBot coturn relay. So that two computers on one network find each other,
+desktop DataChannel of the Team API connection. ICE uses a direct peer-to-peer path when possible. If a direct path is not possible, encrypted WebRTC traffic uses a CodeBot coturn relay. So that two computers on one network find each other,
 the ICE messages also carry the private network address of the computer (such as `192.168.1.20`).
 When the owner selects **Private network** in Settings › Mobile Connect, the host gets no STUN or
-TURN server, so no WebRTC traffic goes through an CodeBot relay. Team API connections then use only
+TURN server, so no WebRTC traffic goes through a CodeBot relay. Team API connections then use only
 addresses on a private network, such as the Wi-Fi or a Tailscale tailnet. The desktop media
 connection gets the same empty server list for each new stream, so it also uses only a direct path,
 which can be a public IPv6 address of the computer. Sign-in and Signal messages do not change.
@@ -1505,7 +1505,7 @@ Higgsfield's `balance` tool, which spends no credits. It shows the number only i
 each member of a joined server who can use workflows can see it. Higgsfield's own privacy policy
 covers what Higgsfield keeps.
 
-A step with an CodeBot model uses CodeBot credits. When the computer is signed in to an CodeBot
+A step with a CodeBot model uses CodeBot credits. When the computer is signed in to a CodeBot
 account, the credits of that account pay; a server pays with its own credits. The computer sends the
 prompt, the model, the size settings and the input pictures to the account service
 (`codebot.example`). The account service holds the credits, sends the same values through CodeBot's
@@ -1759,7 +1759,7 @@ the message until the server connects again.
 ## Agent access
 
 Agents currently use `danger-full-access` with `approvalPolicy: never`. They can read and modify local
-files, run programs, use the network, and control the embedded browser without an CodeBot confirmation
+files, run programs, use the network, and control the embedded browser without a CodeBot confirmation
 dialog. This is an explicit product behavior, not a host security boundary. Keep backups and do not
 give an agent a task you would not allow a local command-line tool to perform.
 
@@ -1824,7 +1824,7 @@ prompt, the current profile draft (when present), and available sidebar section
 names and identifiers to the selected AI provider through its local CLI. This
 request does not include conversation history, saved memories, or workspace files.
 The draft is reviewed before CodeBot saves it; generating a draft does not create
-an CodeBot conversation or change an existing agent. The provider's own data and
+a CodeBot conversation or change an existing agent. The provider's own data and
 CLI retention policies still apply.
 
 When you change an agent's provider, the new provider receives the chat history with its first
@@ -2342,7 +2342,7 @@ this computer. No report queue is kept in a file or in IndexedDB.
 
 ### Remote host release checks
 
-When a server administrator checks an CodeBot release, the host requests the public stable
+When a server administrator checks a CodeBot release, the host requests the public stable
 release manifest from GitHub for its operating system and architecture. The request includes no
 account data, chats, files, commands, or credentials. GitHub receives the host IP address as part
 of the connection. Connected administrators receive the installed version, release version,

@@ -26,9 +26,9 @@ export const messages = defineMessages("routine", {
   "routine.summary.weeklySentence": "On {weekday} at {time}",
   "routine.summary.monthly": "day {day} of every month at {time}",
   "routine.summary.monthlySentence": "On day {day} of every month at {time}",
-  "routine.summary.intervalMinutes": "Every {amount} minutes",
-  "routine.summary.intervalHours": "Every {amount} hours",
-  "routine.summary.intervalDays": "Every {amount} days",
+  "routine.summary.intervalMinutes": { one: "Every minute", other: "Every {count} minutes" },
+  "routine.summary.intervalHours": { one: "Every hour", other: "Every {count} hours" },
+  "routine.summary.intervalDays": { one: "Every day", other: "Every {count} days" },
   "routine.summary.advanced": "Advanced schedule",
   "routine.summary.cron": "Cron {expression}",
 

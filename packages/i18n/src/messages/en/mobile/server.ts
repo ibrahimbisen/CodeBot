@@ -203,7 +203,7 @@ export const messages = defineMessages("mobile.server", {
   "mobile.server.local.unsupported": "Update CodeBot on this computer to create a server here.",
   "mobile.server.local.deleteOffline":
     "Only the computer of this server can delete it. Open CodeBot on that computer, then try again.",
-  "mobile.server.scan.notInvitation": "This QR code is not an CodeBot invitation.",
+  "mobile.server.scan.notInvitation": "This QR code is not a CodeBot invitation.",
   "mobile.server.scan.title": "Scan invitation",
   "mobile.server.role.owner": "owner",
   "mobile.server.role.admin": "admin",

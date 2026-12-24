@@ -30,7 +30,7 @@ export interface ProviderPage {
 const CODEBOT_PHONE_ADD: ProviderAdd = {
   icon: "phone",
   title: "Your agents on your phone",
-  text: "The CodeBot apps for iPhone and Android connect to the computer that runs your agents, over an encrypted connection, with no VPN. Remote access needs an CodeBot account.",
+  text: "The CodeBot apps for iPhone and Android connect to the computer that runs your agents, over an encrypted connection, with no VPN. Remote access needs a CodeBot account.",
 };
 
 export const CODEBOT_ADDS: readonly ProviderAdd[] = [

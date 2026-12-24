@@ -59,6 +59,7 @@ export function ExplorerTablePreview(props: { text: string; name: string }): JSX
   const table = createMemo(() => parseExplorerTable(props.text, explorerDelimiter(props.name)));
   const header = () => table().rows[0] ?? [];
   const body = () => table().rows.slice(1);
+  const rowCount = () => Math.max(0, table().rows.length - 1);
   return (
     <div class="explorer-table-preview">
       <Show
@@ -93,8 +94,11 @@ export function ExplorerTablePreview(props: { text: string; name: string }): JSX
         </div>
         <p class="explorer-preview-footer">
           {t("explorer.preview.tableSize", {
-            rows: format.number(Math.max(0, table().rows.length - 1)),
-            columns: format.number(table().columns),
+            rows: t("explorer.preview.tableRows", { count: rowCount(), number: format.number(rowCount()) }),
+            columns: t("explorer.preview.tableColumns", {
+              count: table().columns,
+              number: format.number(table().columns),
+            }),
           })}
           <Show when={table().truncatedRows || table().truncatedColumns}>
             {` ${t("explorer.preview.tableTruncated")}`}
