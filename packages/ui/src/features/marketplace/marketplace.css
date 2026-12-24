@@ -1367,7 +1367,6 @@ html:active-view-transition-type(marketplace-group) [data-marketplace-shared] .m
   border: 1px solid var(--codebot-border);
   border-radius: var(--codebot-radius-lg);
   background: var(--codebot-bg-control);
-  overflow: hidden;
 }
 
 .ui-confirm-dialog-body .marketplace-agent-update-list {

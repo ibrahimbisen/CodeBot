@@ -146,7 +146,7 @@ export function LocalModelServersPanel(props: LocalModelServersPanelProps) {
   return (
     <div class="local-servers">
       <SettingsSection
-        title={t("localServer.settings.title")}
+        title={t("localServer.settings.machines")}
         description={t("localServer.settings.description")}
         actions={
           <>

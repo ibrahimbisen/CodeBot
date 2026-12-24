@@ -52,7 +52,7 @@ export function TaskList(props: TaskListProps) {
         total={total()}
         title={props.title ?? t("chat.taskList.title")}
         active={active()}
-        summary={t("chat.taskList.summary", { done: done(), total: total() })}
+        summary={t("chat.taskList.summary", { done: done(), count: total() })}
       />
       <div id={panelId} class="task-list-panel" inert={open() ? undefined : true}>
         <ol class="task-list-items">
