@@ -348,6 +348,8 @@ async fn tool(app: &Arc<BrowserApp>, turn: &str, name: &str, args: Value) -> (bo
         turn_id: turn.into(),
         owner_agent_id: Some("agent-1".into()),
         parse_step: Arc::new(|step| Ok(step.clone())),
+        cards: None,
+        site_memories: None,
     };
     let answer = app.handle_agent_tool(call).await;
     let text = answer["contentItems"][0]["text"].as_str().unwrap_or_default();

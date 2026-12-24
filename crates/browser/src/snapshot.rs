@@ -574,10 +574,12 @@ async fn collect_actionable(
     if coll_id.is_empty() {
         return Ok(results);
     }
-    let ids = collection_ids(cdp, &coll_id, sess, MAX_CANDIDATES).await;
-    let Ok(ids) = ids else {
-        release_all(cdp, sess, &[coll_id]).await;
-        return err("could not read candidates");
+    let ids = match collection_ids(cdp, &coll_id, sess, MAX_CANDIDATES).await {
+        Ok(ids) => ids,
+        Err(error) => {
+            release_all(cdp, sess, &[coll_id]).await;
+            return Err(error);
+        }
     };
     for batch in ids.chunks(MAX_ELEMENTS) {
         if results.len() >= limit {

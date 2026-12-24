@@ -3,6 +3,7 @@ import type { PolymorphicProps } from "@kobalte/core/polymorphic";
 import type { ComponentProps, JSX, ValidComponent } from "@solidjs/web";
 import { cva, type VariantProps } from "class-variance-authority";
 import { createEffect, createSignal, For, merge, omit, onCleanup, Show, untrack } from "solid-js";
+import { showCopyFailed, writeClipboardText } from "./clipboard";
 import { Check, Copy } from "./icons";
 import { Spinner } from "./surface";
 import { useText } from "./text";
@@ -217,7 +218,7 @@ export function CopyButton(props: CopyButtonProps): JSX.Element {
   async function copyValue(): Promise<void> {
     if (!props.value) return;
     try {
-      await navigator.clipboard.writeText(props.value);
+      await writeClipboardText(props.value);
       clearResetTimer();
       setCopied(true);
       props.onCopy?.();
@@ -228,7 +229,8 @@ export function CopyButton(props: CopyButtonProps): JSX.Element {
     } catch (error) {
       clearResetTimer();
       setCopied(false);
-      props.onCopyError?.(error);
+      if (props.onCopyError) props.onCopyError(error);
+      else showCopyFailed();
     }
   }
 

@@ -49,7 +49,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("workflows-chats-v1", "needs the results of routines"),
     ("workflows-credit-media-unavailable-v1", "no media on credits at the host"),
     ("workflows-credit-media-v1", "no media on credits at the host"),
-    ("workflows-github-v1", "no GitHub service for workflows at the host"),
     ("workflows-portable-v1", "no export of workflow files at the host"),
 ];
 

@@ -93,10 +93,9 @@ fn adopt_reads_once(host: &Arc<AgentHost>, account_reader_id: &str, member_id: O
     Ok(())
 }
 
-/// `channels?.store.adoptReads(sourceMemberId, targetMemberId)`: the channel store is AGENT-TASKS' part
-/// (`channel-store.ts` `adoptReads`); the host has none yet (`channels?` is optional in TypeScript too).
-fn adopt_channel_reads(_host: &Arc<AgentHost>, _source_member_id: &str, _target_member_id: &str) -> AgentResult<()> {
-    Ok(())
+/// `channels?.store.adoptReads(sourceMemberId, targetMemberId)`.
+fn adopt_channel_reads(host: &Arc<AgentHost>, source_member_id: &str, target_member_id: &str) -> AgentResult<()> {
+    crate::channels::store::store(host).adopt_reads(source_member_id, target_member_id)
 }
 
 /// `conversationMessageSender(id, name)`: `{ id, name }` (the name cut to 120 UTF-16 units) for an identifier id.

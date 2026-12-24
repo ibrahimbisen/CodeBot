@@ -432,8 +432,9 @@ pub fn drain_calls(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<u64> {
 /// `hooks.queueHold(agentId)` of `MailboxSync` (`agent-service.ts`): the channel hold of an agent that runs one turn at
 /// a time, else `#providerRestartHold`, else `#signInHold`.
 fn queue_hold(host: &Arc<AgentHost>, agent_id: &str) -> Option<Value> {
-    // `this.channels.queueHold(agentId)` when `#tasks.oneTurnAtATime(agentId)`: the channel coordinator is not in the
-    // host yet (AGENT-TASKS), so no channel holds a queue.
+    if let Some(hold) = channel_hold(host, agent_id) {
+        return Some(hold);
+    }
     let store = host.store().ok()?;
     let agent = Value::Object(store.get(agent_id)?);
     let provider = crate::providers::runtime::provider_for_agent(&agent);
@@ -449,6 +450,20 @@ fn queue_hold(host: &Arc<AgentHost>, agent_id: &str) -> Option<Value> {
         Ok(_) => None,
         Err(error) => {
             tracing::debug!(agent_id, error = %error.message, "The hold of an agent's chat could not be read.");
+            None
+        }
+    }
+}
+
+/// `this.#tasks.oneTurnAtATime(agentId) ? this.channels.queueHold(agentId) : null`.
+fn channel_hold(host: &Arc<AgentHost>, agent_id: &str) -> Option<Value> {
+    if !crate::threads::tasks::one_turn_at_a_time(host, agent_id).unwrap_or(false) {
+        return None;
+    }
+    match crate::channels::queue_hold(host, agent_id) {
+        Ok(hold) => hold.is_object().then_some(hold),
+        Err(error) => {
+            tracing::debug!(agent_id, error = %error.message, "The channel work of an agent could not be read.");
             None
         }
     }

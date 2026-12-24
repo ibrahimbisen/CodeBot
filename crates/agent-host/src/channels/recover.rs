@@ -1,6 +1,6 @@
 use super::commands::publish;
 use super::complete::complete;
-use super::dispatch::wake;
+use super::dispatch::{release_held_agents, wake};
 use super::store::{active_assignment, store};
 use super::writes::ChannelChange;
 use crate::error::AgentResult;
@@ -124,4 +124,33 @@ pub fn recover(host: &Arc<AgentHost>) -> AgentResult<()> {
         }
     }
     wake(host, None)
+}
+
+pub fn settle_agent_deliveries(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<()> {
+    let settled = settle_ended(host, agent_id);
+    release_held_agents(host, &[agent_id.to_string()])?;
+    settled
+}
+
+fn settle_ended(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<()> {
+    let channels = store(host);
+    for channel_id in channels.ids()? {
+        let open = channels.assignments_in_states(&channel_id, super::store::ACTIVE_ASSIGNMENT_STATES)?;
+        let mut settled = false;
+        for assignment in open.iter().filter(|assignment| s(assignment, "agentId") == agent_id && !s(assignment, "deliveryId").is_empty()) {
+            let context = host.mailbox().with(|mailbox| mailbox.get_delivery(s(assignment, "deliveryId")))?;
+            let Some(context) = context else { continue };
+            let delivery = &context["delivery"];
+            if matches!(s(delivery, "status"), "queued" | "starting" | "running") {
+                continue;
+            }
+            let task = channels.tasks(&channel_id)?.into_iter().find(|task| task["id"] == assignment["taskId"]);
+            settle_unrun(host, &channel_id, assignment, Some(delivery), task.as_ref())?;
+            settled = true;
+        }
+        if settled {
+            publish(host, &channel_id)?;
+        }
+    }
+    Ok(())
 }

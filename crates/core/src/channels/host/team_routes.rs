@@ -50,9 +50,9 @@ impl TeamWorkflows for AppWorkflows {
         self.0.workflow_of(run_id, step_id).await.map_err(failed)
     }
 
-    /// The Rust app sets no GitHub directory on the workflows yet (`set_github` is not called).
+    /// The GitHub side is set with the workflow channels (`connect_github`).
     fn has_github(&self) -> bool {
-        false
+        true
     }
 
     /// No `WorkflowFileExporter` in the Rust app yet: `workflows-portable-v1` is not served.

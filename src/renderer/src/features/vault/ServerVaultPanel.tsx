@@ -3,6 +3,7 @@ import { type VaultAgentChoice, VaultPanel } from "@codebot/ui/features/vault/Va
 import { useText } from "@codebot/ui/text";
 import { createEffect, createSignal, onSettled, Show } from "solid-js";
 import { actionToast } from "../../action-toast";
+import { writeClipboardText } from "../../clipboard";
 import type { VaultStore } from "./stores/vault-store";
 
 type VaultAgent = VaultAgentChoice;
@@ -61,7 +62,7 @@ export function ServerVaultPanel(
             actionToast.success(t("vault.copied"));
           }}
           onCopyText={async (value) => {
-            await navigator.clipboard.writeText(value);
+            await writeClipboardText(value);
             actionToast.success(t("vault.copied"));
           }}
           onImportCsv={props.store.importCsv}

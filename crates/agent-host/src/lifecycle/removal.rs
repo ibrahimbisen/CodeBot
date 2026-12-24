@@ -105,8 +105,8 @@ fn error_code(error: &AgentError) -> Option<&str> {
 fn assert_idle(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<()> {
     let usage_limit_holds = !host.usage_limits().may_drain(agent_id);
     let pending_work = if usage_limit_holds {
-        // `channels.queueHold(agentId) !== null`: no channel holds a queue until the channels part lands.
         host.mailbox().with(|mailbox| mailbox.has_started_delivery(agent_id))
+            || crate::channels::queue_hold(host, agent_id)?.is_object()
     } else {
         host.mailbox().with(|mailbox| mailbox.has_unfinished_delivery(agent_id))
     };
@@ -459,6 +459,37 @@ fn shared_processes_to_release(host: &Arc<AgentHost>, agent: &Agent, sessions: &
         }
     }
     Ok(folder_providers(agent, sessions).into_iter().filter(|provider| !reading.contains(provider)).collect())
+}
+
+/// `#folderHeld(agentId)`: a provider process that runs now can still hold the agent's folder.
+fn folder_held(host: &Arc<AgentHost>, agent: &Agent) -> AgentResult<bool> {
+    if !host.providers().is_ready() {
+        return Ok(true);
+    }
+    let sessions = provider_sessions(host, agent.get("threadId").and_then(Value::as_str))?;
+    let released = shared_processes_to_release(host, agent, &sessions)?;
+    Ok(folder_providers(agent, &sessions)
+        .iter()
+        .any(|provider| provider != "codex" && (!released.contains(provider) || host.providers().keeps_shared_process(provider))))
+}
+
+/// `#deleteReleasedFolders()`: the deletes that waited for a folder in use, once no process holds the folder.
+pub async fn delete_released_folders(host: &Arc<AgentHost>) {
+    if host.is_stopping() {
+        return;
+    }
+    for agent_id in host.lifecycle().held_folders() {
+        let Some(agent) = host.store().ok().and_then(|store| store.get(&agent_id)) else {
+            host.lifecycle().set_held_folder(&agent_id, false);
+            continue;
+        };
+        if folder_held(host, &agent).unwrap_or(true) {
+            continue;
+        }
+        if let Err(error) = delete_with_places(host, &agent_id).await {
+            host.emit_error("agent_delete_failed", &crate::host::ReportedError::error(error.message, None), Some(&agent_id), None, None);
+        }
+    }
 }
 
 /// The `stopAgentProcess` hook: `providers.stopAgentProcess(agentId)`, then, on Windows only, the shared OpenCode

@@ -45,6 +45,12 @@ pub trait AgentVault: Send + Sync {
     fn add_entered(&self, item: &Value, agent: &Value) -> Result<Value, PortError>;
     /// `vaultItems.delete(id, agentId)`: the deleted item, or `None` (no such item, or an API key).
     fn delete(&self, id: &str, agent_id: &str) -> Result<Option<Value>, PortError>;
+    fn card_secret(&self, _card_id: &str, _agent_id: &str) -> Option<Value> {
+        None
+    }
+    fn card_fill_approved(&self, _card_id: &str, _page: &str, _frames: &[String]) -> bool {
+        false
+    }
     /// `vaultItems.approveCardFill(cardId, page, frames)`: remembers the site; no card number leaves the Vault.
     fn approve_card_fill(&self, card_id: &str, page: &str, frames: &[String]) -> Result<(), PortError>;
     /// `vaultItems.reload()`: opens a closed Vault again (a wait; call it from an async task).
