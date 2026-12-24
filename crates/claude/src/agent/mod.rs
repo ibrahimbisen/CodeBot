@@ -1379,16 +1379,17 @@ impl ClaudeAgentClient {
         Ok(json!({"turnId": turn_id}))
     }
 
-    /// The thread whose cards hold this task, and its query and folder.
-    fn thread_of_task(&self, task_id: &str) -> Option<(String, Arc<query::Query>, Option<String>)> {
+    /// The thread whose cards hold this task, its query (`None` after an idle release) and folder.
+    fn thread_of_task(&self, task_id: &str) -> Option<(String, Option<Arc<query::Query>>, Option<String>)> {
         let state = self.inner.lock();
         let subagent = state.subagent_cards.iter().find(|(_, cards)| cards.has_task(task_id)).map(|(id, _)| id);
         // A background command has no card: it is in the list of processes of its chat.
         let command = || state.processes.iter().find(|(_, processes)| processes.has_task(task_id)).map(|(id, _)| id);
         let thread_id = subagent.or_else(command)?.clone();
         let runtime = state.threads.get(&thread_id);
-        let runtime = runtime?;
-        Some((thread_id, runtime.query.clone(), Some(runtime.config.cwd.clone())))
+        let config = runtime.map(|runtime| &runtime.config).or_else(|| state.released.get(&thread_id))?;
+        let cwd = config.cwd.clone();
+        Some((thread_id, runtime.map(|runtime| runtime.query.clone()), Some(cwd)))
     }
 
     /// Ends every chat of a deleted agent. Their background commands end with the CLI process, which otherwise
@@ -1420,7 +1421,7 @@ impl ClaudeAgentClient {
         let mut stopped = Vec::new();
         let mut first_failure = None;
         for id in &ids {
-            let Some((_, query, _)) = self.thread_of_task(id) else { continue };
+            let Some((_, Some(query), _)) = self.thread_of_task(id) else { continue };
             match query.control(json!({"subtype": "stop_task", "task_id": id}), Duration::from_secs(15)).await {
                 Ok(_) => stopped.push(id.clone()),
                 Err(failure) => first_failure = first_failure.or(Some(failure)),

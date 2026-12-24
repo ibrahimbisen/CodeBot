@@ -72,7 +72,6 @@ async fn releases_an_idle_process_and_keeps_one_with_background_work() {
     client.set_idle_release(IdleRelease {
         after_turn: quick,
         own_turn: quick,
-        beyond_limit: quick,
         check_every: Duration::from_millis(100),
     });
     client.start();
