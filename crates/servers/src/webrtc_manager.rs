@@ -163,6 +163,8 @@ impl Inner {
                 this.read_capabilities(server, read).await;
             }
             this.trace.mark(&id, Phase::Compatibility, "ok");
+            this.attention_read(&id);
+            this.attention_read(crate::LOCAL_SERVER_ID);
             let manager = RemoteServerManager(Arc::clone(&this));
             let levels = async {
                 let _ = manager.notification_levels(&id).await;
@@ -251,6 +253,7 @@ impl Inner {
             lock(&self.connections).set_state(server_id, "offline");
         }
         self.mark_presence_offline(server_id);
+        self.clear_live_attention(server_id);
         self.emit_changed();
         let first_drop = self.transport_disconnected(server_id);
         self.schedule_reconnect(server_id);

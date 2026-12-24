@@ -9,7 +9,8 @@ import { useServerActions } from "./server-actions";
 export function WorkspaceServerRail() {
   const platform = usePlatform();
   const layout = useLayout();
-  const { orderedServers, reorder, select, add, addCreatesServer, hiddenServers, callbacks } = useServerActions();
+  const { orderedServers, reorder, select, openServerChat, add, addCreatesServer, hiddenServers, callbacks } =
+    useServerActions();
 
   onSettled(() => {
     const handleServerShortcut = (event: KeyboardEvent) => {
@@ -45,6 +46,7 @@ export function WorkspaceServerRail() {
       <ServerRail
         servers={orderedServers()}
         onSelect={select}
+        onOpenChat={openServerChat}
         onReorder={reorder}
         onAdd={add}
         addCreatesServer={addCreatesServer()}

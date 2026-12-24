@@ -101,6 +101,18 @@ pub fn list_reads(host: &AgentHost, member_id: &str, options: &Value) -> AgentRe
     with_db(host, |db| read_store::list_states(db, member_id, &agents, options))
 }
 
+pub async fn own_chats(host: &Arc<AgentHost>) -> AgentResult<Value> {
+    let reader = crate::identity::current_reader_id(host).await?;
+    let ids = crate::identity::reader_ids(host).await?;
+    let channels = host.run(move |host| async move { crate::channels::store::store(&host).list_for(&ids, true) }).await??;
+    Ok(json!({
+        "agents": crate::lifecycle::list_agents_value(host)?,
+        "reads": list_reads(host, &reader, &json!({}))?,
+        "channels": channels,
+        "snapshot": crate::status::runtime_snapshot(host)?,
+    }))
+}
+
 /// `AgentService.adoptConversationReads(sourceMemberId, targetMemberId)`.
 pub fn adopt_conversation_reads(host: &AgentHost, source_member_id: &str, target_member_id: &str) -> AgentResult<()> {
     with_db(host, |db| read_store::adopt_member_state(db, source_member_id, target_member_id))
