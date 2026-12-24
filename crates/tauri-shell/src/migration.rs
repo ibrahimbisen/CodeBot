@@ -552,8 +552,14 @@ mod tests {
                 "../../build/licenses/": "licenses/",
                 "../../vendor/live-editor/LICENSES.txt": "licenses/live-editor-LICENSES.txt",
                 "../../resources/cli/codebot-cli.mjs": "cli/codebot-cli.mjs",
+                "../../resources/plugin-catalog/": "plugin-catalog/",
+                "../../resources/agent-import/": "agent-import/",
+                "../../provider-runtime-blocklist.json": "provider-runtime-blocklist.json",
             })
         );
+        for source in resources.as_object().unwrap().keys().filter(|source| !source.contains("build/") && !source.starts_with("icons/")) {
+            assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join(source).exists(), "{source}");
+        }
         // Development builds bundle nothing: they read `<repository>/.codebot-build/voice` (`with_resources`), and
         // tauri-build would fail without the staged folder.
         assert!(json("tauri.conf.json")["bundle"].get("resources").is_none());
