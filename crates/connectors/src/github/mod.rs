@@ -3,6 +3,7 @@ pub mod flow;
 pub mod http;
 pub mod ipc;
 pub mod proxy;
+pub mod rest;
 pub mod tools;
 
 use crate::effects::Pending;
@@ -323,6 +324,21 @@ impl GitHubConnector {
 
     pub fn available(&self) -> bool {
         self.app.is_some()
+    }
+
+    /// The GitHub App's slug: the events that its own token causes carry it.
+    pub fn app_slug(&self) -> Option<String> {
+        self.app.as_ref().map(|app| app.slug.clone())
+    }
+
+    /// The REST client of the workflows on this account.
+    pub fn workflow_rest(self: &Arc<Self>) -> rest::GitHubRest {
+        let connector = Arc::clone(self);
+        let tokens: rest::RepositoryTokens = Arc::new(move |repository: String| {
+            let connector = Arc::clone(&connector);
+            Box::pin(async move { connector.repository_tokens(&repository).await })
+        });
+        rest::GitHubRest::new(rest::API, Arc::clone(&self.http), tokens, rest::discord_download())
     }
 
     fn store_write(&self, record: GitHubRecord) -> Result<(), GitHubError> {
