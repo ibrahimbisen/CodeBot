@@ -20,7 +20,10 @@ import { CUSTOM_PROVIDER_EDIT_CAPABILITY } from "@codebot/contracts/team-protoco
 import { LIVE_VOICE_ACCOUNT_CAPABILITY } from "@codebot/contracts/team-protocol/live-voice-account-v1";
 import { PROVIDER_ACCOUNT_CODE_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-code-v1";
 import { PROVIDER_ACCOUNT_KEYS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-keys-v1";
-import { PROVIDER_ACCOUNT_POOL_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-pool-v1";
+import {
+  PROVIDER_ACCOUNT_ORDER_CAPABILITY,
+  PROVIDER_ACCOUNT_POOL_CAPABILITY,
+} from "@codebot/contracts/team-protocol/provider-account-pool-v1";
 import {
   type ProviderAccountRelay,
   providerAccountRelay,
@@ -365,8 +368,19 @@ const Providers = createSimpleContext({
             : {}),
           ...(accountPoolServerId() === hostServerId
             ? {
-                setPool: (provider: AgentProviderId, enabled: boolean, leftOut: readonly string[]) =>
-                  changed(providerAdmin().setAccountPool({ provider, enabled, leftOut: [...leftOut] }, hostServerId)),
+                setPool: (
+                  provider: AgentProviderId,
+                  enabled: boolean,
+                  leftOut: readonly string[],
+                  order?: readonly string[],
+                ) =>
+                  changed(
+                    providerAdmin().setAccountPool(
+                      { provider, enabled, leftOut: [...leftOut], ...(order ? { order: [...order] } : {}) },
+                      hostServerId,
+                    ),
+                  ),
+                orderSupported: serverSupportsCapability(activeServer(), PROVIDER_ACCOUNT_ORDER_CAPABILITY),
               }
             : {}),
           ...(liveVoiceAccountServerId() === hostServerId
@@ -414,8 +428,16 @@ const Providers = createSimpleContext({
         usageResets: (provider) => providersPort().providerUsageResets(provider),
         resetUsage: (provider, accountId) => providersPort().resetProviderUsage({ provider, accountId }),
         signOut: (provider) => apply(providersPort().signOutProvider(provider)),
-        setPool: (provider, enabled, leftOut) =>
-          apply(providersPort().setProviderAccountPool({ provider, enabled, leftOut: [...leftOut] })),
+        setPool: (provider, enabled, leftOut, order) =>
+          apply(
+            providersPort().setProviderAccountPool({
+              provider,
+              enabled,
+              leftOut: [...leftOut],
+              ...(order ? { order: [...order] } : {}),
+            }),
+          ),
+        orderSupported: true,
         setLiveVoiceAccount: (accountId) => apply(providersPort().setLiveVoiceAccount({ accountId })),
         local: true,
       };

@@ -196,6 +196,16 @@ pub fn runtime_snapshot(host: &Arc<AgentHost>) -> AgentResult<Value> {
             let agent_id = limit.get("agentId").and_then(Value::as_str).unwrap_or_default();
             crate::providers::failover::waits_for_limit(host, agent_id)
         })
+        .map(|mut limit| {
+            // With a pool in a set order, work goes on when the first of its accounts is free again.
+            let agent_id = limit.get("agentId").and_then(Value::as_str).unwrap_or_default();
+            if let Some(first) = crate::providers::failover::first_pool_reset(host, agent_id)
+                && limit.get("resetsAt").and_then(Value::as_f64).is_none_or(|own| first < own)
+            {
+                limit["resetsAt"] = codebot_runtime::usage_limit_gate::num(first);
+            }
+            limit
+        })
         .collect();
     snapshot.insert("usageLimits".into(), Value::Array(waiting));
     snapshot.insert("usageLimitedModels".into(), Value::Array(limits.limited_models_json()));

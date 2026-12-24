@@ -151,7 +151,8 @@ export function accountUsageProviderRows(
 
 /**
  * The rows of the pop-up: each signed-in account of a provider that has two or more accounts, also one without a
- * reading or one that needs a sign-in. The account that the pool uses comes first, then the order of the settings.
+ * reading or one that needs a sign-in. With a set pool order they are listed in it; without one, the account that the
+ * pool uses comes first, then the order of the settings.
  */
 export function accountUsageCardRows(
   rows: readonly AccountUsageProviderRow[],
@@ -200,9 +201,16 @@ export function accountUsageCardRows(
     const unlisted = found.filter(
       (row) => !accounts.some((account) => account.id === (row.accountId ?? DEFAULT_PROVIDER_ACCOUNT_ID)),
     );
+    const order = provider.accountPool?.order;
+    const rank = (row: AccountUsageProviderRow) => {
+      const index = order?.indexOf(row.accountId ?? DEFAULT_PROVIDER_ACCOUNT_ID) ?? -1;
+      return index < 0 ? (order?.length ?? 0) : index;
+    };
     byProvider.set(
       id,
-      [...listed, ...unlisted].sort((left, right) => Number(right.inUse ?? false) - Number(left.inUse ?? false)),
+      [...listed, ...unlisted].sort((left, right) =>
+        order ? rank(left) - rank(right) : Number(right.inUse ?? false) - Number(left.inUse ?? false),
+      ),
     );
   }
   return [...byProvider.entries()]

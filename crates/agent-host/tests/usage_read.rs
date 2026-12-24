@@ -423,7 +423,7 @@ async fn the_pool_has_only_plan_accounts_and_counts_the_limit_of_the_model() {
         ],
     }));
     start(&world.host, "claude").await;
-    providers.set_provider_account_pool("claude", true, &[]).expect("a pool");
+    providers.set_provider_account_pool("claude", true, &[], None).expect("a pool");
     let connected = || {
         let status = providers.status();
         let row = status["providers"].as_array().into_iter().flatten().find(|row| row["id"] == "claude").cloned().unwrap_or_default();

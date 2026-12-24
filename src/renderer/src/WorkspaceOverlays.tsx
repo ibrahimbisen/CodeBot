@@ -1,4 +1,10 @@
-import { type CentralAuthUser, LOCAL_SERVER_ID, LOCAL_SERVER_LIMIT, type ServerSummary } from "@codebot/contracts/ipc";
+import {
+  agentProviderDescriptor,
+  type CentralAuthUser,
+  LOCAL_SERVER_ID,
+  LOCAL_SERVER_LIMIT,
+  type ServerSummary,
+} from "@codebot/contracts/ipc";
 import { BROWSER_PROFILES_CAPABILITY } from "@codebot/contracts/team-protocol/browser-profiles-v1";
 import { CHAT_GUESTS_CAPABILITY } from "@codebot/contracts/team-protocol/chat-guests-v1";
 import { OWNER_TRANSFER_CAPABILITY } from "@codebot/contracts/team-protocol/owner-transfer-v1";
@@ -8,6 +14,8 @@ import { VAULT_CAPABILITY } from "@codebot/contracts/team-protocol/vault-v1";
 import { VAULT_V2_CAPABILITY } from "@codebot/contracts/team-protocol/vault-v2";
 import { VAULT_V3_CAPABILITY } from "@codebot/contracts/team-protocol/vault-v3";
 import { classifyFailure } from "@codebot/telemetry";
+import { toast } from "@codebot/ui";
+import { PoolOrderPrompt } from "@codebot/ui/components/PoolOrderPrompt";
 import { isAgentAccount } from "@codebot/ui/components/provider-accounts";
 import type { AcpRegistrySettingsApi } from "@codebot/ui/features/custom-providers/AcpRegistrySettings";
 import type { CustomAgentSettingsApi } from "@codebot/ui/features/custom-providers/CustomAgentSettings";
@@ -15,8 +23,8 @@ import { providerDiagnosticsText } from "@codebot/ui/features/provider-diagnosti
 import { LeaveServerDialog } from "@codebot/ui/features/servers/LeaveServerDialog";
 import { RestartServerDialog } from "@codebot/ui/features/servers/RestartServerDialog";
 import { sidebarAgentOrder } from "@codebot/ui/features/sidebar/sidebar-agent-order";
-import { currentText } from "@codebot/ui/text";
-import { createEffect, createMemo, createSignal, Loading, onCleanup, Show, untrack } from "solid-js";
+import { currentText, useText } from "@codebot/ui/text";
+import { createEffect, createMemo, createSignal, For, Loading, onCleanup, Show, untrack } from "solid-js";
 import { actionToast } from "./action-toast";
 import { appPort } from "./app-port";
 import { useAuth } from "./features/account/account-context";
@@ -112,7 +120,36 @@ export function WorkspaceOverlays(props: AccountProps) {
       <RemoteDesktop />
       <ChannelCreateOverlay />
       <OwnerTransfers />
+      <PoolOrderQuestion />
     </>
+  );
+}
+
+/** Asks for the order of an account pool wherever the further account was added, also from the usage pop-up. */
+function PoolOrderQuestion() {
+  const { agentStatus } = useAgents();
+  const { providerAccounts } = useProviders();
+  const usageRows = usePlanLimitRows();
+  const text = useText();
+  // One question at a time.
+  const asking = () => (agentStatus().providers ?? []).filter((provider) => provider.accountPool?.ask).slice(0, 1);
+  return (
+    <For each={asking()} keyed={(provider) => provider.id}>
+      {(provider) => (
+        <PoolOrderPrompt
+          fallback
+          provider={provider().id}
+          accounts={provider().accounts ?? []}
+          pool={provider().accountPool}
+          actions={providerAccounts()}
+          usage={usageRows()}
+          onError={(error) => {
+            const name = agentProviderDescriptor(provider().id).displayName;
+            toast.error(text.errorMessage(error, text.t("provider.account.actionFailed", { name })));
+          }}
+        />
+      )}
+    </For>
   );
 }
 

@@ -137,7 +137,12 @@ export function decodeHostProviderAccountPools(value: unknown): NonNullable<Host
   if (!isDynamicRecord(value) || !Array.isArray(value.pools)) throw invalid();
   return value.pools.flatMap((row: unknown) => {
     if (!isDynamicRecord(row)) throw invalid();
-    const pool = { leftOut: row.leftOut, inUse: row.inUse };
+    const pool = {
+      leftOut: row.leftOut,
+      inUse: row.inUse,
+      ...(row.order === undefined ? {} : { order: row.order }),
+      ...(row.ask === undefined ? {} : { ask: row.ask }),
+    };
     if (!isProviderAccountPool(pool)) throw invalid();
     return isAgentProvider(row.provider) ? [{ provider: row.provider, pool }] : [];
   });

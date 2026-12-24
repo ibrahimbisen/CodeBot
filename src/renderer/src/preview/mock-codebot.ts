@@ -1772,15 +1772,21 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
         changeProviderAccounts(provider, (accounts) => accounts.filter((account) => account.id !== accountId)),
       );
     },
-    setProviderAccountPool: async ({ provider, enabled, leftOut }) => {
+    setProviderAccountPool: async ({ provider, enabled, leftOut, order }) => {
       agentStatus = {
         ...agentStatus,
         providers: agentStatus.providers?.map((row) => {
           if (row.id !== provider) return row;
           const { accountPool: _old, ...rest } = row;
           if (!enabled) return rest;
-          const inUse = row.accounts?.find((account) => !leftOut.includes(account.id))?.id ?? null;
-          return { ...rest, accountPool: { leftOut: [...leftOut], inUse } };
+          const next = order?.length ? [...order] : row.accountPool?.order;
+          const ids = next ?? row.accounts?.map((account) => account.id) ?? [];
+          const inUse = ids.find((id) => !leftOut.includes(id)) ?? null;
+          const ask = order === undefined ? row.accountPool?.ask : false;
+          return {
+            ...rest,
+            accountPool: { leftOut: [...leftOut], inUse, ...(next ? { order: next } : {}), ...(ask ? { ask } : {}) },
+          };
         }),
       };
       return clone(agentStatus);

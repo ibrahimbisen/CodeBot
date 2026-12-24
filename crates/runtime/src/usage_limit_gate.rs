@@ -406,6 +406,11 @@ impl UsageLimitGate {
         self.limits.has(&key) || self.return_holds.get(&key).is_some_and(|h| h.spent)
     }
 
+    /// When the reached limit of this model starts new (seconds), when it is held and the time is known.
+    pub fn limit_reset(&self, limit: &LimitKey) -> Option<f64> {
+        self.limits.get(&limit.key()).and_then(|held| held.resets_at)
+    }
+
     pub fn return_pending(&self, limit: &LimitKey) -> bool {
         self.return_holds.get(&limit.key()).is_some_and(|h| !h.spent)
     }

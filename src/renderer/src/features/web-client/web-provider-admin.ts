@@ -32,7 +32,10 @@ import { LIVE_VOICE_ACCOUNT_CAPABILITY } from "@codebot/contracts/team-protocol/
 import { PROVIDER_ACCOUNT_CODE_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-code-v1";
 import { PROVIDER_ACCOUNT_KEYS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-keys-v1";
 import { PROVIDER_ACCOUNT_MODELS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-models-v1";
-import { PROVIDER_ACCOUNT_POOL_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-pool-v1";
+import {
+  PROVIDER_ACCOUNT_ORDER_CAPABILITY,
+  PROVIDER_ACCOUNT_POOL_CAPABILITY,
+} from "@codebot/contracts/team-protocol/provider-account-pool-v1";
 import {
   type ProviderAccountRelay,
   providerAccountRelay,
@@ -626,8 +629,19 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
         : {}),
       ...(remoteAdminServer(options.server(), PROVIDER_ACCOUNT_POOL_CAPABILITY)?.id === id
         ? {
-            setPool: (provider: AgentProviderId, enabled: boolean, leftOut: readonly string[]) =>
-              changed(admin.setAccountPool({ provider, enabled, leftOut: [...leftOut] }, id)),
+            setPool: (
+              provider: AgentProviderId,
+              enabled: boolean,
+              leftOut: readonly string[],
+              order?: readonly string[],
+            ) =>
+              changed(
+                admin.setAccountPool(
+                  { provider, enabled, leftOut: [...leftOut], ...(order ? { order: [...order] } : {}) },
+                  id,
+                ),
+              ),
+            orderSupported: serverSupportsCapability(options.server(), PROVIDER_ACCOUNT_ORDER_CAPABILITY),
           }
         : {}),
       ...(remoteAdminServer(options.server(), LIVE_VOICE_ACCOUNT_CAPABILITY)?.id === id

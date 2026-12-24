@@ -505,6 +505,7 @@
     "./features/remote-desktop/RemoteStreamMenu": "./src/features/remote-desktop/RemoteStreamMenu.tsx",
     "./features/remote-desktop/remote-stream-settings": "./src/features/remote-desktop/remote-stream-settings.ts",
     "./components/SkillPreview": "./src/components/SkillPreview.tsx",
+    "./components/PoolOrderPrompt": "./src/components/PoolOrderPrompt.tsx",
     "./components/ProviderPicker": "./src/components/ProviderPicker.tsx",
     "./components/MoreProvidersDialog": "./src/components/MoreProvidersDialog.tsx",
     "./components/PanelResizer": "./src/components/PanelResizer.tsx",
