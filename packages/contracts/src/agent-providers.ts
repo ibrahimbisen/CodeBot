@@ -74,6 +74,7 @@ export interface AgentProviderDescriptor {
   readonly localCodeSignIn: "device" | "paste" | null;
   readonly windowsCodeSignIn?: "paste" | "link";
   readonly accountSignIn?: "key";
+  readonly externalSignIn?: true;
   readonly accountCodeSignIn?: "device" | "paste";
   readonly signInPageEnd: "callback" | "page";
   readonly mainlandChinaSignInSite?: string;
@@ -174,6 +175,7 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     legacyModelPrefix: null,
     authKind: "opencode",
     pickerOrder: 3,
+    externalSignIn: true,
     localCodeSignIn: null,
     signInPageEnd: "callback",
     skillFolders: [".opencode/skills", ".agents/skills", ".claude/skills"],
@@ -407,6 +409,7 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     legacyModelPrefix: null,
     authKind: "inception",
     pickerOrder: 13,
+    externalSignIn: true,
     localCodeSignIn: null,
     signInPageEnd: "callback",
     skillFolders: [".agents/skills"],
@@ -430,6 +433,7 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     legacyModelPrefix: null,
     authKind: "deepseek",
     pickerOrder: 14,
+    externalSignIn: true,
     localCodeSignIn: null,
     signInPageEnd: "callback",
     skillFolders: [".agents/skills"],
@@ -453,6 +457,7 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     legacyModelPrefix: null,
     authKind: "openrouter",
     pickerOrder: 15,
+    externalSignIn: true,
     localCodeSignIn: null,
     signInPageEnd: "callback",
     skillFolders: [".agents/skills"],
@@ -499,6 +504,7 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     legacyModelPrefix: null,
     authKind: "acp",
     pickerOrder: 7,
+    externalSignIn: true,
     localCodeSignIn: null,
     signInPageEnd: "callback",
     skillFolders: [".agents/skills"],
