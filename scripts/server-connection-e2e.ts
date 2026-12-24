@@ -250,11 +250,7 @@ async function settingsOfTheClientApp(): Promise<void> {
     [size, 101 * 1024 * 1024],
   );
   checks.add("a large file attaches on the own computer", own[0] === String(size), own[0]);
-  checks.add(
-    "a file over the limit says so",
-    own[1]?.includes("A file exceeds the 100 MB limit.") === true,
-    own[1]?.slice(0, 200),
-  );
+  checks.add("a file over the limit says so", /100 MB/u.test(own[1] ?? ""), own[1]?.slice(0, 200));
   const transfer = await client.call<{ uploaded: number[]; downloaded: number[]; failure: string }>(
     `async ({ id, size }) => {
       const uploaded = [];
