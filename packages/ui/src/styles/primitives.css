@@ -1484,6 +1484,7 @@ html.ui-textarea-resizing {
 
 .ui-settings-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--codebot-space-2);
 }
 

@@ -1981,6 +1981,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
       setCreating(false);
       setHostPage(null);
       setMessageFocusRequest(null);
+      if (channels.state.editing === "create") setMobilePane("conversation");
     },
     canMarkRead,
     onList: (list, scope) => {
