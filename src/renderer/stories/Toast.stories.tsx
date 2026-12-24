@@ -227,3 +227,23 @@ export const NarrowViewport: Story = {
     );
   },
 };
+
+export const SameError: Story = {
+  render: () => (
+    <ToastStory>
+      <div class="foundation-story-row">
+        <Button
+          variant="outline"
+          onClick={() => {
+            for (let turn = 0; turn < 3; turn += 1) toast.error("The agents on that computer do not answer now.");
+          }}
+        >
+          Three equal errors
+        </Button>
+        <Button variant="outline" onClick={() => toast.error("The file is gone.")}>
+          Another error
+        </Button>
+      </div>
+    </ToastStory>
+  ),
+};

@@ -114,6 +114,16 @@ try {
   assert.deepEqual(report.routinesAfterSwitch, [`Routine@${to.id}`], "The new server's calendar is wrong.");
   await page.getByRole("button", { name: t("app.rail.schedule"), exact: true }).waitFor();
   await page.screenshot({ path: resolve(OUT, "after-switch.png") });
+
+  await page.evaluate(() => {
+    const admin = window.codebot.hostAdmin;
+    const read = admin.getAdvancedFeatures;
+    admin.getAdvancedFeatures = async (serverId) => ({ ...(await read(serverId)), routines: false });
+    window.dispatchEvent(new Event("focus"));
+  });
+  await page
+    .getByRole("button", { name: t("app.rail.schedule"), exact: true })
+    .waitFor({ state: "detached", timeout: 10_000 });
   report.passed = true;
 } finally {
   writeFileSync(resolve(OUT, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
