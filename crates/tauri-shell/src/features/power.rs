@@ -179,9 +179,14 @@ mod iokit {
         pub fn CFRelease(value: *const c_void);
     }
 
-    /// `kIOPMAssertionTypeNoIdleSleep` at `kIOPMAssertionLevelOn` (what Chromium's `prevent-app-suspension` takes).
-    pub fn create(reason: &str) -> Option<u32> {
-        let kind = NSString::from_str("NoIdleSleepAssertion");
+    /// `kIOPMAssertionTypeNoIdleSleep` (what Chromium's `prevent-app-suspension` takes).
+    pub const NO_IDLE_SLEEP: &str = "NoIdleSleepAssertion";
+    /// `kIOPMAssertionTypePreventUserIdleDisplaySleep`.
+    pub const NO_DISPLAY_SLEEP: &str = "PreventUserIdleDisplaySleep";
+
+    /// An assertion of the kind at `kIOPMAssertionLevelOn`.
+    pub fn create(kind: &str, reason: &str) -> Option<u32> {
+        let kind = NSString::from_str(kind);
         let name = NSString::from_str(reason);
         let mut id = 0u32;
         let result = unsafe {
@@ -259,7 +264,7 @@ mod win {
 impl Blocker {
     fn start() -> Self {
         #[cfg(target_os = "macos")]
-        return Self { assertion: iokit::create(BLOCKER_REASON) };
+        return Self { assertion: iokit::create(iokit::NO_IDLE_SLEEP, BLOCKER_REASON) };
         #[cfg(windows)]
         return Self { request: win::create(BLOCKER_REASON) };
         #[cfg(not(any(target_os = "macos", windows)))]
@@ -281,6 +286,40 @@ impl Drop for Blocker {
             win::release(request);
         }
     }
+}
+
+/// The display of this Mac does not sleep while this lives.
+#[cfg(target_os = "macos")]
+pub struct DisplayOn(Option<u32>);
+
+#[cfg(target_os = "macos")]
+impl DisplayOn {
+    pub fn start() -> Self {
+        Self(iokit::create(iokit::NO_DISPLAY_SLEEP, "A person at another computer watches this screen"))
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for DisplayOn {
+    fn drop(&mut self) {
+        if let Some(id) = self.0.take() {
+            iokit::release(id);
+        }
+    }
+}
+
+/// Turns on a display that sleeps (`wakeRemoteDesktopScreen`). A Mac without a password then has no lock screen.
+#[cfg(target_os = "macos")]
+pub fn wake_display() {
+    use std::process::{Command, Stdio};
+    let wake = || {
+        let mut command = Command::new("/usr/bin/caffeinate");
+        command.args(["-u", "-t", "5"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        if let Err(error) = command.status() {
+            tracing::warn!(%error, "The display was not turned on.");
+        }
+    };
+    std::thread::Builder::new().name("codebot-wake-display".into()).spawn(wake).ok();
 }
 
 /// `powerMonitor.isOnBatteryPower()`.
@@ -741,5 +780,11 @@ mod tests {
     #[test]
     fn the_battery_state_can_be_read() {
         let _ = on_battery_power();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_takes_the_request_to_keep_the_display_on() {
+        assert!(DisplayOn::start().0.is_some());
     }
 }

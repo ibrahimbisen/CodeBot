@@ -34,6 +34,8 @@ export const messages = defineMessages("remoteDesktop", {
   "remoteDesktop.reconnectingMessage": "CodeBot connects again when {name} is back.",
   "remoteDesktop.reconnectFailed": "{name} did not come back within 2 minutes.",
   "remoteDesktop.declined": "{name} declined remote control.",
+  "remoteDesktop.notAllowed":
+    "The owner of {name} does not let your role control it. An owner can change this in Server Settings > Remote desktop.",
   "remoteDesktop.lockedTitle": "The screen on {name} is locked",
   "remoteDesktop.lockedMessage": "The screen shows again when someone unlocks it. CodeBot does not unlock it.",
   "remoteDesktop.notSharingTitle": "{name} is not sharing its screen",

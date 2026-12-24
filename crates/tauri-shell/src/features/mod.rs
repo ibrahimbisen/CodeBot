@@ -36,6 +36,7 @@ pub mod page_watch;
 pub mod permissions;
 pub mod power;
 pub mod protocols;
+pub mod remote_control;
 pub mod remote_fullscreen;
 pub mod remote_fullscreen_bar;
 pub mod remote_window;

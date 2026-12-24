@@ -24,6 +24,12 @@ pub const CANCEL: &str = "Cancel";
 pub const REMOTE_TRAY_TOOLTIP: &str = "CodeBot: remote control is on";
 pub const REMOTE_CONTROLLED_BY: &str = "{name} controls this computer";
 pub const REMOTE_STOP_ALL: &str = "Stop all remote control";
+pub const REMOTE_QUESTION_TITLE: &str = "{name} wants to control this computer";
+pub const REMOTE_QUESTION_DETAIL: &str = "{name} will see your screen and can use your mouse and keyboard. If you do not answer in 30 seconds, CodeBot refuses the request.";
+pub const REMOTE_ALLOW: &str = "Allow";
+pub const REMOTE_DENY: &str = "Deny";
+pub const REMOTE_STARTED_TITLE: &str = "Remote control started";
+pub const REMOTE_STARTED_BODY: &str = "{name} controls this computer now.";
 pub const COPY_LINK: &str = "Copy Link";
 pub const COPY_IMAGE: &str = "Copy Image";
 pub const UNDO: &str = "Undo";
@@ -172,8 +178,16 @@ mod tests {
             ("remoteDesktop.host.trayTooltip", REMOTE_TRAY_TOOLTIP),
             ("remoteDesktop.host.trayControlledBy", REMOTE_CONTROLLED_BY),
             ("remoteDesktop.host.stopAll", REMOTE_STOP_ALL),
+            ("remoteDesktop.host.questionTitle", REMOTE_QUESTION_TITLE),
+            ("remoteDesktop.host.questionDetail", REMOTE_QUESTION_DETAIL),
+            ("remoteDesktop.host.allow", REMOTE_ALLOW),
+            ("remoteDesktop.host.deny", REMOTE_DENY),
+            ("remoteDesktop.host.startedTitle", REMOTE_STARTED_TITLE),
+            ("remoteDesktop.host.startedBody", REMOTE_STARTED_BODY),
         ] {
-            assert!(remote.contains(&format!("\"{key}\": {}", serde_json::to_string(value).unwrap())), "{key} changed");
+            let value = serde_json::to_string(value).unwrap();
+            let there = remote.contains(&format!("\"{key}\": {value}")) || remote.contains(&format!("\"{key}\":\n    {value}"));
+            assert!(there, "{key} changed");
         }
     }
 

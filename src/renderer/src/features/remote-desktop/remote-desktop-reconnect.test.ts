@@ -6,6 +6,7 @@ import {
   reconnectDelay,
   reconnectLimit,
   reconnectReason,
+  reconnectStep,
   serverAway,
 } from "./remote-desktop-reconnect";
 
@@ -34,6 +35,12 @@ describe("the remote desktop reconnect", () => {
     expect(reconnectLimit("drop")).toBe(RECONNECT_LIMIT_MS);
     expect(reconnectLimit("update")).toBe(RESTART_RECONNECT_LIMIT_MS);
     expect(RECONNECT_LIMIT_MS).toBe(120_000);
+  });
+
+  it("does not count the sleep of this computer as time without the other one", () => {
+    const steps = [2_000, 4_000, 8 * 3_600_000, 2_000];
+    expect(steps.map(reconnectStep).reduce((sum, step) => sum + step, 0)).toBeLessThan(reconnectLimit("drop"));
+    expect(reconnectStep(15_000)).toBe(15_000);
   });
 
   it("knows an update restart from its version", () => {

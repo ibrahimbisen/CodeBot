@@ -30,3 +30,14 @@
   after you opened the panel again.
 - When an agent asks you to take over a browser tab and the tab closes, the agent goes on. Before, it waited without an
   end.
+- "Stop all remote control" ends the control of your computer. Before, the other computer connected again by itself
+  about one second later.
+- A person who loses the right to control your computer is disconnected at once, also when you change the setting "who
+  can control". Before, an open remote control went on.
+- You get a notification when somebody starts to control your computer. When "Ask on this computer" is on, CodeBot comes
+  to the front with the question. Before, there was no notification, and the question could stay behind other windows.
+- Remote control of a Mac whose display is asleep turns the display on first, and the display stays on while you look at
+  it. Before, the picture could stay black.
+- Settings shows at once who controls your computer now.
+- Remote control says clearly when your role does not permit it. Before, it said that the owner declined.
+- Remote control connects again after your own computer was asleep. Before, it gave up.

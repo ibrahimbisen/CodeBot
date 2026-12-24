@@ -471,6 +471,7 @@ export type RemoteDesktopTransport = "unknown" | "p2p" | "relay";
 export const REMOTE_DESKTOP_ERROR_CODES = [
   "host_unavailable",
   "control_declined",
+  "control_not_allowed",
   "host_permissions_required",
   "session_capacity_reached",
   "session_expired",

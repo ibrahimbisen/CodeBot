@@ -129,13 +129,18 @@ fn update(app: &AppHandle, state: &State) {
     }
 }
 
-/// `host.on("remoteControlChanged", ...)`: the tray follows the members who control this computer.
+/// `host.on("remoteControlChanged", ...)` and `host.on("remoteControlStarted", ...)`: the tray follows the members who
+/// control this computer, and a notification tells when one starts.
 pub fn watch_remote_control(app: &AppHandle) {
     let Some(core) = app.try_state::<std::sync::Arc<crate::core::Core>>() else { return };
     let handle = app.clone();
     core.app_services()
         .host_events()
         .subscribe(move |name, args| {
+            if name == "remoteControlStarted" {
+                super::remote_control::announce(args.get(0).and_then(|name| name.as_str()).unwrap_or_default());
+                return;
+            }
             if name != "remoteControlChanged" {
                 return;
             }
