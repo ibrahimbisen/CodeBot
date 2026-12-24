@@ -48,6 +48,13 @@ describe("the Electron shim of the Tauri shell", () => {
     expect(invoke).toHaveBeenCalledWith("ipc_invoke", { channel: "explorer:list", args: [{ serverId: "local" }, 2] });
   });
 
+  it("gives a dropped file the id that the shell made for it, without a call to a channel", async () => {
+    const invoke = vi.fn(() => Promise.reject("channel not implemented in the Rust shell: app:grant-file"));
+    installTauri(invoke);
+    await expect(ipcRenderer.invoke("app:grant-file", "obc-file:1a2b")).resolves.toBe("obc-file:1a2b");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("rejects like Electron, so the renderer's error text rules keep working", async () => {
     installTauri(() => Promise.reject("serverId is required."));
     const error = await ipcRenderer.invoke("storage:get-machine-load", {}).catch((e: unknown) => e);
