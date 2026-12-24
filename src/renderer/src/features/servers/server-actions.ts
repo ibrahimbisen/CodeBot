@@ -29,7 +29,7 @@ export function useServerActions() {
     reorderServers,
     retryUnreachableServer,
   } = useServers();
-  const { selectServer } = useServerSelection();
+  const { selectServer, openServerChat } = useServerSelection();
   const { openRemoteDesktopWindow } = useRemoteDesktop();
   const { openServerSettings, requestLeaveServer, requestRestartServer } = useServerSettings();
   const { openNotificationLevels } = useSettings();
@@ -196,6 +196,7 @@ export function useServerActions() {
     orderedServers,
     reorder,
     select,
+    openServerChat,
     add,
     createLocal,
     addCreatesServer: () => true,

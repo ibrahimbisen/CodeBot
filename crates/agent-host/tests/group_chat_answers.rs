@@ -735,3 +735,76 @@ async fn the_history_marks_the_brought_agent_and_the_channel_tools_do_not_reach_
     assert!(replies[1].contains("a reply does not reach it"), "{}", replies[1]);
     assert!(replies[2].contains("it takes no work"), "{}", replies[2]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_routines_of_a_chat_are_managed_through_the_host_events() {
+    let world = World::open().await;
+    world.host.services().install_agents(world.host.clone());
+    let agents = world.host.services().agents();
+    let owner = json!({ "kind": "channel", "id": "c1" });
+    let gone = json!({ "kind": "channel", "id": "gone" });
+    assert!(agents.routine_owner_exists(owner.clone()).await.unwrap());
+    assert!(!agents.routine_owner_exists(gone.clone()).await.unwrap());
+    assert!(agents.list_routine_records(gone.clone()).await.is_err());
+
+    let mut daily = json!({
+        "name": "Morning", "instruction": "Say good morning", "active": true, "timezone": "America/Chicago",
+        "trigger": { "kind": "schedule", "schedule": { "kind": "daily", "time": "09:00" } }
+    });
+    let saved = agents.save_routine_record(owner.clone(), None, daily.clone()).await.expect("a routine with a schedule");
+    let daily_id = saved["id"].as_str().unwrap().to_string();
+    assert_eq!((saved["ownerId"].clone(), saved["missedPolicy"].clone()), (json!("c1"), json!("skip")));
+    daily["name"] = json!("Good morning");
+    daily["active"] = json!(false);
+    agents.save_routine_record(owner.clone(), Some(&daily_id), daily.clone()).await.expect("saved again");
+    let read = agents.get_routine_record(owner.clone(), &daily_id).await.unwrap().expect("the routine");
+    assert_eq!((read["name"].clone(), read["active"].clone()), (json!("Good morning"), json!(false)));
+    assert!(agents.save_routine_record(owner.clone(), Some("no-such-routine"), daily).await.is_err());
+
+    let push = json!({
+        "name": "On push", "instruction": "Summarize the push", "active": true, "timezone": "America/Chicago",
+        "trigger": { "kind": "webhook", "eventType": "push", "filters": [], "secretCiphertext": "c2VjcmV0" }
+    });
+    let hook = agents.save_routine_record(owner.clone(), None, push).await.expect("a routine with a webhook");
+    let hook_id = hook["id"].as_str().unwrap().to_string();
+    assert_eq!(agents.list_routine_records(owner.clone()).await.unwrap().len(), 2);
+    assert_eq!(agents.list_channel_routines("c1").await.unwrap().len(), 1, "the calls without webhooks do not see the webhook routine");
+    let by_old_call = json!({ "channelId": "c1", "routineId": hook_id });
+    assert!(agents.test_channel_routine(by_old_call.clone()).await.is_err());
+    assert!(agents.delete_channel_routine(by_old_call).await.is_err());
+
+    let event = |delivery: &str, kind: &str| {
+        json!({
+            "deliveryId": delivery, "eventType": kind, "data": { "ref": "main" },
+            "occurredAt": "2026-12-01T10:00:00.000Z", "receivedAt": "2026-12-01T10:00:01.000Z"
+        })
+    };
+    let started = agents.receive_routine_webhook(owner.clone(), &hook_id, event("d-1", "push")).await.expect("a delivery");
+    assert_eq!((started["kind"].clone(), started["run"]["channelId"].clone()), (json!("started"), json!("c1")), "{started}");
+    let page = world.settled().await;
+    assert!(!answers(&page).is_empty(), "an agent of the chat answers: {page}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let run = loop {
+        let runs = agents.list_routine_record_runs(owner.clone(), &hook_id, 20).await.unwrap();
+        assert_eq!(runs.len(), 1);
+        if runs[0]["status"] == "succeeded" {
+            break runs[0].clone();
+        }
+        assert!(Instant::now() < deadline, "the run did not end: {}", runs[0]);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!((run["source"].clone(), run["error"].clone()), (json!("webhook"), Value::Null));
+    assert!(run["requestMessageId"].is_string() && run.get("deliveryId").is_none(), "{run}");
+    let again = agents.receive_routine_webhook(owner.clone(), &hook_id, event("d-1", "push")).await.unwrap();
+    assert_eq!(again["kind"], "duplicate");
+    let other = agents.receive_routine_webhook(owner.clone(), &hook_id, event("d-2", "issue")).await.unwrap();
+    assert_eq!(other["kind"], "ignored");
+    let nowhere = agents.receive_routine_webhook(gone, &hook_id, event("d-3", "push")).await.unwrap();
+    assert_eq!(nowhere["kind"], "unavailable");
+
+    agents.test_routine_record(owner.clone(), &hook_id).await.expect("run now");
+    assert_eq!(agents.list_routine_record_runs(owner.clone(), &hook_id, 20).await.unwrap().len(), 2);
+    agents.delete_routine_record(owner.clone(), &hook_id).await.expect("deleted");
+    let left = agents.list_routine_records(owner).await.unwrap();
+    assert_eq!(left.iter().map(|record| record["id"].clone()).collect::<Vec<_>>(), [json!(daily_id)]);
+}
