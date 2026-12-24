@@ -109,3 +109,5 @@
   agents did not answer added the same message again, and the corner of the window filled with them.
 - Other computers can now reach a computer whose clock is ahead by some minutes. Before, that computer looked online,
   but it refused every connection until its clock was right.
+- When you drop a folder on the chat of an agent on another computer, the app now says that only files can be attached.
+  Before, it only said "Upload failed" and offered to try again.

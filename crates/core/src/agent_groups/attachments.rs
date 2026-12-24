@@ -1268,6 +1268,10 @@ async fn read_files(paths: Vec<String>) -> Result<Vec<FileData>, Failure> {
         paths
             .iter()
             .map(|path| {
+                if std::fs::metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+                    let name = basename(path);
+                    return Err(Failure::plain(source_text("error.backend.attachmentNotRegularFile", &[("name", &name)])));
+                }
                 let bytes = read_bounded(Path::new(path), FILE_BYTES, "error.attachment.fileTooLarge")?;
                 Ok(FileData { name: basename(path), mime_type: attachment_mime_type_for_name(path).to_owned(), bytes })
             })
@@ -1661,9 +1665,11 @@ mod tests {
         // A server that takes any file: only the read itself refuses.
         let (channels, remote) = setup(Remote { capabilities: vec![ANY_FILE_CAPABILITY], ..Remote::default() });
         let folder = tempfile::tempdir().unwrap();
-        let directory = json!({ "paths": [folder.path().to_string_lossy()], "data": [] });
+        let plans = folder.path().join("Plans");
+        std::fs::create_dir(&plans).unwrap();
+        let directory = json!({ "paths": [plans.to_string_lossy()], "data": [] });
         let refused = call(&channels, "agent:import-attachments", directory).await.unwrap_err();
-        assert_eq!(refused.message, "EISDIR: illegal operation on a directory, read");
+        assert_eq!(refused.message, "Only regular files can be attached: Plans", "the same text as on the own computer");
         #[cfg(unix)]
         {
             let device = json!({ "paths": ["/dev/zero"], "data": [] });
