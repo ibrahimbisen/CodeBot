@@ -134,6 +134,16 @@ async fn the_owner_adds_a_folder_of_the_host_to_a_project_from_another_computer(
     assert_eq!((status, &changed["detail"]["project"]["additionalFolders"]), (200, &json!([more])), "{changed}");
 }
 
+/// Without a codec the client refuses its own request, and the page shows only "Invalid Team protocol v1 HTTP request.".
+#[test]
+fn the_client_has_a_codec_for_each_administrator_path() {
+    let paths = asked_for();
+    let named = |path: &&String| path.starts_with("/v1/admin/") && !path.starts_with("/v1/admin/vault");
+    assert!(paths.keys().filter(named).count() > 30);
+    let missing: Vec<&String> = paths.keys().filter(named).filter(|path| codebot_team::side::team_side_route_codec(path).is_none()).collect();
+    assert!(missing.is_empty(), "the client cannot ask for these paths: {missing:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_host_serves_each_path_that_a_client_asks_for() {
     let paths = asked_for();
