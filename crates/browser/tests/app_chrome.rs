@@ -103,24 +103,6 @@ async fn until_tab(app: &BrowserApp, ms: u64, id: &str, check: impl Fn(&Value) -
     }
 }
 
-fn jpeg_size(bytes: &[u8]) -> Option<(u16, u16)> {
-    let mut at = 2;
-    while at + 9 < bytes.len() {
-        if bytes[at] != 0xff {
-            return None;
-        }
-        let marker = bytes[at + 1];
-        let length = u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]) as usize;
-        if (0xc0..=0xc3).contains(&marker) {
-            let height = u16::from_be_bytes([bytes[at + 5], bytes[at + 6]]);
-            let width = u16::from_be_bytes([bytes[at + 7], bytes[at + 8]]);
-            return Some((width, height));
-        }
-        at += 2 + length;
-    }
-    None
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn tabs_pages_history_preview_and_saved_tabs() {
     if chrome().is_none() {

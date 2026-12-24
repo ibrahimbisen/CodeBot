@@ -111,6 +111,8 @@ pub trait AgentService: Send + Sync {
     /// Not ready: nothing runs, so nothing to do.
     async fn notify_browser_profiles_changed(&self) {}
 
+    async fn browser_tabs_closed(&self, open_tabs: Vec<Value>) {}
+
     // Host settings (HOSTADMIN `hostAdmin`: the listeners of application-services.ts on the host preference stores).
     // Not ready: no agent runs, so nobody to tell.
 

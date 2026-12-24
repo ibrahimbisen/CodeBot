@@ -174,6 +174,7 @@ pub(crate) struct TabState {
     viewport: Mutex<Option<(u32, u32, f64)>>,
     /// A remote viewer wants the cursor shape under the pointer (`cursor` events from pane pointer input).
     cursor_watch: std::sync::atomic::AtomicBool,
+    kept_visible: std::sync::atomic::AtomicBool,
     last_cursor: Mutex<String>,
     /// What the person typed for a site's HTTP sign-in; used by the next challenge of that origin and realm, then gone.
     site_answer: Mutex<Option<signin::SiteAnswer>>,
@@ -699,6 +700,7 @@ impl Browser {
             guard: Mutex::new(None),
             viewport: Mutex::new(None),
             cursor_watch: false.into(),
+            kept_visible: false.into(),
             last_cursor: Mutex::new(String::new()),
             site_answer: Mutex::new(None),
             site_challenge: Mutex::new(None),
@@ -743,10 +745,14 @@ impl Browser {
         if let Some(params) = self.inner.fetch_baseline() {
             c.send("Fetch.enable", params, s).await?;
         }
-        Ok(Tab {
+        let tab = Tab {
             b: self.clone(),
             st,
-        })
+        };
+        if let Err(e) = tab.keep_visible(true).await {
+            eprintln!("browser: a new tab is not kept visible: {e}");
+        }
+        Ok(tab)
     }
 
     /// Stop everything in order: pump, browser (polite), process tree.
@@ -1491,6 +1497,21 @@ impl Tab {
         self.call("Emulation.clearDeviceMetricsOverride", json!({})).await?;
         *self.st.viewport.lock().unwrap() = None;
         Ok(())
+    }
+
+    pub async fn keep_visible(&self, on: bool) -> Res<()> {
+        if self.st.kept_visible.swap(on, Ordering::Relaxed) == on {
+            return Ok(());
+        }
+        let set = self.call("Emulation.setFocusEmulationEnabled", json!({"enabled": on})).await;
+        if set.is_err() {
+            self.st.kept_visible.store(!on, Ordering::Relaxed);
+        }
+        set.map(|_| ())
+    }
+
+    pub fn kept_visible(&self) -> bool {
+        self.st.kept_visible.load(Ordering::Relaxed)
     }
 
     /// Watch (or stop watching) the cursor shape under the pointer of pane input.

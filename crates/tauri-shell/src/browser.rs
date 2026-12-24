@@ -122,6 +122,7 @@ struct Shared {
     picture_in_picture: Mutex<Option<String>>,
     /// The Team API's `browser-changed` (the peers of this computer's server).
     team: std::sync::OnceLock<codebot_core::channels::host::BrowserChanged>,
+    open_tabs: Mutex<HashSet<String>>,
     /// The app data folder: the browsing memory setting and the steps file of the user are in it.
     user_data: PathBuf,
 }
@@ -144,6 +145,16 @@ impl Shared {
 
 struct Side(Arc<Shared>);
 
+fn tabs_event(state: &Value) -> Value {
+    json!({ "type": "browser-changed", "tabs": state["tabs"], "activeTabId": state["activeTabId"] })
+}
+
+fn a_tab_closed(open: &mut HashSet<String>, tabs: &[Value]) -> bool {
+    let now: HashSet<String> = tabs.iter().filter_map(|tab| tab["id"].as_str().map(str::to_string)).collect();
+    let before = std::mem::replace(open, now);
+    before.iter().any(|id| !open.contains(id))
+}
+
 /// `interfaceSize.zoomFactor` of the app windows; other windows keep zoom 1.
 pub(crate) fn window_zoom(app: &AppHandle, label: &str) -> f64 {
     if !shell::zooms(label) {
@@ -164,6 +175,13 @@ impl AppShell for Side {
         if let Some(state) = state.as_object_mut() {
             state.remove("privateTabIds");
         }
+        let tabs = state["tabs"].as_array().cloned().unwrap_or_default();
+        let services = self.0.app.try_state::<Arc<crate::core::Core>>().map(|core| core.app_services());
+        if let Some(services) = services.filter(|_| a_tab_closed(&mut lock(&self.0.open_tabs), &tabs)) {
+            tauri::async_runtime::spawn(async move { services.agents().browser_tabs_closed(tabs).await });
+        }
+        let event = json!({ "serverId": "local", "event": tabs_event(&state) });
+        let _ = shell::emit_to_all_windows(&self.0.app, "agent:event", event);
         let _ = shell::emit_to_all_windows(&self.0.app, DISPLAY_STATE_EVENT, state);
     }
 
@@ -744,6 +762,7 @@ pub fn start(app: &AppHandle, user_data: PathBuf) {
             frames: Mutex::default(),
             picture_in_picture: Mutex::default(),
             team: std::sync::OnceLock::new(),
+            open_tabs: Mutex::default(),
             user_data: config.user_data.clone(),
         }),
         config,
@@ -879,6 +898,26 @@ mod tests {
         let header: Value = serde_json::from_slice(&message[8..8 + length]).unwrap();
         assert_eq!(header, json!({"type": "frame", "tabId": "t"}));
         assert_eq!(&message[8 + length..], &[1, 2, 3]);
+    }
+
+    #[test]
+    fn the_windows_get_the_tabs_as_an_agent_event_of_the_contract() {
+        let state = json!({ "tabs": [{ "id": "a", "url": "https://example.com/" }], "activeTabId": "a", "visible": true });
+        assert_eq!(
+            tabs_event(&state),
+            json!({ "type": "browser-changed", "tabs": [{ "id": "a", "url": "https://example.com/" }], "activeTabId": "a" })
+        );
+        assert_eq!(tabs_event(&json!({ "tabs": [], "activeTabId": null })), json!({ "type": "browser-changed", "tabs": [], "activeTabId": null }));
+    }
+
+    #[test]
+    fn a_closed_tab_is_noticed_once() {
+        let mut open = HashSet::new();
+        let tabs = |ids: &[&str]| ids.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>();
+        assert!(!a_tab_closed(&mut open, &tabs(&["a", "b"])));
+        assert!(!a_tab_closed(&mut open, &tabs(&["b", "a", "c"])));
+        assert!(a_tab_closed(&mut open, &tabs(&["a", "c"])));
+        assert!(!a_tab_closed(&mut open, &tabs(&["a", "c"])));
     }
 
     #[test]

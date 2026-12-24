@@ -906,6 +906,16 @@ impl AgentService for AgentHost {
         }
     }
 
+    async fn browser_tabs_closed(&self, open_tabs: Vec<Value>) {
+        let cancelled = on_agent_thread(self, move |host| async move {
+            crate::attention::step(&host, |registry, ports| registry.cancel_takeovers_for_missing_tabs(ports, &open_tabs))
+        })
+        .await;
+        if let Err(error) = cancelled {
+            tracing::warn!(error = %error.message, "The questions about a closed browser tab were not ended.");
+        }
+    }
+
     async fn response_style_changed(&self) {
         unload_every_agent(self).await;
     }

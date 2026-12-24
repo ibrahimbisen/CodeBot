@@ -99,6 +99,8 @@ pub struct PaneFrame {
     pub frame: Arc<Frame>,
 }
 
+const IDLE_TAB_REST_MS: u64 = 60_000;
+
 #[derive(Default)]
 struct Control {
     sessions: Vec<ControlSession>,
@@ -260,6 +262,7 @@ impl Host {
         let id = need(p, "tabId")?;
         let t = self.tab_raw(id).await?;
         self.resume(t.target_id(), Self::now_of(p)).await?;
+        let _ = t.keep_visible(true).await;
         Ok(t)
     }
 
@@ -314,6 +317,26 @@ impl Host {
         let heads = self.limits.lock().unwrap_or_else(|e| e.into_inner()).close_idle(idle_ms, &sessions, now, &mut |id| chosen.push(id.to_string()));
         self.close_chosen(&chosen).await;
         heads
+    }
+
+    pub async fn rest_idle_tabs(&self, now: u64) -> Vec<String> {
+        let watched: std::collections::HashSet<String> = self.feeds.lock().await.keys().cloned().collect();
+        let last_use = |id: &str| self.limits.lock().unwrap_or_else(|e| e.into_inner()).get(id).filter(|t| !t.held).map(|t| t.last_used_at);
+        let ids = self.limits.lock().unwrap_or_else(|e| e.into_inner()).ids();
+        let mut rested = vec![];
+        for id in ids.into_iter().filter(|id| !watched.contains(id)) {
+            let Some(used) = last_use(&id).filter(|used| now.saturating_sub(*used) >= IDLE_TAB_REST_MS) else { continue };
+            let Ok(t) = self.tab_raw(&id).await else { continue };
+            if !t.kept_visible() || t.keep_visible(false).await.is_err() {
+                continue;
+            }
+            if last_use(&id) == Some(used) {
+                rested.push(id);
+            } else {
+                let _ = t.keep_visible(true).await;
+            }
+        }
+        rested
     }
 
     async fn recorder(&self) -> Res<Recorder> {
@@ -608,23 +631,22 @@ impl Host {
             self.handle_ext("tabsSleepConfig", p["sleep"].clone()).await;
         }
         let idle_close = p["idleCloseMs"].as_u64();
-        if idle_close.is_some() || sleep_on {
-            let host = Arc::downgrade(self);
-            let every = Duration::from_millis(p["sweepMs"].as_u64().unwrap_or(60_000).max(10));
-            *self.sweeper.lock().await = Some(tokio::spawn(sweep_loop(every, now_ms(), move |now| {
-                let host = host.clone();
-                async move {
-                    let Some(h) = host.upgrade() else { return false };
-                    if idle_close.is_some() {
-                        h.sweep_idle(idle_close, now).await;
-                    }
-                    if sleep_on {
-                        h.sleep_sweep(now).await;
-                    }
-                    true
+        let host = Arc::downgrade(self);
+        let every = Duration::from_millis(p["sweepMs"].as_u64().unwrap_or(60_000).max(10));
+        *self.sweeper.lock().await = Some(tokio::spawn(sweep_loop(every, now_ms(), move |now| {
+            let host = host.clone();
+            async move {
+                let Some(h) = host.upgrade() else { return false };
+                h.rest_idle_tabs(now).await;
+                if idle_close.is_some() {
+                    h.sweep_idle(idle_close, now).await;
                 }
-            })));
-        }
+                if sleep_on {
+                    h.sleep_sweep(now).await;
+                }
+                true
+            }
+        })));
         let v = b.version().await.unwrap_or_default();
         let recordings = p["recordingsDir"].as_str().map(PathBuf::from).or_else(|| p["downloadDir"].as_str().map(PathBuf::from)).unwrap_or_else(|| std::env::temp_dir().join("codebot-recordings"));
         let out2 = self.out.clone();
