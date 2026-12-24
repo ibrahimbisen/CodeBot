@@ -40,8 +40,9 @@ impl PushPorts for Ports {
         false
     }
     fn send(&self, request: Value) -> Sent<'_> {
+        let android = request["platform"] == "android";
         self.sent.lock().unwrap().push(request);
-        Box::pin(async { Ok("sent") })
+        Box::pin(async move { Ok(if android { "unavailable" } else { "sent" }) })
     }
     fn member_name(&self, member_id: &str) -> Option<String> {
         Some(member_id.to_uppercase())
@@ -168,4 +169,24 @@ async fn one_phone_gets_one_push_for_one_message() {
     phone(&setup, "phone-new", "brother", true, "token-b");
     direct(&setup, "owner", "brother");
     assert_eq!(sent_to(&setup).await, vec!["phone-new"]);
+}
+
+/// Sends nothing to Android, as an account service without a Firebase key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_without_android_push_still_sends_to_iphones() {
+    let setup = setup().await;
+    phone(&setup, "brother-iphone", "brother", true, "token-b");
+    let android = json!({
+        "serverId": "server-1", "token": "token-a", "secret": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "locale": "en", "away": true, "level": "all", "mutedUntil": null, "preview": true, "sound": "default",
+    });
+    let viewer = Viewer { member_id: "brother".into(), protocol: 10, capabilities: vec![] };
+    setup.push.register("brother-android", viewer, true, &android).unwrap();
+    direct(&setup, "owner", "brother");
+    sent_to(&setup).await;
+    setup.ports.sent.lock().unwrap().clear();
+    let message = json!({ "id": "m2", "threadId": "t1", "senderMemberId": "owner", "recipientMemberId": "brother", "text": "again" });
+    let event = json!({ "type": "team-direct-message", "message": message, "memberIds": ["owner", "brother"] });
+    setup.host.services().host_events().publish(DIRECT_PUSH_EVENT, &json!([event]));
+    assert_eq!(sent_to(&setup).await, vec!["brother-iphone"], "the Android pause must not stop the iPhone");
 }

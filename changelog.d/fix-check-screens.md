@@ -49,9 +49,14 @@
 - The Browser tab shows a page while it still loads. Before, it said "Connecting to the page" until the end.
 - When a page asks if you want to leave it, the question has a text.
 - The size of a file and other small texts in your own messages are easy to read.
+- An agent can remove a skill again. Before, it always got an error.
+- An agent that makes a project with agents that you already have now puts these agents in the project, and it gets
+  the number of the project for its next steps. Before, the agents stayed where they were and nobody said so.
 - In a narrow chat, the row of a waiting agent answer no longer writes its texts over each other.
 - "Show all" no longer appears below a text that is already complete.
 - The text of small buttons has its small size again, for example in the CRM, the Library, the Marketplace and
   My computers.
 - You can drag files from the Finder into a chat again, files into a page of the browser, and folders into the folders
   of an agent. Before, the app showed an error.
+- A file of more than about 12 MB that you add to a chat with the + button gets in. Before, the app said that the
+  frame was too large.

@@ -290,6 +290,32 @@ describe("the Electron shim of the Tauri shell", () => {
     });
   });
 
+  it("sends a big chosen file to attachment_import_data too, and a dropped file by its id", async () => {
+    const answer = [{ id: "a1", name: "film.mov", size: BIG_IMPORT_BYTES + 1 }];
+    const invoke = vi.fn<Invoke>(() => Promise.resolve(answer));
+    installTauri(invoke);
+    const bytes = new Uint8Array(BIG_IMPORT_BYTES + 1).fill(7);
+    const film = { name: "film.mov", mimeType: "video/quicktime", bytes };
+    const chosen = { serverId: "server-2", payload: { paths: [], data: [film], requestId: "r1" } };
+    await expect(ipcRenderer.invoke("agent:import-attachments", chosen)).resolves.toEqual(answer);
+    const [command, body, options] = invoke.mock.calls[0] ?? [];
+    expect(command).toBe("attachment_import_data");
+    if (!(body instanceof Uint8Array)) throw new Error("the body must be the raw bytes");
+    expect(body.length).toBe(bytes.length);
+    const header =
+      isDynamicRecord(options) && isDynamicRecord(options.headers) ? options.headers["x-codebot-import"] : "";
+    expect(JSON.parse(decodeURIComponent(String(header)))).toEqual({
+      serverId: "server-2",
+      files: [{ name: "film.mov", mimeType: "video/quicktime", size: bytes.length }],
+    });
+    const dropped = { serverId: "local", payload: { paths: ["obc-file:1"], data: [], requestId: "r2" } };
+    await ipcRenderer.invoke("agent:import-attachments", dropped);
+    expect(invoke).toHaveBeenLastCalledWith("ipc_invoke", {
+      channel: "agent:import-attachments",
+      args: encodeBytes([dropped]),
+    });
+  });
+
   it("keeps a small pasted file in the one app call", async () => {
     const invoke = vi.fn<Invoke>(() => Promise.resolve([]));
     installTauri(invoke);
