@@ -343,13 +343,10 @@ CodeBot unloads a session that has no turn, keeps its identity, and resumes it a
 
 - Claude closes the `claude` process of an idle thread, and each ACP client closes an idle session
   (`IdleThreadPool` in `src/backend/idle-thread-pool.ts`). The client opens it again from the session.
-  Claude closes the process 1 minute after a turn ends (`CLAUDE_THREAD_IDLE_RELEASE_MS`), to free
-  memory sooner. It keeps 5 minutes (`CLAUDE_OWN_TURN_RELEASE_MS`) for a thread that has had no turn
-  yet, and for a process that can start a turn of its own: it ran background work, took a steer, or
-  ran such a turn (`takesOwnTurns`). Claude's own turn can stay silent for longer than 1 minute
-  before its first text. A process with running background work or a running turn has no idle
-  timer. When another Claude thread goes idle, the idle limit (1) still closes the older idle
-  thread at once. `bun scripts/claude-idle-release-e2e.ts` checks these times with a fake clock.
+  Claude closes the process after 15 minutes with no turn and no output (`IdleRelease` in
+  `crates/claude/src/agent/idle_release.rs`). A process with running background work or a running
+  turn has no idle timer, and the number of idle threads has no limit.
+  `crates/claude/tests/idle_release.rs` checks this.
   An Antigravity turn that ends while one of its tool calls still runs, such as a daemon command, holds
   the session's process (`AcpThread.workHold`, #9551). No idle release closes it, and the provider
   process stays, until the session does not change for 30 minutes, or for 4 hours at most. When memory
