@@ -367,9 +367,10 @@ pub fn remote_desktop_capabilities(value: &Value) -> Res {
 }
 
 /// `REMOTE_DESKTOP_ERROR_CODES`.
-pub const REMOTE_DESKTOP_ERROR_CODES: [&str; 8] = [
+pub const REMOTE_DESKTOP_ERROR_CODES: [&str; 9] = [
     "host_unavailable",
     "control_declined",
+    "control_not_allowed",
     "host_permissions_required",
     "session_capacity_reached",
     "session_expired",

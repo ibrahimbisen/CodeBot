@@ -844,6 +844,9 @@ impl RouteServices {
         if let Some(answer) = files::route_workspace_file(request, app, view).await? {
             return Ok(Some(answer));
         }
+        if let Some(answer) = files::route_shared_file(request, app).await? {
+            return Ok(Some(answer));
+        }
         if let Some(answer) = files::route_attachment_preview(request, self.chat_agents.get()).await? {
             return Ok(Some(answer));
         }

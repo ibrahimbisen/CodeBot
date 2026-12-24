@@ -9,7 +9,8 @@
 //!
 //! Over HTTP the counted read of an attachment download reports progress (as the hub event `attachmentDownload`
 //! `[{ serverId, attachmentId, received, total }]`, at most every 100 ms). A `webrtc-v2` server answers through the
-//! WebRTC transport (files on its `files` channel); there the progress is reported once the file arrived.
+//! WebRTC transport (files on its `files` channel), which reports the progress of a download and of an upload
+//! (`attachmentImportProgress`, `[{ serverId, requestId, sent, total }]`).
 use crate::attachments::{self, Attachment, AttachmentCache};
 use crate::error::{Failure, Outcome, ProtocolCode};
 use crate::http::{self, BodyRead, FileResponse, RawRequest};
@@ -19,6 +20,7 @@ use crate::pictures::{Picture, PictureKey};
 use crate::store::{StoredServer, io_failure_at};
 use crate::texts::{format_text, text};
 use crate::urls;
+use codebot_team_webrtc::files::Progress;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::future::Future;
@@ -45,6 +47,8 @@ const WORKSPACE_FILE_EXACT_PATH_QUERY: &str = "exact";
 
 /// `CHANNEL_PICTURE_CAPABILITY`.
 pub const CHANNEL_PICTURE_CAPABILITY: &str = "channel-picture-v1";
+
+const ACCOUNT_LOGO_WAITS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(4)];
 
 const PICTURE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const ATTACHMENTS_ROUTE: &str = "/v1/attachments";
@@ -111,16 +115,29 @@ pub(crate) struct FetchInit {
     pub method: &'static str,
     pub content_type: Option<&'static str>,
     pub body: Option<Vec<u8>>,
+    pub upload_progress: Option<Progress>,
 }
 
 impl FetchInit {
     fn get() -> Self {
-        Self { method: "GET", content_type: None, body: None }
+        Self { method: "GET", content_type: None, body: None, upload_progress: None }
     }
 
     fn post(content_type: &'static str, body: Vec<u8>) -> Self {
-        Self { method: "POST", content_type: Some(content_type), body: Some(body) }
+        Self { method: "POST", content_type: Some(content_type), body: Some(body), upload_progress: None }
     }
+}
+
+fn at_most_every_interval(report: impl Fn(u64, u64) + Send + 'static) -> Box<dyn FnMut(u64, u64) + Send> {
+    let mut reported_at = 0.0;
+    Box::new(move |done, total| {
+        let now = js::now_ms();
+        if done < total && now - reported_at < ATTACHMENT_PROGRESS_INTERVAL_MS {
+            return;
+        }
+        reported_at = now;
+        report(done, total);
+    })
 }
 
 fn pathname(url: &str) -> String {
@@ -511,8 +528,14 @@ impl Inner {
             content_type: init.content_type.map(str::to_string),
             timeout_ms,
             preserve_semantic_tags: Some(crate::client::supports_semantic_tags(&compatibility.capabilities)),
+            upload_progress: init.upload_progress,
             ..Default::default()
         };
+        let max_bytes = if let BodyRead::AtMost(max) = &read { Some(*max) } else { None };
+        if let BodyRead::Counted { size, on_progress, .. } = read {
+            let report = Mutex::new(on_progress);
+            options.download_progress = Some((size, Arc::new(move |received, total| (lock(&report))(received, total))));
+        }
         if let Some(body) = init.body {
             let json = http::is_json_content_type(init.content_type)
                 .then(|| serde_json::from_slice::<Value>(&body).ok())
@@ -537,14 +560,8 @@ impl Inner {
                 (Some("application/json".to_string()), None, bytes)
             }
         };
-        let body = match read {
-            BodyRead::AtMost(max) if ok && bytes.len() as u64 > max => Err(Failure::text("error.attachment.previewTooLarge")),
-            BodyRead::Counted { mut on_progress, .. } if ok => {
-                let total = bytes.len() as u64;
-                on_progress(0, total);
-                on_progress(total, total);
-                Ok(bytes)
-            }
+        let body = match max_bytes {
+            Some(max) if ok && bytes.len() as u64 > max => Err(Failure::text("error.attachment.previewTooLarge")),
             _ => Ok(bytes),
         };
         let response = FileResponse { status: response.status, content_type, content_disposition, body };
@@ -559,18 +576,24 @@ impl Inner {
     fn attachment_progress(self: &Arc<Self>, server_id: &str, attachment_id: &str) -> Box<dyn FnMut(u64, u64) + Send> {
         let hub = Arc::clone(&self.hub);
         let (server_id, attachment_id) = (server_id.to_string(), attachment_id.to_string());
-        let mut reported_at = 0.0;
-        Box::new(move |received, total| {
-            let now = js::now_ms();
-            if received < total && now - reported_at < ATTACHMENT_PROGRESS_INTERVAL_MS {
-                return;
-            }
-            reported_at = now;
+        at_most_every_interval(move |received, total| {
             hub.publish(
                 "attachmentDownload",
                 &json!([{ "serverId": server_id, "attachmentId": attachment_id, "received": received, "total": total }]),
             );
         })
+    }
+
+    fn import_progress(self: &Arc<Self>, server_id: &str, request_id: &str) -> Progress {
+        let hub = Arc::clone(&self.hub);
+        let (server_id, request_id) = (server_id.to_string(), request_id.to_string());
+        let report = Mutex::new(at_most_every_interval(move |sent, total| {
+            hub.publish(
+                "attachmentImportProgress",
+                &json!([{ "serverId": server_id, "requestId": request_id, "sent": sent, "total": total }]),
+            );
+        }));
+        Arc::new(move |sent, total| (lock(&report))(sent, total))
     }
 
     /// `#stoppable(serverId, attachmentId, download)`: `stopAttachmentDownload` ends the download with
@@ -659,6 +682,18 @@ impl Inner {
         Ok(Picture { bytes: response.body?, mime_type })
     }
 
+    async fn account_logo(&self, server_id: &str, version: &str) -> Outcome<Picture> {
+        let account = self.config.services.account();
+        let mut waits = ACCOUNT_LOGO_WAITS.iter();
+        loop {
+            match (account.download_remote_host_logo(server_id, version).await, waits.next()) {
+                (Ok((bytes, mime_type)), _) => return Ok(Picture { bytes, mime_type }),
+                (Err(_), Some(wait)) => tokio::time::sleep(*wait).await,
+                (Err(error), None) => return Err(error.into()),
+            }
+        }
+    }
+
     /// `post(route, contentType, body)` of `stageAgentImportInParts`: the answer's JSON.
     async fn post_json(self: &Arc<Self>, server: &StoredServer, route: &str, content_type: &'static str, body: Vec<u8>) -> Outcome<Value> {
         let url = http::resolve_url(server.api_url(), route)?;
@@ -702,7 +737,14 @@ impl RemoteServerManager {
 
     /// `uploadAttachment(name, mimeType, bytes, serverId, requestId)`: the draft attachment. An image is kept in the
     /// attachment cache. (`requestId` names the progress of a WebRTC upload only.)
-    pub async fn upload_attachment(&self, name: &str, mime_type: &str, bytes: Vec<u8>, server_id: &str) -> Outcome<Value> {
+    pub async fn upload_attachment(
+        &self,
+        name: &str,
+        mime_type: &str,
+        bytes: Vec<u8>,
+        server_id: &str,
+        request_id: Option<&str>,
+    ) -> Outcome<Value> {
         let inner = &self.0;
         let _operation = inner.owned()?;
         let server = lock(&inner.store).require(server_id)?;
@@ -710,16 +752,9 @@ impl RemoteServerManager {
         let mime = if mime_type.is_empty() { "application/octet-stream" } else { mime_type };
         let url = route_url(&server, ATTACHMENTS_ROUTE, &[("name", name), ("mime", mime)])?;
         let kept = Arc::new(bytes);
-        let response = inner
-            .client_fetch(
-                &server,
-                &url,
-                FetchInit::post("application/octet-stream", kept.as_ref().clone()),
-                true,
-                None,
-                BodyRead::All,
-            )
-            .await?;
+        let mut init = FetchInit::post("application/octet-stream", kept.as_ref().clone());
+        init.upload_progress = request_id.map(|request_id| inner.import_progress(server.id(), request_id));
+        let response = inner.client_fetch(&server, &url, init, true, None, BodyRead::All).await?;
         let json = response_json(&response)?;
         let mut draft = codebot_team::v1_adapter::decode_response("POST", &pathname(&url), response.status, &json)
             .map_err(|error| Failure::plain(error.0))
@@ -755,9 +790,9 @@ impl RemoteServerManager {
                     .iter()
                     .find(|known| **known == mime)
                     .ok_or_else(|| Failure::text("error.team.avatarType"))?;
-                FetchInit { method: "PUT", content_type: Some(content_type), body: Some(bytes) }
+                FetchInit { method: "PUT", content_type: Some(content_type), body: Some(bytes), upload_progress: None }
             }
-            None => FetchInit { method: "DELETE", content_type: None, body: None },
+            None => FetchInit { method: "DELETE", content_type: None, body: None, upload_progress: None },
         };
         let method = init.method;
         let response = inner.client_fetch(&server, &url, init, true, None, BodyRead::All).await?;
@@ -863,8 +898,13 @@ impl RemoteServerManager {
         if server.logo_version().flatten() != Some(version) {
             return Err(Failure::plain("Server logo version is not current."));
         }
-        let url = route_url(&server, TEAM_LOGO_ROUTE, &[("v", version)])?;
-        let picture = inner.fetch_picture(&server, &url, "").await?;
+        let picture = if server.is_webrtc() {
+            let download = inner.account_logo(server.id(), version);
+            inner.saved_picture(server.id(), "server", server.id(), version, download).await?
+        } else {
+            let url = route_url(&server, TEAM_LOGO_ROUTE, &[("v", version)])?;
+            inner.fetch_picture(&server, &url, "").await?
+        };
         if !codebot_account::inputs::is_valid_avatar_image(&picture.mime_type, &picture.bytes) {
             return Err(Failure::plain("Server logo response is invalid."));
         }

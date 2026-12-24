@@ -29,6 +29,9 @@ pub trait TeamAppCalls: Send + Sync {
     ) -> BoxFuture<'a, Result<std::path::PathBuf, ServiceFailure>> {
         Box::pin(async { Err(ServiceFailure::Failed("Workspace files are not served.".into())) })
     }
+    fn shared_file<'a>(&'a self, _path: &'a str) -> BoxFuture<'a, Result<std::path::PathBuf, ServiceFailure>> {
+        Box::pin(async { Err(ServiceFailure::Failed("Shared files are not served.".into())) })
+    }
     /// `memberProjectsRoot`: `<shared root>/../Member projects` (`None` when the shared root is not known).
     fn member_projects_root(&self) -> BoxFuture<'_, Option<std::path::PathBuf>>;
     /// `options.projects` with the member: `projects.create(input, memberId)` and `projects.startChat(input, sender)`

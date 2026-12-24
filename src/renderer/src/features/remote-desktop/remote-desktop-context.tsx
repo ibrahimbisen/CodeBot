@@ -18,6 +18,7 @@ import {
   reconnectDelay,
   reconnectLimit,
   reconnectReason,
+  reconnectStep,
   serverAway,
 } from "./remote-desktop-reconnect";
 import { remoteStreamSettings, saveRemoteStreamSettings } from "./remote-stream-preference";
@@ -26,9 +27,15 @@ import { tauriRemoteWindowHost } from "./tauri-remote-window";
 /** A host answer that a new try does not change: the person said no, or the host cannot take the session. */
 const FINAL_REFUSALS: readonly RemoteDesktopErrorCode[] = [
   "control_declined",
+  "control_not_allowed",
   "host_permissions_required",
   "session_capacity_reached",
 ];
+
+const REFUSAL_TEXTS: Partial<Record<RemoteDesktopErrorCode, "remoteDesktop.declined" | "remoteDesktop.notAllowed">> = {
+  control_declined: "remoteDesktop.declined",
+  control_not_allowed: "remoteDesktop.notAllowed",
+};
 
 const RemoteDesktop = createSimpleContext({
   name: "Remote desktop",
@@ -49,6 +56,8 @@ const RemoteDesktop = createSimpleContext({
     let remoteDesktopViewerConnected = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     let reconnectAttempting = false;
+    let reconnectWaited = 0;
+    let reconnectStepAt = 0;
     let workspaceServerWasAway = false;
     let remoteDesktopRestoreTarget: HTMLElement | null = null;
     let remoteDesktopConnectPromise: Promise<RemoteDesktopSession | undefined> | null = null;
@@ -184,7 +193,14 @@ const RemoteDesktop = createSimpleContext({
       setRemoteDesktopViewerFailed(false);
       clearRemoteDesktopConnectionError();
       setRemoteDesktopConnectingServerId(null);
-      setRemoteDesktopReconnect({ serverId, reason: reconnectReason(server, fallback), since: Date.now(), attempt: 0 });
+      reconnectWaited = 0;
+      reconnectStepAt = Date.now();
+      setRemoteDesktopReconnect({
+        serverId,
+        reason: reconnectReason(server, fallback),
+        since: reconnectStepAt,
+        attempt: 0,
+      });
       // The old session belongs to the run of the app that stopped: it leaves the list now, a new one comes.
       const stale = latestRemoteDesktopSession(serverId);
       if (stale) void disconnectRemoteDesktop(stale.id).catch(() => undefined);
@@ -199,7 +215,10 @@ const RemoteDesktop = createSimpleContext({
         return;
       }
       const server = servers().find((item) => item.id === state.serverId);
-      if (Date.now() - state.since > reconnectLimit(state.reason)) {
+      const at = Date.now();
+      reconnectWaited += reconnectStep(at - reconnectStepAt);
+      reconnectStepAt = at;
+      if (reconnectWaited > reconnectLimit(state.reason)) {
         stopRemoteDesktopReconnect();
         setRemoteDesktopConnectionError(
           currentText().t("remoteDesktop.reconnectFailed", { name: server?.name ?? state.serverId }),
@@ -258,9 +277,10 @@ const RemoteDesktop = createSimpleContext({
           if (current()) {
             const text = currentText();
             const name = servers().find((item) => item.id === serverId)?.name ?? serverId;
+            const refusal = REFUSAL_TEXTS[result.errorCode];
             setRemoteDesktopConnectionError(
-              result.errorCode === "control_declined"
-                ? text.t("remoteDesktop.declined", { name })
+              refusal
+                ? text.t(refusal, { name })
                 : text.errorMessage(result.message, text.t("remoteDesktop.startFailed")),
             );
             setRemoteDesktopConnectionErrorCode(result.errorCode);

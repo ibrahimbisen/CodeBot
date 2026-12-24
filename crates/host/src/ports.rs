@@ -48,9 +48,15 @@ pub trait RemoteScreen: Send + Sync {
     fn screen_recording_denied(&self) -> bool;
     fn needs_x11_session(&self) -> bool;
     fn close_all_sessions(&self) -> BoxFuture<'_, HostResult<()>>;
+    /// The person at this computer ends every session. A viewer that connects again by itself is refused.
+    fn stop_all(&self) -> BoxFuture<'_, HostResult<()>> {
+        self.close_all_sessions()
+    }
     fn revoke_member(&self, member_id: String) -> BoxFuture<'_, HostResult<()>>;
     fn revoke_team_session(&self, session_id: String) -> BoxFuture<'_, HostResult<()>>;
     fn recheck_screen_recording(&self) -> BoxFuture<'_, HostResult<()>>;
+    /// Ends the sessions of the people that the new `access` of the remote control policy does not allow.
+    fn access_changed(&self, _access: &str) {}
 }
 
 /// `REMOTE_DESKTOP_MAX_SESSIONS`.

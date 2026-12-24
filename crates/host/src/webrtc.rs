@@ -195,12 +195,14 @@ impl AppGateway {
         signal_home: Option<SignalHomeChoice>,
     ) -> Option<Arc<Self>> {
         let bridge = codebot_team_webrtc::app_bridge()?;
+        let transfer_directory = user_data.join("logs").join("transfers");
+        codebot_team_webrtc::files::remove_left_files(&transfer_directory);
         let hooks = Arc::new(AppHooks { services: services.clone(), host: OnceLock::new(), private_network, signal_home });
         let gateway = HostGateway::new(HostPeerConfig {
             bridge,
             store: store.clone(),
             app_version: app_version.unwrap_or_default().to_string(),
-            transfer_directory: user_data.join("logs").join("transfers"),
+            transfer_directory,
             hooks: Arc::clone(&hooks) as Arc<dyn HostHooks>,
         });
         Some(Arc::new(Self { gateway, hooks }))

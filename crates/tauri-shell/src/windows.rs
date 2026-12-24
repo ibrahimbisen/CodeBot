@@ -20,10 +20,13 @@
 //! - The main window's focus: `mainWindowFocus` `[focused]` on `AppServices::shell_events()` for the account's profile
 //!   refresh (`mainWindow.on("focus")` and `on("blur")` of `src/main/application-services.ts`, and once at the start
 //!   when the main window has the focus). A value is sent only when it changes.
-use std::sync::Arc;
+//! - The focus of the app: `appFocus` `[focused]` for the joined servers, true when any app window has the focus
+//!   (`browser-window-focus` and `browser-window-blur` of `src/main/index.ts`).
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use codebot_app_services::MAIN_WINDOW_FOCUS;
+use codebot_app_services::{APP_FOCUS, MAIN_WINDOW_FOCUS};
 use codebot_core::channels::{live_pages, local_model_servers};
 use serde_json::{Value, json};
 use tauri::webview::{PageLoadEvent, PageLoadPayload};
@@ -124,10 +127,11 @@ fn release(app: &AppHandle, label: &str, closed: bool) {
 /// The window events of every window (`Builder::on_window_event`).
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     match event {
-        WindowEvent::Destroyed => release(window.app_handle(), window.label(), true),
-        WindowEvent::Focused(focused) if window.label() == shell::MAIN_LABEL => {
-            main_window_focus(window.app_handle(), *focused);
+        WindowEvent::Destroyed => {
+            release(window.app_handle(), window.label(), true);
+            window_focus(window.app_handle(), window.label(), false);
         }
+        WindowEvent::Focused(focused) => window_focus(window.app_handle(), window.label(), *focused),
         _ => {}
     }
 }
@@ -148,7 +152,37 @@ pub fn renderer_gone(webview: &Webview) {
 pub fn main_window_opened(app: &AppHandle) {
     let focused = app.get_webview_window(shell::MAIN_LABEL).and_then(|window| window.is_focused().ok());
     if focused == Some(true) {
-        main_window_focus(app, true);
+        window_focus(app, shell::MAIN_LABEL, true);
+    }
+}
+
+/// The app windows that have the focus: one, or none when another app has it.
+static FOCUSED_WINDOWS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The last `appFocus` value that was sent.
+static APP_FOCUSED: AtomicU8 = AtomicU8::new(NO_FOCUS_YET);
+
+/// Whether the app has the focus after a window got or lost it.
+fn app_focus_after(windows: &mut BTreeSet<String>, label: &str, focused: bool) -> bool {
+    if focused {
+        windows.insert(label.to_owned());
+    } else {
+        windows.remove(label);
+    }
+    !windows.is_empty()
+}
+
+fn window_focus(app: &AppHandle, label: &str, focused: bool) {
+    if label == shell::MAIN_LABEL {
+        main_window_focus(app, focused);
+    }
+    if !shell::is_app_window(label) {
+        return;
+    }
+    let app_focus = app_focus_after(&mut FOCUSED_WINDOWS.lock().unwrap_or_else(PoisonError::into_inner), label, focused);
+    if let Some(core) = app.try_state::<Arc<Core>>()
+        && focus_changed(&APP_FOCUSED, app_focus)
+    {
+        core.publish_shell_event(APP_FOCUS, &json!([app_focus]));
     }
 }
 
@@ -167,7 +201,7 @@ fn focus_changed(last: &AtomicU8, focused: bool) -> bool {
 fn main_window_focus(app: &AppHandle, focused: bool) {
     let Some(core) = app.try_state::<Arc<Core>>() else { return };
     if focus_changed(&MAIN_FOCUS, focused) {
-        core.app_services().shell_events().publish(MAIN_WINDOW_FOCUS, &json!([focused]));
+        core.publish_shell_event(MAIN_WINDOW_FOCUS, &json!([focused]));
     }
 }
 
@@ -271,6 +305,37 @@ mod tests {
             read("workspace/src/handlers.rs").contains("map.insert(\"subscriber\".into(), json!(note.subscriber));")
         );
         assert!(read("voice/src/live.rs").contains("js::string(input.get(SENDER_FIELD))"));
+    }
+
+    #[test]
+    fn a_group_of_the_core_can_start_a_task_when_the_window_gets_the_focus() {
+        codebot_core::channels::use_test_keys(None);
+        let data = tempfile::tempdir().unwrap();
+        let core = Core::start(
+            codebot_core::ServicesConfig::with_shared_folders(vec![]).with_user_data(data.path().to_path_buf()),
+            Arc::new(|_, _| {}),
+        );
+        let (heard, listener) = std::sync::mpsc::channel();
+        let subscribed = core.app_services().shell_events().subscribe(move |name, args| {
+            let (heard, event) = (heard.clone(), (name.to_owned(), args.clone()));
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move { heard.send(event) });
+            }
+        });
+        core.publish_shell_event(MAIN_WINDOW_FOCUS, &json!([true]));
+        let event = listener.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(event, Ok((MAIN_WINDOW_FOCUS.to_owned(), json!([true]))));
+        drop(subscribed);
+    }
+
+    #[test]
+    fn the_app_has_the_focus_when_one_of_its_windows_has_it() {
+        let mut windows = BTreeSet::new();
+        assert!(app_focus_after(&mut windows, "main", true));
+        assert!(app_focus_after(&mut windows, "chat-a", true), "the new window can come before the old one is left");
+        assert!(app_focus_after(&mut windows, "main", false));
+        assert!(!app_focus_after(&mut windows, "chat-a", false));
+        assert!(!app_focus_after(&mut windows, "chat-a", false), "a closed window has no focus");
     }
 
     #[test]

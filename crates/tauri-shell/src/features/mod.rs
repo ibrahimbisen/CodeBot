@@ -37,6 +37,7 @@ pub mod page_watch;
 pub mod permissions;
 pub mod power;
 pub mod protocols;
+pub mod remote_control;
 pub mod remote_fullscreen;
 pub mod remote_fullscreen_bar;
 pub mod remote_window;
@@ -367,10 +368,27 @@ pub fn set_hidden_while_working(app: &AppHandle, hidden: bool) {
     }
 }
 
-/// `workingAgents()`: the agents at work, as the last read of the agent service left them ([`working::Working`]). The
-/// close question, the quit guard and the hidden reload read this list; the list follows each agent event.
+/// `workingAgents()`: the agents at work, as the last read of the agent service left them ([`working::Working`]), and
+/// the agents of the other servers of this computer. The close question, the quit guard and the hidden reload read this
+/// list; the list follows each agent event.
 pub fn working_agents(app: &AppHandle) -> Vec<Value> {
-    app.try_state::<Arc<working::Working>>().map(|working| working.agents()).unwrap_or_default()
+    let mut agents = app.try_state::<Arc<working::Working>>().map(|working| working.agents()).unwrap_or_default();
+    agents.extend(agents_of_other_servers(app));
+    agents
+}
+
+/// `localServers?.workingAgents()`: a quit stops these servers too.
+pub fn agents_of_other_servers(app: &AppHandle) -> Vec<Value> {
+    app.try_state::<Arc<crate::core::Core>>()
+        .and_then(|core| core.context().map(codebot_core::channels::local_servers::working_agents))
+        .unwrap_or_default()
+}
+
+/// `workflowRuntime.working()`: a restart would stop a step of a workflow.
+pub fn workflow_working(app: &AppHandle) -> bool {
+    app.try_state::<Arc<crate::core::Core>>()
+        .and_then(|core| core.context().map(codebot_core::channels::workflows::working))
+        .unwrap_or_default()
 }
 
 /// Stop all agents (`service.interruptAll()`): every running turn of this computer stops.

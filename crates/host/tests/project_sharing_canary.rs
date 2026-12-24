@@ -1597,9 +1597,12 @@ mod diff_and_log {
             }
         }
         assert!(differ.is_empty(), "{} answers differ:\n{}", differ.len(), differ.join("\n"));
+        let colors = |frames: &[Value]| frames.iter().rfind(|frame| frame["type"] == "agent-colors-changed").cloned();
+        assert_eq!(colors(&a_frames), colors(&b_frames), "the colors of the agents differ");
         let normal = |frames: Vec<Value>| -> Vec<String> {
-            // The host sends these two on its own clock, one or two times: they say nothing about chats.
-            frames.into_iter().filter(|frame| frame["type"] != "team-presence" && frame["type"] != "chat-colors-changed").map(|mut frame| { plain(&mut frame); frame.to_string() }).collect()
+            // The host sends these on its own clock, one or two times: they say nothing about chats.
+            let own_clock = ["team-presence", "chat-colors-changed", "agent-colors-changed"];
+            frames.into_iter().filter(|frame| !own_clock.iter().any(|name| frame["type"] == *name)).map(|mut frame| { plain(&mut frame); frame.to_string() }).collect()
         };
         let (a_frames, b_frames) = (normal(a_frames), normal(b_frames));
         assert!(a_frames.len() > 3, "Ben got {} events", a_frames.len());

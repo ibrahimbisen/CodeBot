@@ -210,6 +210,10 @@ impl AccountService for CentralAuth {
         CentralAuth::update_remote_host_logo(self, host_id, image, version.as_deref()).await.map_err(service_error)
     }
 
+    async fn download_remote_host_logo(&self, host_id: &str, version: &str) -> Result<(Vec<u8>, String), ServiceError> {
+        CentralAuth::download_remote_host_logo(self, host_id, version).await.map_err(service_error)
+    }
+
     async fn update_remote_host_appearance(&self, host_id: &str, appearance: Value) -> Result<(), ServiceError> {
         CentralAuth::update_remote_host_appearance(self, host_id, &appearance).await.map_err(service_error)
     }

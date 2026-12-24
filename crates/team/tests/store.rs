@@ -533,6 +533,20 @@ fn the_shared_store_answers_the_auth_layer() {
 }
 
 #[test]
+fn a_second_lock_on_one_thread_fails_and_the_store_goes_on() {
+    let (store, _, _) = configured();
+    let shared = SharedTeamStore::new(store);
+    let held = shared.lock();
+    let again = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| shared.lock().configured()));
+    assert!(again.is_err(), "it does not wait for itself");
+    let other = shared.clone();
+    let waits = std::thread::spawn(move || other.lock().configured());
+    drop(held);
+    assert!(waits.join().unwrap(), "another thread waits and then has the lock");
+    assert!(shared.lock().configured());
+}
+
+#[test]
 fn the_store_reads_and_writes_a_real_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nested").join("codebot-team-server-v2.json");

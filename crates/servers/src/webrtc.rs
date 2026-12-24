@@ -25,7 +25,7 @@ use base64::Engine;
 use codebot_app_services::AppServices;
 use codebot_team::framing::{self, AuthFrame, AuthTranscript, EventFrame, RpcFrame};
 use codebot_team_webrtc::bridge::{Bridge, ListenerId};
-use codebot_team_webrtc::files::FileTransfer;
+use codebot_team_webrtc::files::{FileTransfer, IncomingWatch, Progress};
 use codebot_team_webrtc::messages::{Binding, BridgeEvent, Channel, ConnectInput, PeerSide};
 use codebot_team_webrtc::page::Payload;
 use futures_util::FutureExt;
@@ -84,7 +84,7 @@ pub(crate) struct Response {
 }
 
 /// The options of `requestResponse`.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct RequestOptions {
     pub method: Option<String>,
     pub body: Option<Value>,
@@ -93,6 +93,27 @@ pub(crate) struct RequestOptions {
     pub preserve_semantic_tags: Option<bool>,
     pub agent_create_model: Option<bool>,
     pub timeout_ms: Option<u64>,
+    pub upload_progress: Option<Progress>,
+    pub download_progress: Option<(u64, Progress)>,
+}
+
+struct DownloadWatch(Option<IncomingWatch>);
+
+impl DownloadWatch {
+    fn end(mut self, answered: Option<&str>) {
+        if let Some(watch) = self.0.take() {
+            watch.end(answered);
+        }
+    }
+}
+
+impl Drop for DownloadWatch {
+    fn drop(&mut self) {
+        let Some(watch) = self.0.take() else { return };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { watch.stop().await });
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -401,6 +422,7 @@ impl Transport {
         trace: ConnectTrace,
         sessions: Option<SessionCache>,
     ) -> Self {
+        codebot_team_webrtc::files::remove_left_files(&transfer_directory);
         Self(Arc::new_cyclic(|this| TInner {
             services,
             transfer_directory,
@@ -1202,8 +1224,12 @@ impl TInner {
 
     /// `#close(hostId, "end" | "keep")`.
     async fn close(&self, host_id: &str, end: bool) -> Outcome<()> {
+        let mut forgotten = false;
         let session_id = {
             let mut state = self.state();
+            if end && let Some(sessions) = &self.sessions {
+                forgotten = sessions.forget(host_id);
+            }
             let active = state.active.remove(host_id);
             let retained = state.retained.remove(host_id);
             let session_id = active
@@ -1235,8 +1261,10 @@ impl TInner {
             None => Ok(()),
         };
         if end {
-            if let Some(sessions) = &self.sessions {
-                sessions.delete(host_id).await;
+            match &self.sessions {
+                Some(sessions) if forgotten => sessions.save().await,
+                Some(sessions) => sessions.delete(host_id).await,
+                None => {}
             }
             if let Some(session_id) = session_id.filter(|session| !session.is_empty()) {
                 let _ = self.services.account().end_remote_session(&session_id).await;
@@ -1796,8 +1824,9 @@ impl TInner {
             if let Some(bytes) = options.binary.clone() {
                 let files = self.files().ok_or_else(|| Failure::text("error.remote.webRtcUnavailable"))?;
                 let mime = options.content_type.clone().unwrap_or_else(|| "application/octet-stream".into());
+                let progress = options.upload_progress.clone();
                 let transfer_id =
-                    files.send(&host_id, "upload", &mime, bytes, None).await.map_err(|error| Failure::plain(error.message))?;
+                    files.send(&host_id, "upload", &mime, bytes, progress).await.map_err(|error| Failure::plain(error.message))?;
                 payload.insert("bodyTransferId".into(), json!(transfer_id));
             }
             if let Some(content_type) = &options.content_type {
@@ -1807,7 +1836,14 @@ impl TInner {
             let frame = RpcFrame::Request { request_id: request_id.clone(), operation: "http.request".into(), payload: Value::Object(payload) };
             let frame = framing::encode_frame_value(&frame.to_value()).map_err(|error| Failure::plain(error.0))?;
             let refused_by = self.state().active.get(&host_id).filter(|active| active.connected).map(|active| active.attempt);
-            let envelope = match self.exchange(&host_id, &request_id, &frame, remaining).await {
+            let watch = DownloadWatch(
+                options
+                    .download_progress
+                    .as_ref()
+                    .zip(self.files())
+                    .map(|((size, progress), files)| files.watch_incoming(&host_id, *size, Arc::clone(progress))),
+            );
+            let answer = match self.exchange(&host_id, &request_id, &frame, remaining).await {
                 Err(failure) if !binary && is_closed_channel(&failure) => {
                     let same = refused_by.is_some_and(|attempt| {
                         self.state().active.get(&host_id).is_some_and(|active| active.connected && active.attempt == attempt)
@@ -1815,18 +1851,26 @@ impl TInner {
                     if same {
                         self.on_disconnected(&host_id);
                     }
-                    self.ensure_connected(&host_id, Ask::Request).await?;
-                    self.exchange(&host_id, &request_id, &frame, timeout_ms).await?
+                    match self.ensure_connected(&host_id, Ask::Request).await {
+                        Ok(()) => self.exchange(&host_id, &request_id, &frame, timeout_ms).await,
+                        Err(failure) => Err(failure),
+                    }
                 }
-                other => other?,
+                other => other,
             };
+            let file_id = |envelope: &Value| {
+                envelope.get("file").and_then(|file| file.get("transferId")).and_then(Value::as_str).map(str::to_string)
+            };
+            let transfer_id = answer.as_ref().ok().and_then(file_id);
+            watch.end(transfer_id.as_deref());
+            let envelope = answer?;
             let invalid = || request_error(502, "protocol_error", "The host returned an invalid response.");
             let record = envelope.as_object().ok_or_else(invalid)?;
             let status = record.get("status").and_then(Value::as_f64).ok_or_else(invalid)? as u16;
             if !record.contains_key("body") {
                 return Err(invalid());
             }
-            let transfer_id = record.get("file").and_then(|file| file.get("transferId")).and_then(Value::as_str);
+            let transfer_id = transfer_id.as_deref();
             let file = match transfer_id {
                 Some(transfer_id) => {
                     let files = self.files().ok_or_else(|| Failure::text("error.remote.webRtcUnavailable"))?;
@@ -2038,7 +2082,10 @@ mod tests {
             "encryptedToken": "", "remoteDesktopAvailable": false, "logoVersion": null, "role": "member", "transport": "webrtc-v2",
         });
         std::fs::write(&path, serde_json::to_vec(&json!({ "version": 1, "activeServerId": "local", "servers": [server] })).unwrap()).unwrap();
-        let manager = RemoteServerManager::new(ManagerConfig::new(path, Arc::new(Cipher), AppServices::default()));
+        let mut config = ManagerConfig::new(path, Arc::new(Cipher), AppServices::default());
+        config.user_data = Some(folder.path().to_path_buf());
+        config.keep_sessions_between_runs = true;
+        let manager = RemoteServerManager::new(config);
         manager.initialize().await.unwrap();
         manager.0.webrtc.0.state().active.insert("host-1".into(), Active {
             attempt: 1,
@@ -2120,6 +2167,186 @@ mod tests {
         assert_eq!(failure.reference().as_deref(), Some("signal/host_unavailable"));
         let background = connected_or_offline(never, waiting.subscribe(), Ask::UntilOnline);
         assert!(tokio::time::timeout(Duration::from_millis(50), background).await.is_err());
+    }
+
+    struct SignedIn;
+
+    #[async_trait::async_trait]
+    impl codebot_app_services::CentralAuth for SignedIn {
+        async fn get_signed_in_user(&self) -> Result<Value, codebot_app_services::ServiceError> {
+            Ok(json!({ "id": "me", "email": "max@example.com" }))
+        }
+    }
+
+    struct Files {
+        sent: mpsc::UnboundedReceiver<Payload>,
+        host: codebot_team_webrtc::bridge::fake::FakePoster,
+    }
+
+    impl Files {
+        async fn next(&mut self) -> Payload {
+            tokio::time::timeout(Duration::from_secs(5), self.sent.recv()).await.expect("a frame in time").expect("a frame")
+        }
+
+        async fn next_frame(&mut self) -> Value {
+            serde_json::from_str(self.next().await.as_text().expect("a text frame")).unwrap()
+        }
+
+        fn post(&self, frame: Value) {
+            let fields = json!({ "type": "data", "peerId": "host-1", "channel": "files", "data": frame.to_string() });
+            self.host.post(fields, None);
+        }
+
+        fn post_chunk(&self, transfer_id: &str, offset: u64, bytes: Vec<u8>) {
+            let chunk = framing::FileChunk { transfer_id: transfer_id.into(), offset, bytes };
+            let data = framing::encode_file_chunk(&chunk, None).unwrap();
+            self.host.post(json!({ "type": "data", "peerId": "host-1", "channel": "files" }), Some(data));
+        }
+    }
+
+    async fn linked_files(manager: &RemoteServerManager, folder: &std::path::Path) -> Files {
+        use codebot_team_webrtc::messages::IcePolicy;
+        manager.0.config.services.install_account(Arc::new(SignedIn));
+        let (host, mut pages) = codebot_team_webrtc::bridge::fake::FakeHost::new(true);
+        let bridge = Bridge::new(host, IcePolicy::All);
+        let transport = &manager.0.webrtc.0;
+        let events = Arc::clone(transport);
+        let listener = bridge.on(Arc::new(move |event: &BridgeEvent| events.on_bridge_event(event)));
+        let files = FileTransfer::new(bridge.clone(), folder.join("files"), None, Box::new(|_: &str| true), None);
+        files.set_peer_authenticated("host-1", true);
+        *lock(&transport.wired) = Some(Wired { bridge: bridge.clone(), listener, files });
+        transport.state().host_protocols.insert("host-1".into(), PROTOCOL_V10);
+        let starting = tokio::spawn(async move { bridge.start().await });
+        let mut page = pages.recv().await.unwrap();
+        page.ready();
+        starting.await.unwrap().unwrap();
+        let host = page.poster();
+        let (sender, sent) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            loop {
+                let command = page.complete_next().await;
+                if command.fields.get("channel") == Some(&json!("files")) {
+                    let text = command.fields.get("data").and_then(Value::as_str).map(Payload::from);
+                    let _ = sender.send(text.unwrap_or_else(|| Payload::Binary(command.binary.unwrap_or_default())));
+                }
+            }
+        });
+        Files { sent, host }
+    }
+
+    fn progress_events(manager: &RemoteServerManager, wanted: &'static str) -> mpsc::UnboundedReceiver<Value> {
+        let (sender, seen) = mpsc::unbounded_channel();
+        manager
+            .hub()
+            .subscribe(move |name, args| {
+                if name == wanted {
+                    let _ = sender.send(args[0].clone());
+                }
+            })
+            .keep();
+        seen
+    }
+
+    #[tokio::test]
+    async fn a_download_reports_its_progress_and_a_stop_ends_it_on_the_host() {
+        const SIZE: u64 = 200_000;
+        let (manager, folder) = linked_manager().await;
+        let mut files = linked_files(&manager, folder.path()).await;
+        let mut seen = progress_events(&manager, "attachmentDownload");
+        let client = manager.clone();
+        let download =
+            tokio::spawn(async move { client.download_attachment("att-1", "host-1", false, Some(SIZE), false).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let transfer_id = "11111111-2222-4333-8444-555555555555";
+        files.post(json!({ "version": 2, "type": "file-open", "transferId": transfer_id, "name": "plan.zip", "size": SIZE,
+            "mimeType": "application/zip", "sha256": "0".repeat(64) }));
+        assert_eq!(files.next_frame().await["type"], "file-ack");
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        files.post_chunk(transfer_id, 0, vec![7; 50_000]);
+        for received in [0, 50_000] {
+            let event = json!({ "serverId": "host-1", "attachmentId": "att-1", "received": received, "total": SIZE });
+            assert_eq!(tokio::time::timeout(Duration::from_secs(5), seen.recv()).await.unwrap(), Some(event));
+        }
+        manager.stop_attachment_download("att-1", "host-1");
+        assert!(download.await.unwrap().is_err());
+        let cancel = files.next_frame().await;
+        assert_eq!((&cancel["type"], &cancel["transferId"]), (&json!("file-cancel"), &json!(transfer_id)));
+    }
+
+    #[tokio::test]
+    async fn an_upload_reports_its_progress() {
+        const SIZE: u64 = 200_000;
+        let (manager, folder) = linked_manager().await;
+        let mut files = linked_files(&manager, folder.path()).await;
+        let mut seen = progress_events(&manager, "attachmentImportProgress");
+        let client = manager.clone();
+        let upload = tokio::spawn(async move {
+            client.upload_attachment("plan.zip", "application/zip", vec![7; SIZE as usize], "host-1", Some("import-1")).await
+        });
+        let open = files.next_frame().await;
+        assert_eq!((&open["type"], &open["size"]), (&json!("file-open"), &json!(SIZE)));
+        for (index, received) in [0, 61_440].into_iter().enumerate() {
+            tokio::time::sleep(Duration::from_millis(120 * index as u64)).await;
+            files.post(json!({ "version": 2, "type": "file-ack", "transferId": open["transferId"], "receivedThrough": received }));
+            let event = json!({ "serverId": "host-1", "requestId": "import-1", "sent": received, "total": SIZE });
+            assert_eq!(tokio::time::timeout(Duration::from_secs(5), seen.recv()).await.unwrap(), Some(event));
+        }
+        upload.abort();
+    }
+
+    #[derive(Default)]
+    struct Sessions(Mutex<Vec<String>>);
+
+    #[async_trait::async_trait]
+    impl codebot_app_services::CentralAuth for Sessions {
+        async fn get_signed_in_user(&self) -> Result<Value, codebot_app_services::ServiceError> {
+            Ok(json!({ "id": "me", "email": "max@example.com" }))
+        }
+        async fn start_remote_session(&self, _: &str) -> Result<Value, codebot_app_services::ServiceError> {
+            Ok(json!({ "sessionId": "session-2", "expiresAt": crate::js::now_ms() + 3_600_000.0 }))
+        }
+        async fn issue_remote_session_ticket(&self, session_id: &str, _: &str) -> Result<Value, codebot_app_services::ServiceError> {
+            lock(&self.0).push(session_id.into());
+            Ok(json!({ "ticket": "ticket", "signalUrl": "wss://signal.test/v1/signal" }))
+        }
+        async fn end_remote_session(&self, _: &str) -> Result<(), codebot_app_services::ServiceError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_connection_does_not_use_the_session_that_ends() {
+        let (manager, folder) = linked_manager().await;
+        let account = Arc::new(Sessions::default());
+        manager.0.config.services.install_account(account.clone());
+        let (host, mut pages) = codebot_team_webrtc::bridge::fake::FakeHost::new(true);
+        let bridge = Bridge::new(host, codebot_team_webrtc::messages::IcePolicy::All);
+        let transport = Arc::clone(&manager.0.webrtc.0);
+        let files = FileTransfer::new(bridge.clone(), folder.path().join("files"), None, Box::new(|_: &str| true), None);
+        let listener = bridge.on(Arc::new(|_: &BridgeEvent| {}));
+        *lock(&transport.wired) = Some(Wired { bridge: bridge.clone(), listener, files });
+        let starting = tokio::spawn(async move { bridge.start().await });
+        let mut page = pages.recv().await.unwrap();
+        page.ready();
+        starting.await.unwrap().unwrap();
+        let ends_at = crate::js::now_ms() + 3_600_000.0;
+        let cache = transport.sessions.as_ref().unwrap();
+        cache.set("me", "host-1", CachedSession { session_id: "session-1".into(), expires_at: ends_at }, "wss://signal.test/v1/signal").await;
+        transport.state().host_public_keys.insert("host-1".into(), "key".into());
+        let ended = Arc::clone(&transport);
+        let ending = tokio::spawn(async move { ended.close("host-1", true).await });
+        let slow = page.commands.recv().await.unwrap();
+        assert_eq!(slow.fields.get("type"), Some(&json!("disconnect")), "the page has not answered yet");
+        let next = tokio::spawn(transport.ensure_connected("host-1", Ask::Now));
+        for _ in 0..200 {
+            if !lock(&account.0).is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(*lock(&account.0), ["session-2"], "the account ends session-1");
+        next.abort();
+        ending.abort();
     }
 
     #[test]

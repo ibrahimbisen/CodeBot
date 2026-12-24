@@ -22,8 +22,10 @@
 
 use std::collections::HashMap;
 use std::io::Write;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -1850,15 +1852,58 @@ fn require_member_seat(host: &StoredTeam) -> Result<()> {
 
 /// The store behind a lock, as the auth layer and the route handlers hold it.
 #[derive(Clone)]
-pub struct SharedTeamStore(pub Arc<Mutex<TeamStore>>);
+pub struct SharedTeamStore(Arc<StoreLock>);
+
+struct StoreLock {
+    store: Mutex<TeamStore>,
+    /// The mark of the thread that holds the lock, or 0.
+    holder: AtomicUsize,
+}
+
+/// The store while its lock is held.
+pub struct LockedTeamStore<'a> {
+    store: MutexGuard<'a, TeamStore>,
+    holder: &'a AtomicUsize,
+}
+
+impl Deref for LockedTeamStore<'_> {
+    type Target = TeamStore;
+
+    fn deref(&self) -> &TeamStore {
+        &self.store
+    }
+}
+
+impl DerefMut for LockedTeamStore<'_> {
+    fn deref_mut(&mut self) -> &mut TeamStore {
+        &mut self.store
+    }
+}
+
+impl Drop for LockedTeamStore<'_> {
+    fn drop(&mut self) {
+        self.holder.store(0, Ordering::Relaxed);
+    }
+}
+
+fn thread_mark() -> usize {
+    thread_local!(static MARK: u8 = const { 0 });
+    MARK.with(|mark| std::ptr::from_ref(mark).addr())
+}
 
 impl SharedTeamStore {
     pub fn new(store: TeamStore) -> Self {
-        Self(Arc::new(Mutex::new(store)))
+        Self(Arc::new(StoreLock { store: Mutex::new(store), holder: AtomicUsize::new(0) }))
     }
 
-    pub fn lock(&self) -> std::sync::MutexGuard<'_, TeamStore> {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    /// Panics when this thread has the lock already. It would wait for itself, and each request to this host would wait
+    /// for it: so one request fails, and the host goes on.
+    pub fn lock(&self) -> LockedTeamStore<'_> {
+        let own = thread_mark();
+        assert_ne!(self.0.holder.load(Ordering::Relaxed), own, "this thread has the lock of the team store already");
+        let store = self.0.store.lock().unwrap_or_else(PoisonError::into_inner);
+        self.0.holder.store(own, Ordering::Relaxed);
+        LockedTeamStore { store, holder: &self.0.holder }
     }
 }
 

@@ -57,6 +57,8 @@ mod team_routes;
 mod workspace_file;
 #[cfg(test)]
 mod capability_guard;
+#[cfg(test)]
+mod route_guard;
 
 pub fn app_host(context: &Context) -> Arc<HostApp> {
     let shared = context.shared(|context| {
@@ -192,6 +194,26 @@ fn register(registry: &mut Registry, context: &Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_new_access_level_tells_the_connected_people() {
+        use codebot_host_admin::access::Change;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let (context, _folder) = super::capability_guard::test_context();
+        let told = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&told);
+        app_host(&context).team_api().routes().on_access_change(Box::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        let access = Arc::clone(crate::channels::host_admin::host_admin(&context).access());
+        let agents = ["agent-1".to_string()];
+        let everyone = serde_json::Map::from_iter([("agent-1".to_string(), serde_json::json!("none"))]);
+        let change = Change { revision: 0, everyone, roles: Vec::new() };
+        let saved = tokio::task::spawn_blocking(move || access.set("server-1", &change, &agents, &agents).is_ok());
+        assert!(saved.await.unwrap());
+        assert_eq!(told.load(Ordering::SeqCst), 1);
+    }
 
     /// The renderer reads `host:get-status` at the start (`servers-context.tsx`) and `host:get-presence` for the
     /// local server: both answer through the registered core, with a status of an unconfigured host.

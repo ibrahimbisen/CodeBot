@@ -1,0 +1,74 @@
+### Fixed
+
+- CodeBot does not stop any more when a person on another computer asks one of your agents, and that agent looks for
+  other agents, writes to one of them or changes a group chat. Before, every other computer then waited without an end,
+  your own app could stop too, and the computer still looked online. Only a restart helped.
+- The models of a custom agent show. Before, their list never came, and CodeBot could stop.
+- The server menu shows a new, changed or removed computer without a restart. After sleep, a network change, a lost
+  connection or a time without the account service, CodeBot reads your list of computers again, and it also does this
+  every 15 minutes while you use the app. Before, a change that happened in that time stayed out of the menu until the
+  next start.
+- Files and pictures from the shared folder of another computer open again. Before, a `Shared/…` link or picture in a
+  chat on a joined computer always gave the error "Route not found".
+- The picture of a joined computer shows in the server menu. Before, only its first letters were visible.
+- A computer that starts without a network, for example after a power cut, is online as soon as the network is back.
+  Before, it could stay offline for up to 10 more minutes.
+- A file that you send to a joined computer, or open from it, shows how much is done, and "Stop" ends the transfer.
+  Before, the bar stayed at 0% until the end, and after "Stop" the other computer went on sending the file.
+- When an owner gives a member an agent, or takes it away, the member sees the change at once. Before, the list of the
+  member stayed the same until the member connected again.
+- An agent gets its browser tab back when the person who controls it from another computer or phone disconnects or
+  closes the app. Before, the agent waited without an end.
+- When an owner takes an agent away from a member, the live picture and the control of its browser tabs end at once.
+  Before, an open live picture went on.
+- The live picture of a browser tab opens again after several tries that did not connect. Before, four such tries
+  blocked every new one until the other computer started again.
+- When the owner removes a person from a computer, the apps of the other members connect again by themselves. Before,
+  such an app sometimes stayed on an error until its user connected again by hand.
+- On a joined computer, the browser of an agent works from your computer: the browser panel shows its tabs, and the
+  buttons to open, close, control and look at a tab act on that computer. Before, these buttons acted on your own
+  computer, or did nothing.
+- "Stop all remote control" ends the control of your computer. Before, the other computer connected again by itself
+  about one second later.
+- A person who loses the right to control your computer is disconnected at once, also when you change the setting "who
+  can control". Before, an open remote control went on.
+- You get a notification when somebody starts to control your computer. When "Ask on this computer" is on, CodeBot comes
+  to the front with the question. Before, there was no notification, and the question could stay behind other windows.
+- Remote control of a Mac whose display is asleep turns the display on first, and the display stays on while you look at
+  it. Before, the picture could stay black.
+- Settings shows at once who controls your computer now.
+- Remote control says clearly when your role does not permit it. Before, it said that the owner declined.
+- Remote control connects again after your own computer was asleep. Before, it gave up.
+- The Vault of a joined computer shows changes at once. Before, you had to open the page again.
+- When you come back to CodeBot, it asks the computers that were offline again at once. Before, such a computer could
+  stay "offline" for up to 5 more minutes although it was online.
+- CodeBot installs an update on a Mac also while a second server runs on this computer. Before, it always said that
+  another CodeBot process is still running.
+- An update, the question before you quit, and the rule for a closed lid know when an agent works on another server of
+  this computer. Before, CodeBot could restart in the middle of that work.
+- You can delete a server on this computer that your account does not know any more. Before, this gave an error.
+- A server on this computer registers with your account later when the account service did not answer at the start.
+  Before, it waited until you restarted CodeBot.
+- When you sign out, or sign in with another account, the connections to the computers of the old account end at once.
+  Before, they stayed open, and the app went on to show those computers as online.
+- A chat in its own window with an agent of another computer gets new messages also while the main window shows your own
+  computer. Before, the window stayed as it was until you opened that computer in the main window.
+- A computer that is added, renamed or removed in the first seconds after CodeBot starts, or while the connection is
+  down for a moment, shows in the server menu. Before, that change could stay out of the menu for up to 15 minutes.
+- The message about an update that cannot be verified names a download page that exists.
+- "Restart when idle" and an update that installs by itself wait for a workflow that makes something now, for example a
+  picture or a video. Before, the restart stopped the workflow in the middle.
+- After a crash during a file transfer, CodeBot removes the parts of the file that were left on the disk.
+- "Sign in on this computer" works for a browser tab of a joined computer: you sign in here, and the agent goes on with
+  your sign-in there. Before, the button gave an error.
+- The settings of a group chat on a joined computer show "Browser" and "Keep memories in this group chat". Before, they
+  were missing there.
+- The settings of an agent on a joined computer show the shared data tables, and an owner or admin can delete one.
+  Before, they were missing there.
+- CodeBot does not stop any more when an agent uses the browser at the moment when CodeBot looks for browser tabs that
+  nobody uses. Before, the two could wait for each other without an end, and the app answered nothing after that.
+- Group chats, routines and the schedule of a joined computer stay in the app when one answer of that computer gets
+  lost. Before, they were gone until you opened another server and came back.
+- The picture of a remote computer is good again soon after a short break of the network. Before, it stayed poor for a
+  long time.
+- On a network that loses some packets, the picture of a remote computer no longer stops for one or two seconds.

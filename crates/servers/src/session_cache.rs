@@ -122,6 +122,16 @@ impl SessionCache {
         .await;
     }
 
+    /// `delete(hostId)` without the file: no new connection uses the session from now on. [`Self::save`] writes the file.
+    pub(crate) fn forget(&self, host_id: &str) -> bool {
+        lock(&self.inner).state.as_mut().is_some_and(|state| state.sessions.remove(host_id).is_some())
+    }
+
+    pub(crate) async fn save(&self) {
+        let _permit = self.writes.lock().await;
+        self.write().await;
+    }
+
     /// `delete(hostId)`.
     pub(crate) async fn delete(&self, host_id: &str) {
         self.change(|state| state.as_mut().is_some_and(|state| state.sessions.remove(host_id).is_some())).await;

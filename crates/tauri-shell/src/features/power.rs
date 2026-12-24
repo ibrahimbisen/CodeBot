@@ -301,6 +301,40 @@ impl Drop for Blocker {
     }
 }
 
+/// The display of this Mac does not sleep while this lives.
+#[cfg(target_os = "macos")]
+pub struct DisplayOn(Option<u32>);
+
+#[cfg(target_os = "macos")]
+impl DisplayOn {
+    pub fn start() -> Self {
+        Self(iokit::create(true, "A person at another computer watches this screen"))
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for DisplayOn {
+    fn drop(&mut self) {
+        if let Some(id) = self.0.take() {
+            iokit::release(id);
+        }
+    }
+}
+
+/// Turns on a display that sleeps (`wakeRemoteDesktopScreen`). A Mac without a password then has no lock screen.
+#[cfg(target_os = "macos")]
+pub fn wake_display() {
+    use std::process::{Command, Stdio};
+    let wake = || {
+        let mut command = Command::new("/usr/bin/caffeinate");
+        command.args(["-u", "-t", "5"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        if let Err(error) = command.status() {
+            tracing::warn!(%error, "The display was not turned on.");
+        }
+    };
+    std::thread::Builder::new().name("codebot-wake-display".into()).spawn(wake).ok();
+}
+
 /// `powerMonitor.isOnBatteryPower()`.
 pub fn on_battery_power() -> bool {
     #[cfg(target_os = "macos")]
@@ -760,5 +794,11 @@ mod tests {
     #[test]
     fn the_battery_state_can_be_read() {
         let _ = on_battery_power();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_takes_the_request_to_keep_the_display_on() {
+        assert!(DisplayOn::start().0.is_some());
     }
 }
