@@ -13,6 +13,8 @@ use crate::records::{zod_error, zod_invalid_type};
 pub const REMOTE_TICKET_AUDIENCE: &str = "codebot-remote";
 /// jose's `JWKSNoMatchingKey` code: the key set is read again once.
 pub const NO_MATCHING_KEY: &str = "ERR_JWKS_NO_MATCHING_KEY";
+/// jose's `JWTExpired` code: the key set is read again once, because its answer has the time of the service.
+pub const EXPIRED: &str = "ERR_JWT_EXPIRED";
 
 /// A jose error: its `code` and message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,7 +225,7 @@ pub fn verify(ticket: &str, jwks: &Value, now_seconds: i64) -> Result<Map<String
         return Err(JoseError::claim("\"nbf\" claim timestamp check failed"));
     }
     if numeric("exp")?.is_some_and(|exp| exp <= now) {
-        return Err(JoseError::new("ERR_JWT_EXPIRED", "\"exp\" claim timestamp check failed"));
+        return Err(JoseError::new(EXPIRED, "\"exp\" claim timestamp check failed"));
     }
     Ok(claims)
 }

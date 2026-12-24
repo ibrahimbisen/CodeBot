@@ -5,7 +5,7 @@
 //!
 //! The PreToolUse hooks run for every tool call, also when a Claude allow rule matches, so a write outside the
 //! workspace always comes to `can_use_tool`, where the user approves or refuses it.
-use super::options::{self, ThreadConfig};
+use super::options::{self, ThreadConfig, absolute, resolve_existing};
 use super::query::{Query, QueryOutput};
 use super::{ClaudeAgentClient, ClaudeFailure};
 use crate::container::{self, Policy};
@@ -76,16 +76,19 @@ fn home() -> String {
     std::env::home_dir().map(|home| home.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn resolve_in(cwd: &str, path: &str) -> String {
-    let joined = if Path::new(path).is_absolute() { PathBuf::from(path) } else { Path::new(cwd).join(path) };
-    crate::lock::resolve(&joined.to_string_lossy())
+/// The Windows shell of Claude writes `C:\x` also as `/c/x` and `/cygdrive/c/x`.
+fn drive_path(text: &str) -> Option<String> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let pattern = R.get_or_init(|| Regex::new(r"(?s)^[\\/](?:cygdrive[\\/])?([A-Za-z])(?:[\\/](.*))?$").expect("drive pattern"));
+    let found = pattern.captures(text)?;
+    Some(format!("{}:\\{}", found[1].to_uppercase(), found.get(2).map_or("", |rest| rest.as_str())))
 }
 
 /// `claudeEnginePath(raw, cwd)`.
 fn engine_path(raw: &str, cwd: &str) -> String {
     let text = raw.trim();
     if text.is_empty() {
-        return resolve_in(cwd, ".");
+        return absolute(cwd, ".").to_string_lossy().into_owned();
     }
     if text == "~" {
         return home();
@@ -93,26 +96,8 @@ fn engine_path(raw: &str, cwd: &str) -> String {
     if let Some(rest) = text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\")) {
         return Path::new(&home()).join(rest).to_string_lossy().into_owned();
     }
-    resolve_in(cwd, text)
-}
-
-/// `resolveExisting(path)`: the real path, also through links in a part that does not exist yet.
-fn resolve_existing(path: &Path, links: usize) -> Option<PathBuf> {
-    if let Ok(real) = std::fs::canonicalize(path) {
-        return Some(real);
-    }
-    match std::fs::symlink_metadata(path) {
-        Err(_) => match (path.parent(), path.file_name()) {
-            (Some(parent), Some(name)) if parent != path => Some(resolve_existing(parent, links)?.join(name)),
-            _ => Some(path.to_path_buf()),
-        },
-        Ok(meta) if meta.file_type().is_symlink() && links < 40 => {
-            let target = std::fs::read_link(path).ok()?;
-            let next = path.parent().unwrap_or(Path::new("/")).join(target);
-            resolve_existing(Path::new(&crate::lock::resolve(&next.to_string_lossy())), links + 1)
-        }
-        Ok(_) => None,
-    }
+    let drive = if cfg!(windows) { drive_path(text) } else { None };
+    absolute(cwd, drive.as_deref().unwrap_or(text)).to_string_lossy().into_owned()
 }
 
 fn path_key() -> &'static Regex {
@@ -454,7 +439,7 @@ impl ClaudeAgentClient {
         };
         let state = match first {
             Some(state) => state,
-            None if refused_done => None,
+            None if refused_done => cfg!(windows).then(|| "the check of the sandbox did not finish".to_string()),
             None => {
                 let late = tokio::select! {
                     reason = &mut refused => reason,
@@ -578,6 +563,16 @@ mod tests {
 
     fn allowed(gate: &LockGate, tool: &str, input: Value) -> bool {
         matches!(gate.verdict(tool, &input, &gate.cwd), Verdict::Allow)
+    }
+
+    #[test]
+    fn a_drive_of_the_windows_shell_becomes_a_windows_path() {
+        for (told, path) in [("/c/Users/ann/a.txt", r"C:\Users/ann/a.txt"), ("/cygdrive/d", r"D:\"), ("\\e\\x", r"E:\x")] {
+            assert_eq!(drive_path(told).as_deref(), Some(path));
+        }
+        for other in ["/code/a.txt", "c/a.txt", "/cygdrive/data/x", "C:/x"] {
+            assert_eq!(drive_path(other), None, "{other}");
+        }
     }
 
     #[test]

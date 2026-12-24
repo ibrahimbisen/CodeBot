@@ -1,18 +1,28 @@
 //! `src/main/library-folders-service.ts` (`LibraryFoldersService`): the Library folders with the agents and the
 //! files of the host (the storage scan) that a change refers to.
-use super::library::{Action, Context, Snapshot, Store};
+use super::library::{Action, Context, Placed, Snapshot, Store};
 use super::usage::Service as Usage;
 use crate::agent_groups::Failure;
 use codebot_app_services::AppServices;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// `KnownFiles`: the agent of each file of the host (`None`: no agent), and the files that workflows made.
-struct Known {
-    agents: HashMap<String, Option<String>>,
-    workflows: HashSet<String>,
-    workflow_of: HashMap<String, String>,
+/// `KnownFiles`: the agent of each file of the host (`None`: no agent), and the workflow of each file that one made.
+#[derive(Default)]
+pub struct Known {
+    pub agents: HashMap<String, Option<String>>,
+    pub workflows: HashMap<String, Value>,
 }
+
+impl Known {
+    fn workflow_id(&self, file_id: &str) -> Option<String> {
+        self.workflows.get(file_id)?.get("id")?.as_str().map(str::to_owned)
+    }
+}
+
+/// `LibraryFileStamp`: a file, and the time when it came (`None`: not known).
+pub type Stamp = (String, Option<i64>);
 
 /// `LibraryFolderActionAgents`: the agents an action touches, whether a file of a deleted agent is in it, and the
 /// files without an agent (with the workflow that made each one).
@@ -68,7 +78,7 @@ fn action_agents(
     for file_id in files.iter().filter(|file| seen.insert((*file).clone())) {
         match known.agents.get(file_id) {
             None => {}
-            Some(None) => agentless_files.push((file_id.clone(), known.workflow_of.get(file_id).cloned())),
+            Some(None) => agentless_files.push((file_id.clone(), known.workflow_id(file_id))),
             Some(Some(agent)) if !living.contains(agent) => orphan_file = true,
             Some(Some(agent)) => {
                 agent_ids.insert(agent.clone());
@@ -77,10 +87,10 @@ fn action_agents(
     }
     let mut seen = HashSet::new();
     for file_id in unfiled.iter().filter(|file| seen.insert((*file).clone())) {
-        if let Some(workflow) = known.workflow_of.get(file_id)
+        if let Some(workflow) = known.workflow_id(file_id)
             && known.agents.get(file_id) == Some(&None)
         {
-            agentless_files.push((file_id.clone(), Some(workflow.clone())));
+            agentless_files.push((file_id.clone(), Some(workflow)));
         }
     }
     ActionAgents { agent_ids, orphan_file, agentless_files }
@@ -120,28 +130,29 @@ impl Service {
             .iter()
             .map(|file| (file["id"].as_str().unwrap_or_default().to_owned(), file["agentId"].as_str().map(str::to_owned)))
             .collect();
-        let workflows =
-            files.iter().filter(|file| file.get("workflow").is_some()).filter_map(|file| file["id"].as_str().map(str::to_owned)).collect();
-        let workflow_of = files
+        let workflows = files
             .iter()
-            .filter_map(|file| Some((file["id"].as_str()?.to_owned(), file.pointer("/workflow/id")?.as_str()?.to_owned())))
+            .filter_map(|file| Some((file["id"].as_str()?.to_owned(), file.get("workflow")?.clone())))
             .collect();
-        Ok((at, Known { agents, workflows, workflow_of }))
+        Ok((at, Known { agents, workflows }))
     }
 
-    /// `#lookUp(files, false)`: a scan, and one more after the cache is dropped when a file is not in it.
-    async fn look_up(&self, ids: &[String]) -> Result<Known, Failure> {
-        let missing = |known: &Known, unscanned: &HashSet<String>| {
-            ids.iter().any(|id| !known.agents.contains_key(id) && !unscanned.contains(id))
+    /// `#lookUp(files, useKept)`: a scan (kept for a minute), and one more after the cache is dropped when a file that
+    /// can be in it is not.
+    pub async fn known_files(&self, files: &[Stamp]) -> Result<Known, Failure> {
+        let missing = |at: i64, known: &Known, unscanned: &HashSet<String>| {
+            files.iter().any(|(id, stored_at)| {
+                !known.agents.contains_key(id) && !unscanned.contains(id) && stored_at.is_none_or(|stored_at| stored_at >= at)
+            })
         };
-        let (_, known) = self.scan().await?;
-        if !missing(&known, &self.unscanned.lock().unwrap_or_else(PoisonError::into_inner)) {
+        let (at, known) = self.scan().await?;
+        if !missing(at, &known, &self.unscanned.lock().unwrap_or_else(PoisonError::into_inner)) {
             return Ok(known);
         }
         self.usage.invalidate();
         let (_, rescanned) = self.scan().await?;
         let mut unscanned = self.unscanned.lock().unwrap_or_else(PoisonError::into_inner);
-        for id in ids {
+        for (id, _) in files {
             if !rescanned.agents.contains_key(id) {
                 unscanned.insert(id.clone());
             }
@@ -156,7 +167,32 @@ impl Service {
 
     /// `workflowFiles()`: the workflow of each file that a workflow made.
     pub async fn workflow_files(&self) -> Result<HashMap<String, String>, Failure> {
-        Ok(self.scan().await?.1.workflow_of)
+        let known = self.scan().await?.1;
+        Ok(known.workflows.keys().filter_map(|file_id| Some((file_id.clone(), known.workflow_id(file_id)?))).collect())
+    }
+
+    /// `notifyLibraryFoldersChanged()`: other windows, phones and agents load the folders again.
+    fn notify_changed(&self) {
+        self.services.agents().emit_event(serde_json::json!({ "type": "library-folders-changed" }), None);
+    }
+
+    /// `store.mutate(action, context)` for the tool of an agent.
+    pub fn mutate(&self, action: &Action, context: &Context) -> Result<Snapshot, Failure> {
+        let before = self.store.snapshot()?;
+        let changed = self.store.mutate(action, context)?;
+        if changed != before {
+            self.notify_changed();
+        }
+        Ok(changed)
+    }
+
+    /// `store.placeInPath(agentId, names, fileIds, context)` for the tool of an agent.
+    pub fn place_in_path(&self, agent_id: &str, names: &[String], file_ids: &[String], context: &Context) -> Result<Placed, Failure> {
+        let placed = self.store.place_in_path(agent_id, names, file_ids, context)?;
+        if placed.changed {
+            self.notify_changed();
+        }
+        Ok(placed)
     }
 
     /// `change(action, authorize)`: `authorize` sees the agents and files of the action before it is saved.
@@ -169,11 +205,11 @@ impl Service {
         let all_targets = action_targets(action, &snapshot);
         let targets = file_targets(action);
         let known = if !targets.is_empty() {
-            self.look_up(&targets).await?
+            self.known_files(&targets.into_iter().map(|id| (id, None)).collect::<Vec<_>>()).await?
         } else if authorize.is_some() && !all_targets.3.is_empty() {
             self.scan().await?.1
         } else {
-            Known { agents: HashMap::new(), workflows: HashSet::new(), workflow_of: HashMap::new() }
+            Known::default()
         };
         let agent_ids: HashSet<String> = self
             .services
@@ -190,14 +226,13 @@ impl Service {
         // `placeableAgent`: a file without an agent that no workflow made cannot be placed.
         let file_agent = |id: &str| -> Option<Option<String>> {
             match known.agents.get(id) {
-                Some(None) if !known.workflows.contains(id) => None,
+                Some(None) if !known.workflows.contains_key(id) => None,
                 other => other.cloned(),
             }
         };
         let changed = self.store.mutate(action, &Context { agent_ids: &agent_ids, file_agent: &file_agent })?;
-        // `notifyLibraryFoldersChanged()`: other windows, phones and agents load the folders again.
         if changed != snapshot {
-            self.services.agents().emit_event(serde_json::json!({ "type": "library-folders-changed" }), None);
+            self.notify_changed();
         }
         Ok(changed)
     }

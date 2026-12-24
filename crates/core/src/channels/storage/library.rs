@@ -140,7 +140,7 @@ pub fn folder_name(name: &str) -> Refused<String> {
 }
 
 /// `libraryFolderBranch`: the folder and everything below it.
-fn branch(folders: &[Folder], folder_id: &str) -> HashSet<String> {
+pub fn branch(folders: &[Folder], folder_id: &str) -> HashSet<String> {
     let mut ids = HashSet::from([folder_id.to_owned()]);
     let mut grew = true;
     while grew {
@@ -158,7 +158,7 @@ fn branch(folders: &[Folder], folder_id: &str) -> HashSet<String> {
 }
 
 /// `libraryFolderPath`: the folders from the top down to `folder_id`.
-fn path<'a>(folders: &'a [Folder], folder_id: Option<&str>) -> Vec<&'a Folder> {
+pub fn path<'a>(folders: &'a [Folder], folder_id: Option<&str>) -> Vec<&'a Folder> {
     let mut by_id: HashMap<&str, &Folder> = HashMap::new();
     for folder in folders {
         by_id.insert(folder.id.as_str(), folder);
@@ -605,6 +605,20 @@ struct Loaded {
     write_path: PathBuf,
 }
 
+/// `PlacedInLibraryPath`: the folders of the path, and whether one of them is new.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    pub path: Vec<Folder>,
+    pub created: bool,
+    pub changed: bool,
+}
+
+impl Placed {
+    pub fn path_text(&self) -> String {
+        self.path.iter().map(|folder| folder.name.as_str()).collect::<Vec<_>>().join("/")
+    }
+}
+
 /// `LibraryFoldersStore`: loaded at the first use, one change at a time.
 pub struct Store {
     path: PathBuf,
@@ -643,6 +657,48 @@ impl Store {
                 commit(loaded, next)?;
             }
             Ok(loaded.snapshot.clone())
+        })
+    }
+
+    /// `placeInPath(agentId, names, fileIds, context)`: the missing folders of the path are made and the files go into the
+    /// last one, as one change.
+    pub fn place_in_path(&self, agent_id: &str, names: &[String], file_ids: &[String], context: &Context) -> Result<Placed, Failure> {
+        let refused = |reason: Reason| Failure::plain(reason.text());
+        self.with(|loaded| {
+            let mut next = loaded.snapshot.clone();
+            let mut path: Vec<Folder> = Vec::new();
+            let mut created = false;
+            for name in names {
+                let parent_id = path.last().map(|folder| folder.id.clone());
+                let name = folder_name(name).map_err(refused)?;
+                let wanted = name.to_lowercase();
+                let known = next.folders.iter().find(|folder| {
+                    folder.agent_id == agent_id && folder.parent_id == parent_id && folder.name.to_lowercase() == wanted
+                });
+                let folder = match known {
+                    Some(folder) => folder.clone(),
+                    None => {
+                        let id = uuid::Uuid::new_v4().to_string();
+                        let create = Action::Create { id: id.clone(), agent_id: agent_id.to_owned(), name, parent_id, file_ids: None };
+                        if let Some(made) = apply(&next, &create, context).map_err(refused)? {
+                            next = made;
+                        }
+                        created = true;
+                        require(&next, &id).map_err(refused)?.clone()
+                    }
+                };
+                path.push(folder);
+            }
+            let target = path.last().ok_or_else(|| refused(Reason::Name))?.id.clone();
+            let place = Action::Place { file_ids: file_ids.to_vec(), folder_id: Some(target) };
+            if let Some(placed) = apply(&next, &place, context).map_err(refused)? {
+                next = placed;
+            }
+            let changed = next != loaded.snapshot;
+            if changed {
+                commit(loaded, next)?;
+            }
+            Ok(Placed { path, created, changed })
         })
     }
 

@@ -8,10 +8,6 @@
 //! - the module sources that other parts set in TypeScript: `projectContext.chatRuntimeOverride` and
 //!   `projectProviderUse.block` (`providers::project_use`, set by the projects). The owner of such a source answers the port itself with
 //!   `host.ports().answer("drain", name, ..)`: a later answer replaces this one.
-//!
-//! Not yet the same as TypeScript:
-//! - Tags: a browser tab tag reads as a closed tab (no browser part in the host yet).
-//! - `pendingSkillSuggestionNote` (`skill-suggestion.ts`) has no "chat cleared after the suggestion" blocks.
 use crate::host::AgentHost;
 use crate::threads::tasks;
 use codebot_runtime::display_references::{
@@ -286,7 +282,8 @@ fn resolved_pieces(host: &Arc<AgentHost>, redactor: &Redactor, context: &Value, 
         .pointer("/snapshot/messages")
         .and_then(Value::as_array)
         .and_then(|messages| {
-            crate::skill_suggestion::pending_note(&text(delivery, "id").unwrap_or_default(), &sender_kind, messages)
+            let agent_name = names.get(&recipient).map_or("Agent", String::as_str);
+            crate::skill_suggestion::pending_note(&text(delivery, "id").unwrap_or_default(), &sender_kind, messages, agent_name)
         });
     resolved.insert("skillSuggestion".into(), skill_suggestion.map_or(Value::Null, Value::String));
     let tagged: Vec<String> =

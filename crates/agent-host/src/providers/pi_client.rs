@@ -1,6 +1,6 @@
 use super::client::{ClientFailure, ClientProcess, RequestOptions, RuntimeClient, RuntimeEvent};
 use super::mcp_bridge::{ActiveTurn, BridgeCall, BridgeSession, CallSignal, McpBridge, ToolCaller, ToolNamespace};
-use super::{McpServerSource, ProviderContext, ProviderHistory, cli, drivers};
+use super::{AgentGitConfig, EnvironmentSource, McpServerSource, ProviderContext, ProviderHistory, cli, drivers};
 use async_trait::async_trait;
 use codebot_providers::pi::{
     PiActiveTurn, PiBridge, PiClient, PiEvent, PiFailure, PiHistory, PiKeyProvider, PiMcpHandoff, PiMcpServers,
@@ -146,6 +146,17 @@ fn pi_mcp_servers(source: Arc<dyn McpServerSource>) -> PiMcpServers {
     })
 }
 
+/// `extraEnv: () => ({ ...piCacheEnvironment(context), ...context.agentEnvironment?.() })` and the variables of the
+/// provider, read at each start of a process.
+pub(super) fn environment(provider: &str, context: &dyn ProviderContext) -> EnvironmentSource {
+    let agent = context.agent_environment_reader(AgentGitConfig::Parameters);
+    let (variables, ttl) = (context.provider_environment(provider), context.prompt_cache_ttl());
+    Arc::new(move || {
+        let cache = (ttl() == "1h").then(|| (PI_CACHE_ENVIRONMENT.0.to_string(), PI_CACHE_ENVIRONMENT.1.to_string()));
+        cache.into_iter().chain(agent()).chain(variables.iter().cloned()).collect()
+    })
+}
+
 pub struct PiRuntimeClient {
     provider: String,
     client: PiClient,
@@ -156,21 +167,12 @@ pub struct PiRuntimeClient {
 
 impl PiRuntimeClient {
     pub fn create(provider: &str, cli: &cli::CliInfo, request_timeout: Duration, context: &dyn ProviderContext) -> Self {
-        let agent_environment = context.agent_environment();
-        let variables = context.provider_environment(provider);
-        let own: Vec<(String, String)> = agent_environment.into_iter().chain(variables).collect();
-        let ttl = context.prompt_cache_ttl();
-        // `extraEnv: () => ({ ...piCacheEnvironment(context), ...context.agentEnvironment?.() })`, read at each start.
-        let extra_env = Arc::new(move || {
-            let cache = (ttl() == "1h").then(|| (PI_CACHE_ENVIRONMENT.0.to_string(), PI_CACHE_ENVIRONMENT.1.to_string()));
-            cache.into_iter().chain(own.iter().cloned()).collect()
-        });
         let mcp = context.mcp_servers();
         let mut options = PiOptions {
             executable: cli.executable.clone(),
             launch_path: cli.launch_path.clone(),
             request_timeout: Some(request_timeout),
-            extra_env: Some(extra_env),
+            extra_env: Some(environment(provider, context)),
             bridge: Some(Arc::new(BridgeAdapter(Arc::new(McpBridge::new())))),
             mcp_servers: mcp.clone().map(pi_mcp_servers),
             mcp_secret_values: mcp.clone().map(|source| Arc::new(move || source.secret_values()) as Arc<dyn Fn() -> Vec<String> + Send + Sync>),

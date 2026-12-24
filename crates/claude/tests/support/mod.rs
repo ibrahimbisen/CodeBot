@@ -17,6 +17,7 @@ pub struct Host {
     pub home: PathBuf,
     pub environment: Mutex<Vec<(String, String)>>,
     pub servers: Mutex<Vec<(String, Value)>>,
+    pub api_key: Mutex<Option<String>>,
 }
 
 #[async_trait]
@@ -35,6 +36,9 @@ impl ClaudeHost for Host {
     }
     fn private_file_directory(&self) -> PathBuf {
         self.home.join("provider-state")
+    }
+    fn fallback_api_key(&self) -> Option<String> {
+        self.api_key.lock().unwrap().clone()
     }
     async fn user_mcp_servers(&self, _agent_id: Option<String>, _computer_use: bool) -> Vec<(String, Value)> {
         self.servers.lock().unwrap().clone()
@@ -65,17 +69,32 @@ impl World {
         let launcher = folder.path().join("claude");
         std::fs::write(&launcher, format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", script.display())).expect("launcher");
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).expect("executable");
+        let host = Arc::new(Host { home, ..Host::default() });
+        host.environment.lock().unwrap().push(("SCRIPTED_CLAUDE_LOG".into(), log.to_string_lossy().into_owned()));
+        let (client, events) = Self::client(&host, &launcher);
+        Self { folder, client, host, seen: Vec::new(), events, cursor: 0, log }
+    }
+
+    fn client(host: &Arc<Host>, launcher: &Path) -> (ClaudeAgentClient, mpsc::UnboundedReceiver<AgentEvent>) {
         let cli = ClaudeCli {
             executable: launcher.to_string_lossy().into_owned(),
             version: "2.1.263".into(),
             source: CliSource::System,
             ..ClaudeCli::default()
         };
-        let host = Arc::new(Host { home, ..Host::default() });
-        host.environment.lock().unwrap().push(("SCRIPTED_CLAUDE_LOG".into(), log.to_string_lossy().into_owned()));
         let (client, events) = ClaudeAgentClient::new(host.clone(), cli);
         client.start();
-        Self { folder, client, host, seen: Vec::new(), events, cursor: 0, log }
+        (client, events)
+    }
+
+    /// A new client of the same app, as after a restart of the provider.
+    pub fn restart(&mut self) {
+        (self.client, self.events) = Self::client(&self.host, &self.folder.path().join("claude"));
+    }
+
+    /// What `claude auth status` prints from now on, with exit code 0; without it the CLI is signed out.
+    pub fn auth_status(&self, text: &str) {
+        std::fs::write(format!("{}.auth", self.log.display()), text).expect("auth status");
     }
 
     pub fn cwd(&self) -> PathBuf {

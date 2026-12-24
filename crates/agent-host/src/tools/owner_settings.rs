@@ -3,6 +3,7 @@
 use super::env::{Res, ToolEnv};
 use super::host_env::HostEnv;
 use super::request::ToolRequest;
+use crate::host::AgentHost;
 use crate::texts::{Param, text_with};
 use codebot_runtime::tools::{ToolError, tool_failure, tool_result};
 use serde_json::{Value, json};
@@ -83,6 +84,25 @@ fn agent_profile(agent: &Value) -> Value {
         return json!({ "kind": "profile", "profileId": id });
     }
     json!({ "kind": if agent.get("ownBrowserSession") == Some(&Value::Bool(true)) { "agent" } else { "shared" } })
+}
+
+/// `#agentBrowserProfile(agent)`: the browser profile of the agent and the names that `set_browser_profile` can use.
+pub(super) async fn browser_profile_view(host: &AgentHost, agent: &Value) -> Option<(Value, Vec<Value>)> {
+    if !super::app::has(host, "agent:admin:list-browser-profiles") {
+        return None;
+    }
+    let listed = super::app::call_local(host, "agent:admin:list-browser-profiles", json!({})).await.ok()?;
+    let profiles = listed.get("profiles").and_then(Value::as_array).cloned().unwrap_or_default();
+    let own = agent_profile(agent);
+    let view = match text(&own, "kind") {
+        "profile" => match profiles.iter().find(|profile| text(profile, "id") == text(&own, "profileId")) {
+            Some(profile) => json!({ "kind": "named", "name": text(profile, "name") }),
+            None => json!({ "kind": "deleted" }),
+        },
+        "agent" => json!({ "kind": "own" }),
+        _ => json!({ "kind": "shared" }),
+    };
+    Some((view, profiles.iter().filter_map(|profile| profile.get("name").cloned()).collect()))
 }
 
 struct Args {

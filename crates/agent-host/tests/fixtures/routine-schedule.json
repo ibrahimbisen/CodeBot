@@ -1,0 +1,336 @@
+[
+ {
+  "error": "The routine schedule is invalid: schedule: Invalid input: expected object, received undefined. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": null,
+  "error": "The routine schedule is invalid: schedule: Invalid input: expected object, received null. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": "daily",
+  "error": "The routine schedule is invalid: schedule: Invalid input: expected object, received string. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": [],
+  "error": "The routine schedule is invalid: schedule: Invalid input: expected object, received array. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {},
+  "error": "The routine schedule is invalid: schedule.kind: Invalid discriminator value. Expected 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'interval' | 'advanced' | 'custom' | 'once'. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "yearly"
+  },
+  "error": "The routine schedule is invalid: schedule.kind: Invalid discriminator value. Expected 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'interval' | 'advanced' | 'custom' | 'once'. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": 3
+  },
+  "error": "The routine schedule is invalid: schedule.kind: Invalid discriminator value. Expected 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'interval' | 'advanced' | 'custom' | 'once'. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "daily"
+  },
+  "error": "The routine schedule is invalid: schedule.time: Invalid input: expected string, received undefined. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "daily",
+   "time": 9
+  },
+  "error": "The routine schedule is invalid: schedule.time: Invalid input: expected string, received number. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "daily",
+   "time": "9:00"
+  },
+  "error": "The routine schedule is invalid: schedule.time: Invalid string: must match pattern /^([01]\\d|2[0-3]):[0-5]\\d$/. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "daily",
+   "time": "09:00",
+   "timezone": "UTC"
+  },
+  "error": null
+ },
+ {
+  "schedule": {
+   "kind": "daily",
+   "time": "09:00",
+   "a": 1,
+   "b": 2
+  },
+  "error": null
+ },
+ {
+  "schedule": {
+   "kind": "daily",
+   "time": "09:00"
+  },
+  "error": null
+ },
+ {
+  "schedule": {
+   "kind": "hourly",
+   "minute": 60
+  },
+  "error": "The routine schedule is invalid: schedule.minute: Too big: expected number to be <=59. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "hourly",
+   "minute": 1.5
+  },
+  "error": "The routine schedule is invalid: schedule.minute: Invalid input: expected int, received number. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "hourly",
+   "minute": "5"
+  },
+  "error": "The routine schedule is invalid: schedule.minute: Invalid input: expected number, received string. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "hourly",
+   "minute": -1
+  },
+  "error": "The routine schedule is invalid: schedule.minute: Too small: expected number to be >=0. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "weekly",
+   "weekday": "monday",
+   "time": "25:00"
+  },
+  "error": "The routine schedule is invalid: schedule.weekday: Invalid input: expected number, received string; schedule.time: Invalid string: must match pattern /^([01]\\d|2[0-3]):[0-5]\\d$/. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "monthly",
+   "day": 0,
+   "time": "10:00"
+  },
+  "error": "The routine schedule is invalid: schedule.day: Too small: expected number to be >=1. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "interval",
+   "amount": 5,
+   "unit": "weeks",
+   "anchorAt": "2026-01-01T00:00:00Z"
+  },
+  "error": "The routine schedule is invalid: schedule.unit: Invalid option: expected one of \"minutes\"|\"hours\"|\"days\". Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "interval",
+   "amount": 5,
+   "unit": "hours"
+  },
+  "error": "The routine schedule is invalid: schedule.anchorAt: Invalid input: expected string, received undefined. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "interval",
+   "amount": 5,
+   "unit": "hours",
+   "anchorAt": "soon"
+  },
+  "error": "The routine schedule is invalid: schedule.anchorAt: Invalid date-time. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "interval",
+   "amount": 1,
+   "unit": "minutes",
+   "anchorAt": "2026-01-01T00:00:00Z"
+  },
+  "error": "Routine intervals must be at least 3 minutes. Use 3 minutes or more, or a daily, weekly, or cron schedule."
+ },
+ {
+  "schedule": {
+   "kind": "advanced",
+   "months": [],
+   "days": {
+    "kind": "every-day"
+   },
+   "time": {
+    "kind": "at-time",
+    "time": "10:00"
+   }
+  },
+  "error": "The routine schedule is invalid: schedule.months: Too small: expected array to have >=1 items. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "advanced",
+   "months": [
+    1,
+    13
+   ],
+   "days": {
+    "kind": "days-of-week",
+    "days": [
+     "mon",
+     7
+    ]
+   },
+   "time": {
+    "kind": "every",
+    "amount": 0,
+    "unit": "days"
+   }
+  },
+  "error": "The routine schedule is invalid: schedule.months.1: Too big: expected number to be <=12; schedule.days.days.0: Invalid input: expected number, received string; schedule.days.days.1: Too big: expected number to be <=6; schedule.time.amount: Too small: expected number to be >=1; schedule.time.unit: Invalid option: expected one of \"minutes\"|\"hours\". Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "advanced",
+   "months": [
+    1
+   ],
+   "days": {
+    "kind": "weekends"
+   },
+   "time": "10:00"
+  },
+  "error": "The routine schedule is invalid: schedule.days.kind: Invalid discriminator value. Expected 'every-day' | 'days-of-week' | 'days-of-month'; schedule.time: Invalid input: expected object, received string. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "advanced",
+   "days": {
+    "kind": "days-of-month",
+    "days": []
+   },
+   "time": {
+    "kind": "at-time",
+    "time": "10:00",
+    "extra": true
+   }
+  },
+  "error": "The routine schedule is invalid: schedule.months: Invalid input: expected array, received undefined; schedule.days.days: Too small: expected array to have >=1 items; schedule.time: Unrecognized key: \"extra\". Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "advanced",
+   "months": [
+    1
+   ],
+   "days": {
+    "kind": "every-day"
+   },
+   "time": {
+    "kind": "every",
+    "amount": 1,
+    "unit": "minutes"
+   }
+  },
+  "error": "Routine intervals must be at least 3 minutes. Use 3 minutes or more, or a fixed time."
+ },
+ {
+  "schedule": {
+   "kind": "custom",
+   "expression": ""
+  },
+  "error": "The routine schedule is invalid: schedule.expression: Too small: expected string to have >=1 characters. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "custom"
+  },
+  "error": "The routine schedule is invalid: schedule.expression: Invalid input: expected string, received undefined. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "custom",
+   "expression": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "error": "The routine schedule is invalid: schedule.expression: Too big: expected string to have <=255 characters. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "once",
+   "date": "2026-02-30",
+   "time": "10:00"
+  },
+  "error": "The routine schedule is invalid: schedule.date: Not a calendar date. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "once",
+   "date": "30.12.2026",
+   "time": "10:00"
+  },
+  "error": "The routine schedule is invalid: schedule.date: Invalid string: must match pattern /^\\d{4}-\\d{2}-\\d{2}$/. Correct the schedule and try again. codebot.tool_describe gives the schema."
+ },
+ {
+  "schedule": {
+   "kind": "once",
+   "date": "2026-12-30",
+   "time": "10:00"
+  },
+  "error": null
+ },
+ {
+  "schedule": {
+   "kind": "advanced",
+   "months": [
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x"
+   ],
+   "days": {
+    "kind": "every-day"
+   },
+   "time": {
+    "kind": "at-time",
+    "time": "10:00"
+   }
+  },
+  "error": "The routine schedule is invalid: schedule.months.0: Invalid input: expected number, received string; schedule.months.1: Invalid input: expected number, received string; schedule.months.2: Invalid input: expected number, received string; schedule.months.3: Invalid input: expected number, received string; schedule.months.4: Invalid input: expected number, received string; schedule.months.5: Invalid input: expected number, received string; schedule.months.6: Invalid input: expected number, received string; schedule.months.7: Invalid input: expected number, received string; schedule.months.8: Invalid input: expected number, re... Correct the schedule and try again. codebot.tool_describe gives the schema."
+ }
+]

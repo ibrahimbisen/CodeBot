@@ -107,3 +107,9 @@
   show the change when you go back to their window. Before, they showed it only after a restart.
 - An error message that comes again now takes the place of the open one. Before, each try to reach a server whose
   agents did not answer added the same message again, and the corner of the window filled with them.
+- Other computers can now reach a computer whose clock is ahead by some minutes. Before, that computer looked online,
+  but it refused every connection until its clock was right.
+- When you drop a folder on the chat of an agent on another computer, the app now says that only files can be attached.
+  Before, it only said "Upload failed" and offered to try again.
+- A button of a notice no longer covers the text of the notice, for example "Keep this rule" on the page Sharing.
+  Before, a part of the sentence was hidden behind the button.

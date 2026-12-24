@@ -3,7 +3,7 @@ use std::sync::{Arc, Weak};
 
 use codebot_agent_host::background_processes::agent_process_marker;
 use codebot_agent_host::providers::host_context::HostContext;
-use codebot_agent_host::providers::{EmptyContext, ProviderContext};
+use codebot_agent_host::providers::{AgentGitConfig, EmptyContext, ProviderContext};
 
 const PROVIDERS: &str = include_str!("../src/providers/mod.rs");
 const HOST: &str = include_str!("../src/providers/host_context.rs");
@@ -73,5 +73,5 @@ fn the_app_gets_a_real_answer_from_every_method_of_the_agent_service() {
 fn every_agent_process_has_the_mark_that_finds_it_after_the_app_ended() {
     let context = HostContext::new(Arc::new(EmptyContext), Weak::new());
     assert!(context.agent_environment().contains(&agent_process_marker()));
-    assert!(context.agent_environment_reader()().contains(&agent_process_marker()));
+    assert!(context.agent_environment_reader(AgentGitConfig::Count)().contains(&agent_process_marker()));
 }

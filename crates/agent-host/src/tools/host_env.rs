@@ -866,12 +866,8 @@ impl ToolEnv for HostEnv {
                 Some("set_commit_co_author") => super::owner_settings::set_commit_co_author(self, request, params, sender).await,
                 Some("set_browser_profile") => super::owner_settings::set_browser_profile(self, request, params, sender).await,
                 Some("html_preview") => super::html_preview::handle(self, params).await,
-                Some("list_library_folders") => {
-                    Ok(super::library::list(self, sender, params.get("arguments").unwrap_or(&Value::Null)).await)
-                }
-                Some("organize_library") => {
-                    Ok(super::library::organize(self, sender, params.get("arguments").unwrap_or(&Value::Null)).await)
-                }
+                Some("list_library_folders") => super::library::list(self, sender, params.get("arguments")).await,
+                Some("organize_library") => super::library::organize(self, sender, params.get("arguments")).await,
                 Some(tool) if super::names::WORKFLOW_TOOL_NAMES.contains(&tool) => super::workflows::handle(self, request, params, sender).await,
                 Some(super::names::WORKFLOW_ANSWER_TOOL) => super::workflows::answer(self, params, sender).await,
                 Some(tool) if super::names::CRM_TOOL_NAMES.contains(&tool) => super::crm::handle(self, params, sender).await,
