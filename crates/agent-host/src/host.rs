@@ -141,6 +141,8 @@ pub struct AgentHost {
     threads: crate::threads::Threads,
     /// The channels (AGENT-TASKS, [`crate::channels`]).
     channels: crate::channels::Channels,
+    messaging_threads: crate::messaging_threads::MessagingThreads,
+    local_scripts: crate::local_scripts::LocalScripts,
     /// The redaction registry and the MCP probe and sign-in state (AGENT-ATTN, [`crate::service_parts`]).
     parts: crate::service_parts::Parts,
     /// The agent store (AGENT-STORE, [`crate::store`]): made here, started at its first use ([`AgentHost::store`]).
@@ -267,6 +269,8 @@ impl AgentHost {
             attention: crate::attention::Attention::default(),
             threads: Default::default(),
             channels: Default::default(),
+            messaging_threads: Default::default(),
+            local_scripts: Default::default(),
             parts: crate::service_parts::Parts::default(),
             store,
             lifecycle: crate::lifecycle::Lifecycle::default(),
@@ -456,6 +460,14 @@ impl AgentHost {
     /// The channels (AGENT-TASKS).
     pub fn channels(&self) -> &crate::channels::Channels {
         &self.channels
+    }
+
+    pub fn messaging_threads(&self) -> &crate::messaging_threads::MessagingThreads {
+        &self.messaging_threads
+    }
+
+    pub fn local_scripts(&self) -> &crate::local_scripts::LocalScripts {
+        &self.local_scripts
     }
 
     /// The agent store, started: `initialize` runs at the first call (call it on the agent thread) and its outcome

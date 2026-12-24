@@ -19,3 +19,10 @@
 - When you turn the browser off, its open tabs close at once.
 - HTML pages show again: the visual replies of agents, HTML and PDF file previews, and your own HTML backdrops.
   Before, the frame stayed empty.
+- A message to the bot in Telegram, Slack, Discord or WhatsApp reaches the agent again, and the answer goes back to
+  the chat. Before, you could connect the app, but each message got no answer.
+- Workflows can start from a message in a chat app and can send their result to a chat app again.
+- "Local scripts" in the agent settings works again: a script on this computer can send a message to an agent that
+  allows it.
+- MCP servers that you installed from the catalog get the new version of their setup when the app starts.
+- In the server settings, a click on the open section goes back to the first page of the section.

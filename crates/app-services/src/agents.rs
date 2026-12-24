@@ -1327,6 +1327,10 @@ pub trait AgentService: Send + Sync {
         None
     }
 
+    async fn messaging_threads(&self, call: &str, input: Value) -> Result<Value, ServiceError> {
+        not_ready()
+    }
+
     /// True when only the owner can answer the approval (a chat app cannot). Not ready: false.
     async fn approval_owner_only(&self, request_id: Value) -> bool {
         false

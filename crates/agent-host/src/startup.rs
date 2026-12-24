@@ -73,9 +73,10 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     // `routines.reconcileDelivery` and `routines.stateChanged` for the mailbox sync.
     crate::routines::install(host);
     host.mailbox().initialize(Io::Spawn).await.map_err(failed("initialize mailbox"))?;
-    // `restore channel links`: `mailbox.useMessagingLane`, `mcp.migrateCatalogRows`, `channelRequestReturns.restore`,
-    // `channels.restoreDeliveryLinks`, `channels.removeDeletedMembers` (AGENT-TASKS, AGENT-ATTN: their install sets
-    // them on the host's parts).
+    crate::messaging_threads::use_lane(host).map_err(failed("restore channel links"))?;
+    if let Err(error) = crate::service_parts::mcp::gateway(host).migrate_catalog_rows() {
+        tracing::warn!(error = %error.message, "The installed MCP servers of the catalog could not be updated.");
+    }
     crate::engine_routes::thread_calls::request(host, "reconcileProviderSessionFiles", json!({}))
         .await
         .map_err(failed("reconcile provider sessions"))?;
@@ -130,12 +131,14 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     }
     // Project sharing: queued messages of a member who has no access any more go (the start-up sweep).
     crate::access_end::schedule(host);
+    crate::local_scripts::sync(host).await;
     Ok(())
 }
 
 /// `AgentService.stop()`: what the host has of it, in the TypeScript order.
 pub async fn stop(host: &Arc<AgentHost>) {
     host.set_stopping(true);
+    crate::local_scripts::sync(host).await;
     // RT-WIRE3-B: `this.#liveVoice.dispose()`.
     if let Some(live_voice) = crate::live_voice::service(host) {
         live_voice.dispose().await;

@@ -75,7 +75,7 @@ fn thrown(message: String) -> ToolError {
 
 /// A failure of a host part: its message, as the TS error.
 /// `decodeLink(row)` of `messaging-store.ts`: `None` for no row; a row without a required column fails.
-pub(super) fn decode_link(row: &Value) -> Result<Option<Value>, String> {
+pub(crate) fn decode_link(row: &Value) -> Result<Option<Value>, String> {
     if row.is_null() {
         return Ok(None);
     }
