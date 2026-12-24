@@ -90,10 +90,12 @@ impl TeamBrowser for Browser {
     }
     fn tab_action(&self, tab: String, action: TabAction) -> Answer<'_, Value> {
         self.note(format!("{tab} {action:?}"));
+        let preview = action == TabAction::Preview;
         if let TabAction::Load(url) = action {
             *self.page.lock().unwrap() = Some(url);
         }
-        Box::pin(async { Ok(Value::Null) })
+        let shown = json!({ "dataUrl": "data:image/jpeg;base64,AQID", "width": 8, "height": 5 });
+        Box::pin(async move { Ok(if preview { shown } else { Value::Null }) })
     }
     fn start_view(&self, tab: String, options: ViewOptions) -> Answer<'_, StartedView> {
         self.note(format!("view {tab} {:?} copy={}", options.frame_box, options.page_copy));
@@ -121,13 +123,16 @@ impl TeamBrowser for Browser {
     fn stop_teach(&self, _: String, _: TabHolder, _: bool) -> BoxFuture<'_, Value> {
         Box::pin(async { json!([{ "kind": "page", "host": "example.test", "path": "/" }]) })
     }
-    fn stop_loading(&self, _: String) -> Answer<'_, ()> {
+    fn stop_loading(&self, tab: String) -> Answer<'_, ()> {
+        self.note(format!("{tab} stop"));
         Box::pin(async { Ok(()) })
     }
-    fn answer_permission(&self, _: Value) -> Answer<'_, ()> {
+    fn answer_permission(&self, answer: Value) -> Answer<'_, ()> {
+        self.note(format!("permission {} {}", answer["tabId"], answer["allow"]));
         Box::pin(async { Ok(()) })
     }
-    fn answer_http_sign_in(&self, _: Value) -> Answer<'_, ()> {
+    fn answer_http_sign_in(&self, answer: Value) -> Answer<'_, ()> {
+        self.note(format!("http sign-in {} {}", answer["tabId"], answer["username"]));
         Box::pin(async { Ok(()) })
     }
     fn import_sign_in(&self, tab: String, cookies: Vec<Value>, storage: Option<Value>) -> Answer<'_, (u64, u64)> {
@@ -266,10 +271,26 @@ async fn the_browser_panel_of_a_joined_computer_uses_the_browser_of_the_host() {
     assert_eq!(opened["id"], "t2");
     setup.call("browser:navigate", json!({ "tabId": "t1", "url": "https://next.test/" })).await;
     setup.call("browser:navigate", json!({ "tabId": "t1", "direction": "back" })).await;
-    setup.call("browser:close", json!({ "tabId": "t1" })).await;
-    for asked in ["open https://new.test/ true", "t1 Load(\"https://next.test/\")", "t1 Back", "t1 Close"] {
+    for channel in ["browser:activate", "browser:reload", "browser:stop", "browser:close"] {
+        setup.call(channel, json!({ "tabId": "t1" })).await;
+    }
+    setup.call("browser:answer-permission", json!({ "tabId": "t1", "requestId": "p1", "allow": false })).await;
+    setup.call("browser:http-sign-in-answer", json!({ "tabId": "t1", "username": "ada", "password": "x" })).await;
+    for asked in [
+        "open https://new.test/ true",
+        "t1 Load(\"https://next.test/\")",
+        "t1 Back",
+        "t1 Activate",
+        "t1 Reload",
+        "t1 stop",
+        "t1 Close",
+        r#"permission "t1" false"#,
+        r#"http sign-in "t1" "ada""#,
+    ] {
         setup.host.wait(asked).await;
     }
+    assert_eq!(setup.call("browser:capture-preview", json!({ "tabId": "t1" })).await["width"], 8);
+    assert_eq!(setup.call("browser:get-control-state", Value::Null).await, json!({ "sessions": [] }));
     setup.call("browser:teach-start", json!({ "tabId": "t1" })).await;
     let steps = setup.call("browser:teach-stop", json!({ "tabId": "t1", "save": true })).await;
     assert_eq!(steps, json!([{ "kind": "page", "host": "example.test", "path": "/" }]));

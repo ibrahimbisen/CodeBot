@@ -13,6 +13,7 @@ use super::capability_guard::{sources, test_context};
 /// Paths, or the start of paths, that this host does not answer in a test, each with the reason.
 const NOT_SERVED: &[(&str, &str)] = &[
     ("/v1/agent-import/", "the host does not have agent-import-v1"),
+    ("/v1/browser/", "the shell gives the host its browser; crates/host/tests/joined_browser.rs asks for each of these paths"),
     ("/v1/client/focus", "the host does not have focus-use-v1"),
     ("/v1/instance-transfer", "the host does not have instance-transfer-v1"),
     ("/v1/remote-screen", "the start of the session paths"),
