@@ -135,3 +135,5 @@
   Before, both gave an error.
 - The page Audit log of a server on a Linux computer works again. Before, it only showed an error.
 - "Update" on the page My computers says when the other computer finds no newer version. Before, nothing happened.
+- "Changes & Git" says why it cannot load the folders of an agent, for example when the other computer is offline, and
+  "Retry" tries again. Before, it showed the loading sign without an end.
