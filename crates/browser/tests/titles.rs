@@ -91,6 +91,46 @@ async fn the_page_title_reaches_the_app_after_load_and_when_the_page_changes_it(
     let _ = std::fs::remove_dir_all(root);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_title_arrives_while_another_tab_changes_its_title_all_the_time() {
+    if chrome().is_none() {
+        eprintln!("SKIP: no Chrome install found");
+        return;
+    }
+    let (port, _server) = serve().await;
+    let root = temp_dir("titles-busy");
+    let (tx, mut rx) = tokio::sync::mpsc::channel(65_536);
+    let host = Host::new(tx);
+    host.handle("launch", json!({"profile": root.join("profile"), "chromeRoot": chrome_root(), "downloadDir": root.join("dl"), "lazy": true}))
+        .await
+        .unwrap();
+    let busy = host.handle("openTab", json!({"url": "about:blank"})).await.unwrap()["tabId"].clone();
+    host.handle("navigate", json!({"tabId": busy, "url": format!("http://127.0.0.1:{port}/02-links.html"), "waitUntil": "load"})).await.unwrap();
+    let tab = host.handle("openTab", json!({"url": "about:blank"})).await.unwrap()["tabId"].clone();
+    let url = format!("http://127.0.0.1:{port}/01-form.html");
+    host.handle("navigate", json!({"tabId": tab, "url": url, "waitUntil": "load"})).await.unwrap();
+    let run = "(() => {
+      const turn = new MessageChannel();
+      let [count, last] = [0, 0];
+      turn.port1.onmessage = () => {
+        const now = performance.now();
+        if (now - last > 0.4) { last = now; document.title = `busy ${++count}`; }
+        turn.port2.postMessage(0);
+      };
+      turn.port2.postMessage(0);
+    })()";
+    host.handle("eval", json!({"tabId": busy, "expression": run})).await.unwrap();
+    for round in 0..20 {
+        host.handle("eval", json!({"tabId": tab, "expression": format!("document.title = 'round {round}'")})).await.unwrap();
+        assert!(title_event(&mut rx, &tab, &format!("round {round}"), 1_500).await.is_some(), "round {round}");
+        host.handle("eval", json!({"tabId": tab, "expression": "document.title = ''"})).await.unwrap();
+        let blank = title_event(&mut rx, &tab, url.trim_start_matches("http://"), 1_500).await;
+        assert!(blank.is_some(), "round {round}: an empty title shows the address");
+    }
+    host.handle("close", json!({})).await.unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// With tabs open and nothing happening, the host sends the browser nothing (no polling): the CDP command count stays
 /// the same for 60 s, and no tab event comes. Launched as the app launches it (lazy, site sign-in on).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

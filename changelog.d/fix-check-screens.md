@@ -107,3 +107,8 @@
 - Versions of AI providers that are known to fail are refused again.
 - The Dynamic Island shows the button that stops an agent when you point at its row, and the parts of the Dynamic
   Island and the agent dock react to the pointer.
+- An agent that sends a form in the browser gets the next page as its answer. Before, it often got the old page and
+  could send the form again.
+- A browser tab no longer keeps its address as its name when another tab changes its name at the same moment.
+- An agent no longer gets an error message for each website that has no icon.
+- In the light look, a switch that is off is easy to see in the agent settings.

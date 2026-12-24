@@ -415,6 +415,22 @@ async fn a_click_answers_with_the_page_that_it_opens() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sent_form_answers_with_the_next_page() {
+    let Some(agent) = Agent::start("agent-send").await else { return };
+    let (tab, _) = agent.open("/pay").await;
+    for round in 0..8 {
+        let clicked = agent.ok("click", json!({ "tabId": tab, "target": css("#pay"), "snapshot": true })).await;
+        assert_eq!(clicked["title"], "Paid", "round {round}: {clicked}");
+        agent.ok("navigate", json!({ "tabId": tab, "url": agent.site.url("/pay") })).await;
+        let typed = agent.ok("type", json!({ "tabId": tab, "target": css("#owner"), "text": "Ada", "submit": true })).await;
+        assert_eq!(typed["title"], "Paid", "round {round}: {typed}");
+        agent.ok("navigate", json!({ "tabId": tab, "url": agent.site.url("/pay") })).await;
+    }
+    assert_eq!(agent.site.requests("POST /pay "), 16);
+    agent.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_agent_hears_the_errors_of_the_page() {
     let Some(agent) = Agent::start("agent-errors").await else { return };
     let (tab, page) = agent.open("/errors").await;
