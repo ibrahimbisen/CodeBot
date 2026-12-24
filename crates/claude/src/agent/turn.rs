@@ -1,6 +1,7 @@
 use super::processes::{BACKGROUND_PROCESS_UPDATED_METHOD, process_for_notification};
 use super::query::QueryOutput;
-use super::subagent_cards::{RESUME_SUBAGENT_TOOL, SUBAGENTS_UPDATED_METHOD, SubagentChange};
+use super::subagent_cards::{RESUME_SUBAGENT_TOOL, SUBAGENTS_UPDATED_METHOD, SubagentCards, SubagentChange};
+use super::subagent_transcript;
 use super::texts::source_text;
 use super::{
     ActiveTurn, BackgroundTask, Emitter, Inner, Runtime, State, UsageLimit, is_uuid, new_uuid, now_ms, prompt_uuid, take_prompt,
@@ -14,10 +15,13 @@ use codebot_runtime::tool_catalog::claude_bridged_tool_name;
 use codebot_runtime::turn_lifecycle::causes::{is_balance_diagnostic, is_plan_limit_diagnostic};
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+const TRANSCRIPT_FLUSH: Duration = Duration::from_secs(1);
 const MESSAGE_TEXT_LIMIT: usize = 100_000;
 const IDENTIFIER_LIMIT: usize = 128;
 const TOOL_DESCRIPTION_LIMIT: usize = 120;
@@ -999,6 +1003,9 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
         prompt_lifecycle(inner, state, thread_id, command.as_deref(), lifecycle.as_deref());
         return;
     }
+    if parent.is_some() || kind == "user" || kind == "result" || subtype.is_some_and(|subtype| subtype.starts_with("task_")) {
+        fill_subagent_efforts(inner, subagent_cards, thread_id, &rt.config.cwd);
+    }
     if parent_is_null
         && (kind == "stream_event" || kind == "assistant")
         && let Some(turn) = rt.active_turn.as_mut()
@@ -1227,6 +1234,9 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
             let body = message.get("message").unwrap_or(&Value::Null);
             let change = subagent_cards.get_mut(thread_id).and_then(|cards| cards.fold_message(parent, uuid, body, &now_iso()));
             emit_subagents(em, thread_id, change);
+            if subagent_cards.get(thread_id).is_some_and(|cards| cards.lacks_effort()) {
+                fill_subagent_efforts_soon(inner.clone(), thread_id.to_string());
+            }
         }
         return;
     }
@@ -1843,6 +1853,28 @@ fn cancel_control(inner: &Inner, id: &str) {
 
 pub(crate) fn resolve_server_request(inner: &Inner, id: &str, result: Result<Value, (i64, String)>) {
     super::codebot_tools::resolve(inner, id, result);
+}
+
+fn fill_subagent_efforts(inner: &Inner, subagent_cards: &mut HashMap<String, SubagentCards>, thread_id: &str, cwd: &str) {
+    let Some(cards) = subagent_cards.get_mut(thread_id) else { return };
+    let session = OnceCell::new();
+    let filled = cards.fill_efforts(|task_id| {
+        let session = session.get_or_init(|| {
+            crate::history_scan::find_transcript(thread_id, Some(cwd), Some(&inner.config_directory()), None)
+        });
+        subagent_transcript::first_reply(&subagent_transcript::path_of(session.as_deref()?, task_id)?)
+    });
+    emit_subagents(&inner.emitter, thread_id, filled);
+}
+
+fn fill_subagent_efforts_soon(inner: Arc<Inner>, thread_id: String) {
+    tokio::spawn(async move {
+        tokio::time::sleep(TRANSCRIPT_FLUSH).await;
+        let mut state = inner.lock();
+        let State { threads, subagent_cards, .. } = &mut *state;
+        let Some(rt) = threads.get(&thread_id) else { return };
+        fill_subagent_efforts(&inner, subagent_cards, &thread_id, &rt.config.cwd);
+    });
 }
 
 pub(crate) fn close_if_stop_ignored(inner: Arc<Inner>, thread_id: String, serial: u64, turn_id: String) {

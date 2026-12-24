@@ -811,6 +811,10 @@ fn clamped_subagents(list: &[Value]) -> Value {
         if !model.is_null() {
             out.insert("model".into(), model);
         }
+        let effort = nullable_text(fields.get("effort"), 20, true);
+        if !effort.is_null() {
+            out.insert("effort".into(), effort);
+        }
         result.push(Value::Object(out));
     }
     Value::Array(result)

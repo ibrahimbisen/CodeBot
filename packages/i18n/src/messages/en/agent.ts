@@ -24,6 +24,7 @@ export const messages = defineMessages("agent", {
   "agent.background.waitingFor": { one: "Waiting for {count} helper", other: "Waiting for {count} helpers" },
   "agent.background.startedBy": "Started by",
   "agent.background.model": "Model",
+  "agent.background.effort": "Effort",
   "agent.background.type": "Type",
   "agent.background.stepsNow": "Steps now",
   "agent.background.openTranscript": "Open transcript",

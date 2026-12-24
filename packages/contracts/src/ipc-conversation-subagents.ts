@@ -40,6 +40,7 @@ export interface ConversationSubagent {
   parentId?: string;
   /** The model name that the provider reported for this subagent, as it gave it. */
   model?: string;
+  effort?: string;
 }
 
 /** `agent:stop-subagents`: stop these tasks (a subagent and the helpers it started). The turn goes on. */
@@ -67,6 +68,7 @@ export const CONVERSATION_SUBAGENT_STEP_LIMIT = 40;
 export const CONVERSATION_SUBAGENT_TITLE_LIMIT = 300;
 const AGENT_TYPE_LIMIT = 80;
 const MODEL_LIMIT = 80;
+const EFFORT_LIMIT = 20;
 const PROMPT_LIMIT = 2_000;
 const STEP_TEXT_LIMIT = 500;
 const ERROR_LIMIT = 500;
@@ -93,7 +95,8 @@ function isConversationSubagent(value: unknown): value is ConversationSubagent {
     (value.background === undefined || value.background === true) &&
     (value.taskId === undefined || isIdentifier(value.taskId)) &&
     (value.parentId === undefined || isIdentifier(value.parentId)) &&
-    (value.model === undefined || isBoundedString(value.model, MODEL_LIMIT))
+    (value.model === undefined || isBoundedString(value.model, MODEL_LIMIT)) &&
+    (value.effort === undefined || isBoundedString(value.effort, EFFORT_LIMIT))
   );
 }
 
@@ -118,6 +121,7 @@ export function clampConversationSubagents(subagents: readonly ConversationSubag
       return text && isIdentifier(step.id) ? [{ id: step.id, kind: step.kind, text }] : [];
     });
     const model = nullableText(subagent.model ?? null, MODEL_LIMIT);
+    const effort = nullableText(subagent.effort ?? null, EFFORT_LIMIT);
     result.push({
       id: subagent.id,
       title: clampText(subagent.title, CONVERSATION_SUBAGENT_TITLE_LIMIT),
@@ -132,6 +136,7 @@ export function clampConversationSubagents(subagents: readonly ConversationSubag
       ...(isIdentifier(subagent.taskId) ? { taskId: subagent.taskId } : {}),
       ...(isIdentifier(subagent.parentId) && subagent.parentId !== subagent.id ? { parentId: subagent.parentId } : {}),
       ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
     });
   }
   return result.length ? result : null;

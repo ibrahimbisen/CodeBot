@@ -25,9 +25,9 @@ fn snapshot(cards: Value) -> Value {
 
 fn host_cards() -> Value {
     json!([
-        card("s1", json!({ "model": "claude-sonnet-5-6", "taskId": "k1" })),
+        card("s1", json!({ "model": "claude-sonnet-5-6", "effort": "max", "taskId": "k1" })),
         card("s2", json!({ "model": "claude-haiku-5-5", "parentId": "s1" })),
-        card("s3", json!({ "model": "  " })),
+        card("s3", json!({ "model": "  ", "effort": " " })),
         card("s4", json!({ "parentId": "s4" })),
     ])
 }
@@ -35,7 +35,7 @@ fn host_cards() -> Value {
 /// What a client gets: no `taskId` (a joined server has no route for its controls), no empty model, no self parent.
 fn client_cards() -> Value {
     json!([
-        card("s1", json!({ "model": "claude-sonnet-5-6" })),
+        card("s1", json!({ "model": "claude-sonnet-5-6", "effort": "max" })),
         card("s2", json!({ "model": "claude-haiku-5-5", "parentId": "s1" })),
         card("s3", json!({})),
         card("s4", json!({})),
@@ -89,7 +89,7 @@ fn a_card_of_an_older_host_has_no_model() {
 /// A model in a shape that the card does not take is left out. It does not refuse the conversation.
 #[test]
 fn a_bad_model_is_left_out() {
-    let sent = wire(json!([card("s1", json!({ "model": 5, "parentId": 7 }))]));
+    let sent = wire(json!([card("s1", json!({ "model": 5, "effort": 5, "parentId": 7 }))]));
     let got = V8.decode_response("GET", "/v1/agents/a1/conversation", 200, &sent).unwrap();
     assert_eq!(got["messages"][0]["subagents"], json!([card("s1", json!({}))]));
 }
