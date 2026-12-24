@@ -5,6 +5,7 @@
 //! behind a trait seam. TS has no caller of it, so `account/read` asks the CLI (`claude auth status --json`).
 
 use super::options::{self, CODEBOT_CLAUDE_CLIENT, env_get, env_set};
+use super::private_files::PrivateFile;
 use super::{ClaudeAgentClient, ClaudeFailure, other};
 use crate::launch::{Launch, cli_spawn_target};
 use crate::lock::Platform;
@@ -264,18 +265,33 @@ impl ClaudeAgentClient {
         }))
     }
 
-    /// `#probeOptionsEffect`: the options of a query that only asks questions (no thread, nothing saved).
+    /// `#probeOptionsEffect`: the options of a query that only asks questions (no thread, nothing saved), with the file that
+    /// has the sign-in settings of the user. The file must stay as long as the query runs.
+    fn signed_in_probe_options(&self) -> (J, Vec<(String, String)>, Option<PrivateFile>) {
+        let inner = &self.inner;
+        let (mut options, env) = self.probe_options();
+        if inner.host.user_setup() {
+            return (options, env, None);
+        }
+        let file = options::read_settings_file(&inner.config_directory().join("settings.json"));
+        let environment = inner.host.agent_environment();
+        let sign_in = options::without_replaced_gateway(options::sign_in_settings(&file), environment.as_deref());
+        if sign_in.is_empty() {
+            return (options, env, None);
+        }
+        let without = "Claude checks its models and usage without the sign-in settings.";
+        let file = inner.private_file("claude-settings", "probe", &Value::Object(sign_in).to_string(), without);
+        if let Some(file) = &file {
+            options.set("settings", J::Str(file.path()));
+        }
+        (options, env, file)
+    }
+
+    /// The options of a query that only asks questions, without a sign-in from the settings of the user.
     pub(super) fn probe_options(&self) -> (J, Vec<(String, String)>) {
         let inner = &self.inner;
-        let host = &inner.host;
-        let user_setup = host.user_setup();
+        let user_setup = inner.host.user_setup();
         let on_api_key = inner.lock().on_api_key;
-        let sign_in = if user_setup {
-            Map::new()
-        } else {
-            let file = options::read_settings_file(&inner.config_directory().join("settings.json"));
-            options::without_replaced_gateway(options::sign_in_settings(&file), host.agent_environment().as_deref())
-        };
         let mut env = inner.claude_environment();
         for (key, value) in inner.environment(on_api_key) {
             env_set(&mut env, &key, &value);
@@ -291,9 +307,6 @@ impl ClaudeAgentClient {
         let mut entries: Vec<(&str, J)> = vec![("cwd", J::Str(cwd))];
         entries.push(("pathToClaudeCodeExecutable", J::Str(inner.cli.executable.clone())));
         entries.push(("settingSources", J::Arr(sources.into_iter().map(|s| J::Str(s.into())).collect())));
-        if !sign_in.is_empty() {
-            entries.push(("settings", J::parse(&Value::Object(sign_in).to_string()).unwrap_or(J::Null)));
-        }
         entries.push(("mcpServers", J::Obj(Vec::new())));
         entries.push(("strictMcpConfig", J::Bool(true)));
         entries.push(("persistSession", J::Bool(false)));
@@ -305,7 +318,7 @@ impl ClaudeAgentClient {
     /// initialize answer of a query that sends no prompt, in an empty temporary folder with no setting sources
     /// (`claudeCommandProbeOptions`), so the list has no project or user commands.
     pub(super) async fn probe_commands(&self, timeout: Option<Duration>) -> Result<Value, ClaudeFailure> {
-        let (options, env) = self.probe_options();
+        let (options, env, _settings) = self.signed_in_probe_options();
         let folder = std::env::temp_dir().join(format!("codebot-slash-probe-{}", super::new_uuid()));
         std::fs::create_dir_all(&folder).map_err(|error| other(error.to_string()))?;
         let options = match options {
@@ -344,19 +357,19 @@ impl ClaudeAgentClient {
 
     /// `model/list`: the models of the answer to the initialize control of a query that sends no prompt.
     pub(super) async fn list_models(&self, timeout: Option<Duration>) -> Result<Value, ClaudeFailure> {
-        let (options, env) = self.probe_options();
+        let (options, env, _settings) = self.signed_in_probe_options();
         let spawn = spawn_plan::plan(&options, &env).map_err(other)?;
         if !self.running() {
             return Err(other("Claude Agent SDK is not running."));
         }
         let (query, _outputs) = super::query::Query::start(spawn, Launch::Direct);
+        let _close = CloseOnDrop(query.clone());
         let answer = match timeout {
             Some(wait) => tokio::time::timeout(wait, query.initialization())
                 .await
                 .map_err(|_| ClaudeFailure::Timeout { method: "model/list".into() })?,
             None => query.initialization().await,
         };
-        query.close();
         let answer = answer.map_err(other)?;
         let discovered = answer.get("models").and_then(Value::as_array).cloned().unwrap_or_default();
         let mut seen: Vec<(String, Value)> = Vec::new();
@@ -420,7 +433,7 @@ impl ClaudeAgentClient {
     /// `account/rateLimits/read` (`#readUsageEffect`): the plan windows that the CLI reads for a query that sends no
     /// prompt (the `get_usage` control of the SDK; the CLI asks claude.ai with its own sign-in).
     pub(super) async fn read_usage(&self, model: Option<&str>, timeout: Option<Duration>) -> Result<Value, ClaudeFailure> {
-        let (options, env) = self.probe_options();
+        let (options, env, _settings) = self.signed_in_probe_options();
         let spawn = spawn_plan::plan(&options, &env).map_err(other)?;
         if !self.running() {
             return Err(other("Claude Agent SDK is not running."));

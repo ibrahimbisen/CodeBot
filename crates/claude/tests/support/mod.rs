@@ -33,6 +33,9 @@ impl ClaudeHost for Host {
     fn os_home(&self) -> PathBuf {
         self.home.clone()
     }
+    fn private_file_directory(&self) -> PathBuf {
+        self.home.join("provider-state")
+    }
     async fn user_mcp_servers(&self, _agent_id: Option<String>, _computer_use: bool) -> Vec<(String, Value)> {
         self.servers.lock().unwrap().clone()
     }

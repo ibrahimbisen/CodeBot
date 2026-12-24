@@ -429,6 +429,42 @@ pub fn without_replaced_gateway(mut settings: Map<String, Value>, environment: O
     settings
 }
 
+const SIGN_IN_VARIABLE_PREFIXES: [&str; 5] = ["ANTHROPIC_", "CLAUDE_CODE_", "AWS_", "AZURE_", "VERTEX_"];
+const SIGN_IN_VARIABLES: [&str; 9] = [
+    "CLOUD_ML_REGION",
+    "GCLOUD_PROJECT",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_PROJECT",
+    "NODE_EXTRA_CA_CERTS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+];
+
+/// The sign-in settings for the agent of another person: the other variables of the owner's settings are not for them.
+pub fn without_other_variables(mut settings: Map<String, Value>) -> Map<String, Value> {
+    let signs_in = |name: &str| {
+        SIGN_IN_VARIABLE_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+            || SIGN_IN_VARIABLES.iter().any(|known| known.eq_ignore_ascii_case(name))
+    };
+    if let Some(env) = settings.get_mut("env").and_then(Value::as_object_mut) {
+        env.retain(|name, _| signs_in(name));
+    }
+    settings
+}
+
+/// The settings of a process that signs in with the user's settings; the app's own `settings` win.
+pub fn with_sign_in(sign_in: &Map<String, Value>, settings: &Map<String, Value>) -> Map<String, Value> {
+    let env_of = |map: &Map<String, Value>| map.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut env = env_of(sign_in);
+    env.extend(env_of(settings));
+    let mut all = sign_in.clone();
+    all.extend(settings.clone());
+    all.insert("env".into(), Value::Object(env));
+    all
+}
+
 pub fn launch_flags(arguments: &[String]) -> Option<Vec<(String, Option<String>)>> {
     let mut flags: Vec<(String, Option<String>)> = Vec::new();
     let mut set = |name: String, value: Option<String>| match flags.iter_mut().find(|(key, _)| *key == name) {

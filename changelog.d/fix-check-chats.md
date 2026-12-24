@@ -154,3 +154,8 @@
   Before, the chat showed "working" without an end.
 - A question or an approval of Claude goes away when nobody waits for the answer any more.
 - When the process of one chat with Claude ends, your other chats with Claude go on.
+- Claude works in chats when your Claude settings name a cloud account (Amazon Bedrock, Google Vertex), a
+  gateway or a program for the key. Before, CodeBot showed the models, but each message failed.
+- "Ultra" effort works in a chat with Claude that is open already. Before, it needed a new process.
+- A step with Claude in a workflow sees its pictures. Before, it got only the text.
+- CodeBot deletes the settings files of a chat with Claude when Claude no longer needs them.
