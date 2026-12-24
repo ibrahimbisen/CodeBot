@@ -66,4 +66,18 @@
 - The routines of a group chat open again on a computer that you connect to: you can see, change, run and delete them,
   and a webhook starts them.
 - The Dock icon has the color that you choose under "Logo color".
+- Agents and the app work behind a company network or a virus scanner that checks secure connections with its own
+  certificate. Before, chat apps, downloads, servers and some agent programs did not connect there.
 - The command line tool `codebot-cli` is in the app again.
+- An agent that reads a video without captions gets the text of its sound.
+- When your data does not open, for example because a newer version of CodeBot saved it, a window tells you why and what
+  you can do. Before, the app stopped without a message.
+- When you add a file that is too large with the + button, the app says so at once. Before, it read the complete file
+  and then showed "Invalid attachment data."
+- The lists of choices on web pages open in the Browser tab. Before, a click did nothing, and Enter could send the form.
+- Buttons on web pages that ask for a file open the file window, also in a part of another site, and you can drop files
+  on pages that have only a drop area.
+- The color that you choose for a project shows on its folder in the chat list.
+- The people of a project no longer show an error on a computer whose server is not set up.
+- The name of a file in a message is only cut when it is too long.
+- A local address such as `localhost:3000` opens in the Browser tab when you type it without `http://`.

@@ -32,6 +32,7 @@ impl GoUsageHttp for FetchGoUsage {
     fn get(&self, url: &str, bearer: &str, timeout: Duration) -> Result<HttpReply, String> {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .tls_config(codebot_tls::for_ureq())
             .max_redirects(20)
             .proxy(None)
             .timeout_global(Some(timeout))

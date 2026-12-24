@@ -36,6 +36,7 @@ import {
   Switch,
   untrack,
 } from "solid-js";
+import { createMinuteClock } from "./explorer-clock";
 import {
   type GitGraphRow,
   type GitRefLabel,
@@ -188,6 +189,7 @@ function RefBadge(props: { label: GitRefLabel; headText: string }): JSX.Element 
 
 export function GitPanel(props: GitPanelProps): JSX.Element {
   const { t, format, errorMessage } = useText();
+  const now = createMinuteClock();
   const acquired = untrack(() => acquireExplorerSession(props.serverId, props.scope, props.port));
   const session = acquired.session;
   onCleanup(acquired.release);
@@ -563,7 +565,7 @@ export function GitPanel(props: GitPanelProps): JSX.Element {
                 <span class="explorer-graph-meta">
                   <span class="explorer-graph-hash">{current().shortHash}</span>
                   <span class="explorer-graph-author">{current().author}</span>
-                  <span class="explorer-graph-time">{gitTimeAgo(format.locale, current().authoredAt)}</span>
+                  <span class="explorer-graph-time">{gitTimeAgo(format.locale, current().authoredAt, now())}</span>
                 </span>
               </span>
             </Button>

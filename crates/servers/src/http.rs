@@ -67,6 +67,7 @@ fn agent() -> &'static ureq::Agent {
     AGENT.get_or_init(|| {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .tls_config(codebot_tls::for_ureq())
             .max_redirects(20)
             .user_agent("node")
             .build();

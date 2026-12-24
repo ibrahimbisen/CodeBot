@@ -818,6 +818,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         onMutateLayout={mutateLayout}
         sectionMenu={sectionMenu}
         sectionMark={sectionMark}
+        sectionColor={(sectionId) => projects.project(projectIdOfSection(sectionId))?.color ?? null}
         onCreateProject={() => projects.setCreateOpen(true)}
         lockedSectionIds={projectSectionIds()}
         sectionDuplicateSupported={

@@ -14,6 +14,7 @@ path = "src/lib.rs"
 
 [dependencies]
 codebot-messaging = { path = "../messaging" }
+codebot-tls = { path = "../tls" }
 codebot-bridge = { path = "../bridge" }
 prost = "0.14"
 serde = { version = "1", features = ["derive"] }
@@ -46,7 +47,6 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # Websocket and HTTPS (same versions and TLS setup as codebot-messaging).
 tokio-tungstenite = "0.30"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-webpki-roots = "1"
 ureq = "3.6"
 url = "2"
 regex = "1"

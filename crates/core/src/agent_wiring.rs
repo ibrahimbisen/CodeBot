@@ -15,6 +15,7 @@ use codebot_connectors::github::tools::GitConfigForm;
 use codebot_workspace_app::ports::ProjectContexts;
 use serde_json::Value;
 
+use crate::agent_certificates::AgentCertificates;
 use crate::channels::Context;
 use crate::prefs::Prefs;
 use crate::prefs::fail::Outcome;
@@ -212,9 +213,6 @@ impl ProviderContext for AppProviderContext {
         })
     }
 
-    /// `context.agentEnvironment()`: `{ ...agentDisplayEnvironment(process.platform),
-    /// ...githubConnector.agentEnvironment(process.env, "parameters") }` (CONN, `codebot_connectors::agent_environment`),
-    /// read at each call as TS does.
     /// `customProviderChanges.save(input)`, create-only: an id that is saved already is refused, so an import never
     /// writes over a provider of the user.
     fn save_custom_provider(&self, input: Value) -> codebot_agent_host::providers::BoxFuture<Result<Value, String>> {
@@ -250,8 +248,14 @@ impl ProviderContext for AppProviderContext {
         Arc::new(move || switch(&admin.stores().claude_chrome, true))
     }
 
+    /// `context.agentEnvironment()`: `{ ...agentDisplayEnvironment(process.platform),
+    /// ...githubConnector.agentEnvironment(process.env, "parameters") }` (CONN, `codebot_connectors::agent_environment`),
+    /// read at each call as TS does.
     fn agent_environment(&self) -> Vec<(String, String)> {
-        crate::channels::vault::connectors(&self.0).agent_environment(None, GitConfigForm::Parameters)
+        let certificates = self.0.shared(|context| AgentCertificates::read(&context.user_data));
+        let mut environment = crate::channels::vault::connectors(&self.0).agent_environment(None, GitConfigForm::Parameters);
+        environment.extend(certificates.environment());
+        environment
     }
 
     /// `providerEnvironment.resolve(provider)`: the variables of Settings > Providers, read at each provider start.
@@ -495,8 +499,9 @@ mod tests {
         // The provider runtime's context (installed by `connect`) gives the connectors' agent environment: no GitHub
         // connection here, so no GitHub variable.
         let environment = AppProviderContext(context.clone()).agent_environment();
-        let expected =
+        let mut expected =
             crate::channels::vault::connectors(&context).agent_environment(None, GitConfigForm::Parameters);
+        expected.extend(AgentCertificates::read(folder.path()).environment());
         assert_eq!(environment, expected);
         assert!(environment.iter().all(|(name, _)| !name.starts_with("GIT_CONFIG")), "{environment:?}");
         assert_eq!(reply_rule(&host, "agent-1"), "Reply in French.");

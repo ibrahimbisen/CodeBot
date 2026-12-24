@@ -1,0 +1,27 @@
+<!doctype html><meta charset=utf-8><title>30-popups-child</title>
+<style>
+body { margin: 0; font: 14px sans-serif; }
+.box { position: absolute; box-sizing: border-box; width: 160px; height: 30px; }
+#list { left: 10px; top: 10px; }
+#file { left: 180px; top: 10px; }
+#zone { left: 350px; top: 10px; }
+</style>
+<select id=list class=box><option value=1>One</option><option value=2>Two</option></select>
+<button id=file class=box>Add</button>
+<div id=zone class=box>Drop</div>
+<script>
+const tell = (text) => parent.postMessage(text, '*');
+document.getElementById('list').onchange = (e) => tell('list:' + e.target.value);
+document.getElementById('file').onclick = () => {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.onchange = () => tell('file:' + input.files[0].name);
+  input.click();
+};
+const zone = document.getElementById('zone');
+zone.ondragover = (e) => e.preventDefault();
+zone.ondrop = (e) => {
+  e.preventDefault();
+  tell('zone:' + e.dataTransfer.files[0].name);
+};
+</script>

@@ -39,9 +39,12 @@ export function browserDisplayUrl(url: string): string {
   return url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
 }
 
+const PLAIN_HOST = /^(?:\[.*\]|\d+(?:\.\d+){3}|(?:.+\.)?(?:localhost|local|test))$/i;
+
 export function browserAddressUrl(value: string): string {
   const hasProtocol = /^https?:\/\//i.test(value);
-  const candidate = hasProtocol ? value : `https://${value}`;
+  const plain = PLAIN_HOST.test(URL.parse(`https://${value}`)?.hostname ?? "");
+  const candidate = hasProtocol ? value : `${plain ? "http" : "https"}://${value}`;
   try {
     const url = new URL(candidate);
     if (

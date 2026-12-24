@@ -134,6 +134,18 @@ pub struct Summary {
 }
 
 impl Summary {
+    pub fn of(app_version: &str) -> Self {
+        Self {
+            app_version: app_version.to_owned(),
+            consecutive_failures: 0,
+            last_failure: None,
+            last_good_version: None,
+            last_good_schema_version: None,
+            loop_version: None,
+            previous_outcome: Outcome::None,
+        }
+    }
+
     /// The warning of `index.ts` after a start that did not finish.
     pub fn warning(&self) -> String {
         format!(
@@ -458,6 +470,10 @@ fn ignore_saved_window_state() {
 /// The summary when this start is in a start loop (`recoverFromStartLoop`), else None.
 pub fn in_loop() -> Option<Summary> {
     with_attempts(|attempts| attempts.loop_detected().then(|| attempts.summary())).flatten()
+}
+
+pub fn summary() -> Option<Summary> {
+    with_attempts(|attempts| attempts.summary())
 }
 
 /// `startAttempts.failed(...)`. Safe in the panic hook: it does not wait for a lock that this thread holds.

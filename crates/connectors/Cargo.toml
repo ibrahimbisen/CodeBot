@@ -20,6 +20,7 @@ codebot-catalog = { path = "../catalog" }
 codebot-os = { path = "../os" }
 codebot-runtime = { path = "../runtime" }
 codebot-services = { path = "../services" }
+codebot-tls = { path = "../tls" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 regex = "1"

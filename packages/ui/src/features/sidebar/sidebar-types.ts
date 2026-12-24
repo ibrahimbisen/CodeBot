@@ -134,6 +134,7 @@ export interface SidebarProps {
   sectionMenu?: ((sectionId: string) => SidebarSectionMenuItem[]) | undefined;
   lockedSectionIds?: ReadonlySet<string> | undefined;
   sectionMark?: ((sectionId: string) => string | null) | undefined;
+  sectionColor?: ((sectionId: string) => string | null) | undefined;
   pinnedItems: SidebarPinnedItem[];
   peopleOrder: string[];
   onPin: (item: SidebarPinnedItem) => void;

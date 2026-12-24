@@ -90,7 +90,7 @@ fn people_of(members: &[MemberSummary]) -> Vec<Value> {
         .collect()
 }
 
-/// Each person of a list is an enabled member of this server.
+/// Each new person of a list is an enabled member of this server.
 pub async fn require_known_people(
     request: &RouteRequest<'_>,
     agents: &Arc<dyn TeamAgentApi>,
@@ -100,7 +100,10 @@ pub async fn require_known_people(
     let members = request.members();
     let guests = agents.channels("guest-ids", json!(channel_id), &Caller::of(request.member)).await.unwrap_or(Value::Null);
     let guest = |id: &str| guests.as_array().is_some_and(|ids| ids.iter().any(|guest| guest.as_str() == Some(id)));
-    let known = |id: &str| guest(id) || members.iter().any(|member| member.id == id && !member.disabled);
+    // A person who is already in the chat stays valid: one who left the server must not stop every other change.
+    let stored = agents.channels("get", json!(channel_id), &Caller::of(request.member)).await.unwrap_or(Value::Null);
+    let stored = person_ids(&stored);
+    let known = |id: &str| guest(id) || stored.iter().any(|person| person == id) || members.iter().any(|member| member.id == id && !member.disabled);
     let all = people.as_array().into_iter().flatten().all(|person| person.get("memberId").and_then(Value::as_str).is_some_and(known));
     if all { Ok(()) } else { Err(refuse("error.chat.unknownPerson")) }
 }

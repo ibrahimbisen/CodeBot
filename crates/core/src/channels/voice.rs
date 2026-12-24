@@ -90,6 +90,7 @@ fn register(registry: &mut Registry, context: &Context) {
         cloud_speech: None,
         // `registerSecretValue` of `VoiceApiKeyStore` and `VoiceServerService`: the log redaction of the process.
         secrets: Some(Arc::new(|value: &str| codebot_runtime::redaction::register_secret_value(value, false))),
+        on_server: context.local_server_child.is_some(),
     };
     // Electron loads these stores before the window opens and does not start when one cannot be read.
     let voice = match Voice::new(config) {

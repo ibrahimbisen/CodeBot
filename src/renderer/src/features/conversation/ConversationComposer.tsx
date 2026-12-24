@@ -139,7 +139,7 @@ export function ConversationComposer() {
     presentedQueueDeliveries,
     previewAttachment,
     openExternalMessageUrl,
-    sendCardMessage,
+    sendMessageAgain,
     props,
     quoteRequest,
     openQuote,
@@ -542,7 +542,8 @@ export function ConversationComposer() {
   const lastOwnMessage = () => {
     for (let index = props.messages.length - 1; index >= 0; index -= 1) {
       const message = props.messages[index];
-      if (message?.author === "you" && !message.actionMarker && message.body.trim()) return message.body;
+      if (message?.author === "you" && !message.actionMarker && (message.body.trim() || message.attachments?.length))
+        return message;
     }
     return null;
   };
@@ -553,9 +554,9 @@ export function ConversationComposer() {
     const local = (props.server?.id ?? LOCAL_SERVER_ID) === LOCAL_SERVER_ID;
     const privacy = kind === "blocked" && local && props.platform === "darwin";
     const retry = () => {
-      const body = lastOwnMessage();
+      const message = lastOwnMessage();
       dismissCurrentChatErrors();
-      if (body) void sendCardMessage(body);
+      if (message) void sendMessageAgain(message);
       else setComposerFocusRequest((current) => current + 1);
     };
     return (

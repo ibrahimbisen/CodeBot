@@ -95,7 +95,7 @@ fn fetch_zip_limited(
     if let Some(parent) = part.parent() {
         fs::create_dir_all(parent)?;
     }
-    let resp = ureq::get(url).call()?;
+    let resp = ureq::get(url).config().tls_config(codebot_tls::for_ureq()).build().call()?;
     let total = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
     let mut reader = resp.into_body().into_reader();
     let mut file = fs::File::create(part)?;
