@@ -137,6 +137,18 @@ fn cut(value: &mut Value, field: &str, limit: usize) {
     }
 }
 
+/// The refusals of a message deletion keep their status (`runMessageDelete`).
+fn delete_refusal(failure: ServiceFailure) -> HttpError {
+    let message = match &failure {
+        ServiceFailure::Failed(message) | ServiceFailure::Input(message) | ServiceFailure::Conflict(message) => message,
+    };
+    let refusals = [("error.backend.messageDeleteForbidden", 403), ("error.backend.messageDeleteNotFound", 404), ("error.backend.messageDeleteBusy", 409)];
+    match refusals.iter().find(|(key, _)| *message == text(key)) {
+        Some((_, status)) => HttpError::new(*status, message.clone()),
+        None => http(failure),
+    }
+}
+
 /// The routes; `None` when no route matches.
 pub async fn route_chat_extras(
     request: &RouteRequest<'_>,
@@ -187,13 +199,15 @@ pub async fn route_chat_extras(
             done()
         }
         "/v1/messages/delete" | "/v1/messages/delete-task" => {
-            let agent_id = agent_of(&body, view, "manage")?;
+            // A member deletes their own messages; a member who manages the agent deletes every message.
+            let agent_id = agent_of(&body, view, "chat")?;
             let message_id = string_field(&body, "messageId", false, 128)?;
-            let mut input = json!({ "agentId": agent_id, "messageId": message_id });
+            let delete_any = view.require_level(&agent_id, "manage").is_ok();
+            let mut input = json!({ "agentId": agent_id, "messageId": message_id, "deleteAny": delete_any });
             if path == "/v1/messages/delete-task" {
                 input["taskId"] = json!(string_field(&body, "taskId", false, 128)?);
             }
-            call("agent:delete-conversation-message", input).await?;
+            agents.call_as("agent:delete-conversation-message", input, &caller).await.map_err(delete_refusal)?;
             done()
         }
         "/v1/channels/context/clear" | "/v1/channels/context/compact" | "/v1/channels/history/delete"
@@ -215,10 +229,10 @@ pub async fn route_chat_extras(
                     call("agent:channels:delete-history", json!(channel_id)).await?;
                 }
                 _ => {
-                    require_admin(request)?;
+                    // A person deletes their own messages; the owner and the admins delete every message.
                     let message_id = string_field(&body, "messageId", false, 128)?;
-                    call("agent:channels:delete-message", json!({ "channelId": channel_id, "messageId": message_id }))
-                        .await?;
+                    let input = json!({ "channelId": channel_id, "messageId": message_id, "deleteAny": admin });
+                    agents.channels("delete-message", input, &caller).await.map_err(delete_refusal)?;
                 }
             }
             done()

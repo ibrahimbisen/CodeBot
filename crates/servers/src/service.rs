@@ -210,6 +210,16 @@ impl RemoteServers for RemoteServerManager {
         RemoteServerManager::upload_attachment(self, name, mime_type, bytes, server_id, request_id).await.map_err(service_error)
     }
 
+    async fn set_picture(
+        &self,
+        server_id: &str,
+        route: &str,
+        params: &[(&str, &str)],
+        image: Option<(String, Vec<u8>)>,
+    ) -> Result<Value, ServiceError> {
+        RemoteServerManager::set_picture(self, server_id, route, params, image).await.map_err(service_error)
+    }
+
     async fn download_shared_file(
         &self,
         shared_path: &str,

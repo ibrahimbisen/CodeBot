@@ -50,6 +50,7 @@ pub const CHANNEL_PICTURE_CAPABILITY: &str = "channel-picture-v1";
 
 const ACCOUNT_LOGO_WAITS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(4)];
 
+const PICTURE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const ATTACHMENTS_ROUTE: &str = "/v1/attachments";
 const CHANNEL_IMAGE_ROUTE: &str = "/v1/channels/image";
 const TEAM_LOGO_ROUTE: &str = "/v1/team/logo";
@@ -769,6 +770,39 @@ impl RemoteServerManager {
             inner.files.attachments.keep_upload(server.id(), generation, &id, attachment);
         }
         Ok(draft)
+    }
+
+    /// `setAgentAvatar` and `setChannelImage` for a joined computer: the picture goes to the host, or is removed.
+    pub async fn set_picture(
+        &self,
+        server_id: &str,
+        route: &str,
+        params: &[(&str, &str)],
+        image: Option<(String, Vec<u8>)>,
+    ) -> Outcome<Value> {
+        let inner = &self.0;
+        let _operation = inner.owned()?;
+        let server = lock(&inner.store).require(server_id)?;
+        let url = route_url(&server, route, params)?;
+        let init = match image {
+            Some((mime, bytes)) => {
+                let content_type = PICTURE_TYPES
+                    .iter()
+                    .find(|known| **known == mime)
+                    .ok_or_else(|| Failure::text("error.team.avatarType"))?;
+                FetchInit { method: "PUT", content_type: Some(content_type), body: Some(bytes), upload_progress: None }
+            }
+            None => FetchInit { method: "DELETE", content_type: None, body: None, upload_progress: None },
+        };
+        let method = init.method;
+        let response = inner.client_fetch(&server, &url, init, true, None, BodyRead::All).await?;
+        let mut json = response_json(&response)?;
+        if route != CHANNEL_IMAGE_ROUTE {
+            json = codebot_team::v1_adapter::decode_response(method, &pathname(&url), response.status, &json)
+                .map_err(|error| Failure::plain(error.0))?;
+        }
+        urls::add_remote_preview_urls(&mut json, server.id());
+        Ok(json)
     }
 
     /// `downloadAttachment(attachmentId, serverId, preview, size, queued)`. With a size (and not a preview) the
