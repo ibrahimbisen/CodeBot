@@ -165,3 +165,41 @@ async fn dropped_files_reach_a_place_without_a_file_field() {
     b.close().await;
     let _ = std::fs::remove_dir_all(root);
 }
+
+async fn menu(tab: &Tab, x: f64, y: f64) -> Value {
+    let mut menu = Value::Null;
+    for action in ["move", "down", "up"] {
+        let input = PaneInput::parse(&json!({"type": "pointer", "action": action, "x": x, "y": y, "button": "right", "clickCount": 1})).unwrap();
+        tab.watch_context_menu(&input).await;
+        tab.pane_input(&input).await.unwrap();
+        let found = tab.context_menu(&input).await;
+        if !found.is_null() {
+            menu = found;
+        }
+    }
+    menu
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_right_click_gives_the_menu_of_the_place() {
+    let Some((b, tab, root)) = page("menu").await else { return };
+
+    let found = menu(&tab, 875.0, 25.0).await;
+    assert!(found["link"].as_str().unwrap().ends_with("/next.html"), "{found}");
+    assert!(found["image"].as_str().unwrap().starts_with("data:image/gif"), "{found}");
+    assert_eq!(found["editable"], json!(false));
+
+    let found = menu(&tab, 30.0, 215.0).await;
+    assert_eq!((&found["editable"], &found["link"], &found["image"]), (&json!(true), &json!(""), &json!("")));
+
+    assert_eq!(menu(&tab, 200.0, 215.0).await, Value::Null, "a page can have its own menu");
+    let found = menu(&tab, 550.0, 275.0).await;
+    assert!(found["link"].as_str().unwrap().ends_with("/child-next.html"), "{found}");
+
+    press(&tab, 60.0, 25.0).await;
+    press(&tab, 60.0, 80.0).await;
+    assert_eq!(log(&tab).await, "list:input:b:true list:change:b:true", "the page works as before after the menu");
+
+    b.close().await;
+    let _ = std::fs::remove_dir_all(root);
+}

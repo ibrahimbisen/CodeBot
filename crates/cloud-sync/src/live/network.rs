@@ -95,6 +95,24 @@ pub async fn system_lookup(host: String) -> Result<Vec<String>, std::io::Error> 
     Ok(tokio::net::lookup_host((host.as_str(), 0)).await?.map(|socket| socket.ip().to_string()).collect())
 }
 
+fn host_name(address: &str) -> Option<String> {
+    let host = url::Url::parse(address).ok()?.host_str()?.to_lowercase();
+    let host = host.strip_suffix('.').unwrap_or(&host).to_owned();
+    (!host.is_empty()).then_some(host)
+}
+
+fn is_local_name(host: &str) -> bool {
+    host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local")
+}
+
+fn is_ip_literal(host: &str) -> bool {
+    host.starts_with('[') || host.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.')
+}
+
+pub fn names_public_host(address: &str) -> bool {
+    host_name(address).is_some_and(|host| !is_local_name(&host) && (!is_ip_literal(&host) || is_public_address(&host)))
+}
+
 pub async fn reaches_public_network(address: &str) -> bool {
     reaches_public_network_with(address, system_lookup).await
 }
@@ -104,14 +122,8 @@ where
     F: FnOnce(String) -> Fut,
     Fut: std::future::Future<Output = Result<Vec<String>, std::io::Error>>,
 {
-    let Ok(url) = url::Url::parse(address) else { return false };
-    let host = url.host_str().unwrap_or("").to_lowercase();
-    let host = host.strip_suffix('.').unwrap_or(&host).to_owned();
-    if host.is_empty() || host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
-        return false;
-    }
-    let literal = host.starts_with('[') || host.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.');
-    let addresses = if literal { vec![host] } else { lookup(host).await.unwrap_or_default() };
+    let Some(host) = host_name(address).filter(|host| !is_local_name(host)) else { return false };
+    let addresses = if is_ip_literal(&host) { vec![host] } else { lookup(host).await.unwrap_or_default() };
     !addresses.is_empty() && addresses.iter().all(|address| is_public_address(address))
 }
 

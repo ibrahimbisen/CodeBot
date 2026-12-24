@@ -1,24 +1,8 @@
-(() => {
-  const point = __POINT__;
-  let element = point ? document.elementFromPoint(point.x, point.y) : document.activeElement;
-  for (;;) {
-    const inside = point ? element?.shadowRoot?.elementFromPoint(point.x, point.y) : element?.shadowRoot?.activeElement;
-    if (!inside || inside === element) break;
-    element = inside;
-  }
-  if (element?.tagName === "IFRAME" || element?.tagName === "FRAME") {
-    globalThis.__codebotClickFrame = element;
-    const box = element.getBoundingClientRect();
-    const style = getComputedStyle(element);
-    return {
-      frameLeft: box.left + element.clientLeft + (parseFloat(style.paddingLeft) || 0),
-      frameTop: box.top + element.clientTop + (parseFloat(style.paddingTop) || 0),
-    };
-  }
+(element) => {
   const list = element?.closest?.("select");
-  if (!list || list.multiple || list.size > 1 || list.disabled || !CSS.supports("appearance", "base-select")) return null;
+  if (!list || list.multiple || list.size > 1 || list.disabled || !CSS.supports("appearance", "base-select")) return;
   const now = getComputedStyle(list);
-  if (now.appearance === "base-select") return null;
+  if (now.appearance === "base-select") return;
   const mark = "data-list-shown";
   const root = list.getRootNode();
   const native = now.appearance !== "none";
@@ -45,5 +29,4 @@
     list.removeAttribute(mark);
     root.adoptedStyleSheets = [...root.adoptedStyleSheets].filter((other) => other !== sheet);
   }, 100);
-  return null;
-})()
+}

@@ -21,6 +21,7 @@ pub const TRAY_OPEN: &str = "Open CodeBot";
 pub const TRAY_QUIT: &str = "Quit CodeBot";
 pub const TRAY_TOOLTIP: &str = "CodeBot";
 pub const CANCEL: &str = "Cancel";
+pub const OK: &str = "OK";
 pub const REMOTE_TRAY_TOOLTIP: &str = "CodeBot: remote control is on";
 pub const REMOTE_CONTROLLED_BY: &str = "{name} controls this computer";
 pub const REMOTE_STOP_ALL: &str = "Stop all remote control";
@@ -32,6 +33,7 @@ pub const REMOTE_STARTED_TITLE: &str = "Remote control started";
 pub const REMOTE_STARTED_BODY: &str = "{name} controls this computer now.";
 pub const COPY_LINK: &str = "Copy Link";
 pub const COPY_IMAGE: &str = "Copy Image";
+pub const COPY_IMAGE_ADDRESS: &str = "Copy Image Address";
 pub const UNDO: &str = "Undo";
 pub const REDO: &str = "Redo";
 pub const CUT: &str = "Cut";
@@ -119,6 +121,7 @@ mod tests {
             ("menu.trayTooltip", TRAY_TOOLTIP),
             ("menu.copyLink", COPY_LINK),
             ("menu.copyImage", COPY_IMAGE),
+            ("menu.copyImageAddress", COPY_IMAGE_ADDRESS),
             ("menu.undo", UNDO),
             ("menu.redo", REDO),
             ("menu.cut", CUT),
@@ -182,6 +185,7 @@ mod tests {
         )));
         assert!(catalog("dialog.ts").contains(&format!("\"dialog.filter.jsonDocument\": {}", serde_json::to_string(JSON_DOCUMENT_FILTER).unwrap())));
         assert!(catalog("common.ts").contains(&format!("\"common.cancel\": {}", serde_json::to_string(CANCEL).unwrap())));
+        assert!(catalog("browser.ts").contains(&format!("\"browser.liveView.dialog.ok\": {}", serde_json::to_string(OK).unwrap())));
         let remote = catalog("remoteDesktop.ts");
         for (key, value) in [
             ("remoteDesktop.host.trayTooltip", REMOTE_TRAY_TOOLTIP),

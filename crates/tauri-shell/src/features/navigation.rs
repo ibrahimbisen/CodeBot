@@ -32,6 +32,13 @@ pub fn allowed(url: &tauri::Url) -> bool {
     allowed
 }
 
+pub fn in_sub_frame() -> bool {
+    #[cfg(target_os = "macos")]
+    return platform::SUB_FRAME.get();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// Guards the main frame of `window` (macOS and Linux; Windows has the builder's `on_navigation`).
 pub fn guard(window: &WebviewWindow) {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -43,6 +50,7 @@ pub fn guard(window: &WebviewWindow) {
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod platform {
+    use std::cell::Cell;
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
 
@@ -57,6 +65,10 @@ mod platform {
     static ORIGINAL: OnceLock<Imp> = OnceLock::new();
     /// The guarded web views (`WKWebView` addresses) by window label.
     static GUARDED: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+
+    thread_local! {
+        pub(super) static SUB_FRAME: Cell<bool> = const { Cell::new(false) };
+    }
 
     pub fn guard(window: &WebviewWindow) {
         let label = window.label().to_owned();
@@ -145,6 +157,17 @@ mod platform {
         }
     }
 
+    unsafe fn for_sub_frame(action: *mut AnyObject) -> bool {
+        unsafe {
+            let frame: *mut AnyObject = msg_send![action, targetFrame];
+            if frame.is_null() {
+                return false;
+            }
+            let main: bool = msg_send![frame, isMainFrame];
+            !main
+        }
+    }
+
     unsafe extern "C-unwind" fn decide(
         this: *mut AnyObject,
         cmd: Sel,
@@ -163,8 +186,10 @@ mod platform {
             return;
         }
         if let Some(original) = ORIGINAL.get() {
+            SUB_FRAME.set(unsafe { for_sub_frame(action) });
             // SAFETY: the old implementation of the same method, with the same arguments.
             unsafe { std::mem::transmute::<Imp, Decide>(*original)(this, cmd, webview, action, handler) };
+            SUB_FRAME.set(false);
         }
     }
 }

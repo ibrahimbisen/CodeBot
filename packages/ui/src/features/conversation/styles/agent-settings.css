@@ -1097,6 +1097,7 @@
   font-size: var(--codebot-text-md);
   font-weight: var(--codebot-weight-semibold);
   line-height: var(--codebot-leading-md);
+  overflow-wrap: anywhere;
 }
 
 .shared-table-confirm {

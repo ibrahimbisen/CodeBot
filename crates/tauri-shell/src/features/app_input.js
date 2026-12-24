@@ -264,6 +264,17 @@
       send({ kind: "context-image", data });
     },
   });
+  let contextPage = null;
+  window.addEventListener("codebot-page-menu", (event) => {
+    contextPage = event.target;
+    const { items, link, image } = event.detail;
+    send({ kind: "context-menu", params: { pageItems: items, linkURL: link ?? "", imageURL: image ?? "" } });
+  });
+  Object.defineProperty(window, "__codebotPageSelectAll", {
+    value() {
+      contextPage?.dispatchEvent(new CustomEvent("codebot-page-select-all"));
+    },
+  });
   Object.defineProperty(window, "__codebotTerminalCommand", {
     value(command) {
       contextTerminal?.dispatchEvent(new CustomEvent("codebot-terminal-command", { detail: String(command) }));

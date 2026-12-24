@@ -160,7 +160,7 @@ export const messages = defineMessages("crm", {
   "crm.payments.actions": "Actions",
   "crm.payments.noMatch": "No payments match",
   "crm.payments.picked": { one: "{count} selected", other: "{count} selected" },
-  "crm.payments.pickLabel": "Select {invoice}, {label}",
+  "crm.payments.pickLabel": "{invoice}, {label}",
   "crm.payments.clearPicked": "Clear selection",
   "crm.payment.invoice": "#{number}",
   "crm.payment.actions": "Actions for {invoice}",

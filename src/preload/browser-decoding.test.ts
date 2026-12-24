@@ -150,6 +150,17 @@ describe("browser decoders", () => {
       { type: "dialog", tabId: "tab-1", dialog: null } satisfies BrowserLiveViewEvent,
     ],
     [
+      "live view menu of a link with an image",
+      decodeBrowserLiveViewEvent,
+      {
+        type: "contextMenu",
+        tabId: "tab-1",
+        items: ["copy-link", "copy-image-address", "select-all"],
+        link: "https://example.test/next",
+        image: "https://example.test/dot.gif",
+      } satisfies BrowserLiveViewEvent,
+    ],
+    [
       "picture-in-picture move",
       decodeBrowserPictureInPictureEvent,
       { type: "bounds-changed", bounds } satisfies BrowserPictureInPictureEvent,
@@ -238,6 +249,7 @@ describe("browser decoders", () => {
       { type: "dialog", tabId: "tab-1", dialog: { id: "dialog-1", type: "alert" } },
     ],
     ["live view dialog event without a dialog", decodeBrowserLiveViewEvent, { type: "dialog", tabId: "tab-1" }],
+    ["live view menu without a list of items", decodeBrowserLiveViewEvent, { type: "contextMenu", tabId: "tab-1" }],
     ["picture-in-picture move without bounds", decodeBrowserPictureInPictureEvent, { type: "bounds-changed" }],
     ["picture-in-picture event of an unknown type", decodeBrowserPictureInPictureEvent, { type: "grow" }],
     [

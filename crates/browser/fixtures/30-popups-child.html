@@ -5,10 +5,12 @@ body { margin: 0; font: 14px sans-serif; }
 #list { left: 10px; top: 10px; }
 #file { left: 180px; top: 10px; }
 #zone { left: 350px; top: 10px; }
+#link { left: 520px; top: 10px; }
 </style>
 <select id=list class=box><option value=1>One</option><option value=2>Two</option></select>
 <button id=file class=box>Add</button>
 <div id=zone class=box>Drop</div>
+<a id=link class=box href="/child-next.html">Next</a>
 <script>
 const tell = (text) => parent.postMessage(text, '*');
 document.getElementById('list').onchange = (e) => tell('list:' + e.target.value);

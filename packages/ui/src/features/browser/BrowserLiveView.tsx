@@ -131,6 +131,11 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
       setDialog(event.dialog);
       return;
     }
+    if (event.type === "contextMenu") {
+      const { items, link, image } = event;
+      root?.dispatchEvent(new CustomEvent("codebot-page-menu", { bubbles: true, detail: { items, link, image } }));
+      return;
+    }
     if (event.type === "stopped") {
       settleCopy(null);
       abandonStream();
@@ -352,7 +357,15 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
   );
 
   return (
-    <div ref={(element) => (root = element)} class="browser-live-view">
+    <div
+      ref={(element) => {
+        root = element;
+        element.addEventListener("codebot-page-select-all", () =>
+          send({ type: "key", action: "down", key: "a", code: "KeyA", modifiers: CONTROL }),
+        );
+      }}
+      class="browser-live-view"
+    >
       <canvas
         ref={setCanvas}
         tabindex="0"
