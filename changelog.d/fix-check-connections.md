@@ -72,5 +72,7 @@
 - The picture of a remote computer is good again soon after a short break of the network. Before, it stayed poor for a
   long time.
 - On a network that loses some packets, the picture of a remote computer no longer stops for one or two seconds.
+- You can add a folder to a project on a joined computer. Before, this always gave the error "File not granted. Drop or
+  choose the file again."
 - An agent on another computer hears when you press "I’m done" but no sign-in reached that computer. Before, it went
   on as if you were signed in.

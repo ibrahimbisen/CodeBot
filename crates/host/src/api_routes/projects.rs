@@ -463,7 +463,8 @@ pub async fn route_projects(
                 let folder = fields.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
                 fields.insert("path".into(), json!(member_folder(&root, member_id, &folder).await?));
             }
-            projects.call(channel, input).await?
+            // `call` takes only a folder that the dialog or a drop of this computer gave.
+            app.project_call(channel, input, None, None).await.map_err(failed)?
         }
         "projects:create-agent" => {
             projects.own(project_id_of(&input)).await?;
