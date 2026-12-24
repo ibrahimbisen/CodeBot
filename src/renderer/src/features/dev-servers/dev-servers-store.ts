@@ -8,9 +8,16 @@ import type {
 } from "@codebot/contracts/ipc";
 import { createSignal, createStore } from "solid-js";
 import { openTerminalTab } from "../terminal/terminal-sessions";
+import { rememberSetupAnswer, setupAnswer } from "./setup-script-consent";
 
 type DevServersPort = CodeBotDesktopApi["devServers"];
 type ProjectScriptsPort = CodeBotDesktopApi["projectScripts"];
+
+interface SetupQuestion {
+  scope: string;
+  folder: string;
+  script: ProjectScript;
+}
 
 const LOG_LIMIT = 256 * 1024;
 const EMPTY_SCRIPTS: ProjectScripts = { scripts: [], setupScriptId: null, runSetupOnNewChat: false };
@@ -18,9 +25,13 @@ const EMPTY_SCRIPTS: ProjectScripts = { scripts: [], setupScriptId: null, runSet
 const [servers, setServers] = createSignal<DevServer[]>([]);
 const [logs, setLogs] = createStore<Record<string, string>>({});
 const [scripts, setScripts] = createStore<Record<string, ProjectScripts>>({});
+const [setupQuestion, setSetupQuestion] = createSignal<SetupQuestion | null>(null);
 const watched = new Set<string>();
 const loadingScripts = new Map<string, Promise<ProjectScripts>>();
 let connected: DevServersPort | null = null;
+
+/** The setup command that waits for the answer of the user. */
+export { setupQuestion };
 
 export function devServersPort(): DevServersPort | null {
   return typeof window !== "undefined" && window.codebot?.devServers ? window.codebot.devServers : null;
@@ -163,10 +174,21 @@ export function loadProjectScripts(folder: string): Promise<ProjectScripts> {
   return request;
 }
 
-export async function saveProjectScripts(folder: string, value: ProjectScripts): Promise<ProjectScripts> {
+function setupScriptOf(value: ProjectScripts): ProjectScript | undefined {
+  return value.runSetupOnNewChat ? value.scripts.find((entry) => entry.id === value.setupScriptId) : undefined;
+}
+
+/** Saves the scripts of the dialog. The user saw the setup command there, so the save allows it to start by itself. */
+export async function saveProjectScripts(
+  scope: string,
+  folder: string,
+  value: ProjectScripts,
+): Promise<ProjectScripts> {
   const port = projectScriptsPort();
   if (!port) return value;
   const saved = await port.save({ folder, scripts: value });
+  const setup = setupScriptOf(saved);
+  if (setup) rememberSetupAnswer(scope, setup.command, "run");
   setScripts((state) => {
     state[folder] = saved;
   });
@@ -181,9 +203,19 @@ export async function runProjectScript(scope: string, folder: string, script: Pr
   openTerminalTab(scope, folder, `${script.command}\r`);
 }
 
+/** The setup script for a new chat. The file comes with the project folder, so the user allows each command first. */
 export async function runSetupScript(scope: string, folder: string): Promise<void> {
-  const value = await loadProjectScripts(folder);
-  if (!value.runSetupOnNewChat || !value.setupScriptId) return;
-  const script = value.scripts.find((entry) => entry.id === value.setupScriptId);
-  if (script) await runProjectScript(scope, folder, script);
+  const script = setupScriptOf(await loadProjectScripts(folder));
+  if (!script) return;
+  const answer = setupAnswer(scope, script.command);
+  if (answer === "run") await runProjectScript(scope, folder, script);
+  else if (answer === null) setSetupQuestion({ scope, folder, script });
+}
+
+export async function answerSetupQuestion(run: boolean): Promise<void> {
+  const question = setupQuestion();
+  if (!question) return;
+  setSetupQuestion(null);
+  rememberSetupAnswer(question.scope, question.script.command, run ? "run" : "skip");
+  if (run) await runProjectScript(question.scope, question.folder, question.script);
 }
