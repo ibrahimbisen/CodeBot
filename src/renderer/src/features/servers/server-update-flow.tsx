@@ -213,7 +213,7 @@ function apply(id: string, status: HostUpdateStatus, stored: Flow | undefined = 
     status,
     version: stored.wentDown ? stored.version : (status.availableVersion ?? stored.version),
   };
-  if (flow.wentDown && status.restart && status.phase !== "installing") {
+  if (flow.wentDown && (status.restart || status.phase === "installing")) {
     flow.wentDown = false;
     if (runtime?.limit !== undefined && !flow.restarting) {
       clearTimeout(runtime.limit);

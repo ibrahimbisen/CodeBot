@@ -93,3 +93,5 @@
 - When the agents of a computer do not answer any more, your other computers say so at once, and you can restart or
   update that computer from them. Before, a message to it waited for up to 10 minutes, and the restart and the update
   waited without an end.
+- When the connection breaks for a moment while another computer installs an update, the update window now waits for that
+  computer. Before, it said that the update had failed.
