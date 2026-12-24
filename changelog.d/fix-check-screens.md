@@ -60,3 +60,4 @@
   browser, and folders into the folders of an agent. Before, the app showed an error or took an empty file.
 - A file of more than about 12 MB that you add to a chat with the + button gets in. Before, the app said that the
   frame was too large.
+- A voice recording of more than about six minutes becomes text. Before, the app lost it with an error.
