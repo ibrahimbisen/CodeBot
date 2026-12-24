@@ -292,7 +292,7 @@
 
 .account-login-development-code {
   margin: 0;
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--codebot-text-sm);
   line-height: 16px;
@@ -744,7 +744,7 @@
 
 .ui-button.provider-picker-connect {
   background: var(--codebot-accent);
-  color: var(--codebot-text-primary);
+  color: var(--codebot-text-on-accent);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -807,7 +807,7 @@
 
 .provider-picker-check-error {
   overflow: hidden;
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
   font-size: var(--codebot-text-sm);
   line-height: 15px;
   text-overflow: ellipsis;
@@ -929,17 +929,17 @@
 }
 
 .provider-picker-status-available {
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 .provider-picker-status-sign-in-required,
 .provider-picker-status-outdated,
 .provider-picker-status-update-available {
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 .provider-picker-status-ready {
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 .provider-picker-status-download-error {
@@ -947,7 +947,7 @@
 }
 
 .provider-picker-status-finishing {
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 .provider-picker-status-not-installed,

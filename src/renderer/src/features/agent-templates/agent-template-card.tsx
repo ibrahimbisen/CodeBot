@@ -19,7 +19,7 @@ export async function renderAgentTemplateCard(preview: AgentTemplatePreview): Pr
   if (!context) throw new Error("The share card cannot be drawn.");
   await Promise.all([document.fonts.load(`700 64px ${FONT}`), document.fonts.load(`500 26px ${FONT}`)]);
 
-  const colors = themeColors();
+  const colors = cardColors();
   context.fillStyle = colors.canvas;
   context.fillRect(0, 0, WIDTH, HEIGHT);
   drawHero(context, avatarHeadColor(preview.avatarSeed, preview.avatarHue), colors.canvas);
@@ -31,7 +31,7 @@ export async function renderAgentTemplateCard(preview: AgentTemplatePreview): Pr
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-interface ThemeColors {
+interface CardColors {
   canvas: string;
   primary: string;
   secondary: string;
@@ -40,18 +40,19 @@ interface ThemeColors {
   logoEye: string;
 }
 
-function themeColors(): ThemeColors {
+function cardColors(): CardColors {
   const style = getComputedStyle(document.documentElement);
   const token = (name: string) => {
     const value = style.getPropertyValue(name).trim();
     if (!value) throw new Error(`The share card needs the ${name} token.`);
     return value;
   };
+  const ink = token("--codebot-text-on-solid");
   return {
     canvas: token("--codebot-bg-native-canvas"),
-    primary: token("--codebot-text-primary"),
-    secondary: token("--codebot-text-secondary"),
-    muted: token("--codebot-text-muted"),
+    primary: ink,
+    secondary: withAlpha(ink, 0.85),
+    muted: withAlpha(ink, 0.56),
     logo: token("--codebot-logo-production"),
     logoEye: token("--codebot-logo-production-eye"),
   };
@@ -105,7 +106,7 @@ async function drawAvatar(context: CanvasRenderingContext2D, preview: AgentTempl
 async function drawColumn(
   context: CanvasRenderingContext2D,
   preview: AgentTemplatePreview,
-  colors: ThemeColors,
+  colors: CardColors,
 ): Promise<void> {
   const { x, width } = COLUMN;
   context.textBaseline = "alphabetic";
@@ -159,7 +160,7 @@ export async function drawLogo(
   x: number,
   y: number,
   size: number,
-  colors: Pick<ThemeColors, "logo" | "logoEye">,
+  colors: Pick<CardColors, "logo" | "logoEye">,
 ): Promise<void> {
   const host = document.createElement("span");
   const dispose = render(() => <AppLogo variant="production" />, host);

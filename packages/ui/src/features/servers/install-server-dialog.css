@@ -55,11 +55,11 @@
 }
 
 .install-server-ok {
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 .install-server-warning {
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 .install-server-danger {

@@ -330,6 +330,7 @@
 
 .web-connect-logo {
   --app-logo-background: var(--codebot-surface-light);
+  --app-logo-eye: var(--codebot-text-on-light);
   width: 64px;
   height: 64px;
   flex: 0 0 auto;

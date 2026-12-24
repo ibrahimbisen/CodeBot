@@ -186,3 +186,14 @@
 - When you can only read the chats of an agent, a note takes the place of the message field. Before, you could write a
   message that the server refused. The Threads page offers only agents that you can give work to.
 - In the web app, the buttons of a sound file stay in one row. When a sound or a video cannot be played, its card says so.
+- When your access to a server ends, the web app no longer shows the names of its group chats.
+- When the web app cannot load your servers, it says so and has "Try again". Before, it showed the help for a first
+  server.
+- The left bar no longer says "Connecting…" for a server that has another version, or "No agents yet" before it knows
+  the agents.
+- In the light look, amber and green texts are easy to read, for example "Waiting for you", "Not connected" and the
+  warnings. Texts on blue buttons and marks are white.
+- In the light look, the CodeBot logo has its eyes in "What’s new" and in the window to join a server, and the picture
+  of a shared agent shows its name and description.
+- An empty checkbox is easy to see, and its mark is white.
+- The note about a new update in the left bar shows its complete text.

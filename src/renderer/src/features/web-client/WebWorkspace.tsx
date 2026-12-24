@@ -364,7 +364,7 @@ import type { SettingsKind, WindowPage } from "../window/window-page-context";
 import { useWorkspaceShortcuts } from "../window/workspace-shortcuts";
 import { workflowAgentProgress } from "../workflows/workflow-agent-progress";
 import { WebAgentSettings } from "./WebAgentSettings";
-import { WebConnectComputer } from "./WebConnectComputer";
+import { WebConnectComputer, WebServersFailed } from "./WebConnectComputer";
 import { WebMobileNavigation, type WebMobilePane } from "./WebMobileNavigation";
 import { WebServerOtherTab } from "./WebServerOtherTab";
 import { createWebAccountCalls } from "./web-account";
@@ -543,6 +543,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
   }
   const noHost = () => !workspace.state.host && (workspace.state.hostsLoaded || Boolean(workspace.state.hostsError));
   const hostOffline = () => !noHost() && !workspace.state.workspaceLoaded;
+  const reloadServers = () => void workspace.refreshHosts().catch(() => undefined);
   const conversationConnecting = () =>
     workspace.state.status === "connecting" ||
     (workspace.state.status === "online" &&
@@ -3288,7 +3289,13 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                       />
                     </Show>
                     <Sidebar
-                      agentsConnecting={!noHost() && !workspace.state.agentsLoaded}
+                      agentsConnecting={
+                        !noHost() &&
+                        !workspace.state.agentsLoaded &&
+                        !blockedServer() &&
+                        connectionPhase() !== "blocked"
+                      }
+                      agentsUnknown={!workspace.state.agentsLoaded}
                       channels={sidebarChannels().filter((channel) => !channel.archived)}
                       deletedChannels={sidebarChannels().filter((channel) => channel.archived)}
                       activeChannelId={tasksOpen() ? null : channels.state.selectedId}
@@ -3878,14 +3885,19 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                   </Show>
                 </Show>
                 <Show when={!agentFormOpen() && !channelOpen() && noHost()}>
-                  <WebConnectComputer
-                    loading={workspace.state.hostsLoading}
-                    failed={Boolean(workspace.state.hostsError)}
-                    reference={workspace.state.hostsError?.reference ?? null}
-                    onJoin={() => setJoinOpen(true)}
-                    onCreateServer={() => setAddServerOpen(true)}
-                    onRefresh={() => void workspace.run(workspace.refreshHosts)}
-                  />
+                  <Show
+                    when={workspace.state.hostsError}
+                    fallback={
+                      <WebConnectComputer
+                        loading={workspace.state.hostsLoading}
+                        onJoin={() => setJoinOpen(true)}
+                        onCreateServer={() => setAddServerOpen(true)}
+                        onRefresh={reloadServers}
+                      />
+                    }
+                  >
+                    {(failure) => <WebServersFailed failure={failure()} onRetry={reloadServers} />}
+                  </Show>
                 </Show>
                 <Show when={agentChatOpen()}>
                   <Conversation
