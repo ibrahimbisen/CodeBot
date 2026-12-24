@@ -304,6 +304,7 @@ pub fn web_version_fetcher() -> VersionFetcher {
         Box::pin(async {
             tokio::task::spawn_blocking(|| {
                 let agent: ureq::Agent = ureq::Agent::config_builder()
+                    .tls_config(codebot_tls::for_ureq())
                     .timeout_global(Some(Duration::from_secs(5)))
                     .build()
                     .into();

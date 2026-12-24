@@ -1826,6 +1826,10 @@ pub struct ProviderAccountPool {
     pub left_out: Vec<String>,
     #[serde(rename = "inUse")]
     pub in_use: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<bool>,
 }
 
 /// TS: ProviderAccountStatus
@@ -2154,6 +2158,8 @@ pub struct SetProviderAccountPoolInput {
     pub enabled: bool,
     #[serde(rename = "leftOut")]
     pub left_out: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<Vec<String>>,
 }
 
 /// TS: SetProviderApiKeyInput

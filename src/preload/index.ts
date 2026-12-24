@@ -280,6 +280,7 @@ import {
   decodeWorkflowNotificationOpenedEvent,
 } from "./app-decoding";
 import { decodeAppUpdateFeed } from "./app-update-decoding";
+import { importRefusal, type NamedFile } from "./attachment-limits";
 import { decodeBackgroundProcesses } from "./background-process-decoding";
 import {
   decodeBrowserBounds,
@@ -637,11 +638,6 @@ function emitAttachmentImport(event: AttachmentImportEvent): void {
 
 const attachmentImportFiles = new Map<string, { serverId: string; files: NamedFile[] }>();
 
-interface NamedFile {
-  file: File;
-  name: string;
-}
-
 listen(IPC_ENDPOINTS.attachmentImports.importProgress, (value) => {
   const progress = decodeAttachmentImportProgress(value);
   if (attachmentImportFiles.has(progress.requestId)) emitAttachmentImport({ type: "progress", ...progress });
@@ -689,6 +685,8 @@ async function runAttachmentImport(
     files: retryable ? named.map(({ file, name }) => ({ name, size: file.size })) : [],
   });
   try {
+    const refusal = importRefusal(named);
+    if (refusal) throw new Error(refusal);
     const input: ImportAttachmentsInput = { paths: [], data: [], requestId };
     if (!retryable) input.unreadSizes = named.map(({ file }) => file.size);
     for (const { file, name } of retryable ? named : []) {

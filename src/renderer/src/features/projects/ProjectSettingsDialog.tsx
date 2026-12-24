@@ -51,12 +51,15 @@ export function ProjectSettingsDialog(props: { projectId: string; onClose: () =>
   const [section, setSection] = createSignal<Section>("general");
   const project = () => projects.project(props.projectId);
   const detail = () => projects.detailOf(props.projectId);
-  const { activeServer, activeServerId, activeServerSupportsCapability } = useServers();
+  const { activeServer, activeServerId, activeServerSupportsCapability, hostStatus } = useServers();
   const providerUseServed = () =>
     activeServer()?.kind !== "remote" || activeServerSupportsCapability(PROJECT_PROVIDER_USE_CAPABILITY);
   const myLevel = () => project()?.sharing?.myLevel;
   const isOwner = () => myLevel() === undefined || myLevel() === "owner";
-  const peopleServed = () => activeServerSupportsCapability(PROJECT_SHARING_CAPABILITY) && myLevel() === "owner";
+  const peopleServed = () =>
+    activeServerSupportsCapability(PROJECT_SHARING_CAPABILITY) &&
+    myLevel() === "owner" &&
+    (activeServer()?.kind === "remote" || hostStatus().configured);
   const online = () => (activeServer()?.state ?? "online") === "online";
   const sharing = createProjectSharing({
     projectId: props.projectId,

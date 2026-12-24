@@ -103,6 +103,7 @@ pub struct VoiceConfig {
     /// The app's log redaction (`registerSecretValue`): the saved API keys (`VoiceApiKeyStore`) and a voice server
     /// key that the user types.
     pub secrets: Option<server::SecretSink>,
+    pub on_server: bool,
 }
 
 pub struct Voice {
@@ -114,6 +115,7 @@ pub struct Voice {
     pub server: Arc<server::VoiceServerService>,
     pub live: Arc<live::LiveVoice>,
     pub services: codebot_app_services::AppServices,
+    pub on_server: bool,
 }
 
 impl Voice {
@@ -226,6 +228,7 @@ impl Voice {
             server: Arc::new(server),
             live,
             services: config.services,
+            on_server: config.on_server,
         }))
     }
 

@@ -17,6 +17,7 @@ workspace = true
 codebot-catalog = { path = "../catalog" }
 # The Electron safeStorage port and the app key file (`safe_storage`), for the secret cipher of the stores.
 codebot-os = { path = "../os" }
+codebot-tls = { path = "../tls" }
 serde = { version = "1", features = ["derive"] }
 # preserve_order: the rewritten skills lock keeps the key order that JSON.parse and JSON.stringify give (the core
 # binary already gets this feature through other crates, so the tests now see the same maps as production);

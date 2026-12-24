@@ -27,6 +27,7 @@ codebot-db = { path = "../db", optional = true }
 # app's key, decision D6).
 codebot-migrate = { path = "../migrate" }
 codebot-os = { path = "../os" }
+codebot-tls = { path = "../tls" }
 base64 = "0.23.1"
 futures-util = "0.3.34"
 image = { version = "0.25", default-features = false, features = ["png"] }

@@ -127,6 +127,7 @@ export function SidebarSectionHeader(headerProps: { sectionId: string; name: str
   const collapsed = () => sectionIsCollapsed(headerProps.sectionId);
   const custom = () => customSectionById().has(headerProps.sectionId);
   const locked = () => props.lockedSectionIds?.has(headerProps.sectionId) ?? false;
+  const color = () => props.sectionColor?.(headerProps.sectionId) ?? undefined;
   const extraItems = () => props.sectionMenu?.(headerProps.sectionId) ?? [];
   const archivedHere = () => sidebarArchivedInSection(props.archivedAgents, props.layout, headerProps.sectionId);
   const archivedChannelsHere = () =>
@@ -232,12 +233,12 @@ export function SidebarSectionHeader(headerProps: { sectionId: string; name: str
                       when={locked()}
                       fallback={<FolderOpen class="sidebar-folder-icon size-4" aria-hidden="true" />}
                     >
-                      <FolderOpenDot class="sidebar-folder-icon size-4" aria-hidden="true" />
+                      <FolderOpenDot class="sidebar-folder-icon size-4" color={color()} aria-hidden="true" />
                     </Show>
                   }
                 >
                   <Show when={locked()} fallback={<Folder class="sidebar-folder-icon size-4" aria-hidden="true" />}>
-                    <FolderDot class="sidebar-folder-icon size-4" aria-hidden="true" />
+                    <FolderDot class="sidebar-folder-icon size-4" color={color()} aria-hidden="true" />
                   </Show>
                 </Show>
               </Show>

@@ -3,7 +3,8 @@
 //! files and gives the size, and `shell_drop_read` gives the content of a file of at most [`READ_LIMIT`].
 //!
 //! The commands answer only for the paths of the last native drop on the calling window (recorded from Tauri's
-//! `WindowEvent::DragDrop`), so a page cannot use them to look at other paths on the disk.
+//! `WebviewEvent::DragDrop`; `WindowEvent::DragDrop` comes only for a web view that is not a child of its window), so a
+//! page cannot use them to look at other paths on the disk.
 //!
 //! In-page drags (HTML5 drag and drop: sidebar, queue, server rail, explorer) need the patched wry runtime of the
 //! workspace (`[patch.crates-io]`, `vendor/tauri-runtime-wry`): Tauri's handler takes only drags with file paths, so
@@ -15,7 +16,7 @@ use std::sync::{Mutex, PoisonError};
 
 use codebot_app_services::path_grants::{approve, is_file_id, FILE_ID_PREFIX};
 use serde_json::Value;
-use tauri::{DragDropEvent, Manager, State, Window, WindowEvent};
+use tauri::{DragDropEvent, Manager, State, Webview, WebviewEvent, Window, WindowEvent};
 
 /// The paths of the last native drop on each window, by label, and the file ids (W-17) that the shell minted for
 /// them (at most [`IDS_PER_WINDOW`] per window, until the window closes).
@@ -126,6 +127,12 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => drops.record(window.label(), paths),
         WindowEvent::Destroyed => drops.forget(window.label()),
         _ => {}
+    }
+}
+
+pub fn on_webview_event(webview: &Webview, event: &WebviewEvent) {
+    if let (Some(drops), WebviewEvent::DragDrop(DragDropEvent::Drop { paths, .. })) = (webview.try_state::<LastDrops>(), event) {
+        drops.record(webview.label(), paths);
     }
 }
 

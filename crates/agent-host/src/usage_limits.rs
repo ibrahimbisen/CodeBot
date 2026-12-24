@@ -219,6 +219,11 @@ impl UsageLimits {
         self.runner().map(|gate| gate.inspect(|state| state.limited_agents())).unwrap_or_default()
     }
 
+    /// When the reached limit of this model starts new, when the gate holds it.
+    pub fn limit_reset(&self, limit: &LimitKey) -> Option<f64> {
+        self.runner().and_then(|gate| gate.inspect(|state| state.limit_reset(limit)))
+    }
+
     /// `limitedModels()`.
     pub fn limited_models(&self) -> Vec<LimitKey> {
         self.runner().map(|gate| gate.inspect(|state| state.limited_models())).unwrap_or_default()

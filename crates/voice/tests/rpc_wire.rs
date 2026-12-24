@@ -96,6 +96,7 @@ async fn run_case(case: &Value, locale: &str) {
             elevenlabs: format!("{origin}/el/"),
         }),
         secrets: None,
+        on_server: false,
     })
     .expect("voice");
     let mut registry = Registry::with_builtin();
@@ -163,15 +164,10 @@ async fn voice_channels_answer_like_electron_over_the_bridge() {
     }
 }
 
-/// Every request of the group is registered, plus the two internal live voice methods.
-#[test]
-fn the_registry_has_every_voice_request() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let _guard = runtime.enter();
-    let scratch = tempfile::tempdir().unwrap();
-    let voice = Voice::new(VoiceConfig {
-        user_data: scratch.path().to_path_buf(),
-        resources: scratch.path().join("voice"),
+fn plain_voice(user_data: &std::path::Path, on_server: bool) -> Arc<Voice> {
+    Voice::new(VoiceConfig {
+        user_data: user_data.to_path_buf(),
+        resources: user_data.join("voice"),
         packaged: false,
         cipher: Arc::new(codebot_services::FakeCipher { persist: true }),
         services: codebot_app_services::AppServices::not_ready(),
@@ -183,8 +179,18 @@ fn the_registry_has_every_voice_request() {
         scribe: None,
         cloud_speech: None,
         secrets: None,
+        on_server,
     })
-    .unwrap();
+    .unwrap()
+}
+
+/// Every request of the group is registered, plus the two internal live voice methods.
+#[test]
+fn the_registry_has_every_voice_request() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
+    let scratch = tempfile::tempdir().unwrap();
+    let voice = plain_voice(scratch.path(), false);
     let mut registry = Registry::new();
     codebot_voice::register(&mut registry, &voice);
     let methods = registry.methods();
@@ -192,4 +198,29 @@ fn the_registry_has_every_voice_request() {
         assert!(methods.iter().any(|known| known == method), "{method}");
     }
     assert_eq!(methods.len(), codebot_voice::RENDERER_METHODS.len() + 2);
+}
+
+#[tokio::test]
+async fn a_recording_for_a_ready_model_only_says_that_no_model_is_set_up() {
+    for (on_server, place) in [(false, "Settings"), (true, "on this server")] {
+        let scratch = tempfile::tempdir().unwrap();
+        let runtime = scratch.path().join("voice").join("runtime");
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::fs::write(runtime.join(codebot_voice::host::sherpa::library_name()), b"").unwrap();
+        let voice = plain_voice(scratch.path(), on_server);
+        let mut registry = Registry::new();
+        codebot_voice::register(&mut registry, &voice);
+        let mut wav = b"RIFF".to_vec();
+        wav.extend(40u32.to_le_bytes());
+        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        wav.extend(16_000u32.to_le_bytes());
+        wav.extend(32_000u32.to_le_bytes());
+        wav.extend(b"\x02\0\x10\0data\x04\0\0\0\0\0\0\0");
+        let audio = codebot_voice::bytes::encode(&wav);
+        let (events, _received) = codebot_bridge::server::EventSink::channel(8);
+        let answer = registry.call_in_process("voice:transcribe", json!({ "audio": audio, "onlyReadyModel": true }), events).await;
+        let error = answer.expect_err("no model").message;
+        assert!(error.starts_with("No speech recognition model") && error.contains(place), "{error}");
+        assert_eq!(voice.dictation.get_model_status().await.unwrap().phase.name(), "missing");
+    }
 }

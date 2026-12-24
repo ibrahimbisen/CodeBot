@@ -43,6 +43,7 @@ blake3 = "1.8"
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+codebot-tls = { path = "../tls" }
 ureq = "3.6"
 percent-encoding = "2"
 # To read a picture's size from its header, and to shrink a large PNG export before the model sees it.

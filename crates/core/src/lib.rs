@@ -27,6 +27,7 @@ use codebot_velm_host::VelmHost;
 use codebot_whatsapp::host::WhatsAppHost;
 use codebot_workspace::handlers::{Workspace, WorkspaceConfig};
 
+mod agent_certificates;
 pub mod agent_groups;
 // The app's values behind the agent host's thread options (reply rule, working style).
 pub mod agent_features;

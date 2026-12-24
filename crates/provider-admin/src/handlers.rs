@@ -243,11 +243,19 @@ pub fn parse_account_pool(value: &Value) -> Result<Value> {
                 left.len() <= MAX_PROVIDER_ACCOUNTS && left.iter().all(is_provider_account_id)
             })
     });
-    if !valid {
+    let order = value.get("order");
+    let order_valid = order.is_none_or(|order| {
+        order.as_array().is_some_and(|order| order.len() <= MAX_PROVIDER_ACCOUNTS && order.iter().all(is_provider_account_id))
+    });
+    if !valid || !order_valid {
         return Err(Failure::message("Invalid provider account pool."));
     }
     let provider = parse_provider_id(value.get("provider").unwrap_or(&Value::Null))?;
-    Ok(json!({ "provider": provider, "enabled": value["enabled"], "leftOut": value["leftOut"] }))
+    let mut parsed = json!({ "provider": provider, "enabled": value["enabled"], "leftOut": value["leftOut"] });
+    if let Some(order) = order {
+        parsed["order"] = order.clone();
+    }
+    Ok(parsed)
 }
 
 /// `parseSetLiveVoiceAccountInput` (`decodeLiveVoiceAccount`).

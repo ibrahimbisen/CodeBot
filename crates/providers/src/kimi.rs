@@ -247,6 +247,7 @@ impl KimiHttp for FetchHttp {
     fn get(&self, url: &str, bearer: &str, timeout: Duration, read_body: fn(u16) -> bool) -> Result<HttpReply, String> {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .tls_config(codebot_tls::for_ureq())
             .max_redirects(0)
             .proxy(None)
             .timeout_global(Some(timeout))

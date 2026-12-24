@@ -1393,10 +1393,16 @@ fn many() -> &'static Many {
     MANY.get_or_init(|| Many {
         accounts: derived("/v1/admin/providers/accounts/list", &[(ACCOUNTS_LIST, json!(20))]),
         models: derived("/v1/admin/providers/accounts/models", &[(ACCOUNTS_LIST, json!(20))]),
-        pool: derived("/v1/admin/providers/accounts/pool", &[("/response/required/pools/inner/required/leftOut/max", json!(20))]),
+        pool: derived(
+            "/v1/admin/providers/accounts/pool",
+            &[("/response/required/pools/inner/required/leftOut/max", json!(20)), ("/response/required/pools/inner/optional/order/max", json!(20))],
+        ),
         usage_details: derived("/v1/admin/providers/accounts/usage", &[("/response/required", usage_details_schema())]),
         usage_reset: derived("/v1/admin/providers/usage-reset/list", &[("/response/required/accounts/max", json!(20))]),
-        pool_update: derived("/v1/admin/providers/accounts/pool/update", &[("/request/required/leftOut/max", json!(20))]),
+        pool_update: derived(
+            "/v1/admin/providers/accounts/pool/update",
+            &[("/request/required/leftOut/max", json!(20)), ("/request/optional/order/max", json!(20))],
+        ),
         sign_ins: derived("/v1/admin/mcp-servers/sign-ins", &[("/response/max", json!(100))]),
         sign_out: derived("/v1/admin/mcp-servers/sign-out", &[("/response/max", json!(100))]),
         results_options: derived("/v1/admin/routine-results/options", &[("/response/required/connections/inner/required/platform/choices", json!(PLATFORMS))]),

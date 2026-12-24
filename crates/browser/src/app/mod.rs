@@ -2078,6 +2078,7 @@ impl BrowserApp {
                 let (kind, message) = (payload["type"].as_str().unwrap_or(""), payload["message"].as_str().unwrap_or(""));
                 self.page_dialog_opened(&host_id, kind, message).await;
             }
+            "file.chooser" => self.pane.file_chooser(&host_id, payload.clone()),
             "cursor" => {
                 self.remote.cursor(&host_id, payload["cursor"].as_str().unwrap_or("default"));
             }

@@ -2,6 +2,7 @@ import {
   type AgentProviderId,
   DEFAULT_PROVIDER_ACCOUNT_ID,
   PROVIDER_ACCOUNT_LABEL_MAX_LENGTH,
+  type ProviderAccountPool,
   type ProviderAccountState,
 } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
@@ -19,6 +20,7 @@ import {
 } from "@codebot/ui";
 import { createSignal, For, Show } from "solid-js";
 import { useText } from "../text";
+import { PoolOrderPrompt } from "./PoolOrderPrompt";
 import {
   accountCodeSignInOffered,
   isProviderKeyAccount,
@@ -50,6 +52,7 @@ export interface ProviderAccountListProps {
   actions: ProviderAccountActions;
   disabled?: boolean | undefined;
   menuMount?: HTMLElement | undefined;
+  pool?: ProviderAccountPool | undefined;
 }
 
 export function ProviderAccountList(props: ProviderAccountListProps) {
@@ -64,6 +67,15 @@ export function ProviderAccountList(props: ProviderAccountListProps) {
   };
   return (
     <div class="provider-picker-accounts">
+      <PoolOrderPrompt
+        provider={props.provider}
+        accounts={props.accounts}
+        pool={props.pool}
+        actions={props.actions}
+        onError={(failure) =>
+          setError(errorMessage(failure, t("provider.account.actionFailed", { name: props.providerName })))
+        }
+      />
       <ul
         class="provider-picker-account-list"
         aria-label={t("provider.account.listLabel", { name: props.providerName })}

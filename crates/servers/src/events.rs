@@ -217,25 +217,9 @@ fn random_unit() -> f64 {
 pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
-/// The TLS settings of the sockets: the Mozilla roots, as Node's bundled store.
+/// The TLS settings of the sockets: the certificates of the system, as for the requests (`http.rs`).
 fn tls_connector() -> tokio_rustls::TlsConnector {
-    static CONFIG: std::sync::LazyLock<Arc<tokio_rustls::rustls::ClientConfig>> = std::sync::LazyLock::new(|| {
-        let mut roots = tokio_rustls::rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        // The ring provider of the workspace (its default key exchanges; the post-quantum ones are aws-lc only).
-        #[allow(deprecated)]
-        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
-        let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map(|builder| builder.with_root_certificates(roots).with_no_client_auth())
-            .unwrap_or_else(|_| {
-                tokio_rustls::rustls::ClientConfig::builder()
-                    .with_root_certificates(tokio_rustls::rustls::RootCertStore::empty())
-                    .with_no_client_auth()
-            });
-        Arc::new(config)
-    });
-    tokio_rustls::TlsConnector::from(Arc::clone(&CONFIG))
+    tokio_rustls::TlsConnector::from(codebot_tls::for_rustls())
 }
 
 pub(crate) type Stream = tokio_tungstenite::WebSocketStream<Box<dyn Io>>;
