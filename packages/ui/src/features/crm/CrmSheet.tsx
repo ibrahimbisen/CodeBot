@@ -24,6 +24,7 @@ import {
   X,
 } from "@codebot/ui";
 import { PanelResizer } from "@codebot/ui/components/PanelResizer";
+import { saveFile } from "@codebot/ui/save-file";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createSignal, createUniqueId, For, onCleanup, Show } from "solid-js";
@@ -170,8 +171,8 @@ const DRAG_EDGE = 48;
 const DRAG_MAX_SPEED = 24;
 
 export function useCsvExport() {
-  const { t } = useText();
-  return <R,>(name: string, columns: readonly SheetColumn<R>[], rows: readonly R[]) => {
+  const { t, errorMessage } = useText();
+  return async <R,>(name: string, columns: readonly SheetColumn<R>[], rows: readonly R[]) => {
     const safe = (value: string) => (/^[=+@\t\r]|^-(?!\d)/u.test(value) ? `'${value}` : value);
     const cell = (raw: string) => {
       const value = safe(raw);
@@ -181,13 +182,13 @@ export function useCsvExport() {
       columns.map((column) => cell(column.label)).join(","),
       ...rows.map((row) => columns.map((column) => cell(column.text(row))).join(",")),
     ];
-    const url = URL.createObjectURL(new Blob([`${lines.join("\n")}\n`], { type: "text/csv" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = name;
-    link.click();
-    URL.revokeObjectURL(url);
-    toast(t("crm.export.done", { count: rows.length, file: name }));
+    const count = rows.length;
+    try {
+      const file = await saveFile(new Blob([`${lines.join("\n")}\n`], { type: "text/csv" }), name);
+      if (file !== null) toast(t("crm.export.done", { count, file }));
+    } catch (error) {
+      toast.error(errorMessage(error, t("crm.export.failed")));
+    }
   };
 }
 

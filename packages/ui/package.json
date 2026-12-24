@@ -34,6 +34,7 @@
     "./alert": "./src/alert.tsx",
     "./switch": "./src/switch.tsx",
     "./pointer-focus": "./src/pointer-focus.ts",
+    "./save-file": "./src/save-file.ts",
     "./document-color-scheme": "./src/document-color-scheme.ts",
     "./document-rendering": "./src/document-rendering.ts",
     "./ambient-motion": "./src/ambient-motion.tsx",

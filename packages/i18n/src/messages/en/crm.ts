@@ -291,9 +291,10 @@ export const messages = defineMessages("crm", {
   "crm.access.none": "No agents",
 
   "crm.export.button": "Export",
-  "crm.export.customersFile": "customers",
-  "crm.export.paymentsFile": "payments",
+  "crm.export.customersFile": "customers.csv",
+  "crm.export.paymentsFile": "payments.csv",
   "crm.export.done": { one: "Exported {count} row to {file}", other: "Exported {count} rows to {file}" },
+  "crm.export.failed": "Could not save the export.",
 
   "crm.form.customerTitle": "New customer",
   "crm.form.addCustomer": "Add customer",
