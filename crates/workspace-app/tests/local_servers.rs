@@ -2,6 +2,7 @@
 //! by `tools/record-local-servers.test.ts`) against the Rust port: the same steps on fake children and fake ports, with
 //! paused time; every effect, result and list file must be the same.
 use base64::Engine;
+use codebot_team_webrtc::relay::RelayAddress;
 use codebot_workspace_app::local_servers::{self, service::*};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -21,6 +22,7 @@ struct Config {
     term_exits: bool,
     request_fails: bool,
     trash_hangs: bool,
+    pages: Option<RelayAddress>,
 }
 
 struct World {
@@ -326,6 +328,7 @@ fn world_in(root: &Path, start_ms: i64) -> (Arc<World>, Arc<LocalServers>) {
             term_exits: true,
             request_fails: false,
             trash_hangs: false,
+            pages: None,
         }),
         children: Mutex::default(),
         uuids: AtomicUsize::new(0),
@@ -335,6 +338,7 @@ fn world_in(root: &Path, start_ms: i64) -> (Arc<World>, Arc<LocalServers>) {
         started: tokio::time::Instant::now(),
     });
     let port = Arc::new(Port(Arc::clone(&world)));
+    let pages = Arc::clone(&world);
     let servers = LocalServers::new(LocalServersOptions {
         registry_path: root.join("codebot-local-servers-v1.json"),
         user_data_root: root.join("local-servers"),
@@ -354,6 +358,7 @@ fn world_in(root: &Path, start_ms: i64) -> (Arc<World>, Arc<LocalServers>) {
         spawn: port.clone(),
         log: port.clone(),
         system: port.clone(),
+        pages: Arc::new(move || ready(pages.config().pages.clone())),
     });
     (world, servers)
 }
@@ -646,6 +651,32 @@ async fn a_server_is_registered_later_when_the_account_does_not_answer_at_the_st
     world.config().register_fails = false;
     advance(61_000).await;
     assert!(servers.list().0[0].published);
+    servers.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_published_server_learns_where_the_page_for_its_connections_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (world, servers) = world_in(&root, 0);
+    world.config().account_id = Some("user-1".to_owned());
+    world.config().pages = Some(RelayAddress { port: 4555, secret: "page-secret".to_owned() });
+    let creating = servers.clone();
+    let created = tokio::spawn(async move { creating.create("Design studio", false).await });
+    let ready = json!({
+        "serverId": "host-1", "serverName": "Design studio", "apiUrl": "http://127.0.0.1:4001", "fingerprint": "print-1",
+        "publicKey": "key-1", "ownerMemberId": "owner-1",
+    });
+    let child = child_of(&world, 1).await;
+    child.events.send(ChildEvent::Line(format!("CODEBOT_LOCAL_SERVER_READY {ready}"))).unwrap();
+    created.await.unwrap().unwrap();
+    advance(100).await;
+    let written = world.log.lock().unwrap().iter().find_map(|entry| entry["write"]["data"].as_str().map(str::to_owned));
+    let line = json!({
+        "type": "publish", "machineToken": "token-host-1", "pages": { "port": 4555, "secret": "page-secret" },
+    });
+    assert_eq!(written, Some(format!("{line}\n")));
+    assert!(world.registered.lock().unwrap().contains(&"page-secret".to_owned()), "the secret is kept out of the log");
     servers.stop().await;
 }
 

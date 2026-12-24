@@ -508,6 +508,7 @@ fn renew_signal_after_wake(app: &AppHandle) {
             core_call(&app, codebot_core::channels::messaging::RESUME);
             let Some(bridge) = crate::team_webrtc::bridge(&app) else { return };
             tracing::info!(online, "The computer woke: its Signal sockets open again.");
+            codebot_team_webrtc::relay::renew_lent_signals();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = bridge.renew_signals().await {
                     tracing::debug!(%error, "the Signal socket was not renewed after the wake");

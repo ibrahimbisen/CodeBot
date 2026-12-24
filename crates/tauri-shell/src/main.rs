@@ -465,7 +465,8 @@ fn init_logging() {
 }
 
 /// The local server child (`startLocalServerChild` of `src/main/local-server-child.ts`): one per data folder, the
-/// in-process core with the child's settings, the lines with the desktop app on the control input. Gives the exit code.
+/// in-process core with the child's settings, the lines with the desktop app on the control input. Its connections run
+/// in a page that the desktop app lends (`codebot_team_webrtc::relay`). Gives the exit code.
 fn run_local_server_child(child: codebot_local_server::Child, package: &tauri::PackageInfo) -> i32 {
     init_logging();
     // Another app or child has the folder: Electron's child ends with exit 0 too.
@@ -479,6 +480,9 @@ fn run_local_server_child(child: codebot_local_server::Child, package: &tauri::P
     } else {
         Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.codebot-build")))
     };
+    if codebot_team_webrtc::enabled() {
+        codebot_team_webrtc::relay::install_server_bridge();
+    }
     let core = Core::start(
         codebot_core::ServicesConfig::from_env()
             .with_user_data(user_data)
@@ -489,6 +493,7 @@ fn run_local_server_child(child: codebot_local_server::Child, package: &tauri::P
             .with_local_server_child(Some(child.local_server())),
         Arc::new(|_, _| {}),
     );
+    features::core_watch::start_in_server(&core, child.user_data());
     let code = child.serve(&core.runtime_handle(), core.app_services());
     core.shutdown();
     code
