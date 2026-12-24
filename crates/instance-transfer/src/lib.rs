@@ -17,6 +17,8 @@ pub mod history;
 pub mod channels;
 pub mod shared_skills;
 pub mod webhooks;
+pub mod members;
+pub mod workflows;
 pub mod service;
 pub mod handlers;
 pub mod extras;

@@ -84,6 +84,19 @@ pub fn create_channel_memory(host: &Arc<AgentHost>, input: &Value) -> AgentResul
     to_value(made)
 }
 
+pub fn channel_messages(host: &Arc<AgentHost>, channel_id: &str, limit: Option<u64>) -> AgentResult<Vec<Value>> {
+    let limit = limit.map(|limit| i64::try_from(limit).unwrap_or(i64::MAX));
+    crate::channels::store::store(host).messages(channel_id, None, limit)
+}
+
+pub fn channel_context_thread(host: &Arc<AgentHost>, channel_id: &str, agent_id: &str) -> AgentResult<String> {
+    Ok(crate::channels::store::store(host).context(channel_id, agent_id)?.thread_id)
+}
+
+pub fn import_channel_messages(host: &Arc<AgentHost>, channel_id: &str, staged: &[String], messages: Vec<Value>) -> AgentResult<()> {
+    crate::channels::store::store(host).import_messages(host, channel_id, messages, staged)
+}
+
 // ---------- channel pictures ----------
 
 /// `resolveChannelImage(channelId)`: `{ path, mimeType, version }` of the channel's picture file, `None` without one.

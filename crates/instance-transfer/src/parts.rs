@@ -9,6 +9,8 @@ use async_trait::async_trait;
 use codebot_app_services::ServiceError;
 use serde_json::Value;
 
+use crate::ports::{Outcome, TransferPreferencePort};
+
 /// `TransferChannelHistory`: the message store of the channels and the mailbox copies of their files.
 #[async_trait]
 pub trait ChannelStorePort: Send + Sync {
@@ -62,10 +64,39 @@ pub trait WebhookRoutinesPort: Send + Sync {
     async fn save(&self, input: Value) -> Result<Value, ServiceError>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferPin {
+    pub kind: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberPreferences {
+    pub account_id: String,
+    pub server: Option<String>,
+    pub agents: Vec<(String, String)>,
+    pub pins: Vec<TransferPin>,
+}
+
+#[async_trait]
+pub trait MemberPreferencesPort: Send + Sync {
+    fn read(&self) -> Vec<MemberPreferences>;
+    async fn apply(&self, preferences: MemberPreferences, owner: bool) -> Outcome<bool>;
+}
+
+#[async_trait]
+pub trait WorkflowsPort: Send + Sync {
+    async fn list(&self) -> Result<Vec<Value>, ServiceError>;
+    async fn create(&self, input: Value) -> Result<Value, ServiceError>;
+}
+
 /// What the app adds to the service for these steps.
 #[derive(Default, Clone)]
 pub struct TransferParts {
     pub channel_store: Option<Arc<dyn ChannelStorePort>>,
     pub shared_skills: Option<Arc<dyn SharedSkillsPort>>,
     pub webhooks: Option<Arc<dyn WebhookRoutinesPort>>,
+    pub agent_preferences: Option<Arc<dyn TransferPreferencePort>>,
+    pub members: Option<Arc<dyn MemberPreferencesPort>>,
+    pub workflows: Option<Arc<dyn WorkflowsPort>>,
 }

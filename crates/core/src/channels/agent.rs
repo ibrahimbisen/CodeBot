@@ -313,6 +313,10 @@ fn agent_home(context: &Context) -> (PathBuf, bool) {
     (home, false)
 }
 
+pub(super) fn codebot_folder(context: &Context) -> PathBuf {
+    agent_home(context).0.join("CodeBot")
+}
+
 /// The provider settings of the start: `offProviders` and `installedCliProviders` (`providerUse`), the preferred
 /// provider and model (`setupState`), and `developmentDefaults` (`appVariant === "dev"`).
 fn hooks(context: &Context) -> HostHooks {

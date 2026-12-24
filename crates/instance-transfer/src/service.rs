@@ -6,7 +6,7 @@
 //! agents, sidebar, routine flows), the chat history of the agents, the channels (members, memories, routines with
 //! runs, messages with their files), the webhook routines and the shared skills (`history.rs`, `channels.rs`,
 //! `webhooks.rs`, `shared_skills.rs`; the app's ports are `parts.rs`). Each of those ports is optional: without it
-//! the step is left out. Not done here: workflows, the agent preference port.
+//! the step is left out.
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -24,6 +24,7 @@ use crate::extras::TransferExtras;
 use crate::parts::TransferParts;
 use crate::channels::{ChannelExport, ChannelImport, export_channels, import_channel, map_run_ids, runs_of, transfer_routine};
 use crate::history::{HistoryImport, export_history, import_history};
+use crate::members::{export_member_preferences, import_member_preferences};
 use crate::shared_skills::{export_shared_skills, import_shared_skills};
 use crate::webhooks::{import_webhook_routines, read_webhook_routines};
 use crate::copy::{ZIP_TAIL_BYTES, copy_manifest_bytes, copy_tail, zip_directory};
@@ -32,9 +33,10 @@ use crate::manifest::{
     decode_transfer_manifest,
 };
 use crate::ports::TransferPreferenceAgents;
-use crate::preferences::{apply_preferences, hidden_agent_was_stopped};
+use crate::preferences::{apply_preferences, hidden_agent_was_stopped, read_preferences};
 use crate::redaction::Redaction;
 use crate::runs::decode_runs;
+use crate::workflows::{WorkflowIds, export_workflows, import_workflows};
 use crate::workspace::{FileEntry, is_workspace_skipped, skill_folders, walk, workspace_files};
 use crate::zip::{ZipEntry, local_now_ms, write_zip};
 
@@ -394,7 +396,9 @@ impl InstanceTransfer {
                 item.insert("oneTimeRoutines".into(), json!(once));
             }
             item.insert("memories".into(), json!(memories));
-            // The history, then the webhook routines (`preferences` of the agent go before them).
+            if let Some(port) = &self.parts.agent_preferences {
+                item.insert("preferences".into(), read_preferences(agent, port.as_ref()).await);
+            }
             if flag("includeHistory") {
                 let (index, size) = export_history(agents_service.as_ref(), id, &prefix, &keys, &mut entries).await?;
                 bytes += size;
@@ -420,7 +424,7 @@ impl InstanceTransfer {
         )
         .await?;
         bytes += exported.bytes;
-        let _channel_keys = &exported.keys;
+        let channel_keys = &exported.keys;
         let mut shared = Value::Null;
         if flag("includeFiles") {
             let root = self.options.shared_root.clone();
@@ -442,7 +446,11 @@ impl InstanceTransfer {
             (Vec::new(), 0)
         };
         bytes += skills_size;
-        let settings = if flag("includeSettings") { self.read_settings(&keys, &manifest_agents).await? } else { Value::Null };
+        let settings = if flag("includeSettings") {
+            self.read_settings(&keys, channel_keys, &manifest_agents, &mut warnings).await?
+        } else {
+            Value::Null
+        };
         let signed_in = agents_service.signed_in_providers().await.map_err(service_error)?;
         if entries.len() + 1 > limits.files || limits.bytes.as_ref().is_some_and(|(limit, _)| bytes > *limit) {
             return Err(plain(limits.expanded_too_large.clone()));
@@ -470,6 +478,12 @@ impl InstanceTransfer {
         if let Some((identity, _)) = identity {
             manifest["serverIdentity"] = identity;
         }
+        if let (Some(port), true) = (&self.parts.members, flag("includeServerPreferences")) {
+            let members = export_member_preferences(port.as_ref(), &keys, channel_keys);
+            if !members.is_empty() {
+                manifest["memberPreferences"] = Value::Array(members);
+            }
+        }
         if let (Some(port), true) = (&self.extras.server_preferences, flag("includeServerPreferences")) {
             manifest["serverPreferences"] = crate::server_preferences::read_server_preferences(port.as_ref(), self.extras.is_owner(exporter));
         }
@@ -482,12 +496,22 @@ impl InstanceTransfer {
     }
 
     /// `readSettings(keys, channelKeys, agents, warnings)`.
-    async fn read_settings(&self, keys: &[(String, String)], agents: &[Value]) -> Outcome<Value> {
+    async fn read_settings(
+        &self,
+        keys: &[(String, String)],
+        channel_keys: &[(String, String)],
+        agents: &[Value],
+        warnings: &mut Vec<String>,
+    ) -> Outcome<Value> {
         let service = self.services().agents();
         let layout = service.sidebar_layout().await.map_err(service_error)?;
         let routine_keys: HashSet<String> = agents
             .iter()
-            .flat_map(transfer_routines)
+            .flat_map(|agent| {
+                let mut routines = transfer_routines(agent);
+                routines.extend(agent["webhookRoutines"].as_array().cloned().unwrap_or_default());
+                routines
+            })
             .map(|routine| field(&routine, "key").to_owned())
             .collect();
         let mut links: Vec<Value> = Vec::new();
@@ -506,6 +530,13 @@ impl InstanceTransfer {
                 }
             }
         }
+        let workflows = match &self.parts.workflows {
+            Some(port) => {
+                let ids = |keys: &[(String, String)]| -> WorkflowIds { keys.iter().cloned().collect() };
+                export_workflows(&port.list().await.map_err(service_error)?, &ids(keys), &ids(channel_keys), warnings)
+            }
+            None => Vec::new(),
+        };
         let mut redact = Redaction::new();
         let strings = |value: &Value| -> Vec<String> {
             value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
@@ -593,6 +624,9 @@ impl InstanceTransfer {
             "mcpServers": mcp, "customProviders": providers, "customAgents": custom_agents,
             "sidebarSections": sections, "routineFlows": flows, "cleared": redact.cleared(),
         });
+        if !workflows.is_empty() {
+            settings["workflows"] = Value::Array(workflows);
+        }
         if !positions.is_empty() {
             settings["routineFlowPositions"] = Value::Array(positions);
         }
@@ -789,7 +823,10 @@ impl InstanceTransfer {
         }
         let mut channel_ids: HashMap<String, String> = HashMap::new();
         self.import_history_and_channels(&archive, staged, input, &selected, &agent_ids, fallback, &mut warnings, &mut channel_ids).await?;
-        let _ = &channel_ids;
+        if let (Some(settings), Some(port)) = (settings, &self.parts.workflows) {
+            let values = settings["workflows"].as_array().cloned().unwrap_or_default();
+            import_workflows(&values, port.as_ref(), &agent_ids, &channel_ids, &mut warnings).await;
+        }
         // The order of the TS: history, channels, workflows, then the layout, member preferences, shared skills,
         // the server identity, the server preferences, then the shared folder.
         let partly = text("error.import.transferPartSkipped");
@@ -803,14 +840,18 @@ impl InstanceTransfer {
             let failed = crate::settings_apply::apply_layout(agents.as_ref(), settings, &agent_ids, &routine_ids, &mut warnings).await.is_err();
             optional(failed, &mut warnings);
         }
+        let owner = self.extras.is_owner(Some(&staged.owner));
+        let with_server_preferences = input["includeServerPreferences"] == Value::Bool(true);
+        if let (true, Some(port)) = (with_server_preferences, &self.parts.members) {
+            let members = staged.manifest["memberPreferences"].as_array().cloned().unwrap_or_default();
+            import_member_preferences(port.as_ref(), &members, &ids_map(&agent_ids), &ids_map(&channel_ids), owner, &mut warnings).await;
+        }
         if input["includeSettings"] == Value::Bool(true) {
             let values: Vec<Value> = staged.manifest["sharedSkills"].as_array().cloned().unwrap_or_default();
             if !values.is_empty() {
                 import_shared_skills(self.parts.shared_skills.as_deref(), &archive, &values, &mut warnings).await;
             }
         }
-        let owner = self.extras.is_owner(Some(&staged.owner));
-        let with_server_preferences = input["includeServerPreferences"] == Value::Bool(true);
         if let (true, true, Some(port), Some(identity)) =
             (with_server_preferences, owner, &self.extras.server_identity, staged.manifest.get("serverIdentity").filter(|value| !value.is_null()))
         {
@@ -1147,7 +1188,9 @@ impl InstanceTransfer {
         }
         let agent = agents.update_agent(update, None, false).await.map_err(service_error)?;
         let adapter = AgentsAdapter(services);
-        apply_preferences(&agent, &source["preferences"], &adapter, None, true, warnings).await;
+        let port = self.parts.agent_preferences.as_deref();
+        let owner = self.extras.is_owner(Some(&staged.owner));
+        apply_preferences(&agent, &source["preferences"], &adapter, port, owner, warnings).await;
         Ok(agent)
     }
 
