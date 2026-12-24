@@ -136,6 +136,19 @@ describe("the update of another computer", () => {
     expect(computerUpdate(server(), "0.80.250", null).stage).toBe(null);
   });
 
+  it("says when the other computer finds no newer release", async () => {
+    const failed = vi.fn();
+    const current = status({ phase: "up-to-date", availableVersion: null, progress: null, restart: null });
+    await startComputerUpdate(
+      server(),
+      "0.80.250",
+      { startUpdate: vi.fn(async () => current), getUpdateStatus: vi.fn(async () => current) },
+      failed,
+    );
+    expect(failed).toHaveBeenCalledWith({ reason: "current" });
+    expect(computerUpdate(server(), "0.80.250", null)).toMatchObject({ stage: null, canUpdate: true });
+  });
+
   it("gives the buttons back when the other computer does not install the update", async () => {
     for (const [answer, reason] of [
       [status({ phase: "error", errorCode: "install_failed", restart: null }), "install"],

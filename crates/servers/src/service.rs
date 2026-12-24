@@ -24,6 +24,17 @@ pub fn service_error(failure: Failure) -> ServiceError {
     }
 }
 
+/// Why the host gives no remote desktop session. Its own "no" is a 403 without a code (`team_api_error` over WebRTC):
+/// the person at that computer declined, or the role of this member may not control it. Only the text tells which.
+fn remote_desktop_refusal(failure: &Failure) -> Option<String> {
+    let Failure::Request { status, code, message, .. } = failure else { return None };
+    if *status != 403 || code.as_deref().is_some_and(|code| code != "team_api_error") {
+        return code.clone();
+    }
+    let declined = *message == crate::texts::text("error.remote.controlDeclined");
+    Some(if declined { "control_declined" } else { "control_not_allowed" }.to_string())
+}
+
 fn init(init: RemoteRequestInit) -> RequestInit {
     RequestInit { method: init.method, body: init.body, timeout_ms: init.timeout_ms }
 }
@@ -280,12 +291,7 @@ impl RemoteServers for RemoteServerManager {
 
     async fn create_remote_desktop_session(&self, server_id: &str) -> Result<Value, RemoteDesktopFailure> {
         let failed = |failure: Failure| {
-            let request_code = match &failure {
-                // A 403 without a code is the host's "no": the person at the other computer did not allow control.
-                Failure::Request { status: 403, code: None, .. } => Some("control_declined".to_string()),
-                Failure::Request { code, .. } => code.clone(),
-                _ => None,
-            };
+            let request_code = remote_desktop_refusal(&failure);
             RemoteDesktopFailure { error: service_error(failure), request_code }
         };
         let server = self.find(server_id).ok_or_else(|| failed(Failure::text("error.remote.serverNotFound")))?;
@@ -312,5 +318,29 @@ impl RemoteServers for RemoteServerManager {
             record.insert("viewerUrl".into(), Value::String(viewer_url));
         }
         Ok(session)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refused(status: u16, code: Option<&str>, message: &str) -> Option<String> {
+        let failure = Failure::Request { status, message: message.into(), code: code.map(str::to_string), reference: None };
+        remote_desktop_refusal(&failure)
+    }
+
+    #[test]
+    fn the_no_of_the_other_computer_is_told_from_a_failure() {
+        for code in [None, Some("team_api_error")] {
+            let declined = refused(403, code, &crate::texts::text("error.remote.controlDeclined"));
+            assert_eq!(declined.as_deref(), Some("control_declined"));
+            let role = refused(403, code, "The owner of this computer does not let your role control it.");
+            assert_eq!(role.as_deref(), Some("control_not_allowed"));
+            assert_eq!(refused(500, code, "Request failed.").as_deref(), code, "the viewer tries this again");
+        }
+        let full = refused(429, Some("session_capacity_reached"), "Four remote screens are already open on this computer.");
+        assert_eq!(full.as_deref(), Some("session_capacity_reached"));
+        assert_eq!(remote_desktop_refusal(&Failure::Timeout), None);
     }
 }

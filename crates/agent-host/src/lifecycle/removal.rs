@@ -378,6 +378,7 @@ async fn remove_agent_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), R
     host.conversation().with(host, |runtime| runtime.forget_agent(&agent_id)).map_err(AgentError::new)?;
     host.turns().forget_agent(host, &agent_id);
     crate::engine_routes::drain::forget_agent(host, &agent_id);
+    crate::goals::clear_goal(host, &agent_id);
     if thread_id.is_some() {
         host.conversation()
             .with(host, |runtime| {

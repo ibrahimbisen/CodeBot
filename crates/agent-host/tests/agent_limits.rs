@@ -3,6 +3,7 @@
 mod agent_world;
 
 use agent_world::{World, world_in};
+use codebot_app_services::agents::AgentService;
 use codebot_agent_host::dev_servers::{Launch, dev_servers};
 use codebot_agent_host::engine_routes::workspace::{ProjectContextSource, check_agent_folders, set_project_context_source};
 use serde_json::{Value, json};
@@ -50,6 +51,42 @@ impl Place {
     fn shared(&self) -> PathBuf {
         self.world.host.store().unwrap().shared_root().to_path_buf()
     }
+}
+
+/// The links and the file list of a chat lead to the folder where the agent works, not only to its private one.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_person_opens_the_files_of_the_project_from_the_chat() {
+    let place = Place::new().await;
+    let (host, id) = (&place.world.host, place.world.agent.as_str());
+    let agent = Value::Object(host.store().unwrap().existing(id).unwrap());
+    let private = PathBuf::from(agent["workspacePath"].as_str().unwrap()).canonicalize().unwrap();
+    let main = place.project.join("src").join("main.rs");
+    let button = place.project.join("packages").join("ui").join("src").join("Button.tsx");
+    let (plan, notes) = (private.join("plan.md"), place.other.join("notes.txt"));
+    for file in [&main, &button, &plan, &notes] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "text").unwrap();
+    }
+    place.lock("open").await;
+    let open = |written: String, exact: bool| async move {
+        let file = host.resolve_local_workspace_file(id, &written, exact).await;
+        file.map(|file| PathBuf::from(file["path"].as_str().unwrap())).map_err(|error| error.message)
+    };
+    for written in ["src/main.rs".to_string(), "./src/main.rs:12".to_string(), main.display().to_string()] {
+        assert_eq!(open(written.clone(), false).await, Ok(main.clone()), "{written}");
+    }
+    assert_eq!(open(plan.display().to_string(), true).await, Ok(plan));
+    assert!(open(notes.display().to_string(), false).await.is_err(), "a folder that is not the agent's");
+    let listed = host.list_local_workspace_directory(id, ".").await.unwrap();
+    let names: Vec<&str> = listed["entries"].as_array().unwrap().iter().filter_map(|entry| entry["name"].as_str()).collect();
+    assert_eq!((listed["name"].as_str(), names), (Some("shop"), vec!["packages", "src"]));
+
+    // The agent worked in a folder of the project and names a file as it saw it there.
+    assert!(open("src/Button.tsx".into(), false).await.is_err());
+    let folder = place.project.join("packages").join("ui");
+    host.file_history().record(id, agent["threadId"].as_str().unwrap(), &json!([]), &json!([folder]));
+    assert_eq!(open("src/Button.tsx".into(), false).await, Ok(button));
+    assert!(open("src/Button.tsx".into(), true).await.is_err(), "an exact path");
 }
 
 fn picture(file: &Path) {

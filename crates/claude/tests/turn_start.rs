@@ -36,6 +36,27 @@ async fn ultracode_works_in_a_chat_that_is_open_already() {
     assert_eq!(modes.len(), 1, "the new process gets the mode once: {modes:?}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_in_plan_mode_takes_the_running_turn_into_plan_mode() {
+    let mut world = World::new();
+    let thread = world.start(json!({})).await;
+    let turn = world.play(&thread, json!([{"wait": 1500}, {"end": true}])).await;
+    let steer = |mode: &str| {
+        json!({"threadId": thread, "expectedTurnId": turn, "clientUserMessageId": "00000000-0000-4000-8000-000000000001",
+            "input": [{"type": "text", "text": "plan the rest"}], "permissionMode": mode})
+    };
+    world.request("turn/steer", steer("plan")).await.expect("turn/steer");
+    let taken = world.notified("turn/completed").await;
+    assert_eq!(taken["turn"]["status"], "completed", "{taken}");
+    let log = world.log();
+    let place = |text: &str| log.iter().position(|entry| entry.to_string().contains(text)).expect(text);
+    assert!(place("set_permission_mode") < place("plan the rest"), "{log:#?}");
+
+    say_with(&mut world, &thread, "now build", json!({"permissionMode": "default"})).await;
+    let modes = world.controls().into_iter().filter(|control| control["subtype"] == "set_permission_mode");
+    assert_eq!(modes.map(|control| control["mode"].clone()).collect::<Vec<_>>(), ["plan", "default"]);
+}
+
 /// The end of the process would end the background command too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_chat_with_background_work_keeps_its_process() {

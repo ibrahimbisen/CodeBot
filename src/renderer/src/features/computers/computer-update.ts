@@ -25,14 +25,16 @@ export interface ComputerUpdate {
 
 export type ComputerUpdateFailure =
   | { reason: "refused"; error: unknown }
-  | { reason: "check" | "download" | "install" | "unknown" };
+  | { reason: "check" | "download" | "install" | "unknown" }
+  /** That computer found no newer release: for example, a Linux server gets no new versions. */
+  | { reason: "current" };
 
 export const COMPUTER_UPDATE_FAILURES = {
   check: "server.update.status.checkFailed",
   download: "server.update.status.downloadFailed",
   install: "server.update.status.installFailed",
   unknown: "remoteDesktop.computers.update.failed",
-} as const satisfies Record<Exclude<ComputerUpdateFailure["reason"], "refused">, string>;
+} as const satisfies Record<Exclude<ComputerUpdateFailure["reason"], "refused" | "current">, string>;
 
 export interface ComputerUpdateCalls {
   startUpdate: (mode: "now", serverId: string) => Promise<HostUpdateStatus>;
@@ -126,7 +128,7 @@ function failureOf(status: HostUpdateStatus): ComputerUpdateFailure | null {
 /**
  * Asks the other computer to download the newest release and restart into it at once. The row shows "Updating…"
  * while it downloads and "Restarting…" while it restarts. `onFailed` gets the reason when that computer refuses the
- * start or does not finish the update.
+ * start, finds no newer release or does not finish the update.
  */
 export async function startComputerUpdate(
   server: ServerSummary,
@@ -172,6 +174,7 @@ function follow(
   }
   if (status.phase === "up-to-date" && status.restart === null) {
     endRun(serverId);
+    onFailed({ reason: "current" });
     return;
   }
   changeRun(serverId, (current) => {

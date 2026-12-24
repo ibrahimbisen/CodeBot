@@ -688,6 +688,26 @@ const computer: Array<[string, Step]> = [
     },
   ],
   [
+    "computer: the roles of the agents",
+    async (api, server, saved, { expect, id }) => {
+      const before = await api.hostAdmin.getAgentAccess(server);
+      const kept = { everyone: before.everyone ?? {}, roles: before.roles ?? [] };
+      expect(before.mine[saved.agent] === "manage", JSON.stringify(before.mine));
+      const role = { id: id(), name: "Helpers", agents: { [saved.agent]: "view" as const }, memberIds: [] };
+      const change = { ...kept, revision: before.revision, roles: [...kept.roles, role] };
+      const made = await api.hostAdmin.setAgentAccess(change, server);
+      expect(made.roles?.some((item) => item.id === role.id) === true, JSON.stringify(made));
+      const again = await api.hostAdmin.setAgentAccess(change, server).then(
+        () => "saved",
+        (error) => String(error),
+      );
+      expect(again.includes("Someone changed the roles"), again);
+      const after = await api.hostAdmin.setAgentAccess({ ...kept, revision: made.revision }, server);
+      expect(after.roles?.some((item) => item.id === role.id) === false, JSON.stringify(after));
+      return made;
+    },
+  ],
+  [
     "computer: app version",
     async (api, server) => {
       const status = await api.hostAdmin.getUpdateStatus(server);

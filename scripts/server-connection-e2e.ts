@@ -121,7 +121,6 @@ const UNSERVED_SCREENS: Array<[string, string, boolean]> = [
   ["messaging", "hostGetWhatsAppLinkState", false],
   ["customAgents", "list", false],
   ["hostAdmin", "getAuditLog", false],
-  ["hostAdmin", "getAgentAccess", false],
   ["hostAdmin", "getMachineAlerts", false],
   ["hostAdmin", "getUpdateStatus", false],
   ["storage", "getMachineMetrics", false],

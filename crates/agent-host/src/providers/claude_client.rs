@@ -229,12 +229,8 @@ impl RuntimeClient for ClaudeRuntimeClient {
 
     async fn request(&self, method: &str, mut params: Value, timeout: Option<Duration>) -> Result<Value, ClientFailure> {
         if method == "turn/start" {
-            let plan = params
-                .get("clientUserMessageId")
-                .and_then(Value::as_str)
-                .is_some_and(crate::plan_mode::requested);
             if let Some(object) = params.as_object_mut() {
-                object.insert("permissionMode".into(), Value::from(if plan { "plan" } else { "default" }));
+                object.entry("permissionMode").or_insert_with(|| Value::from("default"));
             }
         }
         self.client.request(method, params, timeout).await.map_err(failure)

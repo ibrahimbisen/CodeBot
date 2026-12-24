@@ -11,6 +11,7 @@ use codebot_host::service::{HostConfig, HostOptions, HostPorts, HostService, Sta
 use codebot_team::auth::TeamRole;
 use codebot_team::server::{Handler, HandlerFuture, HttpRequest, HttpResponse, LoopbackServer, listen_loopback};
 use codebot_team::store::MemberSummary;
+use codebot_team::webrtc_adapter::{HttpCodecOptions, team_http_codec};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
@@ -215,4 +216,22 @@ async fn a_person_who_may_no_longer_control_the_computer_is_disconnected() {
     };
     assert_eq!(reason, "session_revoked");
     host.settle(|| host.sessions() == json!(0)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_remote_control_is_an_answer_that_each_client_can_read() {
+    let host = Host::new().await;
+    let policy = json!({ "access": "admins", "askOnHost": true });
+    rpc::handle(&host.service, "host:set-remote-control-policy", &policy).await.expect("saved");
+    let role = host.gateway.require_control_role(&person("Mia", TeamRole::Member)).expect_err("a member may not");
+    let admin = person("Ada", TeamRole::Admin);
+    let declined = host.gateway.create_session(&admin, "laptop", Some("server".into()), "http://host").await.expect_err("nobody allowed it");
+    for error in [role, declined] {
+        for protocol in [1, 3, 4, 8, 10] {
+            let codec = team_http_codec(Some(protocol));
+            let sent = codec.encode_response("POST", "/v1/remote-screen/sessions", error.status, &error.body(), &HttpCodecOptions::default());
+            let read: Value = serde_json::from_str(&sent.expect("the protocol knows this answer")).expect("JSON");
+            assert_eq!((error.status, &read["error"]), (403, &json!(error.message)));
+        }
+    }
 }

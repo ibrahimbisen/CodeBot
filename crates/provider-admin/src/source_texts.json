@@ -2409,6 +2409,7 @@
  "status.agent.channelTaskCancelled": "{agent} cancelled the task “{task}” and its subtasks. {person} asked for it.",
  "status.agent.chatsSearching": "Searching its past chats…",
  "status.agent.claudeWriteOutside": "Write {path}, outside the agent's workspace, the shared folder and the temporary folders.",
+ "status.agent.closedDuringTurn": "CodeBot closed before the agent finished. Send a message to continue.",
  "status.agent.commandRunning": "Running the {program} command…",
  "status.agent.commandRunningUnnamed": "Running a command…",
  "status.agent.commandStart": "The command runs in the background until you stop it.",

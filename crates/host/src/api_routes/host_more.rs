@@ -12,9 +12,8 @@
 //! The key rotation only starts the rotation. The answer codec needs a `publicKey` text, so the answer is
 //! `{ "publicKey": "" }`: it never holds key material. The client reads the new identity by itself.
 //!
-//! Not served here: `agent-access-v1` (its channel answers for the owner of this computer, not for the member who
-//! asks, and it does not hide the agents that the member cannot see) and `machine-resources-v1` (the machine use and
-//! its alerts are hidden in this app, `MACHINE_RESOURCES_SHOWN`).
+//! Not served here: `agent-access-v1` ([`super::agent_access`]: its answer is different for each member) and
+//! `machine-resources-v1` (the machine use and its alerts are hidden in this app, `MACHINE_RESOURCES_SHOWN`).
 use codebot_team::auth::TeamRole;
 use codebot_team::error::HttpError;
 use serde_json::{Map, Value, json};

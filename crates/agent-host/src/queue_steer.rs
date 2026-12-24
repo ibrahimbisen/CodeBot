@@ -61,8 +61,15 @@ pub async fn steer(host: &Arc<AgentHost>, input: &Value, busy_mode_steer: bool) 
     if crate::threads::tasks::delivery_task_gone(host, delivery_id).map_err(|error| failure(error.message))? {
         return Err(failure(crate::texts::text("error.backend.threadNotFound")));
     }
-    let prepared = steer_prepare(&mut ports, input, busy_mode_steer)?;
+    let mut prepared = steer_prepare(&mut ports, input, busy_mode_steer)?;
+    let plans = prepared.client["provider"] == "claude" && crate::plan_mode::is_marked(host, delivery_id);
+    if plans {
+        prepared.params["permissionMode"] = json!("plan");
+    }
     let response = send(host, &prepared.client, &prepared.params).await;
+    if plans && response.is_ok() {
+        crate::plan_mode::turn_joined(host, agent_id, input["expectedTurnId"].as_str().unwrap_or_default());
+    }
     let finished = steer_finish(&mut ports, prepared, response);
     if finished.is_err() {
         let thread = ports.task_thread_id(delivery_id);

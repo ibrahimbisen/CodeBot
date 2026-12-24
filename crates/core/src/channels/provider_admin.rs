@@ -138,8 +138,8 @@ pub fn provider_admin(context: &Context) -> Arc<ProviderAdmin> {
                 resources: context.resources.clone(),
                 packaged: context.packaged,
                 services: context.services.clone(),
-                server: false,
-                runtime_root: None,
+                server: context.local_server_child.is_some(),
+                runtime_root: Some(runtime_root(context)),
                 http: HttpClient::new(None),
             },
             context.cipher(SECRET_STORAGE_UNAVAILABLE),
@@ -160,6 +160,12 @@ pub fn provider_admin(context: &Context) -> Arc<ProviderAdmin> {
         }
     }
     admin
+}
+
+/// The folder of the downloaded provider programs: a server on this computer uses the folder of the app that started it.
+pub(crate) fn runtime_root(context: &Context) -> PathBuf {
+    let shared = context.local_server_child.as_ref().and_then(|child| child.runtime_root.clone());
+    shared.unwrap_or_else(|| codebot_provider_admin::admin::runtime_root(&context.user_data))
 }
 
 async fn cli_found(provider: &'static str, bundled: Option<PathBuf>) -> bool {

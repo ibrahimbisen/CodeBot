@@ -205,3 +205,30 @@
   command changes.
 - Agents with Claude work as usual when another Claude Code session started CodeBot. Before, they ran as a part
   of that session.
+- A goal of a chat (`/goal`) ends when the agent says that it is met, or stops when the agent needs you or asks
+  a question. Before, CodeBot did not see the answer and sent the agent on until all automatic turns were used.
+- A goal goes on after a message of another agent; before, it stood still and said "working". After a restart
+  of the app it says that it stopped, with a button to go on.
+- When you paste a long text into a terminal while its program does not read, CodeBot goes on. Before, a few
+  more keys froze the app until the program ended.
+- The notification of a routine that runs in its own thread shows the start of the answer. Before, it said only
+  that the agent finished.
+- A command that prints a lot of text in a terminal no longer stops the whole window. CodeBot reads only as much
+  as it can show, and Ctrl+C works at once.
+- Plan mode in a chat with Claude stays on until you approve the plan: also for a message that waits in the
+  queue, after a restart of the app, and when your message joins work that runs already. Before, Claude could
+  change files in these cases. After you approve, the rest of the work runs without plan mode.
+- When another provider or another computer takes over a message in plan mode at a usage limit, the agent hears
+  that it must only plan.
+- When CodeBot closed, restarted or crashed while an agent worked on your message, the chat says that the work
+  stopped. Before, the message stood there without an answer and without a word.
+- CodeBot saves only the new messages of a chat after each turn. Before, it saved all your recent messages of
+  the chat again two or three times for each turn, so its database grew fast in long chats. CodeBot removes
+  the old copies in the background.
+- The switch "Run the setup script when a new chat starts" works: the setup script starts when you begin a new
+  thread or a new chat with an agent of that folder. Before, nothing happened.
+- In a chat with an agent of a project, links to files of the project open, pictures of the project show in the
+  answer, and the file list shows the folder of the project. Before, CodeBot looked only in the private folder
+  of the agent.
+- A file link also opens when the agent worked in a folder inside the project and names the file as it saw it
+  there.

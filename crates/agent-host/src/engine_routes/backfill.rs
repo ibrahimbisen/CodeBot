@@ -1,6 +1,7 @@
 //! `BootRecovery.backfillProviderHistory()` and `BootRecovery.compactThreadEvents()` of
-//! `src/backend/agent/boot-recovery.ts`, which `AgentService.onProvidersReady` forks after the boot reconcile
-//! ([`start_history_backfill`]).
+//! `src/backend/agent/boot-recovery.ts`, which `AgentService.onProvidersReady` forks after the boot reconcile.
+//! [`start_event_compaction`] starts the second one. Nothing starts [`backfill_provider_history`]: it reads the whole
+//! history of every session from its provider again.
 //!
 //! They run on the agent thread outside the boot engine. TypeScript forks them and the drains go on while they wait
 //! for a provider's history; a `runtime:boot.*` request would hold the agent engine (and with it every drain) for the
@@ -28,8 +29,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-/// `COMPACTION_PAUSE` of `provider-history-import.ts` and `thread-event-compaction-run.ts`.
+/// `COMPACTION_PAUSE` of `provider-history-import.ts`.
 const COMPACTION_PAUSE: Duration = Duration::from_millis(5);
+/// The pause between two batches of thread events, and the wait before the first one. TypeScript paused 5 ms and
+/// started at once; a database that was not compacted for months has many batches, and chats go on between them.
+const EVENT_COMPACTION_PAUSE: Duration = Duration::from_millis(50);
+const EVENT_COMPACTION_DELAY: Duration = Duration::from_secs(60);
 /// `THREAD_EVENT_COMPACTION_INTERVAL`.
 const THREAD_EVENT_COMPACTION_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -49,19 +54,11 @@ impl HistoryState {
     fn unreadable(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
         self.unreadable.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
 
-/// The fork of `onProvidersReady`: `#boot.backfillProviderHistory()` (a failure is dropped), then
-/// `#boot.compactThreadEvents()`. Returns at once; false when the agent thread is gone.
-pub fn start_history_backfill(host: &Arc<AgentHost>) -> bool {
-    host.spawn(|host| async move {
-        if let Err(error) = backfill_provider_history(&host).await {
-            tracing::debug!(error = %error.message, "The provider history backfill stopped.");
-        }
-        let weak = Arc::downgrade(&host);
-        drop(host);
-        compact_thread_events(weak).await;
-    })
+    /// The old thread events of this host are compacted while it lives.
+    pub fn compacts_thread_events(&self) -> bool {
+        self.thread_events_compacted.load(Ordering::SeqCst)
+    }
 }
 
 /// `backfillProviderHistory()`: imports the provider history of every session of every thread (`importProviderHistory`
@@ -547,15 +544,22 @@ async fn compact_imported_provider_history(host: &Arc<AgentHost>) {
     }
 }
 
-/// `compactThreadEvents()`: the old thread events are compacted now and every six hours after, while the host lives.
-/// A second call while the loop runs does nothing.
-pub async fn compact_thread_events(host: Weak<AgentHost>) {
-    {
-        let Some(strong) = host.upgrade() else { return };
-        if strong.engine_routes().history().thread_events_compacted.swap(true, Ordering::SeqCst) {
-            return;
-        }
+/// `compactThreadEvents()`: the old thread events are compacted soon and every six hours after, while the host lives. A
+/// second call does nothing.
+pub fn start_event_compaction(host: &Arc<AgentHost>) {
+    if host.engine_routes().history().thread_events_compacted.swap(true, Ordering::SeqCst) {
+        return;
     }
+    host.spawn(|host| {
+        let host = Arc::downgrade(&host);
+        async move {
+            tokio::time::sleep(EVENT_COMPACTION_DELAY).await;
+            compact_thread_events(host).await;
+        }
+    });
+}
+
+async fn compact_thread_events(host: Weak<AgentHost>) {
     loop {
         let Some(strong) = host.upgrade() else { return };
         compact_thread_events_once(&strong).await;
@@ -619,7 +623,7 @@ async fn compact_thread_events_once(host: &Arc<AgentHost>) {
             }
             return;
         }
-        tokio::time::sleep(COMPACTION_PAUSE).await;
+        tokio::time::sleep(EVENT_COMPACTION_PAUSE).await;
     }
 }
 

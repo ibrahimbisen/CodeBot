@@ -608,6 +608,8 @@ export function createConversationViewScope(props: ConversationProps) {
     browserControlForTab,
     browserControllerForTab,
     openBrowserAddress,
+    openBrowserPanelTab,
+    browserPanelRefusal,
     closeBrowserTab,
     activateBrowserTab,
     showBrowserTabOf,
@@ -629,7 +631,7 @@ export function createConversationViewScope(props: ConversationProps) {
   } = browser;
   function showBrowserPanel() {
     setActiveRightPanel("browser");
-    if (browserTabs().length === 0) void openBrowserAddress();
+    if (browserTabs().length === 0) openBrowserPanelTab();
   }
   const sidePanelPaneActions: { [Pane in SidePanelPane]?: { open?: () => void; release?: () => void } } = {
     browser: { open: showBrowserPanel },
@@ -2928,6 +2930,8 @@ export function createConversationViewScope(props: ConversationProps) {
     newMessageCount,
     openAttachmentPicker,
     openBrowserAddress,
+    openBrowserPanelTab,
+    browserPanelRefusal,
     openExternalMessageUrl,
     messageLinkRelay,
     openMessageLinkRelay,

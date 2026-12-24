@@ -16,7 +16,6 @@
   "/v1/admin/password-managers/list",
   "/v1/admin/routine-results/options",
   "/v1/admin/shared-tables/list",
-  "/v1/agent-access",
   "/v1/crm/customers",
   "/v1/crm/overview",
   "/v1/crm/settings",

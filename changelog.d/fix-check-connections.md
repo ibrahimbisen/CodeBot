@@ -127,3 +127,17 @@
 - "Ask on this computer" for remote desktop now says that the owner is not asked.
 - On a Mac, "Sign in on this computer" also opens a site without a secure connection (http://). Before, the window
   closed at once and CodeBot said that it could not load the page.
+- A second server on your computer now keeps its agents, the files of its chats and its data tables in its own folder.
+  Before, it used the folder of the first server. Files that you sent in earlier chats still open.
+- The Files panel works on a second server that you just made. Before, it gave an error until you restarted CodeBot.
+- A second server uses the AI programs that CodeBot already downloaded. Before, it downloaded them again.
+- On a second server you can add more accounts for the AI providers, and events that come to a web address work.
+  Before, both gave an error.
+- The page Audit log of a server on a Linux computer works again. Before, it only showed an error.
+- "Update" on the page My computers says when the other computer finds no newer version. Before, nothing happened.
+- "Changes & Git" says why it cannot load the folders of an agent, for example when the other computer is offline, and
+  "Retry" tries again. Before, it showed the loading sign without an end.
+- The browser panel now says itself why it cannot open a page, for example when the agent of a joined computer belongs
+  to another person. Before, an error came up in the chat each time you opened the panel.
+- Owners and admins can set the page Permissions of a joined computer: who can see, use or manage each agent. A member
+  who can manage an agent there can also delete its messages. Before, both were missing on another computer.
