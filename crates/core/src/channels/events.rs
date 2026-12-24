@@ -9,9 +9,11 @@
 //!
 //! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group, SECRET_STORAGE_UNAVAILABLE};
+use async_trait::async_trait;
+use serde_json::Value;
 use codebot_bridge::server::{Call, Registry};
 use codebot_host::error::HostError;
-use codebot_host::events::ports::{DbWebhookRoutes, SecretCipher};
+use codebot_host::events::ports::{DbWebhookRoutes, SecretCipher, WorkflowWebhooks};
 use codebot_host::events::{EventsApp, EventsParts, account_principal};
 use codebot_services::Cipher;
 use codebot_services::secret_cipher::AppCipher;
@@ -72,6 +74,21 @@ impl SecretCipher for AppSecretCipher {
     }
 }
 
+/// `HostWorkflowWebhooks`: a verified request of a webhook starts its workflow.
+struct HostWorkflows(Context);
+
+#[async_trait]
+impl WorkflowWebhooks for HostWorkflows {
+    async fn receive(&self, delivery: Value) -> Result<Value, HostError> {
+        let workflows = super::workflows::shared(&self.0);
+        workflows.receive_webhook(&delivery).await.map_err(|failure| HostError::plain(failure.message))
+    }
+
+    fn changed(&self, workflow_id: &str) {
+        super::workflows::shared(&self.0).changed(workflow_id, None);
+    }
+}
+
 /// The host events of the app, made once.
 pub(super) struct AppEvents(pub(super) Arc<EventsApp>);
 
@@ -84,7 +101,7 @@ pub(super) fn app_events(context: &Context) -> Arc<EventsApp> {
             routes: Arc::new(DbWebhookRoutes::new(Arc::clone(&context.db))),
             cipher: Arc::new(AppSecretCipher(Mutex::new(context.cipher(SECRET_STORAGE_UNAVAILABLE)))),
             ingress: super::messaging::webhook_ingress(context),
-            workflows: None,
+            workflows: Some(Arc::new(HostWorkflows(context.clone()))),
             principal: account_principal(&context.services),
         });
         events.bind();

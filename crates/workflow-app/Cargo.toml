@@ -16,6 +16,7 @@ workspace = true
 [dependencies]
 codebot-app-services = { path = "../app-services" }
 codebot-bridge = { path = "../bridge" }
+codebot-connectors = { path = "../connectors" }
 codebot-db = { path = "../db" }
 codebot-workflows = { path = "../workflows" }
 # The same SQLite build as codebot-db (one connection, shared through `MainDb`).

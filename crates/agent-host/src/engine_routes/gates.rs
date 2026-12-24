@@ -19,6 +19,10 @@ use super::thread_ports;
 use crate::host::AgentHost;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::time::Duration;
+
+/// `SLOT_RETRY_INTERVAL` of `memory-hold.ts`.
+const SLOT_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
 /// `MemoryHold.turnLimit()` with no host memory: `chosenTurnLimit()` (`hostTurnLimits?.turnLimit()`), `"unlimited"`
 /// and none give no limit.
@@ -27,6 +31,22 @@ fn chosen_turn_limit(host: &AgentHost) -> Value {
         Some(Value::Number(limit)) => Value::Number(limit),
         _ => Value::Null,
     }
+}
+
+/// `MemoryHold.start()` with no host memory: while the user limits how many chats work at the same time, the chats that
+/// wait for a place are tried again from time to time.
+pub fn retry_waiting_chats(host: &Arc<AgentHost>) {
+    let weak = Arc::downgrade(host);
+    host.spawn(move |host| async move {
+        drop(host);
+        loop {
+            tokio::time::sleep(SLOT_RETRY_INTERVAL).await;
+            let Some(host) = weak.upgrade().filter(|host| !host.is_stopping()) else { return };
+            if chosen_turn_limit(&host).is_number() {
+                super::drain::retry_slot_waiters(&host);
+            }
+        }
+    });
 }
 
 /// Registers the gates (the stand-ins only where no part answers yet).

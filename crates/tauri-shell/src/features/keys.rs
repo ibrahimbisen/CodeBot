@@ -72,8 +72,66 @@ pub fn is_undo_chord(input: &Input, key_code: u16) -> bool {
 }
 
 pub fn is_edit_chord(input: &Input, key_code: u16) -> bool {
-    plain_command(input)
-        && (is_letter(input, key_code, "c", 8) || is_letter(input, key_code, "x", 7) || is_letter(input, key_code, "a", 0))
+    edit_key(input, key_code).is_some()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditKey {
+    Copy,
+    Cut,
+    SelectAll,
+}
+
+pub fn edit_key(input: &Input, key_code: u16) -> Option<EditKey> {
+    if !plain_command(input) {
+        return None;
+    }
+    [("c", 8, EditKey::Copy), ("x", 7, EditKey::Cut), ("a", 0, EditKey::SelectAll)]
+        .into_iter()
+        .find_map(|(letter, place, key)| is_letter(input, key_code, letter, place).then_some(key))
+}
+
+pub fn is_paste_chord(input: &Input, key_code: u16) -> bool {
+    plain_command(input) && is_letter(input, key_code, "v", 9)
+}
+
+pub fn is_plain_paste_chord(input: &Input, key_code: u16) -> bool {
+    input.key_down && input.meta && input.shift && !input.control && !input.alt && is_letter(input, key_code, "v", 9)
+}
+
+const MAX_SENT_KEYS: usize = 32;
+const PASTE_WAITS_MS: u64 = 10_000;
+
+struct SentKey<E, V> {
+    event: E,
+    view: V,
+    window: String,
+    edit: bool,
+    at: u64,
+}
+
+pub struct SentKeys<E, V>(Vec<SentKey<E, V>>);
+
+impl<E, V> SentKeys<E, V> {
+    pub const fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn add(&mut self, event: E, view: V, window: &str, edit: bool, at: u64) {
+        if self.0.len() == MAX_SENT_KEYS {
+            self.0.remove(0);
+        }
+        self.0.push(SentKey { event, view, window: window.to_owned(), edit, at });
+    }
+
+    pub fn take(&mut self, same: impl Fn(&E) -> bool) -> Option<V> {
+        let index = self.0.iter().position(|sent| same(&sent.event))?;
+        Some(self.0.remove(index).view)
+    }
+
+    pub fn edit_is_open(&self, window: &str, now: u64) -> bool {
+        self.0.iter().any(|sent| sent.edit && sent.window == window && now.saturating_sub(sent.at) <= PASTE_WAITS_MS)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -350,7 +408,7 @@ mod macos {
     use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType};
     use tauri::{AppHandle, Emitter, Manager};
 
-    use super::{Context, Effect, Input, PageFocus, QuitShortcut, is_quit_shortcut, now_ms};
+    use super::{Context, EditKey, Effect, Input, PageFocus, QuitShortcut, SentKeys, is_quit_shortcut, now_ms};
     use crate::shell;
 
     static SHORTCUT: Mutex<Option<QuitShortcut>> = Mutex::new(None);
@@ -495,9 +553,34 @@ mod macos {
     }
 
     thread_local! {
-        /// The last undo or redo key sent to a web view: WebKit sends it back through `NSApp` when the page did not
-        /// take it, and then it goes on to the menu.
-        static FORWARDED: RefCell<Option<Retained<NSEvent>>> = const { RefCell::new(None) };
+        static SENT: RefCell<SentKeys<Retained<NSEvent>, Retained<AnyObject>>> = const { RefCell::new(SentKeys::new()) };
+    }
+
+    fn returned_view(event: &NSEvent) -> Option<Retained<AnyObject>> {
+        SENT.with(|sent| sent.borrow_mut().take(|last| std::ptr::eq::<NSEvent>(&**last, event)))
+    }
+
+    fn perform(web_view: &AnyObject, key: EditKey) {
+        let nobody: Option<&AnyObject> = None;
+        let _: () = match key {
+            EditKey::Copy => unsafe { objc2::msg_send![web_view, copy: nobody] },
+            EditKey::Cut => unsafe { objc2::msg_send![web_view, cut: nobody] },
+            EditKey::SelectAll => unsafe { objc2::msg_send![web_view, selectAll: nobody] },
+        };
+    }
+
+    fn paste_as_plain_text(app: &AppHandle, event: &NSEvent, input: &Input) -> bool {
+        if event.r#type() != NSEventType::KeyDown || !super::is_plain_paste_chord(input, event.keyCode()) {
+            return false;
+        }
+        let Some(label) = app_window_label(app, event) else { return false };
+        let Some((_, responder)) = first_responder(app, &label) else { return false };
+        if !web_view_class(&responder) {
+            return false;
+        }
+        let nobody: Option<&AnyObject> = None;
+        let _: () = unsafe { objc2::msg_send![&*responder, pasteAsPlainText: nobody] };
+        true
     }
 
     const KEY_CODE_ESCAPE: u16 = 53;
@@ -523,8 +606,7 @@ mod macos {
         if !super::super::remote_fullscreen::active(&label) {
             return false;
         }
-        let again = FORWARDED.with(|slot| slot.borrow().as_ref().is_some_and(|last| std::ptr::eq::<NSEvent>(&**last, event)));
-        if !again {
+        if returned_view(event).is_none() {
             send_to_web_view(app, event, &label);
         }
         true
@@ -534,18 +616,27 @@ mod macos {
         if event.r#type() != NSEventType::KeyDown || !input.meta {
             return false;
         }
-        let again = FORWARDED.with(|slot| slot.borrow().as_ref().is_some_and(|last| std::ptr::eq::<NSEvent>(&**last, event)));
         let code = event.keyCode();
+        let returned = returned_view(event);
+        if let (Some(view), Some(key)) = (&returned, super::edit_key(input, code)) {
+            perform(view, key);
+            return true;
+        }
         let Some(label) = window_label(app, event) else { return false };
-        if again {
+        if returned.is_some() {
             let close_window = label == crate::browser::WINDOW_LABEL && super::is_returned_chord(input, code) && code == 13;
             return super::is_returned_chord(input, code) && !close_window;
         }
         if super::is_app_chord(input, code) && hand_to_app(app, event, input, &label) {
             return true;
         }
+        let paste_waits =
+            super::is_paste_chord(input, code) && SENT.with(|sent| sent.borrow().edit_is_open(&label, now_ms()));
         if label == crate::browser::WINDOW_LABEL {
-            let wanted = super::is_returned_chord(input, code) || super::is_undo_chord(input, code) || super::is_edit_chord(input, code);
+            let wanted = super::is_returned_chord(input, code)
+                || super::is_undo_chord(input, code)
+                || super::is_edit_chord(input, code)
+                || paste_waits;
             return wanted && send_to_web_view(app, event, &label);
         }
         if !shell::is_app_window(&label) {
@@ -554,7 +645,7 @@ mod macos {
         let wanted = super::is_undo_chord(input, code)
             || super::is_edit_chord(input, code)
             || match page_focus(&label) {
-                PageFocus::Page => super::is_returned_chord(input, code),
+                PageFocus::Page => super::is_returned_chord(input, code) || paste_waits,
                 PageFocus::Remote => super::is_remote_chord(input, code),
                 PageFocus::Frame => false,
             };
@@ -585,7 +676,7 @@ mod macos {
         if !web_view_class(&responder) {
             return false;
         }
-        deliver(&responder, event);
+        deliver(&responder, event, label);
         true
     }
 
@@ -604,12 +695,13 @@ mod macos {
             return true;
         }
         let _: bool = unsafe { objc2::msg_send![&*ns_window, makeFirstResponder: &*page] };
-        deliver(&page, event);
+        deliver(&page, event, label);
         true
     }
 
-    fn deliver(web_view: &AnyObject, event: &NSEvent) {
-        FORWARDED.with(|slot| *slot.borrow_mut() = Some(event.retain()));
+    fn deliver(web_view: &AnyObject, event: &NSEvent, label: &str) {
+        let edit = input_of(event).is_some_and(|input| super::is_edit_chord(&input, event.keyCode()));
+        SENT.with(|sent| sent.borrow_mut().add(event.retain(), web_view.retain(), label, edit, now_ms()));
         let _: () = unsafe { objc2::msg_send![web_view, keyDown: event] };
     }
 
@@ -623,7 +715,10 @@ mod macos {
             if close_remote_window(&handle, event, &input) {
                 return std::ptr::null_mut();
             }
-            if forward_fullscreen_escape(&handle, event) || forward_to_page(&handle, event, &input) {
+            if forward_fullscreen_escape(&handle, event)
+                || paste_as_plain_text(&handle, event, &input)
+                || forward_to_page(&handle, event, &input)
+            {
                 return std::ptr::null_mut();
             }
             match app_window_label(&handle, event) {
@@ -696,6 +791,44 @@ mod tests {
         }
         assert!(!is_edit_chord(&press("v", false), 9), "paste stays with the menu");
         assert!(!is_edit_chord(&Input { shift: true, ..press("c", false) }, 8));
+    }
+
+    #[test]
+    fn two_keys_on_the_way_to_the_page_come_back_once_each() {
+        let mut sent = SentKeys::new();
+        sent.add(1, "page", "main", true, 0);
+        sent.add(2, "page", "main", true, 10);
+        assert_eq!(sent.take(|event| *event == 1), Some("page"), "the first key is known after the second one went out");
+        assert_eq!(sent.take(|event| *event == 2), Some("page"));
+        assert_eq!(sent.take(|event| *event == 1), None);
+        for event in 0..100 {
+            sent.add(event, "page", "main", false, 0);
+        }
+        assert_eq!(sent.0.len(), MAX_SENT_KEYS, "the keys that the page took do not pile up");
+    }
+
+    #[test]
+    fn a_paste_waits_for_a_copy_of_the_same_window() {
+        let mut sent = SentKeys::new();
+        assert!(!sent.edit_is_open("main", 0));
+        sent.add(1, "page", "main", true, 1_000);
+        assert!(sent.edit_is_open("main", 1_200));
+        assert!(!sent.edit_is_open("chat-a", 1_200));
+        assert!(!sent.edit_is_open("main", 1_001 + PASTE_WAITS_MS));
+        sent.take(|event| *event == 1);
+        assert!(!sent.edit_is_open("main", 1_200));
+    }
+
+    #[test]
+    fn the_edit_keys_have_their_commands_on_each_layout() {
+        assert_eq!(edit_key(&press("c", false), 8), Some(EditKey::Copy));
+        assert_eq!(edit_key(&press("с", false), 8), Some(EditKey::Copy), "a Cyrillic layout");
+        assert_eq!(edit_key(&press("x", false), 7), Some(EditKey::Cut));
+        assert_eq!(edit_key(&press("j", false), 8), None, "a Latin layout puts another letter there");
+        assert!(is_paste_chord(&press("v", false), 9));
+        assert!(!is_plain_paste_chord(&press("v", false), 9));
+        assert!(is_plain_paste_chord(&Input { shift: true, ..press("v", false) }, 9));
+        assert!(!is_plain_paste_chord(&Input { shift: true, alt: true, ..press("v", false) }, 9), "the menu has this one");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { AppLogo } from "@codebot/brand";
 import { installServerCommand, type ServerClaim } from "@codebot/contracts/hosted-servers";
 import { Button, Check, CircleAlert, Copy, Dialog, Heading, IconButton, LoaderCircle, Text, X } from "@codebot/ui";
+import { copyText } from "@codebot/ui/clipboard";
 import { createSignal, Match, onCleanup, onSettled, Show, Switch } from "solid-js";
 import { useText } from "../../text";
 import { CodeBlock } from "../conversation/CodeBlock";
@@ -153,13 +154,9 @@ function CopyForAgentButton(props: { command: string }) {
   let reset: number | undefined;
   onCleanup(() => window.clearTimeout(reset));
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(t("server.install.agentPrompt", { command: props.command }));
-    } catch {
-      setCopied(false);
-      return;
-    }
-    setCopied(true);
+    const written = await copyText(t("server.install.agentPrompt", { command: props.command }));
+    setCopied(written);
+    if (!written) return;
     window.clearTimeout(reset);
     reset = window.setTimeout(() => setCopied(false), 2000);
   };
