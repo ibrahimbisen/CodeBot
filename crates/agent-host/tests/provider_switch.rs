@@ -68,6 +68,7 @@ struct Scripted {
     receiver: Mutex<Option<mpsc::UnboundedReceiver<RuntimeEvent>>>,
     running: AtomicBool,
     gate: Option<Arc<Semaphore>>,
+    signed_out: Arc<AtomicBool>,
 }
 
 #[async_trait]
@@ -93,6 +94,7 @@ impl RuntimeClient for Scripted {
                 }
                 Ok(json!({}))
             }
+            "account/read" if self.signed_out.load(Ordering::SeqCst) => Ok(json!({ "account": null })),
             "account/read" => Ok(json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } })),
             "model/list" => Err(ClientFailure::Other("The scripted CLI lists no models.".into())),
             _ => Ok(json!({})),
@@ -116,11 +118,16 @@ struct Factory {
     gated: HashMap<String, Arc<Semaphore>>,
     made: Mutex<Vec<(String, Arc<dyn RuntimeClient>)>>,
     scripts: Mutex<Vec<Arc<Scripted>>>,
+    signed_out: Arc<AtomicBool>,
 }
 
 impl Factory {
     fn made(&self, provider: &str) -> usize {
         lock(&self.made).iter().filter(|(made, _)| made == provider).count()
+    }
+
+    fn running(&self) -> usize {
+        lock(&self.scripts).iter().filter(|client| client.running()).count()
     }
 
     fn crash(&self, provider: &str) {
@@ -147,6 +154,7 @@ impl ClientFactory for Factory {
                 receiver: Mutex::new(Some(receiver)),
                 running: AtomicBool::new(false),
                 gate: self.gated.get(provider).cloned(),
+                signed_out: Arc::clone(&self.signed_out),
             });
             lock(&self.scripts).push(Arc::clone(&script));
             script
@@ -347,6 +355,40 @@ async fn wait_until(host: &Arc<AgentHost>, what: &str, mut done: impl FnMut() ->
         assert!(tokio::time::timeout(left, flush(host)).await.is_ok(), "the agent thread stalled while waiting: {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// Before, the own process of a "Workspace only" agent ran on with the old sign-in after its provider was signed out.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_own_process_of_an_agent_ends_when_its_provider_is_signed_out() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let factory = Factory { scripted: codebot_agent_host::providers::drivers::BUILT_IN_PROVIDERS.map(String::from).to_vec(), ..Factory::default() };
+    let world = open(folder.path(), factory, Lookup::default(), Vec::new());
+    let host = &world.host;
+    let id = create_agent(host, "own").await;
+    let agent = json!({ "id": id, "provider": "kimi", "model": "kimi-k2", "access": "workspace", "workspacePath": folder.path() });
+    let own_process = async || {
+        let agent = agent.clone();
+        let started = host.run(|host| async move { host.providers().ensure_agent_client(&agent).await.map(drop) }).await;
+        started.expect("the agent thread runs").unwrap_or_else(|error| panic!("the own process starts: {}", error.message()));
+        assert!(host.providers().runs_on_own_process(&id));
+    };
+    let signed_out = |out: bool| world.factory.signed_out.store(out, Ordering::SeqCst);
+
+    start_provider(host, "kimi").await;
+    own_process().await;
+    signed_out(true);
+    let _ = host.run(|host| async move { host.providers().refresh_providers(false).await.map(drop) }).await.expect("run");
+    assert!(!host.providers().runs_on_own_process(&id), "Refresh found the sign-out");
+    assert_eq!(world.factory.running(), 0);
+
+    signed_out(false);
+    let _ = host.run(|host| async move { host.providers().refresh_provider("kimi").await.map(drop) }).await.expect("run");
+    own_process().await;
+    signed_out(true);
+    host.run(|host| async move { host.providers().provider_key_changed("kimi").await }).await.expect("run");
+    assert!(!host.providers().runs_on_own_process(&id), "the key is gone");
+    assert_eq!(world.factory.running(), 0);
 }
 
 // ---------- 1: a real switch to Kimi through the ACP facade ----------

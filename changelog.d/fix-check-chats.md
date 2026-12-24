@@ -27,8 +27,8 @@
 - A step of a workflow tells the agent how the run started.
 - When an agent reaches its usage limit and only work in a channel waits, it changes to its backup model too,
   and the channel says which model works now. Before, the work waited without a note.
-- After a change of the model or the account, an agent starts a new session in its channels. Before, it tried to go on
-  with the old session.
+- After a change of the model or the account, an agent starts a new session in its channels. Before, it tried to
+  go on with the old session.
 - The queue of a chat says when the agent works in a channel first.
 - The read marks of your channels stay when you sign in.
 - A chat goes on when the program of its AI provider ends by itself. Before, a chat with an added account or
@@ -98,8 +98,8 @@
 - When the agents of a routine are connected, the answer of one agent goes on to the next one. Before, the
   connection was saved, but the next agent never got work.
 - A search hit in your own message is readable. Before, the word was a black box.
-- When you send a message while an old part of the chat is open, the chat goes to the newest messages. Before, the
-  answer showed above your question, right after the old messages.
+- When you send a message while an old part of the chat is open, the chat goes to the newest messages. Before,
+  the answer showed above your question, right after the old messages.
 - "Rewind to here" is there after a search in the newest part of a chat.
 - The search in a chat works while the agent answers. Before, it showed 0/0 until the answer was complete.
 - When the sign-in of one of your AI accounts ends during a task, the task goes on with the next account.
@@ -117,3 +117,10 @@
 - When a saved key of Gemini or Cursor does not work, the provider says so and asks for another one.
 - A large picture is made smaller before it goes to Grok, Gemini, Cursor, Kimi and the other ACP providers.
   Before, they got the full file, which some models refuse.
+- After a sign-in with another account or a new key, CodeBot reads the usage limits at once. Before, the old
+  limits stayed for up to 4 minutes, and agents counted with them.
+- When the sign-in of a provider ends, its "Workspace only" agents stop to use it too.
+- Grok starts without its feedback questions, its own workflows and turn summaries when you did not turn them
+  on. Before, they were on as soon as Grok had a settings file.
+- The first custom agent that you add is in the model list at once, and the last one that you remove leaves it.
+  Before, this needed a restart of the app.

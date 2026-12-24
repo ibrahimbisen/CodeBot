@@ -761,6 +761,15 @@ impl ProviderRuntime {
         self.cli_login(provider).is_some() || (provider == "codex" && self.codex_login().is_some())
     }
 
+    /// The providers whose sign-in runs now.
+    pub(super) fn signing_in(&self) -> HashSet<String> {
+        let mut providers: HashSet<String> = lock(&self.sign_ins.cli).keys().cloned().collect();
+        if self.codex_login().is_some() {
+            providers.insert("codex".into());
+        }
+        providers
+    }
+
     /// How many sign-ins run now.
     pub(super) fn sign_in_count(&self) -> usize {
         lock(&self.sign_ins.cli).len() + usize::from(self.codex_login().is_some())

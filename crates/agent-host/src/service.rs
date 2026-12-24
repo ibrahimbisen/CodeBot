@@ -1099,7 +1099,7 @@ impl AgentService for AgentHost {
 
     /// `reloadCustomAgents()`: the process of the custom agents (`acp`) reads the saved agents again.
     async fn reload_custom_agents(&self) -> Result<String, ServiceError> {
-        Ok(crate::providers::service::reload_custom_provider_config(self, "acp").await?)
+        Ok(on_agent_thread(self, |host| async move { Ok(host.providers().reload_custom_agents().await.to_string()) }).await?)
     }
 
     /// `refreshAllAgentRuntimes(timing)`: each agent starts its provider session again with the new MCP servers when
