@@ -19,11 +19,12 @@ import {
   agentMessagesEqual,
   collectThreadMessageMatches,
   formatMessageTime,
+  keptAgentMessages,
   retainThinkingMessages,
   toAgentMessage,
   toAgentMessages,
 } from "../../app-message-projection";
-import { createStoredMessage, updateStored } from "../../app-stored-values";
+import { createStoredMessage, isStoredFrom, setStoredSource, updateStored } from "../../app-stored-values";
 import { rendererPerfCount } from "../../perf-count";
 import { usePlatform } from "../../platform";
 import { createScopeGuard } from "../../scope-lifetime";
@@ -657,7 +658,11 @@ const Conversation = createSimpleContext({
         conversation.loaded = true;
         const previous = conversation.messages;
         const previousById = new Map(previous.map((message) => [message.id, message]));
-        const allMappedMessages = toAgentMessages(sourceMessages, snapshot.agentId);
+        const allMappedMessages = toAgentMessages(
+          sourceMessages,
+          snapshot.agentId,
+          keptAgentMessages(snapshot.agentId),
+        );
         const mappedMessages = retainThinkingMessages(
           previous,
           windowedSnapshotMessages(previous, allMappedMessages, {
@@ -669,10 +674,11 @@ const Conversation = createSimpleContext({
         );
         const next = mappedMessages.map((mapped) => {
           const existing = previousById.get(mapped.id);
-          if (!existing) return createStoredMessage({ ...mapped, animate: !initialLoad });
-          if (!agentMessagesEqual(existing, mapped))
+          const shown = existing ?? createStoredMessage({ ...mapped, animate: !initialLoad });
+          if (existing && !isStoredFrom(existing, mapped) && !agentMessagesEqual(existing, mapped))
             updateStored(existing, existing.animate === undefined ? mapped : { ...mapped, animate: existing.animate });
-          return existing;
+          setStoredSource(shown, mapped);
+          return shown;
         });
         if (previous.length === next.length && previous.every((message, index) => message === next[index])) {
           return;

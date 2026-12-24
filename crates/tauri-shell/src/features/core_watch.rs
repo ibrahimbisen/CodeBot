@@ -62,7 +62,8 @@ pub fn start(app: &AppHandle) {
                         .and_then(|_| low_memory::biggest(&codebot_os::memory::all_processes()));
                     if check % CHECKS_PER_RECORD == 0 || biggest.is_some() {
                         let mut line = health::sample(working, answered, codebot_claude::agent::take_longest_hook_ms());
-                        merge(&mut line, low_memory::app_memory());
+                        let web = runtime.block_on(crate::ws_groups::process_memory::web_processes(&app));
+                        merge(&mut line, low_memory::app_memory(web.as_ref().map(|web| &web.pages)));
                         line["freeMemoryPercent"] = json!(free);
                         if let Some((program, bytes)) = &biggest {
                             line["biggestProgram"] = json!({ "name": program, "memoryMb": bytes >> 20 });

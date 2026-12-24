@@ -116,6 +116,22 @@ pub async fn shell_test_window_behavior(webview: tauri::Webview) -> Result<Value
     }
 }
 
+#[tauri::command]
+pub async fn shell_test_collect(webview: tauri::Webview) -> Result<(), String> {
+    if !shell::test_mode() {
+        return Err(format!("shell_test_collect needs {}=1.", shell::TEST_MODE_ENV));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        webview.with_webview(|webview| macos::collect_garbage(webview.inner())).map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = webview;
+        Err("shell_test_collect is not supported on this system.".into())
+    }
+}
+
 /// Writes a PNG of the calling web view to `<SPIKE_REPORT_DIR>/<name>.png` and answers `{file, width, height}`. Only in
 /// the rendering test mode.
 #[tauri::command]
@@ -189,6 +205,22 @@ pub(crate) mod macos {
     // SAFETY: the Objective-C type encoding of `CGImageRef`.
     unsafe impl RefEncode for CGImage {
         const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGImage", &[]));
+    }
+
+    pub(super) fn collect_garbage(web_view: *mut c_void) {
+        let name = c"WKContextGarbageCollectJavaScriptObjects";
+        // SAFETY: the function of the loaded WebKit takes one process pool; `web_view` is a live WKWebView (`with_webview`).
+        unsafe {
+            let function = libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
+            if function.is_null() || web_view.is_null() {
+                return;
+            }
+            let collect = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const AnyObject)>(function);
+            let web_view = &*web_view.cast::<AnyObject>();
+            let configuration: Retained<AnyObject> = msg_send![web_view, configuration];
+            let pool: Retained<AnyObject> = msg_send![&configuration, processPool];
+            collect(Retained::as_ptr(&pool));
+        }
     }
 
     /// `NSBitmapImageFileTypePNG`.

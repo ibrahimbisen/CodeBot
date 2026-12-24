@@ -448,8 +448,132 @@ async function soakTurn(message) {
   answerTurn(message);
 }
 
+const CROWD_WORDS =
+  "check the window, read each file, compare the numbers with the last run and write the result to the report".split(
+    " ",
+  );
+const crowdText = (seed, words) =>
+  Array.from({ length: words }, (_, at) => CROWD_WORDS[(seed * 7 + at * 3) % CROWD_WORDS.length]).join(" ");
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+function crowdNumber(text, name, fallback) {
+  const found = new RegExp(`${name}=(\\d+)`, "u").exec(text);
+  return found ? Number(found[1]) : fallback;
+}
+
+function startCrowdAgent(id, title) {
+  const input = {
+    description: title,
+    prompt: crowdText(3, 120),
+    subagent_type: "general-purpose",
+    run_in_background: true,
+  };
+  const message = apiMessage([{ type: "tool_use", id, name: "Agent", input }], "tool_use");
+  write(frame({ type: "assistant", message, parent_tool_use_id: null, uuid: save({ type: "assistant", message }) }));
+  const task = { task_id: `task_${id}`, tool_use_id: id, task_type: "local_agent", description: title };
+  write(frame({ type: "system", subtype: "task_started", ...task }));
+  const result = {
+    role: "user",
+    content: [{ type: "tool_result", tool_use_id: id, content: "Async agent launched", is_error: false }],
+  };
+  write(
+    frame({
+      type: "user",
+      message: result,
+      parent_tool_use_id: null,
+      uuid: save({ type: "user", message: result }),
+      tool_use_result: { isAsync: true, status: "async_launched", agentId: task.task_id },
+    }),
+  );
+  return task;
+}
+
+function crowdAgentStep(task, step) {
+  const id = `toolu_crowd_step_${randomUUID().slice(0, 12)}`;
+  const content = [
+    { type: "thinking", thinking: crowdText(step, 40) },
+    { type: "tool_use", id, name: "Bash", input: { command: `check ${crowdText(step, 30)}` } },
+    { type: "text", text: crowdText(step, 50) },
+    { type: "tool_use", id, name: "Read", input: { file_path: `/work/src/part-${step}/file-${step}.ts` } },
+  ][step % 4];
+  write(frame({ type: "assistant", message: apiMessage([content], "tool_use"), parent_tool_use_id: task.tool_use_id }));
+}
+
+async function crowdStream(text, wordsPerSecond) {
+  const message = apiMessage([{ type: "text", text }], "tool_use");
+  const event = (body) =>
+    write(frame({ type: "stream_event", event: body, parent_tool_use_id: null, api_message_id: message.id }));
+  event({ type: "message_start", message: { ...message, content: [], stop_reason: null } });
+  event({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+  for (const piece of text.match(/(?:\S+\s*){1,3}/gu) ?? [text]) {
+    event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: piece } });
+    await pause(3_000 / wordsPerSecond);
+  }
+  write(frame({ type: "assistant", message, parent_tool_use_id: null, uuid: save({ type: "assistant", message }) }));
+  event({ type: "content_block_stop", index: 0 });
+  event({ type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: usage() });
+  event({ type: "message_stop" });
+}
+
+async function crowdTurn(message, asked) {
+  sendInit();
+  const seconds = crowdNumber(asked, "seconds", 60);
+  const helpers = crowdNumber(asked, "helpers", 13);
+  const stepMs = crowdNumber(asked, "step", 150);
+  const words = crowdNumber(asked, "words", 60);
+  const said = crowdNumber(asked, "said", 0);
+  for (let at = 0; at < said; at += 1) {
+    const early = apiMessage([{ type: "text", text: crowdText(at, 200) }], "tool_use");
+    write(
+      frame({
+        type: "assistant",
+        message: early,
+        parent_tool_use_id: null,
+        uuid: save({ type: "assistant", message: early }),
+      }),
+    );
+    if (at % 20 === 19) await pause(50);
+  }
+  const end = Date.now() + seconds * 1_000;
+  const tasks = [];
+  const start = (at) => startCrowdAgent(`toolu_crowd_${randomUUID().slice(0, 12)}`, `Helper ${at + 1}`);
+  for (let at = 0; at < helpers; at += 1) tasks.push(start(at));
+  const work = async () => {
+    for (let step = 0; Date.now() < end; step += 1) {
+      const task = tasks[step % Math.max(tasks.length, 1)];
+      if (task) crowdAgentStep(task, step);
+      if (task && step % 200 === 199) {
+        write(
+          frame({
+            type: "system",
+            subtype: "task_notification",
+            ...task,
+            status: "completed",
+            summary: crowdText(step, 60),
+          }),
+        );
+      }
+      await pause(stepMs);
+    }
+  };
+  const speak = async () => {
+    for (let part = 0; words > 0 && Date.now() < end; part += 1) {
+      await crowdStream(part % 5 === 4 ? soakReport(part) : crowdText(part, 60), words);
+      for (let step = 0; step < 3; step += 1) {
+        toolStep(`toolu_crowd_main_${randomUUID().slice(0, 12)}`);
+        await pause(500);
+      }
+    }
+  };
+  await Promise.all([work(), speak()]);
+  for (const task of tasks)
+    write(frame({ type: "system", subtype: "task_notification", ...task, status: "completed", summary: "Done" }));
+  answerTurn(message);
+}
+
 function turn(message) {
   const asked = requestText(promptText(message));
+  if (asked.includes("[claude crowd]")) return void crowdTurn(message, asked);
   if (asked.includes("[claude soak]")) return void soakTurn(message);
   if (/^\/compact(\s|$)/u.test(promptText(message).trim())) return compactTurn(message);
   if (asked.includes("[claude ask]")) {

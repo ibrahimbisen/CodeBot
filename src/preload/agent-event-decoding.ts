@@ -10,7 +10,16 @@ import { isBoolean, isNumber, isOneOf, isString } from "@codebot/contracts/runti
 
 const APPROVAL_KINDS = ["command", "file-change", "permissions"] as const;
 
+let lastScoped: { value: unknown; decoded: ScopedAgentEvent } | null = null;
+
 export function decodeScopedAgentEvent(value: unknown): ScopedAgentEvent {
+  if (lastScoped && lastScoped.value === value) return lastScoped.decoded;
+  const decoded = scopedAgentEvent(value);
+  lastScoped = { value, decoded };
+  return decoded;
+}
+
+function scopedAgentEvent(value: unknown): ScopedAgentEvent {
   const scoped = decodeRecord(value, "agent event");
   const serverId = requiredString(scoped, "serverId");
   const { bufferedLive } = scoped;

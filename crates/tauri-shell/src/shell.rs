@@ -297,11 +297,51 @@ pub(crate) fn apply_saved_interface_size(app: &AppHandle, window: &WebviewWindow
 }
 
 const EVENT_READ_BYTES: usize = 4 * 1024 * 1024;
+const KEPT_EVENTS: usize = 12;
+
+struct AppEvent {
+    channel: String,
+    value: Value,
+    repeated: Option<String>,
+}
+
+impl AppEvent {
+    fn new(channel: &str, value: Value) -> Self {
+        Self { channel: channel.to_owned(), repeated: crate::event_changes::repeated_event(channel, &value), value }
+    }
+
+    fn payload(&self) -> Value {
+        json!({ "channel": self.channel, "value": self.value })
+    }
+}
 
 struct PageEvents {
     signal: Channel<InvokeResponseBody>,
     signalled: bool,
     waiting: VecDeque<(u64, Arc<str>)>,
+    kept: VecDeque<Arc<AppEvent>>,
+}
+
+impl PageEvents {
+    fn new(signal: Channel<InvokeResponseBody>) -> Self {
+        Self { signal, signalled: false, waiting: VecDeque::new(), kept: VecDeque::new() }
+    }
+
+    fn text(&mut self, event: &Arc<AppEvent>, key: &str) -> Arc<str> {
+        let last = self.kept.iter().position(|kept| kept.repeated.as_deref() == Some(key));
+        let last = last.and_then(|index| self.kept.remove(index));
+        self.kept.push_back(Arc::clone(event));
+        let dropped = if self.kept.len() > KEPT_EVENTS { self.kept.pop_front() } else { None };
+        let dropped = dropped.and_then(|event| event.repeated.clone());
+        let message = match last {
+            Some(last) => {
+                let change = crate::event_changes::changes(&last.value, &event.value);
+                json!({ "channel": event.channel, "keep": key, "change": change })
+            }
+            None => json!({ "channel": event.channel, "keep": key, "value": event.value, "drop": dropped }),
+        };
+        Arc::from(message.to_string())
+    }
 }
 
 #[derive(Default)]
@@ -327,14 +367,20 @@ impl EventChannels {
         any
     }
 
-    fn push(&self, takes: &impl Fn(&str) -> bool, text: &Arc<str>) -> Vec<String> {
+    fn push(&self, takes: &impl Fn(&str) -> bool, event: &Arc<AppEvent>) -> Vec<String> {
+        let whole = event.repeated.is_none().then(|| Arc::<str>::from(event.payload().to_string()));
         let mut state = self.lock();
         state.sequence += 1;
         let sequence = state.sequence;
         let mut sent = Vec::new();
         let mut signals = Vec::new();
         for (label, page) in state.pages.iter_mut().filter(|(label, _)| takes(label)) {
-            page.waiting.push_back((sequence, Arc::clone(text)));
+            let text = match (&whole, &event.repeated) {
+                (Some(text), _) => Arc::clone(text),
+                (None, Some(key)) => page.text(event, key),
+                (None, None) => continue,
+            };
+            page.waiting.push_back((sequence, text));
             if !std::mem::replace(&mut page.signalled, true) {
                 signals.push((label.clone(), page.signal.clone()));
             }
@@ -351,9 +397,12 @@ impl EventChannels {
         sent
     }
 
-    fn read(&self, label: &str, after: u64) -> String {
+    fn read(&self, label: &str, after: u64, whole: bool) -> String {
         let mut state = self.lock();
         let Some(page) = state.pages.get_mut(label) else { return "[]".into() };
+        if whole {
+            page.kept.clear();
+        }
         while page.waiting.front().is_some_and(|(sequence, _)| *sequence <= after) {
             page.waiting.pop_front();
         }
@@ -387,14 +436,19 @@ pub fn app_events(
     webview: tauri::Webview,
     channel: Channel<InvokeResponseBody>,
 ) {
-    let page = PageEvents { signal: channel, signalled: false, waiting: VecDeque::new() };
+    let page = PageEvents::new(channel);
     let previous = channels.lock().pages.insert(webview.label().to_owned(), page);
     drop(previous);
 }
 
 #[tauri::command(async)]
-pub fn app_events_read(channels: tauri::State<'_, EventChannels>, webview: tauri::Webview, after: u64) -> Response {
-    Response::new(channels.read(webview.label(), after))
+pub fn app_events_read(
+    channels: tauri::State<'_, EventChannels>,
+    webview: tauri::Webview,
+    after: u64,
+    whole: Option<bool>,
+) -> Response {
+    Response::new(channels.read(webview.label(), after, whole.unwrap_or(false)))
 }
 
 fn target_label(target: &EventTarget) -> Option<&str> {
@@ -413,19 +467,19 @@ fn send_event<R: Runtime>(
     value: Value,
     takes: impl Fn(&str) -> bool,
 ) -> tauri::Result<()> {
-    let payload = json!({ "channel": channel, "value": value });
+    let event = Arc::new(AppEvent::new(channel, value));
     let open: Vec<String> = app.webviews().into_keys().collect();
     let mut sent = Vec::new();
     if let Some(channels) = app.try_state::<EventChannels>()
         && channels.any(&takes, &open)
     {
-        sent = channels.push(&takes, &Arc::from(payload.to_string()));
+        sent = channels.push(&takes, &event);
     }
     let waits = |label: &str| takes(label) && !sent.iter().any(|done| done == label);
     if !open.iter().any(|label| waits(label)) {
         return Ok(());
     }
-    app.emit_filter(IPC_EVENT, payload, |target| target_label(target).is_some_and(waits))
+    app.emit_filter(IPC_EVENT, event.payload(), |target| target_label(target).is_some_and(waits))
 }
 
 /// Sends the app event `channel` to the main window and the chat windows ([`is_app_window`]).

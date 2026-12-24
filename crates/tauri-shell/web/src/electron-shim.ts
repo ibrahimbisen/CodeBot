@@ -14,6 +14,7 @@ import { isVelmFileSaved, isVelmSaveFileInput, type VelmFileSaved } from "../../
 import { isDynamicRecord } from "../../../../packages/contracts/src/runtime-values";
 import { LIVE_VIEW_EVENT, liveViewChannel, START_LIVE_VIEW } from "./browser-live-view";
 import { droppedPaths } from "./drop-paths";
+import { EventChangeError, KeptEvents } from "./event-changes";
 import { decodeBytes, encodeBytes, type IpcValue } from "./ipc-bytes";
 import { type TauriGlobal, webviewLabel } from "./tauri-global";
 
@@ -41,8 +42,11 @@ function report(error: unknown): void {
 function deliver(event: { payload: unknown }): void {
   const message = ipcEvent(event.payload);
   if (!message) return;
-  const value = decodeBytes(message.value);
-  for (const listener of listeners.get(message.channel) ?? []) {
+  send(message.channel, decodeBytes(message.value));
+}
+
+function send(channel: string, value: IpcValue): void {
+  for (const listener of listeners.get(channel) ?? []) {
     try {
       listener({}, value);
     } catch (error) {
@@ -79,22 +83,32 @@ function openEventChannel(): void {
   const { Channel, invoke } = tauri().core;
   if (!Channel) return;
   let delivered = 0;
+  let whole = false;
+  const kept = new KeptEvents();
+  const deliverItem = (event: unknown): void => {
+    const repeated = kept.read(event);
+    if (repeated) send(repeated.channel, repeated.value);
+    else deliver({ payload: event });
+  };
   const read = (): void => {
     const noAnswer = setTimeout(read, EVENT_ANSWER_MS);
-    invoke("app_events_read", { after: delivered })
+    const asked = whole;
+    invoke("app_events_read", asked ? { after: delivered, whole: true } : { after: delivered })
       .then((answer) => {
         if (!Array.isArray(answer)) throw new Error("The app events answer is invalid.");
+        if (asked) whole = false;
         clearTimeout(noAnswer);
         for (const item of answer) {
           if (!isDynamicRecord(item) || typeof item.sequence !== "number" || item.sequence <= delivered) continue;
           delivered = item.sequence;
           try {
-            deliver({ payload: item.event });
+            deliverItem(item.event);
           } catch (error) {
+            if (error instanceof EventChangeError) whole = true;
             report(error);
           }
         }
-        if (answer.length > 0) read();
+        if (answer.length > 0 || whole) read();
       })
       .catch(() => {
         clearTimeout(noAnswer);

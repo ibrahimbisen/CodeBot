@@ -182,6 +182,33 @@ export function planTitle(plan: AgentMessagePlan, replaced: boolean): string {
   return t("chat.taskList.title");
 }
 
+interface KeptAgentMessage {
+  view: string;
+  message: AgentMessage;
+}
+
+const keptMessages = new WeakMap<ConversationMessage, KeptAgentMessage>();
+
+export function keptAgentMessages(ownerAgentId: string): (message: ConversationMessage) => AgentMessage {
+  const { locale, format } = currentText();
+  const today = format.date(new Date().setHours(0, 0, 0, 0), { dateStyle: "full", timeStyle: "short" });
+  const view = `${ownerAgentId}|${locale()}|${today}`;
+  return (source) => {
+    const kept = keptMessages.get(source);
+    if (kept?.view === view) return kept.message;
+    const message = toAgentMessage(source, ownerAgentId);
+    keptMessages.set(source, { view, message });
+    return message;
+  };
+}
+
+interface ThinkingMessage extends AgentMessage {
+  items: string[];
+  itemIds: string[];
+  itemCreatedAt: string[];
+  itemStreaming: boolean[];
+}
+
 export function toAgentMessages(
   messages: readonly ConversationMessage[],
   ownerAgentId?: string,
@@ -189,7 +216,7 @@ export function toAgentMessages(
     toAgentMessage(message, ownerAgentId),
 ): AgentMessage[] {
   const result: AgentMessage[] = [];
-  const thinkingByTurn = new Map<string, AgentMessage>();
+  const thinkingByTurn = new Map<string, ThinkingMessage>();
   for (const [index, message] of messages.entries()) {
     if ((message.delivery?.status === "queued" || message.delivery?.status === "cancelled") && !message.routine) {
       continue;
@@ -204,17 +231,17 @@ export function toAgentMessages(
     const existing = thinkingByTurn.get(key);
     if (existing) {
       const text = cleanAgentMessageText(message.text);
-      existing.items = [...(existing.items ?? []), text];
-      existing.itemIds = [...(existing.itemIds ?? []), message.id];
-      existing.itemCreatedAt = [...(existing.itemCreatedAt ?? []), message.createdAt];
-      existing.itemStreaming = [...(existing.itemStreaming ?? []), message.status === "streaming"];
+      existing.items.push(text);
+      existing.itemIds.push(message.id);
+      existing.itemCreatedAt.push(message.createdAt);
+      existing.itemStreaming.push(message.status === "streaming");
       existing.streaming = existing.streaming || message.status === "streaming";
       if (message.trace) existing.trace = message.trace;
       continue;
     }
 
     const text = cleanAgentMessageText(message.text);
-    const thinking: AgentMessage = {
+    const thinking: ThinkingMessage = {
       id: `thinking:${key}`,
       ...(message.turnId === undefined ? {} : { turnId: message.turnId }),
       author: "agent",
