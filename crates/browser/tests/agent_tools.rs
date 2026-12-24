@@ -628,7 +628,7 @@ async fn a_saved_card_is_filled_after_the_owner_agreed_and_stays_hidden() {
     assert!(filled.get("unconfirmed").is_none(), "{filled}");
     let page = agent.site.url("");
     assert_eq!(*agent.cards.asked.lock().unwrap(), vec![(page.clone(), vec![page])]);
-    let shown = format!("{}{}", filled["text"], filled["elements"]);
+    let shown = format!("{}{}", filled["snapshot"]["text"], filled["snapshot"]["elements"]);
     assert!(!shown.contains("4242 4242") && !shown.contains("987"), "{filled}");
     assert!(shown.contains("Ada Lovelace"), "{filled}");
     assert!(agent.refused("screenshot", json!({ "tabId": tab })).await.contains("shows a filled card"));
