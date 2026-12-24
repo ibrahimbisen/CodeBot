@@ -310,6 +310,10 @@ fn spike_report(kind: String, data: String) -> Result<Value, String> {
 
 /// [`start`]; a start that fails is a failed start attempt (Electron `startAttempts.failed("error")`).
 fn tracked_start(handle: &AppHandle) -> tauri::Result<()> {
+    let version = handle.package_info().version.to_string();
+    if let Err(error) = codebot_db::store::CodeBotDb::open_for_app(&user_data_dir(handle), &version) {
+        return features::start_recovery::data_did_not_open(handle, &error, tracked_start);
+    }
     let started = start(handle);
     if started.is_err() {
         features::start_attempts::failed(features::start_attempts::Failure::Error);
