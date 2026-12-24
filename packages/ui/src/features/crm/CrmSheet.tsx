@@ -833,13 +833,11 @@ export function Sheet<R>(props: {
                 </tr>
               )}
             </For>
-          </tbody>
-          <tbody class="crm-sheet-fill" aria-hidden="true">
-            <tr>
-              <td class="crm-sheet-index" />
-              <For each={props.columns}>{() => <td />}</For>
+            <tr class="crm-sheet-fill">
+              <td class="crm-sheet-index" aria-hidden="true" />
+              <For each={props.columns}>{() => <td aria-hidden="true" />}</For>
               <Show when={props.action}>
-                <td class="crm-sheet-action" />
+                <td class="crm-sheet-action" aria-hidden="true" />
               </Show>
             </tr>
           </tbody>

@@ -26,3 +26,20 @@
   allows it.
 - MCP servers that you installed from the catalog get the new version of their setup when the app starts.
 - In the server settings, a click on the open section goes back to the first page of the section.
+- The Browser tab of the side panel shows the open tabs, their titles and the address at once. Before, it could say
+  "No browser tabs" while tabs were open, and the address stayed on the first page.
+- The live picture of every browser tab moves again, also of a tab behind another one. Before, only one tab was live,
+  and the pages in the other tabs acted as if nobody looked at them.
+- When you close a browser tab, the question of the agent to take control of it ends too.
+- The chat list shows the last message of an agent again. Before, it kept your own message there.
+- "Export" in the CRM asks where to save the file and then saves it, and "Save image" in your profile works. Before,
+  the app said "Exported", but there was no file.
+- New files show in the Library at once. Before, this could take a minute.
+- In the Explorer, Escape and Enter close the name field of a new or renamed file again.
+- Your own messages stay easy to read in each color with the glass window.
+- The buttons and tabs in the top row are in the middle again on macOS 26 and later. Before, some were cut at the top.
+- The rows of a short CRM table keep their normal height.
+- With the background blur off, the menus of the workflow canvas and the cards over a chat are solid. Before, the text
+  under them showed through.
+- A new terminal tab comes into view when the row of tabs is full.
+- A webhook trigger of a workflow tells you when its address comes. Before, the button looked as if it did nothing.

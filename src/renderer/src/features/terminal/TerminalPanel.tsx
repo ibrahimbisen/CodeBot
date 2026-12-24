@@ -2,7 +2,7 @@ import { Button, Columns2, Eraser, IconButton, Plus, SquareTerminal, Trash2, X }
 import { PanelResizer } from "@codebot/ui/components/PanelResizer";
 import { onCloseTab } from "@codebot/ui/features/window/close-tab";
 import { useText } from "@codebot/ui/text";
-import { createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
 import { readPanelWidth, savePanelWidth } from "../../components/panel-width-storage";
 import {
   activateTerminalPane,
@@ -55,6 +55,13 @@ export function TerminalPanel(props: { scope: string; cwd: string | null }) {
       return true;
     }),
   );
+  let tabList: HTMLElement | undefined;
+  createEffect(
+    () => (state()?.open ? state()?.activeTab : undefined),
+    () => {
+      tabList?.querySelector("[data-active]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    },
+  );
   const maxHeight = () => Math.max(HEIGHT_MIN, Math.min(HEIGHT_MAX, window.innerHeight - 160));
 
   return (
@@ -79,7 +86,7 @@ export function TerminalPanel(props: { scope: string; cwd: string | null }) {
           onResizeEnd={(value) => savePanelWidth(HEIGHT_KEY, value)}
         />
         <header class="terminal-panel-bar">
-          <nav class="terminal-panel-tabs" aria-label={t("panel.terminal.tabs")}>
+          <nav ref={tabList} class="terminal-panel-tabs" aria-label={t("panel.terminal.tabs")}>
             <For each={state()?.tabs ?? []}>
               {(tab) => (
                 /* biome-ignore lint/a11y/noStaticElementInteractions: Middle click is a mouse shortcut. The X button is the keyboard way to close. */
