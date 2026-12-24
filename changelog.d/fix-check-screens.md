@@ -197,3 +197,15 @@
   of a shared agent shows its name and description.
 - An empty checkbox is easy to see, and its mark is white.
 - The note about a new update in the left bar shows its complete text.
+- Error texts have a red that is easier to read, in the dark and in the light look.
+- The hints and reasons in the list of AI providers show completely, for example "Finish the sign-in if a browser page
+  opens". Before, their end was cut.
+- The audit log of a server shows each change completely, also in a narrow window.
+- In a narrow chat, the row of a routine or of a message to an agent shows the complete name. Before, it could show only
+  one letter.
+- The label of a file in the message field, for example "DOCX", is complete.
+- A picture below a text in a message has a small space above it.
+- The short descriptions of the apps in the Marketplace are complete, also in a narrow window.
+- A size of 100 MB or more shows without a decimal place, so that the progress of a download fits its card.
+- A long page name at the top of a page, or a long server name, ends with dots. Before, it was cut in the middle of a
+  letter.

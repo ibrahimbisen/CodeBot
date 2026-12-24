@@ -195,7 +195,7 @@
 }
 
 .otp-input[data-status="error"] .otp-input-message {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .otp-input[data-status="success"] .otp-input-message {

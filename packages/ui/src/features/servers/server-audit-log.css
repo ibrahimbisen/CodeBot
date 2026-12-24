@@ -11,6 +11,8 @@
 .server-audit-row .server-audit-title {
   color: var(--codebot-text-secondary);
   font-weight: var(--codebot-weight-regular);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .server-audit-key {
@@ -19,7 +21,7 @@
 }
 
 .server-audit-key[data-level="none"] {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .server-audit-key[data-level="chat"] {

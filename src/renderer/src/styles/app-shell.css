@@ -3133,7 +3133,7 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   display: flex;
   align-items: center;
   gap: var(--codebot-space-1);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .account-usage-provider-meta > svg,
@@ -3357,7 +3357,7 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   border-radius: var(--codebot-radius-md);
   background: var(--codebot-danger-soft);
   padding: var(--codebot-space-2);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
   line-height: var(--codebot-leading-sm);
 }

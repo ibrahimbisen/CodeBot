@@ -24,7 +24,7 @@
 }
 
 :where(.ui-text, .ui-heading)[data-tone="danger"] {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 :where(.ui-text, .ui-heading)[data-tone="success"] {
@@ -186,7 +186,7 @@
 
 :where(.ui-button-variant-destructive) {
   background: var(--codebot-danger-soft);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 :where(.ui-button-variant-destructive-ghost) {
@@ -220,12 +220,12 @@
 
   :where(.ui-button-variant-destructive):hover:not(:disabled):not([data-disabled]) {
     background: var(--codebot-danger-soft-hover);
-    color: var(--codebot-danger);
+    color: var(--codebot-danger-text);
   }
 
   :where(.ui-button-variant-destructive-ghost):hover:not(:disabled):not([data-disabled]) {
     background: var(--codebot-danger-soft);
-    color: var(--codebot-danger);
+    color: var(--codebot-danger-text);
   }
 
   :where(.ui-button-variant-link):hover:not(:disabled):not([data-disabled]) {
@@ -428,7 +428,7 @@
 :where(.z-badge-variant-destructive),
 :where(.z-badge-variant-destructive-light) {
   background: var(--codebot-danger-soft);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 :where(.z-badge-variant-new) {
@@ -464,7 +464,7 @@
 :where(.z-badge-variant-destructive-outline) {
   border-color: var(--codebot-border-strong);
   background: transparent;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 :where(.z-badge-variant-info-outline) {
@@ -941,7 +941,7 @@ html.ui-textarea-resizing {
 
 .ui-field-required,
 .ui-field-error {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .ui-field-required {
@@ -1469,7 +1469,7 @@ html.ui-textarea-resizing {
 
 .ui-questionnaire-error {
   margin: 0;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
   line-height: var(--codebot-leading-sm);
 }
@@ -1582,7 +1582,7 @@ html.ui-textarea-resizing {
 .ui-alert[data-tone="danger"] {
   border-color: var(--codebot-danger-soft);
   background: var(--codebot-danger-soft);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .ui-alert-icon {
@@ -2858,7 +2858,7 @@ button.ui-bubble-content {
 }
 
 .ui-bubble-variant-destructive {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .ui-bubble-variant-destructive > .ui-bubble-content {

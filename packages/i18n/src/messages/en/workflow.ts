@@ -233,7 +233,7 @@ export const messages = defineMessages("workflow", {
   "workflow.trigger.type.webhook": "Webhook",
   "workflow.trigger.type.message": "Message",
   "workflow.trigger.message.gets": "Gets a message",
-  "workflow.trigger.message.choose": "Choose an agent or a channel",
+  "workflow.trigger.message.choose": "Choose agent or channel",
   "workflow.trigger.message.agents": "Agents",
   "workflow.trigger.message.channels": "Channels",
   "workflow.trigger.message.contains": "Message has",

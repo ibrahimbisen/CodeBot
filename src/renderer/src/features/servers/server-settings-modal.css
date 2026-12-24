@@ -70,7 +70,7 @@
 }
 
 .server-settings-item-error {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .server-settings-readonly-name.ui-item {

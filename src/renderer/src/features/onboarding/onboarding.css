@@ -348,7 +348,7 @@
 .onboarding-error {
   width: min(100%, 480px);
   margin: 12px 0 0;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
   line-height: 1.45;
   text-align: center;

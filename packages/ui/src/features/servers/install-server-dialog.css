@@ -63,7 +63,7 @@
 }
 
 .install-server-danger {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 @keyframes install-server-spin {

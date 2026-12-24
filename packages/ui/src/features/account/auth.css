@@ -81,7 +81,7 @@
 
 .account-login-error {
   margin: 0;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
   line-height: 17px;
   text-align: start;
@@ -220,7 +220,7 @@
   height: 16px;
   overflow: hidden;
   margin: 8px 0 0;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
   line-height: 16px;
   text-align: start;
@@ -806,26 +806,31 @@
 }
 
 .provider-picker-check-error {
-  overflow: hidden;
   color: var(--codebot-warning-text);
   font-size: var(--codebot-text-sm);
   line-height: 15px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-.provider-picker-status-message {
+.provider-picker-check-error[title] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.provider-picker-option .provider-picker-email {
   overflow: visible;
+  overflow-wrap: anywhere;
   white-space: normal;
 }
 
 .provider-picker-check-error.provider-picker-used-by {
   grid-column: 1 / -1;
-  overflow: visible;
   margin-top: -6px;
   padding-block: 0 8px;
   padding-inline: 66px 0;
-  white-space: normal;
 }
 
 .provider-picker-option-selected .provider-picker-email {
@@ -871,10 +876,6 @@
   flex: 1 1 auto;
   display: grid;
   gap: 2px;
-}
-
-.provider-picker-account .provider-picker-check-error {
-  white-space: normal;
 }
 
 .provider-picker-account-rename {
@@ -943,7 +944,7 @@
 }
 
 .provider-picker-status-download-error {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .provider-picker-status-finishing {
@@ -1116,7 +1117,7 @@
 
 .initial-setup-error {
   margin: 12px 2px 0;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-md);
   line-height: 1.45;
 }
@@ -1332,7 +1333,7 @@
 
 .account-password-field-error {
   margin: 0;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
   line-height: 16px;
   text-align: start;
