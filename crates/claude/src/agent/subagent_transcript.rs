@@ -24,6 +24,25 @@ fn head(text: &str, limit: usize) -> String {
     text.trim().chars().take(limit).collect()
 }
 
+#[derive(Debug, PartialEq)]
+pub(crate) struct FirstReply {
+    pub effort: String,
+    pub model: Option<String>,
+}
+
+pub(crate) fn first_reply(path: &Path) -> Option<FirstReply> {
+    use std::io::{BufRead, BufReader};
+    BufReader::new(std::fs::File::open(path).ok()?).lines().map_while(Result::ok).find_map(|line| {
+        let row = serde_json::from_str::<Value>(&line).ok()?;
+        if row.get("type").and_then(Value::as_str) != Some("assistant") {
+            return None;
+        }
+        let effort = row.get("effort").and_then(Value::as_str).filter(|effort| !effort.is_empty())?;
+        let model = row.pointer("/message/model").and_then(Value::as_str).filter(|model| !model.starts_with('<'));
+        Some(FirstReply { effort: effort.to_string(), model: model.map(str::to_string) })
+    })
+}
+
 pub(crate) fn read(path: &Path) -> std::io::Result<Value> {
     let length = std::fs::metadata(path)?.len();
     let bytes = if length > FILE_LIMIT {
@@ -111,6 +130,19 @@ mod tests {
         assert_eq!(transcript["steps"].as_array().map(Vec::len), Some(2));
         assert_eq!(transcript["steps"][0]["kind"], "command");
         assert_eq!(transcript["omitted"], 0);
+    }
+
+    #[test]
+    fn the_effort_and_model_are_those_of_the_first_reply_and_are_unknown_without_one() {
+        let file = std::env::temp_dir().join(format!("codebot-effort-{}.jsonl", std::process::id()));
+        let asked = json!({ "type": "user", "effort": "low", "message": { "content": "Run" } }).to_string();
+        std::fs::write(&file, &asked).expect("write");
+        assert_eq!(first_reply(&file), None);
+        let reply = json!({ "type": "assistant", "effort": "xhigh", "message": { "model": "claude-haiku-5-5", "content": [] } });
+        std::fs::write(&file, format!("{asked}\n{reply}\n")).expect("write");
+        assert_eq!(first_reply(&file), Some(FirstReply { effort: "xhigh".into(), model: Some("claude-haiku-5-5".into()) }));
+        std::fs::remove_file(&file).expect("remove");
+        assert_eq!(first_reply(&file), None);
     }
 
     #[test]

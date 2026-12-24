@@ -4,6 +4,7 @@ import solidPlugin from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackStart } from "@tanstack/solid-start/plugin/vite";
 import { defineConfig, type Plugin } from "vite";
+import { releaseSolidRefs } from "../../scripts/solid-ref-vite-plugin";
 import { contentImages } from "./content-images";
 import { DEVELOPMENT_APNS_PATH, developmentApnsProxy } from "./dev-apns-proxy";
 import { developmentNetworkRequestAllowed } from "./dev-network-access";
@@ -56,6 +57,7 @@ export default defineConfig(({ command }) => {
       bloubServerBuild(),
       tanstackStart(),
       solidPlugin({ ssr: true }),
+      releaseSolidRefs(),
       tailwindcss({ optimize: false }),
       contentImages(),
     ],
