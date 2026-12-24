@@ -17,6 +17,7 @@ pub mod fetch;
 pub mod gateway;
 pub mod http;
 pub mod js;
+pub mod media;
 pub mod modern;
 pub mod net;
 pub mod oauth;
