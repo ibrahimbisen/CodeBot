@@ -95,11 +95,12 @@ import type { ServerMemoryLimitOptions } from "./ServerMemoryLimitSetting";
 import type { ServerMemoryReviewOptions } from "./ServerMemoryReviewSetting";
 import { createServerMemorySection } from "./ServerMemorySection";
 import { createServerOwnerTransferSection, type OwnerTransferCalls } from "./ServerOwnerTransferSection";
+import type { ServerPeerMessagesOptions } from "./ServerPeerMessagesSetting";
 import { type ServerPersonalityOptions, ServerPersonalitySetting } from "./ServerPersonalitySetting";
 import type { ServerProjectScaffoldOptions } from "./ServerProjectScaffoldSetting";
 import { createServerRolesSection, type ServerAgentAccessOptions } from "./ServerRolesSection";
 import { type ServerRoutineFeedOptions, ServerRoutineFeedPanel } from "./ServerRoutineFeedPanel";
-import { ServerSharingPanel } from "./ServerSharingPanel";
+import { type ServerSharingOptions, ServerSharingPanel } from "./ServerSharingPanel";
 import type { ServerSignalHomeOptions } from "./ServerSignalHomeSetting";
 import type { ServerSkillLearningOptions } from "./ServerSkillLearningSetting";
 import type { ServerTimezoneOptions } from "./ServerTimezoneSetting";
@@ -150,6 +151,9 @@ export interface ServerSettingsModalProps {
   hostTimezone?: ServerTimezoneOptions | undefined;
   hostVoiceModel?: ServerVoiceModelOptions | undefined;
   hostSignalHome?: ServerSignalHomeOptions | undefined;
+  peerMessages?: ServerPeerMessagesOptions | undefined;
+  computerChoiceShown?: boolean | undefined;
+  sharing?: ServerSharingOptions | undefined;
   hostTurnLimits?: ServerTurnLimitsOptions | undefined;
   hostPersonality?: ServerPersonalityOptions | undefined;
   hostMemoryLimit?: ServerMemoryLimitOptions | undefined;
@@ -838,7 +842,9 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
         <Show when={sharingAvailable()}>
           <Tabs.Content value="sharing" class="settings-modal-tab-panel server-settings-panel" data-tab="sharing">
             <ServerSharingPanel
+              options={props.sharing}
               serverId={props.server.id}
+              serverName={props.server.name}
               admin={sharingAdmin()}
               disabled={Boolean(busy())}
               menuMount={modalElement()}

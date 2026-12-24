@@ -816,6 +816,8 @@ function ServerSettings() {
           hostTimezone={{}}
           hostVoiceModel={{}}
           hostSignalHome={{}}
+          peerMessages={{}}
+          computerChoiceShown={servers().filter((entry) => !entry.hidden).length > 1}
           hostTurnLimits={{}}
           hostPersonality={{}}
           hostMemoryLimit={{}}

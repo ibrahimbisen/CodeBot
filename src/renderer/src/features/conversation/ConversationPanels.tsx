@@ -39,7 +39,7 @@ import {
   saveSidePanelWidth,
 } from "../../components/side-panel-width";
 import { deviceQuoteShortcut } from "../../send-shortcut-preference";
-import { useAdvancedFeatures } from "../advanced/advanced-features-context";
+import { useFeatureSwitches } from "../advanced/feature-switches-context";
 import { type AgentTemplatePublishCalls, agentTemplatesPort } from "../agent-templates/agent-templates-port";
 import { createPublishAgent } from "../agent-templates/PublishAgent";
 import { desktopBrowserProfileCalls } from "../browser/browser-profiles-port";
@@ -187,7 +187,7 @@ function VoiceConversation(paneProps: VoicePillPresence & { kind: VoiceConversat
 
 export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLButtonElement) => void) | undefined }) {
   const controller = useConversationController();
-  const advanced = useAdvancedFeatures();
+  const advanced = useFeatureSwitches();
   const bubbleStyle = useChatBubbleStyle();
   const {
     agentReady,
