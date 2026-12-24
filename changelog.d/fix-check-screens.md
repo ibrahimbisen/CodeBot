@@ -95,3 +95,7 @@
 - Times have the same form everywhere, for example "7:16 AM".
 - The text in the fields of windows has the size of the other text, and the model of a project looks like the other
   fields.
+- The window that helps when CodeBot does not open, and the window that shows while CodeBot takes over the data of an
+  older version, open again. Before, only a message box came, or nothing. It also says when your data file is damaged.
+- The mark of the chosen AI provider in the first setup is easy to see.
+- The "Blank canvas" card of a new workflow has its picture again, and the templates show times as the rest of the app.

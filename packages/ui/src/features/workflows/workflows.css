@@ -1069,6 +1069,7 @@
 
 .wfn-start-thumb {
   display: grid;
+  width: 100%;
   place-items: center;
   aspect-ratio: 240 / 100;
   border-radius: var(--codebot-radius-md);
