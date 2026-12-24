@@ -472,6 +472,15 @@ async fn two_computers_and_a_phone_share_a_private_chat() {
     w.local("agent:channels:set-people", json!({ "channelId": "g1", "revision": rev, "people": [{ "memberId": owner }, { "memberId": brother }, { "memberId": dave }] })).await.expect("carol leaves again");
     w.send("brother", "g1", "after", "welcome dave", json!({})).await;
     assert_eq!(texts(&w.page("dave", "g1").await.1), vec!["welcome dave"]);
+    // A person deletes their own message from their computer, and not the message of another person.
+    let message = w.page("dave", "g1").await.1["messages"][0]["id"].clone();
+    let delete = json!({ "channelId": "g1", "messageId": message });
+    let (status, body) = w.call("dave", "POST", "/v1/channels/messages/delete", Some(delete.clone())).await;
+    assert_eq!(status, 403, "{body}");
+    let (status, body) = w.call("brother", "POST", "/v1/channels/messages/delete", Some(delete)).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!texts(&w.page("dave", "g1").await.1).contains(&"welcome dave".to_string()));
+    w.send("brother", "g1", "after-2", "welcome dave", json!({})).await;
     assert!(peers["dave"].events("channel-typing").iter().all(|event| event["typing"] == json!(false)), "dave heard no typing from before he joined");
 
     // Remove the brother: the chat leaves his list, his page, his sends and his typing, and he hears it once.
@@ -505,6 +514,10 @@ async fn two_computers_and_a_phone_share_a_private_chat() {
     assert!(w.local("agent:channels:set-people", json!({ "channelId": "g1", "revision": rev, "people": [{ "memberId": "ghost" }] })).await.is_err());
     let (status, _) = w.call("owner", "POST", "/v1/channels/people/set", Some(json!({ "channelId": "g1", "revision": rev, "people": [{ "memberId": "ghost" }] }))).await;
     assert_eq!(status, 400);
+    // A person of the chat who is no longer a member of the server does not stop the other changes of the people.
+    w.team.members.lock().unwrap().retain(|member| member["id"] != json!(dave));
+    let without_dave_as_member = json!({ "channelId": "g1", "revision": rev, "people": [{ "memberId": owner }, { "memberId": dave }, { "memberId": carol }] });
+    w.local("agent:channels:set-people", without_dave_as_member).await.expect("carol joins while dave is still listed");
     let with_agent = json!({ "name": "With Max", "title": "", "instructions": "", "members": [{ "agentId": "max" }], "leadAgentId": "max", "people": [{ "memberId": brother }], "talk": "people" });
     w.local_command(json!({ "type": "save", "operationId": "s9", "channelId": "g9", "draft": with_agent })).await.expect("a chat with an agent");
     let caller = Caller { id: brother.clone(), name: None, sender: None, role: TeamRole::Member, from_chrome: false };

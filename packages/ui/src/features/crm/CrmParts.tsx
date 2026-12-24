@@ -655,6 +655,7 @@ function PaymentActions(props: { crm: CrmViewModel; payment: CrmPayment; inPanel
             </Show>
             <Show when={!props.inPanel}>
               <DropdownMenu.Item onSelect={() => props.crm.select(props.payment.customerId)}>
+                <UserRound aria-hidden="true" />
                 {t("crm.payment.openCustomer")}
               </DropdownMenu.Item>
             </Show>

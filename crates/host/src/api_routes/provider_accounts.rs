@@ -12,15 +12,18 @@ use crate::texts::text;
 
 pub const PROVIDER_ACCOUNTS_CAPABILITY: &str = "provider-accounts-v1";
 pub const PROVIDER_ACCOUNT_POOL_CAPABILITY: &str = "provider-account-pool-v1";
+/// The pool routes also take and give the order of the accounts.
+pub const PROVIDER_ACCOUNT_ORDER_CAPABILITY: &str = "provider-account-order-v1";
 pub const PROVIDER_ACCOUNT_CODE_CAPABILITY: &str = "provider-account-code-v1";
 pub const PROVIDER_MANY_ACCOUNTS_CAPABILITY: &str = "provider-many-accounts-v1";
 pub const PROVIDER_ACCOUNT_MODELS_CAPABILITY: &str = "provider-account-models-v1";
 pub const PROVIDER_ACCOUNT_KEYS_CAPABILITY: &str = "provider-account-keys-v1";
 pub const LIVE_VOICE_ACCOUNT_CAPABILITY: &str = "live-voice-account-v1";
 pub const PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY: &str = "provider-account-usage-details-v1";
-pub const CAPABILITIES: [&str; 7] = [
+pub const CAPABILITIES: [&str; 8] = [
     PROVIDER_ACCOUNTS_CAPABILITY,
     PROVIDER_ACCOUNT_POOL_CAPABILITY,
+    PROVIDER_ACCOUNT_ORDER_CAPABILITY,
     PROVIDER_ACCOUNT_CODE_CAPABILITY,
     PROVIDER_MANY_ACCOUNTS_CAPABILITY,
     PROVIDER_ACCOUNT_MODELS_CAPABILITY,
@@ -67,7 +70,13 @@ pub trait TeamProviderAccounts: Send + Sync {
     fn rename(&self, provider: &str, account_id: &str, label: Option<&str>) -> BoxFuture<'static, Result<(), ServiceFailure>>;
     fn remove(&self, provider: &str, account_id: &str) -> BoxFuture<'static, Result<(), ServiceFailure>>;
     fn set_agent_account(&self, agent_id: &str, account_id: Option<&str>) -> BoxFuture<'static, Result<(), ServiceFailure>>;
-    fn set_pool(&self, provider: &str, enabled: bool, left_out: Vec<String>) -> BoxFuture<'static, Result<(), ServiceFailure>>;
+    fn set_pool(
+        &self,
+        provider: &str,
+        enabled: bool,
+        left_out: Vec<String>,
+        order: Option<Vec<String>>,
+    ) -> BoxFuture<'static, Result<(), ServiceFailure>>;
     fn start_code(&self, provider: &str, account_id: Option<&str>) -> BoxFuture<'static, Result<Value, ServiceFailure>>;
     fn submit_code(&self, provider: &str, account_id: &str, code: &str) -> BoxFuture<'static, Result<(), ServiceFailure>>;
     fn code_status(&self, provider: &str, account_id: &str) -> BoxFuture<'static, Result<Value, ServiceFailure>>;
@@ -338,11 +347,17 @@ pub async fn route_provider_accounts(
                         .filter(|row| row.get("accounts").is_some())
                         .filter_map(|row| {
                             let pool = row.get("accountPool")?;
-                            Some(json!({
+                            let mut wire = json!({
                                 "provider": row.get("id").cloned().unwrap_or(Value::Null),
                                 "leftOut": pool.get("leftOut").cloned().unwrap_or(json!([])),
                                 "inUse": pool.get("inUse").cloned().unwrap_or(Value::Null),
-                            }))
+                            });
+                            for key in ["order", "ask"] {
+                                if let Some(value) = pool.get(key) {
+                                    wire[key] = value.clone();
+                                }
+                            }
+                            Some(wire)
                         })
                         .collect()
                 })
@@ -358,7 +373,11 @@ pub async fn route_provider_accounts(
                 .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default();
             let enabled = body.get("enabled") == Some(&Value::Bool(true));
-            accounts.set_pool(&provider, enabled, left_out).await.map_err(ServiceFailure::into_http)?;
+            let order: Option<Vec<String>> = body
+                .get("order")
+                .and_then(Value::as_array)
+                .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect());
+            accounts.set_pool(&provider, enabled, left_out, order).await.map_err(ServiceFailure::into_http)?;
             ok()
         }
         CODE_START => {

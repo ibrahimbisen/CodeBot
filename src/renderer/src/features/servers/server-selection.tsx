@@ -2,6 +2,7 @@ import type {
   AddedAgent,
   AgentProviderId,
   NotificationOpenedEvent,
+  ServerAttentionChat,
   ServerSummary,
   WorkflowNotificationOpenedEvent,
 } from "@codebot/contracts/ipc";
@@ -161,6 +162,14 @@ const ServerSelection = createSimpleContext({
       setPendingAgentSelection(event.agentId);
     }
 
+    function openServerChat(serverId: string, chat: ServerAttentionChat): void {
+      const target =
+        chat.kind === "channel"
+          ? { serverId, agentId: chat.id, threadId: null, channelId: chat.id }
+          : { serverId, agentId: chat.id, threadId: null };
+      void openNotifiedAgent(target).catch(reportNotificationFailed);
+    }
+
     onSettled(() =>
       serversPort().notifications.onOpened((event) => {
         void openNotifiedAgent(event).catch(reportNotificationFailed);
@@ -242,6 +251,7 @@ const ServerSelection = createSimpleContext({
 
     return {
       selectServer,
+      openServerChat,
       joinServer,
       createLocalServer,
       joinRemoteDuringSetup,

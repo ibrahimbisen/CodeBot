@@ -7,12 +7,16 @@
 use super::env::ToolEnv;
 use super::host_env::HostEnv;
 use crate::host::AgentHost;
-use codebot_app_services::{AgentBrowserCall, StepParser};
+use async_trait::async_trait;
+use codebot_app_services::{AgentBrowserCall, AgentCard, AgentCards, ServiceError, SiteMemories, StepParser};
+use codebot_catalog::memory::{SITE_MEMORY_LIMIT, memory_sites_for_host};
+use codebot_db::memory::AgentMemoryStore;
+use codebot_runtime::thread_lifecycle::provider::memory_enabled;
 use codebot_runtime::tools::ToolError;
 use codebot_runtime::tools::net::BoxFuture;
 use codebot_runtime::tools::net::browser::js::Js;
 use codebot_runtime::tools::net::browser::router::{
-    BrowserHostPort, BrowserToolsHost, ChannelBrowser, DynamicToolHooks, KnownAgent, TurnDelivery,
+    BrowserHostPort, BrowserToolsHost, CardVault, ChannelBrowser, DynamicToolHooks, KnownAgent, TurnDelivery,
 };
 use codebot_runtime::tools::net::browser::schema::{
     parse_browser_step, parse_browser_tool_call_json, repair_browser_tool_input_json,
@@ -150,6 +154,54 @@ fn failure(text: &str) -> Value {
     json!({ "success": false, "contentItems": [{ "type": "inputText", "text": codebot_runtime::redaction::redact_text(text) }] })
 }
 
+struct VaultCardsOfCall(Arc<dyn CardVault>);
+
+#[async_trait]
+impl AgentCards for VaultCardsOfCall {
+    fn card(&self, card_id: &str) -> Option<AgentCard> {
+        let card = self.0.secret(card_id)?;
+        let text = |key: &str| card[key].as_str().unwrap_or_default().to_string();
+        let number = |key: &str| card[key].as_u64().and_then(|value| u32::try_from(value).ok()).unwrap_or_default();
+        Some(AgentCard {
+            number: text("number"),
+            security_code: text("securityCode"),
+            exp_month: number("expMonth"),
+            exp_year: number("expYear"),
+            name_on_card: text("nameOnCard"),
+        })
+    }
+
+    fn approved(&self, card_id: &str, page: &str, frames: &[String]) -> bool {
+        self.0.approved(card_id, page, frames)
+    }
+
+    async fn approve(&self, card_id: &str, page: &str, frames: &[String]) -> Result<bool, ServiceError> {
+        self.0.approve(card_id, page, frames).await.map_err(|error| ServiceError::new(error.message()))
+    }
+}
+
+pub(crate) fn site_memories(host: &AgentHost, agent_id: &str, hostname: &str) -> Vec<Value> {
+    let agent = host.store().ok().and_then(|store| store.get(agent_id)).map(Value::Object);
+    if !agent.is_some_and(|agent| memory_enabled(&agent)) {
+        return Vec::new();
+    }
+    let sites = memory_sites_for_host(hostname);
+    let found = host.with_db(|db| AgentMemoryStore::new(db).list_for_sites(agent_id, &sites, SITE_MEMORY_LIMIT));
+    match found {
+        Ok(Ok(memories)) => memories
+            .into_iter()
+            .filter_map(|memory| {
+                let text = codebot_runtime::redaction::redact_secrets(&memory.text);
+                Some(json!({ "id": memory.id, "site": memory.site?, "text": text }))
+            })
+            .collect(),
+        _ => {
+            tracing::warn!("Unable to read the memories of a website.");
+            Vec::new()
+        }
+    }
+}
+
 /// The browser of the app (`BrowserHost`), through [`codebot_app_services::AppServices::browser`].
 pub struct AppBrowserPort {
     host: Arc<AgentHost>,
@@ -160,8 +212,14 @@ impl AppBrowserPort {
         Self { host: Arc::clone(host) }
     }
 
+    fn site_memories(&self, params: &Value) -> Option<SiteMemories> {
+        let agent_id = params.get("ownerAgentId").and_then(Value::as_str)?.to_string();
+        let host = Arc::downgrade(&self.host);
+        Some(Arc::new(move |hostname| host.upgrade().map(|host| site_memories(&host, &agent_id, hostname)).unwrap_or_default()))
+    }
+
     /// The tool in the app's browser, with the arguments already repaired.
-    async fn run_tool(&self, params: &Value, tool: String, arguments: Value) -> Result<Value, ToolError> {
+    async fn run_tool(&self, params: &Value, tool: String, arguments: Value, cards: Option<Arc<dyn CardVault>>) -> Result<Value, ToolError> {
         let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
         // `parseBrowserToolCall` fails inside the operation: the TS host answers its error as a failed result.
         let parsed = match parse_browser_tool_call_json(&tool, &arguments) {
@@ -175,6 +233,8 @@ impl AppBrowserPort {
             turn_id: text("turnId"),
             owner_agent_id: params.get("ownerAgentId").and_then(Value::as_str).map(str::to_string),
             parse_step: step_parser(),
+            cards: cards.map(|cards| Arc::new(VaultCardsOfCall(cards)) as Arc<dyn AgentCards>),
+            site_memories: self.site_memories(params),
         };
         let browser = self.host.services().browser();
         match browser.handle_dynamic_tool(call).await {
@@ -213,12 +273,12 @@ impl BrowserHostPort for AppBrowserPort {
     fn handle_dynamic_tool<'a>(
         &'a self,
         params: &'a Value,
-        _hooks: DynamicToolHooks,
+        hooks: DynamicToolHooks,
     ) -> BoxFuture<'a, Result<Value, ToolError>> {
         Box::pin(async move {
             let tool = params.get("tool").and_then(Value::as_str).unwrap_or_default().to_string();
             let arguments = repair_browser_tool_input_json(&tool, params.get("arguments").unwrap_or(&Value::Null));
-            self.run_tool(params, tool, arguments).await
+            self.run_tool(params, tool, arguments, hooks.card_vault).await
         })
     }
 
@@ -262,7 +322,7 @@ impl BrowserHostPort for AppBrowserPort {
             };
             let mut arguments = arguments;
             arguments["paths"] = json!(resolved);
-            self.run_tool(params, "upload_files".to_string(), arguments).await
+            self.run_tool(params, "upload_files".to_string(), arguments, None).await
         })
     }
 }

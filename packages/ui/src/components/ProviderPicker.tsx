@@ -28,6 +28,7 @@ import {
   UserRoundPlus,
   X,
 } from "@codebot/ui";
+import { copyText } from "@codebot/ui/clipboard";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, createStore, createUniqueId, For, Show } from "solid-js";
 import { useText } from "../text";
@@ -705,9 +706,7 @@ export function ProviderPicker(props: ProviderPickerProps) {
                                 </DropdownMenu.Item>
                               </Show>
                               <Show when={diagnosticsOffered()}>
-                                <DropdownMenu.Item
-                                  onSelect={() => void navigator.clipboard.writeText(option().diagnostics ?? "")}
-                                >
+                                <DropdownMenu.Item onSelect={() => void copyText(option().diagnostics ?? "")}>
                                   <Copy aria-hidden="true" />
                                   {t("provider.action.copyDiagnostics")}
                                 </DropdownMenu.Item>
@@ -756,6 +755,7 @@ export function ProviderPicker(props: ProviderPickerProps) {
                             actions={actions()}
                             disabled={props.disabled}
                             menuMount={props.menuMount}
+                            pool={option().accountPool}
                           />
                         )}
                       </Show>

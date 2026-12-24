@@ -49,9 +49,35 @@
 - The Browser tab shows a page while it still loads. Before, it said "Connecting to the page" until the end.
 - When a page asks if you want to leave it, the question has a text.
 - The size of a file and other small texts in your own messages are easy to read.
+- An agent can remove a skill again. Before, it always got an error.
+- An agent that makes a project with agents that you already have now puts these agents in the project, and it gets
+  the number of the project for its next steps. Before, the agents stayed where they were and nobody said so.
 - In a narrow chat, the row of a waiting agent answer no longer writes its texts over each other.
 - "Show all" no longer appears below a text that is already complete.
 - The text of small buttons has its small size again, for example in the CRM, the Library, the Marketplace and
   My computers.
-- You can drag files from the Finder into a chat again, files into a page of the browser, and folders into the folders
-  of an agent. Before, the app showed an error.
+- You can drag files from the Finder into a chat again, also into a side chat and a workflow, files into a page of the
+  browser, and folders into the folders of an agent. Before, the app showed an error or took an empty file.
+- A file of more than about 12 MB that you add to a chat with the + button gets in. Before, the app said that the
+  frame was too large.
+- A voice recording of more than about six minutes becomes text. Before, the app lost it with an error.
+- The display stays on while an agent uses your computer. Before, it went off and the agent stopped.
+- An agent that you make for a chat app stands in the "Integrations" section of the sidebar again.
+- The routines of a group chat open again on a computer that you connect to: you can see, change, run and delete them,
+  and a webhook starts them.
+- The Dock icon has the color that you choose under "Logo color".
+- Agents and the app work behind a company network or a virus scanner that checks secure connections with its own
+  certificate. Before, chat apps, downloads, servers and some agent programs did not connect there.
+- The command line tool `codebot-cli` is in the app again.
+- An agent that reads a video without captions gets the text of its sound.
+- When your data does not open, for example because a newer version of CodeBot saved it, a window tells you why and what
+  you can do. Before, the app stopped without a message.
+- When you add a file that is too large with the + button, the app says so at once. Before, it read the complete file
+  and then showed "Invalid attachment data."
+- The lists of choices on web pages open in the Browser tab. Before, a click did nothing, and Enter could send the form.
+- Buttons on web pages that ask for a file open the file window, also in a part of another site, and you can drop files
+  on pages that have only a drop area.
+- The color that you choose for a project shows on its folder in the chat list.
+- The people of a project no longer show an error on a computer whose server is not set up.
+- The name of a file in a message is only cut when it is too long.
+- A local address such as `localhost:3000` opens in the Browser tab when you type it without `http://`.

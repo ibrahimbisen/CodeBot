@@ -1158,6 +1158,20 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         })
                         .await
                 }
+                "agent:delete-conversation-message" => {
+                    use codebot_agent_host::reads::message_deletion;
+                    let parsed = input(message_deletion::parse(&payload))?;
+                    let delete_any = payload["deleteAny"] == Value::Bool(true);
+                    self.host
+                        .run(move |host| async move {
+                            let access = message_deletion::Access { member_id: Some(&member_id), delete_any };
+                            message_deletion::delete_conversation_message(&host, &parsed, access)
+                                .await
+                                .map(|()| Value::Null)
+                                .map_err(message_deletion::Failure::into_error)
+                        })
+                        .await
+                }
                 "agent:respond-to-prompt" => {
                     let parsed = input(attention::parse_prompt_response(&payload))?;
                     self.host
@@ -1308,9 +1322,10 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                 "delete-message" => {
                     let channel_id = payload["channelId"].as_str().unwrap_or_default().to_string();
                     let message_id = payload["messageId"].as_str().unwrap_or_default().to_string();
+                    let delete_any = payload["deleteAny"] == Value::Bool(true);
                     self.host
                         .run(move |host| async move {
-                            codebot_agent_host::channels::commands::delete_message(&host, &channel_id, &message_id, Some(member_id), false).await.map(|()| Value::Null)
+                            codebot_agent_host::channels::commands::delete_message(&host, &channel_id, &message_id, Some(member_id), delete_any).await.map(|()| Value::Null)
                         })
                         .await
                 }
@@ -2328,11 +2343,17 @@ impl codebot_host::api_routes::provider_accounts::TeamProviderAccounts for HostP
         Box::pin(async move { services.agents().update_agent(input, None, false).await.map(drop).map_err(account_failure) })
     }
 
-    fn set_pool(&self, provider: &str, enabled: bool, left_out: Vec<String>) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+    fn set_pool(
+        &self,
+        provider: &str,
+        enabled: bool,
+        left_out: Vec<String>,
+        order: Option<Vec<String>>,
+    ) -> BoxFuture<'static, Result<(), ServiceFailure>> {
         let services = self.0.clone();
         let provider = provider.to_owned();
         Box::pin(async move {
-            services.agents().set_provider_account_pool(&provider, enabled, left_out).await.map(drop).map_err(account_failure)
+            services.agents().set_provider_account_pool(&provider, enabled, left_out, order).await.map(drop).map_err(account_failure)
         })
     }
 

@@ -193,6 +193,18 @@ pub trait RemoteServers: Send + Sync {
         not_found()
     }
 
+    /// The picture of an agent or of a group chat of a joined computer: `PUT` of the image to `route`, or `DELETE`
+    /// without one. The answer is the changed agent or chat.
+    async fn set_picture(
+        &self,
+        server_id: &str,
+        route: &str,
+        params: &[(&str, &str)],
+        image: Option<(String, Vec<u8>)>,
+    ) -> Result<Value, ServiceError> {
+        not_found()
+    }
+
     /// `downloadSharedFile(sharedPath, serverId?, maxBytes?): { bytes, name }` as `(bytes, name)`.
     async fn download_shared_file(
         &self,

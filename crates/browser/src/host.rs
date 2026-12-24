@@ -184,6 +184,10 @@ fn target(p: &Value) -> Res<Target> {
     }
 }
 
+fn texts(list: &Value) -> Vec<String> {
+    list.as_array().into_iter().flatten().filter_map(|text| text.as_str().map(String::from)).collect()
+}
+
 fn button(p: &Value) -> Button {
     match p["button"].as_str() {
         Some("right") => Button::Right,
@@ -608,12 +612,16 @@ impl Host {
                     BrowserEvent::TabNavigated { target_id } => ("tab.navigated", json!({"tabId": target_id})),
                     BrowserEvent::DialogOpened { target_id, dialog } => ("dialog.opened", json!({"tabId": target_id, "type": dialog.kind, "message": dialog.message, "defaultPrompt": dialog.default_prompt})),
                     BrowserEvent::DialogClosed { target_id, accepted } => ("dialog.closed", json!({"tabId": target_id, "accepted": accepted})),
-                    BrowserEvent::Download(d) => ("download", json!({"guid": d.guid, "url": d.url, "filename": d.suggested_filename, "state": d.state, "received": d.received, "total": d.total, "path": d.path})),
+                    BrowserEvent::Download(d) => ("download", json!({"guid": d.guid, "frameId": d.frame_id, "url": d.url, "filename": d.suggested_filename, "state": d.state, "received": d.received, "total": d.total, "path": d.path})),
                     BrowserEvent::Cursor { target_id, cursor } => ("cursor", json!({"tabId": target_id, "cursor": cursor})),
                     BrowserEvent::SecretBlocked { target_id } => ("secret.blocked", json!({"tabId": target_id})),
                     BrowserEvent::HttpSignIn { target_id, challenge } => (
                         "tab.httpSignIn",
                         json!({"tabId": target_id, "url": challenge.url, "origin": challenge.origin, "scheme": challenge.scheme, "realm": challenge.realm, "refused": challenge.refused}),
+                    ),
+                    BrowserEvent::FileChooser { target_id, session, input, multiple, accept } => (
+                        "file.chooser",
+                        json!({"tabId": target_id, "session": session, "input": input, "multiple": multiple, "accept": accept}),
                     ),
                     // The host reports the end of the browser itself (`stop_browser_parts`, with the reason).
                     BrowserEvent::Exited => continue,
@@ -959,6 +967,12 @@ impl Host {
                 let t = self.tab(&p).await?;
                 Ok(json!({"url": t.url().await?, "title": t.title().await?}))
             } }).await,
+            "pageStatus" => arm(move || async move { {
+                let t = self.tab(&p).await?;
+                let (title, url) = (t.title().await?, t.url().await?);
+                let title: String = title.chars().take(500).collect();
+                Ok(json!({"title": t.scrub().text(&title), "url": t.scrub().text(&url), "revision": t.last_revision()}))
+            } }).await,
             "eval" => arm(move || async move { Ok(json!({"value": self.tab(&p).await?.eval(need(&p, "expression")?).await?})) }).await,
             // TS `evaluate`: options `awaitPromise`, `timeoutMs`, `undefinedAsNull`, `maxBytes`, `overflowNote`; TS failure texts.
             "evaluate" => arm(move || async move { {
@@ -977,6 +991,7 @@ impl Host {
                 let mut sn = t.scrub().snapshot(&sn)?;
                 snapshot::bound_serialized(&mut sn)?;
                 let mut out = sn.to_json();
+                out["revision"] = json!(t.last_revision());
                 // TS `pageStatus` next to the snapshot, so the caller needs no second call.
                 let (url, title) = (t.url().await.unwrap_or_default(), t.title().await.unwrap_or_default());
                 out["url"] = json!(t.scrub().text(&url));
@@ -1044,8 +1059,25 @@ impl Host {
                 Ok(json!({"ok": true}))
             } }).await,
             "scrubText" => arm(move || async move { Ok(json!({"text": self.tab(&p).await?.scrub().text(need(&p, "text")?)})) }).await,
+            "scrubTexts" => arm(move || async move { {
+                let mut texts = p["texts"].clone();
+                self.tab(&p).await?.scrub().value(&mut texts);
+                Ok(json!({"texts": texts}))
+            } }).await,
             "paneInput" => arm(move || async move { {
-                self.tab(&p).await?.pane_input(&crate::pane::PaneInput::parse(&p["input"])?).await?;
+                let (tab, input) = (self.tab(&p).await?, crate::pane::PaneInput::parse(&p["input"])?);
+                if p["picksFiles"] == json!(true) {
+                    tab.expect_file_chooser(&input).await;
+                }
+                tab.pane_input(&input).await?;
+                Ok(json!({"ok": true}))
+            } }).await,
+            "chooseFiles" => arm(move || async move { {
+                self.tab(&p).await?.choose_files(need(&p, "session")?, need(&p, "input")?, &texts(&p["paths"])).await?;
+                Ok(json!({"ok": true}))
+            } }).await,
+            "dropFiles" => arm(move || async move { {
+                self.tab(&p).await?.drop_files(p["x"].as_f64().unwrap_or(0.0), p["y"].as_f64().unwrap_or(0.0), &texts(&p["paths"])).await?;
                 Ok(json!({"ok": true}))
             } }).await,
             "clickTargetAt" => arm(move || async move { {
@@ -1059,8 +1091,7 @@ impl Host {
                 Ok(outcome(self.tab(&p).await?.drag_targets(&from, &to).await?))
             } }).await,
             "uploadFiles" => arm(move || async move { {
-                let paths: Vec<String> = p["paths"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
-                self.tab(&p).await?.upload_target(&target(&p)?, &paths).await?;
+                self.tab(&p).await?.upload_target(&target(&p)?, &texts(&p["paths"])).await?;
                 Ok(json!({"ok": true}))
             } }).await,
             "nodeCall" => arm(move || async move { {
@@ -1156,10 +1187,12 @@ impl Host {
                 self.tab(&p).await?.handle_dialog(p["accept"] != json!(false), p["promptText"].as_str()).await?;
                 Ok(json!({"ok": true}))
             } }).await,
+            "inputEnd" => arm(move || async move { Ok(json!({"ended": self.tab(&p).await?.inputs_end(timeout(&p)).await})) }).await,
             "screenshot" => arm(move || async move { {
                 let fmt = if p["format"] == "png" { ImageFormat::Png } else { ImageFormat::Jpeg(p["quality"].as_u64().unwrap_or(70).clamp(1, 100) as u8) };
                 let t = self.tab(&p).await?;
                 let bytes = match Target::from_params(&p, "target")? {
+                    target if p["fit"] == json!(true) => t.screenshot_fit(target.as_ref()).await?,
                     Some(tg) => t.screenshot_target(fmt, &tg).await?,
                     None => t.screenshot(fmt, p["fullPage"] == json!(true)).await?,
                 };
@@ -1167,6 +1200,10 @@ impl Host {
             } }).await,
             "viewport" => arm(move || async move { {
                 self.tab(&p).await?.set_viewport(p["width"].as_u64().unwrap_or(1280) as u32, p["height"].as_u64().unwrap_or(800) as u32, p["scale"].as_f64().unwrap_or(1.0), false).await?;
+                Ok(json!({"ok": true}))
+            } }).await,
+            "media" => arm(move || async move { {
+                self.tab(&p).await?.set_media(p["colorScheme"].as_str(), p["reducedMotion"] == json!(true)).await?;
                 Ok(json!({"ok": true}))
             } }).await,
             "screencastStart" => arm(move || async move { {

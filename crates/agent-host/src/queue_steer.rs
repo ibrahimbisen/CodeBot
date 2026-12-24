@@ -9,9 +9,7 @@
 //!
 //! The ports that the drain scheduler also asks (`tasks.taskReport`, `mailbox.*`, `deliveryContent.deliveryPromptInput`,
 //! `hooks.*`, `providers.configRevision`) are answered by the same `drain` port answers as the delivery start, so a
-//! steered message reads the same sources as a started one. Not the same as TypeScript:
-//! - The routine ports (`routines.*`) have no answer in the host yet (REV-BD): a routine delivery reads as one with no
-//!   run (`null`, `[]`, `false`).
+//! steered message reads the same sources as a started one.
 //!
 //! Owner: AGENT-ROWS-2.
 use crate::error::{AgentError, AgentResult};
@@ -229,8 +227,8 @@ impl SteerPorts for HostQueuePorts<'_> {
         self.host.mailbox().with(|m| m.mark_steering(delivery_id, turn_id)).map_err(|error| error.message)
     }
 
-    fn run_for_delivery(&mut self, _delivery_id: &str) -> Value {
-        Value::Null // `routines.runForDelivery`: no routine part in the host yet
+    fn run_for_delivery(&mut self, delivery_id: &str) -> Value {
+        read(self.host, "routines.runForDelivery", vec![json!(delivery_id)])
     }
 
     fn find_deliveries_by_turn(&mut self, agent_id: &str, turn_id: &str) -> Vec<Value> {
@@ -245,28 +243,28 @@ impl SteerPorts for HostQueuePorts<'_> {
         self.host.store().map(|store| store.list().into_iter().map(Value::Object).collect()).unwrap_or_default()
     }
 
-    fn linked_run_for_delivery(&mut self, _delivery_id: &str) -> Value {
-        Value::Null
+    fn linked_run_for_delivery(&mut self, delivery_id: &str) -> Value {
+        read(self.host, "routines.linkedRunForDelivery", vec![json!(delivery_id)])
     }
 
-    fn skipped_before(&mut self, _run: &Value) -> Value {
-        Value::Null
+    fn skipped_before(&mut self, run: &Value) -> Value {
+        read(self.host, "routines.skippedBefore", vec![run.clone()])
     }
 
-    fn workflow_run_source(&mut self, _delivery_id: &str) -> Value {
-        Value::Null
+    fn workflow_run_source(&mut self, delivery_id: &str) -> Value {
+        read(self.host, "routines.workflowRunSource", vec![json!(delivery_id)])
     }
 
-    fn woken_waits(&mut self, _delivery_id: &str) -> Value {
-        json!([])
+    fn woken_waits(&mut self, delivery_id: &str) -> Value {
+        Value::Array(read(self.host, "routines.wokenWaits", vec![json!(delivery_id)]).as_array().cloned().unwrap_or_default())
     }
 
-    fn continues_wait(&mut self, _delivery_id: &str) -> bool {
-        false
+    fn continues_wait(&mut self, delivery_id: &str) -> bool {
+        flag(self.host, "routines.continuesWait", vec![json!(delivery_id)])
     }
 
-    fn timezone_for_delivery(&mut self, _delivery_id: &str) -> Value {
-        Value::Null
+    fn timezone_for_delivery(&mut self, delivery_id: &str) -> Value {
+        read(self.host, "routines.timezoneForDelivery", vec![json!(delivery_id)])
     }
 
     /// `drain.answeredRoutine(delivery)`.

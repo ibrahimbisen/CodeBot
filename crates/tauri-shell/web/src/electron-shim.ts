@@ -148,11 +148,11 @@ async function invokeVelmSaveFile(input: unknown): Promise<VelmFileSaved> {
 
 /** The app call of pasted and dropped file bytes (`IPC_ENDPOINTS.agentAttachments.importAttachmentData`). */
 const IMPORT_ATTACHMENT_DATA = "agent:import-attachment-data";
+const IMPORT_ATTACHMENTS = "agent:import-attachments";
 /**
  * Imports whose files hold more bytes than this go to the shell command `attachment_import_data`
- * (src/attachment_import.rs, `THRESHOLD_BYTES`): every app call reaches the core as one JSON frame of at most 16 MiB,
- * and bytes travel in it as base64, so a pasted picture of about 12 MiB or more failed ("The frame is ... bytes, over
- * the 16777216 byte limit."). Smaller imports stay one app call as before.
+ * (src/attachment_import.rs, `THRESHOLD_BYTES`): every app call reaches the core as one JSON frame, and bytes travel in
+ * it as base64, which is slow for a big file. Smaller imports stay one app call as before.
  */
 export const BIG_IMPORT_BYTES = 8 * 1024 * 1024;
 
@@ -162,10 +162,20 @@ interface ImportFile {
   bytes: Uint8Array;
 }
 
-/** `{serverId, payload: [{name, mimeType, bytes}]}` with more than [`BIG_IMPORT_BYTES`] of bytes; else `null`. */
+function importedData(payload: unknown): readonly unknown[] | null {
+  if (Array.isArray(payload)) return payload;
+  if (!isDynamicRecord(payload) || !Array.isArray(payload.paths) || payload.paths.length > 0) return null;
+  return Array.isArray(payload.data) ? payload.data : null;
+}
+
+/**
+ * `{serverId, payload: [{name, mimeType, bytes}]}` or `{serverId, payload: {paths: [], data: [...]}}` with more than
+ * [`BIG_IMPORT_BYTES`] of bytes; else `null`.
+ */
 function bigImport(input: unknown): { serverId: string; files: ImportFile[] } | null {
-  if (!isDynamicRecord(input) || typeof input.serverId !== "string" || !Array.isArray(input.payload)) return null;
-  const payload: readonly unknown[] = input.payload;
+  if (!isDynamicRecord(input) || typeof input.serverId !== "string") return null;
+  const payload = importedData(input.payload);
+  if (!payload) return null;
   const files: ImportFile[] = [];
   for (const item of payload) {
     if (
@@ -242,7 +252,7 @@ export const ipcRenderer = {
       tauri()
         .core.invoke("ipc_invoke", { channel, args: encodeBytes(args) })
         .then(decodeBytes);
-    const big = channel === IMPORT_ATTACHMENT_DATA ? bigImport(args[0]) : null;
+    const big = channel === IMPORT_ATTACHMENT_DATA || channel === IMPORT_ATTACHMENTS ? bigImport(args[0]) : null;
     const call =
       channel === VELM_SAVE_FILE
         ? invokeVelmSaveFile(args[0])

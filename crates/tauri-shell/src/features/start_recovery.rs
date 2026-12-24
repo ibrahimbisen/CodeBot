@@ -22,6 +22,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
+use codebot_db::schema::DbError;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
@@ -87,25 +88,45 @@ fn notice_text(notice: Option<Notice>) -> Option<&'static str> {
     }
 }
 
+#[derive(Clone, Debug)]
+pub enum Reason {
+    StartLoop,
+    NewerData,
+    Data(String),
+}
+
 /// What the recovery shows (`StartRecoveryOptions`).
 #[derive(Clone, Debug)]
 pub struct Request {
     pub summary: Summary,
     pub previous_release: Option<String>,
+    pub reason: Reason,
 }
 
 impl Request {
     /// The five buttons: the download is the previous version when one can open the data, else the latest.
     fn actions(&self) -> [Action; 5] {
         let download = if self.previous_release.is_some() { Action::PreviousVersion } else { Action::LatestVersion };
-        [Action::Retry, download, Action::ExportDiagnostics, Action::OpenDataFolder, Action::Quit]
+        let (first, second) = if matches!(self.reason, Reason::NewerData) { (download, Action::Retry) } else { (Action::Retry, download) };
+        [first, second, Action::ExportDiagnostics, Action::OpenDataFolder, Action::Quit]
+    }
+
+    fn title(&self) -> &'static str {
+        match self.reason {
+            Reason::StartLoop => text::RECOVERY_TITLE,
+            Reason::NewerData => text::NEWER_DATA_TITLE,
+            Reason::Data(_) => text::START_FAILED_TITLE,
+        }
     }
 
     /// `recoveryText`.
     fn text(&self) -> (String, &'static str) {
-        let body = text::recovery_body(&self.summary.app_version, self.summary.consecutive_failures);
         let hint = if self.previous_release.is_some() { text::RECOVERY_HINT } else { text::RECOVERY_HINT_LATEST };
-        (body, hint)
+        match &self.reason {
+            Reason::StartLoop => (text::recovery_body(&self.summary.app_version, self.summary.consecutive_failures), hint),
+            Reason::NewerData => (text::NEWER_DATA_BODY.replace("{version}", &self.summary.app_version), ""),
+            Reason::Data(message) => (text::START_FAILED_BODY.replace("{message}", message), hint),
+        }
     }
 }
 
@@ -144,9 +165,10 @@ pub fn recovery_page(request: &Request, notice: Option<Notice>) -> String {
     let slot = |name: &str| match name {
         "title" => text(text::RECOVERY_WINDOW_TITLE),
         "body_class" => if notice.is_some() { String::new() } else { " class=\"intro\"".to_owned() },
-        "heading" => text(text::RECOVERY_TITLE),
+        "heading" => text(request.title()),
         "body" => text(&body),
-        "hint" => text(hint),
+        "hint" if hint.is_empty() => String::new(),
+        "hint" => format!("<p class=\"muted\">{}</p>", text(hint)),
         "notice" => shown_notice.clone(),
         _ => links.clone(),
     };
@@ -191,7 +213,7 @@ p { margin: 0; }
 
 <h1>@@heading@@</h1>
 <p>@@body@@</p>
-<p class="muted">@@hint@@</p>
+@@hint@@
 @@notice@@
 <div class="actions">
 @@links@@
@@ -237,9 +259,26 @@ fn with_open<T>(work: impl FnOnce(&mut Open) -> T) -> Option<T> {
 pub fn gate(app: &AppHandle, go_on: impl FnOnce(&AppHandle) -> tauri::Result<()> + Send + 'static) -> tauri::Result<()> {
     let Some(summary) = start_attempts::in_loop() else { return go_on(app) };
     tracing::warn!("CodeBot {} is in a start loop. Showing the recovery window.", summary.app_version);
+    wait_for_choice(app, summary, Reason::StartLoop, Box::new(go_on))
+}
+
+pub fn data_did_not_open(app: &AppHandle, error: &DbError, go_on: impl FnOnce(&AppHandle) -> tauri::Result<()> + Send + 'static) -> tauri::Result<()> {
+    tracing::error!(%error, "the app data did not open");
+    let reason = if matches!(error, DbError::Newer { .. }) { Reason::NewerData } else { Reason::Data(error.to_string()) };
+    if matches!(reason, Reason::Data(_)) {
+        start_attempts::failed(start_attempts::Failure::Error);
+    }
+    let summary = start_attempts::summary().unwrap_or_else(|| Summary::of(&app.package_info().version.to_string()));
+    wait_for_choice(app, summary, reason, Box::new(go_on))
+}
+
+fn wait_for_choice(app: &AppHandle, summary: Summary, reason: Reason, go_on: GoOn) -> tauri::Result<()> {
     let data = crate::user_data_dir(app);
     let database_schema_version = start_attempts::read_database_schema_version(&data);
-    let previous_release = start_attempts::compatible_previous_release(&summary, database_schema_version, codebot_db::schema::latest_schema_version());
+    let previous_release = match reason {
+        Reason::NewerData => None,
+        _ => start_attempts::compatible_previous_release(&summary, database_schema_version, codebot_db::schema::latest_schema_version()),
+    };
     tracing::info!(
         "Recovery window: database schema {}, last good version {} (schema {}), offered release: {}.",
         database_schema_version.map_or("unknown".to_owned(), |version| version.to_string()),
@@ -247,9 +286,9 @@ pub fn gate(app: &AppHandle, go_on: impl FnOnce(&AppHandle) -> tauri::Result<()>
         summary.last_good_schema_version.map_or("unknown".to_owned(), |version| version.to_string()),
         previous_release.as_deref().unwrap_or("latest")
     );
-    let request = Request { summary, previous_release };
+    let request = Request { summary, previous_release, reason };
     *OPEN.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(Open { request: request.clone(), go_on: Some(Box::new(go_on)), settled: false, busy: false, shown: false, dialog_shown: false });
+        Some(Open { request: request.clone(), go_on: Some(go_on), settled: false, busy: false, shown: false, dialog_shown: false });
     if let Err(error) = open_window(app, &request) {
         show_dialog_instead(app, &format!("it did not open: {error}"));
         return Ok(());
@@ -284,6 +323,9 @@ pub fn present(app: &AppHandle) {
 
 fn open_window(app: &AppHandle, request: &Request) -> Result<(), String> {
     let url = url::Url::parse(&page_url(&recovery_page(request, None))).map_err(|error| error.to_string())?;
+    if let Some(window) = app.get_webview_window(LABEL) {
+        return window.navigate(url).map_err(|error| error.to_string());
+    }
     let navigation = app.clone();
     let loads = app.clone();
     let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
@@ -412,7 +454,9 @@ fn settle(app: &AppHandle, choice: Action) {
         if choice == Action::Quit {
             super::lifecycle::quit(&handle, "quit");
         }
-        if let Some(window) = handle.get_webview_window(LABEL) {
+        if !waiting()
+            && let Some(window) = handle.get_webview_window(LABEL)
+        {
             let _ = window.destroy();
         }
     });
@@ -455,12 +499,9 @@ fn run_recovery_dialog(app: &AppHandle, request: &Request) -> Action {
     let mut notice = None;
     loop {
         let (body, hint) = request.text();
-        let detail = match notice_text(notice) {
-            Some(shown) => format!("{body}\n\n{hint}\n\n{shown}"),
-            None => format!("{body}\n\n{hint}"),
-        };
+        let detail = [body.as_str(), hint, notice_text(notice).unwrap_or_default()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
         let labels: Vec<&'static str> = actions.iter().map(|action| action.label()).collect();
-        let action = match native_dialog::show(app, text::RECOVERY_WINDOW_TITLE, text::RECOVERY_TITLE, &detail, &labels) {
+        let action = match native_dialog::show(app, text::RECOVERY_WINDOW_TITLE, request.title(), &detail, &labels) {
             Ok(index) => actions.get(index).copied().unwrap_or(Action::Quit),
             Err(error) => {
                 tracing::error!("The recovery dialog failed: {error}");
@@ -810,6 +851,7 @@ mod tests {
                 previous_outcome: Outcome::Failed,
             },
             previous_release: previous_release.map(str::to_owned),
+            reason: Reason::StartLoop,
         }
     }
 
@@ -856,6 +898,22 @@ mod tests {
         for line in ["const ACTION_ORIGIN = \"https://codebot.invalid\";", "const WINDOW_SHOW_TIMEOUT_MS = 15_000;", "width: 520,", "height: 640,", "minWidth: 420,", "minHeight: 420,"] {
             assert!(source.contains(line), "{line}");
         }
+    }
+
+    #[test]
+    fn data_that_does_not_open_has_its_own_page() {
+        let newer = Request { reason: Reason::NewerData, ..request(None, 0) };
+        let page = recovery_page(&newer, None);
+        assert!(page.contains("<h1>Install the latest CodeBot</h1>"));
+        assert!(page.contains("this version (0.80.0) cannot open it"));
+        assert!(!page.contains("<p class=\"muted\">"));
+        assert_eq!(newer.actions()[..2], [Action::LatestVersion, Action::Retry]);
+        let damaged = Request { reason: Reason::Data("The <data> is damaged.".into()), ..request(Some("0.79.0"), 1) };
+        let page = recovery_page(&damaged, None);
+        assert!(page.contains("<h1>CodeBot couldn’t start</h1>"));
+        assert!(page.contains("<p>The &lt;data&gt; is damaged.<br><br>Your local data was not reset or overwritten."));
+        assert!(page.contains(text::RECOVERY_HINT));
+        assert_eq!(damaged.actions()[..2], [Action::Retry, Action::PreviousVersion]);
     }
 
     #[test]

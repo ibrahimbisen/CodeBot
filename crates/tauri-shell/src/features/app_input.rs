@@ -26,7 +26,7 @@ use std::sync::Mutex;
 
 use serde::Deserialize;
 use serde_json::Value;
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, Webview};
 
 use super::app_menu::{self, SizeStep};
 use super::keys::PageFocus;
@@ -35,6 +35,7 @@ use super::{clipboard, text};
 /// The channel of the script (shell only: it is not in the contract, and only app windows may call it).
 pub const CHANNEL: &str = "shell:app-input";
 const SCRIPT: &str = include_str!("app_input.js");
+const WRITE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// The menu item ids of the context menu off macOS (`context-item-<index>`).
 const ITEM_PREFIX: &str = "context-item-";
 /// `kMaxSuggestions` of Chromium's spell checker.
@@ -267,19 +268,33 @@ pub fn handle(app: &AppHandle, label: &str, value: &Value) -> Result<Value, Stri
             })
             .map_err(|error| error.to_string())?;
         }
+        "write-text" => {
+            let text = value.get("text").and_then(Value::as_str).ok_or("no text")?.to_owned();
+            let (sender, written) = std::sync::mpsc::channel();
+            app.run_on_main_thread(move || {
+                let _ = sender.send(clipboard::write_text(&text));
+            })
+            .map_err(|error| error.to_string())?;
+            let result = written.recv_timeout(WRITE_WAIT).map_err(|error| error.to_string())?;
+            return result.map(|()| Value::Bool(true)).map_err(|error| error.to_string());
+        }
         "clipboard-files" => return Ok(Value::from(clipboard::file_paths())),
         "terminal-paste" => {
-            let window = app.get_webview_window(label).ok_or("no window")?;
+            let window = app.get_webview(label).ok_or("no window")?;
             app.run_on_main_thread(move || edit(&window, EditAction::Paste)).map_err(|error| error.to_string())?;
         }
         "context-image" => {
             let Some(png) = value.get("data").and_then(Value::as_str).and_then(clipboard::png_of_data_url) else {
                 tracing::warn!("Copy Image: the page could not give the image (an image of another site)");
+                copy_failed(app, label);
                 return Ok(Value::Null);
             };
+            let handle = app.clone();
+            let label = label.to_owned();
             app.run_on_main_thread(move || {
                 if let Err(error) = clipboard::write_png(&png) {
                     tracing::warn!(%error, "Copy Image failed");
+                    copy_failed(&handle, &label);
                 }
             })
             .map_err(|error| error.to_string())?;
@@ -289,9 +304,15 @@ pub fn handle(app: &AppHandle, label: &str, value: &Value) -> Result<Value, Stri
     Ok(Value::Null)
 }
 
+fn copy_failed(app: &AppHandle, label: &str) {
+    if let Some(page) = app.get_webview(label) {
+        let _ = page.eval("window.dispatchEvent(new CustomEvent('codebot-copy-failed'))");
+    }
+}
+
 /// `Menu.buildFromTemplate(items).popup({ window })` (main thread).
 fn show(app: &AppHandle, label: &str, params: &Params) {
-    let Some(window) = app.get_webview_window(label) else { return };
+    let Some(window) = app.get_webview(label) else { return };
     let suggestions = spelling_suggestions(params);
     let items = context_menu_items(params, &suggestions, cfg!(target_os = "macos"));
     if items.is_empty() {
@@ -311,11 +332,12 @@ fn run_item(app: &AppHandle, index: usize) {
         let Some(item) = open.items.get(index) else { return };
         (open.window.clone(), open.link.clone(), item.clone())
     };
-    let Some(window) = app.get_webview_window(&label) else { return };
+    let Some(window) = app.get_webview(&label) else { return };
     match item {
         Item::CopyLink => {
             if let Err(error) = clipboard::write_text(&link) {
                 tracing::warn!(%error, "Copy Link failed");
+                copy_failed(app, &label);
             }
         }
         Item::CopyImage => {
@@ -352,14 +374,14 @@ fn spelling_suggestions(_params: &Params) -> Vec<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn popup(window: &WebviewWindow, items: &[Item]) -> tauri::Result<()> {
+fn popup(window: &Webview, items: &[Item]) -> tauri::Result<()> {
     let items = items.to_vec();
     let app = window.app_handle().clone();
     window.with_webview(move |webview| mac::popup(&app, webview.inner(), &items))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn popup(window: &WebviewWindow, items: &[Item]) -> tauri::Result<()> {
+fn popup(window: &Webview, items: &[Item]) -> tauri::Result<()> {
     use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
     let app = window.app_handle();
     let windows = cfg!(windows);
@@ -378,17 +400,17 @@ fn popup(window: &WebviewWindow, items: &[Item]) -> tauri::Result<()> {
     }
     let refs: Vec<&dyn IsMenuItem<tauri::Wry>> = entries.iter().map(|entry| entry.as_ref()).collect();
     let menu = Menu::with_items(app, &refs)?;
-    window.popup_menu(&menu)
+    window.window().popup_menu(&menu)
 }
 
 /// macOS: the edit items go straight to the web view (see `mac::popup`).
 #[cfg(target_os = "macos")]
-fn edit(_window: &WebviewWindow, _action: EditAction) {}
+fn edit(_window: &Webview, _action: EditAction) {}
 
 /// Windows: the keys of the action (muda's `EditCommand`), to the web view that has the focus again.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn edit(_window: &WebviewWindow, action: EditAction) {
+fn edit(_window: &Webview, action: EditAction) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_A, VK_C, VK_CONTROL,
         VK_DELETE, VK_V, VK_X, VK_Y, VK_Z,
@@ -422,7 +444,7 @@ fn edit(_window: &WebviewWindow, action: EditAction) {
 
 /// Linux: the WebKitGTK editing command of the action.
 #[cfg(target_os = "linux")]
-fn edit(window: &WebviewWindow, action: EditAction) {
+fn edit(window: &Webview, action: EditAction) {
     use webkit2gtk::WebViewExt;
     let command = match action {
         EditAction::Undo => "Undo",
@@ -438,7 +460,7 @@ fn edit(window: &WebviewWindow, action: EditAction) {
 }
 
 #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
-fn edit(_window: &WebviewWindow, _action: EditAction) {}
+fn edit(_window: &Webview, _action: EditAction) {}
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]

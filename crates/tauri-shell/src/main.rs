@@ -311,6 +311,10 @@ fn spike_report(kind: String, data: String) -> Result<Value, String> {
 
 /// [`start`]; a start that fails is a failed start attempt (Electron `startAttempts.failed("error")`).
 fn tracked_start(handle: &AppHandle) -> tauri::Result<()> {
+    let version = handle.package_info().version.to_string();
+    if let Err(error) = codebot_db::store::CodeBotDb::open_for_app(&user_data_dir(handle), &version) {
+        return features::start_recovery::data_did_not_open(handle, &error, tracked_start);
+    }
     let started = start(handle);
     if started.is_err() {
         features::start_attempts::failed(features::start_attempts::Failure::Error);
@@ -359,6 +363,9 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
             if channel == codebot_core::appearance::APPEARANCE_EVENT {
                 shell::apply_appearance(&events, &value);
             }
+            if channel == codebot_core::app_prefs::LOGO_COLOR_EVENT {
+                features::app_icon::apply(&events, &value);
+            }
             overlays::app_event(&events, &channel, &value);
             // An event for one window (`explorer:changed` to the watching window), without the field that names it.
             let mut value = value;
@@ -378,12 +385,16 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
     if let Err(error) = core.configure_velm(velm::configure(user_data_dir(handle), resources, cfg!(debug_assertions))) {
         tracing::warn!(%error, "velm: the app's folders were refused; the host keeps its defaults");
     }
-    // The system look of the saved appearance (`setWindowAppearance` at the start of the Electron app).
+    // The system look of the saved appearance (`setWindowAppearance` at the start of the Electron app) and the app icon
+    // in the saved logo color.
     if let Some(preferences) = core.app_preferences() {
         let handle = handle.clone();
         tauri::async_runtime::spawn(async move {
             let preference = preferences.appearance.preference().await;
             shell::apply_appearance(&handle, &preference);
+            if let Ok(color) = preferences.logo_color.get() {
+                features::app_icon::apply(&handle, &color);
+            }
         });
     }
     // The link opener and the shell's effects, before the renderer or a group can ask for them.
@@ -566,6 +577,7 @@ fn main() {
             windows::on_window_event(window, event);
             features::remote_fullscreen::on_window_event(window, event);
         })
+        .on_webview_event(drops::on_webview_event)
         // The link receiver of the main page (`features`) and the web permissions of the pages (Electron's session
         // permission handler).
         .on_page_load(|webview, payload| {
@@ -615,7 +627,8 @@ fn main() {
             test_input::shell_test_window,
             test_compat::shell_test_drag,
             test_compat::shell_test_appearance,
-            drops::shell_drop_path_kinds,
+            drops::shell_drop_entries,
+            drops::shell_drop_read,
             drops::shell_drop_mint,
             color_pick::shell_pick_color,
             contacts::shell_contacts_status,

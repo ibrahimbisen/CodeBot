@@ -114,6 +114,7 @@ impl HttpClient {
     pub fn new() -> Self {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .tls_config(codebot_tls::for_ureq())
             .max_redirects(0)
             .timeout_global(Some(DEFAULT_TIMEOUT))
             .user_agent("CodeBot")

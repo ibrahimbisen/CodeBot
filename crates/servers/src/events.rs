@@ -217,25 +217,9 @@ fn random_unit() -> f64 {
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
-/// The TLS settings of the sockets: the Mozilla roots, as Node's bundled store.
+/// The TLS settings of the sockets: the certificates of the system, as for the requests (`http.rs`).
 fn tls_connector() -> tokio_rustls::TlsConnector {
-    static CONFIG: std::sync::LazyLock<Arc<tokio_rustls::rustls::ClientConfig>> = std::sync::LazyLock::new(|| {
-        let mut roots = tokio_rustls::rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        // The ring provider of the workspace (its default key exchanges; the post-quantum ones are aws-lc only).
-        #[allow(deprecated)]
-        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
-        let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map(|builder| builder.with_root_certificates(roots).with_no_client_auth())
-            .unwrap_or_else(|_| {
-                tokio_rustls::rustls::ClientConfig::builder()
-                    .with_root_certificates(tokio_rustls::rustls::RootCertStore::empty())
-                    .with_no_client_auth()
-            });
-        Arc::new(config)
-    });
-    tokio_rustls::TlsConnector::from(Arc::clone(&CONFIG))
+    tokio_rustls::TlsConnector::from(codebot_tls::for_rustls())
 }
 
 type Stream = tokio_tungstenite::WebSocketStream<Box<dyn Io>>;
@@ -537,10 +521,12 @@ impl Inner {
         }
         let servers: Vec<(String, bool)> =
             lock(&self.store).servers.iter().map(|server| (server.id().to_string(), server.is_webrtc())).collect();
+        self.attention_read(crate::LOCAL_SERVER_ID);
         for (server_id, webrtc) in servers {
             if self.stream().authentication_paused.contains(&server_id) {
                 continue;
             }
+            self.attention_read(&server_id);
             self.stream().clear_reconnect_backoff(&server_id);
             if webrtc {
                 self.ensure_transport(&server_id, true);
@@ -954,7 +940,10 @@ impl Inner {
                 connections.set_compatibility(&server_id, compatibility);
             }
             self.stream().authentication_paused.remove(&server_id);
+            self.clear_live_attention(&server_id);
             self.emit_changed();
+            self.attention_read(&server_id);
+            self.attention_read(crate::LOCAL_SERVER_ID);
             let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let buffered: Arc<std::sync::Mutex<Vec<Value>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
             if self.supports_runtime_snapshots(&server_id, &protocol) {

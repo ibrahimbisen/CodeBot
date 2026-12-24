@@ -383,12 +383,13 @@ pub trait AgentService: Send + Sync {
         not_ready()
     }
 
-    /// `setProviderAccountPool(provider, enabled, leftOut: string[]): AgentStatus`.
+    /// `setProviderAccountPool(provider, enabled, leftOut: string[], order?: string[]): AgentStatus`.
     async fn set_provider_account_pool(
         &self,
         provider: &str,
         enabled: bool,
         left_out: Vec<String>,
+        order: Option<Vec<String>>,
     ) -> Result<Value, ServiceError> {
         not_ready()
     }
@@ -994,6 +995,10 @@ pub trait AgentService: Send + Sync {
         Vec::new()
     }
 
+    fn agent_chat(&self, thread_id: &str) -> Option<AgentChat> {
+        None
+    }
+
     /// `interruptAll(): void`: every running turn stops (the menu's "Stop all agents", ⌘.). A turn that does not stop
     /// is logged. Not ready: nothing runs, nothing to stop.
     async fn interrupt_all(&self) {}
@@ -1462,6 +1467,12 @@ pub trait AgentService: Send + Sync {
     async fn storage_workflow_files(&self) -> Result<Vec<Value>, ServiceError> {
         Ok(Vec::new())
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentChat {
+    pub agent_id: String,
+    pub side_thread: Option<(String, String)>,
 }
 
 /// `AvatarImageInput` (`packages/contracts`): the picture bytes and their type (`image/png`, `image/jpeg`,

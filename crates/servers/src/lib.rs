@@ -15,6 +15,7 @@
 //! [`ports`] (the local servers of this computer, the token cipher).
 
 pub mod attachments;
+pub(crate) mod attention;
 pub mod client;
 pub mod connections;
 pub mod decode;
@@ -43,6 +44,8 @@ pub(crate) mod trace;
 pub mod urls;
 pub(crate) mod webrtc;
 pub(crate) mod webrtc_manager;
+
+pub use webrtc::wire_body;
 
 /// `LOCAL_SERVER_ID`.
 pub const LOCAL_SERVER_ID: &str = "local";

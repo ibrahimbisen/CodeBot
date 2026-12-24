@@ -199,6 +199,12 @@ impl Lifecycle {
         }
     }
 
+    /// `heldFoldersReleased()` without its `folderHeld` hook: the agents whose delete waits for their folder.
+    pub fn held_folders(&self) -> Vec<String> {
+        let deleting = self.deleting();
+        lock(&self.held_folders).iter().filter(|agent_id| !deleting.contains(*agent_id)).cloned().collect()
+    }
+
     /// The sidebar layout and pins.
     pub fn admin(&self) -> &crate::admin::Admin {
         &self.admin

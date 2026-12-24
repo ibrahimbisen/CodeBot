@@ -45,7 +45,12 @@ const RESPONSES: ReadonlyMap<string, AdminDecoder> = new Map([
   ],
   [
     PROVIDER_ACCOUNT_POOL_ROUTES.list,
-    fields({ pools: list(fields({ provider, leftOut, inUse: nullable(PROVIDER_ACCOUNT_ID) }), PROVIDER_LIMIT) }),
+    fields({
+      pools: list(
+        fields({ provider, leftOut, inUse: nullable(PROVIDER_ACCOUNT_ID) }, { order: leftOut, ask: boolean }),
+        PROVIDER_LIMIT,
+      ),
+    }),
   ],
   [
     PROVIDER_USAGE_RESET_ROUTES.list,
@@ -54,7 +59,7 @@ const RESPONSES: ReadonlyMap<string, AdminDecoder> = new Map([
 ]);
 
 const REQUESTS: ReadonlyMap<string, AdminDecoder> = new Map([
-  [PROVIDER_ACCOUNT_POOL_ROUTES.update, fields({ provider, enabled: boolean, leftOut })],
+  [PROVIDER_ACCOUNT_POOL_ROUTES.update, fields({ provider, enabled: boolean, leftOut }, { order: leftOut })],
 ]);
 
 function pathname(path: string): string {

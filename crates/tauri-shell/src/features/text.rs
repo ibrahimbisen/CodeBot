@@ -40,6 +40,11 @@ pub const LOW_MEMORY_BODY: &str = "{program} uses {size}. Close programs that yo
 pub const RENDERER_STOPPED_TITLE: &str = "CodeBot stopped working";
 pub const RENDERER_STOPPED_BODY: &str = "The window stopped several times. Your chats are saved, and your agents keep working.";
 pub const RENDERER_STOPPED_RELOAD: &str = "Reload";
+pub const START_FAILED_TITLE: &str = "CodeBot couldn’t start";
+pub const START_FAILED_BODY: &str =
+    "{message}\n\nYour local data was not reset or overwritten. See the troubleshooting guide for recovery steps.";
+pub const NEWER_DATA_TITLE: &str = "Install the latest CodeBot";
+pub const NEWER_DATA_BODY: &str = "A newer version of CodeBot saved your data, and this version ({version}) cannot open it. Install the latest version to open your data.\n\nYour local data was not reset or overwritten.";
 pub const RECOVERY_WINDOW_TITLE: &str = "CodeBot recovery";
 pub const RECOVERY_TITLE: &str = "CodeBot did not open";
 pub const RECOVERY_BODY_ONE: &str =
@@ -141,6 +146,10 @@ mod tests {
         }
         let startup = catalog("startup.ts");
         for (key, value) in [
+            ("startup.failedTitle", START_FAILED_TITLE),
+            ("startup.failedBody", START_FAILED_BODY),
+            ("startup.newerDataTitle", NEWER_DATA_TITLE),
+            ("startup.newerDataBody", NEWER_DATA_BODY),
             ("startup.recoveryWindowTitle", RECOVERY_WINDOW_TITLE),
             ("startup.recoveryTitle", RECOVERY_TITLE),
             ("startup.recoveryHint", RECOVERY_HINT),

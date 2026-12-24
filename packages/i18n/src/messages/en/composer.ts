@@ -138,6 +138,11 @@ export const messages = defineMessages("composer", {
   "composer.error.saveEditLocally": "Could not save this edit on this computer.",
   "composer.error.editEnded": "The queue edit has ended.",
   "composer.error.attachFailed": "The file could not be attached. Try again.",
+  "composer.error.retryFilesGone":
+    "CodeBot did not send the message again, because these files are no longer available: {names}. Attach them again in a new message.",
+  "composer.error.pasteEmpty": "The clipboard has no text, picture or file that you can paste here.",
+  "composer.error.pasteFiles": "You cannot paste files here.",
+  "composer.error.pasteWhileSending": "The message is being sent. Paste the files again in a moment.",
   "composer.error.keepAttachments": "Could not keep these attachments with the edit.",
   "composer.error.attachmentLimit": "You can attach at most {limit} files.",
   "composer.error.queuedUnavailable": "This queued message is no longer available.",

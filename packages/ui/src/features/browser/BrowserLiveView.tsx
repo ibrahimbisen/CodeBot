@@ -5,6 +5,7 @@ import {
   type BrowserLiveViewInput,
 } from "@codebot/contracts/ipc";
 import { AlertDialog, Button, ErrorReference, Globe2, Textarea, toast } from "@codebot/ui";
+import { writeClipboardText } from "@codebot/ui/clipboard";
 import { useText } from "@codebot/ui/text";
 import { errorReference } from "@codebot/user-errors";
 import { createEffect, createSignal, createStore, onCleanup, Show } from "solid-js";
@@ -236,21 +237,27 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
 
   const copy = (cut: boolean) => {
     if (pendingCopy) return;
-    let failure: "empty" | "tooLarge" | undefined;
+    let failure: "empty" | "tooLarge" | "late" | undefined;
     let copied = "";
     const answer = new Promise<CopyAnswer>((resolve) => {
       pendingCopy = resolve;
     });
+    const wait = window.setTimeout(() => settleCopy("late"), COPY_WAIT_MS);
     const text = answer.then((reply) => {
-      if (reply === "tooLarge" || !reply?.text) {
-        failure = reply === "tooLarge" ? "tooLarge" : "empty";
+      window.clearTimeout(wait);
+      if (reply === "tooLarge" || reply === "late" || !reply?.text) {
+        failure = reply === "tooLarge" || reply === "late" ? reply : "empty";
         throw new Error("The host sent no text to copy.");
       }
       copied = reply.text;
       return new Blob([reply.text], { type: "text/plain" });
     });
     send({ type: "copy" });
-    void writeClipboard(text).then(
+    const written = writeClipboard(text).catch((error: unknown) => {
+      if (!copied) throw error;
+      return writeClipboardText(copied);
+    });
+    void written.then(
       () => {
         if (cut) send({ type: "cut", text: copied });
       },
@@ -305,7 +312,10 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
       return;
     }
     const text = event.clipboardData?.getData("text/plain") ?? "";
-    if (!text) return;
+    if (!text) {
+      toast.error(t("browser.liveView.pasteTextOnly"));
+      return;
+    }
     if (text.length > BROWSER_LIVE_VIEW_MAX_PASTE_TEXT) {
       toast.error(t("browser.liveView.pasteTooLong"));
       return;
@@ -362,7 +372,7 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
           if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
         }}
         onDrop={(event) => {
-          // Dropped files go to the page through its file input (the host takes the paths), never as a real drag and drop.
+          // The host takes the paths and gives the files to the page as a real drag.
           event.preventDefault();
           const files = [...(event.dataTransfer?.files ?? [])];
           const at = point(event);
@@ -478,7 +488,9 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
 const CLIPBOARD_EVENTS = ["paste", "copy", "cut"] as const;
 const CLIPBOARD_UNSUPPORTED_TOAST = "browser-live-view-clipboard-unsupported";
 
-type CopyAnswer = { text: string } | "tooLarge" | null;
+const COPY_WAIT_MS = 10_000;
+
+type CopyAnswer = { text: string } | "tooLarge" | "late" | null;
 
 function closesTab(event: KeyboardEvent): boolean {
   const command = event.metaKey || event.ctrlKey;

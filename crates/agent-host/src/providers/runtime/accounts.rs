@@ -1,6 +1,6 @@
 use super::sign_in::{self as si, CliProcess, CodeFlow, LoginChild, OpenPage, PasteInput};
 use super::*;
-use crate::providers::account_store::{AccountPool, AccountStore, DEFAULT_ACCOUNT, MAX_PROVIDER_ACCOUNTS, StoredAccount};
+use crate::providers::account_store::{AccountPool, AccountStore, DEFAULT_ACCOUNT, MAX_PROVIDER_ACCOUNTS, PoolOrder, StoredAccount};
 use crate::providers::failover::CLAUDE_API_KEY_ACCOUNT_ID;
 use crate::providers::person_accounts::owned_by_person;
 use std::path::PathBuf;
@@ -626,8 +626,73 @@ impl ProviderRuntime {
         if !self.accounts_supported(provider) {
             return None;
         }
-        let pool = self.account_store()?.pool(provider)?;
-        Some(json!({ "leftOut": pool.left_out, "inUse": self.pool_in_use(provider) }))
+        let store = self.account_store()?;
+        let pool = store.pool(provider)?;
+        let saved = store.pool_order(provider);
+        let mut value = json!({ "leftOut": pool.left_out, "inUse": self.pool_in_use(provider) });
+        if !saved.order.is_empty() {
+            value["order"] = json!(self.complete_order(provider, &saved.order));
+        }
+        if saved.ask {
+            value["ask"] = json!(true);
+        }
+        Some(value)
+    }
+
+    /// The accounts that the pool may use one after another: the computer's own sign-in (`default`), then the added
+    /// accounts in the order in which they were added. The accounts of members are not in it.
+    fn computer_accounts(&self, provider: &str) -> Vec<String> {
+        let Some(store) = self.account_store() else { return Vec::new() };
+        let added = store.list(Some(provider)).into_iter().filter(|account| !owned_by_person(&account.id));
+        std::iter::once(DEFAULT_ACCOUNT.to_string()).chain(added.map(|account| account.id)).collect()
+    }
+
+    /// `saved` without the accounts that are gone, and after it the accounts that it does not have yet. The Claude API
+    /// key account that it does not name stays last: it costs money for each request.
+    fn complete_order(&self, provider: &str, saved: &[String]) -> Vec<String> {
+        let known = self.computer_accounts(provider);
+        let mut order: Vec<String> = saved.iter().filter(|id| known.contains(*id)).cloned().collect();
+        let mut rest: Vec<String> = known.into_iter().filter(|id| !order.contains(id)).collect();
+        rest.sort_by_key(|id| provider == "claude" && id == CLAUDE_API_KEY_ACCOUNT_ID);
+        order.extend(rest);
+        order
+    }
+
+    /// The saved order of the pool, complete. `None`: no order is set, so the pool keeps its rule without an order.
+    pub fn pool_order(&self, provider: &str) -> Option<Vec<String>> {
+        let saved = self.account_store()?.pool_order(provider).order;
+        (!saved.is_empty()).then(|| self.complete_order(provider, &saved))
+    }
+
+    /// A sign-in added an account of the computer. The second account turns the pool on, with the older account
+    /// first, and asks which one to use first. A third one and more asks again when the pool is on. With the pool off
+    /// and more than two accounts nothing changes: the person turned it off, or never turned it on.
+    pub(super) fn account_added(&self, provider: &str, account: &StoredAccount) {
+        if owned_by_person(&account.id) || (provider == "claude" && account.id == CLAUDE_API_KEY_ACCOUNT_ID) {
+            return;
+        }
+        let Some(store) = self.account_store() else { return };
+        let mut accounts = self.computer_accounts(provider);
+        accounts.retain(|id| !(provider == "claude" && id == CLAUDE_API_KEY_ACCOUNT_ID));
+        let pool = store.pool(provider);
+        let saved = store.pool_order(provider);
+        let result = if accounts.len() == 2 {
+            let pool = match pool {
+                Some(_) => Ok(()),
+                None => store.set_pool(provider, Some(AccountPool::default())),
+            };
+            let order = self.complete_order(provider, &saved.order);
+            pool.and_then(|()| store.set_pool_order(provider, PoolOrder { order, ask: true }))
+        } else if accounts.len() > 2 && pool.is_some() {
+            // A pool without an order keeps its rule until the person saves one.
+            let order = if saved.order.is_empty() { Vec::new() } else { self.complete_order(provider, &saved.order) };
+            store.set_pool_order(provider, PoolOrder { order, ask: true })
+        } else {
+            Ok(())
+        };
+        if let Err(message) = result {
+            tracing::warn!(provider, message = message.as_str(), "Could not add an account to the pool.");
+        }
     }
 
     pub(super) fn client_context(&self, provider: &str, account_id: Option<&str>) -> Result<Arc<dyn ProviderContext>, ProviderError> {
@@ -827,6 +892,10 @@ impl ProviderRuntime {
             lock(&self.accounts.code_results).insert(account.id.clone(), error.clone());
         }
         if error.is_none() {
+            if running.added {
+                self.account_added(&account.provider, &account);
+            }
+            self.hooks().on_account_signed_in(&account.provider, &account.id);
             self.hooks().on_accounts_changed();
         }
         self.touch_status();
@@ -924,6 +993,10 @@ impl ProviderRuntime {
                 self.start_account_check(account);
             }
             return Err(ProviderError::Other(message));
+        }
+        if added {
+            self.account_added(provider, &account);
+            self.touch_status();
         }
         Ok(account.id)
     }
@@ -1135,12 +1208,29 @@ impl ProviderRuntime {
         Ok(())
     }
 
-    pub fn set_provider_account_pool(&self, provider: &str, enabled: bool, left_out: &[String]) -> Result<(), ProviderError> {
+    /// `order`: `None` leaves the saved order (an app without orders, or a change that is not about it), an empty list
+    /// leaves it and ends the question about it, a list saves it. Turning the pool off also ends the question.
+    pub fn set_provider_account_pool(
+        &self,
+        provider: &str,
+        enabled: bool,
+        left_out: &[String],
+        order: Option<&[String]>,
+    ) -> Result<(), ProviderError> {
         let store = self.require_accounts(provider)?;
         let known: HashSet<String> =
             std::iter::once(DEFAULT_ACCOUNT.to_string()).chain(store.list(Some(provider)).into_iter().map(|account| account.id)).collect();
         let pool = enabled.then(|| AccountPool { left_out: left_out.iter().filter(|id| known.contains(*id)).cloned().collect() });
         store.set_pool(provider, pool).map_err(failure)?;
+        let saved = store.pool_order(provider);
+        let next = match order {
+            Some(order) if !order.is_empty() => PoolOrder { order: self.complete_order(provider, order), ask: false },
+            Some(_) => PoolOrder { ask: false, ..saved.clone() },
+            None => PoolOrder { ask: saved.ask && enabled, ..saved.clone() },
+        };
+        if next != saved {
+            store.set_pool_order(provider, next).map_err(failure)?;
+        }
         if !enabled {
             lock(&self.pool_in_use).remove(provider);
         }
@@ -1540,6 +1630,7 @@ impl ProviderRuntime {
         let stopping = Arc::clone(client);
         self.fork(async move { stopping.client.stop().await });
         self.hooks().unload_client_threads(client);
+        self.hooks().on_agent_client_lost(&agent_id, client);
         let provider = client.provider().to_string();
         let error = ProviderError::Other(self.redact_mcp(&error.message()));
         self.emit_provider_error(&provider, "exited", &error, Some(&agent_id));

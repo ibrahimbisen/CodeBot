@@ -282,6 +282,25 @@ struct Active {
 /// `machine-load-v1`) until the protocol is known.
 const PROTOCOL_PROBE_RETRY: Duration = Duration::from_secs(20);
 
+/// The body of a request as it goes over WebRTC: encoded by the wire table of its route.
+pub fn wire_body(
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+    options: &codebot_team::v4_adapter::RequestOptions,
+) -> Result<Value, Failure> {
+    // A GET without a body sends none: the wire tables of the side routes accept only an object.
+    if method == "GET" && body.is_none() && codebot_team::side::team_side_route_codec(path).is_some() {
+        return Ok(Value::Null);
+    }
+    let value = body.cloned().unwrap_or(Value::Null);
+    match codebot_team::side::team_side_route_codec(path) {
+        Some(side) => side.request(path, &value, &crate::http::request_side_options()).map_err(|error| Failure::plain(error.0)),
+        None => codebot_team::webrtc_adapter::v9_webrtc_encode_request(method, path, &value, options)
+            .map_err(|error| Failure::plain(error.0)),
+    }
+}
+
 impl Active {
     fn tell(&self, wait: Wait) {
         if let Some(waiter) = &self.waiter {
@@ -1754,18 +1773,14 @@ impl TInner {
             let side = codebot_team::side::team_side_route_codec(&path);
             let known = self.state().host_protocols.get(&host_id).copied();
             let capability_protocol = if path != COMPATIBILITY_PATH || known.is_some_and(|known| known >= PROTOCOL_V10) { known } else { None };
-            let body_value = options.body.clone().unwrap_or(Value::Null);
             let encoded_body = if options.binary.is_some() {
                 Value::Null
-            } else if let Some(side) = &side {
-                side.request(&path, &body_value, &crate::http::request_side_options()).map_err(|error| Failure::plain(error.0))?
             } else {
                 let request_options = codebot_team::v4_adapter::RequestOptions {
                     preserve_semantic_tags: options.preserve_semantic_tags.unwrap_or(false),
                     agent_create_model: options.agent_create_model.unwrap_or(false),
                 };
-                codebot_team::webrtc_adapter::v9_webrtc_encode_request(&method, &path, &body_value, &request_options)
-                    .map_err(|error| Failure::plain(error.0))?
+                wire_body(&method, &path, options.body.as_ref(), &request_options)?
             };
             let capabilities = codebot_team::capabilities::registry().for_protocol(capability_protocol);
             let (listed, absent) = codebot_team::support::capability_lists(capability_protocol, &capabilities);

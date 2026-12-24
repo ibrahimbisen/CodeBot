@@ -17,6 +17,7 @@ workspace = true
 codebot-bridge = { path = "../bridge" }
 # The shared services: the remote servers trait this crate installs, the host and the account it calls.
 codebot-app-services = { path = "../app-services" }
+codebot-tls = { path = "../tls" }
 async-trait = "0.1"
 # The team protocol: HTTP codecs, side routes, capabilities, version negotiation, event decoders, JS number and
 # string rules, the host key fingerprint.
@@ -45,7 +46,6 @@ ureq = "3.6"
 # The event socket of a host on the HTTP transport (`/v1/events`).
 tokio-tungstenite = "0.30"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-webpki-roots = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 
 [dev-dependencies]

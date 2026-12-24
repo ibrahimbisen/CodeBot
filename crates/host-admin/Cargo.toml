@@ -15,6 +15,7 @@ codebot-bridge = { path = "../bridge" }
 codebot-app-services = { path = "../app-services" }
 # `fsutil::is_held_target_error` (the Windows retries of `writeFileAtomically`).
 codebot-services = { path = "../services" }
+codebot-tls = { path = "../tls" }
 # The time zone names that `Intl.DateTimeFormat` accepts and gives (`validTimezone`, `localTimezone`).
 codebot-workflows = { path = "../workflows" }
 jiff = "1.1"

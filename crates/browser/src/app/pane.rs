@@ -3,8 +3,8 @@
 //! host pane frames -> `BrowserLiveViewEvent` frames to the owner window (latest frame wins, at most 3 unacknowledged),
 //! `BrowserViewInput` -> host `paneInput` (pointer fractions times the size of the frame the person saw), the panel size
 //! -> host `viewport` with the display scale factor and a screencast box that matches. One host call at a time.
-use super::inputs::{LiveViewDrop, MAX_DROPPED_FILES, VIEW_MAX_CLIPBOARD_TEXT, ViewInput};
-use super::text::{AppError, AppResult, random_uuid};
+use super::inputs::{LiveViewDrop, VIEW_MAX_CLIPBOARD_TEXT, ViewInput};
+use super::text::{AppError, AppResult};
 use super::remote::RemoteViews;
 use super::sessions::Hosts;
 use crate::host::PaneFrame;
@@ -22,7 +22,6 @@ const MAX_REMEMBERED_FRAMES: usize = 64;
 const MAX_IN_FLIGHT: usize = 3;
 const RESIZE_DELAY: Duration = Duration::from_millis(80);
 const FRAME_WATCH: Duration = Duration::from_millis(400);
-const UPLOAD_MARK: &str = "data-codebot-upload";
 
 /// Panel size in CSS pixels of the window and the display scale factor.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,23 +59,6 @@ fn viewport_params(host_tab_id: &str, g: Geometry) -> Value {
 /// The host's `screencastStart` for the frame box.
 fn screencast_params(host_tab_id: &str, (width, height): (f64, f64)) -> Value {
     json!({"tabId": host_tab_id, "quality": 70, "maxWidth": js_json(width), "maxHeight": js_json(height)})
-}
-
-/// `uploadTargetProbe`: the element at a point that takes files, marked for the host's `uploadFiles`.
-pub fn upload_target_probe(x: f64, y: f64, mark: &str, any_element: bool) -> String {
-    let n = |v: f64| serde_json::to_string(&v).unwrap_or_else(|_| "0".into());
-    format!(
-        "(() => {{\n    const element = document.elementFromPoint({x}, {y});\n    if (!element) return null;\n    const control = element.closest('input[type=file]') || element.closest('label')?.control;\n    const input = control instanceof HTMLInputElement && control.type === 'file' && !control.disabled ? control : null;\n    const target = input || ({any} ? element : null);\n    if (!target) return null;\n    document.querySelectorAll('[{UPLOAD_MARK}]').forEach((old) => old.removeAttribute('{UPLOAD_MARK}'));\n    target.setAttribute('{UPLOAD_MARK}', {mark});\n    return {{ multiple: input ? input.multiple : true, accept: input ? input.accept : '', input: input !== null }};\n  }})()",
-        x = js_number(x, &n),
-        y = js_number(y, &n),
-        any = any_element,
-        mark = serde_json::to_string(mark).unwrap_or_default(),
-    )
-}
-
-/// `JSON.stringify(number)`: integers without a fraction.
-fn js_number(v: f64, fallback: &dyn Fn(f64) -> String) -> String {
-    if v.fract() == 0.0 && v.abs() < 1e15 { format!("{}", v as i64) } else { fallback(v) }
 }
 
 /// What the app does for the pane.
@@ -133,7 +115,6 @@ struct View {
     watch: u64,
     input_queue: VecDeque<PaneInput>,
     input_busy: bool,
-    swallow_up: bool,
     dialog_id: Option<String>,
     dialog_answered: bool,
     dialog_seq: u64,
@@ -277,7 +258,6 @@ impl Pane {
                 watch: 0,
                 input_queue: VecDeque::new(),
                 input_busy: false,
-                swallow_up: false,
                 dialog_id: None,
                 dialog_answered: false,
                 dialog_seq: 0,
@@ -308,7 +288,7 @@ impl Pane {
 
     /// The hosted tab shown in the panel (or none) and the panel size. A size change waits 80 ms.
     pub fn show(&self, shown: Option<(String, Geometry)>, protected_reason: Option<String>) {
-        let next = shown.map(|(id, g)| (id, clamp_geometry(g)));
+        let next = shown;
         let stopped = {
             let mut s = lock(&self.state);
             let previous = s.shown.take();
@@ -515,61 +495,46 @@ impl Pane {
     /// One `paneInput` call at a time per pane (the host runs every request in its own task).
     async fn run_inputs(&self, id: u64) {
         loop {
-            let (next, host_tab_id, owner, tab_id) = {
+            let (next, host_tab_id, tab_id) = {
                 let mut s = lock(&self.state);
                 let Some(view) = s.view.as_mut().filter(|v| v.id == id) else { return };
                 match view.input_queue.pop_front() {
-                    Some(next) => (next, view.host_tab_id.clone(), view.owner.clone(), view.tab_id.clone()),
+                    Some(next) => (next, view.host_tab_id.clone(), view.tab_id.clone()),
                     None => {
                         view.input_busy = false;
                         return;
                     }
                 }
             };
-            if let PaneInput::Pointer { action, button, x, y, .. } = &next {
-                if action == "down" && button == "left" {
-                    match self.file_input_click(&host_tab_id, &owner, *x, *y).await {
-                        Ok(true) => {
-                            if let Some(v) = lock(&self.state).view.as_mut().filter(|v| v.id == id) {
-                                v.swallow_up = true;
-                            }
-                            continue;
-                        }
-                        Ok(false) => {}
-                        Err(e) => self.hooks.error("fileInput", &e.message),
-                    }
-                } else if action == "up" {
-                    let swallowed = lock(&self.state).view.as_mut().filter(|v| v.id == id).is_some_and(|v| std::mem::take(&mut v.swallow_up));
-                    if swallowed {
-                        continue;
-                    }
-                }
-                if action == "down" {
-                    self.hooks.pressed(&tab_id, *x, *y).await;
-                }
+            if let PaneInput::Pointer { action, x, y, .. } = &next
+                && action == "down"
+            {
+                self.hooks.pressed(&tab_id, *x, *y).await;
             }
-            if let Err(e) = self.call("paneInput", json!({"tabId": host_tab_id, "input": next.value()})).await {
+            if let Err(e) = self.call("paneInput", json!({"tabId": host_tab_id, "input": next.value(), "picksFiles": true})).await {
                 self.hooks.error("paneInput", &e.message);
             }
         }
     }
 
-    /// The page asked for files at this point: the app's picker answers, and the files go to the input.
-    async fn file_input_click(&self, host_tab_id: &str, owner: &str, x: f64, y: f64) -> AppResult<bool> {
-        let mark = random_uuid();
-        let probe = self.call("evaluate", json!({"tabId": host_tab_id, "expression": upload_target_probe(x, y, &mark, false)})).await?;
-        let value = &probe["value"];
-        let (Some(multiple), Some(accept), true) = (value["multiple"].as_bool(), value["accept"].as_str(), value["input"].is_boolean()) else {
-            return Ok(false);
-        };
-        let paths = self.hooks.pick_files(owner, multiple, accept).await;
-        if let Some(paths) = paths.filter(|p| !p.is_empty()) {
-            self.upload_marked(host_tab_id, &mark, &paths).await?;
-        }
-        Ok(true)
+    /// The page asked for files after a press in the pane: the app's picker answers, and the files go to the input.
+    pub fn file_chooser(&self, host_tab_id: &str, chooser: Value) {
+        let owner = lock(&self.state).view.as_ref().filter(|v| v.running && v.host_tab_id == host_tab_id).map(|v| v.owner.clone());
+        let (me, host_tab_id) = (self.me.clone(), host_tab_id.to_string());
+        self.rt.spawn(async move {
+            let Some(pane) = me.upgrade() else { return };
+            let paths = match owner {
+                Some(owner) => pane.hooks.pick_files(&owner, chooser["multiple"] == json!(true), chooser["accept"].as_str().unwrap_or("")).await,
+                None => None,
+            };
+            let answer = json!({"tabId": host_tab_id, "session": chooser["session"], "input": chooser["input"], "paths": paths.unwrap_or_default()});
+            if let Err(e) = pane.call("chooseFiles", answer).await {
+                pane.hooks.error("chooseFiles", &e.message);
+            }
+        });
     }
 
-    /// Files dropped on the pane go through the host's `uploadFiles` to the input at that point.
+    /// Files dropped on the pane: the page gets a real drag of them at that point.
     pub async fn drop_files(&self, drop: LiveViewDrop) {
         let target = {
             let s = lock(&self.state);
@@ -580,28 +545,10 @@ impl Pane {
         };
         let (host_tab_id, tab_id, w, h) = target;
         self.hooks.user_input(&tab_id);
-        let mark = random_uuid();
-        let probe = upload_target_probe(drop.x * w as f64, drop.y * h as f64, &mark, true);
-        let result = async {
-            let value = self.call("evaluate", json!({"tabId": host_tab_id, "expression": probe})).await?;
-            let v = &value["value"];
-            if v["multiple"].is_boolean() && v["accept"].is_string() && v["input"].is_boolean() {
-                self.upload_marked(&host_tab_id, &mark, &drop.paths).await?;
-            }
-            Ok::<(), AppError>(())
-        }
-        .await;
-        if let Err(e) = result {
+        let at = json!({"tabId": host_tab_id, "x": drop.x * f64::from(w), "y": drop.y * f64::from(h), "paths": drop.paths});
+        if let Err(e) = self.call("dropFiles", at).await {
             self.hooks.error("dropFiles", &e.message);
         }
-    }
-
-    async fn upload_marked(&self, host_tab_id: &str, mark: &str, paths: &[String]) -> AppResult<()> {
-        let paths: Vec<&String> = paths.iter().take(MAX_DROPPED_FILES).collect();
-        let sent = self.call("uploadFiles", json!({"tabId": host_tab_id, "target": {"kind": "css", "selector": format!("[{UPLOAD_MARK}=\"{mark}\"]")}, "paths": paths})).await;
-        let clear = format!("document.querySelectorAll('[{UPLOAD_MARK}]').forEach((e) => e.removeAttribute('{UPLOAD_MARK}'))");
-        let _ = self.call("evaluate", json!({"tabId": host_tab_id, "expression": clear})).await;
-        sent.map(|_| ())
     }
 
     fn watch_frames(&self, id: u64, attempt: u32) {
@@ -739,13 +686,5 @@ mod tests {
         assert_eq!(pane.value(), json!({"type": "pointer", "action": "down", "x": 500.0, "y": 200.0, "button": "left", "clickCount": 1, "deltaX": 0.0, "deltaY": 0.0, "modifiers": 2}));
         assert!(pane_input_for(&input, None).is_none());
         assert!(pane_input_for(&ViewInput::Copy, Some((1, 1))).is_none());
-    }
-
-    #[test]
-    fn the_probe_is_the_typescript_script() {
-        let script = upload_target_probe(10.0, 20.5, "m", true);
-        assert!(script.contains("document.elementFromPoint(10, 20.5)"));
-        assert!(script.contains("const target = input || (true ? element : null);"));
-        assert!(script.contains("target.setAttribute('data-codebot-upload', \"m\");"));
     }
 }

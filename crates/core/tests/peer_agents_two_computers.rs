@@ -281,6 +281,8 @@ struct Link {
     capabilities: String,
     online: bool,
     capable: bool,
+    /// The capabilities of this computer are still being read.
+    checking: bool,
 }
 
 #[derive(Default)]
@@ -351,7 +353,8 @@ impl RemoteServers for Servers {
             .iter()
             .map(|(id, link)| {
                 json!({ "id": id, "name": link.name, "kind": "remote", "role": link.role, "apiUrl": null,
-                    "state": if link.online { "online" } else { "offline" }, "thisComputer": *id == self.own })
+                    "state": if link.online { "online" } else { "offline" }, "thisComputer": *id == self.own,
+                    "capabilitiesPending": link.checking })
             })
             .collect()
     }
@@ -363,10 +366,19 @@ impl RemoteServers for Servers {
     }
     async fn request(&self, server_id: &str, path: &str, init: RemoteRequestInit) -> Result<Value, ServiceError> {
         let link = self.link(server_id)?;
-        let body = init.body.map(|body| body.to_string().into_bytes()).unwrap_or_default();
         let method = init.method.unwrap_or_else(|| "GET".into());
+        // The request and the answer pass the wire tables, as between two real computers (WebRTC).
+        let sent = codebot_servers::wire_body(&method, path, init.body.as_ref(), &Default::default())
+            .map_err(|error| ServiceError::new(error.to_string()))?;
+        let body = if method == "GET" { Vec::new() } else { sent.to_string().into_bytes() };
         let (status, answer) = http(&link, &link.token, &method, path, "application/json", body).await;
-        answered(status, &answer)
+        let answer = answered(status, &answer)?;
+        match codebot_team::side::team_side_route_codec(path) {
+            Some(side) => side
+                .response(path, status, &answer, &Default::default())
+                .map_err(|error| ServiceError::new(error.0)),
+            None => Ok(answer),
+        }
     }
     async fn upload_attachment(
         &self,
@@ -522,7 +534,7 @@ impl Seat {
         let capabilities = api.served_capabilities().into_iter().collect::<Vec<_>>().join(",");
         lock(&self.network.0).insert(
             self.id.to_string(),
-            Link { name: self.name, role: "owner", port, token: self.tokens["owner"].clone(), capabilities, online: true, capable: true },
+            Link { name: self.name, role: "owner", port, token: self.tokens["owner"].clone(), capabilities, online: true, capable: true, checking: false },
         );
         Computer { host, registry, api, factory, agent }
     }
@@ -680,6 +692,33 @@ async fn an_agent_lists_and_messages_an_agent_of_another_server_and_gets_the_rep
     until("A gets the tag note", || !a.turns("tagged numbers").is_empty()).await;
     let noted = a.turns("tagged numbers").remove(0);
     assert!(noted.contains(&format!("Bela on the server Desk ({})", address(&b, &pair.b))), "{noted}");
+    a.stop().await;
+    b.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_empty_list_of_another_server_says_why() {
+    let (pair, a, b) = pair().await;
+    let other = |listed: &str| serde_json::from_str::<Value>(listed).expect("JSON")["otherServers"][0].clone();
+
+    pair.b.set(|link| {
+        link.capable = false;
+        link.checking = true;
+    });
+    let (_, listed) = a.tool("list_agents", json!({})).await;
+    let status = other(&listed)["status"].as_str().expect("a status").to_string();
+    assert!(status.contains("not known yet"), "{status}");
+
+    pair.b.set(|link| {
+        link.capable = true;
+        link.checking = false;
+        link.token = "refused".into();
+    });
+    let (_, listed) = a.tool("list_agents", json!({})).await;
+    let server = other(&listed);
+    let status = server["status"].as_str().expect("a status");
+    assert!(status.starts_with("connected, but its list of agents could not be read: "), "{server}");
+    assert_eq!(server["agents"], json!([]), "{server}");
     a.stop().await;
     b.stop().await;
 }
