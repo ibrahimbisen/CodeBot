@@ -223,8 +223,8 @@
   backdrop-filter: blur(3px);
 }
 
-.conversation-panel[data-settings-panel] .agent-folders-chat-drop {
-  inset-inline-end: calc(var(--settings-panel-width, 360px) + var(--codebot-space-3));
+.conversation-panel.browser-panel-active:not(.side-panel-maximized) > .agent-folders-chat-drop {
+  inset-inline-end: calc(var(--browser-panel-width, 380px) + var(--codebot-space-3));
 }
 
 .agent-folders-chat-zone {

@@ -113,20 +113,16 @@ impl HostApp {
             Some(on_presence),
         ));
         browser.attach(&api);
-        // The WebRTC gateway of the phones and desktop clients, over the shell's bridge (none in a local server child or
-        // a process without the hidden page).
-        let gateway = if options.local_server_child {
-            None
-        } else {
-            crate::webrtc::AppGateway::of_app(
-                user_data,
-                &services,
-                &store,
-                options.app_version.as_deref(),
-                options.private_network.clone(),
-                options.signal_home.clone(),
-            )
-        };
+        // The WebRTC gateway of the phones and desktop clients, over the bridge of the process (none without a bridge).
+        // A local server child has one too: its page comes from the app (`codebot_team_webrtc::relay`).
+        let gateway = crate::webrtc::AppGateway::of_app(
+            user_data,
+            &services,
+            &store,
+            options.app_version.as_deref(),
+            options.private_network.clone(),
+            options.signal_home.clone(),
+        );
         let guests = GuestChats::new(GuestChatsConfig {
             user_data: user_data.to_path_buf(),
             services: services.clone(),

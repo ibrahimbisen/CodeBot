@@ -147,8 +147,8 @@ export function AccountUsageDetails(props: {
                       >
                         <Show when={computerNote(group(), t)}>
                           {(note) => (
-                            <li class="account-usage-computer-note" role="status">
-                              {note()}
+                            <li class="account-usage-computer-note">
+                              <span role="status">{note()}</span>
                             </li>
                           )}
                         </Show>

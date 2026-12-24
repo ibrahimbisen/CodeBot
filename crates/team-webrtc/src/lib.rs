@@ -12,6 +12,7 @@ pub mod host_peer;
 pub mod js;
 pub mod messages;
 pub mod page;
+pub mod relay;
 pub mod texts;
 
 /// `CODEBOT_RUST_TEAM_WEBRTC=1`: the Rust app uses this transport (off by default).
@@ -19,22 +20,22 @@ pub fn enabled() -> bool {
     std::env::var("CODEBOT_RUST_TEAM_WEBRTC").is_ok_and(|value| value == "1")
 }
 
-/// The bridge of the app process (the Tauri shell sets it at its start, before the core opens the host): the host's
-/// WebRTC gateway uses it. `None` in a process without the hidden page (tests, a local server child).
+/// The bridge of the process (the Tauri shell sets it at its start, before the core opens the host; a server on this
+/// computer: [`relay::install_server_bridge`]): the host's WebRTC gateway uses it. `None` in tests.
 static APP_BRIDGE: std::sync::OnceLock<bridge::Bridge> = std::sync::OnceLock::new();
 
-/// Sets the bridge of the app process (once; a second call does nothing).
+/// Sets the bridge of the process (once; a second call does nothing).
 pub fn set_app_bridge(bridge: bridge::Bridge) {
     let _ = APP_BRIDGE.set(bridge);
 }
 
-/// The bridge of the app process, if the shell set one.
+/// The bridge of the process, if it has one.
 pub fn app_bridge() -> Option<bridge::Bridge> {
     APP_BRIDGE.get().cloned()
 }
 
 /// What the app does when the host starts or stops to serve on its Signal service (the shell keeps the app out of
-/// App Nap and the computer out of idle sleep while the host serves). Not set in a process without the shell.
+/// App Nap and the computer out of idle sleep while the host serves). A server on this computer tells the app.
 type ServingListener = Box<dyn Fn(bool) + Send + Sync>;
 static SERVING_LISTENER: std::sync::OnceLock<ServingListener> = std::sync::OnceLock::new();
 

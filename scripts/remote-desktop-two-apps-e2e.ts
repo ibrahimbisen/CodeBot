@@ -8,6 +8,7 @@ import { type Browser, type Page, webkit } from "playwright-core";
 import { generateAccountKeys } from "../apps/auth-api/src/bun/keys";
 import { api, Checks, freePort, startAccountService, textField } from "./account-e2e-support";
 import { SHELL, say, sleep, startOwner, until } from "./chat-e2e-support";
+import { waitForTurn } from "./server-connection-e2e/world";
 import { type SignalProcess, startSignal, stopSignal } from "./signal-e2e-support";
 
 const PASSWORD = "remote-desktop-password-1";
@@ -62,6 +63,7 @@ interface Noted {
 }
 
 async function startApp(name: string, account: string, shell: string, environment: Record<string, string>) {
+  await waitForTurn(1);
   const app = await startOwner(join(runDir, name), account, shell, environment);
   running.apps.push(app.child);
   closers.push(() => app.steps.stop());

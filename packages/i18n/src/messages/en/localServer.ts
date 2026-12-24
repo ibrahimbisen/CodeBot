@@ -2,6 +2,7 @@ import { defineMessages } from "../../message";
 
 export const messages = defineMessages("localServer", {
   "localServer.settings.title": "Local servers",
+  "localServer.settings.machines": "Your machines",
   "localServer.settings.description":
     "Model machines on your network, such as a DGX Spark. Each machine is a separate entry.",
   "localServer.settings.add": "Add machine",

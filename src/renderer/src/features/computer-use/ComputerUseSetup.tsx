@@ -148,7 +148,7 @@ export function ComputerUseSetup(props: ComputerUseSetupProps) {
   const content = () => (
     <>
       <Show when={loading() && state() === null}>
-        <ItemGroup class="computer-use-card computer-use-loading" aria-label={t("computerUse.checking")}>
+        <ItemGroup class="computer-use-card computer-use-loading" role="group" aria-label={t("computerUse.checking")}>
           <For each={[0, 1]}>
             {() => (
               <Item class="computer-use-row">

@@ -34,6 +34,8 @@ codebot-migrate = { path = "../migrate" }
 codebot-line-json = { path = "../line-json" }
 # `JSON.stringify` and `String.prototype.trim`.
 codebot-team = { path = "../team" }
+# The page that the desktop app lends for the connections (`relay`).
+codebot-team-webrtc = { path = "../team-webrtc" }
 async-trait = "0.1"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
@@ -51,5 +53,5 @@ codebot-os = { path = "../os" }
 # The core's process layer as the desktop app (tests/parent.rs).
 codebot-workspace = { path = "../workspace" }
 tempfile = "3"
-tokio = { version = "1", features = ["io-util", "macros", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "rt-multi-thread", "test-util", "time"] }
 tokio-util = "0.7"

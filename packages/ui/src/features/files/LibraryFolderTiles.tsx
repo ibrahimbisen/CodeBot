@@ -6,7 +6,7 @@ import type { JSX } from "@solidjs/web";
 import { For, Show } from "solid-js";
 import { AgentAvatar } from "../agents/AgentAvatar";
 import { fileBadge } from "../conversation/AttachmentCards";
-import { attachmentReferenceBadge, attachmentReferenceTone } from "../conversation/AttachmentReference";
+import { attachmentReferenceTone } from "../conversation/AttachmentReference";
 import { fileTypeOf, type StoredFileRow } from "./files-view";
 import { FavoriteMenuItem, FolderNameField } from "./LibraryFolderTree";
 import type { LibraryDropMark } from "./library-folder-drag";
@@ -63,7 +63,7 @@ function PeekFile(props: { file: StoredFileRow; pictureUrl: (file: StoredFileRow
             class="files-file-visual library-folder-card-badge"
             data-file-tone={attachmentReferenceTone(props.file.name)}
           >
-            {attachmentReferenceBadge(props.file.name) ?? fileBadge(props.file)}
+            {fileBadge(props.file)}
           </span>
         }
       >

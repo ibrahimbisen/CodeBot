@@ -66,6 +66,7 @@ export function ConversationSideThread(props: { threadId: string; resizer: JSX.E
     openWaitingAgent,
     shownSubagentId,
     toggleSubagentPanel,
+    dropActive,
   } = useConversationViewScope();
   const backdropAction = useMessageBackdropAction(conversationRuntime(view));
   const threadBackgroundWorkSince = (taskId: string | undefined) =>
@@ -353,6 +354,9 @@ export function ConversationSideThread(props: { threadId: string; resizer: JSX.E
             subagents={{ selectedId: shownSubagentId(), onOpen: toggleSubagentPanel }}
           />
         )}
+      </Show>
+      <Show when={dropActive() && view.threads?.acceptsFiles}>
+        <div class="attachment-drop-overlay">{t("conversation.view.drop")}</div>
       </Show>
     </aside>
   );

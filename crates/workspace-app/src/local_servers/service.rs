@@ -13,6 +13,7 @@ use super::lines::{self, ChildSettings};
 use super::registry::{self, IdentityChange, LocalServerRegistry, StoredLocalServer};
 use base64::Engine;
 use codebot_local_server::protocol::{self as protocol, MEMBERS_REQUEST, OWNER_USERNAME, Ready};
+use codebot_team_webrtc::relay::RelayAddress;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -140,6 +141,9 @@ pub trait SystemPort: Send + Sync {
     fn now_iso(&self) -> String;
 }
 
+/// Where a child reaches the page of this app for its connections (`codebot_team_webrtc::relay::app_address`).
+pub type PagesPort = Arc<dyn Fn() -> Fut<'static, Option<RelayAddress>> + Send + Sync>;
+
 /// `LocalServersOptions`.
 pub struct LocalServersOptions {
     pub registry_path: PathBuf,
@@ -158,6 +162,7 @@ pub struct LocalServersOptions {
     pub spawn: Arc<dyn SpawnPort>,
     pub log: Arc<dyn LogPort>,
     pub system: Arc<dyn SystemPort>,
+    pub pages: PagesPort,
 }
 
 /// `RunningChild`.
@@ -619,13 +624,19 @@ impl LocalServers {
         }
         self.state().publish_failures = 0;
         let Some(machine_token) = self.options.account.credential(ready.server_id.clone()).await else { return };
+        let pages = (self.options.pages)().await;
         if self.options.account.account_id().await.as_deref() != Some(account_id.as_str())
             || !self.is_current(&entry.id, running)
         {
             return;
         }
         self.options.log.register_secret(&machine_token);
-        self.send(&entry.id, &json!({ "type": "publish", "machineToken": machine_token }));
+        let mut command = json!({ "type": "publish", "machineToken": machine_token });
+        if let Some(pages) = pages {
+            self.options.log.register_secret(&pages.secret);
+            command["pages"] = pages.to_value();
+        }
+        self.send(&entry.id, &command);
         {
             let mut state = self.state();
             if !state.published.contains(&entry.id) {

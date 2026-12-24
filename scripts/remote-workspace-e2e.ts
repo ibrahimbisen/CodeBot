@@ -9,6 +9,7 @@ import { REPO } from "../e2e/harness/paths";
 import { SHELL_BINARY } from "../e2e/harness/shell";
 import { StepServer } from "../e2e/harness/step-server";
 import { Checks, freePort, startAccountService } from "./account-e2e-support";
+import { waitForTurn } from "./server-connection-e2e/world";
 
 const SIGNAL_DIR =
   process.env.CODEBOT_REMOTE_API_DIR ?? join(REPO, "..", "..", "OBC-Finish", "servers", "remote", "api");
@@ -71,6 +72,7 @@ async function startSignal(port: number, healthPort: number, account: string, pu
 }
 
 async function startShell(name: string, account: string, setupDone = false): Promise<Shell> {
+  await waitForTurn(1);
   const root = join(runDir, name);
   const folders = await makeFolders(root);
   const userData = join(root, "user-data");
@@ -120,6 +122,8 @@ async function startShell(name: string, account: string, setupDone = false): Pro
       LANG: "en_US.UTF-8",
       CODEBOT_SHELL_TEST: "1",
       CODEBOT_RUST_TEAM_WEBRTC: "1",
+      CODEBOT_TAURI_PROTOCOLS: "1",
+      CODEBOT_TAURI_LIVE_PAGES: "1",
       CODEBOT_SHELL_TEST_DROP_WEB_DATA: "1",
       CODEBOT_SHELL_TEST_RENDER: "1",
       CODEBOT_SHELL_LOG: "info",

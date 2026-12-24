@@ -237,7 +237,7 @@ export function AppLoadingScreen(props: AppLoadingScreenProps) {
   }
 
   return (
-    <main
+    <div
       ref={(element) => {
         root = element;
       }}
@@ -264,6 +264,6 @@ export function AppLoadingScreen(props: AppLoadingScreenProps) {
           </p>
         )}
       </div>
-    </main>
+    </div>
   );
 }

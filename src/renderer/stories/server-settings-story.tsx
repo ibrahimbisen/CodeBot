@@ -58,6 +58,7 @@ export function ServerSettingsStory(props: {
     ...(hostStatus ? { hostStatus: snapshot(hostStatus) } : {}),
     ...(props.hostUpdate ? { hostUpdate: props.hostUpdate } : {}),
     ...(props.hostRelease ? { hostRelease: props.hostRelease } : {}),
+    lockedScreenAccess: { state: "off", platform: props.settings.platform },
   });
   window.codebot = mock.api;
   onSettled(() => () => {

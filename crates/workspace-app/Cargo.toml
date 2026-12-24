@@ -29,6 +29,8 @@ icu_locale_core = "2.4"
 codebot-local-server = { path = "../local-server" }
 # `validateServerName`, `JSON.stringify` and `String.prototype.trim` of the TypeScript team store.
 codebot-team = { path = "../team" }
+# `LocalServers`: the page that this app lends to a server on this computer (`relay`).
+codebot-team-webrtc = { path = "../team-webrtc" }
 # `LocalServers`: the owner secret (`randomBytes(32).toString("base64url")`), the folder ids (`randomUUID()`) and the
 # marketplace paths (`new URL(path, apiOrigin)`).
 base64 = "0.22"

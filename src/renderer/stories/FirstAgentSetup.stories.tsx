@@ -87,15 +87,18 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
 
 export const JoinedServer: Story = {
-  args: {
-    intro: (
-      <ServerWelcome
-        server={{ ...STORY_REMOTE_SERVER, name: "MacBook Pro", role: "member" }}
-        presence={STORY_PRESENCE}
-        nothingShared
-      />
-    ),
-  },
+  render: (storyArgs) => (
+    <ControlledFirstAgentSetup
+      {...storyArgs}
+      intro={
+        <ServerWelcome
+          server={{ ...STORY_REMOTE_SERVER, name: "MacBook Pro", role: "member" }}
+          presence={STORY_PRESENCE}
+          nothingShared
+        />
+      }
+    />
+  ),
 };
 
 const selectedSuggestion = FIRST_AGENT_SUGGESTIONS[1];
