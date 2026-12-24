@@ -134,3 +134,11 @@
   pictures, a transparent background and a video.
 - The details of a background command that ended show its last output. Before, they always said that no output
   was saved.
+- When ChatGPT no longer has the saved session of a chat, or has put it in its archive, the chat goes on with
+  its history. Before, each message failed with "thread not found".
+- A message that you send in the moment when a provider stops, or while it still ends a stopped turn, is sent
+  again a little later. Before, it failed or stayed in the queue.
+- When a provider gives no answer in time at the start of a turn, the message no longer shows as failed while
+  the agent already works on it.
+- When a provider refuses the chosen model because of its limit or your plan, the next account or the backup
+  model takes over at the start of a turn too.

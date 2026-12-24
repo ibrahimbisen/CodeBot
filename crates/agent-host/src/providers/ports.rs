@@ -25,7 +25,7 @@ pub fn port_error(error: &ProviderError) -> String {
         ProviderError::Client(ClientFailure::Stopped(message)) => {
             json!({ "kind": "ProviderStoppedError", "message": message }).to_string()
         }
-        ProviderError::Client(ClientFailure::TurnActive(message)) => {
+        ProviderError::Client(ClientFailure::TurnActive(message) | ClientFailure::SessionBusy(message)) => {
             json!({ "kind": "ProviderSessionBusyError", "message": message }).to_string()
         }
         other => other.message(),
