@@ -53,6 +53,7 @@ mod capability {
     pub const MESSAGE_DELETE: &str = "message-delete-v1";
     pub const CHAT_HISTORY: &str = "chat-history-v1";
     pub const CHANNEL_COMPACT_AVAILABILITY: &str = "channel-compact-availability-v1";
+    pub const CHANNEL_PICTURE: &str = "channel-picture-v1";
 }
 
 mod route {
@@ -213,6 +214,19 @@ fn decode_usage_credits(value: &Value) -> Decoded {
         Some(Value::Array(accounts)) => Ok(Value::Array(accounts.clone())),
         _ => Err("Invalid usage credits.".to_owned()),
     }
+}
+
+/// Sends or removes the picture of an agent or of a group chat of a joined computer.
+fn set_picture(
+    remote: &Remote<'_>,
+    route: &str,
+    params: &[(&str, &str)],
+    image: Option<codebot_agent_host::lifecycle::inputs::AvatarImage>,
+    decode: codebot_app_services::servers::Decoder,
+) -> Outcome<Value> {
+    let image = image.map(|image| (image.mime_type, image.bytes));
+    let changed = wait(remote.servers.set_picture(remote.server, route, params, image))?;
+    decode(&changed).map_err(Failure::text)
 }
 
 fn get(remote: &Remote<'_>, path: &str, decode: codebot_app_services::servers::Decoder) -> Outcome<Value> {
@@ -713,7 +727,10 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
         "agent:update" => update_agent(remote, payload),
         "agent:create" => create_agent(remote, payload),
         "agent:set-avatar" => checked(codebot_agent_host::lifecycle::inputs::parse_set_agent_avatar, payload)
-            .and_then(|_| Err(Failure::text(text("error.team.agentSettingsUnsupported")))),
+            .and_then(|input| {
+                let route = route::agent(&input.agent_id, "/avatar");
+                set_picture(remote, &route, &[], input.image, agent_summary)
+            }),
         "agent:read-conversation" => {
             agent_id_of(payload).and_then(|agent_id| get(remote, &route::agent(&agent_id, "/conversation"), object))
         }
@@ -950,8 +967,14 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
                 remote.post(route::CHANNELS_MESSAGE_DELETE, body, nothing)
             })
         }
-        "agent:channels:set-image" => checked(channel_inputs::parse_set_channel_image, payload)
-            .and_then(|_| Err(Failure::text(text("error.team.agentSettingsUnsupported")))),
+        "agent:channels:set-image" => {
+            checked(channel_inputs::parse_set_channel_image, payload).and_then(|(channel_id, image)| {
+                if !remote.supports(capability::CHANNEL_PICTURE) {
+                    return Err(Failure::text(text("error.team.channelPictureUnsupported")));
+                }
+                set_picture(remote, "/v1/channels/image", &[("channelId", &channel_id)], image, object)
+            })
+        }
         "agent:channels:clear-context" | "agent:channels:compact-context" | "agent:channels:delete-history" => {
             checked(channel_inputs::parse_channel_id, payload).and_then(|channel_id| {
                 let (path, refusal) = match method {

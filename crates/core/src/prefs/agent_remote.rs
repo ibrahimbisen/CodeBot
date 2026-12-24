@@ -1116,6 +1116,33 @@ mod tests {
     }
 
     #[test]
+    fn the_picture_of_an_agent_and_of_a_group_chat_reaches_the_joined_computer() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let services = AppServices::not_ready();
+        let remote = json!({
+            "servers": [{ "id": "team", "capabilities": ["channel-picture-v1"] }, { "id": "old", "capabilities": [] }],
+            "answers": { "/v1/agents/a1/avatar": { "id": "a1" }, "/v1/channels/image": { "id": "c1" } },
+        });
+        services.install_servers(Arc::new(MemoryServers { remote, calls: Arc::clone(&calls) }));
+        let ask = |channel: &str, server: &str, payload: Value| {
+            answer(&services, channel, &json!({ "serverId": server, "payload": payload })).expect("a remote branch")
+        };
+        let png = json!({ "mimeType": "image/png", "bytes": [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0] });
+
+        let agent = ask("agent:set-avatar", "team", json!({ "agentId": "a1", "image": png }));
+        assert_eq!(agent.expect("an agent")["id"], "a1");
+        ask("agent:channels:set-image", "team", json!({ "channelId": "c1", "image": null })).expect("removed");
+        assert!(ask("agent:channels:set-image", "old", json!({ "channelId": "c1", "image": png })).is_err());
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![
+                json!({ "setPicture": ["team", "/v1/agents/a1/avatar", [], "image/png"] }),
+                json!({ "setPicture": ["team", "/v1/channels/image", [["channelId", "c1"]], null] }),
+            ]
+        );
+    }
+
+    #[test]
     fn the_folder_action_keeps_only_the_fields_of_its_type() {
         let action = folder_action(&json!({ "type": "create", "name": "N", "parentId": "p", "x": 1 }));
         assert_eq!(action, json!({ "type": "create", "name": "N", "parentId": "p" }));

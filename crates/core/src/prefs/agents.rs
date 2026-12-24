@@ -275,6 +275,18 @@ pub mod memory {
             Ok(self.remote["answers"].get(path).cloned().unwrap_or(Value::Null))
         }
 
+        async fn set_picture(
+            &self,
+            server_id: &str,
+            route: &str,
+            params: &[(&str, &str)],
+            image: Option<(String, Vec<u8>)>,
+        ) -> Result<Value, ServiceError> {
+            let mime = image.map(|(mime, _)| mime);
+            self.calls.lock().unwrap().push(json!({ "setPicture": [server_id, route, params, mime] }));
+            Ok(self.remote["answers"].get(route).cloned().unwrap_or(Value::Null))
+        }
+
         async fn browser_computer_sharing(&self, server_id: &str) -> Option<Value> {
             let sharing = self.server(server_id)?.get("sharing")?.as_bool()?;
             Some(json!({ "sharing": sharing }))
