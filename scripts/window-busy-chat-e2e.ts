@@ -19,11 +19,6 @@ const FREE_FLOOR_PERCENT = 12;
 
 const world = new World({ noClientApp: true });
 const run = (command: string, args: string[]) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 64 << 20 });
-const webContent = () =>
-  run("ps", ["-axo", "pid=,comm="])
-    .split("\n")
-    .filter((row) => row.endsWith("com.apple.WebKit.WebContent"))
-    .map((row) => Number(row.trim().split(/\s+/u)[0]));
 
 const megabytes = (amount = "0", unit = "B") =>
   Number(amount) * (unit === "GB" ? 1024 : unit === "MB" ? 1 : unit === "KB" ? 1 / 1024 : 1 / 1048576);
@@ -44,13 +39,12 @@ function footprint(pid: number): { total: number; malloc: number } {
   return { total: megabytes(total?.[1], total?.[2]), malloc };
 }
 
-function mainPage(others: ReadonlySet<number>): number {
-  const pages = webContent()
-    .filter((pid) => !others.has(pid))
-    .map((pid) => ({ pid, mb: footprint(pid).total }))
-    .sort((left, right) => right.mb - left.mb);
-  if (!pages[0]) throw new Error("no page process");
-  return pages[0].pid;
+async function ownPage(): Promise<number> {
+  const { webContent: pid } = await world.host.call<{ webContent: number }>(
+    `async () => window.__TAURI__.core.invoke("shell_test_processes")`,
+  );
+  if (!pid) throw new Error("no page process");
+  return pid;
 }
 
 const COUNT_EVENTS = `async () => {
@@ -110,7 +104,6 @@ const middle = (values: number[]) => values.toSorted((left, right) => left - rig
 let failed = false;
 try {
   await waitForTurn(1);
-  const others = new Set(webContent());
   world.runDir = mkdtempSync(join(process.env.CODEBOT_E2E_RUN_ROOT ?? tmpdir(), "busy-chat-"));
   world.accountPort = 0;
   await world.startAccount();
@@ -132,7 +125,7 @@ try {
     `Busy ${AGENTS}`,
   );
   if (!opened) throw new Error("the chat of the working agent did not open");
-  const pid = mainPage(others);
+  const pid = await ownPage();
   const started = Date.now();
   if (CROWD_HELPERS)
     await send(ids[0] ?? "", `[claude crowd] seconds=${Math.round(MINUTES * 60)} helpers=${CROWD_HELPERS}`);
