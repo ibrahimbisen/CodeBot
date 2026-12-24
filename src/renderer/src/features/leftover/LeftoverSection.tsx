@@ -32,12 +32,13 @@ import { AccountUsageWindowList } from "@codebot/ui/features/account/AccountUsag
 import { type AccountUsageWindowRow, formatUsageReset } from "@codebot/ui/features/account/account-usage-view";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show, untrack } from "solid-js";
+import { agentsShownFirst } from "../agents/agents-shown-first";
 import { serverSupportsCapability } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 
 export interface LeftoverPort {
   leftover: CodeBotDesktopApi["leftover"];
-  agent: Pick<CodeBotDesktopApi["agent"], "listAgents" | "onScopedEvent">;
+  agent: Pick<CodeBotDesktopApi["agent"], "listAgents" | "listHiddenAgents" | "onScopedEvent">;
 }
 
 function leftoverPort(): LeftoverPort {
@@ -83,13 +84,14 @@ function LeftoverPanel(props: { serverId: string; port: LeftoverPort }) {
     const request = ++generation;
     const serverId = props.serverId;
     try {
-      const [next, listed] = await Promise.all([
+      const [next, listed, hidden] = await Promise.all([
         props.port.leftover.overview(serverId),
         props.port.agent.listAgents(serverId).catch(() => []),
+        props.port.agent.listHiddenAgents(serverId).catch(() => ({ agents: [] })),
       ]);
       if (request !== generation) return;
       setOverview(next);
-      setAgents(listed);
+      setAgents(agentsShownFirst(listed, new Set(hidden.agents.map((entry) => entry.agentId))));
       setError(null);
     } catch (failure) {
       if (request === generation) setError(text.errorMessage(failure, t("usage.leftover.loadFailed")));
