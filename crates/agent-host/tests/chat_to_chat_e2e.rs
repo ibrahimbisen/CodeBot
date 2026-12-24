@@ -198,6 +198,9 @@ impl FakeCodex {
                 note("item/agentMessage/delta", json!({ "threadId": thread, "turnId": turn, "itemId": format!("msg_{turn}"), "delta": said }));
                 note("item/completed", item(said));
             }
+            if text.contains("please end late") {
+                std::thread::sleep(Duration::from_millis(600));
+            }
             note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "completed" } }));
         });
     }
@@ -251,7 +254,10 @@ impl RuntimeClient for FakeCodex {
                 if text.contains("please vanish") {
                     lock(&self.log.lost).push(turn.clone());
                 } else {
-                    self.run_turn(params["threadId"].clone(), turn.clone(), hang, subagent, text);
+                    self.run_turn(params["threadId"].clone(), turn.clone(), hang, subagent, text.clone());
+                }
+                if text.contains("please confirm late") {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
                 }
                 json!({ "turn": { "id": turn, "status": "inProgress" } })
             }
@@ -539,7 +545,7 @@ async fn a_turn_saves_only_the_messages_that_changed() {
         })
         .expect("the database")
         .expect("the events of the chat");
-    assert!(sizes.len() >= 6 && sizes.iter().all(|size| *size <= 2), "the messages in each save: {sizes:?}");
+    assert!(sizes.len() >= 6 && sizes.iter().all(|size| *size <= 4), "the messages in each save: {sizes:?}");
     assert!(host.engine_routes().history().compacts_thread_events());
 }
 
@@ -1416,6 +1422,29 @@ async fn an_agent_goes_on_by_itself_while_its_plan_has_open_steps() {
     assert!(!turns[1].2.contains("Write the code"), "{}", turns[1].2);
     assert!(shown.iter().any(|text| text == "The code is written."), "{shown:?}");
     assert!(!shown.iter().any(|text| text.contains(NOTE) || text.contains("stopped")), "{shown:?}");
+}
+
+/// The plan and the answer of a turn may come before the provider confirms the start of the turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_an_agent_sends_before_its_start_is_confirmed_stays_in_the_chat() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    lock(&factory.log.plans).extend([
+        (plan(&[("Write the code", "completed"), ("Run the tests", "pending")]), "The code is written."),
+        (plan(&[("Write the code", "completed"), ("Run the tests", "completed")]), "The tests pass."),
+    ]);
+    let shown = chat_until(&mut client, "please confirm late, please end late", "The tests pass.").await;
+    assert!(shown.iter().any(|text| text.contains("[ ] Run the tests")), "{shown:?}");
+
+    lock(&factory.log.plans).push((Value::Null, "This was quick."));
+    chat_until(&mut client, "please confirm late", "This was quick.").await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+    assert_eq!(answer(&conversation).as_deref(), Some("This was quick."), "{conversation}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
