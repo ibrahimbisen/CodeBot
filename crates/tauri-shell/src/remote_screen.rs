@@ -36,7 +36,6 @@ use tauri::{AppHandle, Manager};
 use crate::screen_capture::{Display, mac};
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
-const CONFIRM_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long the host keeps the layout of its keyboard before it reads it again.
 const LAYOUT_AGE: Duration = Duration::from_secs(10);
 const DISPLAYS_AGE: Duration = Duration::from_secs(1);
@@ -307,6 +306,14 @@ impl ScreenPort for MacScreen {
         });
     }
 
+    fn wake_display(&self) {
+        crate::features::power::wake_display();
+    }
+
+    fn keep_display_on(&self) -> StreamGuard {
+        Box::new(crate::features::power::DisplayOn::start())
+    }
+
     fn capture(&self, display_id: String, max_width: u32) -> BoxFuture<'_, Result<CapturedFrame, String>> {
         Box::pin(async move {
             let display = self.display(&display_id).await?;
@@ -460,16 +467,7 @@ impl ScreenPort for MacScreen {
     }
 
     fn confirm(&self, who: String) -> BoxFuture<'_, bool> {
-        Box::pin(async move {
-            let request = crate::dialogs::MessageRequest {
-                kind: tauri_plugin_dialog::MessageDialogKind::Warning,
-                title: Some("Remote control".into()),
-                text: format!("{who} wants to see and control this computer. Allow it?"),
-                buttons: vec!["Allow".into(), "Do not allow".into()],
-                cancel_index: 1,
-            };
-            matches!(tokio::time::timeout(CONFIRM_TIMEOUT, crate::dialogs::message(&self.app, &request)).await, Ok(Ok(0)))
-        })
+        Box::pin(async move { crate::features::remote_control::ask(&self.app, &who).await })
     }
 }
 

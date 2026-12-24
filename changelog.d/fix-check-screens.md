@@ -81,3 +81,21 @@
 - The people of a project no longer show an error on a computer whose server is not set up.
 - The name of a file in a message is only cut when it is too long.
 - A local address such as `localhost:3000` opens in the Browser tab when you type it without `http://`.
+- A right-click on a page in the Browser tab shows a menu again: copy a link, a picture or its address, cut, copy,
+  paste, select all.
+- One table with a very long name no longer hides all tables of an agent, and you can delete it.
+- Live pages without their own background are white again, and their previews show the complete left side.
+- Links in a live page open in your browser again. Before, a click did nothing.
+- A live page that asks "Delete?" waits for your answer. Before, no question came, and the page deleted at once.
+- A live page shows the pages of other sites in it, such as a video or a map. Before, their place stayed empty.
+- A download from a live page has its correct name and asks where to save it. Before, a second download was lost.
+- When you type a complete address in the Browser tab, that address opens. Before, a page of the same site that you
+  had open before could open.
+- The CRM shows the complete text of a change that an agent suggests.
+- Times have the same form everywhere, for example "7:16 AM".
+- The text in the fields of windows has the size of the other text, and the model of a project looks like the other
+  fields.
+- The window that helps when CodeBot does not open, and the window that shows while CodeBot takes over the data of an
+  older version, open again. Before, only a message box came, or nothing. It also says when your data file is damaged.
+- The mark of the chosen AI provider in the first setup is easy to see.
+- The "Blank canvas" card of a new workflow has its picture again, and the templates show times as the rest of the app.

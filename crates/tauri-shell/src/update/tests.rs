@@ -649,15 +649,42 @@ async fn other_sessions_and_bad_locations_refuse_the_install() {
 fn siblings_are_the_other_processes_of_this_executable() {
     let exe = "/Applications/OpenBot Code.app/Contents/MacOS/OpenBot Code";
     let output = format!(
-        "  1 0 /sbin/launchd\n  42 501 {exe}\n  43 502 {exe} --hidden\n  44 501 {exe}\n 45 501 {exe} Helper\nbad line\n"
+        "  1 0 0 /sbin/launchd\n  42 1 501 {exe}\n  43 1 502 {exe} --hidden\n  44 1 501 {exe}\n 45 1 501 {exe} Helper\nbad line\n"
     );
     assert_eq!(
-        parse_siblings(&output, exe, 44, &[]),
+        parse_siblings(&output, exe, 44),
         [Sibling { pid: 42, uid: 501 }, Sibling { pid: 43, uid: 502 }, Sibling { pid: 45, uid: 501 }]
     );
-    // The local server children run the same program and do not count (`excludedPids`).
-    assert_eq!(parse_siblings(&output, exe, 44, &[43, 45]), [Sibling { pid: 42, uid: 501 }]);
-    assert!(parse_siblings(&output, " ", 1, &[]).is_empty());
+    assert!(parse_siblings(&output, " ", 1).is_empty());
+}
+
+#[test]
+fn a_server_on_this_computer_does_not_stop_an_update() {
+    let exe = "/Applications/CodeBot.app/Contents/MacOS/codebot-tauri-shell";
+    let processes = format!(
+        "    1     0     0 /sbin/launchd\n   44     1   501 {exe}\n  108    44   501 {exe}\n  109   108   501 {exe}\n  110    44   501 /bin/zsh\n"
+    );
+    assert_eq!(parse_siblings(&processes, exe, 44), []);
+    let other = format!("{processes}  200     1   502 {exe}\n  201   200   502 {exe}\n");
+    assert_eq!(
+        parse_siblings(&other, exe, 44),
+        [Sibling { pid: 200, uid: 502 }, Sibling { pid: 201, uid: 502 }]
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_child_of_this_process_is_not_another_copy_of_the_app() {
+    let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let output = std::process::Command::new("/bin/ps").args(["-ax", "-o", "pid=,ppid=,uid=,comm="]).output().unwrap();
+    let output = String::from_utf8_lossy(&output.stdout).into_owned();
+    let program = "/bin/sleep";
+    let others = parse_siblings(&output, program, std::process::id());
+    let seen_by_another = parse_siblings(&output, program, 1_000_000);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!others.iter().any(|sibling| sibling.pid == child.id()));
+    assert!(seen_by_another.iter().any(|sibling| sibling.pid == child.id()));
 }
 
 #[tokio::test(start_paused = true)]

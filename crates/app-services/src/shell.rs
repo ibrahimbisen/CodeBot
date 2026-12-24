@@ -18,6 +18,14 @@ use crate::ServiceError;
 /// a value only when it changes; `crates/tauri-shell/src/windows.rs`).
 pub const MAIN_WINDOW_FOCUS: &str = "mainWindowFocus";
 
+/// The event of `AppServices::shell_events()` for the focus of the app, with `[focused]`: whether the main window, a chat
+/// window or a remote desktop window has it (`BrowserWindow.getFocusedWindow() !== null`).
+pub const APP_FOCUS: &str = "appFocus";
+
+/// The event of `AppServices::shell_events()` when a chat window opens or closes, with `[[{ serverId, agentId }]]`: the
+/// open chat windows (`announceChatWindows`).
+pub const CHAT_WINDOWS: &str = "chatWindows";
+
 /// The shell's effects. Every method has the not-ready default.
 #[async_trait]
 pub trait ShellEffects: Send + Sync {

@@ -2,7 +2,8 @@
 //! memory limit (`route-agent-memory-limit.ts`), the memory review, the browsing memory, the prompt cache time, the
 //! cache expiry compaction, the three Claude settings (`route-claude-user-setup.ts`, `route-claude-chrome.ts`,
 //! `route-claude-compact-window.ts`), the advanced features, the browser switch and tab limit, the project file setting
-//! (`route-project-scaffold.ts`) and the host key rotation (`route-host-key-rotation.ts`).
+//! (`route-project-scaffold.ts`), the host key rotation (`route-host-key-rotation.ts`) and the tables of the shared
+//! folder (`route-shared-tables.ts`).
 //!
 //! Each route checks the role of the TS route, then calls the `host-admin:*` channel that the window of this computer
 //! uses. The channel keeps the settings of this computer, so the settings page of another computer shows and saves
@@ -41,6 +42,12 @@ pub const KEY_ROTATION: &str = "host-key-rotation-v1";
 
 const KEY_ROTATE: &str = "/v1/admin/host/key/rotate";
 const ROTATE_CHANNEL: &str = "host-admin:rotate-host-key";
+
+pub const SHARED_TABLES: &str = "shared-tables-v1";
+const TABLES_LIST: &str = "/v1/admin/shared-tables/list";
+const TABLES_DELETE: &str = "/v1/admin/shared-tables/delete";
+const LIST_TABLES_CHANNEL: &str = "shared:list-tables";
+const DELETE_TABLE_CHANNEL: &str = "shared:delete-table";
 
 /// `BROWSER_AGENT_TAB_LIMIT_MIN`, `BROWSER_AGENT_TAB_LIMIT_MAX`.
 const TAB_LIMIT_MIN: i64 = 1;
@@ -202,6 +209,9 @@ pub fn capabilities(services: &RouteServices) -> Vec<&'static str> {
     if app.has(ROTATE_CHANNEL) {
         served.push(KEY_ROTATION);
     }
+    if app.has(LIST_TABLES_CHANNEL) && app.has(DELETE_TABLE_CHANNEL) {
+        served.push(SHARED_TABLES);
+    }
     served
 }
 
@@ -218,6 +228,7 @@ fn unsupported(capability: &str) -> String {
         CLAUDE_COMPACT_WINDOW => text("error.team.claudeCompactWindowUnsupported"),
         PROJECT_SCAFFOLD => text("error.team.projectScaffoldUnsupported"),
         KEY_ROTATION => text("error.team.hostKeyRotationUnsupported"),
+        SHARED_TABLES => text("error.team.sharedDataUnsupported"),
         // `error.advanced.*` is not in the generated texts of this crate.
         ADVANCED_FEATURES => "This server does not support the advanced features switches. Update the server.".into(),
         BROWSER_SWITCH => "This server does not support the browser switch. Update the server.".into(),
@@ -276,6 +287,21 @@ pub async fn route_host_more(
         return match app.call(ROTATE_CHANNEL, Value::Null).await {
             Ok(_) => Ok(Some(RouteAnswer::Json(200, json!({ "publicKey": "" })))),
             Err(ServiceFailure::Failed(message)) if is_fixed_source_text(&message) => Err(HttpError::new(409, message)),
+            Err(other) => Err(failure(other)),
+        };
+    }
+    if request.path == TABLES_LIST || request.path == TABLES_DELETE {
+        let app = services.app.get().filter(|_| request.has(SHARED_TABLES) && served.contains(&SHARED_TABLES));
+        let Some(app) = app else { return Err(bad(&unsupported(SHARED_TABLES))) };
+        require_admin(request)?;
+        let body = request.body()?;
+        if request.path == TABLES_LIST {
+            let tables = app.call(LIST_TABLES_CHANNEL, Value::Null).await.map_err(failure)?;
+            return Ok(Some(RouteAnswer::Json(200, tables)));
+        }
+        return match app.call(DELETE_TABLE_CHANNEL, Value::Object(body)).await {
+            Ok(_) => Ok(Some(RouteAnswer::Json(200, json!({})))),
+            Err(ServiceFailure::Failed(message)) => Err(HttpError::new(409, message)),
             Err(other) => Err(failure(other)),
         };
     }

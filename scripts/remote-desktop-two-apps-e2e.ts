@@ -336,9 +336,23 @@ async function main(): Promise<void> {
   numbers.staleAfterStop = stale.length;
   for (const session of stale)
     await guest.call(`async (id) => window.codebot.remoteDesktop.disconnect(id)`, session.id);
+  await sleep(30_000);
   const before = count("video");
   await openPanel();
   await shown("app window: the panel shows the other screen", before, 60_000);
+  await host.call(`async () => window.codebot.host.stopRemoteControl()`);
+  const stoppedPanel = await until(
+    "the panel says that the control was stopped",
+    panel,
+    ({ text }) => text.includes("declined"),
+    30_000,
+  );
+  await sleep(5_000);
+  checks.add("stop: the viewer of the app does not connect again by itself", (await active(host)) === 0, stoppedPanel);
+  await sleep(30_000);
+  const beforeRetry = count("video");
+  await press("Try again");
+  await shown("app window: a new try later shows the other screen", beforeRetry, 60_000);
   const beforeRestart = count("video");
   await host.quit();
   await serverIs("away");

@@ -50,14 +50,22 @@ const dropNewHostMessages = `
   };
 `;
 
-function legacyPage(sessionId) {
-  const source = execFileSync("git", ["-C", root, "show", `${legacyRef}:crates/host/src/remote_screen.rs`], {
+const legacySource = (file) =>
+  execFileSync("git", ["-C", root, "show", `${legacyRef}:crates/host/src/${file}`], {
     encoding: "utf8",
     maxBuffer: 1 << 26,
   });
+const legacyHtml = () => {
+  const source = legacySource("remote_screen.rs");
   const start = source.indexOf('const VIEWER_HTML: &str = r#"') + 'const VIEWER_HTML: &str = r#"'.length;
-  const html = source.slice(start, source.indexOf('"#;', start));
+  return source.slice(start, source.indexOf('"#;', start));
+};
+const legacyHasInput = () => legacyHtml().includes("__VIEWER_INPUT__");
+
+function legacyPage(sessionId) {
+  const html = legacyHtml();
   return html
+    .replace("__VIEWER_INPUT__", () => legacySource("remote_screen/viewer_input.js"))
     .replace("__SESSION_PATH__", JSON.stringify(`/v1/remote-screen/sessions/${sessionId}`))
     .replace("__SESSION_ID__", JSON.stringify(sessionId))
     .replace("__CLIPBOARD_PART__", "16000");
@@ -647,7 +655,16 @@ try {
     old.stop();
   }
 
-  if (legacyRef) {
+  if (legacyRef && legacyHasInput()) {
+    await runChecks(
+      browser,
+      results,
+      `old viewer (${legacyRef}), new Windows host`,
+      ["--platform", "win32", "--secure-attention", "1"],
+      { legacy: true },
+      all,
+    );
+  } else if (legacyRef) {
     const host = await startHost(["--platform", "darwin"]);
     try {
       const viewer = await openViewer(browser, host, host.info.sessions[0], { legacy: true });
@@ -690,7 +707,7 @@ const report = {
   passed: results.length - failed.length,
   failed: failed.length,
   results,
-  before: legacyRef
+  before: before.length
     ? {
         ref: legacyRef,
         failedAsExpected: fixes.filter((result) => !result.pass).length,
@@ -705,10 +722,9 @@ for (const result of results)
   console.log(
     `${result.pass ? "PASS" : "FAIL"}  [${result.run}] ${result.check}${result.pass ? "" : `\n      ${result.detail ?? ""}`}`,
   );
-if (legacyRef)
-  for (const result of fixes)
-    console.log(
-      `BEFORE ${result.pass ? "passed already" : "failed"}  ${result.check}${result.pass ? "" : `\n      ${result.detail ?? ""}`}`,
-    );
+for (const result of fixes)
+  console.log(
+    `BEFORE ${result.pass ? "passed already" : "failed"}  ${result.check}${result.pass ? "" : `\n      ${result.detail ?? ""}`}`,
+  );
 console.log(`${report.passed} passed, ${report.failed} failed; report: ${outFile}`);
 process.exit(failed.length > 0 ? 1 : 0);

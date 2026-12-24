@@ -656,7 +656,7 @@ impl Inner {
                         }
                         let _ = sender.send(Some(result));
                     });
-                    lock(&self.state).start_reads.get(&config.id).cloned()
+                    state.start_reads.get(&config.id).cloned()
                 }
                 None => None,
             }

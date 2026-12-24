@@ -3,12 +3,12 @@
 //! runtime, as the renderer's browser calls do (see [`super::call`]).
 use std::sync::Arc;
 
-use codebot_browser::app::BrowserApp;
+use codebot_browser::app::{BrowserApp, ControlHolder};
 use codebot_browser::app::inputs::{self, NavigateInput, OpenInput};
 use codebot_browser::app::remote::{RemoteViewEvent, RemoteViewOptions};
 use codebot_browser::app::text::AppError;
 use codebot_host::api_routes::ServiceFailure;
-use codebot_host::api_routes::browser::{StartedView, TabAction, TeamBrowser, ViewEvent, ViewOptions};
+use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewEvent, ViewOptions};
 use codebot_host::ports::BoxFuture;
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -19,6 +19,10 @@ pub(super) struct TeamPort(pub(super) Arc<Browser>);
 
 fn failed(error: AppError) -> ServiceFailure {
     ServiceFailure::Failed(codebot_runtime::redaction::redact_text(&error.message))
+}
+
+fn member(holder: TabHolder) -> ControlHolder {
+    ControlHolder::Member { member_id: holder.member_id, session_id: holder.session_id }
 }
 
 impl TeamPort {
@@ -174,8 +178,8 @@ impl TeamBrowser for TeamPort {
         self.run(move |service| async move { service.remote_view_context_menu(view_id, fraction, frame).await })
     }
 
-    fn take_user_control(&self, tab_id: String) -> BoxFuture<'_, Result<(), ServiceFailure>> {
-        self.run(move |service| async move { service.take_control(&tab_id).await })
+    fn take_user_control(&self, tab_id: String, holder: TabHolder) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        self.run(move |service| async move { service.take_control(&tab_id, member(holder)).await })
     }
 
     fn release_user_control(&self, tab_id: String) -> BoxFuture<'_, ()> {
@@ -188,12 +192,31 @@ impl TeamBrowser for TeamPort {
         })
     }
 
-    fn start_teach(&self, tab_id: String) -> BoxFuture<'_, Result<(), ServiceFailure>> {
-        self.run(move |service| async move { service.start_teach(&tab_id).await })
+    /// A browser that did not start yet holds nothing, so it stays off.
+    fn release_member_control(&self, ended: ControlEnded) -> BoxFuture<'_, ()> {
+        let started = self.0.service.get().cloned();
+        Box::pin(async move {
+            let Some(service) = started else { return };
+            let released = tauri::async_runtime::spawn(async move {
+                service
+                    .release_control_where(|tab, holder| match holder {
+                        ControlHolder::Local => false,
+                        ControlHolder::Member { member_id, session_id } => {
+                            ended(tab, &TabHolder { member_id: member_id.clone(), session_id: session_id.clone() })
+                        }
+                    })
+                    .await;
+            });
+            let _ = released.await;
+        })
     }
 
-    fn stop_teach(&self, tab_id: String, save: bool) -> BoxFuture<'_, Value> {
-        let stopped = self.run(move |service| async move { Ok(service.stop_teach(&tab_id, save).await) });
+    fn start_teach(&self, tab_id: String, holder: TabHolder) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        self.run(move |service| async move { service.start_teach(&tab_id, member(holder)).await })
+    }
+
+    fn stop_teach(&self, tab_id: String, holder: TabHolder, save: bool) -> BoxFuture<'_, Value> {
+        let stopped = self.run(move |service| async move { Ok(service.stop_teach(&tab_id, &member(holder), save).await) });
         Box::pin(async move { stopped.await.unwrap_or_else(|_| Value::Array(Vec::new())) })
     }
 

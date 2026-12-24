@@ -184,6 +184,10 @@ impl RemoteServers for RemoteServerManager {
         RemoteServerManager::forget_saved_pictures(self).await;
     }
 
+    async fn disconnect_remote_sessions(&self) {
+        RemoteServerManager::disconnect_remote_sessions(self).await;
+    }
+
     async fn download_server_logo(&self, server_id: &str, version: &str) -> Result<Value, ServiceError> {
         RemoteServerManager::download_server_logo(self, server_id, version)
             .await
@@ -201,9 +205,9 @@ impl RemoteServers for RemoteServerManager {
         mime_type: &str,
         bytes: Vec<u8>,
         server_id: &str,
-        _request_id: Option<&str>,
+        request_id: Option<&str>,
     ) -> Result<Value, ServiceError> {
-        RemoteServerManager::upload_attachment(self, name, mime_type, bytes, server_id).await.map_err(service_error)
+        RemoteServerManager::upload_attachment(self, name, mime_type, bytes, server_id, request_id).await.map_err(service_error)
     }
 
     async fn set_picture(

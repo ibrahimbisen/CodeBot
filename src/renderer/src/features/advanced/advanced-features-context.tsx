@@ -18,6 +18,31 @@ type SwitchCapability =
   | typeof BROWSER_SWITCH_CAPABILITY
   | typeof BROWSER_TAB_LIMIT_CAPABILITY;
 
+const FIRST_RETRY_MS = 3_000;
+const LAST_RETRY_MS = 60_000;
+
+function readUntilDone<T>(read: () => Promise<T>, done: (value: T) => void, failed?: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let ended = false;
+  const attempt = (delayMs: number): void => {
+    read().then(
+      (value) => {
+        if (!ended) done(value);
+      },
+      () => {
+        if (ended) return;
+        failed?.();
+        timer = setTimeout(() => attempt(Math.min(delayMs * 2, LAST_RETRY_MS)), delayMs);
+      },
+    );
+  };
+  attempt(FIRST_RETRY_MS);
+  return () => {
+    ended = true;
+    clearTimeout(timer);
+  };
+}
+
 function readable(server: ServerSummary | undefined, capability: SwitchCapability): server is ServerSummary {
   if (!server) return false;
   if (server.kind === "local") return true;
@@ -30,34 +55,20 @@ function hostBrowserSettings(server: () => ServerSummary | undefined) {
     const current = server();
     return readable(current, BROWSER_SWITCH_CAPABILITY) ? current.id : undefined;
   });
-  let browserGeneration = 0;
   createEffect(browserKey, (serverId) => {
-    const request = ++browserGeneration;
     setBrowser(undefined);
     if (serverId === undefined) return;
-    window.codebot.hostAdmin.getBrowserSwitch(serverId).then(
-      (next) => {
-        if (request === browserGeneration) setBrowser(next);
-      },
-      () => undefined,
-    );
+    return readUntilDone(() => window.codebot.hostAdmin.getBrowserSwitch(serverId), setBrowser);
   });
   const [tabLimit, setTabLimit] = createSignal<HostBrowserTabLimit | undefined>(undefined);
   const tabLimitKey = createMemo(() => {
     const current = server();
     return readable(current, BROWSER_TAB_LIMIT_CAPABILITY) ? current.id : undefined;
   });
-  let tabLimitGeneration = 0;
   createEffect(tabLimitKey, (serverId) => {
-    const request = ++tabLimitGeneration;
     setTabLimit(undefined);
     if (serverId === undefined) return;
-    window.codebot.hostAdmin.getBrowserTabLimit(serverId).then(
-      (next) => {
-        if (request === tabLimitGeneration) setTabLimit(next);
-      },
-      () => undefined,
-    );
+    return readUntilDone(() => window.codebot.hostAdmin.getBrowserTabLimit(serverId), setTabLimit);
   });
   return {
     browserReadable: (): boolean => browser() !== undefined,
@@ -100,19 +111,17 @@ const context = createSimpleContext({
       return server?.kind === "local" ? undefined : server;
     });
     const active = (): HostBrowserSettings => (activeServer()?.kind === "local" ? thisComputer : joined);
-    let generation = 0;
     createEffect(readKey, (serverId) => {
-      const request = ++generation;
       setSettings(undefined);
       setLoadFailed(false);
       if (serverId === undefined) return;
-      window.codebot.hostAdmin.getAdvancedFeatures(serverId).then(
+      return readUntilDone(
+        () => window.codebot.hostAdmin.getAdvancedFeatures(serverId),
         (next) => {
-          if (request === generation) setSettings(next);
+          setLoadFailed(false);
+          setSettings(next);
         },
-        () => {
-          if (request === generation) setLoadFailed(true);
-        },
+        () => setLoadFailed(true),
       );
     });
     return {

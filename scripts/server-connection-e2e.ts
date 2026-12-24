@@ -7,9 +7,10 @@
 // Environment: CODEBOT_E2E_SHELL_BIN (the app), CODEBOT_REMOTE_API_DIR (the Signal code), SC_NO_CLIENT=1 (no second app),
 // CODEBOT_TEAM_CLIENT_SOURCE (the `packages/team-client/src` of another release, for the page of the peers).
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
+import type { TeamProtocolV2Json } from "@codebot/contracts/team-protocol/v2";
 import { api, Checks } from "./account-e2e-support";
 import { say, sleep } from "./chat-e2e-support";
 import { REPO, readRoutes, scanRoutes } from "./server-connection-e2e/routes";
@@ -214,6 +215,80 @@ async function settingsOfTheClientApp(): Promise<void> {
     const failure = await call(name);
     checks.add(`Server settings read: servers.${name} works on the joined host`, failure === "", failure);
   }
+  const shared = join(world.runDir, "host", "home", "CodeBot", "Shared");
+  mkdirSync(shared, { recursive: true });
+  writeFileSync(join(shared, "team plan.md"), "The plan of the team");
+  const preview = await client.call<string>(
+    `async (id) => window.codebot.agent.previewSharedFile({ path: "Shared/team plan.md" }, id).then(
+      (file) => new TextDecoder().decode(new Uint8Array(file.bytes ?? [])) || JSON.stringify(file),
+      (error) => String(error?.message ?? error),
+    )`,
+    id,
+  );
+  checks.add("a file of the shared folder opens on the joined host", preview.includes("The plan of the team"), preview);
+  const size = 24 * 1024 * 1024;
+  const own = await client.call<string[]>(
+    `async (sizes) => {
+      const agent = window.codebot.agent;
+      await window.codebot.servers.select("local");
+      const paste = (size) => new Promise((done) => {
+        const off = agent.onAttachmentImport((event) => {
+          if (event.type !== "completed" && event.type !== "error") return;
+          off();
+          if (event.type === "error") return done(event.message);
+          const file = event.attachments[0];
+          void agent.discardDraftAttachment(file.id, "local").then(() => done(String(file.size)));
+        });
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File([new Uint8Array(size)], "large file.bin"));
+        window.dispatchEvent(new ClipboardEvent("paste", { clipboardData }));
+      });
+      const answers = [];
+      for (const size of sizes) answers.push(await paste(size));
+      return answers;
+    }`,
+    [size, 101 * 1024 * 1024],
+  );
+  checks.add("a large file attaches on the own computer", own[0] === String(size), own[0]);
+  checks.add("a file over the limit says so", /100 MB/u.test(own[1] ?? ""), own[1]?.slice(0, 200));
+  const transfer = await client.call<{ uploaded: number[]; downloaded: number[]; failure: string }>(
+    `async ({ id, size }) => {
+      const uploaded = [];
+      const downloaded = [];
+      const agent = window.codebot.agent;
+      await window.codebot.servers.select(id);
+      const file = await new Promise((done, failed) => {
+        const off = agent.onAttachmentImport((event) => {
+          if (event.type === "progress") uploaded.push(event.sent);
+          if (event.type === "completed") done(event.attachments[0]);
+          if (event.type === "error") failed(new Error(event.message));
+          if (event.type === "completed" || event.type === "error") off();
+        });
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File([new Uint8Array(size)], "large file.bin"));
+        window.dispatchEvent(new ClipboardEvent("paste", { clipboardData }));
+      });
+      const off = agent.onAttachmentDownload((event) => {
+        downloaded.push(event.received);
+        if (event.received > 0) void agent.stopAttachmentDownload(file.id, id);
+      });
+      const failure = await agent.openAttachment({ attachmentId: file.id, action: "open", size }, id).then(
+        () => "",
+        (error) => String(error?.message ?? error),
+      );
+      off();
+      await window.codebot.servers.select("local");
+      return { uploaded, downloaded, failure };
+    }`,
+    { id, size },
+  );
+  const parts = (steps: number[]) => steps.filter((step) => step > 0 && step < size).length;
+  checks.add("an upload to the joined host shows its progress", parts(transfer.uploaded) > 0, transfer.uploaded);
+  checks.add(
+    "a download from the joined host shows its progress and stops",
+    transfer.failure === "" && parts(transfer.downloaded) > 0 && !transfer.downloaded.includes(size),
+    transfer,
+  );
   const sweepResult = await client.call<Array<[string, string, string]>>(
     `async (serverId) => {
       const out = [];
@@ -597,6 +672,57 @@ async function manyClients(): Promise<void> {
   checks.add("the same client connects twice and still works", twice.status === 200, twice.status);
 }
 
+/** The agent of a turn that another person started asks the host for the rights of this person: the host goes on. */
+async function agentOfAnotherPerson(): Promise<void> {
+  const who = "Ann Admin";
+  const folder = join(world.runDir, "agent-calls");
+  mkdirSync(folder, { recursive: true });
+  const newAgent = (name: string) =>
+    world.host.call<string>(
+      `async (name) => {
+        await window.codebot.agent.createAgent({ name, description: "Test", avatarSeed: crypto.randomUUID(), avatarHue: null, avatarColor: null, initialMessage: "hello", provider: "codex" }, "local");
+        return (await window.codebot.agent.listAgents("local")).find((agent) => agent.name === name)?.id ?? "";
+      }`,
+      name,
+    );
+  const helper = await newAgent("Helper");
+  const writer = await newAgent("Writer");
+  await world.online(who);
+  const sent = await world.ask(who, "POST", `/v1/agents/${helper}/messages`, {
+    text: `[serve dir=${folder}]`,
+    attachmentDraftIds: [],
+    replyToMessageId: null,
+  });
+  checks.add("another person asks an agent of the host", sent.status === 202, sent);
+  let calls = 0;
+  const step = (value: TeamProtocolV2Json) => {
+    calls += 1;
+    const file = join(folder, `${calls}.json`);
+    writeFileSync(`${file}.tmp`, JSON.stringify(value));
+    renameSync(`${file}.tmp`, file);
+    return join(folder, `${calls}.out.json`);
+  };
+  const tool = async (name: string, args: TeamProtocolV2Json): Promise<string> => {
+    const answer = step({ namespace: "codebot", tool: name, args });
+    return until(`the answer of ${name}`, async () => existsSync(answer), Boolean, 45_000)
+      .then(() => readFileSync(answer, "utf8"))
+      .catch((error) => String(error));
+  };
+  const listed = await tool("list_agents", {});
+  checks.add("the agent sees the other agents that this person may use", listed.includes(writer), listed.slice(0, 300));
+  const told = await tool("send_message", { recipientAgentIds: [writer], text: "Plan the day.", expectsReply: false });
+  checks.add("the agent writes to another agent", told.includes('"success":true'), told.slice(0, 300));
+  step({ end: "Done." });
+  const answers = await Promise.all(
+    ["Ada Owner", who, "Max Member"].map((name) => world.ask(name, "GET", "/v1/agents")),
+  );
+  checks.add(
+    "the host goes on for everybody",
+    answers.every((answer) => answer.status === 200),
+    answers.map((answer) => answer.status ?? answer.error),
+  );
+}
+
 async function removal(): Promise<void> {
   const member = "Max Member";
   const other = "Ann Admin";
@@ -653,6 +779,29 @@ async function removal(): Promise<void> {
   );
 }
 
+/** The connections of an account end with its sign-out, and the next sign-in brings them back. */
+async function signOutAndIn(): Promise<void> {
+  const client = world.client;
+  if (!client) return;
+  await until("the Mac client is online before the sign-out", serverState, (state) => state === "online", 90_000);
+  await client.call(`async () => { await window.codebot.auth.logout(); return true; }`);
+  const left = await until("the host is offline after the sign-out", serverState, (state) => state !== "online", 20_000)
+    .then((state) => state)
+    .catch(() => "online");
+  checks.add(
+    "after a sign-out the Mac client has no connection to the host",
+    left !== "online" && !(await readsWork()),
+    left,
+  );
+  await world.signInApp(client, world.owner, false);
+  const back = await until("the host is online", serverState, (state) => state === "online", 60_000).catch(() => null);
+  checks.add(
+    "after the next sign-in the Mac client is online again and its reads work",
+    back !== null && (await until("reads", readsWork, Boolean, 30_000).catch(() => false)),
+    back,
+  );
+}
+
 async function soak(): Promise<void> {
   const who = "Ada Owner";
   await world.online(who);
@@ -682,16 +831,18 @@ async function soak(): Promise<void> {
 
 let passed = false;
 try {
-  await waitForTurn(noClient ? 1 : 2);
+  await waitForTurn(1);
   await setup();
   const scenarios: Array<[string, string, () => Promise<void>]> = [
     ["sweep", "connect and read routes", connectAndSweep],
     ["settings", "the Mac client and Server settings", settingsOfTheClientApp],
     ["behaviour", "behaviour of answers and events", behaviour],
     ["many", "many clients", manyClients],
+    ["agents", "an agent that another person asked", agentOfAnotherPerson],
     ["resilience", "the network, Signal, account service and host", resilience],
     ["afterwards", "the Mac client after the host restart", macClientAfterwards],
     ["removal", "removal of a member", removal],
+    ["account", "sign-out and sign-in of the Mac client", signOutAndIn],
   ];
   if (long) scenarios.push(["soak", "soak", soak]);
   for (const [key, name, run] of scenarios)

@@ -250,8 +250,8 @@ async fn velm_save_file(
     Ok(json!({ "saved": saved }))
 }
 
-/// `agent:import-attachment-data` of big files (`attachment_import.rs`): the bytes are the raw body of the request, the
-/// list of the files and the server a header (the shim sends imports over `attachment_import::THRESHOLD_BYTES` so).
+/// An import of big files (`attachment_import.rs`): the bytes are the raw body of the request, the list of the files and
+/// the server a header (the shim sends imports over `attachment_import::THRESHOLD_BYTES` so).
 /// The shell stages the files in a private folder of its own and asks the core to import them by path; the answer is
 /// the core's, the same `DraftAttachment[]` as the app call. The checks of the app call (server scope) apply.
 #[tauri::command]
@@ -268,7 +268,7 @@ async fn attachment_import_data(
     let root = user_data_dir(&app).join("attachment-imports");
     // The bytes are the request's own (no copy); writing them is short next to the import that copies them again.
     let staged = attachment_import::stage(&root, &import.files).map_err(|error| error.to_string())?;
-    let params = attachment_import::import_params(&import.server_id, &staged);
+    let params = attachment_import::import_params(&import.server_id, import.request_id.as_deref(), &staged);
     let answer = core.request(attachment_import::IMPORT_METHOD, params).await.map_err(contract::rejection);
     drop(staged);
     answer
@@ -550,7 +550,7 @@ fn main() {
     builder = builder.plugin(features::single_instance::plugin());
     builder = builder.plugin(tauri_plugin_deep_link::init());
     builder = builder.plugin(tauri_plugin_dialog::init());
-    builder = builder.plugin(tauri_plugin_opener::init());
+    builder = builder.plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build());
     // The app's `codebot-*://` schemes for files, pictures and logos (SHELL-FEAT; on with CODEBOT_TAURI_PROTOCOLS=1).
     builder = features::protocols::register(builder);
     // The `codebot-live` scheme of the live pages (off unless CODEBOT_TAURI_LIVE_PAGES=1).

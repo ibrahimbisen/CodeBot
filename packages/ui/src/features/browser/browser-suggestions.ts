@@ -57,6 +57,8 @@ export function browserAddressUrl(value: string): string {
   return browserSearchUrl(value.replace(/^https?:\/\//i, ""));
 }
 
+const COMPLETE_ADDRESS = /^(?:$|[/?#])/;
+
 export function browserCompletion(
   typed: string,
   history: readonly BrowserHistoryEntry[],
@@ -66,7 +68,8 @@ export function browserCompletion(
   let best: BrowserHistoryEntry | undefined;
   for (const entry of history) {
     const shown = browserDisplayUrl(entry.url).toLowerCase();
-    if (browserSearchQuery(entry.url) !== undefined || shown.length <= text.length || !shown.startsWith(text)) continue;
+    if (browserSearchQuery(entry.url) !== undefined || !shown.startsWith(text)) continue;
+    if (COMPLETE_ADDRESS.test(shown.slice(text.length))) continue;
     if (!best || entry.visits > best.visits) best = entry;
   }
   return best;

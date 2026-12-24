@@ -845,7 +845,8 @@ pub async fn call(app: &AppHandle, sender: &str, channel: &str, args: &[Value]) 
         }
         "browser:picture-in-picture-open" => {
             let saved = contract::browser_bounds(&input)?;
-            overlays.ask(move |controllers, host| controllers.pip.open(host, saved, None)).await?
+            let live = crate::browser::picture_in_picture_live_view(app).await.map(|clipboard| pip::LiveView { clipboard });
+            overlays.ask(move |controllers, host| controllers.pip.open(host, saved, live)).await?
         }
         "browser:picture-in-picture-close" => overlays.ask(|controllers, host| controllers.pip.close(host)).await.map(null),
         "browser:picture-in-picture-dock" => overlays.ask(|controllers, host| controllers.pip.dock(host)).await.map(null),

@@ -129,6 +129,18 @@ impl RequestInit {
 
 pub(crate) type SharedCompatibility = Shared<BoxFuture<'static, Outcome<Compatibility>>>;
 
+const DIRECTORY_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+const DIRECTORY_READ_AFTER_FAILURE: std::time::Duration = std::time::Duration::from_secs(60);
+const DIRECTORY_READS_AFTER_SIGNAL: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[derive(Default)]
+struct DirectoryRefresh {
+    running: bool,
+    again: bool,
+    next_read_at: Option<tokio::time::Instant>,
+    signal_read_at: Option<tokio::time::Instant>,
+}
+
 pub(crate) struct Inner {
     pub(crate) config: ManagerConfig,
     pub(crate) store: Mutex<StoreState>,
@@ -142,15 +154,14 @@ pub(crate) struct Inner {
     pub(crate) this_computer_servers: Mutex<HashSet<String>>,
     pub(crate) registered_this_computer_servers: Mutex<HashSet<String>>,
     pub(crate) unlisted_servers: Mutex<HashSet<String>>,
-    /// The hosts that connect again after Signal ended their session (`reconnect_after_revocation`).
-    pub(crate) revoked_reconnects: Mutex<HashSet<String>>,
+    /// The hosts whose session Signal ended, until they are connected (`reconnect_after_revocation`).
+    pub(crate) revoked_checks: Mutex<HashMap<String, crate::webrtc_manager::RevokedChecks>>,
     this_computer_members_changed: Mutex<Option<MembersListener>>,
     selections: tokio::sync::Mutex<()>,
     mute_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     focus: Mutex<FocusUse>,
     app_focused: AtomicBool,
-    /// A directory refresh runs (`createRemoteDirectoryRefresh`'s `pending`): a second one joins it.
-    directory_sync: AtomicBool,
+    directory_refresh: Mutex<DirectoryRefresh>,
     /// The app's WebRTC bridge tells this manager when the account's server list changed (Electron:
     /// `teamWebRtcBridge.on("accountServersChanged", invalidateDirectory)`).
     account_servers_watched: AtomicBool,
@@ -237,13 +248,13 @@ impl RemoteServerManager {
             this_computer_servers: Mutex::new(HashSet::new()),
             registered_this_computer_servers: Mutex::new(HashSet::new()),
             unlisted_servers: Mutex::new(HashSet::new()),
-            revoked_reconnects: Mutex::new(HashSet::new()),
+            revoked_checks: Mutex::new(HashMap::new()),
             this_computer_members_changed: Mutex::new(None),
             selections: tokio::sync::Mutex::new(()),
             mute_timer: Mutex::new(None),
             focus: Mutex::new(FocusUse::default()),
             app_focused: AtomicBool::new(true),
-            directory_sync: AtomicBool::new(false),
+            directory_refresh: Mutex::new(DirectoryRefresh::default()),
             account_servers_watched: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -561,6 +572,28 @@ impl RemoteServerManager {
         }
         inner.emit_changed();
         Ok(())
+    }
+
+    /// `disconnectRemoteSessions()`: this device signed out or changed its account. Every connection of the old account
+    /// ends, and what the app kept of the servers (sessions, pictures, attachments, presence) is dropped.
+    pub async fn disconnect_remote_sessions(&self) {
+        let inner = &self.0;
+        let Ok(_operation) = inner.owned() else { return };
+        lock(&inner.webrtc_hosts).account_hidden.clear();
+        inner.pictures.clear().await;
+        inner.webrtc.forget_stored_sessions().await;
+        let ids: Vec<String> =
+            lock(&inner.store).servers.iter().filter(|server| server.is_webrtc()).map(|server| server.id().to_string()).collect();
+        for result in futures_util::future::join_all(ids.iter().map(|id| inner.webrtc.disconnect(id))).await {
+            if let Err(failure) = result {
+                tracing::warn!(error = %failure.message(), "The connection to a server did not close cleanly");
+            }
+        }
+        for id in &ids {
+            inner.clear_server_connection_state(id);
+        }
+        inner.initialize_connection_states();
+        inner.emit_changed();
     }
 
     pub async fn accept_chat_invitation(&self, invite_id: &str, host_id: &str, user_id: &str) -> Outcome<String> {
@@ -1204,23 +1237,40 @@ impl RemoteServerManager {
         self.0.emit_changed();
     }
 
-    /// `requestDirectoryRefresh()`.
-    ///
-    /// The event reaches the listeners, then the account's host list is synchronized in the background
-    /// (`refreshMemberships` of `index.ts`: `directoryRefresh.refresh(true)` runs `syncRemoteHosts()`); a refresh
-    /// that runs already takes the new request.
+    /// `requestDirectoryRefresh()`: the event reaches the listeners, then the account's host list is read again.
     pub fn request_directory_refresh(&self) {
         self.0.hub.publish("directoryInvalidated", &json!([]));
-        if self.0.directory_sync.swap(true, Ordering::SeqCst) {
-            return;
+        self.read_directory_again();
+    }
+
+    fn read_directory_again(&self) {
+        {
+            let mut refresh = lock(&self.0.directory_refresh);
+            if std::mem::replace(&mut refresh.running, true) {
+                refresh.again = true;
+                return;
+            }
         }
         let manager = self.clone();
         let started = self.0.background(async move {
-            let _ = manager.sync_remote_hosts().await;
-            manager.0.directory_sync.store(false, Ordering::SeqCst);
+            loop {
+                let _ = manager.sync_remote_hosts().await;
+                let mut refresh = lock(&manager.0.directory_refresh);
+                if !std::mem::take(&mut refresh.again) {
+                    refresh.running = false;
+                    return;
+                }
+            }
         });
         if !started {
-            self.0.directory_sync.store(false, Ordering::SeqCst);
+            lock(&self.0.directory_refresh).running = false;
+        }
+    }
+
+    pub(crate) async fn read_old_directory_again(&self) {
+        let due = lock(&self.0.directory_refresh).next_read_at.is_none_or(|at| at <= tokio::time::Instant::now());
+        if due && self.0.app_focused.load(Ordering::SeqCst) && self.0.config.services.account().has_session().await {
+            self.read_directory_again();
         }
     }
 
@@ -1242,7 +1292,12 @@ impl RemoteServerManager {
         }
         let weak = Arc::downgrade(inner);
         bridge.on(Arc::new(move |event: &codebot_team_webrtc::messages::BridgeEvent| {
-            if !matches!(event, codebot_team_webrtc::messages::BridgeEvent::AccountServersChanged { .. }) {
+            use codebot_team_webrtc::messages::BridgeEvent;
+            if matches!(event, BridgeEvent::SignalReady { .. } | BridgeEvent::HostWaiting { .. }) {
+                runtime.spawn(read_directory_after_signal(weak.clone()));
+                return;
+            }
+            if !matches!(event, BridgeEvent::AccountServersChanged { .. }) {
                 return;
             }
             let Some(inner) = weak.upgrade() else { return };
@@ -1270,6 +1325,11 @@ impl RemoteServerManager {
         self.request_directory_refresh();
     }
 
+    /// Whether the main window has the focus, as the last `setAppFocused` said.
+    pub fn app_focused(&self) -> bool {
+        self.0.app_focused.load(Ordering::SeqCst)
+    }
+
     /// `setAppFocused(focused)`.
     pub async fn set_app_focused(&self, focused: bool) {
         self.0.app_focused.store(focused, Ordering::SeqCst);
@@ -1293,6 +1353,10 @@ impl RemoteServerManager {
     /// `setChatWindowServers(serverIds)`.
     pub fn set_chat_window_servers(&self, server_ids: HashSet<String>) {
         self.0.set_chat_window_servers(server_ids);
+    }
+
+    pub fn wants_conversations(&self, server_id: &str) -> bool {
+        self.0.wants_conversations(server_id)
     }
 
     /// `stop()`.
@@ -1456,6 +1520,26 @@ fn summaries(
     out
 }
 
+/// Signal tells a change of the account's servers only to the sockets that are open at that moment. A socket that opened
+/// can have missed one, so the list is read again: at once, and then one time in a minute for all sockets.
+async fn read_directory_after_signal(inner: std::sync::Weak<Inner>) {
+    let now = tokio::time::Instant::now();
+    let read_at = {
+        let Some(inner) = inner.upgrade() else { return };
+        let mut refresh = lock(&inner.directory_refresh);
+        if refresh.signal_read_at.is_some_and(|planned| planned > now) {
+            return;
+        }
+        let read_at = refresh.signal_read_at.map_or(now, |last| now.max(last + DIRECTORY_READS_AFTER_SIGNAL));
+        refresh.signal_read_at = Some(read_at);
+        read_at
+    };
+    tokio::time::sleep_until(read_at).await;
+    if let Some(inner) = inner.upgrade() {
+        RemoteServerManager(inner).read_directory_again();
+    }
+}
+
 impl Inner {
     /// `#owned`: a stopped manager refuses every operation; `stop` waits for the operations that run.
     pub(crate) fn owned(&self) -> Outcome<Operation> {
@@ -1474,6 +1558,15 @@ impl Inner {
             drop(guard);
         });
         true
+    }
+
+    pub(crate) fn directory_was_read(&self, read: bool) {
+        let wait = if read { DIRECTORY_READ_EVERY } else { DIRECTORY_READ_AFTER_FAILURE };
+        lock(&self.directory_refresh).next_read_at = Some(tokio::time::Instant::now() + wait);
+    }
+
+    pub(crate) fn forget_directory_read(&self) {
+        lock(&self.directory_refresh).next_read_at = None;
     }
 
     pub(crate) fn begin_in_order(

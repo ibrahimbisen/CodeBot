@@ -50,6 +50,18 @@ impl fmt::Display for DbError {
     }
 }
 
+impl DbError {
+    pub fn is_damaged(&self) -> bool {
+        match self {
+            DbError::Sqlite(error) => {
+                matches!(error.sqlite_error_code(), Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt))
+            }
+            DbError::MigrationFailed { cause, .. } => cause.is_damaged(),
+            _ => false,
+        }
+    }
+}
+
 impl std::error::Error for DbError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {

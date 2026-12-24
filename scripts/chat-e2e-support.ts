@@ -75,6 +75,8 @@ export async function startOwner(
       LANG: "en_US.UTF-8",
       CODEBOT_SHELL_TEST: "1",
       CODEBOT_RUST_TEAM_WEBRTC: "1",
+      CODEBOT_TAURI_PROTOCOLS: "1",
+      CODEBOT_TAURI_LIVE_PAGES: "1",
       CODEBOT_SHELL_TEST_DROP_WEB_DATA: "1",
       CODEBOT_SHELL_TEST_RENDER: "1",
       CODEBOT_SHELL_LOG: "info",

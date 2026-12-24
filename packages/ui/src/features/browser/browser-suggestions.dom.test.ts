@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { browserAddressUrl } from "./browser-suggestions";
+import { browserAddressUrl, browserCompletion } from "./browser-suggestions";
 
 describe("an address that a person types", () => {
   it("opens this computer and the local network without encryption, as Chrome does", () => {
@@ -17,5 +17,21 @@ describe("an address that a person types", () => {
     expect(browserAddressUrl("http://example.com")).toBe("http://example.com");
     expect(browserAddressUrl("local weather")).toContain("google.com/search");
     expect(browserAddressUrl("test")).toContain("google.com/search");
+  });
+});
+
+describe("the completion of an address", () => {
+  const order = { url: "http://localhost:3000/orders/7", title: "Order", visits: 9 };
+  const history = [order, { url: "https://example.com/", title: "Example", visits: 1 }];
+
+  it("completes a part of an address", () => {
+    expect(browserCompletion("localh", history)).toBe(order);
+    expect(browserCompletion("localhost:3000/or", history)).toBe(order);
+  });
+
+  it("opens a complete address as it is", () => {
+    expect(browserCompletion("localhost:3000", history)).toBeUndefined();
+    expect(browserCompletion("localhost:3000/orders", history)).toBeUndefined();
+    expect(browserCompletion("example.com", history)).toBeUndefined();
   });
 });

@@ -59,6 +59,8 @@ pub fn install(
     );
     routes.set_project_sharing(Arc::clone(&sharing));
     let access_end = connect_access_end(&crate::channels::agent::host(context), &service_for_end, &sharing, admin.access());
+    let access_changed = routes.access_notifier();
+    admin.access().subscribe(Box::new(move |_, _| access_changed()));
     routes.set_agents(Arc::new(super::team_routes::AppAgents {
         services: context.services.clone(),
         access,
@@ -796,6 +798,20 @@ impl TeamAppCalls for AppCalls {
             .await
             .map_err(|error| ServiceFailure::Failed(error.to_string()))?
             .map_err(ServiceFailure::Failed)
+        })
+    }
+
+    fn shared_file<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<std::path::PathBuf, ServiceFailure>> {
+        Box::pin(async move {
+            let not_files = ["error.backend.sharedPathIsFolder", "error.backend.sharedPathNotFile"];
+            let file = self.context.services.agents().resolve_shared_file(path, false, false).await.map_err(|error| {
+                if not_files.iter().any(|key| error.message == codebot_host::texts::text(key)) {
+                    ServiceFailure::Conflict(error.message)
+                } else {
+                    ServiceFailure::Failed(error.message)
+                }
+            })?;
+            Ok(std::path::PathBuf::from(file["path"].as_str().unwrap_or_default()))
         })
     }
 
