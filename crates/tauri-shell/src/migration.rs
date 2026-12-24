@@ -54,6 +54,7 @@ use codebot_migrate::paths::{Env, Os};
 use codebot_migrate::renderer::{self, SeedReport};
 use codebot_migrate::{KeySource, Options, Outcome};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
@@ -404,7 +405,13 @@ fn open_progress_window(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let url = progress_url().map_err(|error| error.to_string())?;
-    let builder = WebviewWindowBuilder::new(app, PROGRESS_LABEL, WebviewUrl::External(url));
+    let blank = url::Url::parse(shell::BLANK_PAGE).map_err(|error| error.to_string())?;
+    let builder = WebviewWindowBuilder::new(app, PROGRESS_LABEL, WebviewUrl::External(blank)).on_page_load(move |window, payload| {
+        if shown && payload.event() == PageLoadEvent::Finished && payload.url().scheme() == "data" {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    });
     // Test mode: the web data store of the data folder (`web_data`), like every other window.
     crate::web_data::apply(app, builder)
         .title("CodeBot")
@@ -414,10 +421,10 @@ fn open_progress_window(app: &AppHandle) -> Result<(), String> {
         .minimizable(false)
         .closable(false)
         .center()
-        .visible(shown)
+        .visible(false)
         .focused(shown)
         .build()
-        .map(drop)
+        .and_then(|window| window.navigate(url))
         .map_err(|error| error.to_string())
 }
 

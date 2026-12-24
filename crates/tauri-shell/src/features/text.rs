@@ -45,6 +45,7 @@ pub const RENDERER_STOPPED_RELOAD: &str = "Reload";
 pub const START_FAILED_TITLE: &str = "CodeBot couldn’t start";
 pub const START_FAILED_BODY: &str =
     "{message}\n\nYour local data was not reset or overwritten. See the troubleshooting guide for recovery steps.";
+pub const DATA_DAMAGED: &str = "The file with your data is damaged ({error}).";
 pub const NEWER_DATA_TITLE: &str = "Install the latest CodeBot";
 pub const NEWER_DATA_BODY: &str = "A newer version of CodeBot saved your data, and this version ({version}) cannot open it. Install the latest version to open your data.\n\nYour local data was not reset or overwritten.";
 pub const RECOVERY_WINDOW_TITLE: &str = "CodeBot recovery";
@@ -151,6 +152,7 @@ mod tests {
         for (key, value) in [
             ("startup.failedTitle", START_FAILED_TITLE),
             ("startup.failedBody", START_FAILED_BODY),
+            ("startup.dataDamaged", DATA_DAMAGED),
             ("startup.newerDataTitle", NEWER_DATA_TITLE),
             ("startup.newerDataBody", NEWER_DATA_BODY),
             ("startup.recoveryWindowTitle", RECOVERY_WINDOW_TITLE),
