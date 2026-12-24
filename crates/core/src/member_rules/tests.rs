@@ -439,6 +439,39 @@ async fn the_agent_of_a_member_gets_no_login_for_every_agent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agents_read_the_vault_keys_and_the_agent_of_a_member_does_not() {
+    use codebot_agent_host::tools::api_keys;
+    let world = World::new().await;
+    let host = world.host();
+    world.claim("agent-of-member");
+    let vault = Arc::clone(crate::channels::vault::connectors(&world.context).vault());
+    vault.load();
+    let save = |value: &str| vault.agent_save_api_key(json!({ "name": "MAIL_KEY", "key": value }), "agent-of-owner".into(), None, false);
+    save("one").await.unwrap();
+    let listed = api_keys::list(&host, "agent-of-owner").unwrap();
+    let path = std::path::PathBuf::from(listed[0]["path"].as_str().unwrap());
+    assert_eq!(listed, [json!({ "name": "MAIL_KEY", "path": path, "source": "vault" })]);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "one");
+    assert!(api_keys::list(&host, "agent-of-member").unwrap().is_empty());
+
+    let copy_is = async |value: Option<&str>| {
+        for _ in 0..200 {
+            if std::fs::read_to_string(&path).ok().as_deref() == value {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the copy of the key is not {value:?}");
+    };
+    save("two").await.unwrap();
+    copy_is(Some("two")).await;
+    let id = vault.state()["items"][0]["id"].as_str().unwrap().to_owned();
+    vault.delete(id).await.unwrap();
+    copy_is(None).await;
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_agent_of_a_member_has_its_own_browser_profile() {
     let world = World::new().await;
     world.host();

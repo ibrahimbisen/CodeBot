@@ -77,6 +77,9 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     if let Err(error) = crate::service_parts::mcp::gateway(host).migrate_catalog_rows() {
         tracing::warn!(error = %error.message, "The installed MCP servers of the catalog could not be updated.");
     }
+    if let Err(error) = crate::channels::returns::restore(host) {
+        tracing::error!(error = %error.message, "The results of channel requests could not be read at the start.");
+    }
     crate::engine_routes::thread_calls::request(host, "reconcileProviderSessionFiles", json!({}))
         .await
         .map_err(failed("reconcile provider sessions"))?;

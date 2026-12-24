@@ -20,7 +20,7 @@ use crate::prefs::Prefs;
 use crate::prefs::fail::Outcome;
 
 /// Sets the option sources that come from the app's preference stores.
-pub fn connect(host: &AgentHost, context: &Context) {
+pub fn connect(host: &Arc<AgentHost>, context: &Context) {
     let prefs = Prefs::shared(context);
     let reply = Arc::clone(&prefs);
     set_option_source(host, "replyRule", Arc::new(move |_| value(reply.reply_rule(), "replyRule")));
@@ -555,6 +555,31 @@ mod tests {
         assert!((app.claude_user_setup())());
         let saved = std::fs::read_to_string(data.join("codebot-claude-user-setup-v1.json")).unwrap();
         assert!(saved.contains("\"enabled\": true") || saved.contains("\"enabled\":true"), "{saved}");
+        tokio::time::timeout(std::time::Duration::from_secs(10), services.background.shutdown()).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_feature_switches_show_and_hide_the_tools_of_the_agents() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = folder.path().to_path_buf();
+        let services =
+            Services::register_with(ServicesConfig::with_shared_folders(Vec::new()).with_user_data(data.clone()));
+        let context = Context::new(
+            App { user_data: data.clone(), ..App::default() },
+            Arc::new(MainDb::new(Some(data))),
+            services.background.app.clone().expect("the app's preference files"),
+            services.background.clone(),
+            Renderer::default(),
+        );
+        let host = crate::channels::agent::host(&context);
+        let hidden = |tool: &str| codebot_runtime::tool_catalog::tool_hidden(tool, &host.tools().gate());
+        assert!(hidden("list_channels") && hidden("list_routine_flows"));
+        assert!(host.tools().gate().browser);
+        let admin = crate::channels::host_admin::host_admin(&context);
+        admin.stores().advanced_features.set(serde_json::json!({ "channels": true })).unwrap();
+        assert!(!hidden("list_channels") && hidden("list_routine_flows"));
+        admin.stores().browser_switch.set(serde_json::json!({ "enabled": false })).unwrap();
+        assert!(!host.tools().gate().browser);
         tokio::time::timeout(std::time::Duration::from_secs(10), services.background.shutdown()).await.unwrap();
     }
 
