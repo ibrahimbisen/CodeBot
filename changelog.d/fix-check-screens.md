@@ -125,8 +125,8 @@
   Before, the export left these out and did not say so.
 - When you remove a member from a server, the notification choices and the pinned chats of this member are removed too.
 - The windows to save and to choose a transfer file have correct titles. Before, they showed internal names.
-- A slider in the reminder of Usage and in the alerts of Storage keeps its new value when you move it with the mouse.
-  Before, only the arrow keys saved it. The handle of a voice or video player also moves the place when you drag it.
+- A slider in the reminder of Usage keeps its new value when you move it with the mouse. Before, only the arrow keys
+  saved it. The handle of a voice or video player also moves the place when you drag it.
 - A video in a chat shows its first picture. Before, it was an empty box until you played it.
 - Server settings > Local servers shows the GPU, the memory, the loaded models and the last error of each machine.
   Before, these values showed nowhere.
