@@ -102,3 +102,6 @@
 - Picture in Picture of the Browser tab shows the page again. Before, the small window stayed black.
 - The small window that helps with a macOS permission for Computer Use shows its steps again. Before, it showed the
   complete app. The frame around the window that an agent uses shows again too.
+- Tools from the Marketplace that need Node.js also start on a computer without Node.js.
+- The export guide on Settings > Import can be read and saved again.
+- Versions of AI providers that are known to fail are refused again.
