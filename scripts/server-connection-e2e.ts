@@ -7,9 +7,10 @@
 // Environment: CODEBOT_E2E_SHELL_BIN (the app), CODEBOT_REMOTE_API_DIR (the Signal code), SC_NO_CLIENT=1 (no second app),
 // CODEBOT_TEAM_CLIENT_SOURCE (the `packages/team-client/src` of another release, for the page of the peers).
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
+import type { TeamProtocolV2Json } from "@codebot/contracts/team-protocol/v2";
 import { api, Checks } from "./account-e2e-support";
 import { say, sleep } from "./chat-e2e-support";
 import { REPO, readRoutes, scanRoutes } from "./server-connection-e2e/routes";
@@ -675,6 +676,57 @@ async function manyClients(): Promise<void> {
   checks.add("the same client connects twice and still works", twice.status === 200, twice.status);
 }
 
+/** The agent of a turn that another person started asks the host for the rights of this person: the host goes on. */
+async function agentOfAnotherPerson(): Promise<void> {
+  const who = "Ann Admin";
+  const folder = join(world.runDir, "agent-calls");
+  mkdirSync(folder, { recursive: true });
+  const newAgent = (name: string) =>
+    world.host.call<string>(
+      `async (name) => {
+        await window.codebot.agent.createAgent({ name, description: "Test", avatarSeed: crypto.randomUUID(), avatarHue: null, avatarColor: null, initialMessage: "hello", provider: "codex" }, "local");
+        return (await window.codebot.agent.listAgents("local")).find((agent) => agent.name === name)?.id ?? "";
+      }`,
+      name,
+    );
+  const helper = await newAgent("Helper");
+  const writer = await newAgent("Writer");
+  await world.online(who);
+  const sent = await world.ask(who, "POST", `/v1/agents/${helper}/messages`, {
+    text: `[serve dir=${folder}]`,
+    attachmentDraftIds: [],
+    replyToMessageId: null,
+  });
+  checks.add("another person asks an agent of the host", sent.status === 202, sent);
+  let calls = 0;
+  const step = (value: TeamProtocolV2Json) => {
+    calls += 1;
+    const file = join(folder, `${calls}.json`);
+    writeFileSync(`${file}.tmp`, JSON.stringify(value));
+    renameSync(`${file}.tmp`, file);
+    return join(folder, `${calls}.out.json`);
+  };
+  const tool = async (name: string, args: TeamProtocolV2Json): Promise<string> => {
+    const answer = step({ namespace: "codebot", tool: name, args });
+    return until(`the answer of ${name}`, async () => existsSync(answer), Boolean, 45_000)
+      .then(() => readFileSync(answer, "utf8"))
+      .catch((error) => String(error));
+  };
+  const listed = await tool("list_agents", {});
+  checks.add("the agent sees the other agents that this person may use", listed.includes(writer), listed.slice(0, 300));
+  const told = await tool("send_message", { recipientAgentIds: [writer], text: "Plan the day.", expectsReply: false });
+  checks.add("the agent writes to another agent", told.includes('"success":true'), told.slice(0, 300));
+  step({ end: "Done." });
+  const answers = await Promise.all(
+    ["Ada Owner", who, "Max Member"].map((name) => world.ask(name, "GET", "/v1/agents")),
+  );
+  checks.add(
+    "the host goes on for everybody",
+    answers.every((answer) => answer.status === 200),
+    answers.map((answer) => answer.status ?? answer.error),
+  );
+}
+
 async function removal(): Promise<void> {
   const member = "Max Member";
   const other = "Ann Admin";
@@ -790,6 +842,7 @@ try {
     ["settings", "the Mac client and Server settings", settingsOfTheClientApp],
     ["behaviour", "behaviour of answers and events", behaviour],
     ["many", "many clients", manyClients],
+    ["agents", "an agent that another person asked", agentOfAnotherPerson],
     ["resilience", "the network, Signal, account service and host", resilience],
     ["afterwards", "the Mac client after the host restart", macClientAfterwards],
     ["removal", "removal of a member", removal],
