@@ -4,6 +4,7 @@ import type {
   ConversationSubagent,
   SubagentTranscript,
 } from "@codebot/contracts/ipc";
+import type { AppTranslate } from "@codebot/i18n";
 import {
   ArrowLeft,
   Badge,
@@ -26,6 +27,7 @@ import {
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, createUniqueId, For, onCleanup, type ParentProps, Show } from "solid-js";
+import { effortLabelKey } from "../../components/provider-model-options";
 import { RunningSubagents } from "./RunningSubagents";
 import { branchRuns, buildSubagentTree, descendantsOf, type SubagentNode, subagentModelName } from "./subagent-tree";
 
@@ -278,6 +280,11 @@ function parentRow(from: HTMLElement): HTMLElement | undefined {
   return list?.closest("li")?.querySelector<HTMLElement>(ROW_SELECTOR) ?? undefined;
 }
 
+function effortName(t: AppTranslate, effort: string | undefined): string | undefined {
+  const key = effortLabelKey(effort);
+  return key && t(key);
+}
+
 function SubagentTreeItem(props: { node: SubagentNode; context: SubagentTreeContext }) {
   const { t } = useText();
   const duration = useDuration();
@@ -302,7 +309,13 @@ function SubagentTreeItem(props: { node: SubagentNode; context: SubagentTreeCont
     return last ?? (item.status === "stopped" ? state() : "");
   };
   const detail = () =>
-    [subagentModelName(subagent().model), props.context.thread(subagent().id), kind(), activity()]
+    [
+      subagentModelName(subagent().model),
+      effortName(t, subagent().effort),
+      props.context.thread(subagent().id),
+      kind(),
+      activity(),
+    ]
       .filter(Boolean)
       .join(" · ");
   const helpersLabel = () =>
@@ -433,6 +446,7 @@ function SubagentDetails(props: {
   const facts = () =>
     [
       [t("agent.background.model"), subagentModelName(subagent().model)],
+      [t("agent.background.effort"), effortName(t, subagent().effort)],
       [t("agent.background.type"), props.kind],
       [t("agent.background.startedBy"), props.parentTitle],
     ].filter((fact): fact is [string, string] => Boolean(fact[1]));
