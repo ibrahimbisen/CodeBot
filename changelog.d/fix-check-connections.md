@@ -40,6 +40,8 @@
   it. Before, the picture could stay black.
 - Settings shows at once who controls your computer now.
 - Remote control says clearly when your role does not permit it. Before, it said that the owner declined.
+- When the person at the other computer stops your remote control, CodeBot says so. Before, it said "Remote control
+  failed. Reconnect and try again.".
 - Remote control connects again after your own computer was asleep. Before, it gave up.
 - The Vault of a joined computer shows changes at once. Before, you had to open the page again.
 - When you come back to CodeBot, it asks the computers that were offline again at once. Before, such a computer could
