@@ -165,13 +165,23 @@ impl McpToolRuntimes for ProviderToolRuntimes {
     }
 }
 
+pub(crate) fn agent_tool_runtimes(context: &Context) -> codebot_agent_host::service_parts::mcp::ToolRuntimesSource {
+    let (admin, catalog) = (provider_admin(context), catalog_apps(context));
+    Arc::new(move || {
+        let runtimes = admin.runtimes().tool_runtimes();
+        shape_runtimes(runtimes.bin_directory.as_deref(), runtimes.bunx.as_deref(), Some(Arc::clone(&catalog)))
+    })
+}
+
 /// The plugin catalog's npx servers, read once.
 fn catalog_apps(context: &Context) -> Arc<CatalogApps> {
-    let servers = super::messaging::plugin_catalog_root(context)
-        .map(|root| codebot_catalog::plugins::load_catalog_plugin_servers(&root))
-        .unwrap_or_default();
-    let home = std::env::home_dir().unwrap_or_default().display().to_string();
-    Arc::new(CatalogApps { servers, home })
+    context.shared(|context| {
+        let servers = super::messaging::plugin_catalog_root(context)
+            .map(|root| codebot_catalog::plugins::load_catalog_plugin_servers(&root))
+            .unwrap_or_default();
+        let home = std::env::home_dir().unwrap_or_default().display().to_string();
+        CatalogApps { servers, home }
+    })
 }
 
 pub const RECEIVE_AUTHORIZATION_CODE: &str = "mcp:oauth.receiveAuthorizationCode";

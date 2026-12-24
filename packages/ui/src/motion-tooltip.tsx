@@ -51,7 +51,7 @@ export function MotionTooltip(props: MotionTooltipProps) {
   return (
     <Tooltip.Root
       open={open() && !props.suppressed}
-      onOpenChange={setOpen}
+      onOpenChange={(next: boolean) => setOpen(next && !props.suppressed)}
       placement={props.placement ?? "right"}
       gutter={10}
       openDelay={props.openDelay ?? LABEL_OPEN_DELAY}

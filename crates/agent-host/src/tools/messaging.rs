@@ -43,6 +43,9 @@ pub trait AppMessaging: Send + Sync {
     /// The history source (`recentMessages(link, scope, limit, filter)`) for the decoded link: the history, `None` when
     /// the connection does not run, the error text when the read failed.
     fn recent_messages(&self, link: Value, scope: &str, limit: u64, filter: Value) -> AppFuture<Result<Option<Value>, String>>;
+    fn prompt_context(&self, link: Value, origin: Value) -> AppFuture<Result<Value, String>>;
+    fn posts_as_owner(&self, connection_id: &str, platform_channel_id: &str) -> bool;
+    fn mention(&self, mention: Value) -> AppFuture<String>;
     /// `githubConnector.mcpServer() !== null`.
     fn github_connected(&self) -> bool;
     /// `passwordManagerConnected(manager)`.
@@ -59,7 +62,7 @@ pub fn set_app_messaging(host: &AgentHost, messaging: Option<Arc<dyn AppMessagin
     *host.tools().messaging.write().unwrap_or_else(PoisonError::into_inner) = messaging;
 }
 
-pub(super) fn app_messaging(host: &AgentHost) -> Option<Arc<dyn AppMessaging>> {
+pub(crate) fn app_messaging(host: &AgentHost) -> Option<Arc<dyn AppMessaging>> {
     host.tools().messaging.read().unwrap_or_else(PoisonError::into_inner).clone()
 }
 

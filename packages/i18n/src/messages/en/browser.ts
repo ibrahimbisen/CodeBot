@@ -73,6 +73,7 @@ export const messages = defineMessages("browser", {
   "browser.liveView.dialog.site": "{site} says",
   "browser.liveView.dialog.page": "This page says",
   "browser.liveView.dialog.waiting": "The page waits for your answer.",
+  "browser.liveView.dialog.leave": "Do you want to leave this page? Changes that you made may not be saved.",
   "browser.liveView.dialog.ok": "OK",
   "browser.previews.label": "Browser previews",
   "browser.previews.resize": "Resize right panel",

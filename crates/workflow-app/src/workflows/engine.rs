@@ -9,6 +9,8 @@
 //! - the step errors given to the plan are not redacted (`redactText`; no redaction registry in this crate);
 //! - a plan the engine declines (a store failure inside the plan) is logged and the pass ends (no TypeScript pass);
 //! - a worker stopped by a panic is not settled (Effect's defect branch); an aborted output post is marked uncertain.
+mod chat_triggers;
+
 use super::file_output;
 use super::github;
 use super::media;

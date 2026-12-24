@@ -90,6 +90,22 @@ fn skill_learning_mode(host: &AgentHost) -> String {
         .unwrap_or_else(|| "automatic".to_string())
 }
 
+pub fn install(host: &Arc<AgentHost>) {
+    use crate::engine_routes::thread_ports::set_option_source;
+    let weak = Arc::downgrade(host);
+    set_option_source(
+        host,
+        "memoryReview",
+        Arc::new(move |_: &[Value]| json!(weak.upgrade().is_some_and(|host| interval(&host) > 0))),
+    );
+    let weak = Arc::downgrade(host);
+    set_option_source(
+        host,
+        "skillLearning",
+        Arc::new(move |_: &[Value]| weak.upgrade().map_or(Value::Null, |host| json!(skill_learning_mode(&host)))),
+    );
+}
+
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }

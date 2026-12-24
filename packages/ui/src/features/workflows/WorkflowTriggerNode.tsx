@@ -185,9 +185,12 @@ export function TriggerNode(props: {
   };
   const [secret, setSecret] = createSignal<string | null>(null);
   const [creating, setCreating] = createSignal(false);
+  const [created, setCreated] = createSignal(false);
   const rotate = async () => {
     const make = board.rotateWebhookSecret;
-    if (make) setSecret(await make(props.id));
+    if (!make) return;
+    setSecret(await make(props.id));
+    setCreated(true);
   };
   const create = () => {
     setCreating(true);
@@ -296,9 +299,14 @@ export function TriggerNode(props: {
             </div>
           )}
         </Show>
+        <Show when={trigger() === "webhook" && !props.webhookUrl && created()}>
+          <StaticRow name={t("workflow.trigger.webhook.address")}>
+            <span class="wfn-row-text">{t("routine.webhook.urlPendingOffline")}</span>
+          </StaticRow>
+        </Show>
         <Show when={trigger() === "webhook" && board.rotateWebhookSecret}>
           <Show
-            when={props.webhookUrl || secret()}
+            when={props.webhookUrl || secret() || created()}
             fallback={
               <Button
                 size="sm"

@@ -440,7 +440,7 @@ impl Drop for Compaction {
 }
 
 /// `store.database.activeProviderSession(threadId, provider)?.externalSessionId`.
-fn active_session(host: &AgentHost, thread_id: &str, provider: &str) -> Option<String> {
+pub(crate) fn active_session(host: &AgentHost, thread_id: &str, provider: &str) -> Option<String> {
     let session = host
         .with_db(|db| codebot_db::thread_misc::ProviderSessions::new(db).active(thread_id, provider))
         .ok()?

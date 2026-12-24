@@ -464,7 +464,11 @@ export function CrmCustomers(props: { crm: CrmViewModel }) {
             onChange={layout.onHidden}
             onReset={layout.onReset}
           />
-          <Button variant="ghost" size="sm" onClick={() => exportCsv(t("crm.export.customersFile"), shown(), rows())}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void exportCsv(t("crm.export.customersFile"), shown(), rows())}
+          >
             <Download aria-hidden="true" />
             {t("crm.export.button")}
           </Button>

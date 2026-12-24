@@ -95,7 +95,11 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
     });
     // `emit: (event) => this.#emit(event)`.
     answer("hooks.emit", |host, request| {
-        host.emit(request.arg(0).clone());
+        let mut event = request.arg(0).clone();
+        if event["type"] == "agents-changed" {
+            event["agents"] = crate::lifecycle::list_agents_value(host).map_err(|error| error.message)?;
+        }
+        host.emit(event);
         Ok(Value::Null)
     });
     // `emitFailure: (failure) => this.emit("failure", failure)`.

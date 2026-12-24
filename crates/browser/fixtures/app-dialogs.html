@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Dialogs</title>
+<body style="margin:0">
+<button id="one" style="position:absolute;left:0;top:0;width:200px;height:100px" onclick="this.textContent = 'one ' + confirm('Delete the file?')">One</button>
+<button id="two" style="position:absolute;left:0;top:100px;width:200px;height:100px" onclick="const first = confirm('First?'); alert('Second ' + first); this.textContent = 'two done'">Two</button>
+<button id="name" style="position:absolute;left:0;top:200px;width:200px;height:100px" onclick="this.textContent = 'name ' + prompt('Your name?', 'Ann')">Name</button>
+<button id="later" style="position:absolute;left:0;top:300px;width:200px;height:100px" onclick="setTimeout(() => { alert('Later'); this.textContent = 'later done' }, 300)">Later</button>
+</body>

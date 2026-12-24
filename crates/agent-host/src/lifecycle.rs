@@ -239,6 +239,7 @@ pub fn list_agents_value(host: &AgentHost) -> AgentResult<Value> {
 pub fn emit_agents_changed(host: &Arc<AgentHost>) -> AgentResult<()> {
     let agents = list_agents_value(host)?;
     host.emit(json!({ "type": "agents-changed", "agents": agents }));
+    crate::local_scripts::request_sync(host);
     Ok(())
 }
 

@@ -62,13 +62,7 @@ pub(super) fn register_ports(host: &Arc<AgentHost>) {
         crate::channels::delivery::delivery_uncertain(host, &id).map_err(|e| e.message)?;
         Ok(Value::Null)
     }));
-    // A messaging delivery gets the thread of its link and its own text (the messaging prompt is not ported).
-    let weak_messaging = weak.clone();
-    ports.answer("drain", "messaging.prepare", super::port_now(&weak_messaging, |host, request| {
-        let id = request.arg(0)["delivery"]["id"].as_str().unwrap_or_default().to_string();
-        let thread = crate::threads::deps::lane_thread_for_delivery(host, &id).map_err(|e| e.message)?;
-        Ok(thread.map_or(Value::Null, |thread| json!({ "threadId": thread, "text": Value::Null })))
-    }));
+    crate::messaging_threads::register_ports(host);
     let answered = ports.answered("drain");
     let missing = |name: &str| !answered.iter().any(|known| known == name);
     let stand_in = |name: &'static str, answer: fn() -> Value| {
@@ -87,15 +81,10 @@ pub(super) fn register_ports(host: &Arc<AgentHost>) {
         "channels.deliveryFailed",
         "channels.deliveryUncertain",
         "channels.delta",
-        "messaging.prepare",
-        "messaging.accepted",
-        "messaging.deliveryFailed",
-        "messaging.deliverySettled",
-        "messaging.delta",
     ] {
         stand_in(name, || Value::Null);
     }
-    for name in ["channels.resumesAfterSubtasks", "channels.sendsDelta", "messaging.sendsDelta"] {
+    for name in ["channels.resumesAfterSubtasks", "channels.sendsDelta"] {
         stand_in(name, || json!(false));
     }
     if missing("memory.turnLimit") {

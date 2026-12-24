@@ -130,12 +130,15 @@
 :where(.ui-button-size-xs) {
   height: var(--codebot-control-xs);
   padding-inline: var(--codebot-space-2);
-  font-size: var(--codebot-text-sm);
 }
 
 :where(.ui-button-size-sm) {
   height: var(--codebot-control-md);
   padding-inline: var(--codebot-space-3);
+}
+
+.ui-button-size-xs,
+.ui-button-size-sm {
   font-size: var(--codebot-text-sm);
 }
 
@@ -2453,6 +2456,10 @@ html.ui-textarea-resizing {
   .ui-toast-loading-icon {
     animation: none;
   }
+}
+
+:root[data-codebot-no-blur] {
+  --codebot-bg-glass: var(--codebot-bg-surface-raised) !important;
 }
 
 :root[data-codebot-no-blur] *,

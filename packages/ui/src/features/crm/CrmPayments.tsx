@@ -286,7 +286,7 @@ export function CrmPayments(props: { crm: CrmViewModel }) {
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => exportCsv(t("crm.export.paymentsFile"), shown(), rows())}
+                  onClick={() => void exportCsv(t("crm.export.paymentsFile"), shown(), rows())}
                 >
                   <Download aria-hidden="true" />
                   {t("crm.export.button")}

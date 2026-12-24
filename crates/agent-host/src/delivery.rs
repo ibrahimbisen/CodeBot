@@ -509,7 +509,7 @@ pub fn compact_command(text: &str, has_files: bool) -> bool {
 }
 
 /// False for a provider with no compaction of the app: its own `/compact` command gets the text.
-fn host_compacts(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+pub(crate) fn host_compacts(host: &Arc<AgentHost>, agent_id: &str) -> bool {
     let Some(agent) = host.store().ok().and_then(|store| store.get(agent_id)) else { return false };
     host.providers().client_for_agent(&Value::Object(agent)).is_some_and(|client| {
         let guard = client.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

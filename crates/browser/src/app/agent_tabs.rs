@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::text::{AppError, AppResult};
+use crate::profiles::TabSession;
 use super::{AppTab, BrowserApp, State, lock};
 use super::agent::AgentToolCall;
 use crate::tablimits::{AGENT_TAB_IDLE_CLOSE_MS, ClosedReason, ControlSession, PAGE_CLOSED_TAB_LIMIT, TabLimits, TabMeta, closed_tab_error};
@@ -170,11 +171,13 @@ fn call_sessions(calls: &[ActiveCall]) -> Vec<ControlSession> {
     calls.iter().map(|c| ControlSession { tab_id: c.tab_id.clone(), thread_id: c.thread_id.clone() }).collect()
 }
 
-/// An open tab of the same agent (or chat, for a tab without an agent) at this address: the agent gets it again.
-pub(super) fn reusable(s: &State, thread: &str, agent: Option<&str>, url: &str) -> Option<String> {
+/// An open tab of the same agent (or chat, for a tab without an agent) and session at this address: the agent gets it
+/// again.
+pub(super) fn reusable(s: &State, thread: &str, agent: Option<&str>, session: Option<&TabSession>, url: &str) -> Option<String> {
     s.tabs
         .iter()
         .filter(|t| !t.user_opened && t.private.is_none() && !s.user_control.contains(&t.id))
+        .filter(|t| BrowserApp::tab_session(t).as_ref() == session)
         .filter(|t| match agent {
             Some(a) => t.owner_agent_id.as_deref() == Some(a),
             None => t.owner_agent_id.is_none() && t.owner_thread_id.as_deref() == Some(thread),
@@ -210,6 +213,10 @@ impl BrowserApp {
         let chosen = plan_room(&lock(&self.state), thread, agent, limit, &sessions, super::now_ms()).map_err(AppError::new)?;
         self.close_noted(chosen.into_iter().map(|id| (id, ClosedReason::Limit)).collect()).await;
         Ok(())
+    }
+
+    pub async fn apply_agent_tab_limit(&self) {
+        self.sweep_agent_tabs().await;
     }
 
     /// One run of the idle close (every `SWEEP_EVERY`).
@@ -277,6 +284,7 @@ impl BrowserApp {
 
     /// `endControl(threadId, turnId)`: the turn ended, so its mark goes.
     pub fn end_agent_control(&self, thread_id: &str, turn_id: &str) {
+        self.hand_off_dialogs(thread_id, turn_id);
         let before = {
             let mut held = lock(&self.held_turns);
             let before = held.len();
@@ -325,7 +333,11 @@ impl BrowserApp {
     /// The agent's open tab at this address, woken, made active and counted as used.
     pub(super) async fn reuse_agent_tab(&self, thread: &str, agent: Option<&str>, url: &str) -> Option<Value> {
         let url = super::normalize_browser_url(url).ok()?;
-        let id = reusable(&lock(&self.state), thread, agent, &url)?;
+        let session = match agent {
+            Some(agent) => self.agent_tab_session(agent).await.ok()?,
+            None => None,
+        };
+        let id = reusable(&lock(&self.state), thread, agent, session.as_ref(), &url)?;
         self.require_tab(&id).await.ok()?;
         lock(&self.state).active = Some(id.clone());
         self.apply_view();
@@ -422,9 +434,22 @@ mod tests {
         let mut user = tab("user", "a", 0, url);
         user.user_opened = true;
         let s = state(vec![user, tab("other", "z", 0, url), tab("mine", "a", 0, url)]);
-        assert_eq!(reusable(&s, "thread-x", Some("a"), url).as_deref(), Some("mine"));
-        assert_eq!(reusable(&s, "thread-x", Some("a"), "https://else.test/"), None);
-        assert_eq!(reusable(&s, "thread-x", Some("q"), url), None);
+        assert_eq!(reusable(&s, "thread-x", Some("a"), None, url).as_deref(), Some("mine"));
+        assert_eq!(reusable(&s, "thread-x", Some("a"), None, "https://else.test/"), None);
+        assert_eq!(reusable(&s, "thread-x", Some("q"), None, url), None);
+    }
+
+    #[test]
+    fn a_tab_of_the_browser_profile_before_the_change_is_not_reused() {
+        let url = "http://127.0.0.1:8765/index.html";
+        let own = TabSession::Agent { key: "k".into() };
+        let mut separate = tab("own", "a", 0, url);
+        separate.agent_session = Some("k".into());
+        let s = state(vec![tab("shared", "a", 0, url), separate]);
+        assert_eq!(reusable(&s, "thread-x", Some("a"), Some(&own), url).as_deref(), Some("own"));
+        assert_eq!(reusable(&s, "thread-x", Some("a"), None, url).as_deref(), Some("shared"));
+        let named = TabSession::Profile { profile_id: "p".into() };
+        assert_eq!(reusable(&s, "thread-x", Some("a"), Some(&named), url), None);
     }
 
     #[test]

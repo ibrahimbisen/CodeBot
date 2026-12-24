@@ -2,11 +2,12 @@ import {
   isSecretFormField,
   UI_BLOCK_LIMITS,
   UI_BLOCK_SUBMIT_ACTION_ID,
+  UI_LOCATION_FIELD_ID,
   type UiBlockValue,
   type UiFormField,
   type UiFormBlock as UiFormSpec,
 } from "@codebot/contracts/ui-blocks";
-import { Button, Field, Input, KeyRound, Lock, NativeSelect, Textarea } from "@codebot/ui";
+import { Button, Field, Input, KeyRound, Lock, MapPin, NativeSelect, Textarea } from "@codebot/ui";
 import { createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js";
 import { useText } from "../../../text";
 import { cx } from "../../../utils";
@@ -52,11 +53,13 @@ function FormAnswerRows(props: { rows: AnswerRow[] }) {
   );
 }
 
-function SecretFormIcon(props: { shown: boolean }) {
+function SecretFormIcon(props: { fields: UiFormField[] }) {
   return (
-    <Show when={props.shown}>
+    <Show when={props.fields.some(isSecretFormField)}>
       <span class="ui-block-icon integration-logo-tile" aria-hidden="true">
-        <KeyRound />
+        <Show when={props.fields.some((field) => field.id === UI_LOCATION_FIELD_ID)} fallback={<KeyRound />}>
+          <MapPin />
+        </Show>
       </span>
     </Show>
   );
@@ -119,7 +122,7 @@ export function UiFormBlock(props: UiBlockProps<UiFormSpec>) {
     <UiBlockCard
       class={cx("ui-block-form", props.class)}
       title={props.spec.title}
-      icon={<SecretFormIcon shown={props.spec.fields.some(isSecretFormField)} />}
+      icon={<SecretFormIcon fields={props.spec.fields} />}
       status={state().status}
       outcome={outcome()}
       busy={props.busy}

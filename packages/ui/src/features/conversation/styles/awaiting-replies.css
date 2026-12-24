@@ -28,6 +28,10 @@
   color: var(--codebot-text-muted);
 }
 
+.awaiting-replies .task-list-panel {
+  container: awaiting-replies / inline-size;
+}
+
 .awaiting-replies-item {
   align-items: center;
 }
@@ -42,7 +46,7 @@
 
 .awaiting-replies-text {
   display: flex;
-  min-width: 0;
+  min-width: 35%;
   flex: 1;
   align-items: baseline;
   gap: var(--codebot-space-2);
@@ -51,14 +55,18 @@
 }
 
 .awaiting-replies-name {
-  flex: 0 0 auto;
+  overflow: hidden;
+  min-width: 0;
   color: var(--codebot-text-primary);
   font-weight: var(--codebot-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .awaiting-replies-preview {
   overflow: hidden;
   min-width: 0;
+  flex-shrink: 1000;
   color: var(--codebot-text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -66,7 +74,7 @@
 
 .awaiting-replies-state {
   display: inline-flex;
-  flex: 0 0 auto;
+  min-width: 0;
   align-items: center;
   gap: var(--codebot-space-2);
   color: var(--codebot-text-muted);
@@ -75,7 +83,22 @@
 }
 
 .awaiting-replies-detail {
+  overflow: hidden;
+  min-width: 0;
   color: var(--codebot-text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.awaiting-replies-state-label {
+  flex: none;
+}
+
+@container awaiting-replies (max-width: 400px) {
+  .awaiting-replies-preview,
+  .awaiting-replies-detail {
+    display: none;
+  }
 }
 
 .awaiting-replies-item[data-state="failed"] .awaiting-replies-state-label {
