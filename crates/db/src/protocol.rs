@@ -41,6 +41,8 @@ pub struct Limits {
     pub max_cell_chars: usize,
     pub max_page_count: u64,
     pub busy_timeout_ms: u64,
+    #[serde(default)]
+    pub deadline_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

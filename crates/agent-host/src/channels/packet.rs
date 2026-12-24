@@ -122,7 +122,7 @@ fn conversation(entries: Vec<Value>, after: i64) -> Vec<Value> {
         .collect()
 }
 
-fn is_task_answer(entry: &Value, task_id: &Value) -> bool {
+pub(super) fn is_task_answer(entry: &Value, task_id: &Value) -> bool {
     entry["author"]["kind"] == "agent"
         && entry["taskId"] == *task_id
         && !js_trim(s(&entry["message"], "text")).is_empty()

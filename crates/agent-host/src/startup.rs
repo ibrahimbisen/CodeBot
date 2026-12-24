@@ -73,9 +73,12 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     // `routines.reconcileDelivery` and `routines.stateChanged` for the mailbox sync.
     crate::routines::install(host);
     host.mailbox().initialize(Io::Spawn).await.map_err(failed("initialize mailbox"))?;
-    // `restore channel links`: `mailbox.useMessagingLane`, `mcp.migrateCatalogRows`, `channelRequestReturns.restore`,
+    // `restore channel links`: `mailbox.useMessagingLane`, `mcp.migrateCatalogRows`,
     // `channels.restoreDeliveryLinks`, `channels.removeDeletedMembers` (AGENT-TASKS, AGENT-ATTN: their install sets
     // them on the host's parts).
+    if let Err(error) = crate::channels::returns::restore(host) {
+        tracing::error!(error = %error.message, "The results of channel requests could not be read at the start.");
+    }
     crate::engine_routes::thread_calls::request(host, "reconcileProviderSessionFiles", json!({}))
         .await
         .map_err(failed("reconcile provider sessions"))?;

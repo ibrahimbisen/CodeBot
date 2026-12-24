@@ -116,6 +116,21 @@ async function runTools(threadId, turnId, options) {
   return summary;
 }
 
+async function serveCalls(threadId, turnId, folder) {
+  for (let number = 1; running.has(turnId); number += 1) {
+    const file = path.join(folder, `${number}.json`);
+    while (running.has(turnId) && !fs.existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 50));
+    if (!running.has(turnId)) return "";
+    const step = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (step.end !== undefined) return step.end;
+    const reply = await ask(threadId, turnId, step.namespace, step.tool, step.args);
+    const answer = { success: Boolean(reply?.result?.success), text: toolText(reply), reply };
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(answer));
+    fs.renameSync(`${file}.tmp`, path.join(folder, `${number}.out.json`));
+  }
+  return "";
+}
+
 function finish(turnId, status, text) {
   const turn = running.get(turnId);
   if (!turn) return;
@@ -138,6 +153,7 @@ function startTurn(threadId, turnId, prompt) {
   running.set(turnId, turn);
   log({ turnStarted: turnId, threadId, prompt: prompt.slice(0, 300) });
   const tools = directive(prompt, "tools");
+  const serve = directive(prompt, "serve");
   const slow = directive(prompt, "slow");
   const startMessage = () =>
     write({
@@ -154,6 +170,20 @@ function startTurn(threadId, turnId, prompt) {
       })
       .catch((error) => {
         log({ toolsFailed: String(error) });
+        finish(turnId, "failed", turn.text);
+      });
+    return;
+  }
+  if (serve) {
+    serveCalls(threadId, turnId, serve.dir)
+      .then((text) => {
+        if (!running.has(turnId)) return;
+        startMessage();
+        emitText(turn, turnId, text);
+        finish(turnId, "completed", turn.text);
+      })
+      .catch((error) => {
+        log({ serveFailed: String(error) });
         finish(turnId, "failed", turn.text);
       });
     return;
