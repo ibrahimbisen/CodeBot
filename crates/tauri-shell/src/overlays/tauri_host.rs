@@ -494,7 +494,7 @@ impl Host for TauriHost<'_> {
             // The page keeps painting while the screen is locked or the window is covered, so that the screenshot
             // run can take snapshots of it.
             let _ = window.with_webview(|webview| super::macos::keep_painting(webview.inner()));
-            if spec.surface == Surface::Dock && !shown_in_test() {
+            if !shown_in_test() {
                 crate::test_render::order_in(&window);
             }
         }

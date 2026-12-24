@@ -101,3 +101,19 @@
 - When you send a message while an old part of the chat is open, the chat goes to the newest messages. Before, the
   answer showed above your question, right after the old messages.
 - "Rewind to here" is there after a search in the newest part of a chat.
+- The search in a chat works while the agent answers. Before, it showed 0/0 until the answer was complete.
+- When the sign-in of one of your AI accounts ends during a task, the task goes on with the next account.
+- OpenCode gets more time when it still loads. Before, you had to connect it again.
+- When a new version of an AI provider's program does not start, CodeBot goes back to the version before. An
+  update waits until the agents of that provider have no work.
+- CodeBot shows the account and the usage limits of Grok, and the usage limits of Gemini and Cursor.
+- You can send a message to Grok and Gemini while they work. A message that the agent did not read before it
+  ended goes back to the queue.
+- When Gemini reaches a usage limit or loses its connection, the chat shows an error with the reason, and
+  another account or model can take over. Before, the error looked like a normal answer.
+- When Google must check your account, the chat has the link for it.
+- Stop ends a turn of Gemini at once. A long step of Gemini without a sign of work is no longer stopped after
+  5 minutes.
+- When a saved key of Gemini or Cursor does not work, the provider says so and asks for another one.
+- A large picture is made smaller before it goes to Grok, Gemini, Cursor, Kimi and the other ACP providers.
+  Before, they got the full file, which some models refuse.

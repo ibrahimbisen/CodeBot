@@ -567,7 +567,7 @@ export const messages = defineMessages("workflow", {
   "workflow.canvas.start.title": "Start from a template",
   "workflow.canvas.start.blank": "Blank canvas",
   "workflow.template.morningBrief.title": "Morning brief",
-  "workflow.template.morningBrief.brief": "Every morning at 08:00, get 5 lines of news on your topics.",
+  "workflow.template.morningBrief.brief": "Every morning at {time}, get 5 lines of news on your topics.",
   "workflow.template.morningBrief.task":
     "Find news from the last day about these topics: AI, startups. Write the 5 most important items, one line each, with a link.",
   "workflow.template.answerIssues.title": "Answer new issues",
@@ -575,13 +575,13 @@ export const messages = defineMessages("workflow", {
   "workflow.template.answerIssues.task":
     "Read the issue. Find the likely cause in the code. Write a short, friendly reply and choose one label.",
   "workflow.template.weeklyReport.title": "Weekly report",
-  "workflow.template.weeklyReport.brief": "Every Friday at 16:00, sum up the week. You approve it before it is sent.",
+  "workflow.template.weeklyReport.brief": "Every Friday at {time}, sum up the week. You approve it before it is sent.",
   "workflow.template.weeklyReport.task":
     "Sum up what the team did this week: finished work, open problems and next steps. Use short lists.",
   "workflow.template.weeklyReport.question": "Send this weekly report?",
   "workflow.template.priceWatch.title": "Price watch",
   "workflow.template.priceWatch.brief":
-    "Every morning at 09:00, check a product price. Get a notification when it is below your limit.",
+    "Every morning at {time}, check a product price. Get a notification when it is below your limit.",
   "workflow.template.priceWatch.task":
     "Open this product page and read the price: https://example.com/product. Write only the price and the link.",
   "workflow.template.priceWatch.rule": "The price is less than 100.",

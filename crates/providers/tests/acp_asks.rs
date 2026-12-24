@@ -1,198 +1,13 @@
 //! The facade with a hand-made agent in this process: long turns, the questions and notes of the agent, its sandbox, and
 //! sessions that it lost. The clock is paused, so hours pass at once.
-use codebot_providers::acp::{AcpClient, AcpConfig};
-use codebot_providers::acp_facade::{AcpFacade, FacadeEvent, FacadeOptions, MCP_SERVER_FAILED_METHOD};
+#[path = "support/acp_world.rs"]
+mod acp_world;
+
+use acp_world::{World, answers, text, world};
+use codebot_providers::acp_facade::{FacadeEvent, MCP_SERVER_FAILED_METHOD};
 use codebot_providers::acp_flavor::Flavor;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::mpsc;
-
-struct World {
-    facade: AcpFacade,
-    events: mpsc::UnboundedReceiver<FacadeEvent>,
-    heard: Arc<Mutex<Vec<Value>>>,
-    say: mpsc::UnboundedSender<Value>,
-}
-
-/// An agent that answers each method in `answers` (a list gives one answer after the other) and leaves the rest to the
-/// test.
-fn world(flavor: Flavor, confined: bool, answers: Value) -> World {
-    let (client_side, agent_side) = tokio::io::duplex(1 << 20);
-    let (agent_read, mut agent_write) = tokio::io::split(agent_side);
-    let (client_read, client_write) = tokio::io::split(client_side);
-    let (say, mut said) = mpsc::unbounded_channel::<Value>();
-    let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
-    let log = heard.clone();
-    let mut answers = answers;
-    tokio::spawn(async move {
-        let mut lines = BufReader::new(agent_read).lines();
-        loop {
-            let line = tokio::select! {
-                line = lines.next_line() => {
-                    let Ok(Some(line)) = line else { return };
-                    let message: Value = serde_json::from_str(&line).unwrap();
-                    let answer = match message["method"].as_str().and_then(|method| answers.get_mut(method)) {
-                        Some(Value::Array(list)) if list.len() > 1 => Some(list.remove(0)),
-                        Some(Value::Array(list)) => list.first().cloned(),
-                        other => other.cloned(),
-                    };
-                    let id = message["id"].clone();
-                    log.lock().unwrap().push(message);
-                    let Some(mut answer) = answer.filter(|_| !id.is_null()) else { continue };
-                    answer["jsonrpc"] = json!("2.0");
-                    answer["id"] = id;
-                    answer
-                }
-                line = said.recv() => match line {
-                    Some(line) => line,
-                    None => return,
-                },
-            };
-            if agent_write.write_all(format!("{line}\n").as_bytes()).await.is_err() {
-                return;
-            }
-        }
-    });
-    let (client, events) = AcpClient::new(AcpConfig {
-        executable: String::new(),
-        args: Vec::new(),
-        extra_env: Vec::new(),
-        label: "Agent".into(),
-        request_timeout: Duration::from_secs(30),
-        prepared: None,
-    });
-    client.attach(client_read, client_write);
-    let options = FacadeOptions { label: "Agent".into(), allow_no_models: true, confined, ..FacadeOptions::default() };
-    let (facade, events) = AcpFacade::with_options(client, events, flavor, options);
-    World { facade, events, heard, say }
-}
-
-fn answers(more: Value) -> Value {
-    let capabilities = json!({"loadSession": true, "sessionCapabilities": {"resume": {}, "close": {}, "list": {}}});
-    let mut answers = json!({
-        "initialize": {"result": {"protocolVersion": 1, "agentCapabilities": capabilities, "authMethods": []}},
-        "session/new": [{"result": {"sessionId": "probe"}}, {"result": {"sessionId": "s1"}}, {"result": {"sessionId": "s2"}}],
-        "session/close": {"result": {}},
-    });
-    answers.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-    answers
-}
-
-fn text(text: &str) -> Value {
-    json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
-}
-
-impl World {
-    async fn thread(&self) -> String {
-        self.facade.initialize().await.unwrap();
-        self.facade.thread_start("/w").await.unwrap()
-    }
-
-    async fn turn(&self, thread: &str) -> String {
-        self.facade.turn_start(thread, "hi").await.unwrap()
-    }
-
-    fn update(&self, update: Value) {
-        self.note("session/update", json!({"sessionId": "s1", "update": update}));
-    }
-
-    fn note(&self, method: &str, params: Value) {
-        self.say.send(json!({"jsonrpc": "2.0", "method": method, "params": params})).unwrap();
-    }
-
-    fn ask(&self, id: u64, method: &str, params: Value) {
-        self.say.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})).unwrap();
-    }
-
-    /// The first message of the client that passes `test`.
-    async fn hears(&self, what: &str, test: impl Fn(&Value) -> bool) -> Value {
-        for _ in 0..500 {
-            if let Some(message) = self.heard.lock().unwrap().iter().find(|message| test(message)) {
-                return message.clone();
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("the agent never got {what}: {:?}", self.heard.lock().unwrap());
-    }
-
-    async fn reply(&self, id: u64) -> Value {
-        self.hears("the answer", |message| message["id"] == json!(id) && message.get("method").is_none()).await["result"].clone()
-    }
-
-    async fn end_prompt(&self, session: &str, mut answer: Value) {
-        let of = session.to_string();
-        let prompt = self.hears("the prompt", |message| message["method"] == "session/prompt" && message["params"]["sessionId"] == json!(of)).await;
-        answer["jsonrpc"] = json!("2.0");
-        answer["id"] = prompt["id"].clone();
-        self.say.send(answer).unwrap();
-    }
-
-    async fn event<T>(&mut self, what: &str, mut take: impl FnMut(FacadeEvent) -> Option<T>) -> T {
-        let mut passed = Vec::new();
-        loop {
-            let event = tokio::time::timeout(Duration::from_secs(20), self.events.recv()).await;
-            let Ok(Some(event)) = event else { panic!("no {what} after {passed:?}") };
-            passed.push(format!("{event:?}"));
-            if let Some(found) = take(event) {
-                return found;
-            }
-        }
-    }
-
-    async fn told(&mut self, method: &str) -> Value {
-        self.event(method, |event| match event {
-            FacadeEvent::Notification(note) if note.method == method => Some(note.params),
-            _ => None,
-        })
-        .await
-    }
-
-    async fn asked(&mut self) -> (String, String, Value) {
-        self.event("request", |event| match event {
-            FacadeEvent::Request { id, method, params } => Some((id, method, params)),
-            _ => None,
-        })
-        .await
-    }
-
-    async fn given_up(&mut self) -> (String, bool) {
-        self.event("cancelled request", |event| match event {
-            FacadeEvent::RequestCancelled { id, provider_stopped_waiting } => Some((id, provider_stopped_waiting)),
-            _ => None,
-        })
-        .await
-    }
-
-    /// The status of the turn that ends next, and the text of its `error` note.
-    async fn ended(&mut self) -> (String, Value) {
-        let mut error = Value::Null;
-        self.event("end of the turn", |event| match event {
-            FacadeEvent::Notification(note) if note.method == "error" => {
-                error = note.params["message"].clone();
-                None
-            }
-            FacadeEvent::Notification(note) if note.method == "turn/completed" => {
-                Some((note.params["turn"]["status"].as_str().unwrap().to_string(), error.clone()))
-            }
-            _ => None,
-        })
-        .await
-    }
-
-    async fn exit(&mut self) -> String {
-        self.event("exit", |event| match event {
-            FacadeEvent::Exit { message, .. } => Some(message),
-            _ => None,
-        })
-        .await
-    }
-
-    async fn resume(&self) -> Result<Value, String> {
-        self.facade.request("thread/resume", &json!({"threadId": "s1", "cwd": "/w"})).await.map_err(|error| error.to_string())
-    }
-}
 
 #[tokio::test(start_paused = true)]
 async fn a_turn_may_work_for_hours() {
@@ -270,6 +85,55 @@ async fn the_questions_of_grok_reach_the_user() {
     world.ask(73, "x.ai/unknown", json!({"sessionId": "s1"}));
     let refused = world.hears("a refusal", |message| message["id"] == json!(73)).await;
     assert_eq!(refused["error"]["code"], -32601);
+}
+
+#[tokio::test(start_paused = true)]
+async fn grok_gets_a_message_in_its_turn_and_one_that_it_did_not_read_comes_back() {
+    let took = json!({"result": {}});
+    let refused = json!({"error": {"code": -32603, "message": "no turn"}});
+    let mut world = world(Flavor::Grok, false, answers(json!({"_x.ai/interject": [took, refused, took]})));
+    let thread = world.thread().await;
+    assert_eq!(world.facade.request("model/list", &json!({"codebotStartModels": true})).await.unwrap()["steersTurns"], true);
+    let turn = world.turn(&thread).await;
+    let steer = |id: &str| {
+        let input = json!([{"type": "text", "text": format!("go {id}"), "text_elements": []}]);
+        json!({"threadId": "s1", "expectedTurnId": turn, "clientUserMessageId": id, "input": input})
+    };
+    world.facade.request("turn/steer", &steer("left")).await.unwrap();
+    let sent = world.hears("the message", |message| message["method"] == "_x.ai/interject").await;
+    let content = json!([{"type": "text", "text": "go left"}]);
+    assert_eq!(sent["params"], json!({"sessionId": "s1", "text": "go left", "interjectionId": "left", "content": content}));
+    world.update(json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "I go left."}}));
+    world.told("item/agentMessage/delta").await;
+    world.facade.request("turn/steer", &steer("up")).await.unwrap_err();
+    world.facade.request("turn/steer", &steer("right")).await.unwrap();
+    world.update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed"}));
+    world.end_prompt("s1", json!({"result": {"stopReason": "end_turn"}})).await;
+    let done = world.told("turn/completed").await;
+    assert_eq!((&done["turn"]["status"], &done["turn"]["unreadSteers"]), (&json!("completed"), &json!(["right"])));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_account_and_the_limits_of_grok_come_from_its_own_requests() {
+    let period = json!({"type": "weekly", "start": "2026-12-20T00:00:00Z", "end": "2026-12-27T00:00:00Z"});
+    let world = world(
+        Flavor::Grok,
+        false,
+        answers(json!({
+            "_x.ai/auth/info": [{"result": {"email": "a@example.com"}}, {"error": {"code": -32601, "message": "Method not found"}}],
+            "_x.ai/billing": [
+                {"result": {"config": {"currentPeriod": period, "creditUsagePercent": 12}}},
+                {"error": {"code": -32603, "message": "no billing"}},
+            ],
+        })),
+    );
+    world.facade.initialize().await.unwrap();
+    let read = |method: &'static str| world.facade.request(method, &Value::Null);
+    assert_eq!(read("account/read").await.unwrap()["account"]["email"], "a@example.com");
+    let limits = read("account/rateLimits/read").await.unwrap();
+    assert_eq!(limits["rateLimits"]["secondary"], json!({"usedPercent": 12, "windowDurationMins": 10080, "resetsAt": 1798329600}));
+    assert_eq!(read("account/read").await.unwrap()["account"]["email"], Value::Null, "a failed read shows no address");
+    assert!(read("account/rateLimits/read").await.unwrap_err().to_string().contains("no billing"));
 }
 
 #[tokio::test(start_paused = true)]

@@ -18,6 +18,7 @@ use super::{BoxFuture, ClientFactory, DriverFactory, EmptyContext, IdleHooks, Pr
 use crate::host::AgentHost;
 use crate::ports::SharedClient;
 use crate::texts::{Param, text, text_with};
+use codebot_providers::acp_flavor::OPENCODE_INTERNAL_FAILURE;
 use codebot_runtime::agent_client::ClientEvent;
 use codebot_runtime::js_text::utf16_head;
 use codebot_runtime::redaction::redact_text;
@@ -120,7 +121,10 @@ impl From<CliError> for ProviderError {
 
 impl From<ClientFailure> for ProviderError {
     fn from(failure: ClientFailure) -> Self {
-        ProviderError::Client(failure)
+        match failure {
+            ClientFailure::SignIn(message) => ProviderError::SignIn(message),
+            other => ProviderError::Client(other),
+        }
     }
 }
 
@@ -505,6 +509,7 @@ pub trait CliLookup: Send + Sync {
 }
 
 mod accounts;
+mod cli_update;
 mod custom_usage;
 mod side_client;
 mod sign_in;
@@ -2385,6 +2390,21 @@ impl ProviderRuntime {
                 };
             }
         }
+        if provider == "opencode" && let Some(starting) = open_code_internal_failure(&failed) {
+            let retry_message = self.retry_after_timeout(provider, !self.disposed(disposals));
+            if starting {
+                return self.show_open_code_still_starting(failure, retry_message);
+            }
+        }
+        message
+    }
+
+    /// `#showOpenCodeStillStarting(failure, retryMessage)`.
+    fn show_open_code_still_starting(&self, mut failure: Map<String, Value>, retry_message: String) -> String {
+        let waits = self.state().restart_timers.contains_key("opencode");
+        let message = if waits { text("error.provider.opencodeStillStarting") } else { retry_message };
+        failure.insert("message".into(), json!(message));
+        self.update_row("opencode", &failure);
         message
     }
 
@@ -3511,6 +3531,9 @@ impl ProviderRuntime {
             }
             CUSTOM_AGENT_MODELS_LISTED => self.relist_late_models(client),
             "account/login/completed" => self.complete_codex_login(client, params),
+            "error" if field("message") == Some(with_provider("error.provider.signInExpired", provider).as_str()) => {
+                self.turn_signed_out(client);
+            }
             _ => {}
         }
     }
@@ -3916,31 +3939,6 @@ impl ProviderRuntime {
         self.reload_agent_environment_for(provider).await;
     }
 
-    /// `isStopping()`.
-    pub fn app_stopping(&self) -> bool {
-        self.hooks().is_stopping()
-    }
-
-    /// After a download installed a new executable: a provider that does not run yet is checked again. Else its process
-    /// starts again with the new executable when it is idle, as for a change of its variables.
-    pub async fn cli_installed(&self, provider: &str) {
-        let start = self.state().provider_starts.get(provider).cloned();
-        if let Some(start) = start {
-            let _ = start.wait().await;
-        }
-        let first = {
-            let state = self.state();
-            !state.off.contains(provider) && !state.has_client(provider) && !state.released.contains(provider)
-        };
-        if first {
-            let runtime = self.arc();
-            let key = provider.to_string();
-            let _ = self.run_provider_connection_command(provider, true, move || runtime.reprobe_provider(&key, false)).await;
-            return;
-        }
-        self.reload_agent_environment_for(provider).await;
-    }
-
     /// `#reloadAgentEnvironment(provider)`.
     async fn reload_agent_environment_for(&self, provider: &str) {
         let waiting_since = {
@@ -4193,6 +4191,11 @@ impl ProviderRuntime {
     /// for that.
     async fn start_settings_changed(&self, provider: &str) {
         self.count_activation(provider);
+        self.restart_when_idle(provider).await;
+    }
+
+    /// `#restartWhenIdle(provider, false)`: new turns do not wait for the restart.
+    async fn restart_when_idle(&self, provider: &str) {
         {
             let mut state = self.state();
             if state.idle_restarts.contains_key(provider) || !state.has_client(provider) {
@@ -4377,6 +4380,13 @@ fn start_stopped_message(state: &State, provider: &str, reason: Option<&str>) ->
 /// `isCodexServiceUnreachable(error)`.
 fn is_codex_service_unreachable(error: &ProviderError) -> bool {
     matches!(error, ProviderError::Client(ClientFailure::Rpc { message, .. }) if CODEX_SERVICE_UNREACHABLE.contains(&message.as_str()))
+}
+
+/// `isOpenCodeInternalFailure(error)`; `Some(true)`: OpenCode still loads (`isOpenCodeStarting`).
+fn open_code_internal_failure(error: &ProviderError) -> Option<bool> {
+    let ProviderError::Client(ClientFailure::Rpc { code: -32603, message, data }) = error else { return None };
+    let name = data.as_ref().and_then(|data| data.get("errorName")).and_then(Value::as_str);
+    (message == OPENCODE_INTERNAL_FAILURE).then_some(name == Some("ServiceUnavailableError"))
 }
 
 /// The error as `classifyFailure` reads it.

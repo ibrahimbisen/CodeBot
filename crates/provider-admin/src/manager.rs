@@ -1375,6 +1375,7 @@ impl ProviderRuntimeManager {
         }
         .await;
         if let Err(failure) = result {
+            self.lock().activating.remove(spec.runtime);
             if installed && !self.lock().stopping {
                 let install_root = self.install_root(spec);
                 let parent = install_root.parent().map(Path::to_path_buf).unwrap_or_default();

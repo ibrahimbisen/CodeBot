@@ -3,13 +3,13 @@
 //! `normalizeAccountUsage` (`src/backend/agent/account-usage.ts`) and `UsageReadGate`
 //! (`src/backend/agent/usage-read-gate.ts`).
 //!
-//! Not here (each answers as a runtime without the part): the Codex route read (`readCodexRoutesToOpenai`: the usage is
-//! read as for a ChatGPT route), and the Cursor read (`readCursorUsage`: no Rust port, so Cursor has no own reading).
-//! The limits of the unscoped read come back in picker order (TS: the order the reads finish).
+//! Not here: the Codex route read (`readCodexRoutesToOpenai`: the usage is read as for a ChatGPT route). The limits of
+//! the unscoped read come back in picker order (TS: the order the reads finish).
 use super::{ProviderError, ProviderRuntime, lock};
 use crate::providers::cli::CliInfo;
 use crate::providers::client::{ClientFailure, ClientHandle};
 use crate::providers::{BoxFuture, drivers};
+use codebot_providers::usage_groups::{group_for_model, models_of_group};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -307,8 +307,9 @@ impl UsageReadGate {
 
 // ---------------------------------------------------------------- own reads
 
-/// The direct usage reads of the providers that have no client for it (OpenCode Go, Kimi: `readOpenCodeGoUsage`,
-/// `readKimiUsage`). `None` means no reader for the provider. The app reads the network; tests give fakes.
+/// The direct usage reads of the providers that have no client for it (OpenCode Go, Kimi, Cursor:
+/// `readOpenCodeGoUsage`, `readKimiUsage`, `readCursorUsage`). `None` means no reader for the provider. The app reads
+/// the network; tests give fakes.
 pub trait OwnUsageReads: Send + Sync {
     /// The raw `account/rateLimits/read` answer.
     fn read(&self, request: OwnUsageRequest) -> Option<BoxFuture<Result<Value, String>>>;
@@ -345,6 +346,10 @@ impl OwnUsageReads for NetworkUsageReads {
                     &request.home,
                     &codebot_providers::kimi::FetchHttp,
                 )
+            }),
+            "cursor" => Box::new(move || {
+                let env = std::env::vars().collect();
+                codebot_providers::cursor_usage::CursorAccount::default().read_rate_limits_in(&env, request.home.as_ref())
             }),
             _ => return None,
         };
@@ -482,17 +487,6 @@ pub(super) fn usage_of_client(rate_limits: &Value, provider: &str, model: Option
     normalize_account_usage(rate_limits, model.filter(|_| provider == "codex"))
 }
 
-/// `modelWords(text)`.
-fn model_words(text: &str) -> Vec<String> {
-    let lower = text.to_lowercase();
-    let words = lower.split(|letter: char| !(letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '.'));
-    words.filter(|word| !word.is_empty()).map(str::to_string).collect()
-}
-
-fn models_of_group(group: &Value) -> impl Iterator<Item = &str> {
-    group.get("models").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
-}
-
 /// The groups of the limit have own windows for some models.
 pub(super) fn names_models(limit: &Value) -> bool {
     limit.get("groups").and_then(Value::as_array).is_some_and(|groups| groups.iter().any(|group| models_of_group(group).next().is_some()))
@@ -503,17 +497,7 @@ pub(super) fn limit_for_model(limit: &Value, model: &str) -> Option<Value> {
     if model.is_empty() || !names_models(limit) {
         return Some(limit.clone());
     }
-    let asked = model_words(model);
-    let mut best: Option<(&Value, usize)> = None;
-    for group in limit["groups"].as_array()? {
-        for listed in models_of_group(group) {
-            let words = model_words(listed);
-            if words.len() > best.map_or(0, |(_, length)| length) && words.iter().all(|word| asked.contains(word)) {
-                best = Some((group, words.len()));
-            }
-        }
-    }
-    let (group, _) = best?;
+    let group = group_for_model(limit["groups"].as_array()?, model)?;
     let mut limit = limit.clone();
     for key in ["primary", "secondary"] {
         limit[key] = group[key].clone();
@@ -923,7 +907,7 @@ impl ProviderRuntime {
             provider.clone()
         };
         let Some(pushed) = pushed_usage_limit(&provider, params) else { return };
-        let mut noted = None;
+        let noted;
         let limits = {
             let mut usage = lock(&self.usage);
             let kept = usage.last.get(&provider).cloned();

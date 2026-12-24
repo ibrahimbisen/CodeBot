@@ -1547,6 +1547,15 @@ impl ProviderRuntime {
         Some(message)
     }
 
+    /// `#reportTurnSignedOut(client, params)`: a turn on an added account failed because its sign-in ended.
+    pub(super) fn turn_signed_out(&self, client: &Arc<ClientHandle>) {
+        let account_id =
+            lock(&self.accounts.clients).values().find(|own| own.client.id == client.id).map(|own| own.account_id.clone());
+        if let Some(account) = self.stored_account(client.provider(), account_id.as_deref()) {
+            self.found_signed_out(&account);
+        }
+    }
+
     pub async fn account_usage_limits_of_all(&self) -> Vec<Value> {
         self.account_usage_limits(None).await
     }

@@ -4,6 +4,7 @@ export const messages = defineMessages("startup", {
   "startup.failedTitle": "CodeBot couldn’t start",
   "startup.failedBody":
     "{message}\n\nYour local data was not reset or overwritten. See the troubleshooting guide for recovery steps.",
+  "startup.dataDamaged": "The file with your data is damaged ({error}).",
   "startup.archiveChangedTitle": "CodeBot files were changed",
   "startup.archiveChangedBody":
     "Another program changed the CodeBot file app.asar. CodeBot runs now, but it will not open after you quit it.\n\nTo repair CodeBot, install it again. Your local data stays.",

@@ -46,6 +46,7 @@ pub mod feedback;
 pub mod html_preview;
 pub mod member_tools;
 mod read_image;
+pub(crate) use read_image::fitted_picture;
 mod read_video;
 mod screen_capture;
 pub mod messaging;

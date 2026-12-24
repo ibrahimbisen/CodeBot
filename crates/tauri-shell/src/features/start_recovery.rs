@@ -263,9 +263,17 @@ pub fn gate(app: &AppHandle, go_on: impl FnOnce(&AppHandle) -> tauri::Result<()>
     wait_for_choice(app, summary, Reason::StartLoop, Box::new(go_on))
 }
 
+fn reason_of(error: &DbError) -> Reason {
+    match error {
+        DbError::Newer { .. } => Reason::NewerData,
+        _ if error.is_damaged() => Reason::Data(text::DATA_DAMAGED.replace("{error}", &error.to_string())),
+        _ => Reason::Data(error.to_string()),
+    }
+}
+
 pub fn data_did_not_open(app: &AppHandle, error: &DbError, go_on: impl FnOnce(&AppHandle) -> tauri::Result<()> + Send + 'static) -> tauri::Result<()> {
     tracing::error!(%error, "the app data did not open");
-    let reason = if matches!(error, DbError::Newer { .. }) { Reason::NewerData } else { Reason::Data(error.to_string()) };
+    let reason = reason_of(error);
     if matches!(reason, Reason::Data(_)) {
         start_attempts::failed(start_attempts::Failure::Error);
     }
@@ -329,7 +337,8 @@ fn open_window(app: &AppHandle, request: &Request) -> Result<(), String> {
     }
     let navigation = app.clone();
     let loads = app.clone();
-    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
+    let blank = url::Url::parse(shell::BLANK_PAGE).map_err(|error| error.to_string())?;
+    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(blank))
         .title(text::RECOVERY_WINDOW_TITLE)
         .inner_size(520.0, 640.0)
         .min_inner_size(420.0, 420.0)
@@ -338,11 +347,12 @@ fn open_window(app: &AppHandle, request: &Request) -> Result<(), String> {
         .focused(!shell::test_mode())
         .on_navigation(move |url| navigate(&navigation, url))
         .on_page_load(move |_, payload| {
-            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished && payload.url().scheme() == "data" {
                 ready_to_show(&loads);
             }
         });
     let window = crate::web_data::apply(app, builder).build().map_err(|error| error.to_string())?;
+    window.navigate(url).map_err(|error| error.to_string())?;
     super::renderer_recovery::window_made(&window);
     let closed = app.clone();
     window.on_window_event(move |event| {
@@ -379,7 +389,7 @@ fn ready_to_show(app: &AppHandle) {
 /// The navigation handler (`will-navigate`, `will-redirect` and the request filter): only the page's own `data:`
 /// URL loads; a recovery link runs its action.
 fn navigate(app: &AppHandle, url: &url::Url) -> bool {
-    if url.scheme() == "data" {
+    if url.scheme() == "data" || url.as_str() == shell::BLANK_PAGE {
         return true;
     }
     let previous_release = with_open(|open| open.request.previous_release.clone()).flatten();
@@ -933,6 +943,19 @@ mod tests {
         assert!(page.contains("<p>The &lt;data&gt; is damaged.<br><br>Your local data was not reset or overwritten."));
         assert!(page.contains(text::RECOVERY_HINT));
         assert_eq!(damaged.actions()[..2], [Action::Retry, Action::PreviousVersion]);
+    }
+
+    #[test]
+    fn a_damaged_data_file_is_named_as_damaged() {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("codebot.db"), "no database".repeat(400)).unwrap();
+        let Err(error) = codebot_db::store::CodeBotDb::open_for_app(data.path(), "0.80.0") else { panic!("damaged data opened") };
+        assert!(error.is_damaged());
+        let Reason::Data(message) = reason_of(&error) else { panic!("damaged data counts as newer data") };
+        assert_eq!(message, "The file with your data is damaged (file is not a database).");
+        assert!(matches!(reason_of(&DbError::Newer { database: 9, supported: 8, project: false }), Reason::NewerData));
+        let Reason::Data(message) = reason_of(&DbError::Message("No space.".into())) else { panic!("no reason") };
+        assert_eq!(message, "No space.");
     }
 
     #[test]

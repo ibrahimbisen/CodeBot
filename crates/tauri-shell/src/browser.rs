@@ -601,6 +601,7 @@ impl Browser {
         let builder = crate::web_data::apply(&app, builder);
         let builder = crate::features::app_window_builder(builder);
         let window = builder.build().map_err(|error| AppError::new(error.to_string()))?;
+        crate::test_render::order_in(&window);
         crate::features::navigation::guard(&window);
         crate::title_bar::watch(&window);
         let rect = Rect::new(bounds.x as i32, bounds.y as i32, bounds.width as i32, bounds.height as i32);

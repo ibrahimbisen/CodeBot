@@ -25,6 +25,13 @@ pub fn steer_request(session_id: &str, blocks: &Value) -> (&'static str, Value) 
     (STEERING_METHOD, json!({"sessionId": session_id, "prompt": blocks}))
 }
 
+/// `isVersion(version) && compareReleases(version, since) >= 0`, for a `since` of plain numbers.
+pub fn is_release_since(version: &str, since: [u64; 3]) -> bool {
+    let release = version.split('-').next().unwrap_or(version);
+    let parts: Option<Vec<u64>> = release.split('.').map(|part| part.parse().ok()).collect();
+    parts.is_some_and(|parts| parts.len() == 3 && parts.as_slice() >= since.as_slice())
+}
+
 /// The result of the steering request: `Err` when the agent says a new prompt is required.
 pub fn steer_outcome(answer: &Value) -> Result<(), String> {
     if answer.get("outcome").and_then(Value::as_str) == Some("promptRequired") {

@@ -44,6 +44,8 @@ struct Provider {
     /// The accounts whose turns run a command before they reach their limit.
     works_first: Mutex<HashSet<String>>,
     signed_out: Mutex<HashSet<String>>,
+    /// The accounts whose sign-in ends while a turn runs.
+    expired: Mutex<HashSet<String>>,
     /// The account of each turn that was started, in order.
     turns: Mutex<Vec<String>>,
     next: AtomicU64,
@@ -63,12 +65,19 @@ impl FakeCodex {
         let account = self.account.clone();
         let limit = lock(&self.provider.limited).get(&account).copied();
         let works_first = lock(&self.provider.works_first).contains(&account);
+        let expired = lock(&self.provider.expired).contains(&account);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
             let note = |method: &str, params: Value| {
                 let _ = sender.send(RuntimeEvent::Notification { method: method.into(), params });
             };
             note("turn/started", json!({ "threadId": thread, "turn": { "id": turn } }));
+            if expired {
+                let message = "Your ChatGPT sign-in expired. Sign in again to continue.";
+                note("error", json!({ "threadId": thread, "turnId": turn, "message": message, "causeCode": "authentication" }));
+                note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "failed", "error": { "message": message } } }));
+                return;
+            }
             if limit.is_some() {
                 if works_first {
                     let command = json!({ "type": "commandExecution", "id": format!("cmd-{turn}"), "command": "ls",
@@ -497,6 +506,24 @@ async fn a_used_up_account_and_one_that_needs_a_sign_in_are_skipped() {
     wait("the reset", || codebot_db::schema::now_millis() as f64 / 1000.0 > reset + 0.5).await;
     world.send(agent, "two").await;
     assert_eq!(world.answered(agent, 2).await, vec!["default".to_string(), second.clone()]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_account_whose_sign_in_ends_during_a_turn_is_skipped() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = open(folder.path());
+    world.start().await;
+    let second = world.add().await;
+    world.set(true, &[], Some(&[&second, "default"])).await;
+    let agent = &world.agent().await;
+    lock(&world.provider.expired).insert(second.clone());
+    world.send(agent, "one").await;
+    wait("the account is signed out", || world.accounts().contains(&(second.clone(), "signed-out".into()))).await;
+    let default = || "default".to_string();
+    assert_eq!(world.answered(agent, 1).await, vec![default()], "the next account answers");
+    world.send(agent, "two").await;
+    assert_eq!(world.answered(agent, 2).await, vec![default(), default()]);
+    assert_eq!(*lock(&world.provider.turns), vec![second.clone(), default(), default()]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

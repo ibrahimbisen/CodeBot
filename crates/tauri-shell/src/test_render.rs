@@ -65,6 +65,18 @@ pub fn order_in(window: &WebviewWindow) {
     let _ = window;
 }
 
+pub fn answer_file_windows(window: &WebviewWindow) {
+    if !shell::test_mode() {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if let Err(error) = window.with_webview(|webview| macos::answer_file_windows(webview.inner())) {
+        tracing::warn!(%error, "test mode: a file field of a page can open a real file window");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+}
+
 /// A snapshot name: 1 to [`NAME_LIMIT`] characters of `A-Z`, `a-z`, `0-9`, `.`, `_` and `-` (no folder, no space).
 pub fn check_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > NAME_LIMIT {
@@ -169,13 +181,13 @@ pub(crate) mod macos {
     use std::ffi::c_void;
     use std::sync::{Mutex, PoisonError};
 
-    use block2::RcBlock;
+    use block2::{Block, RcBlock};
     use objc2::encode::{Encoding, RefEncode};
     use objc2::rc::{Allocated, Retained};
-    use objc2::runtime::{AnyClass, AnyObject};
-    use objc2::{msg_send, sel};
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{ffi, msg_send, sel};
     use objc2_app_kit::NSWindow;
-    use objc2_foundation::{NSDictionary, NSRect, NSString};
+    use objc2_foundation::{NSArray, NSDictionary, NSRect, NSString, NSURL};
     use tokio::sync::oneshot;
 
     use super::Png;
@@ -193,6 +205,47 @@ pub(crate) mod macos {
 
     /// `NSBitmapImageFileTypePNG`.
     const PNG_FILE_TYPE: usize = 4;
+
+    type FileAnswer = Block<dyn Fn(*mut NSArray<NSURL>)>;
+    type ChooseFiles =
+        unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject, *mut AnyObject, *mut FileAnswer);
+
+    pub(super) fn answer_file_windows(web_view: *mut c_void) {
+        let Some(view) = (unsafe { web_view.cast::<AnyObject>().as_ref() }) else { return };
+        unsafe {
+            let delegate: *mut AnyObject = msg_send![view, UIDelegate];
+            let Some(class) = delegate.as_ref().map(AnyObject::class) else { return };
+            ffi::class_replaceMethod(
+                std::ptr::from_ref(class).cast_mut(),
+                sel!(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:),
+                std::mem::transmute::<ChooseFiles, Imp>(choose_files),
+                c"v@:@@@@?".as_ptr(),
+            );
+        }
+    }
+
+    unsafe extern "C-unwind" fn choose_files(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _view: *mut AnyObject,
+        parameters: *mut AnyObject,
+        _frame: *mut AnyObject,
+        answer: *mut FileAnswer,
+    ) {
+        let Some(answer) = (unsafe { answer.as_ref() }) else { return };
+        let several: bool = unsafe { msg_send![parameters, allowsMultipleSelection] };
+        let paths = crate::effects::test_open_paths(std::env::var_os(crate::effects::TEST_OPEN_PATHS_ENV));
+        let files: Vec<Retained<NSURL>> = paths
+            .iter()
+            .take(if several { usize::MAX } else { 1 })
+            .map(|path| NSURL::fileURLWithPath(&NSString::from_str(path)))
+            .collect();
+        if files.is_empty() {
+            return answer.call((std::ptr::null_mut(),));
+        }
+        let files = NSArray::from_retained_slice(&files);
+        answer.call((Retained::as_ptr(&files).cast_mut(),));
+    }
 
     /// See [`super::order_in`]. Runs on the main thread (`with_webview`).
     pub(super) fn order_in(ns_window: *mut c_void, web_view: *mut c_void) {
