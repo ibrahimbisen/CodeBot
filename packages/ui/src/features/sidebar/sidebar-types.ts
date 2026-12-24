@@ -105,6 +105,8 @@ export interface SidebarProps {
   channelWaits?: Record<string, SidebarChannelWait> | undefined;
   channelPreviewsPending?: boolean | undefined;
   agentMoods: Record<string, AvatarMood>;
+  agentRunStarts?: Readonly<Record<string, string>> | undefined;
+  nextShortcut?: SidebarNextShortcut | undefined;
   agentSubagents?: Record<string, number> | undefined;
   agentProcesses?: Record<string, number> | undefined;
   renderBackgroundActivity?: ((agentId: string) => JSX.Element) | undefined;
@@ -178,6 +180,11 @@ export interface SidebarProps {
         onSelect: () => void;
       }
     | undefined;
+}
+
+export interface SidebarNextShortcut {
+  text: string;
+  matches: (event: KeyboardEvent) => boolean;
 }
 
 export interface SidebarAgentThreads {

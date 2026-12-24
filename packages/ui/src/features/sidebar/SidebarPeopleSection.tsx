@@ -6,15 +6,18 @@ import { SidebarAgentIndicator } from "./SidebarAgentIndicator";
 import { SidebarNameTooltip } from "./SidebarNameTooltip";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { sidebarUnreadBadge } from "./sidebar-agent-states";
+import { sidebarMessageLine, sidebarRelativeTime } from "./sidebar-attention";
 import { sidebarMessageTime } from "./sidebar-filtering";
 import { useSidebarScope } from "./sidebar-scope";
 
 export function SidebarPeopleSection(sectionProps: { sectionId: string }) {
   const {
+    chatExpanded,
     directThreadByMember,
     dragOffset,
     listFiltered,
     movePersonByKeyboard,
+    now,
     props,
     sectionDragClasses,
     sectionIsCollapsed,
@@ -47,7 +50,21 @@ export function SidebarPeopleSection(sectionProps: { sectionId: string }) {
             <For each={shownPeople()}>
               {(member) => {
                 const thread = () => directThreadByMember().get(member.id);
-                const unreadBadge = createMemo(() => sidebarUnreadBadge(thread()?.unreadCount ?? 0));
+                const unread = () => (thread()?.unreadCount ?? 0) > 0;
+                const unreadBadge = createMemo(() =>
+                  props.compact ? sidebarUnreadBadge(thread()?.unreadCount ?? 0) : undefined,
+                );
+                const line = () => {
+                  const text = thread()?.lastMessage.text;
+                  return text === undefined ? presence(member.online) : sidebarMessageLine(text);
+                };
+                const time = () => {
+                  const updatedAt = thread()?.updatedAt;
+                  if (!updatedAt) return "";
+                  return unread()
+                    ? sidebarRelativeTime(updatedAt, now(), t, format)
+                    : sidebarMessageTime(updatedAt, format);
+                };
                 return (
                   /* biome-ignore lint/a11y/noStaticElementInteractions: Native drag belongs to the wrapper around the accessible button. */
                   <div
@@ -60,10 +77,7 @@ export function SidebarPeopleSection(sectionProps: { sectionId: string }) {
                     }
                     onDragEnd={stopSidebarDragging}
                   >
-                    <SidebarNameTooltip
-                      name={teamMemberName(member)}
-                      preview={thread()?.lastMessage.text ?? presence(member.online)}
-                    >
+                    <SidebarNameTooltip name={teamMemberName(member)} preview={line()}>
                       <Button
                         variant="ghost"
                         type="button"
@@ -71,7 +85,9 @@ export function SidebarPeopleSection(sectionProps: { sectionId: string }) {
                           "agent-row person-row",
                           { "agent-row-active": props.activeDirectMemberId === member.id },
                         ]}
-                        aria-label={`${teamMemberName(member)}. ${thread()?.lastMessage.text ?? presence(member.online)}`}
+                        aria-label={`${teamMemberName(member)}. ${line()}${unread() ? `. ${t("sidebar.people.unread", { count: thread()?.unreadCount ?? 0 })}` : ""}`}
+                        data-attention={unread() ? "unread" : undefined}
+                        data-expanded={!props.compact && chatExpanded(member.id) ? "" : undefined}
                         aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
                         aria-pressed={props.activeDirectMemberId === member.id ? "true" : "false"}
                         data-cuelume-tap="navigate"
@@ -99,11 +115,11 @@ export function SidebarPeopleSection(sectionProps: { sectionId: string }) {
                         <span class="agent-row-copy">
                           <span class="agent-row-heading">
                             <strong title={teamMemberName(member)}>{teamMemberName(member)}</strong>
-                            <span class="agent-row-time-text">
-                              {thread() ? sidebarMessageTime(thread()?.updatedAt ?? "", format) : ""}
-                            </span>
+                            <span class="agent-row-time-text">{time()}</span>
                           </span>
-                          <span class="agent-row-preview">{thread()?.lastMessage.text ?? presence(member.online)}</span>
+                          <span class="agent-row-preview" dir="auto">
+                            {line()}
+                          </span>
                         </span>
                         <Show when={(thread()?.unreadCount ?? 0) > 0}>
                           <span class="sr-only">

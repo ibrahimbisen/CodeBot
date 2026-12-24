@@ -14,6 +14,8 @@ export interface MotionTooltipProps {
   openDelay?: number;
   closeDelay?: number;
   suppressed?: boolean;
+  /** A press closes a tooltip. With this, the click that follows opens it again. */
+  openOnPress?: boolean | undefined;
   children: JSX.Element;
 }
 
@@ -69,7 +71,15 @@ export function MotionTooltip(props: MotionTooltipProps) {
         onFocusIn={(event: FocusEvent) => {
           if (event.target instanceof Element && event.target.matches(":focus-visible")) setOpen(true);
         }}
-        onFocusOut={() => setOpen(false)}
+        onFocusOut={(event: FocusEvent) => {
+          // A press inside the card that a press opened takes the focus from the trigger.
+          const next = event.relatedTarget;
+          if (props.openOnPress && (!(next instanceof Element) || next.closest(".ui-motion-tooltip"))) return;
+          setOpen(false);
+        }}
+        onClick={() => {
+          if (props.openOnPress) setOpen(true);
+        }}
       >
         {props.children}
       </Tooltip.Trigger>

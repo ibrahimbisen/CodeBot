@@ -33,6 +33,7 @@
     "./hosted-server-wake": "./src/hosted-server-wake.ts",
     "./focus-use": "./src/focus-use.ts",
     "./agent-message-text": "./src/agent-message-text.ts",
+    "./message-summary": "./src/message-summary.ts",
     "./base64": "./src/base64.ts",
     "./instance-transfer-copy": "./src/instance-transfer-copy.ts",
     "./dynamic-island-coordinator": "./src/dynamic-island-coordinator.ts",

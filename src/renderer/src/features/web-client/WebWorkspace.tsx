@@ -186,6 +186,7 @@ import {
   sidebarAgentWaits,
   sidebarChannelWaits,
 } from "@codebot/ui/features/sidebar/sidebar-agent-states";
+import { sidebarRunStarts } from "@codebot/ui/features/sidebar/sidebar-attention";
 import { PageRail, type PageRailPage } from "@codebot/ui/features/window/PageRail";
 import { useText } from "@codebot/ui/text";
 import { Effect } from "effect";
@@ -206,7 +207,7 @@ import {
 import { actionToast } from "../../action-toast";
 import { collectThreadMessageMatches, formatMessageTime, toAgentMessage } from "../../app-message-projection";
 import { ProviderSignInDialogs } from "../../components/ProviderSignInDialogs";
-import { matchesShortcut } from "../../keyboard-shortcut-preference";
+import { matchesShortcut, shortcutLabel } from "../../keyboard-shortcut-preference";
 import { LayoutProvider, useLayout } from "../../layout";
 import {
   AgentUsagePanel,
@@ -3275,6 +3276,11 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                       channelWaits={sidebarChannelWaitStates()}
                       channelPreviewsPending={!channels.state.listed}
                       agentMoods={sidebarAgentMoods()}
+                      agentRunStarts={sidebarRunStarts(workspace.state.queues)}
+                      nextShortcut={{
+                        text: shortcutLabel("nextUnread", t),
+                        matches: (event) => matchesShortcut(event, "nextUnread"),
+                      }}
                       agentSubagents={sidebarAgentSubagents()}
                       layout={workspace.state.sidebarLayout}
                       layoutMutable={

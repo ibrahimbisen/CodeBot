@@ -1,8 +1,9 @@
 import { agentProviderName, isUpdateActivePhase } from "@codebot/contracts/ipc";
 import { AGENT_TASKS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-tasks-v1";
 import { CRM_CAPABILITY } from "@codebot/contracts/team-protocol/crm-v1";
+import { PROVIDER_ACCOUNTS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-accounts-v1";
 import { LogIn, Plus } from "@codebot/ui";
-import type { AccountUsageProviderRow } from "@codebot/ui/features/account/account-usage-view";
+import { type AccountUsageProviderRow, accountUsageCardRows } from "@codebot/ui/features/account/account-usage-view";
 import { ServerMenu } from "@codebot/ui/features/servers/ServerMenu";
 import { ServerRail, serverStackRows } from "@codebot/ui/features/servers/ServerRail";
 import { PageRail, type PageRailPage, type RailMenuItem } from "@codebot/ui/features/window/PageRail";
@@ -58,6 +59,11 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
   };
   const usageRows = usePlanLimitRows();
   const computersUsage = createComputersUsage();
+  // A member who may not see the accounts of a server keeps the rows of the rings.
+  const usageAccounts = () =>
+    serverCanAdminister(activeServer(), PROVIDER_ACCOUNTS_CAPABILITY)
+      ? accountUsageCardRows(usageRows(), agentStatus().providers, text)
+      : undefined;
   const mediaCredits = createWorkflowMediaCredits(
     () => (windowPage.page() === "workflows" ? usage.state.serverId : null),
     desktopMediaCredits,
@@ -126,6 +132,7 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
       pinned={layout.railPinned()}
       onPinChange={layout.setRailPinned}
       usageRows={usageRows()}
+      usageAccounts={usageAccounts()}
       usageMenu={usageMenu}
       onUsageSignIn={(row) => void providers.connectProvider(row.provider)}
       computersUsage={computersUsage.usage()}
