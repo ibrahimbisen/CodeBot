@@ -31,10 +31,10 @@ export function hiddenCopies(): number {
     .length;
 }
 
-/** At most 2 hidden copies of the app over all agents: wait until there are none, then start ours. */
 /** How long the test waits for other hidden copies to stop: `SC_TURN_MINUTES`, default 60. */
 const turnLimitMs = () => Number(process.env.SC_TURN_MINUTES ?? "60") * 60_000;
 
+/** At most 2 hidden copies of the app over all agents: wait until there is a place for `needed` more. */
 export async function waitForTurn(needed: number, limitMs = turnLimitMs()): Promise<void> {
   const end = Date.now() + limitMs;
   let told = 0;
@@ -45,7 +45,7 @@ export async function waitForTurn(needed: number, limitMs = turnLimitMs()): Prom
       told = Date.now() + 60_000;
     }
     // A short wait: another test series leaves only a few seconds between two of its tests.
-    await sleep(3_000);
+    await sleep(1_000);
   }
 }
 
@@ -170,7 +170,7 @@ export class World {
         if (Date.now() > end) throw new Error("Other hidden copies of the app run and did not stop.");
         if (Date.now() >= told) say(`waiting to start ${name}: ${hiddenCopies()} hidden copies of the app run`);
         told = Date.now() + 60_000;
-        await sleep(3_000);
+        await sleep(1_000);
       }
       const handle = await this.startApp(name, shell, environment);
       if (hiddenCopies() <= 2) return handle;

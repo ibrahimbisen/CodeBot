@@ -831,7 +831,7 @@ async function soak(): Promise<void> {
 
 let passed = false;
 try {
-  await waitForTurn(noClient ? 1 : 2);
+  await waitForTurn(1);
   await setup();
   const scenarios: Array<[string, string, () => Promise<void>]> = [
     ["sweep", "connect and read routes", connectAndSweep],

@@ -244,7 +244,7 @@ async function joinedComputer(client: AppHandle): Promise<void> {
 
 let passed = false;
 try {
-  await waitForTurn(ownOnly ? 1 : 2);
+  await waitForTurn(1);
   await world.start();
   if (ownOnly) {
     await world.startHost();
