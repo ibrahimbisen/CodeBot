@@ -56,7 +56,7 @@ function ProviderUpdateDetail(props: {
 
   function measure(failed: boolean, expanded: boolean): void {
     if (!line || expanded) return;
-    props.onClampedChange(failed && line.scrollHeight > line.clientHeight);
+    props.onClampedChange(failed && line.scrollHeight > line.clientHeight + 1);
   }
 
   createEffect(
