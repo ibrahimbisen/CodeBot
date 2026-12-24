@@ -1,4 +1,5 @@
 import { installPointerFocusGuard } from "@codebot/ui/pointer-focus";
+import { installAnimationRelease } from "@codebot/ui/release-animations";
 import { render } from "@solidjs/web";
 import "katex/contrib/copy-tex";
 import "./selection-copy";
@@ -29,6 +30,7 @@ if (__CODEBOT_PERF_PROBES__) {
   installRendererPerfProbes();
 }
 installPointerFocusGuard();
+installAnimationRelease();
 const livePageWindow = readLivePageWindowTarget(window.location.search);
 const remoteWindow = readRemoteWindowTarget(window.location.search);
 syncAppearance({ windowGlass: livePageWindow === null && remoteWindow === null });
