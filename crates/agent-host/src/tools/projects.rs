@@ -43,7 +43,22 @@ fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 
 /// A request of the project service.
 async fn call(service: &Arc<dyn ProjectTools>, channel: &str, payload: Value) -> Result<Value, String> {
-    service.call(channel, payload).await
+    service.call(channel, payload).await.map(project_with_agents)
+}
+
+fn project_with_agents(answer: Value) -> Value {
+    let Value::Object(mut detail) = answer else { return answer };
+    match detail.remove("project") {
+        Some(Value::Object(mut project)) => {
+            project.extend(detail);
+            Value::Object(project)
+        }
+        Some(other) => {
+            detail.insert("project".into(), other);
+            Value::Object(detail)
+        }
+        None => Value::Object(detail),
+    }
 }
 
 /// The fields of `arguments` that the project payload takes.
@@ -65,6 +80,7 @@ fn shown(project: &Value) -> Value {
         "agentIds",
         "agents",
         "archivedAt",
+        "notMoved",
     ] {
         if let Some(value) = project.get(key) {
             out.insert(key.to_string(), value.clone());
@@ -282,4 +298,49 @@ async fn approve(env: &HostEnv, request: &ToolRequest, params: &Value, sender: &
     } else {
         json!({ "status": "declined", "next": "The user selected Deny, so nothing changed. Do not try again for this request." })
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Service(Mutex<Vec<String>>);
+
+    impl ProjectTools for Service {
+        fn call(&self, channel: &str, payload: Value) -> BoxFuture<Result<Value, String>> {
+            let mut agents = self.0.lock().unwrap();
+            let agent = payload["agentId"].as_str().unwrap_or_default().to_string();
+            match channel {
+                "projects:create" => agents.push("made".into()),
+                "projects:add-agent" if agent == "busy" => return Box::pin(async { Err("The agent works.".to_string()) }),
+                "projects:add-agent" => agents.push(agent),
+                "projects:remove-agent" => agents.retain(|id| *id != agent),
+                other => panic!("{other}"),
+            }
+            let project = json!({ "id": "p1", "name": "Shop", "agentIds": *agents });
+            Box::pin(async move { Ok(json!({ "project": project, "agents": [], "folders": [] })) })
+        }
+    }
+
+    async fn created(existing: &[&str]) -> Value {
+        let service: Arc<dyn ProjectTools> = Arc::new(Service::default());
+        let arguments = json!({ "name": "Shop", "mainFolder": "/shop", "existingAgentIds": existing });
+        shown(&create(&service, arguments.as_object().unwrap()).await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_new_project_takes_the_existing_agents() {
+        let project = created(&["a1", "a2"]).await;
+        assert_eq!(project["id"], "p1");
+        assert_eq!(project["name"], "Shop");
+        assert_eq!(project["agentIds"], json!(["a1", "a2"]));
+        assert_eq!(project.get("notMoved"), None);
+        assert_eq!(created(&[]).await["agentIds"], json!(["made"]));
+        let some = created(&["busy", "a1"]).await;
+        assert_eq!(some["agentIds"], json!(["a1"]));
+        assert_eq!(some["notMoved"], json!(["busy: The agent works."]));
+        assert_eq!(created(&["busy"]).await["agentIds"], json!(["made"]));
+    }
 }

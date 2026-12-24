@@ -340,7 +340,9 @@ async fn read(app: &AppHandle, previous: Option<Value>) -> Result<Value, String>
         app.try_state::<Arc<crate::core::Core>>().map(|core| Arc::clone(&core)).ok_or("The core is not ready.")?;
     let covering: Vec<u64> = covering_window_ids(app).await.into_iter().collect();
     let params = json!({ "previous": previous, "ownCoveringWindowIds": covering });
-    core.request(codebot_core::channels::computer_use::HIGHLIGHT_READ, params).await.map_err(|e| e.message)
+    let read = core.request(codebot_core::channels::computer_use::HIGHLIGHT_READ, params).await.map_err(|e| e.message)?;
+    crate::features::power::hold_display(read.get("holdDisplay") == Some(&Value::Bool(true)));
+    Ok(read)
 }
 
 fn point(value: &Value) -> Option<Point> {

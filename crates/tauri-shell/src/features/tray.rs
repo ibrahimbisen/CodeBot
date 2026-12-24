@@ -151,6 +151,18 @@ pub fn watch_remote_control(app: &AppHandle) {
         .keep();
 }
 
+#[cfg(not(target_os = "macos"))]
+pub fn icon_changed(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(tray) = handle.tray_by_id(TRAY_ID)
+            && let Ok(icon) = app_icon(&handle)
+        {
+            let _ = tray.set_icon(Some(icon));
+        }
+    });
+}
+
 fn build_menu(app: &AppHandle, lines: &[Line]) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
     for line in lines {
@@ -196,8 +208,8 @@ fn create(app: &AppHandle, menu: Menu<tauri::Wry>, tooltip: &str) -> tauri::Resu
     Ok(())
 }
 
-/// `trayIcon`: the app icon of this variant at 16 points on Windows (at the scale of the primary display) and 32 on
-/// Linux.
+/// `trayIcon`: the app icon of this variant, in the chosen logo color, at 16 points on Windows (at the scale of the
+/// primary display) and 32 on Linux.
 #[cfg(not(target_os = "macos"))]
 fn app_icon(app: &AppHandle) -> tauri::Result<tauri::image::Image<'static>> {
     let source = match super::app_variant().as_str() {
@@ -205,7 +217,10 @@ fn app_icon(app: &AppHandle) -> tauri::Result<tauri::image::Image<'static>> {
         "preview" => &include_bytes!("../../../../build/icon-preview.png")[..],
         _ => &include_bytes!("../../../../build/icon-production.png")[..],
     };
-    let image = tauri::image::Image::from_bytes(source)?;
+    let image = match super::app_icon::chosen() {
+        Some(image) => image,
+        None => tauri::image::Image::from_bytes(source)?,
+    };
     let size = if cfg!(windows) {
         let scale = app.primary_monitor().ok().flatten().map_or(1.0, |monitor| monitor.scale_factor());
         (16.0 * scale).round().max(16.0) as u32

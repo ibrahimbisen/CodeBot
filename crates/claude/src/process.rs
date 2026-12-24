@@ -114,6 +114,7 @@ pub fn spawn(command: &ProcessCommand, inherit_env: bool) -> std::io::Result<Spa
     if !inherit_env {
         cmd.env_clear();
     }
+    refuse_cloud_downloads(&mut cmd, command.refuse_cloud_downloads);
     cmd.envs(command.env.iter().map(|(key, value)| (key, value)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -159,6 +160,19 @@ pub fn spawn(command: &ProcessCommand, inherit_env: bool) -> std::io::Result<Spa
     });
     Ok(Spawned { control, stdin, stdout, stderr_tail })
 }
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn refuse_cloud_downloads(cmd: &mut Command, refuse: bool) {
+    if refuse {
+        unsafe {
+            cmd.pre_exec(crate::cloud_config::platform::refuse_process_downloads);
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn refuse_cloud_downloads(_cmd: &mut Command, _refuse: bool) {}
 
 async fn read_stderr(mut stderr: ChildStderr, tail: Arc<Mutex<StderrTail>>) {
     let mut buffer = vec![0u8; 8_192];

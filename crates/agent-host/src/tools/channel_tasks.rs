@@ -588,7 +588,7 @@ fn routine_tool(host: &Arc<AgentHost>, channel_id: &str, tool: &str, value: &Val
         return input(format!("This channel has no scheduled routine with routineId {routine_id}. Call channel_list_routines."));
     };
     if tool == "channel_delete_routine" {
-        crate::channel_routines::delete(host, &json!({ "channelId": channel_id, "routineId": routine_id }))?;
+        crate::channel_routines::delete(host, &json!({ "channelId": channel_id, "routineId": routine_id }), false)?;
         let note = status_text("status.agent.channelRoutineDeleted", &[("agent", agent), ("routine", s(current, "name")), ("person", person)]);
         return Ok((json!({ "deleted": true, "routineId": routine_id }), Some(note)));
     }
