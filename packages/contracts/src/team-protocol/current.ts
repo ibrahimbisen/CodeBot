@@ -191,7 +191,7 @@ import { TEAM_PROMPT_MULTI_SELECT_CAPABILITY } from "./prompt-multi-select-v1";
 import { PROVIDER_ACCOUNT_CODE_CAPABILITY } from "./provider-account-code-v1";
 import { PROVIDER_ACCOUNT_KEYS_CAPABILITY } from "./provider-account-keys-v1";
 import { PROVIDER_ACCOUNT_MODELS_CAPABILITY } from "./provider-account-models-v1";
-import { PROVIDER_ACCOUNT_POOL_CAPABILITY } from "./provider-account-pool-v1";
+import { PROVIDER_ACCOUNT_ORDER_CAPABILITY, PROVIDER_ACCOUNT_POOL_CAPABILITY } from "./provider-account-pool-v1";
 import { PROVIDER_ACCOUNT_RELAY_CAPABILITY } from "./provider-account-relay-v1";
 import { PROVIDER_ACCOUNT_RELAY_V2_CAPABILITY } from "./provider-account-relay-v2";
 import { PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY } from "./provider-account-usage-details-v1";
@@ -963,6 +963,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [CHAT_COMMANDS_CAPABILITY, V10],
   [PEER_AGENTS_CAPABILITY, V10],
   [AGENT_CHECKER_CAPABILITY, V10],
+  [PROVIDER_ACCOUNT_ORDER_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

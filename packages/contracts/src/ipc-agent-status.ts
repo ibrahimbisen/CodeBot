@@ -101,6 +101,10 @@ export function withModelSources(status: AgentStatus, sources: readonly Provider
 export interface ProviderAccountPool {
   leftOut: string[];
   inUse: string | null;
+  /** The accounts of the computer, first to last. Absent: no order is set, or the server has no orders. */
+  order?: string[];
+  /** The person was not yet asked which account to use first. */
+  ask?: boolean;
 }
 
 export const DEFAULT_PROVIDER_ACCOUNT_ID = "default";
@@ -176,7 +180,12 @@ export function isProviderAccountPool(value: unknown): value is ProviderAccountP
     Array.isArray(value.leftOut) &&
     value.leftOut.length <= MAX_PROVIDER_ACCOUNTS &&
     value.leftOut.every(isProviderAccountId) &&
-    (value.inUse === null || isProviderAccountId(value.inUse))
+    (value.inUse === null || isProviderAccountId(value.inUse)) &&
+    (value.order === undefined ||
+      (Array.isArray(value.order) &&
+        value.order.length <= MAX_PROVIDER_ACCOUNTS &&
+        value.order.every(isProviderAccountId))) &&
+    (value.ask === undefined || typeof value.ask === "boolean")
   );
 }
 
@@ -386,6 +395,8 @@ export interface SetProviderAccountPoolInput {
   provider: AgentProviderId;
   enabled: boolean;
   leftOut: string[];
+  /** Absent: the saved order stays. Empty: it stays, and the question about it ends. */
+  order?: string[];
 }
 
 export interface SetLiveVoiceAccountInput {

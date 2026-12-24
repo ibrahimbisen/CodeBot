@@ -756,6 +756,7 @@ export function ProviderPicker(props: ProviderPickerProps) {
                             actions={actions()}
                             disabled={props.disabled}
                             menuMount={props.menuMount}
+                            pool={option().accountPool}
                           />
                         )}
                       </Show>

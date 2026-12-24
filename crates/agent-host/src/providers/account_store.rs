@@ -22,6 +22,18 @@ pub struct AccountPool {
     pub left_out: Vec<String>,
 }
 
+/// The order in which the pool uses the accounts of one provider. It is kept apart from [`AccountPool`], so turning
+/// the pool off and on again (also from an app that does not know the order) does not lose it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolOrder {
+    /// The account ids, first to last. Empty: no order was set.
+    #[serde(default)]
+    pub order: Vec<String>,
+    /// The person was not yet asked which account to use first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct AccountsFile {
     version: u8,
@@ -30,13 +42,15 @@ struct AccountsFile {
     default_labels: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pools: Option<BTreeMap<String, AccountPool>>,
+    #[serde(rename = "poolOrders", default, skip_serializing_if = "BTreeMap::is_empty")]
+    pool_orders: BTreeMap<String, PoolOrder>,
     #[serde(rename = "liveVoiceAccount", default, skip_serializing_if = "Option::is_none")]
     live_voice_account: Option<String>,
 }
 
 impl Default for AccountsFile {
     fn default() -> Self {
-        Self { version: 1, accounts: Vec::new(), default_labels: BTreeMap::new(), pools: None, live_voice_account: None }
+        Self { version: 1, accounts: Vec::new(), default_labels: BTreeMap::new(), pools: None, pool_orders: BTreeMap::new(), live_voice_account: None }
     }
 }
 
@@ -119,6 +133,10 @@ impl AccountStore {
         self.file().pools.as_ref().and_then(|pools| pools.get(provider)).cloned()
     }
 
+    pub fn pool_order(&self, provider: &str) -> PoolOrder {
+        self.file().pool_orders.get(provider).cloned().unwrap_or_default()
+    }
+
     pub fn live_voice_account(&self) -> Option<String> {
         self.file().live_voice_account.clone()
     }
@@ -156,6 +174,25 @@ impl AccountStore {
                 pools.insert(provider.to_string(), AccountPool { left_out });
             }
             file.pools = Some(pools);
+            Ok(())
+        })
+    }
+
+    /// Saves the order of the accounts (ids that are no account ids, and ids that are there twice, are dropped) and
+    /// whether the person is still to be asked about it.
+    pub fn set_pool_order(&self, provider: &str, value: PoolOrder) -> Result<(), String> {
+        self.change(|file| {
+            let mut order: Vec<String> = Vec::new();
+            for id in value.order {
+                if is_pool_account_id(&id) && !order.contains(&id) {
+                    order.push(id);
+                }
+            }
+            if order.is_empty() && !value.ask {
+                file.pool_orders.remove(provider);
+            } else {
+                file.pool_orders.insert(provider.to_string(), PoolOrder { order, ask: value.ask });
+            }
             Ok(())
         })
     }
@@ -236,6 +273,9 @@ impl AccountStore {
                     pool.left_out.retain(|id| *id != account.id);
                 }
             }
+            for saved in file.pool_orders.values_mut() {
+                saved.order.retain(|id| *id != account.id);
+            }
             if file.live_voice_account.as_deref() == Some(account.id.as_str()) {
                 file.live_voice_account = None;
             }
@@ -291,6 +331,47 @@ mod tests {
         again.remove(&account).unwrap();
         assert!(again.pool("codex").unwrap().left_out.is_empty());
         assert!(again.list(None).is_empty());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_order_is_saved_and_a_removed_account_closes_the_gap() {
+        let folder = std::env::temp_dir().join(format!("codebot-order-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let store = AccountStore::load(&folder);
+        let first = store.create("claude").unwrap().unwrap();
+        let second = store.create("claude").unwrap().unwrap();
+        let order = vec![first.id.clone(), DEFAULT_ACCOUNT.to_string(), second.id.clone()];
+        store.set_pool_order("claude", PoolOrder { order: order.clone(), ask: true }).unwrap();
+        // Turning the pool off and on keeps the order.
+        store.set_pool("claude", None).unwrap();
+        store.set_pool("claude", Some(AccountPool::default())).unwrap();
+        let again = AccountStore::load(&folder);
+        assert_eq!(again.pool_order("claude"), PoolOrder { order, ask: true });
+        again.remove(&first).unwrap();
+        assert_eq!(again.pool_order("claude").order, vec![DEFAULT_ACCOUNT.to_string(), second.id.clone()]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// An older version reads the file without `poolOrders` in its struct, and a file of an older version has none.
+    #[test]
+    fn a_file_without_an_order_is_read_and_an_older_version_reads_a_file_with_one() {
+        #[derive(Deserialize)]
+        struct Older {
+            version: u8,
+            accounts: Vec<StoredAccount>,
+            pools: Option<BTreeMap<String, AccountPool>>,
+        }
+        let folder = std::env::temp_dir().join(format!("codebot-order-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let old = r#"{"version":1,"accounts":[],"defaultLabels":{},"pools":{"claude":{"leftOut":[]}}}"#;
+        std::fs::write(folder.join(STORE_FILE), old).unwrap();
+        let store = AccountStore::load(&folder);
+        assert_eq!(store.pool_order("claude"), PoolOrder::default());
+        assert!(store.pool("claude").is_some());
+        store.set_pool_order("claude", PoolOrder { order: vec![DEFAULT_ACCOUNT.into()], ask: false }).unwrap();
+        let older: Older = serde_json::from_str(&std::fs::read_to_string(folder.join(STORE_FILE)).unwrap()).unwrap();
+        assert_eq!((older.version, older.accounts.len(), older.pools.unwrap().len()), (1, 0, 1));
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

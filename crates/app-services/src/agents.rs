@@ -381,12 +381,13 @@ pub trait AgentService: Send + Sync {
         not_ready()
     }
 
-    /// `setProviderAccountPool(provider, enabled, leftOut: string[]): AgentStatus`.
+    /// `setProviderAccountPool(provider, enabled, leftOut: string[], order?: string[]): AgentStatus`.
     async fn set_provider_account_pool(
         &self,
         provider: &str,
         enabled: bool,
         left_out: Vec<String>,
+        order: Option<Vec<String>>,
     ) -> Result<Value, ServiceError> {
         not_ready()
     }

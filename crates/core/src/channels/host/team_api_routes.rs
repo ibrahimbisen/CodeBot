@@ -2328,11 +2328,17 @@ impl codebot_host::api_routes::provider_accounts::TeamProviderAccounts for HostP
         Box::pin(async move { services.agents().update_agent(input, None, false).await.map(drop).map_err(account_failure) })
     }
 
-    fn set_pool(&self, provider: &str, enabled: bool, left_out: Vec<String>) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+    fn set_pool(
+        &self,
+        provider: &str,
+        enabled: bool,
+        left_out: Vec<String>,
+        order: Option<Vec<String>>,
+    ) -> BoxFuture<'static, Result<(), ServiceFailure>> {
         let services = self.0.clone();
         let provider = provider.to_owned();
         Box::pin(async move {
-            services.agents().set_provider_account_pool(&provider, enabled, left_out).await.map(drop).map_err(account_failure)
+            services.agents().set_provider_account_pool(&provider, enabled, left_out, order).await.map(drop).map_err(account_failure)
         })
     }
 

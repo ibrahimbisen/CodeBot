@@ -193,6 +193,8 @@ pub const PROVIDER_ACCOUNTS_REMOVE: &str = "/v1/admin/providers/accounts/remove"
 pub const PROVIDER_ACCOUNT_MODELS_CAPABILITY: &str = "provider-account-models-v1";
 pub const PROVIDER_ACCOUNT_MODELS_LIST: &str = "/v1/admin/providers/accounts/models";
 pub const PROVIDER_ACCOUNT_POOL_CAPABILITY: &str = "provider-account-pool-v1";
+/// The pool routes also take and give the order of the accounts.
+pub const PROVIDER_ACCOUNT_ORDER_CAPABILITY: &str = "provider-account-order-v1";
 pub const PROVIDER_ACCOUNT_POOL_LIST: &str = "/v1/admin/providers/accounts/pool";
 pub const PROVIDER_ACCOUNT_POOL_UPDATE: &str = "/v1/admin/providers/accounts/pool/update";
 pub const LIVE_VOICE_ACCOUNT_CAPABILITY: &str = "live-voice-account-v1";

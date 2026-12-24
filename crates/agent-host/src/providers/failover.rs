@@ -344,6 +344,100 @@ pub fn pick_pool_account(candidates: &[(String, Option<Value>)], current: Option
     Some(best.0.clone())
 }
 
+/// The set order of the agent's pool. `None`: the pool keeps its rule without an order (no order is set, or the agent
+/// pools the accounts of its own person, which have no order).
+fn order_of(host: &AgentHost, provider: &str, agent_id: &str) -> Option<Vec<String>> {
+    if person_pool_on(agent_id, provider) == Some(true) {
+        return None;
+    }
+    host.providers().account_pool(provider)?;
+    host.providers().pool_order(provider)
+}
+
+const ALL_MODELS_GROUP: &str = "All models";
+
+/// The windows of a reading that count for `model`: those of all models and of the model's own group (Fable, for
+/// example), else the windows of the limit.
+fn windows_for(reading: &Value, model: Option<&str>) -> Vec<Value> {
+    let lower = model.unwrap_or_default().to_lowercase();
+    let applies = |group: &&Value| {
+        let name = text(group, "name").unwrap_or_default();
+        let listed = group.get("models").and_then(Value::as_array);
+        name == ALL_MODELS_GROUP
+            || model.is_some_and(|model| listed.is_some_and(|models| models.iter().any(|entry| entry.as_str() == Some(model))))
+            || (listed.is_none_or(Vec::is_empty) && !name.is_empty() && lower.contains(&name.to_lowercase()))
+    };
+    let windows = |limit: &Value| {
+        ["primary", "secondary"].iter().filter_map(|key| limit.get(*key).filter(|window| window.is_object()).cloned()).collect::<Vec<_>>()
+    };
+    let grouped: Vec<Value> =
+        reading.get("groups").and_then(Value::as_array).into_iter().flatten().filter(applies).flat_map(windows).collect();
+    if grouped.is_empty() { windows(reading) } else { grouped }
+}
+
+/// When the last used-up window of the reading starts new (seconds); `None` while nothing in it is used up. A limit
+/// counts as used up at 100%: the turn that hits it goes on with the next account. A provider whose limit errors are
+/// not always recognized keeps the room of the rule without an order, so that no turn ends there.
+fn used_up_until(provider: &str, model: Option<&str>, reading: &Option<Value>, now: f64) -> Option<f64> {
+    let reading = reading.as_ref()?;
+    windows_for(reading, model)
+        .iter()
+        .filter(|window| {
+            let room = if provider == "antigravity" { buffer_percent(window) } else { 0.0 };
+            used_now(window, now) >= 100.0 - room
+        })
+        .map(|window| window_number(window, "resetsAt").unwrap_or(f64::INFINITY))
+        .reduce(f64::max)
+}
+
+/// The first account in the order that still has room for the model. With none, the account in use (else the first in
+/// the order) is tried, as a reading can be old; `open_only` gives `None` then.
+pub fn pick_ordered_account(
+    candidates: &[(String, Option<Value>)],
+    order: &[String],
+    provider: &str,
+    model: Option<&str>,
+    current: Option<&str>,
+    now: f64,
+    open_only: bool,
+) -> Option<String> {
+    let rank = |account: &str| order.iter().position(|listed| listed == account).unwrap_or(usize::MAX);
+    let mut sorted: Vec<&(String, Option<Value>)> = candidates.iter().collect();
+    sorted.sort_by_key(|(account, _)| rank(account));
+    if let Some((account, _)) = sorted.iter().find(|(_, reading)| used_up_until(provider, model, reading, now).is_none()) {
+        return Some(account.clone());
+    }
+    if open_only {
+        return None;
+    }
+    let stays = sorted.iter().find(|(account, _)| Some(account.as_str()) == current);
+    stays.or(sorted.first()).map(|(account, _)| account.clone())
+}
+
+/// The earliest time at which an account of the agent's ordered pool has room for its model again, while the agent is
+/// held at a limit. `None` without an order, or when no account names a time.
+pub fn first_pool_reset(host: &AgentHost, agent_id: &str) -> Option<f64> {
+    let agent = agent_of(host, agent_id)?;
+    if !moves_in_pool(host, &agent, agent_id) {
+        return None;
+    }
+    let choice = agent_model_choice(&agent);
+    let provider = text(&choice, "provider").unwrap_or_default();
+    let model = text(&choice, "model");
+    order_of(host, provider, agent_id)?;
+    let now = codebot_db::schema::now_millis() as f64 / 1000.0;
+    ready_pool_readings(host, provider, None, agent_id)
+        .iter()
+        .filter_map(|(account, reading)| {
+            let account = Some(account.as_str()).filter(|account| *account != DEFAULT_PROVIDER_ACCOUNT_ID);
+            let limit = LimitKey::new(provider, account, model.unwrap_or_default());
+            let held = gate(host).limit_reset(&limit);
+            let read = used_up_until(provider, model, reading, now).filter(|resets| resets.is_finite());
+            held.into_iter().chain(read).reduce(f64::max).filter(|resets| *resets > now)
+        })
+        .reduce(f64::min)
+}
+
 pub fn pool_pick(
     host: &AgentHost,
     provider: &str,
@@ -359,7 +453,10 @@ pub fn pool_pick(
         &ready_pool_readings(host, provider, model, agent_id),
         now,
     );
-    pick_pool_account(&members, current, now, open_only)
+    match order_of(host, provider, agent_id) {
+        Some(order) => pick_ordered_account(&members, &order, provider, model, current, now, open_only),
+        None => pick_pool_account(&members, current, now, open_only),
+    }
 }
 
 /// `#keepsPinnedAccount(agent)`.
@@ -382,7 +479,17 @@ pub fn pool_backup(host: &AgentHost, agent_id: &str) -> bool {
     let choice = agent_model_choice(&agent);
     let current = account_or_default(&choice);
     let provider = text(&choice, "provider").unwrap_or_default();
-    pool_pick(host, provider, text(&choice, "model"), Some(&current), false, agent_id).is_some_and(|pick| pick != current)
+    let model = text(&choice, "model");
+    if pool_pick(host, provider, model, Some(&current), false, agent_id).is_some_and(|pick| pick != current) {
+        return true;
+    }
+    // With an order the pick can still be the account in use, whose last reading is older than the limit that the
+    // running turn just hit. Another account with room takes that turn.
+    let now = codebot_db::schema::now_millis() as f64 / 1000.0;
+    order_of(host, provider, agent_id).is_some()
+        && ready_pool_readings(host, provider, model, agent_id)
+            .iter()
+            .any(|(account, reading)| *account != current && used_up_until(provider, model, reading, now).is_none())
 }
 
 /// `#poolHasOtherAccount(agentId)`.
