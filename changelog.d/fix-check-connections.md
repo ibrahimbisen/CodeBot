@@ -23,3 +23,10 @@
   12 MB always failed with "The frame is … bytes, over the 16777216 byte limit".
 - When the owner removes a person from a computer, the apps of the other members connect again by themselves. Before,
   such an app sometimes stayed on an error until its user connected again by hand.
+- On a joined computer, the browser of an agent works from your computer: the browser panel shows its tabs, and the
+  buttons to open, close, control and look at a tab act on that computer. Before, these buttons acted on your own
+  computer, or did nothing.
+- The browser panel shows at once when an agent on your computer opens or closes a tab. Before, the list changed only
+  after you opened the panel again.
+- When an agent asks you to take over a browser tab and the tab closes, the agent goes on. Before, it waited without an
+  end.

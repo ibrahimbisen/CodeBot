@@ -214,7 +214,7 @@ fn random_unit() -> f64 {
     (u64::from_le_bytes(bytes) >> 11) as f64 / (1_u64 << 53) as f64
 }
 
-trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
 /// The TLS settings of the sockets: the Mozilla roots, as Node's bundled store.
@@ -238,11 +238,11 @@ fn tls_connector() -> tokio_rustls::TlsConnector {
     tokio_rustls::TlsConnector::from(Arc::clone(&CONFIG))
 }
 
-type Stream = tokio_tungstenite::WebSocketStream<Box<dyn Io>>;
+pub(crate) type Stream = tokio_tungstenite::WebSocketStream<Box<dyn Io>>;
 
 /// Opens the socket: TCP (and TLS for `wss:`), then the WebSocket handshake with the subprotocols. The answer's
 /// protocol is the second value.
-async fn open_socket(url: &url::Url, protocols: &[String]) -> Result<(Stream, String), String> {
+pub(crate) async fn open_socket(url: &url::Url, protocols: &[String]) -> Result<(Stream, String), String> {
     let host = url.host_str().ok_or("no host")?.trim_start_matches('[').trim_end_matches(']').to_string();
     let secure = url.scheme() == "wss";
     let port = url.port_or_known_default().unwrap_or(if secure { 443 } else { 80 });
@@ -255,10 +255,12 @@ async fn open_socket(url: &url::Url, protocols: &[String]) -> Result<(Stream, St
         Box::new(tcp)
     };
     let mut request = url.as_str().into_client_request().map_err(|error| error.to_string())?;
-    let header = protocols.join(", ");
-    request
-        .headers_mut()
-        .insert("Sec-WebSocket-Protocol", header.parse().map_err(|_| "invalid protocol".to_string())?);
+    if !protocols.is_empty() {
+        let header = protocols.join(", ");
+        request
+            .headers_mut()
+            .insert("Sec-WebSocket-Protocol", header.parse().map_err(|_| "invalid protocol".to_string())?);
+    }
     let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
     let (stream, response) = tokio_tungstenite::client_async_with_config(request, io, Some(config))
         .await

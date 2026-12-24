@@ -12,7 +12,7 @@ use codebot_agent_host::error::AgentError;
 use codebot_agent_host::ports::SharedClient;
 use codebot_agent_host::request::scoped_payload;
 use codebot_agent_host::{AgentHost, AgentHostConfig};
-use codebot_app_services::AppServices;
+use codebot_app_services::{AgentBrowser, AppServices, BROWSER_TABS_CHANGED};
 use codebot_db::endpoints::MainDb;
 use codebot_runtime::agent_client::{
     AgentClient, Capabilities, ClientError, ClientEvent, RequestId, RpcError, ServerRequest,
@@ -25,6 +25,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 fn fixture() -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/attention-host.json");
@@ -372,6 +373,56 @@ async fn the_scripted_flows_match_electron() {
         }
         drop(waiting);
     }
+}
+
+struct OneTab;
+impl AgentBrowser for OneTab {
+    fn list_tabs(&self) -> Vec<Value> {
+        vec![json!({ "id": "tab-1", "url": "https://example.test/", "title": "", "ownerThreadId": "t1", "ownerAgentId": "a1" })]
+    }
+    fn tool_can_use_tab(&self, _: &str, _: Option<&str>, _: &str) -> bool {
+        true
+    }
+    fn begin_takeover(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_takeover_ends_when_its_tab_closes() {
+    let folder = tempfile::tempdir().unwrap();
+    let services = AppServices::not_ready();
+    services.install_browser(Arc::new(OneTab));
+    let host = AgentHost::new(AgentHostConfig {
+        user_data: folder.path().to_path_buf(),
+        home: folder.path().to_path_buf(),
+        app_version: "0.0.0".into(),
+        db: Arc::new(MainDb::new(None)),
+        services: services.clone(),
+    });
+    host.conversation().set_identity(Arc::new(Identity));
+    host.conversation().with(&host, |runtime| runtime.registry.bind_thread("t1", "a1", Some("pub-t1"))).unwrap();
+    attention::register(&mut codebot_bridge::server::Registry::default(), &host);
+    let world = Arc::new(Mutex::new(World { running: true, ..World::default() }));
+    let client: SharedClient =
+        Arc::new(Mutex::new(Box::new(FakeClient { label: "c1", capabilities: Capabilities::default(), world })));
+    let request = json!({ "id": 20, "method": "item/tool/call", "params": { "threadId": "t1", "turnId": "turn-1",
+        "callId": "call-t", "namespace": "codebot_browser", "tool": "request_takeover",
+        "arguments": { "tabId": "tab-1", "reason": "captcha" } } });
+    let browser = attention::browser(&host);
+    let name = attention::client_id(&host, &client);
+    let mut takeover = Box::pin(async move { browser.surface_browser_takeover(&name, &request).await });
+    let tabs = |ids: &[&str]| {
+        let tabs: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
+        services.shell_events().publish(BROWSER_TABS_CHANGED, &json!([tabs]));
+    };
+    tabs(&["tab-1", "tab-2"]);
+    tabs(&["tab-1"]);
+    let early = tokio::time::timeout(Duration::from_millis(300), &mut takeover).await;
+    assert!(early.is_err(), "the tab is open: {early:?}");
+    tabs(&[]);
+    let ended = tokio::time::timeout(Duration::from_secs(5), takeover).await.expect("the agent waits for a closed tab");
+    assert!(text(&ended).contains("cancelled"), "{ended}");
 }
 
 /// The browser tools take [`attention::browser`] as their `BrowserAttention`.

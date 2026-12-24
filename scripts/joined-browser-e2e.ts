@@ -1,0 +1,215 @@
+// The browser panel of a joined computer, with a hidden host app and a hidden client app over the real WebRTC path:
+// the tabs of the host, their live view, its input, and the end of a view. It also looks at the tabs of the own computer.
+//
+//   CODEBOT_CHROME_PATH=<a Chrome or headless shell> bun scripts/joined-browser-e2e.ts
+//
+// Environment: CODEBOT_E2E_SHELL_BIN (the app), CODEBOT_REMOTE_API_DIR (the Signal code), JB_OWN_ONLY=1 (one app, only
+// the own computer).
+import { createServer } from "node:http";
+import { chromium } from "playwright-core";
+import { Checks, freePort } from "./account-e2e-support";
+import { say, sleep } from "./chat-e2e-support";
+import { type AppHandle, until, World, waitForTurn } from "./server-connection-e2e/world";
+
+interface Tab {
+  id: string;
+  url: string;
+  title: string;
+  userControl?: boolean;
+}
+
+interface Seen {
+  changes: Array<{ serverId: string; tabs: string[]; activeTabId: string | null }>;
+  states: Array<{ tabs: string[]; activeTabId: string | null }>;
+  views: Array<{ type: string; tabId: string; width?: number; height?: number; bytes?: number; reason?: string }>;
+}
+
+const PAGE = `<!doctype html><meta charset="utf-8"><title>Page of the test</title>
+<style>body{margin:0}button{position:fixed;inset:0 0 50% 0;width:100%}input{position:fixed;inset:50% 0 0 0;width:100%}</style>
+<button onclick="fetch('/clicked')">Click</button>
+<input oninput="fetch('/typed?'+encodeURIComponent(this.value))">`;
+
+const ownOnly = process.env.JB_OWN_ONLY === "1";
+const chrome = process.env.CODEBOT_CHROME_PATH ?? chromium.executablePath();
+const checks = new Checks();
+const world = new World({
+  appEnvironment: () => ({ CODEBOT_CHROME_PATH: chrome, CODEBOT_BROWSER_SYSTEM: "0" }),
+});
+const asked: string[] = [];
+const site = createServer((request, response) => {
+  asked.push(decodeURIComponent(request.url ?? ""));
+  response.setHeader("Content-Type", "text/html");
+  response.end(PAGE);
+});
+const port = await freePort();
+await new Promise<void>((ready) => site.listen(port, "127.0.0.1", ready));
+const address = `http://127.0.0.1:${port}/`;
+
+/** The page keeps the browser events that it gets. */
+async function listen(app: AppHandle): Promise<void> {
+  await app.call(`async () => {
+    const seen = { changes: [], states: [], views: [] };
+    window.browserSeen = seen;
+    const ids = (tabs) => tabs.map((tab) => tab.id);
+    let activeServer = "local";
+    window.codebot.servers.onEvent((servers) => {
+      activeServer = servers.find((server) => server.active)?.id ?? activeServer;
+    });
+    window.codebot.agent.onEvent((event) => {
+      if (event.type === "browser-changed")
+        seen.changes.push({ serverId: activeServer, tabs: ids(event.tabs), activeTabId: event.activeTabId });
+    });
+    window.codebot.browser.onDisplayState((state) =>
+      seen.states.push({ tabs: ids(state.tabs), activeTabId: state.activeTabId }),
+    );
+    window.codebot.browser.onLiveViewEvent((event) => {
+      if (event.type === "frame")
+        void window.codebot.browser.sendLiveViewInput({ type: "ack", sequence: event.sequence });
+      seen.views.push({
+        type: event.type, tabId: event.tabId, width: event.width, height: event.height,
+        bytes: event.image?.length, reason: event.reason,
+      });
+    });
+    return true;
+  }`);
+}
+
+const seen = (app: AppHandle) => app.call<Seen>(`async () => window.browserSeen`);
+const open = (app: AppHandle, url: string) => app.call<Tab>(`async (url) => window.codebot.browser.open({ url })`, url);
+const listTabs = (app: AppHandle) => app.call<Tab[]>(`async () => window.codebot.browser.listTabs()`);
+const input = (app: AppHandle, inputs: object[]) =>
+  app.call(
+    `async (inputs) => {
+      for (const input of inputs) await window.codebot.browser.sendLiveViewInput(input);
+      return true;
+    }`,
+    inputs,
+  );
+
+async function reached(name: string, test: () => Promise<boolean> | boolean, detail: () => Promise<unknown> | unknown) {
+  const end = Date.now() + 20_000;
+  let passed = false;
+  while (!passed && Date.now() < end) {
+    passed = await test();
+    if (!passed) await sleep(200);
+  }
+  checks.add(name, passed, passed ? undefined : await detail());
+}
+
+async function ownComputer(app: AppHandle): Promise<void> {
+  const tab = await open(app, address);
+  await reached(
+    "a new tab on the own computer shows in the browser panel",
+    async () => (await seen(app)).changes.some((change) => change.tabs.includes(tab.id)),
+    async () => (await seen(app)).changes,
+  );
+  await app.call(`async (id) => window.codebot.browser.close(id)`, tab.id);
+  await reached(
+    "a closed tab on the own computer leaves the browser panel",
+    async () => (await seen(app)).changes.at(-1)?.tabs.includes(tab.id) === false,
+    async () => (await seen(app)).changes,
+  );
+}
+
+async function joinedComputer(client: AppHandle): Promise<void> {
+  const servers = await until(
+    "the client app lists the host",
+    () => client.call<Array<{ id: string; kind: string; state: string }>>(`async () => window.codebot.servers.list()`),
+    (items) => items.some((item) => item.kind !== "local" && item.state === "online"),
+    90_000,
+  );
+  const id = servers.find((server) => server.kind !== "local")?.id ?? "";
+  await client.call(`async (id) => { await window.codebot.servers.select(id); return true; }`, id);
+  const before = await listTabs(client);
+  checks.add("the browser panel of a joined computer has no tab of the own computer", before.length === 0, before);
+  const tab = await open(client, address);
+  const onHost = await listTabs(world.host);
+  checks.add(
+    "a tab that the joined computer opens is on the host",
+    onHost.some((item) => item.id === tab.id),
+    onHost,
+  );
+  await reached(
+    "the joined computer hears a change of the tabs of the host",
+    async () => {
+      const now = await seen(client);
+      return [now.changes, now.states].every((events) => events.at(-1)?.tabs.includes(tab.id));
+    },
+    () => seen(client),
+  );
+  await client.call(`async (id) => window.codebot.browser.takeControl(id)`, tab.id);
+  await reached(
+    "the control of a tab shows on both computers",
+    async () => {
+      const lists = await Promise.all([listTabs(client), listTabs(world.host)]);
+      return lists.every((tabs) => tabs.find((item) => item.id === tab.id)?.userControl === true);
+    },
+    () => Promise.all([listTabs(client), listTabs(world.host)]),
+  );
+  await client.call(`async (id) => window.codebot.browser.startLiveView(id)`, tab.id);
+  await reached(
+    "the live view shows the page of the host",
+    async () => (await seen(client)).views.some((view) => view.type === "frame" && (view.bytes ?? 0) > 100),
+    () => seen(client),
+  );
+  const click = (y: number) =>
+    ["down", "up"].map((action) => ({ type: "pointer", action, x: 0.5, y, button: "left", clickCount: 1 }));
+  await input(client, click(0.25));
+  await reached(
+    "a click in the live view reaches the page",
+    () => asked.includes("/clicked"),
+    () => asked,
+  );
+  await input(client, [
+    ...click(0.75),
+    { type: "key", action: "down", key: "h", code: "KeyH", text: "h", modifiers: 0 },
+    { type: "key", action: "up", key: "h", code: "KeyH", modifiers: 0 },
+    { type: "paste", text: "ello" },
+  ]);
+  await reached(
+    "keys and a paste in the live view reach the page",
+    () => asked.includes("/typed?hello"),
+    () => asked,
+  );
+  await client.call(`async () => window.codebot.browser.stopLiveView()`);
+  await client.call(`async (id) => window.codebot.browser.startLiveView(id)`, tab.id);
+  const views = (await seen(client)).views.length;
+  await reached(
+    "a second live view of the tab shows frames",
+    async () => (await seen(client)).views.slice(views).some((view) => view.type === "frame"),
+    async () => (await seen(client)).views.slice(-5),
+  );
+  await world.host.call(`async (id) => window.codebot.browser.close(id)`, tab.id);
+  await reached(
+    "a tab that closes on the host ends the live view with a reason",
+    async () => (await seen(client)).views.some((view) => view.type === "stopped" && Boolean(view.reason)),
+    async () => (await seen(client)).views.slice(-5),
+  );
+  await client.call(`async () => { await window.codebot.servers.select("local"); return true; }`);
+  await ownComputer(client);
+}
+
+let passed = false;
+try {
+  await waitForTurn(ownOnly ? 1 : 2);
+  await world.start();
+  if (ownOnly) {
+    await world.startHost();
+    await listen(world.host);
+    await checks.scenario("the own computer", () => ownComputer(world.host));
+  } else {
+    await world.startHost();
+    const client = await world.startClientApp();
+    await world.signInApp(client, world.owner, false);
+    await listen(client);
+    await checks.scenario("a joined computer", () => joinedComputer(client));
+  }
+  passed = await checks.writeReport("joined-browser");
+} catch (error) {
+  say(`ERROR ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+} finally {
+  await world.stop();
+  site.close();
+}
+say(`RESULT: ${passed ? "PASS" : "FAIL"}`);
+process.exit(passed ? 0 : 1);

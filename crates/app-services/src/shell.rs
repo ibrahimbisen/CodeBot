@@ -18,6 +18,10 @@ use crate::ServiceError;
 /// a value only when it changes; `crates/tauri-shell/src/windows.rs`).
 pub const MAIN_WINDOW_FOCUS: &str = "mainWindowFocus";
 
+/// The event of `AppServices::shell_events()` when the tabs of the agents' browser changed, with `[tabs]`
+/// (`browser.onChanged(...)` of `agent-service.ts`; `crates/tauri-shell/src/browser.rs`).
+pub const BROWSER_TABS_CHANGED: &str = "browserTabsChanged";
+
 /// The shell's effects. Every method has the not-ready default.
 #[async_trait]
 pub trait ShellEffects: Send + Sync {

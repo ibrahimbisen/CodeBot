@@ -4,6 +4,15 @@
 
 /// `(key, English text)`.
 pub const TEXTS: &[(&str, &str)] = &[
+    ("error.backend.browserHttpSignInUnsupported", "This remote host cannot take a site sign-in."),
+    ("error.backend.browserNavigateUnsupported", "This remote host does not support address-bar navigation in an existing tab."),
+    ("error.backend.browserPermissionsUnsupported", "This remote host cannot answer location requests."),
+    ("error.backend.browserStopUnsupported", "This remote host cannot stop a page load."),
+    ("error.backend.browserTeachUnsupported", "This remote host does not support the recording of a task."),
+    ("error.backend.browserUserControlUnsupported", "This remote host does not support taking control of a browser tab."),
+    ("error.backend.browserViewEnded", "The live view of this page ended."),
+    ("error.backend.browserViewFailed", "The live view of this page failed."),
+    ("error.backend.browserViewUnsupported", "This remote host does not support a live browser view."),
     ("error.remote.channelNotOpen", "The WebRTC channel is not open."),
     ("error.remote.connectionServiceUnreachable", "This computer cannot reach the CodeBot connection service. Check its internet connection. CodeBot connects again automatically."),
     ("error.remote.eventGap", "The host event sequence has a gap."),

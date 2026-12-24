@@ -16,13 +16,17 @@
 use super::{Context, Group, MAC_SECURE_STORAGE_UNAVAILABLE};
 use codebot_app_services::MAIN_WINDOW_FOCUS;
 use codebot_bridge::server::{Call, Registry};
+use codebot_servers::browser::JoinedBrowser;
 use codebot_servers::levels::AgentNotificationLevelStore;
 use codebot_servers::manager::{ManagerConfig, RemoteServerManager};
 use codebot_servers::ports::AppTokenCipher;
-use codebot_servers::{REMOTE_SERVERS_FILE, invite, rpc};
+use codebot_servers::{LOCAL_SERVER_ID, REMOTE_SERVERS_FILE, invite, rpc};
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
+
+pub use codebot_servers::browser::{VIEW, VIEW_CLIPBOARD, ViewFrame, ViewWindows};
+pub use codebot_servers::error::Failure;
 
 pub const GROUP: Group = Group {
     name: "servers",
@@ -89,6 +93,35 @@ impl AppServers {
         let mut ready = self.ready.clone();
         let _ = ready.wait_for(|ready| *ready).await;
         self.manager.clone()
+    }
+}
+
+/// The agents' browser of the joined server that is open, for the shell, which answers the browser channels.
+pub struct OpenServerBrowser {
+    servers: Arc<AppServers>,
+    browser: Arc<JoinedBrowser>,
+}
+
+impl OpenServerBrowser {
+    pub fn new(context: &Context, windows: Arc<dyn ViewWindows>) -> Self {
+        let servers = app_servers(context);
+        let browser = JoinedBrowser::new(servers.manager.clone(), windows);
+        Self { servers, browser }
+    }
+
+    /// The open server, or `None` when it is this computer (`routeToServer(remoteServers.activeServerId, ...)`).
+    pub async fn server(&self) -> Option<String> {
+        self.servers.ready().await;
+        self.server_now()
+    }
+
+    /// [`Self::server`] without a wait for the server list.
+    pub fn server_now(&self) -> Option<String> {
+        Some(self.servers.manager.active_server_id()).filter(|server| server != LOCAL_SERVER_ID)
+    }
+
+    pub fn browser(&self) -> &Arc<JoinedBrowser> {
+        &self.browser
     }
 }
 

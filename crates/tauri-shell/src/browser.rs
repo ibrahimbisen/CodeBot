@@ -1,7 +1,7 @@
 //! The browser channels of the renderer (`browser` and `browserInput` of `src/main/ipc/browser-handlers.ts`), answered by
-//! the agents' browser in this process (`codebot_browser::app`, the Rust host). The app has only the local server, so
-//! each channel takes its `local` branch: `browser:local-sign-in-open` refuses as there, and
-//! `browser:local-sign-in-finish` has no sign-in to finish. The Picture in Picture channels are the overlays' (`overlays/`).
+//! the agents' browser in this process (`codebot_browser::app`, the Rust host), or by the browser of the joined server
+//! that is open (`joined`). `browser:local-sign-in-open` refuses, and `browser:local-sign-in-finish` has no sign-in to
+//! finish. The Picture in Picture channels are the overlays' (`overlays/`).
 //!
 //! Also here: the detached browser window (`DetachedBrowserWindow`, src/main/detached-browser-window.ts) and the live
 //! view events of each window. A window gets them on its own Tauri channel (command `browser_frames`, opened by the shim
@@ -19,6 +19,7 @@ use codebot_browser::app::text::{AppError, AppResult};
 use codebot_browser::app::sessions::TabSessionOptions;
 use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ControlHolder, WindowMetrics};
 use codebot_browser::screencast::Frame;
+use codebot_core::channels::servers::{VIEW, VIEW_CLIPBOARD};
 use serde_json::{Value, json};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -27,6 +28,7 @@ use crate::features::window_state::{self, Rect, Screen};
 use crate::shell;
 
 mod agents;
+mod joined;
 mod team;
 
 /// The request channels of the groups `browser` (without Picture in Picture) and `browserInput`.
@@ -121,6 +123,8 @@ struct Shared {
     picture_in_picture: Mutex<Option<String>>,
     /// The Team API's `browser-changed` (the peers of this computer's server).
     team: std::sync::OnceLock<codebot_core::channels::host::BrowserChanged>,
+    /// The browser of the open joined server.
+    joined: std::sync::OnceLock<codebot_core::channels::servers::OpenServerBrowser>,
     /// The app data folder: the browsing memory setting and the steps file of the user are in it.
     user_data: PathBuf,
 }
@@ -163,7 +167,17 @@ impl AppShell for Side {
         if let Some(state) = state.as_object_mut() {
             state.remove("privateTabIds");
         }
-        let _ = shell::emit_to_all_windows(&self.0.app, DISPLAY_STATE_EVENT, state);
+        if let Some(core) = self.0.app.try_state::<Arc<crate::core::Core>>() {
+            core.app_services().shell_events().publish(codebot_app_services::BROWSER_TABS_CHANGED, &json!([state["tabs"]]));
+        }
+        let mut event = json!({ "type": "browser-changed" });
+        if let (Some(event), Some(state)) = (event.as_object_mut(), state.as_object()) {
+            event.extend(state.clone());
+        }
+        let _ = shell::emit_to_all_windows(&self.0.app, "agent:event", json!({ "serverId": "local", "event": event }));
+        if self.0.joined.get().is_none_or(|joined| joined.server_now().is_none()) {
+            let _ = shell::emit_to_all_windows(&self.0.app, DISPLAY_STATE_EVENT, state);
+        }
     }
 
     fn control_state(&self, state: Value) {
@@ -334,6 +348,11 @@ impl Browser {
 
     async fn answer(self: &Arc<Self>, sender: &str, channel: &str, payload: Option<&Value>) -> AppResult<Value> {
         let value = payload.unwrap_or(&Value::Null);
+        if let Some(joined) = self.shared.joined.get()
+            && let Some(answer) = self.joined_answer(joined, sender, channel, value).await
+        {
+            return answer;
+        }
         let done = |_: ()| Value::Null;
         match channel {
             "browser:open" => {
@@ -497,7 +516,12 @@ impl Browser {
                     lock(&browser.watched).remove(&label);
                     lock(&browser.shared.frames).remove(&label);
                     let (browser, owner) = (browser.clone(), label.clone());
-                    tauri::async_runtime::spawn(async move { browser.service().await.stop_live_view(&owner).await });
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(joined) = browser.shared.joined.get() {
+                            joined.browser().stop_view(Some(&owner)).await;
+                        }
+                        browser.service().await.stop_live_view(&owner).await;
+                    });
                 }
                 WindowEvent::ScaleFactorChanged { .. } => {
                     if let Some(service) = browser.service.get() {
@@ -756,6 +780,7 @@ pub fn start(app: &AppHandle, user_data: PathBuf) {
             frames: Mutex::default(),
             picture_in_picture: Mutex::default(),
             team: std::sync::OnceLock::new(),
+            joined: std::sync::OnceLock::new(),
             user_data: config.user_data.clone(),
         }),
         config,
@@ -770,6 +795,8 @@ pub fn start(app: &AppHandle, user_data: PathBuf) {
     {
         let changed = codebot_core::channels::host::install_team_browser(context, Arc::new(team::TeamPort(browser.clone())));
         let _ = browser.shared.team.set(changed);
+        let windows = Arc::new(joined::Windows(browser.shared.clone()));
+        let _ = browser.shared.joined.set(codebot_core::channels::servers::OpenServerBrowser::new(context, windows));
     }
     // The agents' browser tools (`codebot_browser`): the agent host reads the browser from the app services.
     if let Some(core) = app.try_state::<Arc<crate::core::Core>>() {
@@ -784,6 +811,14 @@ pub fn start(app: &AppHandle, user_data: PathBuf) {
 pub(crate) fn running_agent_calls(app: &AppHandle) -> usize {
     let service = browser(app).and_then(|browser| browser.service.get().cloned());
     service.and_then(|service| service.control_state()["sessions"].as_array().map(Vec::len)).unwrap_or(0)
+}
+
+/// The live view that the small window of the browser needs: `Some(clipboard)` for a joined server that has one.
+pub(crate) async fn picture_in_picture_live_view(app: &AppHandle) -> Option<bool> {
+    let browser = browser(app)?;
+    let joined = browser.shared.joined.get()?;
+    let server = joined.server().await?;
+    joined.browser().supports(&server, VIEW).then(|| joined.browser().supports(&server, VIEW_CLIPBOARD))
 }
 
 fn browser(app: &AppHandle) -> Option<Arc<Browser>> {
