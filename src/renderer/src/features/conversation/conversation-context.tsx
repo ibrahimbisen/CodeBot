@@ -948,6 +948,21 @@ const Conversation = createSimpleContext({
       applyConversationPage(page, "replace", "latest");
     }
 
+    async function freeOlderAgentMessages(agentId: string, firstDrawnMessageId: string): Promise<void> {
+      if (!mainChatReadable(agentId)) return;
+      const request = conversationPageRequests.get(agentId);
+      const page = await conversationPort().agent.readConversationPage({
+        agentId,
+        anchor: { type: "latest" },
+        limit: LATEST_PAGE_SIZE * 2,
+      });
+      const conversation = conversations[agentId];
+      if (!scopeIsCurrent() || conversationPageRequests.get(agentId) !== request) return;
+      if (!conversation || conversation.olderLoading || conversation.windowMode === "around") return;
+      if (!toAgentMessages(page.messages, agentId).some((message) => message.id === firstDrawnMessageId)) return;
+      applyConversationPage(page, "replace", "latest");
+    }
+
     async function loadAgentMessagePage(agentId: string, messageId: string): Promise<ConversationPage | null> {
       if (!mainChatReadable(agentId)) return null;
       const request = (conversationPageRequests.get(agentId) ?? 0) + 1;
@@ -1297,6 +1312,7 @@ const Conversation = createSimpleContext({
       applyConversationPage,
       loadOlderAgentMessages,
       loadLatestAgentMessages,
+      freeOlderAgentMessages,
       loadAgentMessagePage,
       pruneInactiveAgentHistory,
       markReplyCompleted,
