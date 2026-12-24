@@ -114,7 +114,8 @@ pub fn parse<'a>(headers: &HeaderMap, body: &'a InvokeBody) -> Result<Import<'a>
 pub fn staged_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
-        .map(|c| if c == '/' || c == '\\' || c == ':' || c.is_control() { '_' } else { c })
+        // Windows takes none of these in a file name; a picture from a web page can have them (`photo?w=2.png`).
+        .map(|c| if "/\\:<>\"|?*".contains(c) || c.is_control() { '_' } else { c })
         .collect();
     let cleaned = cleaned.trim();
     let cleaned = match cleaned {
@@ -264,6 +265,7 @@ mod tests {
         assert_eq!(staged_name("../../etc/passwd"), ".._.._etc_passwd");
         assert_eq!(staged_name(".."), "attachment");
         assert_eq!(staged_name("a\u{0}b/c\\d:e.png"), "a_b_c_d_e.png");
+        assert_eq!(staged_name("photo?w=2*<a>|\"b\".png"), "photo_w=2__a___b_.png");
         let long = format!("{}.png", "é".repeat(300));
         let staged = staged_name(&long);
         assert!(staged.len() <= MAX_NAME_BYTES && staged.ends_with(".png"), "{staged}");
