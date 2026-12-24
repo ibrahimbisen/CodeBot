@@ -125,3 +125,5 @@
 - The page My computers no longer asks for an update of a computer that cannot share its screen, for example a Linux
   computer. It now says so.
 - "Ask on this computer" for remote desktop now says that the owner is not asked.
+- On a Mac, "Sign in on this computer" also opens a site without a secure connection (http://). Before, the window
+  closed at once and CodeBot said that it could not load the page.

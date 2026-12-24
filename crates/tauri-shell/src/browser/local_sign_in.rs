@@ -542,6 +542,13 @@ mod tests {
         assert_eq!(sign_in_cookies(&cookies, "www.a.test"), set(&[r#"["sid",".a.test","/","1"]"#]));
     }
 
+    /// macOS keeps plain `http://` pages out of the web views of an app without this key.
+    #[test]
+    fn the_window_of_a_mac_opens_a_site_without_a_secure_connection() {
+        let key = include_str!("../../Info.plist").split_once("<key>NSAllowsArbitraryLoadsInWebContent</key>");
+        assert!(key.is_some_and(|(_, value)| value.trim_start().starts_with("<true/>")));
+    }
+
     #[test]
     fn a_page_opens_web_addresses_only() {
         for url in ["https://a.test/", "http://127.0.0.1:8080/login", "about:blank", "about:srcdoc", "blob:https://a.test/1", "data:text/html,a"] {

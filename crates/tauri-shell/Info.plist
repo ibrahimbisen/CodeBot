@@ -60,5 +60,10 @@
     <string>CodeBot shows matching names and emails from your Contacts while you add people to a chat or a server. It reads them on this Mac only when you ask, and does not store or send them.</string>
     <key>NSRemindersUsageDescription</key>
     <string>CodeBot lets the commands that an agent runs use your reminders.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+      <key>NSAllowsArbitraryLoadsInWebContent</key>
+      <true/>
+    </dict>
   </dict>
 </plist>
