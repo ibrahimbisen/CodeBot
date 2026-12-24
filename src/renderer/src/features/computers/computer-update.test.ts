@@ -118,21 +118,67 @@ describe("the update of another computer", () => {
       { startUpdate: vi.fn(async () => Promise.reject(refused)), getUpdateStatus: vi.fn() },
       failed,
     );
-    expect(failed).toHaveBeenCalledWith(refused);
+    expect(failed).toHaveBeenCalledWith({ reason: "refused", error: refused });
     expect(computerUpdate(server(), "0.80.250", null).stage).toBe(null);
 
     await startComputerUpdate(
       server(),
       "0.80.250",
       {
-        startUpdate: vi.fn(async () => status()),
-        getUpdateStatus: vi.fn(async () => status({ phase: "error", errorCode: "download_failed" })),
+        startUpdate: vi.fn(async () => status({ phase: "error", errorCode: "check_failed" })),
+        getUpdateStatus: vi.fn(async () => status({ phase: "error", errorCode: "download_failed", restart: null })),
       },
       failed,
     );
+    expect(computerUpdate(server(), "0.80.250", null).stage).toBe("updating");
     await vi.advanceTimersByTimeAsync(COMPUTER_UPDATE_POLL_MS);
-    expect(failed).toHaveBeenCalledTimes(2);
+    expect(failed).toHaveBeenLastCalledWith({ reason: "download" });
     expect(computerUpdate(server(), "0.80.250", null).stage).toBe(null);
+  });
+
+  it("gives the buttons back when the other computer does not install the update", async () => {
+    for (const [answer, reason] of [
+      [status({ phase: "error", errorCode: "install_failed", restart: null }), "install"],
+      [status({ phase: "ready", progress: 100, restart: null }), "install"],
+      [status({ phase: "available", progress: null, restart: null }), "unknown"],
+    ] as const) {
+      const answers = [status({ phase: "installing", progress: null }), answer];
+      const failed = vi.fn();
+      await startComputerUpdate(
+        server(),
+        "0.80.250",
+        { startUpdate: vi.fn(async () => status()), getUpdateStatus: vi.fn(async () => answers.shift() ?? answer) },
+        failed,
+      );
+      await vi.advanceTimersByTimeAsync(COMPUTER_UPDATE_POLL_MS);
+      expect(computerUpdate(server(), "0.80.250", null).stage).toBe("restarting");
+      await vi.advanceTimersByTimeAsync(COMPUTER_UPDATE_POLL_MS);
+      expect(failed).toHaveBeenCalledExactlyOnceWith({ reason });
+      expect(computerUpdate(server(), "0.80.250", null)).toMatchObject({ stage: null, canUpdate: true });
+    }
+  });
+
+  it("does not report a failure while the other computer restarts, and does not wait without an end", async () => {
+    const failed = vi.fn();
+    let reads = 0;
+    await startComputerUpdate(
+      server(),
+      "0.80.250",
+      {
+        startUpdate: vi.fn(async () => status()),
+        getUpdateStatus: vi.fn(async () => {
+          reads += 1;
+          if (reads > 1) throw new Error("The other computer is not online.");
+          return status({ phase: "installing", progress: null });
+        }),
+      },
+      failed,
+    );
+    await vi.advanceTimersByTimeAsync(COMPUTER_UPDATE_POLL_MS * 8);
+    expect(computerUpdate(server(), "0.80.250", null).stage).toBe("restarting");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(computerUpdate(server(), "0.80.250", null).stage).toBe(null);
+    expect(failed).not.toHaveBeenCalled();
   });
 
   it("follows the restart event of the other computer", () => {

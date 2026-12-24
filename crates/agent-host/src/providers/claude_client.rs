@@ -293,6 +293,7 @@ impl RuntimeClient for ClaudeRuntimeClient {
             wake_after_lost_work: true,
             release_thread: true,
             holds_background_work: true,
+            read_history: true,
             ..ClientMembers::default()
         }
     }
@@ -338,6 +339,20 @@ impl RuntimeClient for ClaudeRuntimeClient {
         self.client.release_idle_threads();
         Ok(())
     }
+
+    async fn read_history(&self, request: Value) -> Result<Value, ClientFailure> {
+        let mut fragments = Vec::new();
+        let mut keep = |fragment| {
+            fragments.push(fragment);
+            true
+        };
+        self.consume_history(request, &mut keep).await?;
+        Ok(Value::Array(fragments))
+    }
+
+    async fn consume_history(&self, request: Value, consume: &mut (dyn FnMut(Value) -> bool + Send)) -> Result<(), ClientFailure> {
+        self.client.read_history(&request, consume).await.map_err(failure)
+    }
 }
 
 fn id_text(id: &Value) -> String {
@@ -351,6 +366,7 @@ fn id_text(id: &Value) -> String {
 mod tests {
     use super::*;
     use crate::providers::{ClientFactory, DriverFactory, EmptyContext};
+    use serde_json::json;
 
     fn cli_info() -> cli::CliInfo {
         cli::CliInfo {
@@ -364,7 +380,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_driver_factory_makes_a_claude_client_that_starts() {
-        let client = DriverFactory
+        let client = DriverFactory::default()
             .create("claude", &cli_info(), Duration::from_secs(5), &EmptyContext)
             .expect("claude has a client");
         assert_eq!(client.provider(), "claude");
@@ -407,6 +423,39 @@ mod tests {
         flag.store(true, Ordering::SeqCst);
         assert!(host.user_setup());
         assert!(!host.chrome());
+    }
+
+    /// When Claude reaches its limit, the provider that takes over gets the steps that Claude did already.
+    #[tokio::test]
+    async fn the_work_steps_of_a_saved_chat_can_be_read() {
+        let folder = tempfile::tempdir().expect("folder");
+        let thread = "11111111-2222-4333-8444-555555555555";
+        let row = |id: u32, parent: Value, kind: &str, content: Value| {
+            json!({
+                "type": kind,
+                "uuid": format!("00000000-0000-4000-8000-{id:012}"),
+                "parentUuid": parent,
+                "sessionId": thread,
+                "timestamp": "2026-12-01T10:00:00.000Z",
+                "message": {"id": format!("msg_{id}"), "role": kind, "content": content},
+            })
+        };
+        let parent = |id: u32| json!(format!("00000000-0000-4000-8000-{id:012}"));
+        let rows = [
+            row(1, Value::Null, "user", json!("Fix the bug")),
+            row(2, parent(1), "assistant", json!([{"type": "tool_use", "id": "call-1", "name": "Bash", "input": {"command": "ls"}}])),
+            row(3, parent(2), "user", json!([{"type": "tool_result", "tool_use_id": "call-1", "content": "a.rs"}])),
+            row(4, parent(3), "assistant", json!([{"type": "text", "text": "Done."}])),
+        ];
+        let project = folder.path().join("projects/-work");
+        std::fs::create_dir_all(&project).expect("project");
+        std::fs::write(project.join(format!("{thread}.jsonl")), rows.map(|row| format!("{row}\n")).concat()).expect("transcript");
+
+        let environment = vec![("CLAUDE_CONFIG_DIR".into(), folder.path().to_string_lossy().into_owned())];
+        let client = ClaudeRuntimeClient::new(&cli_info(), Duration::from_secs(5), environment, None);
+        let steps = crate::captured_steps::read_captured_steps(&client, thread, None, Duration::from_secs(10)).await.expect("steps");
+        let text = steps.as_object().and_then(|turns| turns.values().next()).and_then(Value::as_str).expect("a turn");
+        assert_eq!(text, "[work steps]\ntool Bash (in_progress)\n[end work steps]");
     }
 
     #[test]

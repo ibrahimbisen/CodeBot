@@ -132,6 +132,9 @@ pub const GROUP: Group = Group {
 /// `TEARDOWN_ORDER.hostEvents`: the webhook and GitHub relays stop there.
 const HOST_EVENTS_TEARDOWN_ORDER: f64 = 85.5;
 
+/// The computer woke up: the relay socket and every connection open again (Electron's `resume` listener).
+pub const RESUME: &str = "messaging:connections.resume";
+
 /// The key of the shared instance.
 struct AppMessaging(Arc<MessagingApp>);
 
@@ -171,6 +174,14 @@ pub fn app(context: &Context) -> Arc<MessagingApp> {
 fn register(registry: &mut Registry, context: &Context) {
     let app = app(context);
     codebot_messaging_app::register(registry, &app);
+    let woken = Arc::clone(&app);
+    registry.register(RESUME, move |_| {
+        let app = Arc::clone(&woken);
+        async move {
+            app.resume();
+            Ok(Value::Null)
+        }
+    });
     // Stage "messaging" of `agent:delete` (`agent-removal.ts`): the agent's conversations go, the orchestrator role is
     // given back when a later stage fails.
     super::agent::host(context).lifecycle().set_messaging(Arc::new(AgentRemoval(Arc::clone(&app))));
@@ -526,6 +537,7 @@ mod tests {
             "messaging:get-telegram-overview",
             "messaging:get-whatsapp-overview",
             "messaging:get-direct-mode",
+            RESUME,
         ];
         let mut answers = Vec::new();
         for (id, method) in calls.iter().enumerate() {
@@ -550,6 +562,8 @@ mod tests {
         }
         assert!(answers[3].get("result").is_some(), "{}", answers[3]);
         assert_eq!(answers[4]["result"], json!({ "available": true }), "{}", answers[4]);
+        assert_eq!(answers[5]["result"], Value::Null, "{}", answers[5]);
+        assert!(answers[5].get("error").is_none(), "{}", answers[5]);
     }
 
     #[test]

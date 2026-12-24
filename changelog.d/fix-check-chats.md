@@ -159,3 +159,17 @@
 - "Ultra" effort works in a chat with Claude that is open already. Before, it needed a new process.
 - A step with Claude in a workflow sees its pictures. Before, it got only the text.
 - CodeBot deletes the settings files of a chat with Claude when Claude no longer needs them.
+- The task list of Claude shows as the plan of the chat. Before, it did not show at all.
+- When an MCP server asks something in a chat with Claude, you see a card. Before, the answer was "no" without
+  a word to you.
+- The app tells you when an MCP server did not start for Claude. A server that you signed in works at once.
+- When another provider goes on with a chat of Claude, it gets the work steps too, not only the messages.
+- You can open the transcript of a Claude subagent after a restart of the app. A subagent that goes on after
+  the restart keeps its card.
+- When you write a message instead of an answer to the plan of Claude, Claude gets your message.
+- Agents with ChatGPT know their saved memories, the other agents of their section, the saved logins and the
+  file map of a project. Before, none of this reached ChatGPT: an agent could save a memory, but never saw it
+  again by itself.
+- When ChatGPT gives no sign for 15 minutes, or for 60 minutes while a tool runs, the turn ends with an error.
+  Before, the chat showed "working" without an end.
+- When ChatGPT cannot start its sandbox for an agent with "Workspace only", the message says what to do.

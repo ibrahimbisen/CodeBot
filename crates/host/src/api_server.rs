@@ -23,6 +23,7 @@
 //! Answers go through the same codecs as `#json` (the side route codec, else `teamHttpCodec(protocol)`), with a
 //! trailing newline and the headers of `#handle`.
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use codebot_team::auth::{MSG_AUTHENTICATION_REQUIRED, TeamRole, bearer_token};
@@ -69,6 +70,9 @@ const WEBSOCKET_PROTOCOL: &str = "codebot-team-v1";
 const TEST_LEGACY_PROTOCOLS: [&str; 2] = ["codebot-events-snapshot", "codebot-events"];
 const EVENTS_ROUTE: &str = "/v1/events";
 const REMOTE_DESKTOP_UPGRADE_ROUTE: &str = "/v1/remote-desktop";
+/// The route groups that answer when the agent service does not, with the restart that ends its silence.
+const ROUTES_WITHOUT_AGENTS: [&str; 5] =
+    ["/v1/admin/host/", "/v1/host/", "/v1/client/", "/v1/live-activity/", "/v1/push-notifications/"];
 
 /// `DIRECT_MESSAGES_CAPABILITY` (served when the host has the chat store).
 pub const DIRECT_MESSAGES_CAPABILITY: &str = "direct-messages";
@@ -145,6 +149,8 @@ struct Inner {
     /// The services of the route groups (`options.vault`, ...).
     routes: RouteServices,
     guests: Option<Arc<GuestGate>>,
+    /// The agent service gives no answer ([`LoopbackTeamApi::set_agents_silent`]).
+    agents_silent: AtomicBool,
 }
 
 #[derive(Default)]
@@ -204,6 +210,7 @@ impl LoopbackTeamApi {
                 host_restart: Mutex::default(),
                 routes: RouteServices::default(),
                 guests,
+                agents_silent: AtomicBool::new(false),
             }),
             server: tokio::sync::Mutex::new(None),
             port: Mutex::new(None),
@@ -247,6 +254,12 @@ impl LoopbackTeamApi {
     /// this app waits to restart, restarts, or no longer does (`none`).
     pub fn announce_host_restart(&self, state: &str, version: Option<&str>) {
         self.inner.announce_host_restart(state, version);
+    }
+
+    /// Whether the agent service of this computer stands still. Then the routes that need it refuse at once, because a
+    /// request that never ends shows as endless loading on the other computers.
+    pub fn set_agents_silent(&self, silent: bool) {
+        self.inner.agents_silent.store(silent, Ordering::SeqCst);
     }
 
     pub fn install_routes(&self, install: impl FnOnce(&RouteServices)) {
@@ -1199,6 +1212,9 @@ impl Inner {
         {
             return Ok(answer);
         }
+        if self.agents_silent.load(Ordering::SeqCst) && !ROUTES_WITHOUT_AGENTS.iter().any(|group| path.starts_with(group)) {
+            return Err(HttpError::new(503, text("error.host.agentsSilent")));
+        }
         if let Some(answer) = self.routes.route(&self.front, request, &path, &query, member, Some(session.session_id.as_str())).await? {
             return Ok(answer.into());
         }
@@ -1545,7 +1561,10 @@ fn encode(route: &RouteInfo, status: u16, value: &Value) -> HttpResponse {
     // A value the codec refuses is a failed request (`#json` throws inside the catch of `#handle`).
     let (status, body) = match encoded {
         Some(body) => (status, body),
-        None => (500, codebot_team::js::stringify(&json!({ "error": text("error.team.requestFailed") }))),
+        None => {
+            tracing::error!(method = %route.method, path = %route.path, "The answer of a Team API route has a wrong shape");
+            (500, codebot_team::js::stringify(&json!({ "error": text("error.team.requestFailed") })))
+        }
     };
     let mut headers = base_headers();
     headers.push(("content-type".into(), "application/json; charset=utf-8".into()));

@@ -673,21 +673,36 @@ impl engine::AgentClient for EngineClient {
     }
 }
 
+mod codex_context;
+pub use codex_context::CodexTurnContext;
+
 /// [`RuntimeClient`] on the Rust Codex client (`codebot_providers::codex::CodexClient`; TS `CodexAppServerClient`).
 pub struct CodexRuntimeClient {
     client: codebot_providers::codex::CodexClient,
+    blocks: codex_context::TurnBlocks,
     events: Mutex<Option<mpsc::UnboundedReceiver<codebot_providers::codex::Event>>>,
     stopping: Arc<AtomicBool>,
     /// The server requests answered since the stream last looked ([`watch_cancellations`]).
     answered: Arc<Mutex<HashSet<String>>>,
     codex_home: std::path::PathBuf,
+    /// The user sends ChatGPT to an address of their own (`modelAddressVariable`).
+    own_address: bool,
 }
 
 impl CodexRuntimeClient {
-    pub fn new(config: codebot_providers::codex::CodexConfig) -> Self {
+    pub fn new(config: codebot_providers::codex::CodexConfig, context: CodexTurnContext) -> Self {
         let codex_home = crate::codex_commands::codex_home(&config.extra_env);
+        let own_address = !config.config_overrides.is_empty();
         let (client, events) = codebot_providers::codex::CodexClient::new(config);
-        Self { client, events: Mutex::new(Some(events)), stopping: Arc::default(), answered: Arc::default(), codex_home }
+        Self {
+            client,
+            blocks: codex_context::TurnBlocks::new(context),
+            events: Mutex::new(Some(events)),
+            stopping: Arc::default(),
+            answered: Arc::default(),
+            codex_home,
+            own_address,
+        }
     }
 
     async fn send(&self, method: &str, params: Value, timeout: Option<Duration>) -> Result<Value, ClientFailure> {
@@ -790,6 +805,7 @@ impl RuntimeClient for CodexRuntimeClient {
             provider: "codex".into(),
             context_compaction: Some(engine::ContextCompaction::Events),
             turn_context: true,
+            model_address_variable: self.own_address.then(|| super::drivers::CODEX_ADDRESS_VARIABLE.to_string()),
             ..Capabilities::default()
         }
     }
@@ -819,11 +835,24 @@ impl RuntimeClient for CodexRuntimeClient {
                     .await
                     .map_err(|error| ClientFailure::Other(error.to_string()))
             }
-            "turn/start" | "turn/steer" => {
+            "turn/start" => {
+                let mut params = self.with_commands(params).await;
+                let sent = self.blocks.start_turn(&mut params);
+                let answer = self.send(method, params, timeout).await?;
+                if let Some(sent) = sent {
+                    sent.answered();
+                }
+                Ok(answer)
+            }
+            "turn/steer" => {
                 let params = self.with_commands(params).await;
                 self.send(method, params, timeout).await
             }
-            _ => self.send(method, params, timeout).await,
+            _ => {
+                let answer = self.send(method, params.clone(), timeout).await?;
+                self.blocks.answered(method, &params, &answer);
+                Ok(answer)
+            }
         }
     }
 
@@ -843,6 +872,7 @@ impl RuntimeClient for CodexRuntimeClient {
 
     async fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
+        self.blocks.provider_ended();
         self.client.stop().await;
     }
 
@@ -869,6 +899,7 @@ impl RuntimeClient for CodexRuntimeClient {
         let mut source = lock(&self.events).take()?;
         let stopping = Arc::clone(&self.stopping);
         let answered = Arc::clone(&self.answered);
+        let blocks = self.blocks.clone();
         let (sender, receiver) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             use codebot_providers::codex::Event;
@@ -888,7 +919,10 @@ impl RuntimeClient for CodexRuntimeClient {
                     break;
                 }
                 let mapped = match event {
-                    Event::Notification { method, params } => RuntimeEvent::Notification { method, params },
+                    Event::Notification { method, mut params } => {
+                        blocks.observe(&method, &mut params);
+                        RuntimeEvent::Notification { method, params }
+                    }
                     Event::Request { id, method, params, cancel } => {
                         if let Some(token) = cancel {
                             if token.is_cancelled() {
@@ -909,7 +943,10 @@ impl RuntimeClient for CodexRuntimeClient {
                     Event::Diagnostic(message) => {
                         RuntimeEvent::Diagnostic { message, during_stop: stopping.load(Ordering::SeqCst), stderr: true }
                     }
-                    Event::Exit { message, detail } => RuntimeEvent::Exit { message, detail, process_exit: true },
+                    Event::Exit { message, detail } => {
+                        blocks.provider_ended();
+                        RuntimeEvent::Exit { message, detail, process_exit: true }
+                    }
                 };
                 if sender.send(mapped).is_err() {
                     break;
@@ -920,12 +957,17 @@ impl RuntimeClient for CodexRuntimeClient {
         Some(receiver)
     }
 
-    async fn release_thread(&self, thread_id: &str, _resumes: bool) -> Result<(), ClientFailure> {
+    async fn release_thread(&self, thread_id: &str, resumes: bool) -> Result<(), ClientFailure> {
+        if !resumes {
+            self.blocks.forget(thread_id);
+        }
         self.client.release_thread(thread_id).await.map_err(codex_failure)
     }
 
     async fn archive_thread(&self, thread_id: &str) -> Result<(), ClientFailure> {
-        self.client.archive_thread(thread_id).await.map_err(codex_failure)
+        self.client.archive_thread(thread_id).await.map_err(codex_failure)?;
+        self.blocks.forget(thread_id);
+        Ok(())
     }
 
     async fn newest_turn_id(&self, thread_id: &str) -> Result<Option<String>, ClientFailure> {

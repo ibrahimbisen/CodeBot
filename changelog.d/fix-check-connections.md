@@ -88,3 +88,18 @@
   internal names like "agent-turn".
 - "Provider settings" in the settings of an agent stay up to date while they are open, for example after a change on
   another computer. Before, they showed the old value until you opened them again.
+- A link to a page of another computer, for example http://localhost:3000 from an agent on a joined computer, opens in
+  the browser of that agent. Before, it opened a dead page on your own computer.
+- When the agents of a computer do not answer any more, your other computers say so at once, and you can restart or
+  update that computer from them. Before, a message to it waited for up to 10 minutes, and the restart and the update
+  waited without an end.
+- When the connection breaks for a moment while another computer installs an update, the update window now waits for
+  that computer. Before, it said that the update had failed.
+- The page My computers and the update window now say why another computer did not install an update, and give the
+  button back. Before, the page showed "Restarting…" without an end or a code such as "download_failed".
+- The page My computers shows the normal state of a computer that restarted while you were on another page. Before, it
+  still showed "Restarting…".
+- "New server on another computer" now says that a Linux server runs an older version of CodeBot that gets no newer
+  versions for now. Before, you only saw this after the installation.
+- When the computer wakes from sleep, messages from Slack, Telegram, Discord and WhatsApp reach your agents at once.
+  Before, the app first had to notice that the old connections were dead, which could take a minute or more.

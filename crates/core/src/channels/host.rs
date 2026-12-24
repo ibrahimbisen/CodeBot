@@ -158,6 +158,22 @@ pub fn install_team_host_update(
     })
 }
 
+/// Tells the Team API whether the agent service stands still ([`LoopbackTeamApi::set_agents_silent`]).
+///
+/// [`LoopbackTeamApi::set_agents_silent`]: codebot_host::api_server::LoopbackTeamApi::set_agents_silent
+pub type AgentsSilentTeller = Arc<dyn Fn(bool) + Send + Sync>;
+
+/// The function for the watch of the shell. It is made while the agent service answers, because the watch must not wait
+/// for a lock of the core later.
+pub fn agents_silent_teller(context: &Context) -> AgentsSilentTeller {
+    let api = Arc::downgrade(app_host(context).team_api());
+    Arc::new(move |silent| {
+        if let Some(api) = api.upgrade() {
+            api.set_agents_silent(silent);
+        }
+    })
+}
+
 /// The app's screen and input for the remote screen of the Team API peers, installed by the shell: the remote screen
 /// routes answer and `remote-desktop` is advertised.
 pub fn install_team_screen(context: &Context, port: Arc<dyn codebot_host::remote_screen::ScreenPort>) {
