@@ -134,3 +134,28 @@
   pictures, a transparent background and a video.
 - The details of a background command that ended show its last output. Before, they always said that no output
   was saved.
+- When ChatGPT no longer has the saved session of a chat, or has put it in its archive, the chat goes on with
+  its history. Before, each message failed with "thread not found".
+- A message that you send in the moment when a provider stops, or while it still ends a stopped turn, is sent
+  again a little later. Before, it failed or stayed in the queue.
+- When a provider gives no answer in time at the start of a turn, the message no longer shows as failed while
+  the agent already works on it.
+- When a provider refuses the chosen model because of its limit or your plan, the next account or the backup
+  model takes over at the start of a turn too.
+- A chat with Claude that failed to start once works again with your next message. Before, each message failed
+  with "Unknown Claude thread" until you started the app again.
+- When you change or remove an MCP server, open chats with Claude use the change with the next message.
+  Before, they kept the old servers for up to 15 minutes.
+- When you clear, archive or delete a chat with Claude, its process and its background commands end. Before,
+  they ran until you closed the app.
+- When Claude stops while it has background work, the agent says what stopped and goes on.
+- A message that Claude did not read before its process ended goes back to the queue.
+- When Claude gives no sign for 15 minutes, or for 60 minutes while a tool runs, the turn ends with an error.
+  Before, the chat showed "working" without an end.
+- A question or an approval of Claude goes away when nobody waits for the answer any more.
+- When the process of one chat with Claude ends, your other chats with Claude go on.
+- Claude works in chats when your Claude settings name a cloud account (Amazon Bedrock, Google Vertex), a
+  gateway or a program for the key. Before, CodeBot showed the models, but each message failed.
+- "Ultra" effort works in a chat with Claude that is open already. Before, it needed a new process.
+- A step with Claude in a workflow sees its pictures. Before, it got only the text.
+- CodeBot deletes the settings files of a chat with Claude when Claude no longer needs them.

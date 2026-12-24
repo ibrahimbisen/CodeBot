@@ -3,7 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::cloud_config::{Need, SetupFile};
-use super::{Inner, Runtime, State, now_ms, turn};
+use super::closing::{End, close_runtime};
+use super::{Inner, Runtime, State, now_ms};
 
 #[derive(Clone, Copy, Debug)]
 pub struct IdleRelease {
@@ -44,11 +45,16 @@ fn due(state: &State, runtime: &Runtime, times: IdleRelease) -> bool {
 }
 
 fn release(inner: &Inner, state: &mut State, thread_id: &str) {
-    turn::stop_background_cards(&inner.emitter, state, thread_id);
-    if let Some(runtime) = state.threads.remove(thread_id) {
-        runtime.query.close();
-        state.released.insert(thread_id.to_string(), runtime.config);
-        tracing::info!(thread_id, "Released an idle Claude process.");
+    close_runtime(inner, state, thread_id, End::Closed, true);
+    tracing::info!(thread_id, "Released an idle Claude process.");
+}
+
+pub(crate) fn release_idle(inner: &Inner) {
+    let mut state = inner.lock();
+    let idle = state.threads.values().filter(|runtime| runtime.idle_since > 0 && releasable(&state, runtime));
+    let ids: Vec<String> = idle.map(|runtime| runtime.id.clone()).collect();
+    for id in ids {
+        release(inner, &mut state, &id);
     }
 }
 

@@ -127,7 +127,7 @@ impl J {
             _ => None,
         }
     }
-    fn set(&mut self, key: &str, value: J) {
+    pub(crate) fn set(&mut self, key: &str, value: J) {
         if let J::Obj(o) = self {
             match o.iter_mut().find(|(k, _)| k == key) {
                 Some(slot) => slot.1 = value,
@@ -240,7 +240,7 @@ fn merge_sandbox(existing: Option<&J>, extra: &J, path: &str) -> J {
 }
 
 /// The SDK's `A9`: returns the `settings` text after the sandbox option is merged in.
-fn settings_with_sandbox(settings: Option<&J>, sandbox: &J) -> Result<String, String> {
+pub(crate) fn settings_with_sandbox(settings: Option<&J>, sandbox: &J) -> Result<String, String> {
     let text = settings.and_then(J::as_str).map(str::to_string);
     if let Some(t) = &text {
         let t = t.trim();

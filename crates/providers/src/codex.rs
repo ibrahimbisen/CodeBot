@@ -40,6 +40,12 @@ pub enum ClientError {
     TurnActive(String),
     #[error("{0} still finishes a stopped turn. Try again in a moment.")]
     AcpSessionBusy(String),
+    /// `ProviderSettingsConflictError`: the agent changed the session while its settings were set.
+    #[error("{0}")]
+    SettingsConflict(String),
+    /// `ProviderModelNotOfferedError`: the agent does not offer the model.
+    #[error("{0}")]
+    ModelNotOffered(String),
     /// `ProviderSignInError`: the saved sign-in or key does not work.
     #[error("{0}")]
     SignIn(String),

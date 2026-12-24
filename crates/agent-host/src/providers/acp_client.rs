@@ -536,8 +536,10 @@ fn facade_failure(error: ClientError, method: &str, label: &str) -> ClientFailur
         }
         ClientError::Rpc(RpcError::TimedOut(message)) => ClientFailure::TimedOut(message),
         ClientError::SessionBusy | ClientError::AcpSessionBusy(_) => {
-            ClientFailure::TurnActive(text_with("error.provider.acpSessionBusy", &[("provider", Param::Text(label))]))
+            ClientFailure::SessionBusy(text_with("error.provider.acpSessionBusy", &[("provider", Param::Text(label))]))
         }
+        ClientError::SettingsConflict(message) => ClientFailure::SettingsConflict(message),
+        ClientError::ModelNotOffered(message) => ClientFailure::ModelNotOffered(message),
         ClientError::TurnActive(_) => ClientFailure::TurnActive(format!("{label} is in a turn that it started itself.")),
         ClientError::SignIn(message) => ClientFailure::SignIn(message),
         ClientError::Rpc(RpcError::ProcessExit { message, detail }) => ClientFailure::ProcessExit { message, detail },
@@ -1842,7 +1844,11 @@ mod tests {
         );
         assert_eq!(timeout.message(), "kimi request timed out: model/list");
         let busy = facade_failure(ClientError::SessionBusy, "turn/start", "kimi");
-        assert_eq!(busy.message(), "kimi still finishes a stopped turn. Try again in a moment.");
+        assert_eq!(busy, ClientFailure::SessionBusy("kimi still finishes a stopped turn. Try again in a moment.".into()));
+        let conflict = facade_failure(ClientError::SettingsConflict("x".into()), "turn/start", "OpenCode");
+        assert_eq!(conflict, ClientFailure::SettingsConflict("x".into()));
+        let not_offered = facade_failure(ClientError::ModelNotOffered("x".into()), "turn/start", "Cursor");
+        assert_eq!(not_offered, ClientFailure::ModelNotOffered("x".into()));
         let refused = facade_failure(ClientError::SignIn("The key is refused.".into()), "initialize", "Gemini");
         assert_eq!(refused, ClientFailure::SignIn("The key is refused.".into()));
         let active = facade_failure(ClientError::TurnActive("x".into()), "turn/start", "kimi");

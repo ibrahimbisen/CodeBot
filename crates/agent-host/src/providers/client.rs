@@ -50,12 +50,20 @@ pub enum ClientFailure {
     Rpc { code: i64, message: String, data: Option<Value> },
     /// `ProviderStoppedError`.
     Stopped(String),
-    /// `ProviderTurnActiveError` / `ProviderSessionBusyError`.
+    /// `ProviderTurnActiveError`: the thread is in a turn that the provider started itself; its end starts the message.
     TurnActive(String),
+    /// `ProviderSessionBusyError`: the session still ends an earlier turn. No event tells its end, so the engine tries
+    /// again after a while.
+    SessionBusy(String),
+    /// `ProviderSettingsConflictError`: the agent changed the session while its settings were set.
+    SettingsConflict(String),
+    /// `ProviderModelNotOfferedError`: the account does not have the model (any more).
+    ModelNotOffered(String),
+    /// `ProviderModelLimitedError`: the provider refuses the model because of a limit.
+    ModelLimited(String),
     /// `AgentProcessExitError(message, detail)`.
     ProcessExit { message: String, detail: Option<String> },
-    /// `MissingPiSessionError` (and the other "this session is gone" errors of a client): the engine resumes or
-    /// starts the thread again. Until the engine's `ClientError` has the kind, it goes as `Other(message)`.
+    /// `MissingClaudeSessionError`, `MissingPiSessionError`: the saved session is gone, so the engine opens a new one.
     MissingSession(String),
     /// `ProviderSignInError`: the saved sign-in or key does not work.
     SignIn(String),
@@ -71,11 +79,42 @@ impl ClientFailure {
             | ClientFailure::TimedOut(message)
             | ClientFailure::Stopped(message)
             | ClientFailure::TurnActive(message)
+            | ClientFailure::SessionBusy(message)
+            | ClientFailure::SettingsConflict(message)
+            | ClientFailure::ModelNotOffered(message)
+            | ClientFailure::ModelLimited(message)
             | ClientFailure::ProcessExit { message, .. }
             | ClientFailure::MissingSession(message)
             | ClientFailure::SignIn(message)
             | ClientFailure::Other(message) => message.clone(),
         }
+    }
+
+    /// The failure for the engines. They read its kind to decide what happens with the message: a new session, a later
+    /// try, another account, or a failed message. So a failure with a kind goes as the JSON of the TypeScript error
+    /// (`{ kind, message, ... }`), and any other one as its text.
+    pub fn port_text(&self, provider: &str) -> String {
+        let kind = match self {
+            ClientFailure::Timeout { provider_name, method } => {
+                return json!({ "kind": "RequestTimeoutError", "message": self.message(), "providerName": provider_name, "method": method })
+                    .to_string();
+            }
+            ClientFailure::Rpc { code, message, data } => {
+                return json!({ "kind": "AppServerError", "message": message, "code": code, "data": data }).to_string();
+            }
+            ClientFailure::MissingSession(_) if provider == "claude" => "MissingClaudeSessionError",
+            ClientFailure::MissingSession(_) => "MissingPiSessionError",
+            ClientFailure::TimedOut(_) => "TimeoutError",
+            ClientFailure::Stopped(_) => "ProviderStoppedError",
+            ClientFailure::TurnActive(_) => "ProviderTurnActiveError",
+            ClientFailure::SessionBusy(_) => "ProviderSessionBusyError",
+            ClientFailure::SettingsConflict(_) => "ProviderSettingsConflictError",
+            ClientFailure::ModelNotOffered(_) => "ProviderModelNotOfferedError",
+            ClientFailure::ModelLimited(_) => "ProviderModelLimitedError",
+            ClientFailure::SignIn(_) => "ProviderSignInError",
+            ClientFailure::ProcessExit { message, .. } | ClientFailure::Other(message) => return message.clone(),
+        };
+        json!({ "kind": kind, "message": self.message() }).to_string()
     }
 
     pub fn is_timeout(&self) -> bool {
@@ -477,9 +516,12 @@ pub(crate) fn engine_error(provider: &str, failure: ClientFailure) -> engine::Cl
         ClientFailure::Timeout { method, .. } => engine::ClientError::Timeout { provider: provider.to_string(), method },
         ClientFailure::Rpc { code, message, .. } => engine::ClientError::Rpc(code, message),
         ClientFailure::Stopped(message) => engine::ClientError::Stopped { provider: provider.to_string(), message },
-        ClientFailure::TurnActive(_) => engine::ClientError::TurnActive { provider: provider.to_string() },
+        ClientFailure::TurnActive(_) | ClientFailure::SessionBusy(_) => engine::ClientError::TurnActive { provider: provider.to_string() },
         ClientFailure::ProcessExit { message, .. }
         | ClientFailure::TimedOut(message)
+        | ClientFailure::SettingsConflict(message)
+        | ClientFailure::ModelNotOffered(message)
+        | ClientFailure::ModelLimited(message)
         | ClientFailure::MissingSession(message)
         | ClientFailure::SignIn(message)
         | ClientFailure::Other(message) => engine::ClientError::Other(message),
@@ -727,7 +769,7 @@ fn codex_failure(error: codebot_providers::codex::ClientError) -> ClientFailure 
         Codex::Rpc(RpcError::Remote { code, message, data }) => ClientFailure::Rpc { code, message, data },
         Codex::Rpc(RpcError::ProcessExit { message, detail }) => ClientFailure::ProcessExit { message, detail },
         Codex::NotRunning(message) => ClientFailure::Stopped(message),
-        Codex::SessionBusy => ClientFailure::TurnActive(Codex::SessionBusy.to_string()),
+        Codex::SessionBusy => ClientFailure::SessionBusy(Codex::SessionBusy.to_string()),
         Codex::TurnActive(name) => ClientFailure::TurnActive(Codex::TurnActive(name).to_string()),
         other => ClientFailure::Other(other.to_string()),
     }
