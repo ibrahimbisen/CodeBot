@@ -15,7 +15,7 @@ import {
 } from "@codebot/ui";
 import { createSignal, For, Match, Show, Switch } from "solid-js";
 import { useText } from "../../text";
-import { attachmentReferenceTone } from "./AttachmentReference";
+import { attachmentReferenceBadge, attachmentReferenceTone } from "./AttachmentReference";
 import { MediaFilePreview } from "./MediaFilePreview";
 import type { VideoStageMenu } from "./VideoStage";
 
@@ -330,6 +330,8 @@ export function AttachmentCards(props: {
 }
 
 export function fileBadge(attachment: AttachmentSummary): string {
+  const badge = attachmentReferenceBadge(attachment.name);
+  if (badge) return badge;
   if (attachment.previewKind === "pdf") return "PDF";
   if (attachment.previewKind === "text") return "TXT";
   return attachment.name.split(".").at(-1)?.slice(0, 4).toUpperCase() || "FILE";

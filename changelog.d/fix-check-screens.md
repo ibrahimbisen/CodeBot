@@ -138,3 +138,14 @@
 - Texts with a number say "1 file", "0 of 1 reply in" and "Every hour", not "1 files", "0 of 1 replies in" and
   "Every 1 hours".
 - Server settings > Transfer says which parts stay on the old server.
+- With the side panel open, the search field of a chat (Command+F) is over the chat again. Before, it was over the side
+  panel, half below its tabs. It also no longer covers the model name.
+- When you drag a file over a thread in the side panel, the thread shows "Drop files to attach". Before, the hint of the
+  main chat covered both chats, and you could not see where the file goes.
+- When a file cannot be attached, the full reason shows. Before, it was cut after some letters.
+- A CSV or Markdown file in the message field and in the queue has its own label ("CSV", "MD"). Before, it was "TXT".
+- In a narrow side panel, the four buttons at the top of the group chat settings are in two rows of two.
+- In the web app, the window "Update" of a Marketplace agent shows the changed skills with "Keep" and "Replace". Before,
+  the list could be empty.
+- The cards on "Where will CodeBot run?" have room for their text. Before, a long text ran out of the card.
+- On the page "Local servers", the bars for load and memory have the same length.
