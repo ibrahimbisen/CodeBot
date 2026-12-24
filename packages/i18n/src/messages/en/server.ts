@@ -6,7 +6,10 @@ export const messages = defineMessages("server", {
   "server.connection.connecting": "Connecting to {name}",
   "server.connection.reconnecting": "Reconnecting to {name}",
   "server.connection.blocked": "{name} needs your attention",
-  "server.connection.nextRetry": "Next attempt in {seconds} seconds.",
+  "server.connection.nextRetry": {
+    one: "Next attempt in {count} second.",
+    other: "Next attempt in {count} seconds.",
+  },
   "server.connection.loadingHint": "You can select another server while this one loads.",
   "server.connection.cachedHint": "Loaded content and drafts are kept. Server actions will resume after reconnection.",
   "server.connection.computerOffline":

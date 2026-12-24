@@ -26,7 +26,7 @@ export const messages = defineMessages("usage", {
   "usage.column.agents": "Agents",
   "usage.empty": "No usage recorded in this range.",
   "usage.partial":
-    "Partial data · {turns} turns have no reported usage; {unpriced} records have no cost estimate; {incomplete} records have incomplete token data.",
+    "Partial data · Turns without reported usage: {turns} · Records without a cost estimate: {unpriced} · Records with incomplete token data: {incomplete}",
   "usage.summary": "Usage summary",
   "usage.sessions": { one: "{sessions} session", other: "{sessions} sessions" },
   "usage.costEstimate": "API estimate · USD",

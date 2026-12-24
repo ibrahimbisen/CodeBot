@@ -135,5 +135,6 @@
 - The window that links a Telegram chat and the pages of the connectors show their complete texts and buttons.
 - Settings > Appearance gives each theme its own name. Before, "Dark" and "Light" were there two times.
 - A long instruction of an agent no longer pushes the title out of a new chat.
-- Texts with a number say "1 file" and "Every hour", not "1 files" and "Every 1 hours".
+- Texts with a number say "1 file", "0 of 1 reply in" and "Every hour", not "1 files", "0 of 1 replies in" and
+  "Every 1 hours".
 - Server settings > Transfer says which parts stay on the old server.
