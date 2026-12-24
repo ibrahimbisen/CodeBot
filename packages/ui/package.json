@@ -148,6 +148,7 @@
     "./features/conversation/agent-setting-links": "./src/features/conversation/agent-setting-links.ts",
     "./features/conversation/ChatActionMarker": "./src/features/conversation/ChatActionMarker.tsx",
     "./features/conversation/SidePanel": "./src/features/conversation/SidePanel.tsx",
+    "./features/conversation/CheckerPanel": "./src/features/conversation/CheckerPanel.tsx",
     "./features/conversation/SideQuestionPanel": "./src/features/conversation/SideQuestionPanel.tsx",
     "./features/conversation/SpeakingBar": "./src/features/conversation/SpeakingBar.tsx",
     "./features/conversation/VoicePill": "./src/features/conversation/VoicePill.tsx",

@@ -18,6 +18,7 @@ import {
   type HostDefaultProvider,
   type HostProviderAccounts,
   isAccountUsage,
+  isAgentCheckerList,
   isAgentGoalOrNull,
   isAgentHostSettings,
   isAgentMemory,
@@ -267,6 +268,7 @@ export function decodeAgentNotificationLevelsFromMain(value: unknown): AgentNoti
   return value;
 }
 export const decodeGitTextDraft = guardedDecoder(isGitTextDraft, "git text draft");
+export const decodeAgentCheckerList = guardedDecoder(isAgentCheckerList, "agent checker list");
 export const decodeAgentGoal = guardedDecoder(isAgentGoalOrNull, "agent goal");
 
 export const decodeSubagentTranscript = guardedDecoder(isSubagentTranscript, "subagent transcript");

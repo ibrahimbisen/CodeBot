@@ -39,7 +39,7 @@ async fn send(port: u16, method: &str, target: &str, headers: &[(&str, &str)], b
     (status, body.to_string())
 }
 
-struct Agents;
+struct Agents(Option<&'static str>);
 
 #[async_trait]
 impl TeamAgents for Agents {
@@ -63,10 +63,10 @@ impl TeamAgents for Agents {
         })]
     }
     fn has_access(&self) -> bool {
-        false
+        self.0.is_some()
     }
     fn level(&self, _: &str, _: &str, _: &str) -> String {
-        "manage".into()
+        self.0.unwrap_or("manage").into()
     }
 }
 
@@ -81,6 +81,7 @@ impl TeamAgentApi for Chat {
         let answer = match channel {
             "agent:hidden:list" => json!({ "agents": [{ "agentId": "a1", "hiddenAt": "2026-12-15T00:00:00.000Z" }] }),
             "agent:ask-side-question" => json!("The answer."),
+            "agent:checker:list" | "agent:checker:start" | "agent:checker:control" => json!({ "checkers": [] }),
             "agent:set-message-pinned" => json!({ "agentId": "a1", "pins": [] }),
             "agent:list-waits" => json!({ "agentId": "a1", "waits": [{ "id": "w1", "agentId": "a1", "note": "", "requestMessageId": "m1", "requestText": "x".repeat(3_000), "routineId": null, "createdAt": "2026-01-01T00:00:00Z", "wokenAt": null, "wakeDeliveryId": null }] }),
             _ => Value::Null,
@@ -135,7 +136,7 @@ async fn the_chat_actions_of_another_computer_reach_the_agent_channels() {
     let chat = Arc::new(Chat::default());
     let installed = Arc::clone(&chat);
     api.install_routes(move |routes| {
-        routes.set_agents(Arc::new(Agents));
+        routes.set_agents(Arc::new(Agents(None)));
         routes.set_chat_agents(installed);
     });
     let port = api.start().await.expect("start").expect("a port");
@@ -203,4 +204,56 @@ async fn the_chat_actions_of_another_computer_reach_the_agent_channels() {
     assert_eq!(calls[1].1, json!({ "agentId": "a1", "taskId": "t1" }));
     assert_eq!(calls[4].1, json!({ "agentId": "a1", "messageId": "m1", "pinned": true }));
     api.stop().await.expect("stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_checker_of_another_computer_needs_the_right_to_message_the_agent() {
+    for (level, wanted) in [("view", 403), ("chat", 200), ("manage", 200)] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut store = TeamStore::open(folder.path().join("codebot-team-server-v2.json"));
+        store.initialize().expect("initialize");
+        store.configure("Test Server", OWNER, PASSWORD).expect("configure");
+        let api = LoopbackTeamApi::new(
+            SharedTeamStore::new(store),
+            Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
+            Arc::new(NoBrowser),
+            None,
+            None,
+        );
+        let chat = Arc::new(Chat::default());
+        let installed = Arc::clone(&chat);
+        api.install_routes(move |routes| {
+            routes.set_agents(Arc::new(Agents(Some(level))));
+            routes.set_chat_agents(installed);
+        });
+        let port = api.start().await.expect("start").expect("a port");
+        let login = json!({ "username": OWNER, "password": PASSWORD }).to_string();
+        let base = [("CodeBot-Protocol-Version", "9"), ("CodeBot-App-Version", "1.2.3")];
+        let (status, body) = send(port, "POST", "/v1/auth/login", &base, Some(&login)).await;
+        assert_eq!(status, 200, "{body}");
+        let token: Value = serde_json::from_str(&body).unwrap();
+        let bearer = format!("Bearer {}", token["sessionToken"].as_str().unwrap());
+        let headers = [
+            ("CodeBot-Protocol-Version", "9"),
+            ("CodeBot-App-Version", "1.2.3"),
+            ("CodeBot-Capabilities", "agent-checker-v1"),
+            ("Authorization", bearer.as_str()),
+        ];
+        let start = json!({ "agentId": "a1", "message": "Are you done?", "intervalMinutes": 10, "onDone": true }).to_string();
+        let control = json!({ "agentId": "a1", "checkerId": "c1", "action": "stop" }).to_string();
+        let list = json!({ "agentId": "a1" }).to_string();
+        for (path, input) in [("/v1/agent-checkers/start", &start), ("/v1/agent-checkers/control", &control), ("/v1/agent-checkers/list", &list)] {
+            let (status, body) = send(port, "POST", path, &headers, Some(input)).await;
+            assert_eq!(status, wanted, "{level} {path} {body}");
+        }
+        let older = [headers[0], headers[1], headers[3]];
+        let (status, _) = send(port, "POST", "/v1/agent-checkers/start", &older, Some(&start)).await;
+        assert_eq!(status, 400);
+        let channels: Vec<String> = chat.calls.lock().unwrap().iter().map(|(channel, _)| channel.clone()).collect();
+        if wanted == 200 {
+            assert_eq!(channels, ["agent:checker:start", "agent:checker:control", "agent:checker:list"]);
+        } else {
+            assert!(channels.is_empty(), "{channels:?}");
+        }
+    }
 }

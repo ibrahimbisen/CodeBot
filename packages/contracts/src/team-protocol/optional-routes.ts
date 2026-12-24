@@ -7,6 +7,7 @@ import { AGENT_ADMIN_CODECS } from "./agent-admin-v1";
 import { AGENT_ARCHIVED_THREADS_CODECS } from "./agent-archived-threads-v1";
 import { AGENT_BACKUP_MODELS_CODECS } from "./agent-backup-models-v1";
 import { AGENT_BUILTIN_MEMORY_CODECS } from "./agent-builtin-memory-v1";
+import { AGENT_CHECKER_CODECS } from "./agent-checker-v1";
 import { AGENT_COLORS_CODECS } from "./agent-colors-v1";
 import { AGENT_DEFAULTS_CODECS } from "./agent-defaults-v1";
 import { AGENT_FAST_MODE_CODECS } from "./agent-fast-mode-v1";
@@ -400,6 +401,7 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...AGENT_THREAD_BRANCHES_CODECS,
   ...AGENT_THREAD_PAGES_CODECS,
   ...SIDE_QUESTION_CODECS,
+  ...AGENT_CHECKER_CODECS,
   ...LIVE_VOICE_CODECS,
   ...LIVE_VOICE_ACCOUNT_CODECS,
   ...VOICE_TRANSCRIPTION_CODECS,

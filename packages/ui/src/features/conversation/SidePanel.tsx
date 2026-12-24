@@ -24,6 +24,7 @@ import {
   Minimize2,
   PanelRight,
   Plus,
+  Repeat,
   Rows2,
   Settings,
   SquareArrowOutUpRight,
@@ -88,6 +89,7 @@ const SIDE_PANEL_PANES = {
     label: "conversation.sidePanel.pane.question",
     icon: () => <MessageCircleQuestionMark aria-hidden="true" />,
   },
+  checker: { label: "conversation.sidePanel.pane.checker", icon: () => <Repeat aria-hidden="true" /> },
   subagent: { label: "conversation.sidePanel.pane.subagent", icon: () => <Workflow aria-hidden="true" /> },
 } as const satisfies Record<string, { label: AppTextKey; icon: () => JSX.Element }>;
 

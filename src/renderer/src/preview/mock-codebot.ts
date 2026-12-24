@@ -21,6 +21,7 @@ import {
   AGENT_WELCOME_ITEM_TYPE,
   type AgentAccessChange,
   type AgentBrowserProfile,
+  type AgentChecker,
   type AgentDefaults,
   type AgentEvent,
   type AgentExclusionChange,
@@ -262,6 +263,7 @@ import {
   type MockGroupChatEvent,
 } from "./mock-channels";
 import { createMockChatInvitations } from "./mock-chat-invitations";
+import { controlMockCheckers, mockChecker } from "./mock-checkers";
 import { createMockClaudeSettings } from "./mock-claude-settings";
 import { createMockCloudSync } from "./mock-cloud-sync";
 import { type MockCrmSeed, mockCrm } from "./mock-crm";
@@ -765,6 +767,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     redirectUrl: "http://127.0.0.1:28417/mcp-auth",
     app: mcpSignInApps[mcpServerId] ?? null,
   });
+  let mockCheckers: AgentChecker[] = [];
   let sidebarPins: SidebarPinsSnapshot = { items: [], updatedAt: null };
   let sidebarPlacements: SidebarPlacementsSnapshot = { placements: {}, updatedAt: null };
   let sidebarArchive: SidebarArchiveSnapshot = { agents: [], channels: [], updatedAt: null };
@@ -2804,6 +2807,15 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
         sectionId: input.draft?.sectionId ?? null,
       }),
       askSideQuestion: async (input) => `You asked: ${input.question}`,
+      listCheckers: async (input) => ({ checkers: mockCheckers.filter((item) => item.agentId === input.agentId) }),
+      startChecker: async (input) => {
+        mockCheckers = [mockChecker(input, mockCheckers.length + 1, Date.now()), ...mockCheckers];
+        return { checkers: mockCheckers.filter((item) => item.agentId === input.agentId) };
+      },
+      controlChecker: async (input) => {
+        mockCheckers = controlMockCheckers(mockCheckers, input);
+        return { checkers: mockCheckers.filter((item) => item.agentId === input.agentId) };
+      },
       getGoal: async () => null,
       setGoal: async (input) => ({
         agentId: input.agentId,

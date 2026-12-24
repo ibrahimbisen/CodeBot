@@ -29,6 +29,7 @@ pub mod agent_thread;
 pub mod attachment_previews;
 pub mod attention;
 pub mod background_processes;
+pub mod checkers;
 pub mod channels;
 pub mod channel_compact;
 pub mod queue_steer;
@@ -133,6 +134,7 @@ const AGENT_MODULES: &[&[&str]] = &[
     channel_compact::METHODS,
     queue_steer::METHODS,
     goals::METHODS,
+    checkers::METHODS,
     subagent_control::METHODS,
     peers::METHODS,
 ];
@@ -233,6 +235,7 @@ pub(crate) fn install_parts(host: &Arc<AgentHost>) {
     mailbox::ports::register_ports(host, turns::SCOPE);
     mailbox::sync::register_ports(host, turns::SCOPE);
     goals::install(host);
+    checkers::install(host);
     // Last: the turn engine starts after every part has set its hooks and its `turns` ports.
     turns::install(host);
     peers::start(host);
@@ -266,6 +269,7 @@ pub fn register_agent(registry: &mut Registry, host: &Arc<AgentHost>) {
     channel_compact::register(registry, host);
     queue_steer::register(registry, host);
     goals::register(registry, host);
+    checkers::register(registry, host);
     subagent_control::register(registry, host);
 }
 
@@ -309,7 +313,7 @@ mod tests {
     #[test]
     fn the_contract_scope_is_the_agent_group_and_background_processes() {
         let scope = scope();
-        assert_eq!(scope.len(), 117, "{scope:?}");
+        assert_eq!(scope.len(), 120, "{scope:?}");
         for name in ["agent:create", "agent:event", "host:get-analytics", "agent:tasks:mark-read", "background-processes:stop"] {
             assert!(scope.contains(name), "{name}");
         }

@@ -105,6 +105,7 @@ export const messages = defineMessages("error.team", {
   "error.team.workspaceDirectoryUnsupported": "Showing folders is not supported by this connection.",
   "error.team.conversationFileSearchUnsupported": "Searching files is not supported by this connection.",
   "error.team.threadMessageSearchUnsupported": "Searching side threads is not supported by this connection.",
+  "error.team.checkerUnsupported": "This server does not have the Checker yet. Update CodeBot on the server.",
   "error.team.sideQuestionUnsupported": "Side questions are not supported by this connection.",
   "error.team.liveVoiceUnsupported":
     "This server does not support Codex live voice. Update CodeBot on the computer that runs it.",

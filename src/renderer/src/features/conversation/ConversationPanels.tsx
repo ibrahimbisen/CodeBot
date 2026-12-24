@@ -498,6 +498,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     ...(props.agent && !channel && props.threads ? (["threads"] as const) : []),
     ...(props.agent || channel ? (["settings"] as const) : []),
     ...(props.agent && !channel && sideQuestionAvailable() ? (["question"] as const) : []),
+    ...(props.agent && !channel && !props.runtime ? (["checker"] as const) : []),
   ]);
   const panelSubagent = createMemo(() => {
     const subagentId = panelSubagentId();
@@ -807,6 +808,21 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
       )}
     </Show>
   );
+  const checkerPane = (split: boolean) => (
+    <Show when={sidePanelPanes().includes("checker") ? props.agent : undefined}>
+      {(agent) => (
+        <Loading>
+          <CheckerPane
+            agentId={agent().id}
+            agentName={agent().name}
+            server={props.server}
+            onClosePanel={() => closeSidePanelPane("checker")}
+            resizer={paneResizer(split, "checker-panel")}
+          />
+        </Loading>
+      )}
+    </Show>
+  );
   const threadsPane = (split: boolean) => (
     <Show when={sidePanelPanes().includes("threads")}>
       <ThreadsPane
@@ -1032,6 +1048,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     if (pane === "explorer") return explorerPane(true, "files");
     if (pane === "git") return explorerPane(true, "git");
     if (pane === "question") return questionPane(true);
+    if (pane === "checker") return checkerPane(true);
     if (pane === "threads") return threadsPane(true);
     if (pane === "subagent") return subagentPane(true);
     if (pane === "settings") return settingsPane(true);
@@ -1165,6 +1182,8 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
       <Show when={activeRightPanel() === "git"}>{explorerPane(false, "git")}</Show>
 
       <Show when={activeRightPanel() === "question"}>{questionPane(false)}</Show>
+
+      <Show when={activeRightPanel() === "checker"}>{checkerPane(false)}</Show>
 
       <Show when={voicePill()} keyed>
         {(shown) => (
@@ -1307,5 +1326,6 @@ const FilePreviewPanel = lazy(() => import("./FilePreviewPanel"));
 const ChatFilesPanel = lazy(() => import("../files/ChatFilesPanel"));
 const ExplorerPane = lazy(() => import("../explorer/ExplorerPane"));
 const LivePagePanel = lazy(loadLivePagePanel);
+const CheckerPane = lazy(() => import("./CheckerPane"));
 
 const BrowserPreviewSidebar = lazy(() => import("./BrowserPreviewSidebar"));
