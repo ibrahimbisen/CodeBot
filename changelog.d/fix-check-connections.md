@@ -105,3 +105,5 @@
   Before, the app first had to notice that the old connections were dead, which could take a minute or more.
 - When you turn a part of a server on or off, for example Channels or the browser of the agents, the other computers
   show the change when you go back to their window. Before, they showed it only after a restart.
+- An error message that comes again now takes the place of the open one. Before, each try to reach a server whose
+  agents did not answer added the same message again, and the corner of the window filled with them.
