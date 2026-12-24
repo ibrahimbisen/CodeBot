@@ -336,6 +336,7 @@ async function main(): Promise<void> {
   numbers.staleAfterStop = stale.length;
   for (const session of stale)
     await guest.call(`async (id) => window.codebot.remoteDesktop.disconnect(id)`, session.id);
+  await sleep(30_000);
   const before = count("video");
   await openPanel();
   await shown("app window: the panel shows the other screen", before, 60_000);

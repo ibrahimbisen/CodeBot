@@ -162,7 +162,8 @@ async function joinedComputer(client: AppHandle): Promise<void> {
   );
   await input(client, [
     ...click(0.75),
-    { type: "key", action: "down", key: "h", code: "KeyH", text: "h", modifiers: 0 },
+    { type: "key", action: "down", key: "h", code: "KeyH", modifiers: 0 },
+    { type: "key", action: "char", key: "h", code: "KeyH", text: "h", modifiers: 0 },
     { type: "key", action: "up", key: "h", code: "KeyH", modifiers: 0 },
     { type: "paste", text: "ello" },
   ]);
