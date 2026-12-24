@@ -66,3 +66,4 @@
 - The routines of a group chat open again on a computer that you connect to: you can see, change, run and delete them,
   and a webhook starts them.
 - The Dock icon has the color that you choose under "Logo color".
+- The command line tool `codebot-cli` is in the app again.
