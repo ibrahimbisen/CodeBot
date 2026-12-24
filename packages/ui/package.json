@@ -282,6 +282,8 @@
     "./features/servers/server-update-dialog.css": "./src/features/servers/server-update-dialog.css",
     "./features/servers/ServerConnectionNotice": "./src/features/servers/ServerConnectionNotice.tsx",
     "./features/servers/ServerRail": "./src/features/servers/ServerRail.tsx",
+    "./features/servers/server-attention": "./src/features/servers/server-attention.ts",
+    "./features/servers/server-attention.css": "./src/features/servers/server-attention.css",
     "./features/servers/server-reachability": "./src/features/servers/server-reachability.ts",
     "./features/servers/ServerRoles": "./src/features/servers/ServerRoles.tsx",
     "./features/servers/server-roles.css": "./src/features/servers/server-roles.css",

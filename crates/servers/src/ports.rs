@@ -23,6 +23,26 @@ impl From<ServiceError> for Failure {
     }
 }
 
+pub struct LocalChatSources {
+    pub agents: Value,
+    pub reads: Value,
+    pub channels: Value,
+    pub hidden: Value,
+    pub snapshot: Value,
+}
+
+pub trait LocalChats: Send + Sync {
+    fn read(&self) -> Fut<'_, Option<LocalChatSources>>;
+}
+
+pub struct NoLocalChats;
+
+impl LocalChats for NoLocalChats {
+    fn read(&self) -> Fut<'_, Option<LocalChatSources>> {
+        Box::pin(async { None })
+    }
+}
+
 /// `initialHostStatus(identity, false)` (`host-service.ts`).
 pub fn initial_host_status(identity: Option<&codebot_team::store::TeamIdentity>) -> Value {
     json!({

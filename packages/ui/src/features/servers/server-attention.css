@@ -1,0 +1,173 @@
+.server-rail-button[data-attention] {
+  overflow: visible;
+}
+
+.server-rail-button[data-attention="ring"] > :is(.ui-server-plush-logo, .server-rail-logo) {
+  scale: 0.8;
+}
+
+.server-attention-ring {
+  --server-attention-shade: color-mix(
+    in srgb,
+    var(--server-attention-color, var(--codebot-accent)) 82%,
+    var(--codebot-text-primary)
+  );
+
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.server-attention-ring rect {
+  stroke: var(--server-attention-shade);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.server-attention-ring-working .server-attention-ring-line {
+  stroke: color-mix(in srgb, var(--codebot-text-primary) 16%, transparent);
+}
+
+.server-attention-ring-working .server-attention-ring-arc {
+  stroke: color-mix(in srgb, var(--codebot-text-primary) 70%, transparent);
+  stroke-dasharray: 26 74;
+  stroke-linecap: round;
+}
+
+.server-attention-ring-muted {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .server-attention-ring-arc {
+    animation: server-attention-turn 2.4s linear infinite;
+    animation-play-state: var(--codebot-ambient-play-state);
+  }
+}
+
+@keyframes server-attention-turn {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+
+.server-attention-badge {
+  position: absolute;
+  top: -3px;
+  inset-inline-end: -4px;
+  display: flex;
+  min-width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding-inline: 3px;
+  border-radius: var(--codebot-radius-pill);
+  background: var(--server-attention-color, var(--codebot-accent));
+  box-shadow: 0 0 0 2px var(--codebot-bg-sidebar);
+  color: var(--server-attention-digits, var(--codebot-color-picker-light));
+  font-size: var(--codebot-text-xs);
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.server-attention-badge-waiting {
+  background: var(--codebot-warning);
+  color: var(--codebot-color-picker-dark);
+}
+
+.server-attention-badge-question {
+  font-weight: 850;
+}
+
+.ui-motion-tooltip.server-attention-card {
+  width: 268px;
+  padding: var(--codebot-space-1);
+  color: var(--codebot-text-primary);
+  text-align: start;
+}
+
+.server-attention-card-title {
+  margin: 0;
+  padding: var(--codebot-space-1) var(--codebot-space-2) var(--codebot-space-1-5);
+  border-bottom: 1px solid var(--codebot-border);
+  font-size: var(--codebot-text-sm);
+  font-weight: 650;
+}
+
+.server-attention-card-list {
+  margin: 0;
+  padding: var(--codebot-space-1) 0 0;
+  list-style: none;
+}
+
+.server-attention-chat.ui-button {
+  display: flex;
+  width: 100%;
+  height: auto;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--codebot-space-2);
+  padding: var(--codebot-space-1) var(--codebot-space-2);
+  border: 0;
+  border-radius: var(--codebot-radius-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+}
+
+.server-attention-chat.ui-button:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--codebot-text-primary) 8%, transparent);
+}
+
+.server-attention-chat-face {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  place-items: center;
+  color: var(--codebot-text-secondary);
+}
+
+.server-attention-chat-face .agent-avatar {
+  width: 26px;
+  height: 26px;
+}
+
+.server-attention-chat-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.server-attention-chat-name {
+  overflow: hidden;
+  font-size: var(--codebot-text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.server-attention-chat-state,
+.server-attention-card-more {
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-xs);
+}
+
+.server-attention-card-more {
+  margin: 0;
+  padding: var(--codebot-space-1) var(--codebot-space-2);
+}
+
+.server-attention-waiting {
+  color: var(--codebot-warning-text);
+}
