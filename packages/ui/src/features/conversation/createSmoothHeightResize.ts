@@ -12,14 +12,19 @@ export function createSmoothHeightResize(options: SmoothHeightResizeOptions): vo
   let animation: Animation | undefined;
   let previousHeight: number | undefined;
 
+  const release = (spent: Animation) => {
+    spent.cancel();
+    spent.effect = null;
+  };
+
   const finishAnimation = (current?: Animation) => {
     if (current && animation !== current) return;
+    if (animation) release(animation);
     animation = undefined;
     options.container()?.removeAttribute("data-resizing");
   };
 
   const cancelAnimation = () => {
-    animation?.cancel();
     finishAnimation();
   };
 
@@ -46,7 +51,7 @@ export function createSmoothHeightResize(options: SmoothHeightResizeOptions): vo
 
       const animatedHeight = Number.parseFloat(getComputedStyle(container).height);
       const startHeight = animation && Number.isFinite(animatedHeight) ? animatedHeight : previous;
-      animation?.cancel();
+      if (animation) release(animation);
       container.setAttribute("data-resizing", "true");
       const current = container.animate([{ height: `${startHeight}px` }, { height: `${nextHeight}px` }], {
         duration: resizeDuration(),

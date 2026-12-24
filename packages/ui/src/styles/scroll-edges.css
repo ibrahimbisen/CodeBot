@@ -32,6 +32,9 @@
     var(--codebot-text-primary) calc(100% - var(--scroll-edges-fade-end)),
     transparent
   );
+  transition:
+    --scroll-edges-fade-start var(--codebot-duration-fast) ease,
+    --scroll-edges-fade-end var(--codebot-duration-fast) ease;
 }
 
 .scroll-edges-view:focus-visible {
@@ -65,42 +68,6 @@
 
 .scroll-edges:has(> .scroll-edges-edge[data-edge="end"][data-visible]) > .scroll-edges-view {
   --scroll-edges-fade-end: var(--scroll-edges-fade-size);
-}
-
-@supports (animation-timeline: scroll()) {
-  .scroll-edges > .scroll-edges-view {
-    animation:
-      scroll-edges-fade-start linear both,
-      scroll-edges-fade-end linear both;
-    animation-timeline: scroll(self inline), scroll(self inline);
-    animation-range:
-      0 var(--scroll-edges-fade-size),
-      calc(100% - var(--scroll-edges-fade-size)) 100%;
-  }
-
-  .scroll-edges[data-axis="y"] > .scroll-edges-view {
-    animation-timeline: scroll(self block), scroll(self block);
-  }
-}
-
-@keyframes scroll-edges-fade-start {
-  from {
-    --scroll-edges-fade-start: 0px;
-  }
-
-  to {
-    --scroll-edges-fade-start: var(--scroll-edges-fade-size);
-  }
-}
-
-@keyframes scroll-edges-fade-end {
-  from {
-    --scroll-edges-fade-end: var(--scroll-edges-fade-size);
-  }
-
-  to {
-    --scroll-edges-fade-end: 0px;
-  }
 }
 
 .scroll-edges-edge {
@@ -171,6 +138,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .scroll-edges > .scroll-edges-view,
   .scroll-edges-edge .scroll-edges-arrow {
     transition: none;
   }
