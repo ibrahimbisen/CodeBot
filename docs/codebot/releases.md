@@ -6,14 +6,39 @@ from the GitHub Releases of that repository. The releases are made on the owner'
 ## Release from the Mac
 
 ```sh
-scripts/release/mac-local.sh --publish --push   # the committed HEAD of this clone
-scripts/release/mac-local.sh --dry-run          # the same build and checks, uploads nothing
+scripts/release/mac-local.sh --publish --push --notes news.md   # the committed HEAD of this clone
+scripts/release/mac-local.sh --dry-run --notes news.md          # the same build and checks, uploads nothing
 ```
 
 `--publish` picks the next version (one more than the highest build number of all releases, drafts and tags), builds,
 signs and checks the app, pushes the commit to `main` (`--push`, fast-forward only), makes the release with the Mac
 files, sets it as Latest and waits until the update feed answers with the new version. Then Settings > Updates >
 Check for updates finds it. The app is signed, not notarized, as before.
+
+`--notes` is the news of the version. A new release does not start without it. The script puts the text into
+"What's new" of the app and uses it as the text of the release page:
+
+```md
+New:
+- Checker keeps an agent at work. Open the side panel of an agent chat and choose Open Checker.
+
+Improved:
+- The usage pop-up has two columns.
+
+Fixed:
+- Copy and paste work each time.
+
+After the update:
+- Update CodeBot on your other computers too.
+```
+
+- Write short, plain sentences for a user. The first sentence of an item is its title. Leave out the parts that you do
+  not need. A line without a part counts as "Improved".
+- `bun scripts/release/whats-new.ts check --notes news.md` shows what the window will say.
+- `--no-notes` releases a version without news. The window then stays closed after the update.
+- The build also adds the texts of the published releases that `whats-new-releases.json` lacks, so a user who skips
+  versions sees all news. The Windows and Linux builds read the texts from the release pages. To save the texts in the
+  repository, run `bun scripts/release/whats-new.ts write --version <newest version>` and commit the file.
 
 - Everything is in `~/OBC-Dev/release` (`OBC`). Keep that folder: its cargo cache makes a small release fast. Velm is
   built again only when its pinned commit or the toolchain changes.

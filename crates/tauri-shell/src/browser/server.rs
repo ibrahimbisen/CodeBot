@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use codebot_app_services::{AppServices, LocalServerChild};
 use codebot_browser::app::inputs::ViewTarget;
-use codebot_browser::app::{AppConfig, AppShell, BoxFuture, ThreadChat, WindowMetrics};
+use codebot_browser::app::{AppConfig, AppShell, BoxFuture, FilePick, ThreadChat, WindowMetrics};
 use codebot_browser::screencast::Frame;
 use codebot_core::channels::host::BrowserChanged;
 use serde_json::Value;
@@ -37,7 +37,7 @@ impl AppShell for Side {
 
     fn live_frame(&self, _owner: &str, _tab_id: &str, _sequence: u64, _frame: Arc<Frame>) {}
 
-    fn pick_files(&self, _owner: &str, _multiple: bool) -> BoxFuture<Option<Vec<String>>> {
+    fn pick_files(&self, _owner: &str, _pick: FilePick) -> BoxFuture<Option<Vec<String>>> {
         Box::pin(async { None })
     }
 

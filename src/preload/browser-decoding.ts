@@ -281,6 +281,7 @@ export function decodeBrowserTeachSteps(value: unknown): BrowserTeachStep[] {
 
 function browserTab(tab: DynamicRecord): BrowserTab {
   const {
+    icon,
     environment,
     recording,
     diagnosticErrorCount,
@@ -297,6 +298,7 @@ function browserTab(tab: DynamicRecord): BrowserTab {
     userOpened,
     hosted,
   } = tab;
+  if (icon !== undefined && !(isString(icon) && icon.startsWith("data:image/"))) throw new Error("Invalid icon.");
   if (lastUsedAt !== undefined && !isNumber(lastUsedAt)) throw new Error("Invalid lastUsedAt.");
   if (recording !== undefined && !isBoolean(recording)) throw new Error("Invalid recording.");
   if (canGoBack !== undefined && !isBoolean(canGoBack)) throw new Error("Invalid canGoBack.");
@@ -312,6 +314,7 @@ function browserTab(tab: DynamicRecord): BrowserTab {
     loading: requiredBoolean(tab, "loading"),
     ownerThreadId: nullableString(tab, "ownerThreadId"),
     ownerAgentId: nullableString(tab, "ownerAgentId"),
+    ...(icon === undefined ? {} : { icon }),
     ...(environment === undefined ? {} : { environment: browserEnvironment(environment) }),
     ...(recording === undefined ? {} : { recording }),
     ...(diagnosticErrorCount === undefined ? {} : { diagnosticErrorCount }),

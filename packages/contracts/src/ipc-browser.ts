@@ -6,6 +6,7 @@ export interface BrowserTab {
   id: string;
   title: string;
   url: string;
+  icon?: string;
   loading: boolean;
   ownerThreadId: string | null;
   ownerAgentId: string | null;

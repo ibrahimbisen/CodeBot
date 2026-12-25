@@ -211,6 +211,30 @@ function countMountedDialog() {
   });
 }
 
+function windowOpener(): HTMLElement | null {
+  let opener = focusedElement();
+  let menu = opener?.closest('[role="menu"]');
+  while (menu) {
+    opener = document.getElementById(menu.getAttribute("aria-labelledby") ?? "");
+    if (!opener || menu.contains(opener)) return null;
+    menu = opener.closest('[role="menu"]');
+  }
+  return opener;
+}
+
+function returnFocusToOpener(upstream: () => ((event: Event) => void) | undefined): (event: Event) => void {
+  const context = DialogPrimitive.useDialogContext();
+  const opener = windowOpener();
+  return (event) => {
+    upstream()?.(event);
+    if (event.defaultPrevented || context.triggerRef() || !opener?.isConnected) return;
+    const active = focusedElement();
+    const content = event.currentTarget;
+    if (active && !(content instanceof Element && content.contains(active))) return;
+    opener.focus({ preventScroll: true });
+  };
+}
+
 export const Dialog: DialogApi = {
   Root: (props) => <DialogPrimitive.Root {...props} onOpenChange={focusRestoreHandler(() => props.onOpenChange)} />,
   Portal: (props) => <DialogPrimitive.Portal {...props} />,
@@ -219,10 +243,12 @@ export const Dialog: DialogApi = {
   Content: (props) => {
     countMountedDialog();
     const context = DialogPrimitive.useDialogContext();
+    const returnFocus = returnFocusToOpener(() => props.onCloseAutoFocus);
     return (
       <DialogPrimitive.Content
         {...props}
         class={withBaseClass("ui-dialog-content", props.class)}
+        onCloseAutoFocus={returnFocus}
         onEscapeKeyDown={(event) => {
           props.onEscapeKeyDown?.(event);
           if (event.defaultPrevented && escapeFromTabList(event)) context.close();
@@ -262,7 +288,14 @@ export const AlertDialog: AlertDialogApi = {
   ),
   Content: (props) => {
     countMountedDialog();
-    return <AlertDialogPrimitive.Content {...props} class={withBaseClass("ui-dialog-content", props.class)} />;
+    const returnFocus = returnFocusToOpener(() => props.onCloseAutoFocus);
+    return (
+      <AlertDialogPrimitive.Content
+        {...props}
+        class={withBaseClass("ui-dialog-content", props.class)}
+        onCloseAutoFocus={returnFocus}
+      />
+    );
   },
   Title: (props) => <AlertDialogPrimitive.Title {...props} />,
   Description: (props) => <AlertDialogPrimitive.Description {...props} />,

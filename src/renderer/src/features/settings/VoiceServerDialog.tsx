@@ -15,6 +15,7 @@ import {
   Button,
   Dialog,
   Field,
+  focusFirstField,
   Heading,
   IconButton,
   Input,
@@ -299,7 +300,12 @@ export function VoiceServerDialog(props: VoiceServerDialogProps) {
     <Dialog.Root open onOpenChange={(next) => !next && props.onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay class="custom-provider-backdrop">
-          <Dialog.Content as="section" class="custom-provider-dialog voice-server-dialog" aria-busy={ariaBusy()}>
+          <Dialog.Content
+            as="section"
+            class="custom-provider-dialog voice-server-dialog"
+            aria-busy={ariaBusy()}
+            onOpenAutoFocus={focusFirstField}
+          >
             <Dialog.Title class="sr-only">{title}</Dialog.Title>
             <header class="custom-provider-header">
               <span class="custom-provider-mark" aria-hidden="true">

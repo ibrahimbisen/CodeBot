@@ -1,5 +1,17 @@
 import type { AvatarImageInput, CentralAuthUser } from "@codebot/contracts/ipc";
-import { Button, Dialog, Field, IconButton, ImageRemoveButton, Input, Pencil, Text, UserAvatar, X } from "@codebot/ui";
+import {
+  Button,
+  Dialog,
+  Field,
+  focusFirstField,
+  IconButton,
+  ImageRemoveButton,
+  Input,
+  Pencil,
+  Text,
+  UserAvatar,
+  X,
+} from "@codebot/ui";
 import { createSignal, Show } from "solid-js";
 import { useText } from "../../text";
 import { blobDataUrl } from "./ProfileShareDialog";
@@ -20,7 +32,11 @@ export function ProfileEditDialog(props: {
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay class="ui-confirm-dialog-overlay">
-          <Dialog.Content as="section" class="ui-dialog-content profile-dialog profile-edit">
+          <Dialog.Content
+            as="section"
+            class="ui-dialog-content profile-dialog profile-edit"
+            onOpenAutoFocus={focusFirstField}
+          >
             <ProfileEditForm store={props.store} account={props.account} onClose={() => props.onOpenChange(false)} />
           </Dialog.Content>
         </Dialog.Overlay>

@@ -383,6 +383,10 @@
   padding-inline: var(--crm-field-inset);
 }
 
+.crm-field-error {
+  padding: var(--codebot-space-1) calc(var(--crm-field-inset) + 1px);
+}
+
 .crm-inline.ui-button {
   width: 100%;
   height: var(--crm-field-height);
@@ -493,6 +497,10 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--codebot-space-3);
+}
+
+.crm-form-grid > .ui-field {
+  align-content: start;
 }
 
 .crm-wide {

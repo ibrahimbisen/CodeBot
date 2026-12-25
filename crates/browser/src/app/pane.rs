@@ -61,6 +61,23 @@ fn screencast_params(host_tab_id: &str, (width, height): (f64, f64)) -> Value {
     json!({"tabId": host_tab_id, "quality": 70, "maxWidth": js_json(width), "maxHeight": js_json(height)})
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilePick {
+    File,
+    Files,
+    Folder,
+}
+
+impl FilePick {
+    fn of(chooser: &Value) -> Self {
+        match (&chooser["folder"], &chooser["multiple"]) {
+            (Value::Bool(true), _) => Self::Folder,
+            (_, Value::Bool(true)) => Self::Files,
+            _ => Self::File,
+        }
+    }
+}
+
 /// What the app does for the pane.
 pub trait PaneHooks: Send + Sync + 'static {
     /// A `BrowserLiveViewEvent` other than a frame, for the window `owner`.
@@ -74,7 +91,7 @@ pub trait PaneHooks: Send + Sync + 'static {
     /// A page dialog's text before it is shown (card numbers and secrets hidden, at most 2000 characters).
     fn dialog_text(&self, tab_id: &str, text: &str) -> std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send>>;
     /// The app's file picker for a file input; `None`: cancelled.
-    fn pick_files(&self, owner: &str, multiple: bool, accept: &str) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Vec<String>>> + Send>>;
+    fn pick_files(&self, owner: &str, pick: FilePick) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Vec<String>>> + Send>>;
     fn error(&self, what: &str, error: &str);
 }
 
@@ -533,7 +550,7 @@ impl Pane {
         self.rt.spawn(async move {
             let Some(pane) = me.upgrade() else { return };
             let paths = match owner {
-                Some(owner) => pane.hooks.pick_files(&owner, chooser["multiple"] == json!(true), chooser["accept"].as_str().unwrap_or("")).await,
+                Some(owner) => pane.hooks.pick_files(&owner, FilePick::of(&chooser)).await,
                 None => None,
             };
             let answer = json!({"tabId": host_tab_id, "session": chooser["session"], "input": chooser["input"], "paths": paths.unwrap_or_default()});

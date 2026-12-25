@@ -64,7 +64,7 @@ async fn at(tab: &Tab, x: f64, y: f64) -> Value {
 async fn chooser(events: &mut Receiver<BrowserEvent>) -> Option<(String, String, bool, String)> {
     let next = async {
         loop {
-            if let BrowserEvent::FileChooser { session, input, multiple, accept, .. } = events.recv().await.unwrap() {
+            if let BrowserEvent::FileChooser { session, input, multiple, folder: false, accept, .. } = events.recv().await.unwrap() {
                 return (session, input, multiple, accept);
             }
         }

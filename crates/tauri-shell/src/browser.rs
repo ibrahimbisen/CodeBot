@@ -10,13 +10,13 @@
 //! events. A window without that channel gets the other events as app events.
 use std::collections::HashSet;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use codebot_browser::app::inputs::{self, Bounds, ViewTarget};
 use codebot_browser::app::text::{AppError, AppResult};
-use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ControlHolder, ThreadChat, WindowMetrics};
+use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ControlHolder, FilePick, ThreadChat, WindowMetrics};
 use codebot_browser::screencast::Frame;
 use codebot_core::channels::servers::{VIEW, VIEW_CLIPBOARD};
 use serde_json::{Value, json};
@@ -24,6 +24,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 use crate::features::window_state::{self, Rect, Screen};
+use crate::routes::text;
 use crate::{effects, shell};
 
 mod agents;
@@ -206,11 +207,12 @@ impl AppShell for Side {
         self.0.send(owner, live_view_message(&header, &frame.jpeg));
     }
 
-    fn pick_files(&self, owner: &str, multiple: bool) -> BoxFuture<Option<Vec<String>>> {
+    fn pick_files(&self, owner: &str, pick: FilePick) -> BoxFuture<Option<Vec<String>>> {
         use tauri_plugin_dialog::DialogExt;
         if shell::test_mode() {
             let mut paths = effects::test_open_paths(std::env::var_os(effects::TEST_OPEN_PATHS_ENV));
-            if !multiple {
+            paths.retain(|path| Path::new(path).is_dir() == (pick == FilePick::Folder));
+            if pick != FilePick::Files {
                 paths.truncate(1);
             }
             return Box::pin(async move { (!paths.is_empty()).then_some(paths) });
@@ -223,10 +225,12 @@ impl AppShell for Side {
         let paths = |files: Vec<tauri_plugin_dialog::FilePath>| -> Vec<String> {
             files.into_iter().filter_map(|file| file.into_path().ok()).map(|path| path.to_string_lossy().into_owned()).collect()
         };
-        if multiple {
-            dialog.pick_files(move |files| drop(tx.send(files.map(paths))));
-        } else {
-            dialog.pick_file(move |file| drop(tx.send(file.map(|file| paths(vec![file])))));
+        match pick {
+            FilePick::Files => dialog.pick_files(move |files| drop(tx.send(files.map(paths)))),
+            FilePick::File => dialog.pick_file(move |file| drop(tx.send(file.map(|file| paths(vec![file]))))),
+            FilePick::Folder => dialog
+                .set_title(text::CHOOSE_UPLOAD_FOLDER)
+                .pick_folder(move |folder| drop(tx.send(folder.map(|folder| paths(vec![folder]))))),
         }
         Box::pin(async move { rx.await.ok().flatten() })
     }
