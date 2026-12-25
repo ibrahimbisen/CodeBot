@@ -16,6 +16,7 @@
 //!
 //! Owner: AGENT-PROV.
 pub mod account_store;
+pub mod account_use;
 pub mod acp_client;
 pub mod acp_drivers;
 pub mod antigravity;
@@ -122,6 +123,9 @@ pub trait ProviderHooks: Send + Sync {
     }
     fn is_agent_busy(&self, _agent_id: &str) -> bool {
         false
+    }
+    fn agent_accounts(&self, _provider: &str) -> Vec<String> {
+        Vec::new()
     }
     fn is_provider_assigned(&self, _provider: &str) -> bool {
         false

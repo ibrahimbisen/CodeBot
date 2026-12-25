@@ -10,7 +10,7 @@ use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, Installed
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
 use codebot_agent_host::providers::failover::pick_ordered_account;
 use codebot_agent_host::providers::runtime::CliLookup;
-use codebot_agent_host::providers::service;
+use codebot_agent_host::providers::{account_use, service};
 use codebot_agent_host::providers::{BoxFuture, ClientFactory, ProviderContext};
 use codebot_agent_host::{AgentHost, AgentHostConfig};
 use codebot_app_services::AppServices;
@@ -58,6 +58,9 @@ struct Provider {
     background: AtomicBool,
     /// The sessions that the app closed.
     released: Mutex<Vec<String>>,
+    held: Mutex<HashSet<String>>,
+    busy_threads: Mutex<HashSet<String>>,
+    threads: Mutex<Vec<String>>,
 }
 
 struct FakeCodex {
@@ -75,12 +78,17 @@ impl FakeCodex {
         let limit = lock(&self.provider.limited).get(&account).copied();
         let works_first = lock(&self.provider.works_first).contains(&account);
         let expired = lock(&self.provider.expired).contains(&account);
+        let provider = Arc::clone(&self.provider);
+        let thread_id = thread.as_str().unwrap_or_default().to_string();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
             let note = |method: &str, params: Value| {
                 let _ = sender.send(RuntimeEvent::Notification { method: method.into(), params });
             };
             note("turn/started", json!({ "threadId": thread, "turn": { "id": turn } }));
+            while lock(&provider.held).contains(&thread_id) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
             if expired {
                 let message = "Your ChatGPT sign-in expired. Sign in again to continue.";
                 note("error", json!({ "threadId": thread, "turnId": turn, "message": message, "causeCode": "authentication" }));
@@ -143,14 +151,15 @@ impl RuntimeClient for FakeCodex {
             "turn/start" => {
                 let turn = format!("turn_{}", self.provider.next.fetch_add(1, Ordering::SeqCst));
                 lock(&self.provider.turns).push(self.account.clone());
+                lock(&self.provider.threads).push(params["threadId"].as_str().unwrap_or_default().to_string());
                 self.run_turn(params["threadId"].clone(), turn.clone());
                 json!({ "turn": { "id": turn, "status": "inProgress" } })
             }
             _ => json!({}),
         })
     }
-    async fn holds_background_work(&self, _thread_id: &str) -> Result<bool, ClientFailure> {
-        Ok(self.provider.background.load(Ordering::SeqCst))
+    async fn holds_background_work(&self, thread_id: &str) -> Result<bool, ClientFailure> {
+        Ok(self.provider.background.load(Ordering::SeqCst) || lock(&self.provider.busy_threads).contains(thread_id))
     }
     async fn release_thread(&self, thread_id: &str, _resumes: bool) -> Result<(), ClientFailure> {
         lock(&self.provider.released).push(thread_id.to_string());
@@ -821,4 +830,184 @@ fn all_used_up_tries_the_account_in_use_and_a_reset_returns_to_the_first() {
     assert_eq!(pick(0.0, false).as_deref(), Some("b"));
     assert_eq!(pick(0.0, true), None);
     assert_eq!(pick(SOON_RESET + 1.0, false).as_deref(), Some("a"));
+}
+
+impl World {
+    fn account_use(&self) -> Value {
+        self.row()["accountUse"].clone()
+    }
+
+    fn waiting(&self) -> Vec<String> {
+        let mut ids: Vec<String> = serde_json::from_value(self.account_use()["waiting"].clone()).unwrap_or_default();
+        ids.sort();
+        ids
+    }
+
+    fn account_of(&self, agent: &str) -> String {
+        let stored = self.host.store().expect("the store").get(agent).expect("the agent");
+        stored.get("providerAccountId").and_then(Value::as_str).unwrap_or("default").to_string()
+    }
+
+    async fn use_account(&self, account: &str, accept_cost: bool) -> Result<(), String> {
+        account_use::use_provider_account(&self.host, "codex", account, accept_cost)
+            .await
+            .map(drop)
+            .map_err(|error| error.message)
+    }
+
+    async fn thread_of(&mut self, agent: &str) -> String {
+        let before = lock(&self.provider.threads).len();
+        self.send(agent, &format!("thread-{before}")).await;
+        wait("the turn starts", || lock(&self.provider.threads).len() > before).await;
+        self.idle(agent).await;
+        lock(&self.provider.threads)[before].clone()
+    }
+}
+
+fn sorted(ids: &[&String]) -> Vec<String> {
+    let mut ids: Vec<String> = ids.iter().map(|id| (*id).clone()).collect();
+    ids.sort();
+    ids
+}
+
+async fn three_agents_on_default(world: &mut World) -> ([String; 3], [String; 3]) {
+    let agents = [world.agent().await, world.agent().await, world.agent().await];
+    let mut threads = Vec::new();
+    for agent in &agents {
+        threads.push(world.thread_of(agent).await);
+    }
+    lock(&world.provider.turns).clear();
+    (agents, threads.try_into().expect("three threads"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn all_agents_move_to_the_chosen_account_and_busy_ones_when_their_work_ends() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = open(folder.path());
+    world.start().await;
+    let second = world.add().await;
+    let ([idle, working, background], [_, working_thread, background_thread]) = three_agents_on_default(&mut world).await;
+    assert_eq!(world.account_use()["inUse"], json!("default"));
+
+    lock(&world.provider.held).insert(working_thread.clone());
+    world.send(&working, "long").await;
+    wait("the long turn starts", || lock(&world.provider.turns).len() == 1).await;
+    lock(&world.provider.busy_threads).insert(background_thread.clone());
+
+    world.use_account(&second, false).await.expect("the account is used");
+    assert_eq!(world.account_of(&idle), second);
+    assert_eq!(world.account_of(&working), "default");
+    assert_eq!(world.account_of(&background), "default");
+    assert_eq!(world.waiting(), sorted(&[&working, &background]));
+    assert_eq!(world.account_use()["inUse"], json!(second));
+    assert_eq!(world.account_use()["moved"], json!(3));
+    assert_eq!(world.pool()["order"], json!([second, "default"]));
+    assert!(lock(&world.provider.released).is_empty(), "no session with work was closed");
+
+    world.send(&idle, "after").await;
+    wait("the idle agent answers", || lock(&world.provider.turns).len() == 2).await;
+    assert_eq!(lock(&world.provider.turns)[1], second);
+    world.idle(&idle).await;
+
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(world.account_of(&working), "default", "a turn keeps its account");
+    lock(&world.provider.held).clear();
+    world.idle(&working).await;
+    world.send(&working, "next").await;
+    wait("the next message runs on the new account", || lock(&world.provider.turns).len() == 3).await;
+    assert_eq!(lock(&world.provider.turns)[2], second);
+    world.idle(&working).await;
+
+    world.send(&background, "meanwhile").await;
+    wait("the agent with background work answers", || lock(&world.provider.turns).len() == 4).await;
+    assert_eq!(lock(&world.provider.turns)[3], "default", "background work keeps the old session");
+    world.idle(&background).await;
+    assert_eq!(world.waiting(), vec![background.clone()]);
+    assert!(lock(&world.provider.released).is_empty());
+
+    lock(&world.provider.busy_threads).clear();
+    wait("the last agent changes", || world.waiting().is_empty()).await;
+    assert_eq!(world.account_of(&background), second);
+    world.send(&background, "later").await;
+    wait("it answers", || lock(&world.provider.turns).len() == 5).await;
+    assert_eq!(lock(&world.provider.turns)[4], second);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_change_survives_a_restart_and_another_choice_replaces_it() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = open(folder.path());
+    world.start().await;
+    let second = world.add().await;
+    let ([first, deleted, kept], [first_thread, deleted_thread, kept_thread]) = three_agents_on_default(&mut world).await;
+    lock(&world.provider.busy_threads).extend([first_thread.clone(), deleted_thread, kept_thread]);
+
+    world.use_account(&second, false).await.expect("the account is used");
+    assert_eq!(world.waiting(), sorted(&[&first, &deleted, &kept]));
+
+    world.use_account("default", false).await.expect("the choice is taken back");
+    assert!(world.waiting().is_empty(), "nobody has to change back");
+
+    world.use_account(&second, false).await.expect("the account is used again");
+    world.client.call("agent:delete", json!(deleted)).await;
+    wait("a deleted agent is not waited for", || world.waiting() == sorted(&[&first, &kept])).await;
+
+    let file = folder.path().join("userData").join("codebot-provider-accounts-v1.json");
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(file).expect("the file")).expect("JSON");
+    let waiting: Vec<&String> = saved["uses"]["codex"]["waiting"].as_object().expect("saved").keys().collect();
+    assert_eq!(waiting.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_account_at_its_limit_signed_out_or_billed_per_request_is_not_taken_at_once() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = open(folder.path());
+    lock(&world.provider.keys).insert("default".into());
+    world.start().await;
+    let second = world.add().await;
+    let third = world.add().await;
+    lock(&world.provider.readings).insert(second.clone(), (100.0, LATE_RESET));
+    let changed = second.clone();
+    world.host.run(move |host| async move { host.providers().provider_instance_changed("codex", &changed) }).await.expect("check");
+    wait("the account is read again", || {
+        world.accounts().iter().any(|(id, state)| *id == second && state == "connected")
+    })
+    .await;
+    world.host.run(|host| async move { host.providers().read_pool_usage("codex").await }).await.expect("usage");
+
+    let refused = world.use_account(&second, false).await.expect_err("at its limit");
+    assert!(refused.contains("usage limit"), "{refused}");
+    let blocked = world.account_use()["blocked"].clone();
+    assert_eq!(blocked, json!([{ "accountId": second, "reason": "limit", "resetsAt": LATE_RESET }]));
+
+    let refused = world.use_account("default", false).await.expect_err("it costs money");
+    assert!(refused.contains("costs money"), "{refused}");
+    assert_eq!(world.account_use()["paid"], json!(["default"]));
+    world.use_account("default", true).await.expect("the person agreed");
+    assert_eq!(world.account_use()["paid"], json!([]));
+    assert_eq!(world.pool()["order"][0], json!("default"));
+    let _ = third;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_a_pool_the_agents_and_new_ones_use_the_chosen_account() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = open(folder.path());
+    world.start().await;
+    let second = world.add().await;
+    world.set(false, &[], None).await;
+    let agent = world.agent().await;
+
+    world.use_account(&second, false).await.expect("the account is used");
+    assert_eq!(world.account_of(&agent), second);
+    assert_eq!(world.pool(), Value::Null, "the pool stays off");
+    assert_eq!(world.account_use()["inUse"], json!(second));
+
+    world.send(&agent, "one").await;
+    assert_eq!(world.answered(&agent, 1).await, vec![second.clone()]);
+
+    let new = world.make_agent().await;
+    wait("the new agent answers", || lock(&world.provider.turns).len() == 2).await;
+    assert_eq!(world.account_of(&new), second);
+    assert_eq!(lock(&world.provider.turns)[1], second);
 }

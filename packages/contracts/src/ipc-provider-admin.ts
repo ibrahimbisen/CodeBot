@@ -9,6 +9,7 @@ import {
   isProviderAccountId,
   isProviderAccountPool,
   isProviderAccountStatus,
+  isProviderAccountUse,
   MAX_PROVIDER_ACCOUNTS,
   PROVIDER_USAGE_RESET_OUTCOMES,
   type ProviderAccountCodeLoginStart,
@@ -146,6 +147,17 @@ export function decodeHostProviderAccountPools(value: unknown): NonNullable<Host
     };
     if (!isProviderAccountPool(pool)) throw invalid();
     return isAgentProvider(row.provider) ? [{ provider: row.provider, pool }] : [];
+  });
+}
+
+export function decodeHostProviderAccountUses(value: unknown): NonNullable<HostProviderAccounts["uses"]> {
+  const invalid = () => new Error("Invalid accounts in use.");
+  if (!isDynamicRecord(value) || !Array.isArray(value.uses)) throw invalid();
+  return value.uses.flatMap((row: unknown) => {
+    if (!isDynamicRecord(row)) throw invalid();
+    const { provider, ...use } = row;
+    if (!isProviderAccountUse(use)) throw invalid();
+    return isAgentProvider(provider) ? [{ provider, use }] : [];
   });
 }
 

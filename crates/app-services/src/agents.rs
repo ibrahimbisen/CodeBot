@@ -394,6 +394,10 @@ pub trait AgentService: Send + Sync {
         not_ready()
     }
 
+    async fn use_provider_account(&self, provider: &str, account_id: &str, accept_cost: bool) -> Result<Value, ServiceError> {
+        not_ready()
+    }
+
     /// `setLiveVoiceAccount(accountId: string | null): AgentStatus`.
     async fn set_live_voice_account(&self, account_id: Option<&str>) -> Result<Value, ServiceError> {
         not_ready()

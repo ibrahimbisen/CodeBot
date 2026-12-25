@@ -166,6 +166,9 @@ export function providerIpcHandlers({
       setProviderAccountPool: payloadHandler(parseSetProviderAccountPoolInput, ({ provider, enabled, leftOut }) =>
         runCauseEffect(service.setProviderAccountPool(provider, enabled, leftOut)),
       ),
+      useProviderAccount: payloadHandler(parseRemoveProviderAccountInput, () =>
+        Promise.reject(new Error(sourceText("error.team.providersUnsupported"))),
+      ),
       setLiveVoiceAccount: payloadHandler(parseSetLiveVoiceAccountInput, ({ accountId }) =>
         runCauseEffect(service.setLiveVoiceAccount(accountId)),
       ),

@@ -212,6 +212,8 @@
     "/v1/admin/providers/accounts/models": "admin",
     "/v1/admin/providers/accounts/pool": "admin",
     "/v1/admin/providers/accounts/pool/update": "admin",
+    "/v1/admin/providers/accounts/use": "admin",
+    "/v1/admin/providers/accounts/use/update": "admin",
     "/v1/admin/providers/accounts/remove": "admin",
     "/v1/admin/providers/accounts/rename": "admin",
     "/v1/admin/providers/accounts/sign-in/cancel": "admin",

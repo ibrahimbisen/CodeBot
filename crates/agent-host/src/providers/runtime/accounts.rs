@@ -1,7 +1,7 @@
 use super::sign_in::{self as si, CliProcess, CodeFlow, LoginChild, OpenPage, PasteInput};
 use super::usage::{limit_for_model, names_models, no_limits, read_rate_limits, usage_of_client};
 use super::*;
-use crate::providers::account_store::{AccountPool, AccountStore, DEFAULT_ACCOUNT, MAX_PROVIDER_ACCOUNTS, PoolOrder, StoredAccount};
+use crate::providers::account_store::{AccountPool, AccountStore, AccountUse, DEFAULT_ACCOUNT, MAX_PROVIDER_ACCOUNTS, PoolOrder, StoredAccount};
 use crate::providers::failover::CLAUDE_API_KEY_ACCOUNT_ID;
 use crate::providers::person_accounts::owned_by_person;
 use std::path::PathBuf;
@@ -706,6 +706,120 @@ impl ProviderRuntime {
             value["ask"] = json!(true);
         }
         Some(value)
+    }
+
+    pub fn account_use(&self, provider: &str) -> Option<AccountUse> {
+        self.account_store()?.account_use(provider)
+    }
+
+    pub fn account_uses(&self) -> Vec<(String, AccountUse)> {
+        self.account_store().map(|store| store.account_uses()).unwrap_or_default()
+    }
+
+    pub fn set_account_use(&self, provider: &str, value: Option<AccountUse>) {
+        let Some(store) = self.account_store() else { return };
+        if store.account_use(provider) == value {
+            return;
+        }
+        if let Err(message) = store.set_account_use(provider, value) {
+            tracing::warn!(provider, message = message.as_str(), "Could not save the account in use.");
+        }
+        self.touch_status();
+    }
+
+    pub fn account_needs_cost_consent(&self, provider: &str, account_id: &str) -> bool {
+        if provider == "claude" && account_id == CLAUDE_API_KEY_ACCOUNT_ID {
+            return true;
+        }
+        let pool = self.account_store().and_then(|store| store.pool(provider)).unwrap_or_default();
+        !pool.paid_in.is_some_and(|paid_in| paid_in.iter().any(|id| id == account_id))
+            && self.paid_accounts(provider).iter().any(|id| id == account_id)
+    }
+
+    fn account_reading(&self, provider: &str, account_id: &str) -> Option<Value> {
+        if account_id == DEFAULT_ACCOUNT { self.kept_own_usage(provider) } else { self.kept_account_usage(account_id) }
+    }
+
+    pub fn account_block(&self, provider: &str, account_id: &str) -> Option<(&'static str, Option<f64>)> {
+        if provider == "claude" && account_id == CLAUDE_API_KEY_ACCOUNT_ID {
+            return None;
+        }
+        if account_id != DEFAULT_ACCOUNT {
+            match self.accounts.state_of(account_id).map(|known| known.state) {
+                Some("connected") => {}
+                Some("signed-out") => return Some(("signed-out", None)),
+                _ => return Some(("not-ready", None)),
+            }
+        }
+        let now = codebot_db::schema::now_millis() as f64 / 1000.0;
+        let reading = self.account_reading(provider, account_id);
+        crate::providers::failover::used_up_until(provider, None, &reading, now)
+            .map(|resets| ("limit", Some(resets).filter(|resets| resets.is_finite())))
+    }
+
+    pub fn use_account_in_pool(&self, provider: &str, account_id: &str) -> Result<(), ProviderError> {
+        let store = self.require_accounts(provider)?;
+        if key_support(provider).is_some() || (provider == "claude" && account_id == CLAUDE_API_KEY_ACCOUNT_ID) {
+            return Ok(());
+        }
+        let Some(mut pool) = store.pool(provider) else { return Ok(()) };
+        pool.left_out.retain(|id| id != account_id);
+        if self.paid_accounts(provider).iter().any(|id| id == account_id) {
+            pool.paid_in.get_or_insert_default().push(account_id.to_string());
+        }
+        store.set_pool(provider, Some(pool)).map_err(failure)?;
+        let mut order = self.complete_order(provider, &store.pool_order(provider).order);
+        order.retain(|id| id != account_id);
+        order.insert(0, account_id.to_string());
+        store.set_pool_order(provider, PoolOrder { order, ask: false }).map_err(failure)?;
+        self.set_pool_in_use(provider, Some(account_id));
+        Ok(())
+    }
+
+    pub(super) fn account_use_value(&self, provider: &str) -> Option<Value> {
+        if !self.accounts_supported(provider) {
+            return None;
+        }
+        let store = self.account_store()?;
+        let added: Vec<String> = store
+            .list(Some(provider))
+            .into_iter()
+            .filter(|account| !owned_by_person(&account.id) && !(is_key_account(account) && self.own_sign_in_uses_key(provider)))
+            .map(|account| account.id)
+            .collect();
+        if added.is_empty() {
+            return None;
+        }
+        let ids: Vec<String> = std::iter::once(DEFAULT_ACCOUNT.to_string()).chain(added).collect();
+        let used = store.account_use(provider);
+        let agents = self.hooks().agent_accounts(provider);
+        let shared = agents.first().filter(|first| agents.iter().all(|account| account == *first)).cloned();
+        let pooled = store.pool(provider).is_some() && key_support(provider).is_none();
+        let waiting: Vec<String> = used.as_ref().map(|used| used.waiting.keys().cloned().collect()).unwrap_or_default();
+        let in_use = match &used {
+            Some(used) if !used.waiting.is_empty() => Some(used.account.clone()),
+            _ if pooled && !shared.as_ref().is_some_and(|account| self.account_needs_cost_consent(provider, account)) => {
+                self.pool_in_use(provider)
+            }
+            _ if agents.is_empty() => Some(used.as_ref().map_or_else(|| DEFAULT_ACCOUNT.to_string(), |used| used.account.clone())),
+            _ => shared,
+        };
+        let blocked: Vec<Value> = ids
+            .iter()
+            .filter_map(|id| {
+                let (reason, resets) = self.account_block(provider, id)?;
+                Some(json!({ "accountId": id, "reason": reason, "resetsAt": resets }))
+            })
+            .collect();
+        let paid: Vec<&String> = ids.iter().filter(|id| self.account_needs_cost_consent(provider, id)).collect();
+        Some(json!({
+            "inUse": in_use,
+            "waiting": waiting,
+            "blocked": blocked,
+            "paid": paid,
+            "moved": used.as_ref().map_or(0, |used| used.moved),
+            "fixed": used.as_ref().map_or(0, |used| used.fixed),
+        }))
     }
 
     /// The accounts that the pool may use one after another: the computer's own sign-in (`default`), then the added

@@ -384,7 +384,7 @@ fn windows_for(reading: &Value, model: Option<&str>) -> Vec<Value> {
 /// When the last used-up window of the reading starts new (seconds); `None` while nothing in it is used up. A limit
 /// counts as used up at 100%: the turn that hits it goes on with the next account. A provider whose limit errors are
 /// not always recognized keeps the room of the rule without an order, so that no turn ends there.
-fn used_up_until(provider: &str, model: Option<&str>, reading: &Option<Value>, now: f64) -> Option<f64> {
+pub(crate) fn used_up_until(provider: &str, model: Option<&str>, reading: &Option<Value>, now: f64) -> Option<f64> {
     let reading = reading.as_ref()?;
     windows_for(reading, model)
         .iter()

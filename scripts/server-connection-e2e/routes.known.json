@@ -209,6 +209,8 @@
   "/v1/admin/providers/accounts/models": "read",
   "/v1/admin/providers/accounts/pool": "read",
   "/v1/admin/providers/accounts/pool/update": "write",
+  "/v1/admin/providers/accounts/use": "read",
+  "/v1/admin/providers/accounts/use/update": "write",
   "/v1/admin/providers/accounts/remove": "write",
   "/v1/admin/providers/accounts/rename": "write",
   "/v1/admin/providers/accounts/sign-in/cancel": "write",

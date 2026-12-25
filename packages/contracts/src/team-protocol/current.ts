@@ -197,6 +197,7 @@ import { PROVIDER_ACCOUNT_ORDER_CAPABILITY, PROVIDER_ACCOUNT_POOL_CAPABILITY } f
 import { PROVIDER_ACCOUNT_RELAY_CAPABILITY } from "./provider-account-relay-v1";
 import { PROVIDER_ACCOUNT_RELAY_V2_CAPABILITY } from "./provider-account-relay-v2";
 import { PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY } from "./provider-account-usage-details-v1";
+import { PROVIDER_ACCOUNT_USE_CAPABILITY } from "./provider-account-use-v1";
 import { PROVIDER_ACCOUNTS_CAPABILITY } from "./provider-accounts-v1";
 import { PROVIDER_DEFAULT_CAPABILITY } from "./provider-default-v1";
 import { PROVIDER_DETECTION_CAPABILITY } from "./provider-detection-v1";
@@ -970,6 +971,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [PROVIDER_ACCOUNT_ORDER_CAPABILITY, V10],
   [CHAT_REWIND_CAPABILITY, V10],
   [BROWSER_VIEW_FILES_CAPABILITY, V10],
+  [PROVIDER_ACCOUNT_USE_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

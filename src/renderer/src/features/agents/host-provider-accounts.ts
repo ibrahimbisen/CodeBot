@@ -13,18 +13,21 @@ export function withHostAccounts(status: AgentStatus, host: HostProviderAccounts
   if (!host || !status.providers) return status;
   const accounts = new Map(host.providers.map((row) => [row.provider, row.accounts]));
   const pools = new Map(host.pools?.map((row) => [row.provider, row.pool]));
+  const uses = new Map(host.uses?.map((row) => [row.provider, row.use]));
   return {
     ...status,
     providers: status.providers.map((row) => {
       const rows = accounts.get(row.id);
       if (!rows) return row;
-      const { accountPool: _released, liveVoiceAccount: _voice, ...rest } = row;
+      const { accountPool: _released, accountUse: _use, liveVoiceAccount: _voice, ...rest } = row;
       const pool = pools.get(row.id);
+      const use = uses.get(row.id);
       const liveVoiceAccount = row.id === "codex" ? host.liveVoiceAccount : null;
       return {
         ...rest,
         accounts: rows,
         ...(pool ? { accountPool: pool } : {}),
+        ...(use ? { accountUse: use } : {}),
         ...(liveVoiceAccount ? { liveVoiceAccount } : {}),
       };
     }),

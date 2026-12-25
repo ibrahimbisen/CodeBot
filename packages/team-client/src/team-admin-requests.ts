@@ -95,6 +95,7 @@ import {
   decodeHostProviderAccountPools,
   decodeHostProviderAccounts,
   decodeHostProviderAccountUsage,
+  decodeHostProviderAccountUses,
   decodeHostReleaseStatus,
   decodeHostSignalHomeSettings,
   decodeHostSkillLearning,
@@ -267,6 +268,7 @@ import {
   type UpdateCustomProviderInput,
   type UpdateHostIdentityInput,
   type UpdateRestartMode,
+  type UseProviderAccountInput,
   type VaultHostImportResult,
   type VaultSaveInput,
   type VaultState,
@@ -391,6 +393,7 @@ import type {
   ProviderAccountRelay,
   ProviderAccountRelayProvider,
 } from "@codebot/contracts/team-protocol/provider-account-relays";
+import { PROVIDER_ACCOUNT_USE_ROUTES } from "@codebot/contracts/team-protocol/provider-account-use-v1";
 import { PROVIDER_ACCOUNTS_ROUTES } from "@codebot/contracts/team-protocol/provider-accounts-v1";
 import { PROVIDER_DEFAULT_ROUTES } from "@codebot/contracts/team-protocol/provider-default-v1";
 import {
@@ -1561,8 +1564,9 @@ export function listProviderAccountsWithModels(
   withModels: boolean,
   withPools: boolean,
   withLiveVoice = false,
+  withUses = false,
 ): Effect.Effect<HostProviderAccounts, TeamAdminRequestError> {
-  if (!withModels && !withPools && !withLiveVoice) return listProviderAccounts(request);
+  if (!withModels && !withPools && !withLiveVoice && !withUses) return listProviderAccounts(request);
   return Effect.all(
     [
       listProviderAccounts(request),
@@ -1582,12 +1586,18 @@ export function listProviderAccountsWithModels(
             Effect.orElseSucceed(() => null),
           )
         : Effect.succeed(null),
+      withUses
+        ? adminCall(() => request("POST", PROVIDER_ACCOUNT_USE_ROUTES.list, decodeHostProviderAccountUses, {})).pipe(
+            Effect.orElseSucceed(() => null),
+          )
+        : Effect.succeed(null),
     ],
     { concurrency: "unbounded" },
   ).pipe(
-    Effect.map(([accounts, models, pools, liveVoice]) => {
+    Effect.map(([accounts, models, pools, liveVoice, uses]) => {
       const withAccountModels = models ? withHostProviderAccountModels(accounts, models) : accounts;
-      const withPools = pools ? { ...withAccountModels, pools } : withAccountModels;
+      const pooled = pools ? { ...withAccountModels, pools } : withAccountModels;
+      const withPools = uses ? { ...pooled, uses } : pooled;
       return liveVoice ? { ...withPools, liveVoiceAccount: liveVoice.accountId } : withPools;
     }),
   );
@@ -1630,6 +1640,13 @@ export function cancelProviderAccountCodeLogin(
   input: RemoveProviderAccountInput,
 ): Effect.Effect<void, TeamAdminRequestError> {
   return adminCall(() => request("POST", PROVIDER_ACCOUNT_CODE_ROUTES.cancel, ignoreResponse, { ...input }));
+}
+
+export function useProviderAccount(
+  request: TeamApiRequest,
+  input: UseProviderAccountInput,
+): Effect.Effect<void, TeamAdminRequestError> {
+  return adminCall(() => request("POST", PROVIDER_ACCOUNT_USE_ROUTES.update, ignoreResponse, { ...input }));
 }
 
 export function setProviderAccountPool(

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Runs `work` on the agent thread of `host`.
-async fn on_agent_thread<T, F, Fut>(host: &AgentHost, work: F) -> AgentResult<T>
+pub(crate) async fn on_agent_thread<T, F, Fut>(host: &AgentHost, work: F) -> AgentResult<T>
 where
     T: Send + 'static,
     F: FnOnce(Arc<AgentHost>) -> Fut + Send + 'static,

@@ -38,6 +38,17 @@ pub struct PoolOrder {
     pub ask: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountUse {
+    pub account: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub waiting: BTreeMap<String, String>,
+    #[serde(default)]
+    pub moved: u32,
+    #[serde(default)]
+    pub fixed: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct AccountsFile {
     version: u8,
@@ -48,13 +59,15 @@ struct AccountsFile {
     pools: Option<BTreeMap<String, AccountPool>>,
     #[serde(rename = "poolOrders", default, skip_serializing_if = "BTreeMap::is_empty")]
     pool_orders: BTreeMap<String, PoolOrder>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    uses: BTreeMap<String, AccountUse>,
     #[serde(rename = "liveVoiceAccount", default, skip_serializing_if = "Option::is_none")]
     live_voice_account: Option<String>,
 }
 
 impl Default for AccountsFile {
     fn default() -> Self {
-        Self { version: 1, accounts: Vec::new(), default_labels: BTreeMap::new(), pools: None, pool_orders: BTreeMap::new(), live_voice_account: None }
+        Self { version: 1, accounts: Vec::new(), default_labels: BTreeMap::new(), pools: None, pool_orders: BTreeMap::new(), uses: BTreeMap::new(), live_voice_account: None }
     }
 }
 
@@ -111,6 +124,7 @@ fn valid(file: &AccountsFile) -> bool {
             })
         })
         && file.live_voice_account.as_deref().is_none_or(is_pool_account_id)
+        && file.uses.values().all(|used| is_pool_account_id(&used.account))
 }
 
 pub struct AccountStore {
@@ -166,6 +180,27 @@ impl AccountStore {
 
     pub fn pool_order(&self, provider: &str) -> PoolOrder {
         self.file().pool_orders.get(provider).cloned().unwrap_or_default()
+    }
+
+    pub fn account_use(&self, provider: &str) -> Option<AccountUse> {
+        self.file().uses.get(provider).cloned()
+    }
+
+    pub fn account_uses(&self) -> Vec<(String, AccountUse)> {
+        self.file().uses.iter().map(|(provider, used)| (provider.clone(), used.clone())).collect()
+    }
+
+    pub fn set_account_use(&self, provider: &str, value: Option<AccountUse>) -> Result<(), String> {
+        if self.account_use(provider) == value {
+            return Ok(());
+        }
+        self.change(|file| {
+            match value {
+                Some(value) => file.uses.insert(provider.to_string(), value),
+                None => file.uses.remove(provider),
+            };
+            Ok(())
+        })
     }
 
     pub fn live_voice_account(&self) -> Option<String> {
@@ -308,6 +343,7 @@ impl AccountStore {
             for saved in file.pool_orders.values_mut() {
                 saved.order.retain(|id| *id != account.id);
             }
+            file.uses.retain(|_, used| used.account != account.id);
             if file.live_voice_account.as_deref() == Some(account.id.as_str()) {
                 file.live_voice_account = None;
             }

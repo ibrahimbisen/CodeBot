@@ -325,6 +325,9 @@ pub async fn follow_usage_limit(host: &Arc<AgentHost>, agent_id: &str) -> bool {
 /// The drain hook `followUsageLimit(agentId)`: true when a follow-up took the agent's lane (it schedules the drain
 /// when it ends).
 pub fn follow_usage_limit_hook(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+    if crate::providers::account_use::switch_before_next_message(host, agent_id) {
+        return true;
+    }
     if start_pending_runtime(host, agent_id) {
         return true;
     }
@@ -561,6 +564,7 @@ fn clear_pending_runtime(host: &Arc<AgentHost>, agent_id: &str) {
 
 /// Registers the drain hooks of this module and sets the gate's `held` / `released` hooks.
 pub(super) fn install(host: &Arc<AgentHost>) {
+    crate::providers::account_use::install(host);
     let ports = host.ports();
     let scope = "drain";
     let weak = Arc::downgrade(host);
@@ -608,7 +612,7 @@ fn read_usage(host: &Arc<AgentHost>, limit: &LimitKey) -> BoxFuture<'static, Res
 // ---------- Seams: the parts that are not in the Rust host yet ----------
 
 /// `#endpoints.runExclusive(work)`.
-async fn run_exclusive<T>(host: &Arc<AgentHost>, work: impl std::future::Future<Output = T>) -> T {
+pub(crate) async fn run_exclusive<T>(host: &Arc<AgentHost>, work: impl std::future::Future<Output = T>) -> T {
     let _endpoints = host.endpoints_exclusive().await;
     work.await
 }

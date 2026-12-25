@@ -1239,6 +1239,10 @@ impl AgentService for AgentHost {
         Ok(crate::providers::service::set_provider_account_pool(self, provider, enabled, left_out, order).await?)
     }
 
+    async fn use_provider_account(&self, provider: &str, account_id: &str, accept_cost: bool) -> Result<Value, ServiceError> {
+        Ok(crate::providers::account_use::use_provider_account(self, provider, account_id, accept_cost).await?)
+    }
+
     async fn set_live_voice_account(&self, account_id: Option<&str>) -> Result<Value, ServiceError> {
         Ok(crate::providers::service::set_live_voice_account(self, account_id).await?)
     }

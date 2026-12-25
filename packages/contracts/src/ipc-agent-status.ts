@@ -42,6 +42,7 @@ export interface AgentProviderStatus {
   lastErrorAt?: number;
   accounts?: ProviderAccountStatus[];
   accountPool?: ProviderAccountPool;
+  accountUse?: ProviderAccountUse;
   liveVoiceAccount?: string;
   modelSource?: ProviderModelSource;
 }
@@ -111,6 +112,29 @@ export interface ProviderAccountPool {
   payPerUse?: string[];
 }
 
+export type ProviderAccountBlockReason = "limit" | "signed-out" | "not-ready";
+
+export interface ProviderAccountBlock {
+  accountId: string;
+  reason: ProviderAccountBlockReason;
+  resetsAt: number | null;
+}
+
+export interface ProviderAccountUse {
+  inUse: string | null;
+  waiting: string[];
+  blocked: ProviderAccountBlock[];
+  paid: string[];
+  moved: number;
+  fixed: number;
+}
+
+export interface UseProviderAccountInput {
+  provider: AgentProviderId;
+  accountId: string;
+  acceptCost?: boolean;
+}
+
 export const DEFAULT_PROVIDER_ACCOUNT_ID = "default";
 
 const PROVIDER_ACCOUNT_ID = /^(?:default|a[0-9a-f]{16})$/u;
@@ -173,8 +197,30 @@ function isAgentProviderStatus(value: unknown): value is AgentProviderStatus {
         value.accounts.length <= MAX_PROVIDER_ACCOUNTS &&
         value.accounts.every(isProviderAccountStatus))) &&
     (value.accountPool === undefined || isProviderAccountPool(value.accountPool)) &&
+    (value.accountUse === undefined || isProviderAccountUse(value.accountUse)) &&
     (value.liveVoiceAccount === undefined || isProviderAccountId(value.liveVoiceAccount)) &&
     (value.modelSource === undefined || isProviderModelSource(value.modelSource))
+  );
+}
+
+export function isProviderAccountUse(value: unknown): value is ProviderAccountUse {
+  return (
+    isDynamicRecord(value) &&
+    (value.inUse === null || isProviderAccountId(value.inUse)) &&
+    Array.isArray(value.waiting) &&
+    value.waiting.every((id) => typeof id === "string") &&
+    Array.isArray(value.blocked) &&
+    value.blocked.every(
+      (row) =>
+        isDynamicRecord(row) &&
+        isProviderAccountId(row.accountId) &&
+        (row.reason === "limit" || row.reason === "signed-out" || row.reason === "not-ready") &&
+        (row.resetsAt === null || typeof row.resetsAt === "number"),
+    ) &&
+    Array.isArray(value.paid) &&
+    value.paid.every(isProviderAccountId) &&
+    typeof value.moved === "number" &&
+    typeof value.fixed === "number"
   );
 }
 
@@ -433,6 +479,7 @@ export type ProviderUsageResetOutcome = (typeof PROVIDER_USAGE_RESET_OUTCOMES)[n
 export interface HostProviderAccounts {
   providers: { provider: AgentProviderId; accounts: ProviderAccountStatus[] }[];
   pools?: { provider: AgentProviderId; pool: ProviderAccountPool }[];
+  uses?: { provider: AgentProviderId; use: ProviderAccountUse }[];
   liveVoiceAccount?: string | null;
   agents: { agentId: string; accountId: string }[];
 }

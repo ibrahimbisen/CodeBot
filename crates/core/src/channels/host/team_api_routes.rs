@@ -2445,6 +2445,14 @@ impl codebot_host::api_routes::provider_accounts::TeamProviderAccounts for HostP
         })
     }
 
+    fn use_account(&self, provider: &str, account_id: &str, accept_cost: bool) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+        let services = self.0.clone();
+        let (provider, account_id) = (provider.to_owned(), account_id.to_owned());
+        Box::pin(async move {
+            services.agents().use_provider_account(&provider, &account_id, accept_cost).await.map(drop).map_err(account_failure)
+        })
+    }
+
     fn start_code(&self, provider: &str, account_id: Option<&str>) -> BoxFuture<'static, Result<Value, ServiceFailure>> {
         let services = self.0.clone();
         let (provider, account_id) = (provider.to_owned(), account_id.map(str::to_owned));

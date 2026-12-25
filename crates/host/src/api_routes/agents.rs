@@ -374,6 +374,7 @@ pub(crate) fn hide_account_emails(status: &mut Value) {
         if let Some(fields) = provider.as_object_mut() {
             fields.remove("accounts");
             fields.remove("accountPool");
+            fields.remove("accountUse");
         }
     }
 }

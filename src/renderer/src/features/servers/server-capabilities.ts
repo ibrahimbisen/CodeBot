@@ -90,6 +90,7 @@ export function serverSupportsCapability(
       capability === "agent-checker-v1" ||
       capability === "chat-rewind-v1" ||
       capability === "provider-account-order-v1" ||
+      capability === "provider-account-use-v1" ||
       capability === "skills-admin-v1" ||
       capability === "shared-tables-v1" ||
       capability === "agent-install-v1" ||

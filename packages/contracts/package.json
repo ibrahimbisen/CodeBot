@@ -120,6 +120,7 @@
     "./team-protocol/provider-account-code-v1": "./src/team-protocol/provider-account-code-v1.ts",
     "./team-protocol/provider-account-keys-v1": "./src/team-protocol/provider-account-keys-v1.ts",
     "./team-protocol/provider-account-pool-v1": "./src/team-protocol/provider-account-pool-v1.ts",
+    "./team-protocol/provider-account-use-v1": "./src/team-protocol/provider-account-use-v1.ts",
     "./team-protocol/provider-many-accounts-v1": "./src/team-protocol/provider-many-accounts-v1.ts",
     "./team-protocol/provider-account-usage-details-v1": "./src/team-protocol/provider-account-usage-details-v1.ts",
     "./team-protocol/peer-agents-v1": "./src/team-protocol/peer-agents-v1.ts",

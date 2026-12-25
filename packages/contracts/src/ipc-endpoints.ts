@@ -139,6 +139,7 @@ import type {
   SetProviderApiKeyInput,
   SubmitProviderAccountCodeLoginInput,
   SubmitProviderCodeLoginInput,
+  UseProviderAccountInput,
 } from "./ipc-agent-status";
 import type {
   AgentTask,
@@ -1080,6 +1081,7 @@ export const IPC_ENDPOINTS = {
     renameProviderAccount: request<RenameProviderAccountInput, AgentStatus>()("app:rename-provider-account"),
     removeProviderAccount: request<RemoveProviderAccountInput, AgentStatus>()("app:remove-provider-account"),
     setProviderAccountPool: request<SetProviderAccountPoolInput, AgentStatus>()("app:set-provider-account-pool"),
+    useProviderAccount: request<UseProviderAccountInput, AgentStatus>()("app:use-provider-account"),
     setLiveVoiceAccount: request<SetLiveVoiceAccountInput, AgentStatus>()("app:set-live-voice-account"),
     signOutProvider: request<AgentProviderId, AgentStatus>()("app:sign-out-provider"),
     providerUsageResets: request<AgentProviderId, ProviderUsageResets[]>()("app:provider-usage-resets"),
@@ -1318,6 +1320,7 @@ export const IPC_ENDPOINTS = {
     renameAccount: scopedRequest<RenameProviderAccountInput, void, "required">()("provider-admin:rename-account"),
     removeAccount: scopedRequest<RemoveProviderAccountInput, void, "required">()("provider-admin:remove-account"),
     setAccountPool: scopedRequest<SetProviderAccountPoolInput, void, "required">()("provider-admin:set-account-pool"),
+    useAccount: scopedRequest<UseProviderAccountInput, void, "required">()("provider-admin:use-account"),
     setLiveVoiceAccount: scopedRequest<SetLiveVoiceAccountInput, void, "required">()(
       "provider-admin:set-live-voice-account",
     ),

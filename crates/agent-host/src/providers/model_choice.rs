@@ -434,6 +434,17 @@ pub fn new_agent_model_update(
     needs_model: bool,
     start_on_runnable_provider: bool,
 ) -> AgentResult<Option<Map<String, Value>>> {
+    let update = model_update_of_new_agent(host, agent, input, needs_model, start_on_runnable_provider)?;
+    Ok(super::account_use::with_account_of_new_agents(host, agent, input, update))
+}
+
+fn model_update_of_new_agent(
+    host: &AgentHost,
+    agent: &Map<String, Value>,
+    input: &Map<String, Value>,
+    needs_model: bool,
+    start_on_runnable_provider: bool,
+) -> AgentResult<Option<Map<String, Value>>> {
     let agent_id = agent.get("id").cloned().unwrap_or(Value::Null);
     let runtime = host.providers();
     let requested = creation_model(input, &crate::status::list_models(host), &status_rows(host))?;

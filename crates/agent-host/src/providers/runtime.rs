@@ -882,6 +882,9 @@ impl ProviderRuntime {
                     if let Some(pool) = self.account_pool_value(&id) {
                         next.insert("accountPool".into(), pool);
                     }
+                    if let Some(used) = self.account_use_value(&id) {
+                        next.insert("accountUse".into(), used);
+                    }
                 }
                 Value::Object(next)
             })
@@ -940,7 +943,7 @@ impl ProviderRuntime {
         self.set_rows(rows);
     }
 
-    fn touch_status(&self) {
+    pub(crate) fn touch_status(&self) {
         self.set_status(Map::new());
     }
 
@@ -1132,6 +1135,13 @@ impl ProviderRuntime {
             return None;
         }
         self.client_for(&provider_for_agent(agent))
+    }
+
+    pub async fn holds_background_work(&self, agent: &Value, external_thread_id: &str) -> bool {
+        let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+        let shared = || self.state().client(&provider_for_agent(agent));
+        let Some(client) = self.account_client_of(agent_id).or_else(shared) else { return false };
+        client.client.holds_background_work(external_thread_id).await.unwrap_or(false)
     }
 
     /// Ends the process of a session that the agent leaves, when it still runs background work. `agent` is the record

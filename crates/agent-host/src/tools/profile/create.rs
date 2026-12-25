@@ -117,7 +117,8 @@ fn creation_input(env: &HostEnv, args: &Value, asked: &ModelRequest, caller: &Va
         if let Some(effort) = asked.effort.as_deref().or(own_effort) {
             input.insert("reasoningEffort".into(), json!(effort));
         }
-        if let Some(account) = truthy_text(caller.get("providerAccountId")).filter(|_| model.keeps_account) {
+        let caller_account = crate::providers::account_use::account_in_place_of(env.host(), &sv(caller, "id")).or_else(|| truthy_text(caller.get("providerAccountId")).map(str::to_string));
+        if let Some(account) = caller_account.filter(|_| model.keeps_account) {
             input.insert("providerAccountId".into(), json!(account));
         }
     }

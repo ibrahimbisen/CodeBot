@@ -1773,6 +1773,31 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
         changeProviderAccounts(provider, (accounts) => accounts.filter((account) => account.id !== accountId)),
       );
     },
+    useProviderAccount: async ({ provider, accountId }) => {
+      agentStatus = {
+        ...agentStatus,
+        providers: agentStatus.providers?.map((row) => {
+          if (row.id !== provider || !row.accounts) return row;
+          const pool = row.accountPool;
+          const order = [accountId, ...row.accounts.map((account) => account.id).filter((id) => id !== accountId)];
+          return {
+            ...row,
+            ...(pool
+              ? {
+                  accountPool: {
+                    ...pool,
+                    leftOut: pool.leftOut.filter((id) => id !== accountId),
+                    order,
+                    inUse: accountId,
+                  },
+                }
+              : {}),
+            accountUse: { inUse: accountId, waiting: [], blocked: [], paid: [], moved: 0, fixed: 0 },
+          };
+        }),
+      };
+      return clone(agentStatus);
+    },
     setProviderAccountPool: async ({ provider, enabled, leftOut, order }) => {
       agentStatus = {
         ...agentStatus,
@@ -2040,6 +2065,9 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
           row.accounts && row.accountPool ? [{ provider: row.id, pool: clone(row.accountPool) }] : [],
         ),
         liveVoiceAccount: agentStatus.providers?.find((row) => row.id === "codex")?.liveVoiceAccount ?? null,
+        uses: (agentStatus.providers ?? []).flatMap((row) =>
+          row.accountUse ? [{ provider: row.id, use: clone(row.accountUse) }] : [],
+        ),
         agents: [],
       }),
       accountUsage: async () => ({ limits: [] }),
@@ -2073,6 +2101,9 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
       },
       setAccountPool: async (input) => {
         await api.setProviderAccountPool(input);
+      },
+      useAccount: async (input) => {
+        await api.useProviderAccount(input);
       },
       setLiveVoiceAccount: async (input) => {
         await api.setLiveVoiceAccount(input);

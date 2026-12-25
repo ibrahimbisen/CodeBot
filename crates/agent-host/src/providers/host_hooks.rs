@@ -307,6 +307,17 @@ impl ProviderHooks for HostProviderHooks {
         self.host().is_some_and(|host| runs_turn(&host, agent_id))
     }
 
+    fn agent_accounts(&self, provider: &str) -> Vec<String> {
+        self.host().map_or_else(Vec::new, |host| {
+            agents(&host)
+                .iter()
+                .filter(|agent| provider_of(agent) == provider)
+                .map(|agent| super::account_use::account_of(agent))
+                .filter(|account| !super::person_accounts::owned_by_person(account))
+                .collect()
+        })
+    }
+
     fn is_provider_assigned(&self, provider: &str) -> bool {
         self.host().is_some_and(|host| {
             agents(&host).iter().any(|agent| {
