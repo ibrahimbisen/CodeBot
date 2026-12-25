@@ -55,14 +55,24 @@ export function canCreateGroupChat(input: { people: number; agents: number; invi
 }
 
 export function mentionedMemberIds(text: string, people: readonly GroupPerson[]): string[] {
-  const found: string[] = [];
-  for (const person of people) {
-    const name = person.name.trim();
-    if (!name || found.includes(person.memberId)) continue;
+  const found = new Set<string>();
+  let rest = text;
+  // The longest name first, so that "@Ann Lee" does not also call "Ann".
+  const names = [...new Set(people.map((person) => person.name.trim().toLocaleLowerCase()))]
+    .filter(Boolean)
+    .sort((left, right) => right.length - left.length);
+  for (const name of names) {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&").replace(/\s+/gu, "\\s+");
-    if (new RegExp(`(^|[\\s(\\[{,;:'"])@${escaped}(?![\\p{L}\\p{N}_])`, "iu").test(text)) found.push(person.memberId);
+    const pattern = new RegExp(`(^|[\\s(\\[{,;:'"])@${escaped}(?![\\p{L}\\p{N}_])`, "giu");
+    let hit = false;
+    rest = rest.replace(pattern, (_match, before: string) => {
+      hit = true;
+      return `${before} `;
+    });
+    if (!hit) continue;
+    for (const person of people) if (person.name.trim().toLocaleLowerCase() === name) found.add(person.memberId);
   }
-  return found;
+  return people.map((person) => person.memberId).filter((id) => found.has(id));
 }
 
 export function typingNames(

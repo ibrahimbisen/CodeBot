@@ -155,6 +155,7 @@ export const messages = defineMessages("composer", {
   "composer.rewind.undoPending": "Undoing…",
   "composer.rewind.goBack": "Go back to before this message",
   "composer.error.pasteEmpty": "The clipboard has no text, picture or file that you can paste here.",
+  "composer.error.textCut": "A message can have {limit} characters. The text after that was removed.",
   "composer.error.pasteFiles": "You cannot paste files here.",
   "composer.error.pasteWhileSending": "The message is being sent. Paste the files again in a moment.",
   "composer.error.keepAttachments": "Could not keep these attachments with the edit.",

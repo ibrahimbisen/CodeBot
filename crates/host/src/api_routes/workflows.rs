@@ -14,8 +14,8 @@ use codebot_team::js::{stringify, utf16_len};
 use serde_json::{Map, Value, json};
 
 use super::agent_view::{AgentView, is_peer_hidden_provider, require_admin};
-use super::{RouteAnswer, RouteRequest, js_slice};
-use crate::texts::{is_fixed_source_text, text};
+use super::{RouteAnswer, RouteRequest, js_slice, service_error};
+use crate::texts::text;
 
 pub const WORKFLOWS: &str = "workflows-v1";
 pub const GITHUB: &str = "workflows-github-v1";
@@ -97,19 +97,14 @@ pub enum WorkflowFailure {
 }
 
 impl WorkflowFailure {
-    /// `runWorkflowEffect` (a store error: 404 when missing, else 400), then the catch of `#handle` (500 with a
-    /// fixed source text, else `error.team.requestFailed`).
+    /// `runWorkflowEffect` (a store error: 404 when missing, else 400), then the catch of `#handle` (a [`service_error`]).
     pub fn into_http(self) -> HttpError {
         match self {
             Self::Input(message) => HttpError::new(400, message),
             Self::Failed { message, reference } => match reference.as_deref() {
                 Some("code/missing") => HttpError::new(404, message),
                 Some("code/refused") => HttpError::new(400, message),
-                _ if is_fixed_source_text(&message) => HttpError::new(500, message),
-                _ => {
-                    tracing::error!(error = %message, "Team API request failed:");
-                    HttpError::new(500, text("error.team.requestFailed"))
-                }
+                _ => service_error(500, message),
             },
         }
     }

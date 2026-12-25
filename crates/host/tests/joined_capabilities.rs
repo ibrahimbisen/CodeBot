@@ -1255,7 +1255,11 @@ async fn a_member_has_their_own_leftover_limits_and_only_an_admin_the_customers(
     let refused = text_with("error.team.leftoverBelowFloor", &[("floor", "20".into())]);
     assert_eq!(world.member.post("/v1/leftover-limits/jobs/start", job.clone()).await, (409, json!({ "error": refused })));
     let hidden = json!({ "error": text("error.team.requestFailed") });
-    assert_eq!(world.member.post("/v1/leftover-limits/jobs/remove", job).await, (500, hidden), "a path stays in the log");
+    let refused = world.member.post("/v1/leftover-limits/jobs/remove", job.clone()).await;
+    assert_eq!(refused, (500, hidden), "a path stays in the log");
+    let reason = json!({ "error": "EACCES: permission denied, open '/w/file'" });
+    let refused = world.owner.post("/v1/leftover-limits/jobs/remove", job).await;
+    assert_eq!(refused, (500, reason), "the owner of the host reads the reason");
     let empty = json!({ "prompt": " ", "agentId": "open" });
     let invalid = json!({ "error": "Invalid leftover job." });
     assert_eq!(world.member.post("/v1/leftover-limits/jobs/add", empty).await, (400, invalid));

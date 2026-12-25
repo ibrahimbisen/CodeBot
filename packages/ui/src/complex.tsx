@@ -200,6 +200,14 @@ export function escapeFromTabList(event: KeyboardEvent): boolean {
   return event.target instanceof Element && event.target.closest("[role=tablist]") !== null;
 }
 
+const LAYER = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+const OPEN_POPUP = '[data-popper-positioner] > [data-expanded]:not([role="tooltip"])';
+
+export function escapeBelongsToLayer(event: KeyboardEvent): boolean {
+  if (document.querySelector(OPEN_POPUP) !== null) return true;
+  return event.target instanceof Element && event.target.closest(LAYER) !== null;
+}
+
 const [mountedDialogs, setMountedDialogs] = createSignal(0);
 
 export const dialogShown = () => mountedDialogs() > 0;
@@ -467,7 +475,18 @@ export const Popover: PopoverApi = {
       />
     );
   },
-  Content: (props) => <PopoverPrimitive.Content {...props} />,
+  Content: (props) => {
+    const context = PopoverPrimitive.usePopoverContext();
+    return (
+      <PopoverPrimitive.Content
+        {...props}
+        onEscapeKeyDown={(event) => {
+          props.onEscapeKeyDown?.(event);
+          if (event.defaultPrevented && escapeFromTabList(event)) context.close();
+        }}
+      />
+    );
+  },
   Title: (props) => <PopoverPrimitive.Title {...props} />,
   Description: (props) => <PopoverPrimitive.Description {...props} />,
   CloseButton: (props) => (

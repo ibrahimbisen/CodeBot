@@ -258,7 +258,8 @@ pub fn view(host: &AgentHost, agent_id: &str) -> Value {
 }
 
 fn busy(host: &Arc<AgentHost>, agent_id: &str) -> bool {
-    if crate::goals::waiting_for_user(host, agent_id).is_some() || !host.usage_limits().may_drain(agent_id) {
+    let held = !host.usage_limits().may_drain(agent_id) && crate::providers::failover::waits_for_limit(host, agent_id);
+    if crate::goals::waiting_for_user(host, agent_id).is_some() || held {
         return true;
     }
     let queue = crate::mailbox::channels::list_queue(host, agent_id);

@@ -589,6 +589,142 @@
       ]
     },
     {
+      "input": "See [the *rules*](/Users/me/My Work/RULES.md) and ![chart](~/My Work/chart.png) now",
+      "preview": "See the rules and chart now",
+      "tokens": [
+        {
+          "t": "paragraph",
+          "r": "See [the *rules*](/Users/me/My Work/RULES.md) and ![chart](~/My Work/chart.png) now",
+          "x": "See [the *rules*](/Users/me/My Work/RULES.md) and ![chart](~/My Work/chart.png) now",
+          "c": [
+            { "t": "text", "r": "See ", "x": "See " },
+            {
+              "t": "link",
+              "r": "[the *rules*](/Users/me/My Work/RULES.md)",
+              "x": "the *rules*",
+              "c": [
+                { "t": "text", "r": "the ", "x": "the " },
+                { "t": "em", "r": "*rules*", "x": "rules", "c": [{ "t": "text", "r": "rules", "x": "rules" }] }
+              ]
+            },
+            { "t": "text", "r": " and ", "x": " and " },
+            {
+              "t": "image",
+              "r": "![chart](~/My Work/chart.png)",
+              "x": "chart",
+              "c": [{ "t": "text", "r": "chart", "x": "chart" }]
+            },
+            { "t": "text", "r": " now", "x": " now" }
+          ]
+        }
+      ]
+    },
+    {
+      "input": "[a (1).md](/Users/me/My folder (1)/a (1).md \"Title\") (more)",
+      "preview": "a (1).md (more)",
+      "tokens": [
+        {
+          "t": "paragraph",
+          "r": "[a (1).md](/Users/me/My folder (1)/a (1).md \"Title\") (more)",
+          "x": "[a (1).md](/Users/me/My folder (1)/a (1).md \"Title\") (more)",
+          "c": [
+            {
+              "t": "link",
+              "r": "[a (1).md](/Users/me/My folder (1)/a (1).md \"Title\")",
+              "x": "a (1).md",
+              "c": [{ "t": "text", "r": "a (1).md", "x": "a (1).md" }]
+            },
+            { "t": "text", "r": " (more)", "x": " (more)" }
+          ]
+        }
+      ]
+    },
+    {
+      "input": "[report](My report/file.pdf), [line](My report/a.ts#L4-L9), [folder](My report/) and [url](file:///x/My Work/a.md)",
+      "preview": "report, line, folder and url",
+      "tokens": [
+        {
+          "t": "paragraph",
+          "r": "[report](My report/file.pdf), [line](My report/a.ts#L4-L9), [folder](My report/) and [url](file:///x/My Work/a.md)",
+          "x": "[report](My report/file.pdf), [line](My report/a.ts#L4-L9), [folder](My report/) and [url](file:///x/My Work/a.md)",
+          "c": [
+            {
+              "t": "link",
+              "r": "[report](My report/file.pdf)",
+              "x": "report",
+              "c": [{ "t": "text", "r": "report", "x": "report" }]
+            },
+            { "t": "text", "r": ", ", "x": ", " },
+            {
+              "t": "link",
+              "r": "[line](My report/a.ts#L4-L9)",
+              "x": "line",
+              "c": [{ "t": "text", "r": "line", "x": "line" }]
+            },
+            { "t": "text", "r": ", ", "x": ", " },
+            {
+              "t": "link",
+              "r": "[folder](My report/)",
+              "x": "folder",
+              "c": [{ "t": "text", "r": "folder", "x": "folder" }]
+            },
+            { "t": "text", "r": " and ", "x": " and " },
+            {
+              "t": "link",
+              "r": "[url](file:///x/My Work/a.md)",
+              "x": "url",
+              "c": [{ "t": "text", "r": "url", "x": "url" }]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "input": "[windows](C:\\My folder\\a.txt) and [open](/x y/a.md",
+      "preview": "windows and [open](/x y/a.md",
+      "tokens": [
+        {
+          "t": "paragraph",
+          "r": "[windows](C:\\My folder\\a.txt) and [open](/x y/a.md",
+          "x": "[windows](C:\\My folder\\a.txt) and [open](/x y/a.md",
+          "c": [
+            {
+              "t": "link",
+              "r": "[windows](C:\\My folder\\a.txt)",
+              "x": "windows",
+              "c": [{ "t": "text", "r": "windows", "x": "windows" }]
+            },
+            { "t": "text", "r": " and [open](/x y/a.md", "x": " and [open](/x y/a.md" }
+          ]
+        }
+      ]
+    },
+    {
+      "input": "[see](the note below) handlers[name](event, this.value) [site](https://example.com/a b.html)",
+      "preview": "[see](the note below) handlers[name](event, this.value) [site](https://example.com/a b.html)",
+      "tokens": [
+        {
+          "t": "paragraph",
+          "r": "[see](the note below) handlers[name](event, this.value) [site](https://example.com/a b.html)",
+          "x": "[see](the note below) handlers[name](event, this.value) [site](https://example.com/a b.html)",
+          "c": [
+            {
+              "t": "text",
+              "r": "[see](the note below) handlers[name](event, this.value) [site](",
+              "x": "[see](the note below) handlers[name](event, this.value) [site]("
+            },
+            {
+              "t": "link",
+              "r": "https://example.com/a",
+              "x": "https://example.com/a",
+              "c": [{ "t": "text", "r": "https://example.com/a", "x": "https://example.com/a" }]
+            },
+            { "t": "text", "r": " b.html)", "x": " b.html)" }
+          ]
+        }
+      ]
+    },
+    {
       "input": "<http://auto.link> <me@example.com>",
       "preview": "http://auto.link me@example.com",
       "tokens": [

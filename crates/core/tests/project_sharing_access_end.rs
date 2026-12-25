@@ -640,6 +640,15 @@ async fn running_turn_of(world: &World, who: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_on_another_computer_hears_that_the_message_to_edit_is_gone() {
+    let world = ready().await;
+    let edit = json!({ "action": "begin", "deliveryId": "gone", "editId": "11111111-1111-4111-8111-111111111111" });
+    let (status, body) = world.http("olga", "POST", &format!("/v1/agents/{AGENT}/queue/edit"), Some(edit)).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("Queue edit rejected: This queued message is no longer available."), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_change_from_the_chat_level_to_the_view_level_stops_the_turn_of_the_member() {
     let world = ready().await;
     world.share(&[("ben", "chat", all())]).await;

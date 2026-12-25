@@ -253,6 +253,7 @@ export const messages = defineMessages("crm", {
 
   "crm.proposal.someCustomer": "a customer",
   "crm.proposal.somePayment": "a payment",
+  "crm.proposal.noValue": "Empty",
   "crm.proposal.customerCreate": "Add the customer {name}",
   "crm.proposal.customerUpdate": "Change {fields} of {customer}",
   "crm.proposal.status": "Set the status of {customer} to {status}",

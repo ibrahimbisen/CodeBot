@@ -1,4 +1,5 @@
 import type { ChannelCommand, CodeBotDesktopApi, McpServerConfig, WorkflowGraph } from "@codebot/contracts/ipc";
+import { HOST_STEPS } from "./host-steps";
 import { MORE_STEPS } from "./more-steps";
 
 export interface Saved {
@@ -422,13 +423,10 @@ const chats: Array<[string, Step]> = [
   [
     "chat: queue of messages",
     async (api, server, saved, { expect, until }) => {
+      const read = () => api.agent.readConversation(saved.agent, server);
+      await until("the end of the turn before", read, (chat) => chat.activeTurnId === null, 20_000);
       await api.agent.sendMessage({ agentId: saved.agent, text: "[claude slow] first" }, server);
-      await until(
-        "the slow turn",
-        () => api.agent.readConversation(saved.agent, server),
-        (chat) => chat.activeTurnId !== null,
-        20_000,
-      );
+      await until("the slow turn", read, (chat) => chat.activeTurnId !== null, 20_000);
       for (const text of ["second", "third"])
         await api.agent.sendMessage({ agentId: saved.agent, text, busyMessageMode: "queue" }, server);
       const queue = await until(
@@ -738,7 +736,7 @@ const routines: Array<[string, Step]> = [
       await api.events.rotateSecret(ref, server);
       await api.events.setSecret({ ...ref, secret: "a-long-test-secret-for-this-routine-1" }, server);
       await api.events.listActivity({ owner, routineId: made.routine.id }, server);
-      if (server === "local") await api.events.listRoutineRuns({ owner, routineId: made.routine.id }, server);
+      await api.events.listRoutineRuns({ owner, routineId: made.routine.id }, server);
       return made;
     },
   ],
@@ -1247,6 +1245,14 @@ const workflows: Array<[string, Step]> = [
       return list;
     },
   ],
+  [
+    "workflow: save it as a file",
+    async (api, server, saved, { expect }) => {
+      const result = await api.workflows.exportFile(saved.workflow, server);
+      expect(result.saved, JSON.stringify(result));
+      return result;
+    },
+  ],
   ["workflow: delete", (api, server, saved) => api.workflows.delete(saved.workflow, server)],
 ];
 
@@ -1572,5 +1578,6 @@ export const STEPS: Array<[string, Step]> = [
   ...providers,
   ...storage,
   ...MORE_STEPS,
+  ...HOST_STEPS,
   ...end,
 ];

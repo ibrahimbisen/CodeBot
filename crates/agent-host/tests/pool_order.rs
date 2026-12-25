@@ -4,6 +4,7 @@
 //! by its `CODEX_HOME`, and the test sets its usage reading, its limit and its sign-in.
 #![cfg(unix)]
 use async_trait::async_trait;
+use codebot_agent_host::checkers;
 use codebot_agent_host::host::HostHooks;
 use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
@@ -475,6 +476,38 @@ async fn a_turn_at_a_limit_goes_on_with_the_next_account() {
     assert!(waiting.is_some(), "the message stays queued");
     let snapshot = world.client.call("agent:get-runtime-snapshot", Value::Null).await;
     assert_eq!(snapshot["usageLimits"][0]["resetsAt"].as_f64(), Some(SOON_RESET), "the first reset: {snapshot}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_checker_goes_on_with_another_account_when_the_account_of_its_idle_agent_is_used_up() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = open(folder.path());
+    world.start().await;
+    let second = world.add().await;
+    world.set(true, &[], Some(&[&second, "default"])).await;
+    let watched = &world.agent().await;
+    let other = &world.agent().await;
+    world.send(watched, "one").await;
+    assert_eq!(world.answered(watched, 1).await, vec![second.clone()]);
+
+    lock(&world.provider.limited).insert(second.clone(), SOON_RESET);
+    world.send(other, "two").await;
+    assert_eq!(world.answered(other, 1).await, vec!["default".to_string()]);
+
+    let input = checkers::StartInput {
+        agent_id: watched.clone(),
+        message: "go on".into(),
+        interval_minutes: 1,
+        on_done: false,
+        hours: None,
+        count: Some(1),
+    };
+    let now = codebot_db::schema::now_millis();
+    let started = world.host.run(move |host| async move { checkers::start(&host, input, None, now) });
+    started.await.expect("the agent thread").expect("the checker starts");
+    world.host.run(move |host| async move { checkers::tick(&host, now + 61_000).await }).await.expect("a tick");
+
+    assert_eq!(world.answered(watched, 2).await, vec![second.clone(), "default".to_string()]);
 }
 
 /// The settings and the usage of the accounts show the account that the agents use now, also when the provider reports
