@@ -234,6 +234,10 @@
 - The email fields of a customer in the CRM say when a text is no email address. An old text stays until you change it.
 - The windows for a new login, a custom provider, a voice server and other forms start in the first field. When a window
   closes, the keyboard focus goes back to the button or menu that opened it.
+- An agent can use a login right after you saved it in the Vault for the agent. Before, it could ask for the password
+  again.
+- A routine from another app shows its time in words, for example "Every day at 2:00 AM". Before, it showed a rule for
+  computers, for example "Cron 0 2 * * *".
 
 ### Changed
 

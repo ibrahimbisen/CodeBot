@@ -274,7 +274,10 @@ export function routineScheduleToDraft(schedule: RoutineSchedule): RoutineSchedu
     case "interval":
       return { kind: "custom", expression: intervalCron(schedule) };
     case "custom":
-      return hourlyCronDraft(schedule.expression) ?? { kind: "custom", expression: schedule.expression };
+      return (
+        hourlyCronDraft(schedule.expression) ??
+        clockCronDraft(schedule.expression) ?? { kind: "custom", expression: schedule.expression }
+      );
   }
 }
 
@@ -349,6 +352,33 @@ function hourlyCronDraft(expression: string): RoutineScheduleDraft | null {
     last = next;
   }
   return { kind: "hourly", everyHours, days, window: { start: clock(first, minute), end: clock(last, minute) } };
+}
+
+function clockCronDraft(expression: string): RoutineScheduleDraft | null {
+  const [minuteField = "", hourField = "", dayField = "", monthField = "", weekDayField = "", ...extra] = expression
+    .trim()
+    .split(/\s+/);
+  const minute = cronNumber(minuteField, 0, 59);
+  const hour = cronNumber(hourField, 0, 23);
+  if (extra.length > 0 || minute === null || hour === null) return null;
+  const time = clock(hour, minute);
+  if (dayField === "*" && monthField === "*") {
+    const days = cronWeekDays(weekDayField);
+    const [weekday] = days ?? [];
+    if (!days || weekday === undefined) return null;
+    return days.length === 1 ? { kind: "weekly", weekday, time } : { kind: "daily", days, time };
+  }
+  const day = cronNumber(dayField, 1, 31);
+  if (weekDayField !== "*" || day === null) return null;
+  if (monthField === "*") return { kind: "monthly", day, time };
+  const month = cronNumber(monthField, 1, 12);
+  if (month === null || day > routineYearlyDaysInMonth(month)) return null;
+  return { kind: "yearly", month, day, time };
+}
+
+function cronNumber(field: string, first: number, last: number): number | null {
+  const value = /^\d{1,2}$/.test(field) ? Number(field) : Number.NaN;
+  return value >= first && value <= last ? value : null;
 }
 
 function morningLastHour(source: string, first: number, everyHours: number): number | null {
