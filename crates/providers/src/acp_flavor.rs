@@ -188,7 +188,7 @@ pub fn flavor_flag(flavor: Flavor, name: &str) -> Value {
         "bridgeToolsWithoutCard" | "mcpCallInputNamesServer" | "restartNoticeOnReload" => flavor == Antigravity,
         "processWideModel" => flavor == Cursor,
         "setsConfigOnlyOnChange" => is_hermes(flavor),
-        "promptOpenForBackgroundTasks" | "cancelLocallyThenResume" => flavor == Antigravity,
+        "promptOpenForBackgroundTasks" | "cancelLocallyThenResume" | "wakesAfterPromptEnds" => flavor == Antigravity,
         "sessionProcesses" => matches!(flavor, Mistral | Antigravity),
         "streamAnswerBeforePromptReturns" => matches!(flavor, OpenCode | Antigravity),
         "thoughtsInsideAnswer" | "childSessionUpdates" | "mcpServersPerDirectory" => flavor == OpenCode,

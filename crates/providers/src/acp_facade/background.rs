@@ -70,7 +70,7 @@ impl AcpFacade {
         OpeningTurn { facade: self.clone(), thread_id: thread_id.to_string() }
     }
 
-    fn turn_opening(&self, thread_id: &str) -> bool {
+    pub(super) fn turn_opening(&self, thread_id: &str) -> bool {
         self.inner.opening_turns.lock().unwrap().contains_key(thread_id)
     }
 
@@ -105,6 +105,7 @@ impl AcpFacade {
         });
         if stopped {
             guard.background_skip_until = Some(Instant::now() + STOPPED_OUTPUT);
+            Self::forget_wake(guard);
         }
     }
 
@@ -171,7 +172,11 @@ impl AcpFacade {
     /// `runsBackgroundWork()`: work of a chat goes on after its turn. The app does not stop the agent process then.
     pub fn runs_background_work(&self) -> bool {
         let threads: Vec<_> = self.inner.threads.lock().unwrap().iter().map(|(id, thread)| (id.clone(), thread.clone())).collect();
-        threads.iter().any(|(id, thread)| thread.lock().unwrap().background_until.is_some() || self.held_by_background_subagent(id))
+        let holds = |thread: &Arc<Mutex<Thread>>| {
+            let guard = thread.lock().unwrap();
+            guard.background_until.is_some() || guard.after_prompt.holds()
+        };
+        threads.iter().any(|(id, thread)| holds(thread) || self.held_by_background_subagent(id))
     }
 
     async fn watch_background_turns(self, session: String, held: Arc<Mutex<Thread>>) {
@@ -200,7 +205,7 @@ impl AcpFacade {
                 continue;
             }
             let subagent_runs = !self.background_subagents(&session).is_empty();
-            let updated_at = if subagent_runs { None } else { self.session_updated_at(&session, &cwd).await };
+            let updated_at = if subagent_runs { None } else { self.read_updated_at(&session, &cwd).await.ok().flatten() };
             if let Some(updated_at) = updated_at {
                 let changed = held.lock().unwrap().background_updated_at.as_ref().is_none_or(|seen| !same_js_value(&updated_at, seen));
                 if changed {
@@ -249,23 +254,6 @@ impl AcpFacade {
         guard.steer_replies.clear();
         Self::note_turn_end(guard, &notes);
         self.with_history(guard.started_at, &mapper, notes)
-    }
-
-    async fn session_updated_at(&self, session: &str, cwd: &str) -> Option<Value> {
-        let response = self
-            .inner
-            .client
-            .request_with_timeout("session/list", json!({"cwd": cwd}), self.inner.options.request_timeout)
-            .await
-            .ok()?;
-        response
-            .get("sessions")?
-            .as_array()?
-            .iter()
-            .find(|entry| entry.get("sessionId").and_then(Value::as_str) == Some(session))?
-            .get("updatedAt")
-            .filter(|value| !value.is_null())
-            .cloned()
     }
 
     async fn replay_background(&self, session: &str, held: &Arc<Mutex<Thread>>) -> Result<bool, String> {

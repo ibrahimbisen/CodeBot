@@ -8,7 +8,7 @@
 //! Subagent cards (`#foldSubagentTool`, `endSubagentTurn`) go through the client's [`SubagentHook`].
 //! The failures that Gemini sends as answers (`sdkHarness`) are in [`crate::acp_gemini`]. The caller does steering, the
 //! watch of background tasks and the end of the agent process. The pictures and videos of Grok (`mediaTools`) are in
-//! [`crate::grok_media`]. Not here: wake and echo turns.
+//! [`crate::grok_media`], the work of Gemini that goes on after a prompt in `acp_turn/wake.rs`.
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -25,6 +25,9 @@ use crate::acp_gemini::{self, Failure, TurnFacts};
 use crate::acp_slash::decode_acp_available_commands;
 use crate::acp_subagents::{SubagentHook, ToolCall};
 use crate::grok_media::{self, Media};
+
+mod wake;
+pub use wake::{OwnReply, WorkLeft, own_reply_step};
 
 /// A facade notification (`method` + `params`) for the app.
 #[derive(Debug, Clone, PartialEq)]
@@ -172,6 +175,11 @@ pub struct TurnMapper {
     session_lost: bool,
     failed_server: Option<(String, String)>,
     approved_edits: ApprovedEdits,
+    /// The turn shows work that went on after the last prompt ([`TurnMapper::new_wake`]).
+    wake: bool,
+    before_echo: Option<Vec<Value>>,
+    awaits_commands: bool,
+    own_reply: Option<OwnReply>,
 }
 
 impl TurnMapper {
@@ -231,6 +239,10 @@ impl TurnMapper {
             session_lost: false,
             failed_server: None,
             approved_edits: ApprovedEdits::default(),
+            wake: false,
+            before_echo: None,
+            awaits_commands: false,
+            own_reply: None,
         }
     }
 
@@ -416,7 +428,7 @@ impl TurnMapper {
     }
 
     pub fn start(&self) -> Vec<Notification> {
-        if self.unprompted {
+        if self.unprompted || self.wake {
             return vec![note(
                 "turn/started",
                 json!({"threadId": self.thread(), "turn": {"id": self.turn(), "status": "inProgress"}, "unprompted": true}),
@@ -453,6 +465,7 @@ impl TurnMapper {
                 return out;
             }
             "usage_update" => {
+                self.end_own_reply();
                 self.usage_update(update, &mut out);
                 return out;
             }
@@ -464,7 +477,11 @@ impl TurnMapper {
             }
             _ => {}
         }
-        if self.completing || self.takes_event_reply(update, kind, &mut out) {
+        if self.completing {
+            return out;
+        }
+        self.note_own_reply(update);
+        if self.waits_for_echo(update, kind, &mut out) || self.takes_event_reply(update, kind, &mut out) {
             return out;
         }
         if !self.stopped
@@ -1146,6 +1163,7 @@ impl TurnMapper {
         if self.completing {
             return out;
         }
+        self.release_before_echo(&mut out);
         if !self.usage_taken {
             self.report_prompt_usage(response, &mut out);
         }
@@ -1302,6 +1320,7 @@ impl TurnMapper {
         if self.completing {
             return;
         }
+        self.release_before_echo(out);
         self.completing = true;
         self.complete_thought(out);
         let interrupted = (self.abandoned || self.gemini.is_some()) && status != "completed";

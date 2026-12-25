@@ -1610,6 +1610,10 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         self.facade().is_some_and(|facade| facade.runs_background_work())
     }
 
+    async fn wakes_after_background_work(&self, thread_id: &str) -> Result<bool, ClientFailure> {
+        Ok(self.facade().is_some_and(|facade| facade.wakes_after_background_work(thread_id)))
+    }
+
     fn mcp_tools_fixed_at_start(&self, _external_thread_id: &str) -> bool {
         flavor_flag(self.flavor, "mcpToolsFixedAtStart") == Value::Bool(true)
     }

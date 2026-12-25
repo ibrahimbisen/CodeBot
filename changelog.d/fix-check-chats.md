@@ -262,3 +262,6 @@
 - When Gemini loses a message, CodeBot sends it one more time after 3 minutes. Before, the chat showed "working"
   for 15 minutes and then an error.
 - A file change of Gemini that you allowed no longer shows as failed when Gemini made it.
+- When Gemini ends its answer while a command or a subagent of it still runs, the chat shows "Waiting for
+  background work…", and then the result in a new answer. Before, the chat never showed that result, and
+  CodeBot ended the program after 5 minutes, also while the command ran. A run of a routine waits for its command.

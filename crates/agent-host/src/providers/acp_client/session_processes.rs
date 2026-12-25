@@ -531,6 +531,11 @@ impl RuntimeClient for SessionProcesses {
         self.inner.all().iter().any(|process| process.runs_background_work())
     }
 
+    async fn wakes_after_background_work(&self, thread_id: &str) -> Result<bool, ClientFailure> {
+        let process = self.inner.live(thread_id).unwrap_or_else(|| Arc::clone(&self.inner.first));
+        process.wakes_after_background_work(thread_id).await
+    }
+
     fn mcp_tools_fixed_at_start(&self, external_thread_id: &str) -> bool {
         self.inner.first.mcp_tools_fixed_at_start(external_thread_id)
     }
@@ -666,7 +671,12 @@ mod tests {
         /// One turn: the thread that its tool call came for, and the thread and the state of its end.
         async fn turn(&mut self, thread: &str, text: &str) -> (Option<String>, String, String) {
             let input = json!([{ "type": "text", "text": text, "text_elements": [] }]);
-            self.client.request("turn/start", json!({ "threadId": thread, "input": input }), None).await.unwrap();
+            let params = json!({ "threadId": thread, "input": input, "wakeAfterCommands": true });
+            self.client.request("turn/start", params, None).await.unwrap();
+            self.turn_end().await
+        }
+
+        async fn turn_end(&mut self) -> (Option<String>, String, String) {
             let mut called = None;
             loop {
                 let event = tokio::time::timeout(Duration::from_secs(20), self.events.recv()).await.expect("an event in time").expect("the client runs");
@@ -742,6 +752,22 @@ mod tests {
         assert_eq!(app.turn(&chat, "Use the tool.").await, (Some(chat.clone()), chat.clone(), "completed".to_string()));
         assert_eq!(processes_with(&log, "session/load").len(), 1);
         app.client.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_process_of_a_chat_lives_while_its_command_runs() {
+        let folder = tempfile::tempdir().unwrap();
+        let Some((spec, _)) = agent(folder.path(), "antigravity", "1.5.16") else { return };
+        let mut app = App::start(Arc::new(SessionProcesses::new(spec, None, None, None, Duration::from_millis(50))), folder.path()).await;
+        let chat = app.chat().await;
+        let done = (None, chat.clone(), "completed".to_string());
+        assert_eq!(app.turn(&chat, "please build").await, done);
+        assert!(app.client.wakes_after_background_work(&chat).await.unwrap());
+        assert!(app.client.runs_background_work());
+        assert_eq!(app.turn_end().await, done, "the agent told the end of its command, and no turn showed it");
+        assert!(!app.client.wakes_after_background_work(&chat).await.unwrap());
+        app.client.stop().await;
+        assert!(!app.client.wakes_after_background_work(&chat).await.unwrap());
     }
 
     /// The user's MCP servers "mail" and "notes", and what the user hears about them.
