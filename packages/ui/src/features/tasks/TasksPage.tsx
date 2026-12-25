@@ -7,7 +7,7 @@ import {
   taskSections,
   taskTone,
 } from "@codebot/team-client/agent-tasks";
-import { ArrowUp, Button, LoaderCircle, Mic, X } from "@codebot/ui";
+import { ArrowUp, Button, escapeBelongsToLayer, LoaderCircle, Mic, X } from "@codebot/ui";
 import { LoadFailed } from "@codebot/ui/components/LoadFailed";
 import { PanelResizer } from "@codebot/ui/components/PanelResizer";
 import type { AgentProfile } from "@codebot/ui/data";
@@ -438,8 +438,8 @@ function TasksSidePanel(props: {
         onSettled(() => {
           const closeOnEscape = (event: KeyboardEvent) => {
             if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+            if (escapeBelongsToLayer(event)) return;
             const target = event.target instanceof Element ? event.target : null;
-            if (target?.closest("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) return;
             if (
               target &&
               !target.closest(".tasks-page") &&

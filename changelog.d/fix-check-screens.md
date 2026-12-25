@@ -245,6 +245,8 @@
   Before, it only named the field.
 - A click on a headline in the Help menu opens the news of that version. Before, each headline opened the news of the
   version that you use.
+- The Escape key closes only the open list or menu. Before, it also closed the page below it, for example the form for
+  a new agent or the side panel, and it removed the selection in the Library.
 
 ### Changed
 
