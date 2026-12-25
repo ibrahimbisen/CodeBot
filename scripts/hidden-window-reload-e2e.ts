@@ -173,7 +173,7 @@ try {
   );
   await sleep(3_000);
   await world.host.call(
-    `async (selector) => { window.__samePage = true; const view = document.querySelector(selector); for (let step = 0; step < 10; step += 1) { view.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true })); view.scrollTop -= 100; await new Promise((done) => setTimeout(done, 60)); } return view.scrollHeight; }`,
+    `async (selector) => { window.__samePage = true; const view = document.querySelector(selector); for (let step = 0; step < 10; step += 1) { view.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true })); view.scrollTop -= 100; view.dispatchEvent(new Event("scroll")); await new Promise((done) => setTimeout(done, 60)); } return view.scrollHeight; }`,
     SCROLL,
   );
   await sleep(1_000);
