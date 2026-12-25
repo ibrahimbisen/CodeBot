@@ -172,6 +172,107 @@ async fn processes(_webview: &tauri::Webview) -> Result<Value, String> {
     Err("shell_test_processes is not supported on this system yet.".into())
 }
 
+/// The clipboard of a test app: a pasteboard of its own, so that a test never reads or changes the person's one.
+/// `set` puts a text on it first.
+#[tauri::command]
+pub async fn shell_test_clipboard(webview: tauri::Webview, set: Option<String>) -> Result<Value, String> {
+    require_render_mode("shell_test_clipboard")?;
+    #[cfg(target_os = "macos")]
+    {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        webview
+            .app_handle()
+            .run_on_main_thread(move || {
+                let _ = sender.send(test_pasteboard::text(set.as_deref()));
+            })
+            .map_err(|e| e.to_string())?;
+        receiver.await.map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (webview, set);
+        Err("shell_test_clipboard is not supported on this system yet.".into())
+    }
+}
+
+/// Makes each use of the general pasteboard in this process, also WebKit's, go to a pasteboard of this test app.
+/// At the start of `main`, in the test mode only.
+#[cfg(target_os = "macos")]
+pub fn use_private_pasteboard() {
+    test_pasteboard::install();
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod test_pasteboard {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{msg_send, sel};
+    use objc2_app_kit::{NSPasteboard, NSPasteboardNameGeneral, NSPasteboardTypeString};
+    use objc2_foundation::NSString;
+    use serde_json::{Value, json};
+
+    type Named = unsafe extern "C-unwind" fn(&AnyClass, Sel, &NSString) -> *mut AnyObject;
+
+    static NAMED: OnceLock<Named> = OnceLock::new();
+    /// How often something asked for the general pasteboard: shows that a copy came here.
+    static ASKS: AtomicUsize = AtomicUsize::new(0);
+
+    fn name() -> Retained<NSString> {
+        NSString::from_str(&format!("codebot-test-clipboard-{}", std::process::id()))
+    }
+
+    unsafe extern "C-unwind" fn named(class: &AnyClass, selector: Sel, wanted: &NSString) -> *mut AnyObject {
+        let Some(original) = NAMED.get() else { return std::ptr::null_mut() };
+        if wanted == unsafe { NSPasteboardNameGeneral } {
+            ASKS.fetch_add(1, Ordering::Relaxed);
+            return unsafe { original(class, selector, &name()) };
+        }
+        unsafe { original(class, selector, wanted) }
+    }
+
+    unsafe extern "C-unwind" fn general(class: &AnyClass, _: Sel) -> *mut AnyObject {
+        let Some(original) = NAMED.get() else { return std::ptr::null_mut() };
+        ASKS.fetch_add(1, Ordering::Relaxed);
+        unsafe { original(class, sel!(pasteboardWithName:), &name()) }
+    }
+
+    pub(super) fn install() {
+        let Some(class) = AnyClass::get(c"NSPasteboard") else { panic!("no NSPasteboard") };
+        let (Some(by_name), Some(of_all)) =
+            (class.class_method(sel!(pasteboardWithName:)), class.class_method(sel!(generalPasteboard)))
+        else {
+            panic!("the test clipboard cannot be made");
+        };
+        NAMED.get_or_init(|| unsafe { std::mem::transmute::<Imp, Named>(by_name.implementation()) });
+        unsafe {
+            by_name.set_implementation(std::mem::transmute::<Named, Imp>(named));
+            of_all.set_implementation(std::mem::transmute::<unsafe extern "C-unwind" fn(&AnyClass, Sel) -> *mut AnyObject, Imp>(general));
+        }
+    }
+
+    pub(super) fn text(set: Option<&str>) -> Result<Value, String> {
+        let asked = ASKS.load(Ordering::Relaxed);
+        // `generalPasteboard` can answer nothing: a sandbox that keeps a test away from the pasteboard service.
+        let board: Option<Retained<NSPasteboard>> = unsafe { msg_send![objc2::class!(NSPasteboard), generalPasteboard] };
+        let Some(board) = board else { return Ok(json!({ "text": "", "changes": 0, "asks": asked, "blocked": true })) };
+        let used = board.name().to_string();
+        if used != name().to_string() {
+            return Err("The test clipboard is not in use.".into());
+        }
+        let kind = unsafe { NSPasteboardTypeString };
+        if let Some(text) = set {
+            board.clearContents();
+            board.setString_forType(&NSString::from_str(text), kind);
+        }
+        let text = board.stringForType(kind).map(|text| text.to_string()).unwrap_or_default();
+        Ok(json!({ "text": text, "changes": board.changeCount(), "asks": asked }))
+    }
+}
+
 #[tauri::command]
 pub async fn shell_test_input(webview: tauri::Webview, events: Vec<InputEvent>) -> Result<Value, String> {
     require_render_mode("shell_test_input")?;

@@ -79,6 +79,7 @@ pub fn is_edit_chord(input: &Input, key_code: u16) -> bool {
 pub enum EditKey {
     Copy,
     Cut,
+    Paste,
     SelectAll,
 }
 
@@ -95,19 +96,25 @@ pub fn is_paste_chord(input: &Input, key_code: u16) -> bool {
     plain_command(input) && is_letter(input, key_code, "v", 9)
 }
 
+/// The edit command that the app runs in the web view itself, without the page seeing the key first. WebKit does
+/// not give a key back after `keyDown:` here, so a key that went to the page first copied and pasted nothing. The
+/// page still gets its `copy`, `cut` and `paste` events. The exceptions: a remote computer gets its keys, and the
+/// app's own page selects all in the field that has the focus (`app_input.js`).
+pub fn command_for_web_view(input: &Input, key_code: u16, focus: PageFocus, live_page: bool) -> Option<EditKey> {
+    let key = if is_paste_chord(input, key_code) { EditKey::Paste } else { edit_key(input, key_code)? };
+    let page_takes_it = !live_page && (focus == PageFocus::Remote || (focus == PageFocus::Page && key == EditKey::SelectAll));
+    (!page_takes_it).then_some(key)
+}
+
 pub fn is_plain_paste_chord(input: &Input, key_code: u16) -> bool {
     input.key_down && input.meta && input.shift && !input.control && !input.alt && is_letter(input, key_code, "v", 9)
 }
 
 const MAX_SENT_KEYS: usize = 32;
-const PASTE_WAITS_MS: u64 = 10_000;
 
 struct SentKey<E, V> {
     event: E,
     view: V,
-    window: String,
-    edit: bool,
-    at: u64,
 }
 
 pub struct SentKeys<E, V>(Vec<SentKey<E, V>>);
@@ -117,20 +124,16 @@ impl<E, V> SentKeys<E, V> {
         Self(Vec::new())
     }
 
-    pub fn add(&mut self, event: E, view: V, window: &str, edit: bool, at: u64) {
+    pub fn add(&mut self, event: E, view: V) {
         if self.0.len() == MAX_SENT_KEYS {
             self.0.remove(0);
         }
-        self.0.push(SentKey { event, view, window: window.to_owned(), edit, at });
+        self.0.push(SentKey { event, view });
     }
 
     pub fn take(&mut self, same: impl Fn(&E) -> bool) -> Option<V> {
         let index = self.0.iter().position(|sent| same(&sent.event))?;
         Some(self.0.remove(index).view)
-    }
-
-    pub fn edit_is_open(&self, window: &str, now: u64) -> bool {
-        self.0.iter().any(|sent| sent.edit && sent.window == window && now.saturating_sub(sent.at) <= PASTE_WAITS_MS)
     }
 }
 
@@ -565,6 +568,7 @@ mod macos {
         let _: () = match key {
             EditKey::Copy => unsafe { objc2::msg_send![web_view, copy: nobody] },
             EditKey::Cut => unsafe { objc2::msg_send![web_view, cut: nobody] },
+            EditKey::Paste => unsafe { objc2::msg_send![web_view, paste: nobody] },
             EditKey::SelectAll => unsafe { objc2::msg_send![web_view, selectAll: nobody] },
         };
     }
@@ -630,13 +634,13 @@ mod macos {
         if super::is_app_chord(input, code) && hand_to_app(app, event, input, &label) {
             return true;
         }
-        let paste_waits =
-            super::is_paste_chord(input, code) && SENT.with(|sent| sent.borrow().edit_is_open(&label, now_ms()));
+        if run_in_web_view(app, input, code, &label) {
+            return true;
+        }
         if label == crate::browser::WINDOW_LABEL {
             let wanted = super::is_returned_chord(input, code)
                 || super::is_undo_chord(input, code)
-                || super::is_edit_chord(input, code)
-                || paste_waits;
+                || super::is_edit_chord(input, code);
             return wanted && send_to_web_view(app, event, &label);
         }
         if !shell::is_app_window(&label) {
@@ -645,11 +649,26 @@ mod macos {
         let wanted = super::is_undo_chord(input, code)
             || super::is_edit_chord(input, code)
             || match page_focus(&label) {
-                PageFocus::Page => super::is_returned_chord(input, code) || paste_waits,
+                PageFocus::Page => super::is_returned_chord(input, code),
                 PageFocus::Remote => super::is_remote_chord(input, code),
                 PageFocus::Frame => false,
             };
         wanted && send_to_web_view(app, event, &label)
+    }
+
+    /// Runs copy, cut, paste or select all in the web view that has the focus of an app window or the browser window.
+    fn run_in_web_view(app: &AppHandle, input: &Input, code: u16, label: &str) -> bool {
+        if label != crate::browser::WINDOW_LABEL && !shell::is_app_window(label) {
+            return false;
+        }
+        let Some((_, responder)) = first_responder(app, label) else { return false };
+        if !web_view_class(&responder) {
+            return false;
+        }
+        let command = super::command_for_web_view(input, code, page_focus(label), shows_live_page(&responder));
+        let Some(command) = command else { return false };
+        perform(&responder, command);
+        true
     }
 
     fn web_view_class(object: &AnyObject) -> bool {
@@ -676,7 +695,7 @@ mod macos {
         if !web_view_class(&responder) {
             return false;
         }
-        deliver(&responder, event, label);
+        deliver(&responder, event);
         true
     }
 
@@ -695,13 +714,12 @@ mod macos {
             return true;
         }
         let _: bool = unsafe { objc2::msg_send![&*ns_window, makeFirstResponder: &*page] };
-        deliver(&page, event, label);
+        deliver(&page, event);
         true
     }
 
-    fn deliver(web_view: &AnyObject, event: &NSEvent, label: &str) {
-        let edit = input_of(event).is_some_and(|input| super::is_edit_chord(&input, event.keyCode()));
-        SENT.with(|sent| sent.borrow_mut().add(event.retain(), web_view.retain(), label, edit, now_ms()));
+    fn deliver(web_view: &AnyObject, event: &NSEvent) {
+        SENT.with(|sent| sent.borrow_mut().add(event.retain(), web_view.retain()));
         let _: () = unsafe { objc2::msg_send![web_view, keyDown: event] };
     }
 
@@ -796,27 +814,35 @@ mod tests {
     #[test]
     fn two_keys_on_the_way_to_the_page_come_back_once_each() {
         let mut sent = SentKeys::new();
-        sent.add(1, "page", "main", true, 0);
-        sent.add(2, "page", "main", true, 10);
+        sent.add(1, "page");
+        sent.add(2, "page");
         assert_eq!(sent.take(|event| *event == 1), Some("page"), "the first key is known after the second one went out");
         assert_eq!(sent.take(|event| *event == 2), Some("page"));
         assert_eq!(sent.take(|event| *event == 1), None);
         for event in 0..100 {
-            sent.add(event, "page", "main", false, 0);
+            sent.add(event, "page");
         }
         assert_eq!(sent.0.len(), MAX_SENT_KEYS, "the keys that the page took do not pile up");
     }
 
     #[test]
-    fn a_paste_waits_for_a_copy_of_the_same_window() {
-        let mut sent = SentKeys::new();
-        assert!(!sent.edit_is_open("main", 0));
-        sent.add(1, "page", "main", true, 1_000);
-        assert!(sent.edit_is_open("main", 1_200));
-        assert!(!sent.edit_is_open("chat-a", 1_200));
-        assert!(!sent.edit_is_open("main", 1_001 + PASTE_WAITS_MS));
-        sent.take(|event| *event == 1);
-        assert!(!sent.edit_is_open("main", 1_200));
+    fn copy_cut_and_paste_run_in_the_web_view_without_the_page_first() {
+        use EditKey::{Copy, Cut, Paste, SelectAll};
+        let run = |letter: &str, place: u16, focus: PageFocus, live: bool| command_for_web_view(&press(letter, false), place, focus, live);
+        for focus in [PageFocus::Page, PageFocus::Frame] {
+            assert_eq!(run("c", 8, focus, false), Some(Copy), "{focus:?}");
+            assert_eq!(run("x", 7, focus, false), Some(Cut), "{focus:?}");
+            assert_eq!(run("v", 9, focus, false), Some(Paste), "{focus:?}");
+        }
+        assert_eq!(run("a", 0, PageFocus::Page, false), None, "the app's page selects all in its field");
+        assert_eq!(run("a", 0, PageFocus::Frame, false), Some(SelectAll));
+        for (letter, place) in [("c", 8), ("x", 7), ("v", 9), ("a", 0)] {
+            assert_eq!(run(letter, place, PageFocus::Remote, false), None, "the remote computer gets {letter}");
+        }
+        assert_eq!(run("a", 0, PageFocus::Page, true), Some(SelectAll), "a live page");
+        assert_eq!(run("с", 8, PageFocus::Page, false), Some(Copy), "a Cyrillic layout");
+        assert_eq!(run("z", 6, PageFocus::Page, false), None);
+        assert_eq!(command_for_web_view(&Input { shift: true, ..press("c", false) }, 8, PageFocus::Page, false), None);
     }
 
     #[test]

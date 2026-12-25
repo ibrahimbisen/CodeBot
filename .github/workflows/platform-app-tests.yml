@@ -101,6 +101,11 @@ jobs:
         if: matrix.build == 'app'
         run: eval "$SCREEN bun scripts/page-rule-e2e.ts"
 
+      # The keys of the Edit menu in a text field, the chat and a terminal (a Mac only).
+      - name: The edit keys
+        if: ${{ !cancelled() && matrix.build == 'app' && matrix.system == 'macos' }}
+        run: bun scripts/edit-keys-e2e.ts
+
       - name: All pages of the main window
         if: ${{ !cancelled() && matrix.build == 'app' }}
         env:

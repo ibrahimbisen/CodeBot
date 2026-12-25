@@ -191,6 +191,12 @@ export default function BrowserFullView(props: BrowserFullViewProps) {
       if (!platform) return;
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+        // The separate browser window has no script of the app that selects all in its fields.
+        if (platform === "mac" && event.metaKey && event.key === "a" && event.target instanceof HTMLInputElement) {
+          event.preventDefault();
+          event.target.select();
+          return;
+        }
         if (event.target instanceof Element && event.target.closest("[role=dialog], [role=alertdialog], [role=menu]"))
           return;
         const command = browserViewCommand(event, platform);

@@ -70,6 +70,19 @@ describe("live view input methods", () => {
     expect(editor).toHaveFocus();
   });
 
+  it("lets the web view copy and cut while the view has the focus, without a selection", () => {
+    const { sent, editor } = mount();
+    editor.focus();
+    for (const type of ["beforecopy", "beforecut"]) {
+      expect(fireEvent(editor, new Event(type, { bubbles: true, cancelable: true }))).toBe(false);
+      expect(fireEvent(document.body, new Event(type, { bubbles: true, cancelable: true }))).toBe(false);
+    }
+    editor.blur();
+    expect(fireEvent(document.body, new Event("beforecopy", { bubbles: true, cancelable: true }))).toBe(true);
+    fireEvent(editor, new Event("copy", { bubbles: true, cancelable: true }));
+    expect(sent).toContainEqual({ type: "copy" });
+  });
+
   it("plays no typing sound: the keys go to the page", () => {
     const { editor } = mount();
     expect(editor.hasAttribute("data-cuelume-type")).toBe(false);

@@ -123,6 +123,13 @@
       selectAll(input);
       return;
     }
+    // macOS: the terminal has its own selection, and ⌘A does not come back to the Edit menu from here.
+    const terminal = document.activeElement?.closest?.(".terminal-host");
+    if (mac && terminal && input.meta && !input.control && isSelectAllShortcut(input)) {
+      take(event);
+      terminal.dispatchEvent(new CustomEvent("codebot-terminal-command", { detail: "selectAll" }));
+      return;
+    }
     const item = menuItemShortcut(event);
     if (item)
       setTimeout(() => {
@@ -131,6 +138,22 @@
   };
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("keyup", onKey, true);
+  // macOS: the key monitor of the app gives ⌘Z to the page first, and WebKit does not give it on to the menu. So a
+  // text field undoes here, after the page had its chance.
+  const undoCommand = (event) => {
+    if (!mac || !trusted(event) || !event.metaKey || event.ctrlKey || event.altKey) return null;
+    const key = event.key.toLowerCase();
+    const letter = /^[a-z]$/.test(key) ? key : String(event.code).replace(/^Key/, "").toLowerCase();
+    if (letter === "z") return event.shiftKey ? "redo" : "undo";
+    return letter === "y" && !event.shiftKey ? "redo" : null;
+  };
+  window.addEventListener("keydown", (event) => {
+    const command = undoCommand(event);
+    const active = document.activeElement;
+    if (!command || event.defaultPrevented || !editableOf(active) || ownsKeys(active)) return;
+    event.preventDefault();
+    document.execCommand(command);
+  });
   window.addEventListener("blur", () => {
     inspectElementModifierPressed = false;
   });

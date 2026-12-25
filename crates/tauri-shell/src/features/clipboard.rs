@@ -29,7 +29,7 @@ impl std::fmt::Display for ClipboardError {
 
 /// `clipboard.writeText(text)`.
 pub fn write_text(text: &str) -> Result<(), ClipboardError> {
-    if crate::shell::test_mode() {
+    if crate::shell::test_mode() && !cfg!(target_os = "macos") {
         return Ok(());
     }
     platform::write_text(text)
@@ -38,7 +38,7 @@ pub fn write_text(text: &str) -> Result<(), ClipboardError> {
 /// The files on the clipboard, or the picture on it saved as a PNG file in the temporary folder, for a paste into
 /// a terminal. A picture counts only without text (a copied table has both). On the main thread.
 pub fn file_paths() -> Vec<String> {
-    if crate::shell::test_mode() {
+    if crate::shell::test_mode() && !cfg!(target_os = "macos") {
         return Vec::new();
     }
     #[cfg(target_os = "macos")]
@@ -144,7 +144,7 @@ fn png_of_dib(dib: &[u8]) -> Option<Vec<u8>> {
 /// The image of a PNG file on the clipboard.
 pub fn write_png(png: &[u8]) -> Result<(), ClipboardError> {
     let image = Image::from_bytes(png).map_err(|error| ClipboardError::Image(error.to_string()))?;
-    if crate::shell::test_mode() {
+    if crate::shell::test_mode() && !cfg!(target_os = "macos") {
         return Ok(());
     }
     platform::write_image(png, image.rgba(), image.width(), image.height())

@@ -424,19 +424,28 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
     (element) => {
       if (!element) return;
       const document = element.ownerDocument;
-      const clipboardEvent = (event: ClipboardEvent) => {
+      const isOnView = (event: Event) => {
         const input = editor();
-        const onView =
+        return (
           event.target === element ||
           document.activeElement === element ||
-          (input !== undefined && (event.target === input || document.activeElement === input));
-        if (!onView) return;
+          (input !== undefined && (event.target === input || document.activeElement === input))
+        );
+      };
+      // WebKit runs its copy and cut commands without a selection only when the page takes these events.
+      const allowCopy = (event: Event) => {
+        if (isOnView(event)) event.preventDefault();
+      };
+      const clipboardEvent = (event: ClipboardEvent) => {
+        if (!isOnView(event)) return;
         event.stopImmediatePropagation();
         if (event.type === "paste") paste(event);
         else menuCopy(event.type === "cut");
       };
       for (const type of CLIPBOARD_EVENTS) document.addEventListener(type, clipboardEvent, true);
+      for (const type of ALLOW_EVENTS) document.addEventListener(type, allowCopy, true);
       return () => {
+        for (const type of ALLOW_EVENTS) document.removeEventListener(type, allowCopy, true);
         for (const type of CLIPBOARD_EVENTS) document.removeEventListener(type, clipboardEvent, true);
       };
     },
@@ -595,6 +604,7 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
 }
 
 const CLIPBOARD_EVENTS = ["paste", "copy", "cut"] as const;
+const ALLOW_EVENTS = ["beforecopy", "beforecut"] as const;
 const CLIPBOARD_UNSUPPORTED_TOAST = "browser-live-view-clipboard-unsupported";
 const FILES_TOAST = "browser-live-view-files";
 

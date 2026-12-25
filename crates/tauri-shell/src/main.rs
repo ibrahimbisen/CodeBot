@@ -503,6 +503,10 @@ fn main() {
         eprintln!("{refusal}");
         std::process::exit(2);
     }
+    #[cfg(all(target_os = "macos", any(debug_assertions, feature = "test-mode")))]
+    if shell::test_mode() {
+        test_input::use_private_pasteboard();
+    }
     // The packaged release turns its switches on (nothing in development, tests or e2e), before anything reads one.
     release_defaults::apply();
     features::health::raise_file_limit();
@@ -641,6 +645,8 @@ fn main() {
             test_input::shell_test_menu,
             #[cfg(any(debug_assertions, feature = "test-mode"))]
             test_input::shell_test_window,
+            #[cfg(any(debug_assertions, feature = "test-mode"))]
+            test_input::shell_test_clipboard,
             #[cfg(any(debug_assertions, feature = "test-mode"))]
             test_compat::shell_test_drag,
             #[cfg(any(debug_assertions, feature = "test-mode"))]
