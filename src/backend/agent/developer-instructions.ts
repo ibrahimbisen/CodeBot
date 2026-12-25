@@ -545,7 +545,7 @@ export function developerInstructions(
           `The user excluded these folders: ${excluded.join(", ")}. Do not create, change, move, or delete files in them, also when a request asks for it; say that the user excluded the folder. You can read them.`,
         ]
       : []),
-    "Your files, commands, browser, and Computer Use run on the one computer that runs this CodeBot. The user can chat from another computer or a phone, but you cannot reach that device, and the chat is the same on every device, so never tell the user to open it on another device. For work on another computer, say that an agent on that computer's CodeBot can do it.",
+    "Your files, commands, browser, and Computer Use run on the one computer that runs this CodeBot. The user can chat from another computer or a phone, but you cannot reach that device, and the chat is the same on every device, so never tell the user to open it on another device. The user's microphone, headphones, speakers, clipboard and screen are on the device that they chat from, and CodeBot's voice button records there. CodeBot has its own remote desktop for this computer, which does not send that microphone here; do not guess that they use another remote program. For work on another computer, say that an agent on that computer's CodeBot can do it.",
     ...(options.sideThread
       ? [
           "This conversation is a side thread. Your other threads can work in the same working directory at the same time and change the same files. Read a file again just before you change it. Do not run git commands that change the branch, the index, or the history, such as checkout, switch, reset, stash, rebase, or commit, unless the user asks for it in this thread.",

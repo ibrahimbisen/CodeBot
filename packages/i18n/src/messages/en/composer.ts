@@ -87,6 +87,11 @@ export const messages = defineMessages("composer", {
   "composer.voice.start": "Create prompt with voice",
   "composer.voice.blocked": "Microphone access is blocked. Allow CodeBot to use the microphone in system settings.",
   "composer.voice.noMicrophone": "No microphone is available.",
+  "composer.voice.microphone.unnamed": "the microphone",
+  "composer.voice.microphone.silent": "CodeBot hears nothing from {name}",
+  "composer.voice.microphone.silentHelp": "A laptop microphone is off while the lid is closed.",
+  "composer.voice.microphone.choose": "Choose microphone",
+  "composer.voice.microphone.nothingHeard": "CodeBot heard nothing from {name}. No text was added.",
   "composer.voice.startFailed": "CodeBot could not start voice recording.",
   "composer.voice.microphoneUnavailable":
     "CodeBot could not open the microphone. Close other apps that use it, make sure that it is connected and allowed in system settings, then try again.",

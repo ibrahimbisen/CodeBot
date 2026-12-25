@@ -23,11 +23,13 @@ import { EMPTY_DRAFT } from "../composer-draft";
 import { composerDraftKey } from "../conversation-keys";
 import { conversationRuntime } from "../conversation-runtime";
 import type { ComposerDraft, ConversationProps, ConversationTarget, VoiceLiveTranscript } from "../conversation-types";
+import { type MicrophoneWatch, openMicrophone, watchMicrophone } from "../microphone";
 import { voiceCaptureError, voiceTranscriptionError } from "../voice-status";
 import { conversationOwnerId } from "./composer-store";
 
 const LIVE_TRANSCRIPT_INTERVAL_MS = 1_000;
 const STREAM_INTERVAL_MS = 250;
+const SILENCE_WARNING_MS = 5_000;
 
 export { VOICE_LEVEL_COUNT } from "@codebot/ui/voice-recording";
 
@@ -119,6 +121,7 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
   let preparingModelId: VoiceModelId | null = null;
   let stoppedAtLimit = false;
   let usesDefaultParakeet = false;
+  let watch: MicrophoneWatch | undefined;
 
   async function startVoiceRecording(threadKey?: string): Promise<void> {
     const agentId = conversationOwnerId(deps.props);
@@ -175,7 +178,7 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
       }
       deps.setVoicePhase("requesting");
       deps.setVoiceModelProgress(null);
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      stream = await openMicrophone();
       if (resources.voiceDisposed || !stillOpen() || resources.voiceRequestGeneration !== generation) {
         for (const track of stream.getTracks()) track.stop();
         if (!resources.voiceDisposed && resources.voiceRequestGeneration === generation) deps.setVoicePhase("idle");
@@ -197,7 +200,7 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
       recorder.addEventListener("dataavailable", (event) => {
         if (event.data.size === 0 || resources.voiceRecorder !== recorder) return;
         resources.voiceChunks.push(event.data);
-        if (livePreview && recorder.state === "recording" && !resources.voiceLiveRequest) {
+        if (livePreview && recorder.state === "recording" && !resources.voiceLiveRequest && !watch?.quiet()) {
           const request = cloud ? streamNewAudio(recorder, cloud) : refreshLiveTranscript(recorder, destination);
           resources.voiceLiveRequest = request.finally(() => {
             resources.voiceLiveRequest = undefined;
@@ -209,6 +212,7 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
       });
       recorder.start(cloud ? STREAM_INTERVAL_MS : LIVE_TRANSCRIPT_INTERVAL_MS);
       startVoiceMeter(stream);
+      watch = watchMicrophone(stream, { warnAfterMs: SILENCE_WARNING_MS });
       startVoiceElapsedTimer();
       deps.setVoicePhase("recording");
       resources.voiceRecordingTimer = setTimeout(stopVoiceRecordingAtLimit, VOICE_AUDIO_LIMITS.maximumSeconds * 1_000);
@@ -334,6 +338,7 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
     resources.voiceSubmitRequest = undefined;
     recorder.stop();
     stopVoiceStream();
+    watch = undefined;
     cancelCloudStream();
     deps.setVoiceLiveTranscript(null);
     deps.setVoicePhase("idle");
@@ -384,6 +389,8 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
     if (resources.voiceRecordingTimer) clearTimeout(resources.voiceRecordingTimer);
     resources.voiceRecordingTimer = undefined;
     stopVoiceStream();
+    const heard = watch;
+    watch = undefined;
     if (!targetAgentId || !targetServerId || resources.voiceDisposed) {
       if (cloud) {
         cloud.stopTranscript();
@@ -400,6 +407,10 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
       await resources.voiceLiveRequest;
       const voice = conversationRuntime(deps.props).voice;
       let result: { text: string };
+      if (heard?.dead()) {
+        if (cloud) void voice.cancelStream({ streamId: cloud.streamId }).catch(() => {});
+        throw new Error(heard.nothingHeard());
+      }
       if (cloud) {
         try {
           if (chunks.length > 0)
@@ -494,6 +505,7 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
     for (const track of resources.voiceStream?.getTracks() ?? []) track.stop();
     resources.voiceStream = undefined;
     resources.voiceMeterStop?.();
+    watch?.stop();
   }
 
   function startVoiceElapsedTimer(): void {

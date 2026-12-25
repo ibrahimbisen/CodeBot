@@ -196,6 +196,7 @@ pub fn start(value: &Value) -> AgentResult<StartTaskInput> {
         text: message.to_string(),
         attachment_draft_ids: Some(drafts),
         client_message_id,
+        from_other_device: false,
     })
 }
 
