@@ -465,6 +465,29 @@ pub fn pool_pick(
     }
 }
 
+/// The account of the pool on which an agent waits that would go on with a paid one: the person pays for each request of
+/// its account and did not add it to the pool, and no account of the pool has room. The first one of the pool, also
+/// when it is not connected: its turn then says what is wrong. `None` when the pool has no other account.
+pub fn account_to_wait_on(host: &AgentHost, provider: &str, model: Option<&str>, current: &str, agent_id: &str) -> Option<String> {
+    let runtime = host.providers();
+    if !runtime.is_paid_and_not_in_pool(provider, current) {
+        return None;
+    }
+    let order = order_of(host, provider, agent_id).unwrap_or_default();
+    let place = |account: &String| order.iter().position(|listed| listed == account).unwrap_or(usize::MAX);
+    let connected = pool_readings(host, provider, model, agent_id).into_iter().map(|(account, _)| account);
+    connected.min_by_key(place).or_else(|| {
+        if person_pool_on(agent_id, provider) == Some(true) {
+            return None;
+        }
+        let agent = agent_of_id(agent_id);
+        runtime.unready_pool_accounts(provider).into_iter().find(|account| {
+            crate::providers::person_accounts::account_allowed(agent, Some(account))
+                && agent.is_none_or(|agent| crate::providers::project_use::account_on(agent, provider, account))
+        })
+    })
+}
+
 /// `#keepsPinnedAccount(agent)`.
 pub fn keeps_pinned_account(host: &AgentHost, agent: &Value) -> bool {
     let choice = agent_model_choice(agent);

@@ -1906,6 +1906,24 @@ keep their frozen shapes.
 
 Run `bun run test:provider-many-accounts` to check the limits through the Team API and the account store.
 
+### Accounts that you pay for by use, and the account pool
+
+An own sign-in can be one that costs money for each request: Codex with an OpenAI key, Claude Code with a key, a
+key helper or a cloud provider in its settings, Gemini or Grok with a key. `drivers::pays_per_use` reads it from
+the answer to `account/read` (`paysPerUse`, or the account type of Codex). No agent spends money without a
+question, so such an account is not in the pool until the person adds it in the provider settings, where a dialog
+says that each request costs money.
+
+- `accountPool.payPerUse` names these accounts. `accountPool.leftOut` has them too until the person adds them.
+- The account file keeps the added ones as `paidIn`. In a file from before this rule, such an account counts as
+  added only when the saved order is not the automatic one.
+- A new order or another change of the pool does not add one. Only a change that takes this one account from
+  `leftOut` does.
+- An agent whose account is not in the pool goes to the first account of the pool, also when that one is used up
+  or needs a sign-in. The agent waits there, or says what is wrong.
+
+The saved Claude API key account is never in the pool. An agent uses it only when it is the agent's account.
+
 ### Account code sign-in
 
 An account after the first of Codex, Grok or Claude can also sign in with a code (`accountCodeSignIn` in the

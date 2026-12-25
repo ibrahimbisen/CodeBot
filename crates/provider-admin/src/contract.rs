@@ -203,8 +203,10 @@ pub fn is_provider_account_pool(value: &Value) -> bool {
     pool.get("leftOut").and_then(Value::as_array).is_some_and(|left| {
         left.len() <= MAX_PROVIDER_ACCOUNTS && left.iter().all(is_provider_account_id)
     }) && (pool.get("inUse") == Some(&Value::Null) || account_id(pool.get("inUse")))
-        && optional(pool.get("order"), |order| {
-            order.as_array().is_some_and(|order| order.len() <= MAX_PROVIDER_ACCOUNTS && order.iter().all(is_provider_account_id))
+        && ["order", "payPerUse"].into_iter().all(|key| {
+            optional(pool.get(key), |ids| {
+                ids.as_array().is_some_and(|ids| ids.len() <= MAX_PROVIDER_ACCOUNTS && ids.iter().all(is_provider_account_id))
+            })
         })
         && optional(pool.get("ask"), Value::is_boolean)
 }
@@ -417,7 +419,7 @@ pub fn decode_host_provider_account_pools(value: &Value) -> Decoded {
     for row in rows {
         let row = row.as_object().ok_or_else(invalid)?;
         let mut pool = json!({ "leftOut": row.get("leftOut"), "inUse": row.get("inUse") });
-        for key in ["order", "ask"] {
+        for key in ["order", "ask", "payPerUse"] {
             if let Some(value) = row.get(key) {
                 pool[key] = value.clone();
             }

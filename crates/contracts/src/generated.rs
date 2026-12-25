@@ -1830,6 +1830,8 @@ pub struct ProviderAccountPool {
     pub order: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<bool>,
+    #[serde(rename = "payPerUse", default, skip_serializing_if = "Option::is_none")]
+    pub pay_per_use: Option<Vec<String>>,
 }
 
 /// TS: ProviderAccountStatus

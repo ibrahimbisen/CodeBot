@@ -190,20 +190,29 @@ function createPoolAccounts() {
   return { actions, agentStatus };
 }
 
-type PoolOrderStory = "ask-two" | "ask-three" | "ordered" | "offer";
+type PoolOrderStory = "ask-two" | "ask-three" | "ordered" | "offer" | "paid";
 
 function createOrderedPoolAccounts(kind: PoolOrderStory) {
   const all = [
     { id: "default", label: "Private", email: "ada@example.com" },
     { id: "a0123456789abcdef", label: "Work", email: "ada@work.example.com" },
-    { id: "b0123456789abcdef", label: "Team", email: "team@example.com" },
+    kind === "paid"
+      ? { id: "b0123456789abcdef", label: "My key", email: null }
+      : { id: "b0123456789abcdef", label: "Team", email: "team@example.com" },
   ].map((account) => ({ ...account, state: "connected" as const, message: null }));
   const accounts = kind === "ask-two" ? all.slice(0, 2) : all;
+  const paid = kind === "paid" ? { payPerUse: ["b0123456789abcdef"] } : {};
   const order = accounts.map((account) => account.id);
   const initial: ProviderAccountPool | undefined =
     kind === "offer"
       ? undefined
-      : { leftOut: [], inUse: "default", order, ...(kind === "ordered" ? {} : { ask: true }) };
+      : {
+          leftOut: paid.payPerUse ?? [],
+          inUse: "default",
+          order,
+          ...(kind.startsWith("ask") ? { ask: true } : {}),
+          ...paid,
+        };
   const [pool, setPool] = createSignal(initial);
   const actions: ProviderAccountActions = {
     connect: fn(async () => undefined),
@@ -213,7 +222,9 @@ function createOrderedPoolAccounts(kind: PoolOrderStory) {
     orderSupported: true,
     setPool: fn(async (_provider, enabled, leftOut, next) => {
       setPool(
-        enabled ? { leftOut: [...leftOut], inUse: "default", order: next?.length ? [...next] : order } : undefined,
+        enabled
+          ? { leftOut: [...leftOut], inUse: "default", order: next?.length ? [...next] : order, ...paid }
+          : undefined,
       );
     }),
   };
@@ -238,7 +249,7 @@ function createOrderedPoolAccounts(kind: PoolOrderStory) {
   const usage = () =>
     accountUsageProviderRows(
       {
-        limits: accounts.map((account, index) => ({
+        limits: accounts.slice(0, kind === "paid" ? 2 : 3).map((account, index) => ({
           id: "claude",
           ...(account.id === "default" ? {} : { accountId: account.id }),
           primary: { usedPercent: [38, 4, 12][index] ?? 0, windowDurationMins: 300, resetsAt: resetsIn(2 + index) },
@@ -787,6 +798,10 @@ export const PoolOrderSettings: Story = {
 
 export const PoolOrderOffer: Story = {
   render: () => <ServerProvidersStory poolOrder="offer" initialProvider="claude" />,
+};
+
+export const PoolPaidAccount: Story = {
+  render: () => <ServerProvidersStory poolOrder="paid" initialProvider="claude" />,
 };
 
 export const AccountCodeSignIn: Story = {

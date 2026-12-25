@@ -34,8 +34,7 @@ const [inPlace, setInPlace] = createSignal(0);
 export function PoolOrderPrompt(props: PoolOrderPromptProps) {
   const [answered, setAnswered] = createSignal(false);
   const members = () => poolAccounts(props.accounts, props.pool, props.provider);
-  const asked = () =>
-    Boolean(props.actions?.setPool && props.actions.orderSupported && props.pool?.ask) && members().length > 1;
+  const asked = () => Boolean(props.actions?.setPool && props.actions.orderSupported && props.pool?.ask);
   createEffect(
     () => Boolean(props.pool?.ask),
     (ask) => {
@@ -50,7 +49,8 @@ export function PoolOrderPrompt(props: PoolOrderPromptProps) {
       return () => setInPlace((count) => count - 1);
     },
   );
-  const open = () => Boolean(props.open) || (asked() && !answered() && !(props.fallback && inPlace() > 0));
+  const open = () =>
+    members().length > 1 && (Boolean(props.open) || (asked() && !answered() && !(props.fallback && inPlace() > 0)));
   const answer = (enabled: boolean, order?: readonly string[]) => {
     setAnswered(true);
     props.onClose?.();
@@ -79,6 +79,7 @@ export function PoolOrderPrompt(props: PoolOrderPromptProps) {
               provider={props.provider}
               accounts={props.accounts}
               members={members()}
+              paid={props.pool?.payPerUse ?? []}
               usage={props.usage}
               onSave={(order) => answer(true, order)}
               onSkip={() => answer(false)}
@@ -97,6 +98,7 @@ function PoolOrderForm(props: {
   provider: AgentProviderId;
   accounts: readonly ProviderPickerAccount[];
   members: readonly ProviderPickerAccount[];
+  paid: readonly string[];
   usage: readonly AccountUsageProviderRow[] | undefined;
   onSave: (order: string[]) => void;
   onSkip: () => void;
@@ -125,6 +127,7 @@ function PoolOrderForm(props: {
   };
   const detail = (account: ProviderPickerAccount): string => {
     if (account.state === "signed-out" || account.state === "error") return t("provider.account.orderSignIn");
+    if (props.paid.includes(account.id)) return t("provider.account.payPerUse");
     const reading = props.usage?.find(
       (row) => row.provider === props.provider && (row.accountId ?? DEFAULT_PROVIDER_ACCOUNT_ID) === account.id,
     );

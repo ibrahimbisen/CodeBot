@@ -51,9 +51,11 @@ impl AcpFacade {
     pub(super) async fn resume_with(&self, session: &str, open: OpenParams, params: &TurnParams) -> Result<(), ClientError> {
         let thread = self.held(session)?;
         let model = thread.lock().unwrap().current_model.clone();
+        let sent_at = tool_lists::now_ms();
         let restored = self.restore(session, &open).await?;
         {
             let mut guard = thread.lock().unwrap();
+            self.note_opened_again(session, &mut guard, sent_at);
             if let (Some(facts), Some(mapper)) = (self.gemini_facts(&open), guard.mapper.as_mut()) {
                 mapper.set_gemini_facts(facts);
             }

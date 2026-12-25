@@ -47,7 +47,10 @@ const RESPONSES: ReadonlyMap<string, AdminDecoder> = new Map([
     PROVIDER_ACCOUNT_POOL_ROUTES.list,
     fields({
       pools: list(
-        fields({ provider, leftOut, inUse: nullable(PROVIDER_ACCOUNT_ID) }, { order: leftOut, ask: boolean }),
+        fields(
+          { provider, leftOut, inUse: nullable(PROVIDER_ACCOUNT_ID) },
+          { order: leftOut, ask: boolean, payPerUse: leftOut },
+        ),
         PROVIDER_LIMIT,
       ),
     }),

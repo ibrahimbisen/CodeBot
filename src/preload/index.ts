@@ -283,7 +283,7 @@ import {
   decodeWorkflowNotificationOpenedEvent,
 } from "./app-decoding";
 import { decodeAppUpdateFeed } from "./app-update-decoding";
-import { importRefusal, type NamedFile } from "./attachment-limits";
+import { attachmentBytes, importRefusal, type NamedFile } from "./attachment-limits";
 import { decodeBackgroundProcesses } from "./background-process-decoding";
 import {
   decodeBrowserBounds,
@@ -699,7 +699,7 @@ async function runAttachmentImport(
         input.data.push({
           name,
           mimeType: file.type,
-          bytes: new Uint8Array(await file.arrayBuffer()),
+          bytes: await attachmentBytes(file),
         });
       }
     }

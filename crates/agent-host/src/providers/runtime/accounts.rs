@@ -132,9 +132,9 @@ fn signed_out_message(provider: &str) -> String {
     }
 }
 
-/// `ownApiKeyNotice(account)`: Claude Code bills an API key, not the plan.
+/// `ownApiKeyNotice(account)`: Claude Code bills an API key of its own settings, not the plan.
 fn own_api_key_notice(account: &Map<String, Value>) -> Option<String> {
-    (account.get("type").and_then(Value::as_str) == Some("claude-api-key")).then(|| text("status.provider.claudeOwnApiKey"))
+    (account.get("type").and_then(Value::as_str) == Some("claude-cli-api-key")).then(|| text("status.provider.claudeOwnApiKey"))
 }
 
 /// `checkCursorApiKey(key)`: `Ok(true)` accepted, `Ok(false)` refused, `Err` no answer.
@@ -187,6 +187,8 @@ struct AccountState {
     organization: Option<String>,
     message: Option<String>,
     checked_at: Option<Instant>,
+    /// The person pays for each request of the account, and not with a plan ([`drivers::pays_per_use`]).
+    pays_per_use: bool,
 }
 
 struct RunningSignIn {
@@ -683,14 +685,20 @@ impl ProviderRuntime {
         Some(rows)
     }
 
+    /// A pool shares accounts that sign in. Where each further account is a key (Cursor), an agent stays on the account
+    /// that the person gave it, also when an older version saved a pool.
     pub(super) fn account_pool_value(&self, provider: &str) -> Option<Value> {
-        if !self.accounts_supported(provider) {
+        if !self.accounts_supported(provider) || key_support(provider).is_some() {
             return None;
         }
         let store = self.account_store()?;
         let pool = store.pool(provider)?;
         let saved = store.pool_order(provider);
-        let mut value = json!({ "leftOut": pool.left_out, "inUse": self.pool_in_use(provider) });
+        let mut value = json!({ "leftOut": self.not_in_pool(provider, &pool), "inUse": self.pool_in_use(provider) });
+        let paid = self.paid_accounts(provider);
+        if !paid.is_empty() {
+            value["payPerUse"] = json!(paid);
+        }
         if !saved.order.is_empty() {
             value["order"] = json!(self.complete_order(provider, &saved.order));
         }
@@ -708,13 +716,81 @@ impl ProviderRuntime {
         std::iter::once(DEFAULT_ACCOUNT.to_string()).chain(added.map(|account| account.id)).collect()
     }
 
-    /// `saved` without the accounts that are gone, and after it the accounts that it does not have yet. The Claude API
-    /// key account that it does not name stays last. The pool never uses it: it costs money for each request.
+    /// The accounts of the computer whose requests cost money one by one, as far as they are known. Without the account
+    /// of the saved Claude key, which is never in a pool.
+    fn paid_accounts(&self, provider: &str) -> Vec<String> {
+        let Some(store) = self.account_store() else { return Vec::new() };
+        let own = self.state().accounts.get(provider).is_some_and(drivers::pays_per_use);
+        let states = lock(&self.accounts.states);
+        let added = store.list(Some(provider)).into_iter().filter(|account| {
+            !is_key_account(account)
+                && !owned_by_person(&account.id)
+                && states.get(&account.id).is_some_and(|known| known.pays_per_use)
+        });
+        own.then(|| DEFAULT_ACCOUNT.to_string()).into_iter().chain(added.map(|account| account.id)).collect()
+    }
+
+    /// The accounts that the pool does not use: those that the person left out, and those whose requests cost money one
+    /// by one, until the person adds them. No agent spends money without a question.
+    fn not_in_pool(&self, provider: &str, pool: &AccountPool) -> Vec<String> {
+        let paid_in = pool.paid_in.as_deref().unwrap_or_default();
+        let mut out = pool.left_out.clone();
+        for account in self.paid_accounts(provider) {
+            if !paid_in.contains(&account) && !out.contains(&account) {
+                out.push(account);
+            }
+        }
+        out
+    }
+
+    /// The account costs money for each request, and the person did not add it to the pool.
+    pub fn is_paid_and_not_in_pool(&self, provider: &str, account_id: &str) -> bool {
+        let pool = self.account_store().and_then(|store| store.pool(provider)).unwrap_or_default();
+        !pool.paid_in.is_some_and(|paid_in| paid_in.iter().any(|id| id == account_id))
+            && self.paid_accounts(provider).iter().any(|id| id == account_id)
+    }
+
+    /// The accounts of the pool that are not connected (they are read again after a start, or need a sign-in), first to
+    /// last. Not those with variables of their own that were not read yet: a key can be in them.
+    pub fn unready_pool_accounts(&self, provider: &str) -> Vec<String> {
+        let Some(store) = self.account_store().filter(|_| self.accounts_supported(provider)) else { return Vec::new() };
+        let Some(pool) = store.pool(provider) else { return Vec::new() };
+        let out = self.not_in_pool(provider, &pool);
+        let order = self.complete_order(provider, &store.pool_order(provider).order);
+        let unread_variables = |account: &StoredAccount| {
+            self.accounts.state_of(&account.id).is_none_or(|known| known.checked_at.is_none())
+                && self.account_setup(account).is_some_and(|setup| !setup.variables.is_empty())
+        };
+        let accounts = order.into_iter().filter(|id| !out.contains(id)).filter_map(|id| store.get(provider, &id));
+        accounts
+            .filter(|account| !is_key_account(account) && !unread_variables(account))
+            .filter(|account| self.accounts.state_of(&account.id).is_none_or(|known| known.state != "connected"))
+            .map(|account| account.id)
+            .collect()
+    }
+
+    /// The own sign-in of the provider was read.
+    pub(super) fn own_account_read(&self, provider: &str, account: &Map<String, Value>) {
+        if !drivers::pays_per_use(account) {
+            self.no_longer_paid(provider, DEFAULT_ACCOUNT);
+        }
+    }
+
+    fn no_longer_paid(&self, provider: &str, account_id: &str) {
+        let Some(store) = self.account_store() else { return };
+        if let Err(message) = store.no_longer_paid(provider, account_id) {
+            tracing::warn!(provider, message = message.as_str(), "Could not save the accounts of the pool.");
+        }
+    }
+
+    /// `saved` without the accounts that are gone, and after it the accounts that it does not have yet. Those whose
+    /// requests cost money one by one come last, with the account of the saved Claude key.
     fn complete_order(&self, provider: &str, saved: &[String]) -> Vec<String> {
         let known = self.computer_accounts(provider);
+        let paid = self.paid_accounts(provider);
         let mut order: Vec<String> = saved.iter().filter(|id| known.contains(*id)).cloned().collect();
         let mut rest: Vec<String> = known.into_iter().filter(|id| !order.contains(id)).collect();
-        rest.sort_by_key(|id| provider == "claude" && id == CLAUDE_API_KEY_ACCOUNT_ID);
+        rest.sort_by_key(|id| paid.contains(id) || (provider == "claude" && id == CLAUDE_API_KEY_ACCOUNT_ID));
         order.extend(rest);
         order
     }
@@ -727,15 +803,19 @@ impl ProviderRuntime {
 
     /// A sign-in added an account of the computer. The second account turns the pool on, with the older account
     /// first, and asks which one to use first. A third one and more asks again when the pool is on. With the pool off
-    /// and more than two accounts nothing changes: the person turned it off, or never turned it on.
+    /// and more than two accounts nothing changes: the person turned it off, or never turned it on. An account whose
+    /// requests cost money one by one does not count until the person adds it to the pool.
     pub(super) fn account_added(&self, provider: &str, account: &StoredAccount) {
-        if owned_by_person(&account.id) || (provider == "claude" && account.id == CLAUDE_API_KEY_ACCOUNT_ID) {
+        let Some(store) = self.account_store() else { return };
+        let pool = store.pool(provider);
+        let paid_in = pool.as_ref().and_then(|pool| pool.paid_in.clone()).unwrap_or_default();
+        let mut paid = self.paid_accounts(provider);
+        paid.retain(|id| !paid_in.contains(id));
+        if owned_by_person(&account.id) || is_key_account(account) || paid.contains(&account.id) {
             return;
         }
-        let Some(store) = self.account_store() else { return };
         let mut accounts = self.computer_accounts(provider);
-        accounts.retain(|id| !(provider == "claude" && id == CLAUDE_API_KEY_ACCOUNT_ID));
-        let pool = store.pool(provider);
+        accounts.retain(|id| !paid.contains(id) && !(provider == "claude" && id == CLAUDE_API_KEY_ACCOUNT_ID));
         let saved = store.pool_order(provider);
         let result = if accounts.len() == 2 {
             let pool = match pool {
@@ -1282,6 +1362,9 @@ impl ProviderRuntime {
 
     /// `order`: `None` leaves the saved order (an app without orders, or a change that is not about it), an empty list
     /// leaves it and ends the question about it, a list saves it. Turning the pool off also ends the question.
+    ///
+    /// `left_out` names the accounts whose requests cost money one by one too. The person adds one by taking it, and
+    /// nothing else, from the list of a pool that is on ([`put_back`]); it goes to the end of the order.
     pub fn set_provider_account_pool(
         &self,
         provider: &str,
@@ -1292,14 +1375,28 @@ impl ProviderRuntime {
         let store = self.require_accounts(provider)?;
         let known: HashSet<String> =
             std::iter::once(DEFAULT_ACCOUNT.to_string()).chain(store.list(Some(provider)).into_iter().map(|account| account.id)).collect();
-        let pool = enabled.then(|| AccountPool { left_out: left_out.iter().filter(|id| known.contains(*id)).cloned().collect() });
+        let paid = self.paid_accounts(provider);
+        let before = store.pool(provider);
+        let added = before.as_ref().filter(|_| order.is_none()).and_then(|pool| put_back(&self.not_in_pool(provider, pool), left_out));
+        let added = added.filter(|id| paid.contains(id));
+        let mut paid_in = before.and_then(|pool| pool.paid_in).unwrap_or_default();
+        paid_in.extend(added.clone());
+        paid_in.retain(|id| !left_out.contains(id));
+        let pool = enabled.then(|| AccountPool {
+            left_out: left_out.iter().filter(|id| known.contains(*id) && !paid.contains(id)).cloned().collect(),
+            paid_in: Some(paid_in),
+        });
         store.set_pool(provider, pool).map_err(failure)?;
         let saved = store.pool_order(provider);
-        let next = match order {
+        let mut next = match order {
             Some(order) if !order.is_empty() => PoolOrder { order: self.complete_order(provider, order), ask: false },
             Some(_) => PoolOrder { ask: false, ..saved.clone() },
             None => PoolOrder { ask: saved.ask && enabled, ..saved.clone() },
         };
+        if let Some(added) = added.filter(|_| !next.order.is_empty()) {
+            next.order.retain(|id| *id != added);
+            next.order = self.complete_order(provider, &next.order);
+        }
         if next != saved {
             store.set_pool_order(provider, next).map_err(failure)?;
         }
@@ -1413,6 +1510,7 @@ impl ProviderRuntime {
             lock(&self.accounts.models).insert(account.id.clone(), listed);
         }
         let message = own_api_key_notice(&signed_in);
+        let pays_per_use = drivers::pays_per_use(&signed_in);
         {
             let mut states = lock(&self.accounts.states);
             let entry = states.entry(account.id.clone()).or_default();
@@ -1421,6 +1519,10 @@ impl ProviderRuntime {
             entry.organization = organization;
             entry.message = message;
             entry.checked_at = Some(Instant::now());
+            entry.pays_per_use = pays_per_use;
+        }
+        if !pays_per_use {
+            self.no_longer_paid(provider, &account.id);
         }
         tracing::info!(provider, account_id = account.id.as_str(), "A provider account is connected.");
         self.touch_status();
@@ -1780,20 +1882,21 @@ impl ProviderRuntime {
         lock(&self.accounts.clients).drain().map(|(_, client)| client.client).collect()
     }
 
-    /// `poolMembers(provider, model, personal)`: the plan accounts with the windows that count for the model.
+    /// `poolMembers(provider, model, personal)`: the accounts of the pool with the windows that count for the model. The
+    /// pool of a person has only accounts with a plan.
     pub(super) fn pool_candidates(&self, provider: &str, model: &str, personal: bool) -> Vec<(String, Option<Value>)> {
         let Some(store) = self.account_store().filter(|_| self.accounts_supported(provider)) else { return Vec::new() };
         let left_out = if personal {
-            Vec::new()
+            self.paid_accounts(provider)
         } else {
             let Some(pool) = store.pool(provider) else { return Vec::new() };
-            pool.left_out
+            self.not_in_pool(provider, &pool)
         };
         let own_sign_in = {
             let state = self.state();
             (state.has_client(provider) || state.released.contains(provider))
                 && state.row(provider).as_ref().and_then(st::row_state) == Some("available")
-        } && !self.own_sign_in_uses_key(provider);
+        };
         let mut members = Vec::new();
         if own_sign_in {
             members.push((DEFAULT_ACCOUNT.to_string(), self.kept_own_usage(provider)));
@@ -1806,6 +1909,14 @@ impl ProviderRuntime {
         members.retain(|(account_id, _)| !left_out.contains(account_id));
         members
     }
+}
+
+/// The account that `now` does not leave out any more, when that is the one change. A list with another change is about
+/// other accounts, and it can come from a page that did not know yet that the requests of an account cost money.
+fn put_back(before: &[String], now: &[String]) -> Option<String> {
+    let mut back = before.iter().filter(|id| !now.contains(id));
+    let first = back.next()?;
+    (back.next().is_none() && now.iter().all(|id| before.contains(id))).then(|| first.clone())
 }
 
 /// When one account has its own windows for the model, an account whose windows are only for other models is left out.
@@ -1871,7 +1982,16 @@ fn account_client_is_idle(unused: Duration, agent_busy: bool, can_release: Optio
 
 #[cfg(test)]
 mod tests {
-    use super::{PROVIDER_IDLE_RELEASE, account_client_is_idle, account_key};
+    use super::{PROVIDER_IDLE_RELEASE, account_client_is_idle, account_key, own_api_key_notice};
+    use serde_json::json;
+
+    /// Before, the note was on the key that the person saved in CodeBot, and never on the one that they did not know of.
+    #[test]
+    fn a_key_in_the_settings_of_claude_code_is_told() {
+        let notice = |kind: &str| own_api_key_notice(json!({ "type": kind }).as_object().unwrap());
+        assert!(notice("claude-cli-api-key").is_some_and(|text| text.contains("not to your Claude plan")));
+        assert_eq!((notice("claude-api-key"), notice("claude")), (None, None));
+    }
 
     /// The CLI of an agent's own account holds the background subagents of a thread whose turn ended. The idle check
     /// stopped it after 10 minutes, because only a running turn counted.

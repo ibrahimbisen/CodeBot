@@ -14,6 +14,7 @@ const ACCOUNTS_PER_PROVIDER = 10;
 const provider = string(PROVIDER_LIMIT);
 const leftOut = list(PROVIDER_ACCOUNT_ID, ACCOUNTS_PER_PROVIDER);
 const order = list(PROVIDER_ACCOUNT_ID, ACCOUNTS_PER_PROVIDER);
+const payPerUse = list(PROVIDER_ACCOUNT_ID, ACCOUNTS_PER_PROVIDER);
 
 export const PROVIDER_ACCOUNT_POOL_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   [
@@ -22,7 +23,7 @@ export const PROVIDER_ACCOUNT_POOL_CODECS: ReadonlyMap<string, OptionalRouteCode
       empty,
       fields({
         pools: list(
-          fields({ provider, leftOut, inUse: nullable(PROVIDER_ACCOUNT_ID) }, { order, ask: boolean }),
+          fields({ provider, leftOut, inUse: nullable(PROVIDER_ACCOUNT_ID) }, { order, ask: boolean, payPerUse }),
           PROVIDER_LIMIT,
         ),
       }),

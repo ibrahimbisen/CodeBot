@@ -352,7 +352,7 @@ pub async fn route_provider_accounts(
                                 "leftOut": pool.get("leftOut").cloned().unwrap_or(json!([])),
                                 "inUse": pool.get("inUse").cloned().unwrap_or(Value::Null),
                             });
-                            for key in ["order", "ask"] {
+                            for key in ["order", "ask", "payPerUse"] {
                                 if let Some(value) = pool.get(key) {
                                     wire[key] = value.clone();
                                 }

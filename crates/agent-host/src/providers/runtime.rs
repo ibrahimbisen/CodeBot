@@ -1760,6 +1760,7 @@ impl ProviderRuntime {
             if let Some(value) = account.account {
                 drivers::validate_account(provider, &value).map_err(ProviderError::Other)?;
                 let email = value.get("email").cloned().unwrap_or(Value::Null);
+                self.own_account_read(provider, &value);
                 let version = {
                     let mut state = self.state();
                     state.accounts.insert(provider.to_string(), value);
@@ -2289,6 +2290,7 @@ impl ProviderRuntime {
                 return Ok(None);
             }
             let email = account.get("email").cloned().unwrap_or(Value::Null);
+            self.own_account_read(provider, &account);
             let other_account = {
                 let mut state = self.state();
                 if !state.released.contains(provider) {
@@ -3703,6 +3705,7 @@ impl ProviderRuntime {
             client.client.stop().await;
             return Ok(());
         }
+        self.own_account_read(provider, &account);
         let (previous, other_account) = {
             let mut state = self.state();
             let previous = state.client(provider);

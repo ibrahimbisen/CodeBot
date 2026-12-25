@@ -154,6 +154,22 @@ fn logged_in(status: &Map<String, Value>) -> bool {
     status.get("loggedIn") == Some(&Value::Bool(true))
 }
 
+/// The key that a sign-in to the Anthropic Console made. A plan comes before it.
+const CONSOLE_KEY_SOURCE: &str = "/login managed key";
+
+/// Whether the person pays for each request of this sign-in (an API key, or a cloud provider), and not with a plan.
+/// Claude Code uses a key also when it is signed in to a plan.
+fn pays_per_use(status: &Map<String, Value>) -> bool {
+    let key = match text_of(status, "apiKeySource").as_deref() {
+        None | Some("" | "none") => false,
+        Some(CONSOLE_KEY_SOURCE) => text_of(status, "subscriptionType").is_none(),
+        Some(_) => true,
+    };
+    let method = text_of(status, "authMethod");
+    key || matches!(method.as_deref(), Some("api_key" | "api_key_helper" | "third_party"))
+        || text_of(status, "apiProvider").is_some_and(|provider| provider != "firstParty")
+}
+
 /// `lastAuthStatuses`: the sign-in that was read last in each configuration folder, without the API key of the app.
 static LAST_SIGN_INS: LazyLock<Mutex<HashMap<PathBuf, Map<String, Value>>>> = LazyLock::new(Mutex::default);
 
@@ -313,15 +329,16 @@ impl ClaudeAgentClient {
         } else {
             "claude"
         };
-        Ok(json!({
-            "account": {
-                "type": kind,
-                "email": text_of(&status, "email"),
-                "planType": text_of(&status, "subscriptionType"),
-                "organization": text_of(&status, "orgId"),
-            },
-            "requiresOpenaiAuth": false,
-        }))
+        let mut account = json!({
+            "type": kind,
+            "email": text_of(&status, "email"),
+            "planType": text_of(&status, "subscriptionType"),
+            "organization": text_of(&status, "orgId"),
+        });
+        if on_api_key || pays_per_use(&status) {
+            account["paysPerUse"] = json!(true);
+        }
+        Ok(json!({ "account": account, "requiresOpenaiAuth": false }))
     }
 
     /// `#probeOptionsEffect`: the options of a query that only asks questions (no thread, nothing saved), with the file that
@@ -513,5 +530,31 @@ impl ClaudeAgentClient {
             self.inner.lock().weekly_limit_key = weekly_key(limits, model).to_string();
         }
         Ok(claude_rate_limits(&usage, model))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The answers of `claude auth status --json` 2.1.353.
+    #[test]
+    fn a_sign_in_that_costs_money_for_each_request_is_known() {
+        let paid = |status: Value| pays_per_use(status.as_object().unwrap());
+        let key = |source: &str| json!({ "loggedIn": true, "authMethod": "api_key", "apiProvider": "firstParty", "apiKeySource": source });
+        assert!(paid(key("ANTHROPIC_API_KEY")));
+        assert!(paid(json!({ "loggedIn": true, "authMethod": "api_key_helper", "apiProvider": "firstParty", "apiKeySource": "apiKeyHelper" })));
+        assert!(paid(json!({ "loggedIn": true, "authMethod": "third_party", "apiProvider": "bedrock" })));
+        let signed_in = |plan: Value, source: Value| {
+            json!({ "loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": plan, "apiKeySource": source })
+        };
+        assert!(!paid(signed_in(json!("max"), Value::Null)));
+        assert!(!paid(signed_in(json!("max"), json!(CONSOLE_KEY_SOURCE))));
+        assert!(paid(signed_in(Value::Null, json!(CONSOLE_KEY_SOURCE))));
+        assert!(paid(signed_in(json!("max"), json!("ANTHROPIC_API_KEY"))), "a key is used before the plan");
+        // A sign-in that says nothing about a key stays in the pool.
+        assert!(!paid(json!({ "loggedIn": true, "authMethod": "claude.ai", "email": "a@b.c" })));
+        assert!(!paid(json!({ "loggedIn": true, "authMethod": "oauth_token", "apiProvider": "firstParty" })));
+        assert!(!paid(json!({ "loggedIn": true })));
     }
 }

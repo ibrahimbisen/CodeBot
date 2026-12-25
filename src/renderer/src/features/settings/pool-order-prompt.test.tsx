@@ -1,3 +1,4 @@
+import type { ProviderAccountPool } from "@codebot/contracts/ipc";
 import { PoolOrderPrompt } from "@codebot/ui/components/PoolOrderPrompt";
 import type { ProviderAccountActions } from "@codebot/ui/components/provider-accounts";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
@@ -8,7 +9,7 @@ const accounts = [
   { id: "a0123456789abcdef", label: "Work", email: "ada@work.example.com", state: "connected" as const, message: null },
 ];
 
-function show(orderSupported: boolean) {
+function show(orderSupported: boolean, pool: Partial<ProviderAccountPool> = {}) {
   const setPool = vi.fn(async () => undefined);
   const actions: ProviderAccountActions = {
     connect: async () => undefined,
@@ -22,7 +23,7 @@ function show(orderSupported: boolean) {
     <PoolOrderPrompt
       provider="claude"
       accounts={accounts}
-      pool={{ leftOut: [], inUse: "default", order: ["default", "a0123456789abcdef"], ask: true }}
+      pool={{ leftOut: [], inUse: "default", order: ["default", "a0123456789abcdef"], ask: true, ...pool }}
       actions={actions}
       onError={() => undefined}
     />
@@ -36,6 +37,16 @@ describe("the question for the pool order", () => {
   it("is not shown for a server that has no order", () => {
     show(false);
     expect(title()).toBeNull();
+  });
+
+  it("is not shown while the pool has one account", () => {
+    show(true, { leftOut: ["default"], payPerUse: ["default"] });
+    expect(title()).toBeNull();
+  });
+
+  it("says which account costs money", () => {
+    show(true, { payPerUse: ["default"] });
+    expect(screen.getAllByText("Each request with this account costs money.")).toHaveLength(1);
   });
 
   it("saves the order that the person moved", async () => {

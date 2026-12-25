@@ -47,6 +47,8 @@ struct Provider {
     /// The accounts whose turns run a command before they reach their limit.
     works_first: Mutex<HashSet<String>>,
     signed_out: Mutex<HashSet<String>>,
+    /// The accounts that are an OpenAI key and no plan.
+    keys: Mutex<HashSet<String>>,
     /// The accounts whose sign-in ends while a turn runs.
     expired: Mutex<HashSet<String>>,
     /// The account of each turn that was started, in order.
@@ -121,6 +123,7 @@ impl RuntimeClient for FakeCodex {
     async fn request(&self, method: &str, params: Value, _timeout: Option<Duration>) -> Result<Value, ClientFailure> {
         Ok(match method {
             "account/read" if lock(&self.provider.signed_out).contains(&self.account) => json!({ "account": null }),
+            "account/read" if lock(&self.provider.keys).contains(&self.account) => json!({ "account": { "type": "apiKey" } }),
             "account/read" => {
                 json!({ "account": { "type": "chatgpt", "email": format!("{}@example.com", self.account), "planType": "pro" } })
             }
@@ -326,12 +329,16 @@ impl World {
             .expect("the pool is saved");
     }
 
-    /// Makes a Codex agent, waits for the answer to its welcome and gives its id.
-    async fn agent(&mut self) -> String {
+    async fn make_agent(&mut self) -> String {
         let input = json!({ "name": "Worker", "description": "Counts files", "avatarSeed": "0b8f0c1e-6f0d-4c57-9d0a-3f1c5b1d7a10",
             "avatarHue": null, "initialMessage": "hello", "provider": "codex", "model": "gpt-5.5", "reasoningEffort": "low" });
         let made = self.client.call("agent:create", input).await;
-        let id = made["id"].as_str().expect("the agent id").to_string();
+        made["id"].as_str().expect("the agent id").to_string()
+    }
+
+    /// Makes a Codex agent, waits for the answer to its welcome and gives its id.
+    async fn agent(&mut self) -> String {
+        let id = self.make_agent().await;
         let deadline = Instant::now() + Duration::from_secs(20);
         while self.all_answers(&id).await.is_empty() {
             assert!(Instant::now() < deadline, "no welcome: turns {:?}", lock(&self.provider.turns));
@@ -476,6 +483,122 @@ async fn a_turn_at_a_limit_goes_on_with_the_next_account() {
     assert!(waiting.is_some(), "the message stays queued");
     let snapshot = world.client.call("agent:get-runtime-snapshot", Value::Null).await;
     assert_eq!(snapshot["usageLimits"][0]["resetsAt"].as_f64(), Some(SOON_RESET), "the first reset: {snapshot}");
+}
+
+/// The own sign-in is an OpenAI key: each request costs money. In 0.81.36 the first account with a plan turned the pool
+/// on with the key as its first account, and an agent went on with the key when the plans were used up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_own_key_is_used_only_after_the_person_added_it_to_the_pool() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = open(folder.path());
+    lock(&world.provider.keys).insert("default".into());
+    world.start().await;
+    let first = world.add().await;
+    assert_eq!(world.pool(), Value::Null, "one plan and a key are no pool");
+    let second = world.add().await;
+    let pool = world.pool();
+    assert_eq!(pool["order"], json!([first, second, "default"]), "the key is last: {pool}");
+    assert_eq!((&pool["leftOut"], &pool["payPerUse"]), (&json!(["default"]), &json!(["default"])));
+    assert_eq!(pool["ask"], json!(true));
+    world.set(true, &["default"], Some(&[&first, &second])).await;
+
+    // The new agent has the own sign-in as its account. Its first message already goes to a plan.
+    let agent = &world.make_agent().await;
+    wait("the welcome", || !lock(&world.provider.turns).is_empty()).await;
+    world.idle(agent).await;
+    lock(&world.provider.limited).extend([(first.clone(), LATE_RESET), (second.clone(), LATE_RESET)]);
+    world.send(agent, "one").await;
+    wait("both plans are at their limit", || lock(&world.provider.turns).len() == 3).await;
+
+    // A further agent, made while no plan has room, waits too.
+    world.make_agent().await;
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let turns = lock(&world.provider.turns).clone();
+    assert!(!turns.contains(&"default".to_string()), "no turn on the key: {turns:?}");
+
+    // A list with another change, from a page that did not know the key, does not add it. Neither does a saved order.
+    world.set(true, &[&second], None).await;
+    assert_eq!(world.pool()["leftOut"], json!([second, "default"]));
+    world.set(true, &[], Some(&["default", &first, &second])).await;
+    assert_eq!(world.pool()["leftOut"], json!(["default"]));
+    world.set(true, &["default"], Some(&[&first, &second])).await;
+
+    // The person adds it: it is the last one, and the waiting work goes on.
+    world.set(true, &[], None).await;
+    assert_eq!((&world.pool()["leftOut"], &world.pool()["order"]), (&json!([]), &json!([first, second, "default"])));
+    wait("the waiting work goes on", || lock(&world.provider.turns).contains(&"default".to_string())).await;
+
+    // Off and on is a new question.
+    world.set(false, &[], None).await;
+    world.set(true, &[], Some(&[&first, &second, "default"])).await;
+    assert_eq!(world.pool()["leftOut"], json!(["default"]));
+}
+
+/// No account of the pool can work: the agent says so and does not go on with the key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_on_a_key_does_not_use_it_while_the_pool_needs_a_sign_in() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = open(folder.path());
+    lock(&world.provider.keys).insert("default".into());
+    world.start().await;
+    let plan = world.add().await;
+    world.set(true, &[], Some(&[&plan, "default"])).await;
+    lock(&world.provider.signed_out).insert(plan.clone());
+    world.host.run({
+        let plan = plan.clone();
+        move |host| async move { host.providers().provider_instance_changed("codex", &plan) }
+    })
+    .await
+    .expect("the agent thread");
+    wait("the sign-in is missing", || world.accounts().contains(&(plan.clone(), "signed-out".into()))).await;
+    let errors: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&errors);
+    let _subscription = world.host.services().agent_events().subscribe(move |name, args| {
+        if name == "event" && args[0]["type"] == "error" {
+            lock(&sink).push(args[0].clone());
+        }
+    });
+    let agent = world.make_agent().await;
+    let said = || lock(&errors).iter().filter(|error| error["agentId"] == agent.as_str()).count();
+    wait("the chat says what is wrong", || said() == 1).await;
+    world.send(&agent, "one").await;
+    wait("the chat says it again", || said() == 2).await;
+    let messages: HashSet<String> = lock(&errors).iter().map(|error| error["message"].as_str().unwrap_or_default().into()).collect();
+    assert_eq!(messages, HashSet::from(["This ChatGPT account is signed out. Sign in again.".to_string()]));
+    assert_eq!(*lock(&world.provider.turns), Vec::<String>::new(), "no turn on the key");
+}
+
+/// A pool that 0.81.36 saved. The person never decided about the key, unless an order of their own has it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_in_the_pool_of_an_older_version_stays_only_where_the_person_placed_it() {
+    const PLAN: &str = "a00000000000000b1";
+    let open_old = |order: Value, key: bool| async move {
+        let folder = tempfile::tempdir().expect("a folder");
+        let old = json!({ "version": 1, "accounts": [{ "id": PLAN, "provider": "codex", "label": null }], "defaultLabels": {},
+            "pools": { "codex": { "leftOut": [] } }, "poolOrders": { "codex": order } });
+        let user_data = folder.path().join("userData");
+        std::fs::create_dir_all(user_data.join("provider-accounts").join(PLAN)).expect("the account folder");
+        std::fs::write(user_data.join("codebot-provider-accounts-v1.json"), old.to_string()).expect("the old file");
+        let world = open(folder.path());
+        if key {
+            lock(&world.provider.keys).insert("default".into());
+        }
+        world.start().await;
+        wait("the account is read", || world.accounts().contains(&(PLAN.to_string(), "connected".into()))).await;
+        let saved = std::fs::read_to_string(user_data.join("codebot-provider-accounts-v1.json")).expect("the file");
+        (world.pool(), serde_json::from_str::<Value>(&saved).expect("JSON")["pools"]["codex"].clone())
+    };
+    // The question was closed, or not answered yet.
+    let (pool, _) = open_old(json!({ "order": ["default", PLAN] }), true).await;
+    assert_eq!(pool["leftOut"], json!(["default"]), "{pool}");
+    let (pool, _) = open_old(json!({ "order": [PLAN, "default"], "ask": true }), true).await;
+    assert_eq!(pool["leftOut"], json!(["default"]), "{pool}");
+    // The person put the key behind the plan.
+    let (pool, _) = open_old(json!({ "order": [PLAN, "default"] }), true).await;
+    assert_eq!((&pool["leftOut"], &pool["payPerUse"]), (&json!([]), &json!(["default"])), "{pool}");
+    // The own sign-in was a plan in that order: a key that comes later is not in the pool.
+    let (pool, saved) = open_old(json!({ "order": [PLAN, "default"] }), false).await;
+    assert_eq!((&pool["leftOut"], &saved["paidIn"]), (&json!([]), &json!([])), "{pool} {saved}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

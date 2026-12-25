@@ -4,7 +4,7 @@
 mod acp_world;
 
 use acp_world::{World, answers, text, world_with};
-use codebot_providers::acp_facade::{FacadeEvent, FacadeOptions, MCP_SERVER_FAILED_METHOD, OpenParams};
+use codebot_providers::acp_facade::{FacadeEvent, FacadeOptions, MCP_SERVER_FAILED_METHOD, OpenParams, ToolLists};
 use codebot_providers::acp_flavor::Flavor;
 use codebot_providers::acp_gemini::GeminiOptions;
 use codebot_providers::antigravity_usage::AntigravityAccount;
@@ -14,6 +14,7 @@ use codebot_providers::usage_http::UsagePost;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -475,6 +476,93 @@ async fn a_stop_while_the_chat_opens_without_a_server_sends_nothing_more() {
     assert_eq!((turn.status.as_str(), turn.answers.len()), ("interrupted", 0), "{turn:?}");
     tokio::time::sleep(MINUTE).await;
     assert_eq!(world.heard_all("session/prompt").len(), 1);
+}
+
+/// A chat of this CLI release that has the tools of CodeBot. The flag says whether the agent reads them in time.
+async fn chat_with_tools(folder: &Path, release: &str) -> (World, String, Arc<AtomicBool>) {
+    let in_time = Arc::new(AtomicBool::new(false));
+    let read = in_time.clone();
+    let lists = ToolLists(Arc::new(move |thread, from, limit| {
+        assert!(thread == "s1" && from > 0 && limit >= 6_000, "{thread} {from} {limit}");
+        read.load(Ordering::SeqCst)
+    }));
+    let mut agent = version(release);
+    agent["session/resume"] = json!({"result": {}});
+    let world = world_with(Flavor::Antigravity, FacadeOptions { tool_lists: Some(lists), ..options(folder, None) }, answers(agent));
+    let bridge_servers = vec![json!({"type": "http", "name": "codebot", "url": "http://127.0.0.1:1/mcp", "headers": []})];
+    world.facade.initialize().await.unwrap();
+    let thread = world.facade.thread_start_with(&OpenParams { cwd: "/w".into(), bridge_servers, ..OpenParams::default() }).await.unwrap();
+    (world, thread, in_time)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_turn_without_the_tools_of_codebot_fails_and_the_next_message_opens_the_chat_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut world, thread, in_time) = chat_with_tools(folder.path(), "1.5.12").await;
+    for (number, (state, opened)) in [("failed", 0), ("completed", 1), ("completed", 1)].into_iter().enumerate() {
+        world.turn(&thread).await;
+        let prompt = world.prompt(number).await;
+        assert_eq!(world.heard_all("session/resume").len(), opened, "message {number}");
+        world.update(text("I have no tools."));
+        world.answer(&prompt, done());
+        let turn = turn_of(&mut world).await;
+        assert_eq!((turn.status.as_str(), turn.answers), (state, vec!["I have no tools.".to_string()]), "message {number}");
+        if state == "failed" {
+            assert!(turn.error["message"].as_str().unwrap().starts_with("Gemini ran this message without CodeBot's tools"));
+            assert_eq!(turn.error["causeCode"], "unknown");
+        }
+        // One list in time is enough for a chat that stays open.
+        in_time.store(number == 0, Ordering::SeqCst);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_old_cli_and_a_turn_with_two_messages_are_not_judged_by_their_tools() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut world, thread, _) = chat_with_tools(folder.path(), "1.5.10").await;
+    world.turn(&thread).await;
+    world.update(text("One."));
+    world.end_prompt("s1", done()).await;
+    assert_eq!(turn_of(&mut world).await.status, "completed");
+
+    let (mut world, thread, _) = chat_with_tools(folder.path(), "1.5.12").await;
+    let turn = world.turn(&thread).await;
+    let first = world.prompt(0).await;
+    world.update(text("One. "));
+    let steer = json!({"threadId": thread, "expectedTurnId": turn, "input": [{"type": "text", "text": "And?"}]});
+    world.facade.request("turn/steer", &steer).await.unwrap();
+    let second = world.prompt(1).await;
+    world.answer(&first, done());
+    world.update(text("Two."));
+    world.answer(&second, done());
+    assert_eq!(turn_of(&mut world).await.status, "completed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_files_of_the_sessions_that_no_chat_uses_go_with_the_process() {
+    const PROBE: &str = "0a6cbd2c-0f9e-4a53-9d0c-0d6e5a2f1b01";
+    const CHAT: &str = "0a6cbd2c-0f9e-4a53-9d0c-0d6e5a2f1b02";
+    const TITLE: &str = "0a6cbd2c-0f9e-4a53-9d0c-0d6e5a2f1b03";
+    const OTHER: &str = "0a6cbd2c-0f9e-4a53-9d0c-0d6e5a2f1b04";
+    let folder = tempfile::tempdir().unwrap();
+    let files_of = |session: &str| {
+        let files = [".db", ".db-shm", ".db-wal", ".meta"].map(|end| format!("conversations/{session}{end}"));
+        files.into_iter().chain([format!("brain/{session}/plan.md"), format!("annotations/{session}.pbtxt")]).map(|file| folder.path().join(file))
+    };
+    for file in [PROBE, CHAT, TITLE, OTHER].into_iter().flat_map(files_of) {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "x").unwrap();
+    }
+    let new = [PROBE, CHAT, TITLE].map(|session| json!({"result": {"sessionId": session}}));
+    let world = world_with(Flavor::Antigravity, options(folder.path(), None), answers(json!({"session/new": new})));
+    assert_eq!(world.thread().await, CHAT);
+    let title = OpenParams { cwd: "/w".into(), throwaway: true, ..OpenParams::default() };
+    assert_eq!(world.facade.thread_start_with(&title).await.unwrap(), TITLE);
+    let left = |session: &str| files_of(session).filter(|file| file.exists()).count();
+    assert_eq!([PROBE, CHAT, TITLE, OTHER].map(left), [6; 4], "the process can still write");
+    world.facade.stop().await;
+    assert_eq!([PROBE, CHAT, TITLE, OTHER].map(left), [0, 6, 0, 6]);
+    assert_eq!(std::fs::read_dir(folder.path().join("brain")).unwrap().count(), 2);
 }
 
 /// The steps of the chat that end next, each with its status, its result and its error.

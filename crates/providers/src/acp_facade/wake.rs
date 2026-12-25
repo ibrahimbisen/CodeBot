@@ -169,7 +169,9 @@ impl AcpFacade {
                     }
                 }
             }
-            stale = held.lock().unwrap().mapper.as_ref().map(TurnMapper::running_commands).as_ref() == Some(&running);
+            let mut guard = held.lock().unwrap();
+            guard.sent.prompt_again();
+            stale = guard.mapper.as_ref().map(TurnMapper::running_commands).as_ref() == Some(&running);
         }
     }
 
@@ -182,7 +184,11 @@ impl AcpFacade {
                 if guard.turn_serial != serial || !guard.mapper.as_ref().is_some_and(|mapper| !mapper.is_completing()) {
                     return None;
                 }
-                guard.steer_replies.pop_front()
+                let steer = guard.steer_replies.pop_front();
+                if steer.is_some() {
+                    guard.sent.prompt_again();
+                }
+                steer
             };
             let Some((_, steer)) = next else { break };
             let run = prompt_run(self.inner.flavor, response);

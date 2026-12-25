@@ -105,6 +105,10 @@ export interface ProviderAccountPool {
   order?: string[];
   /** The person was not yet asked which account to use first. */
   ask?: boolean;
+  /**
+   * The accounts whose requests cost money one by one (an API key). They are in `leftOut` until the person adds them.
+   */
+  payPerUse?: string[];
 }
 
 export const DEFAULT_PROVIDER_ACCOUNT_ID = "default";
@@ -185,7 +189,11 @@ export function isProviderAccountPool(value: unknown): value is ProviderAccountP
       (Array.isArray(value.order) &&
         value.order.length <= MAX_PROVIDER_ACCOUNTS &&
         value.order.every(isProviderAccountId))) &&
-    (value.ask === undefined || typeof value.ask === "boolean")
+    (value.ask === undefined || typeof value.ask === "boolean") &&
+    (value.payPerUse === undefined ||
+      (Array.isArray(value.payPerUse) &&
+        value.payPerUse.length <= MAX_PROVIDER_ACCOUNTS &&
+        value.payPerUse.every(isProviderAccountId)))
   );
 }
 

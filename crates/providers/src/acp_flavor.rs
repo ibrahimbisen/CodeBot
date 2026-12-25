@@ -409,6 +409,8 @@ pub mod text {
     pub const OPENCODE_REASONING_WITHOUT_ANSWER: &str = "The OpenCode model ended the turn after its reasoning, with no answer. Try again, or choose another model.";
     pub const GROK_CONNECTION_FAILED: &str = "Grok cannot connect to its service. Check your internet connection, then send the message again.";
     pub const GROK_SERVICE_FAILURE: &str = "The Grok service is busy or has an error. Try again in a few minutes, or choose another model.";
+    pub const ACP_TOOLS_NOT_LOADED: &str = "{provider} ran this message without CodeBot's tools, so the agent could not reach its teammates, use the browser or attach files. Try again.";
+    pub const ACP_MODELS_NOT_LOADED: &str = "{provider} could not load its models. Send your message again.";
     pub const ACP_SIGN_IN_LOST: &str = "{provider} lost its sign-in, so CodeBot ended its process. Send your message again.";
     pub const UNRESPONSIVE: &str = "{provider} did not answer in time, so CodeBot ended its process.";
     pub const TURN_STALLED: &str = "{provider} stopped responding, so CodeBot ended this turn. Send the message again, or choose another model.";

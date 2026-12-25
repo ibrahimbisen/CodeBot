@@ -142,6 +142,7 @@ export function decodeHostProviderAccountPools(value: unknown): NonNullable<Host
       inUse: row.inUse,
       ...(row.order === undefined ? {} : { order: row.order }),
       ...(row.ask === undefined ? {} : { ask: row.ask }),
+      ...(row.payPerUse === undefined ? {} : { payPerUse: row.payPerUse }),
     };
     if (!isProviderAccountPool(pool)) throw invalid();
     return isAgentProvider(row.provider) ? [{ provider: row.provider, pool }] : [];

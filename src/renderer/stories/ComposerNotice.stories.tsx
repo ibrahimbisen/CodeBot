@@ -101,6 +101,24 @@ export const UsageLimitOnCredits: Story = {
   },
 };
 
+export const UsageLimitKeyNotInPool: Story = {
+  render: () => {
+    const [dismissed, setDismissed] = createSignal(false);
+    return (
+      <ComposerStack>
+        <Show when={!dismissed()}>
+          <ComposerUsageLimitNotice
+            provider="codex"
+            resetsAt={USAGE_RESETS_AT}
+            keyNotInPool
+            onDismiss={() => setDismissed(true)}
+          />
+        </Show>
+      </ComposerStack>
+    );
+  },
+};
+
 export const UsageLimitWithoutReset: Story = {
   render: () => {
     const [dismissed, setDismissed] = createSignal(false);

@@ -92,6 +92,7 @@ import {
   isApiKeyAccount,
   isProviderKeyAccount,
   type ProviderPickerAccount,
+  paidOutsidePool,
   poolAccounts,
   providerAccountName,
 } from "../../components/provider-accounts";
@@ -801,6 +802,7 @@ function AccountsSection(props: SectionProps) {
   const [removing, setRemoving] = createSignal<ProviderPickerAccount | null>(null);
   const [resetting, setResetting] = createSignal<ProviderPickerAccount | null>(null);
   const [disconnecting, setDisconnecting] = createSignal<ProviderPickerAccount | null>(null);
+  const [paying, setPaying] = createSignal<ProviderPickerAccount | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
   const [usageResets, setUsageResets] = createSignal<readonly ProviderUsageResets[]>([]);
@@ -873,6 +875,11 @@ function AccountsSection(props: SectionProps) {
     if (order()) return "provider.account.poolOrderDescription";
     return orderable() && !pool() ? "provider.account.poolOfferDescription" : "provider.account.poolDescription";
   };
+  const poolKeyRule = () => {
+    if (paidOutsidePool(pool()).length > 0) return t("provider.account.poolKeyRule");
+    const savedKey = pool() && accounts().some((account) => isApiKeyAccount(account.id));
+    return savedKey ? t("provider.account.poolKeyRuleFixed") : null;
+  };
   const switchPool = (enabled: boolean) => {
     const leftOut = pool()?.leftOut ?? [];
     if (!enabled || !orderable()) return setPool(enabled, leftOut);
@@ -885,8 +892,14 @@ function AccountsSection(props: SectionProps) {
   };
   const poolLabelId = `provider-settings-${props.option.id}-pool-label`;
   const maxAccounts = () => props.accountActions?.maxAccounts ?? MAX_PROVIDER_ACCOUNTS;
-  const setPool = (enabled: boolean, leftOut: readonly string[]) =>
+  const setPool = (enabled: boolean, leftOut: readonly string[]) => {
+    setOrdering(false);
     run(props.option.name, () => props.accountActions?.setPool?.(props.option.id, enabled, leftOut));
+  };
+  const togglePool = (id: string) => {
+    const leftOut = pool()?.leftOut;
+    if (leftOut) setPool(true, leftOut.includes(id) ? leftOut.filter((left) => left !== id) : [...leftOut, id]);
+  };
   const removeDescription = (account: ProviderPickerAccount | null) => {
     if (!account) return "";
     const first = accounts()[0];
@@ -942,7 +955,10 @@ function AccountsSection(props: SectionProps) {
           <Item class="settings-modal-row">
             <ItemContent>
               <ItemTitle id={poolLabelId}>{t("provider.account.pool")}</ItemTitle>
-              <ItemDescription>{t(poolText())}</ItemDescription>
+              <ItemDescription>
+                {t(poolText())}
+                <Show when={poolKeyRule()}>{(rule) => ` ${rule()}`}</Show>
+              </ItemDescription>
             </ItemContent>
             <ItemActions>
               <Show when={orderable() && pool() && poolAccounts(accounts(), pool(), props.option.id).length > 1}>
@@ -974,15 +990,8 @@ function AccountsSection(props: SectionProps) {
               position={numbered().indexOf(account().id) + 1}
               pool={pool()}
               onTogglePool={() => {
-                const current = pool();
-                if (!current) return;
-                const id = account().id;
-                setPool(
-                  true,
-                  current.leftOut.includes(id)
-                    ? current.leftOut.filter((left) => left !== id)
-                    : [...current.leftOut, id],
-                );
+                if (paidOutsidePool(pool()).includes(account().id)) setPaying({ ...account() });
+                else togglePool(account().id);
               }}
               run={run}
               onRemove={() => setRemoving({ ...account() })}
@@ -1080,6 +1089,23 @@ function AccountsSection(props: SectionProps) {
         }}
       />
       <ConfirmDialog
+        open={paying() !== null}
+        tone="default"
+        icon={<CirclePlus aria-hidden="true" />}
+        title={t("provider.account.addToPoolTitle", {
+          name: paying() ? providerAccountName(t, accounts(), paying()?.id ?? "") : "",
+        })}
+        description={t("provider.account.addToPoolDescription")}
+        confirmLabel={t("provider.account.addToPoolConfirm")}
+        initialFocus="cancel"
+        onCancel={() => setPaying(null)}
+        onConfirm={() => {
+          const target = paying();
+          setPaying(null);
+          if (target) togglePool(target.id);
+        }}
+      />
+      <ConfirmDialog
         open={resetting() !== null}
         tone="default"
         icon={<Gauge aria-hidden="true" />}
@@ -1162,6 +1188,7 @@ function AccountRow(
   const agents = () => props.account.usedBy ?? [];
   const poolMember = () => Boolean(props.pool) && !apiKey() && !keyAccount();
   const inPool = () => poolMember() && !props.pool?.leftOut.includes(props.account.id);
+  const paid = () => props.pool?.payPerUse?.includes(props.account.id) ?? false;
   const detail = () =>
     [
       props.account.email && props.account.email !== name() ? props.account.email : null,
@@ -1223,6 +1250,9 @@ function AccountRow(
         </Show>
         <Show when={state() === "connected" && props.account.message}>
           {(message) => <ItemDescription role="status">{sourceText(message())}</ItemDescription>}
+        </Show>
+        <Show when={paid() && !(state() === "connected" && props.account.message)}>
+          <ItemDescription>{t("provider.account.payPerUse")}</ItemDescription>
         </Show>
         <Show when={state() !== "connected"}>
           <ItemDescription class={{ "provider-settings-warning": needsSignIn() }}>
@@ -1298,7 +1328,7 @@ function AccountRow(
                     fallback={
                       <>
                         <CirclePlus aria-hidden="true" />
-                        {t("provider.account.putBackInPool")}
+                        {t(paid() ? "provider.account.addToPool" : "provider.account.putBackInPool")}
                       </>
                     }
                   >

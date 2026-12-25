@@ -173,6 +173,8 @@ pub struct TurnMapper {
     /// The page of `readVerificationLink`.
     account_page: Option<String>,
     session_lost: bool,
+    tools_missing: bool,
+    failed_without_tools: bool,
     failed_server: Option<(String, String)>,
     approved_edits: ApprovedEdits,
     /// The turn shows work that went on after the last prompt ([`TurnMapper::new_wake`]).
@@ -237,6 +239,8 @@ impl TurnMapper {
             account_link: None,
             account_page: None,
             session_lost: false,
+            tools_missing: false,
+            failed_without_tools: false,
             failed_server: None,
             approved_edits: ApprovedEdits::default(),
             wake: false,
@@ -1185,6 +1189,11 @@ impl TurnMapper {
         if let Some(end) = self.gemini_end(response) {
             self.end_with(end);
         }
+        if self.tools_missing && self.provider_error.is_none() && !self.stopped && !self.wake && stop == "end_turn" {
+            self.failed_without_tools = true;
+            self.failure_cause = Some("unknown");
+            self.provider_error = Some(text::with_provider(text::ACP_TOOLS_NOT_LOADED, &self.options.label));
+        }
         if self.provider_error.is_none()
             && !self.stopped
             && !self.options.answer_optional
@@ -1205,6 +1214,16 @@ impl TurnMapper {
         let error = (status == "failed").then(|| TurnError::Text(self.provider_error.clone().unwrap_or(stop)));
         self.complete_turn(status, error, &mut out);
         out
+    }
+
+    /// `mcpListed`: the agent did not read the tools of CodeBot for this turn, and does not say so.
+    pub fn miss_tools(&mut self) {
+        self.tools_missing = true;
+    }
+
+    /// The turn failed only because of [`Self::miss_tools`]; its session must open again.
+    pub fn failed_without_tools(&self) -> bool {
+        self.failed_without_tools
     }
 
     fn end_with(&mut self, end: GeminiEnd) {

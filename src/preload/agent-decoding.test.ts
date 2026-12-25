@@ -75,7 +75,19 @@ describe("decodeHostProviderAccountsFromMain", () => {
   });
 
   it("keeps the pools of the host", () => {
-    const pools = [{ provider: "codex", pool: { leftOut: ["a0123456789abcdef"], inUse: "default" } }];
+    const pools = [
+      { provider: "codex", pool: { leftOut: ["a0123456789abcdef"], inUse: "default" } },
+      {
+        provider: "claude",
+        pool: {
+          leftOut: ["default"],
+          inUse: null,
+          order: ["a0123456789abcdef", "default"],
+          ask: true,
+          payPerUse: ["default"],
+        },
+      },
+    ];
 
     expect(decodeHostProviderAccountsFromMain(accounts(pools)).pools).toEqual(pools);
     expect(decodeHostProviderAccountsFromMain(accounts([])).pools).toEqual([]);
@@ -92,6 +104,7 @@ describe("decodeHostProviderAccountsFromMain", () => {
       [{ provider: "unknown", pool: { leftOut: [], inUse: null } }],
       [{ provider: "codex", pool: { leftOut: "second", inUse: null } }],
       [{ provider: "codex", pool: { leftOut: [], inUse: 1 } }],
+      [{ provider: "codex", pool: { leftOut: [], inUse: null, payPerUse: "default" } }],
       [{ provider: "codex" }],
     ]) {
       expect(() => decodeHostProviderAccountsFromMain(accounts(pools))).toThrow("Invalid provider accounts response.");
