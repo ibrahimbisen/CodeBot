@@ -45,6 +45,21 @@ fn people_from_account(account_directory: bool, guest_chat: bool) -> bool {
     account_directory && !guest_chat
 }
 
+/// The people that a group chat can take: the members who did not leave, with their name and picture only.
+fn people_of(members: &[Value]) -> Value {
+    let person = |member: &Value| {
+        let text = |name: &str| member.get(name).and_then(Value::as_str);
+        let name = text("name").filter(|name| !name.trim().is_empty()).or_else(|| text("username"))?;
+        let mut person = json!({ "memberId": text("id")?, "name": name });
+        if let Some(url) = text("avatarUrl") {
+            person["avatarUrl"] = json!(url);
+        }
+        Some(person)
+    };
+    let here = members.iter().filter(|member| member.get("disabled").and_then(Value::as_bool) != Some(true));
+    Value::Array(here.filter_map(person).collect())
+}
+
 #[cfg(test)]
 mod people_source_tests {
     use super::people_from_account;
@@ -954,26 +969,16 @@ impl RemoteServerManager {
     }
 
     /// `listPeople(serverId)`: the members that a group chat can take (`POST /v1/team/people`: no email, and a plain
-    /// member may read it). A hosted server whose computer may sleep answers from the account directory.
+    /// member may read it). A hosted server whose computer may sleep answers from the account directory, and this
+    /// computer from its own team.
     pub async fn list_people(&self, server_id: &str) -> Outcome<Value> {
         let inner = &self.0;
+        if server_id == LOCAL_SERVER_ID {
+            return Ok(people_of(&inner.config.services.host().team_members().await));
+        }
         let _operation = inner.owned()?;
         if people_from_account(inner.control_plane_for(server_id)?, inner.supports_capability(server_id, GUEST_CHAT_CAPABILITY)) {
-            let members = inner.control_plane_members(server_id).await?;
-            let people = members
-                .iter()
-                .filter(|member| member.get("disabled").and_then(Value::as_bool) != Some(true))
-                .filter_map(|member| {
-                    let id = member.get("id").and_then(Value::as_str)?;
-                    let name = member.get("name").and_then(Value::as_str).filter(|name| !name.trim().is_empty()).or_else(|| member.get("username").and_then(Value::as_str))?;
-                    let mut person = json!({ "memberId": id, "name": name });
-                    if let Some(url) = member.get("avatarUrl").filter(|url| url.is_string()) {
-                        person["avatarUrl"] = url.clone();
-                    }
-                    Some(person)
-                })
-                .collect();
-            return Ok(Value::Array(people));
+            return Ok(people_of(&inner.control_plane_members(server_id).await?));
         }
         let init = RequestInit { method: Some("POST".into()), body: Some(json!({})), timeout_ms: None };
         let answer = inner
