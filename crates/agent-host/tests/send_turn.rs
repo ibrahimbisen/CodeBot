@@ -131,6 +131,7 @@ impl RuntimeClient for FakeCodex {
             "thread/start" => json!({ "thread": { "id": "thr_1" } }),
             "thread/resume" => json!({ "thread": { "id": params["threadId"] } }),
             "turn/start" => {
+                lock(&self.requests).push(format!("input {}", params["input"]));
                 let turn = format!("turn_{}", self.turns.fetch_add(1, Ordering::SeqCst) + 1);
                 let hang = params.to_string().contains("hang");
                 let subagent = params.to_string().contains("fake-subagent-run");
@@ -604,4 +605,43 @@ async fn a_new_thread_starts_with_its_first_message() {
     // The first message is in the new thread's queue (the drain then runs it), not lost.
     let queued = listed[0]["queuedMessages"].as_array().map_or(0, Vec::len);
     assert_eq!(queued, 1, "{tasks}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_agent_learns_that_a_message_came_from_another_device() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    let turn_inputs = || lock(&factory.requests).iter().filter(|request| request.starts_with("input ")).cloned().collect::<Vec<_>>();
+    let note = "[Sent from another device, not from this computer.]";
+
+    for (text, from_other_device) in [("typed here", false), ("typed there", true)] {
+        let count = turn_inputs().len();
+        let input = codebot_agent_host::delivery::SendMessageInput {
+            agent_id: "agent-1".into(),
+            text: text.into(),
+            from_other_device,
+            ..codebot_agent_host::delivery::SendMessageInput::default()
+        };
+        host.run(move |host| async move {
+            codebot_agent_host::delivery::send_message(&host, input, None, None, false).await
+        })
+        .await
+        .expect("the host runs")
+        .expect("the message is queued");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("the conversation");
+            if turn_inputs().len() > count && conversation["activeTurnId"].is_null() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "no turn: {conversation}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let sent = &turn_inputs()[count];
+        assert!(sent.contains(text), "{sent}");
+        assert_eq!(sent.contains(note), from_other_device, "{sent}");
+    }
 }

@@ -173,11 +173,25 @@ pub fn delivery_prompt_input(host: &Arc<AgentHost>, context: &Value, sources: &V
     let redactor = host.parts().redactor();
     let sources = &with_peer_names(host, context, sources);
     let resolved = resolved_pieces(host, &redactor, context, sources);
-    codebot_runtime::delivery::delivery_prompt_input(&json!({
+    let mut input = codebot_runtime::delivery::delivery_prompt_input(&json!({
         "context": context,
         "sources": sources,
         "resolved": resolved,
-    }))
+    }));
+    note_other_device(host, context, &mut input);
+    input
+}
+
+const OTHER_DEVICE_NOTE: &str = "[Sent from another device, not from this computer.]";
+
+fn note_other_device(host: &Arc<AgentHost>, context: &Value, input: &mut Value) {
+    let field = |key: &str| context.pointer(key).and_then(Value::as_str).unwrap_or_default();
+    if field("/delivery/sender/kind") == "user"
+        && host.delivery().from_other_device(field("/delivery/id"))
+        && let Some(items) = input.as_array_mut()
+    {
+        items.push(json!({ "type": "text", "text": OTHER_DEVICE_NOTE }));
+    }
 }
 
 fn with_peer_names(host: &Arc<AgentHost>, context: &Value, sources: &Value) -> Value {

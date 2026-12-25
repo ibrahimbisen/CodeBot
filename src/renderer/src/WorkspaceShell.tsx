@@ -23,6 +23,7 @@ import { ConnectorsProvider } from "./features/connectors/connectors-context";
 import { useConversation } from "./features/conversation/conversation-context";
 import { useDirectMessages } from "./features/conversation/direct-messages-context";
 import { createMemberLevels, desktopMemberLevels } from "./features/conversation/message-delete-access";
+import { onMicrophoneSettingsRequest } from "./features/conversation/microphone";
 import { WorkspaceConversation } from "./features/conversation/WorkspaceConversation";
 import { WorkspaceDirectConversation } from "./features/conversation/WorkspaceDirectConversation";
 import { useCustomAgentUsagePolling } from "./features/custom-agents/custom-agent-usage-polling";
@@ -122,6 +123,10 @@ export function WorkspaceShell(props: {
     return "agent";
   });
   const agentChatOpen = () => middlePane() === "agent";
+  // A guest chat that went away (removed, left) must not leave an empty chat with a dead message box behind.
+  createEffect(middlePane, (pane, before) => {
+    if (before === "guest-chat" && pane === "agent" && agentListSettled() && agentList().length === 0) openAgentSetup();
+  });
   if (chatWindow) {
     createEffect(
       () => activeAgent()?.name,
@@ -352,6 +357,7 @@ export function WorkspaceShell(props: {
           ]
         : [],
     );
+  onCleanup(onMicrophoneSettingsRequest(() => settings.openAppSettingRow("voice", "settings.voice.microphone.title")));
   if (chatWindow) {
     useWorkspaceShortcuts({
       newChat: startChatForActiveAgent,

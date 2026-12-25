@@ -1,10 +1,13 @@
 import type {
   CrmActivity,
+  CrmCustomerInput,
   CrmCustomerPatch,
   CrmEvery,
   CrmMethod,
   CrmPayment,
+  CrmPaymentPatch,
   CrmPlan,
+  CrmPlanPatch,
   CrmProposal,
   CrmProposedChange,
   CrmSourceKind,
@@ -63,6 +66,12 @@ const PAYMENT_FIELD_KEY: Record<string, AppTextKey> = {
   paidAt: "crm.paymentField.paidAt",
 };
 
+export interface CrmProposalDetail {
+  label: string;
+  value: string;
+  before: string;
+}
+
 function isMethod(value: string): value is CrmMethod {
   return Object.hasOwn(METHOD_KEY, value);
 }
@@ -82,6 +91,15 @@ function fieldKey(keys: Record<string, AppTextKey>, field: string): AppTextKey |
 function isPatchField(value: string): value is keyof CrmCustomerPatch {
   return Object.hasOwn(PATCH_FIELD_KEY, value);
 }
+
+const CUSTOMER_FIELDS = Object.keys(PATCH_FIELD_KEY).filter(isPatchField);
+const PLAN_FIELDS = ["name", "amountMinor", "every"] as const satisfies readonly (keyof CrmPlanPatch)[];
+const PAYMENT_FIELDS = [
+  "label",
+  "amountMinor",
+  "dueOn",
+  "method",
+] as const satisfies readonly (keyof CrmPaymentPatch)[];
 
 export function useCrmText(crm: CrmViewModel) {
   const { t, format } = useText();
@@ -236,6 +254,112 @@ export function useCrmText(crm: CrmViewModel) {
     return key ? t(key) : field;
   };
 
+  const detail = (label: string, value: string, before = ""): CrmProposalDetail => ({
+    label,
+    value: value || t("crm.proposal.noValue"),
+    before: before === value ? "" : before,
+  });
+
+  const customerValue = (source: Partial<CrmCustomerInput>, field: keyof CrmCustomerPatch): string => {
+    if (field === "statusId") return source.statusId === undefined ? "" : crm.statusText(source.statusId);
+    if (field === "ownerAgentId") return source.ownerAgentId === undefined ? "" : crm.agentName(source.ownerAgentId);
+    if (field === "method") return source.method === undefined ? "" : method(source.method);
+    return source[field] ?? "";
+  };
+
+  const proposalDetails = (item: CrmProposal): CrmProposalDetail[] => {
+    const change = item.change;
+    switch (change.kind) {
+      case "customer-create": {
+        const input = change.customer;
+        const tags = crm.tagLabels(input.tagIds ?? []);
+        return [
+          ...CUSTOMER_FIELDS.filter((field) => field !== "name" && input[field]).map((field) =>
+            detail(t(PATCH_FIELD_KEY[field]), customerValue(input, field)),
+          ),
+          ...(tags.length > 0 ? [detail(t("crm.tags.label"), format.list(tags))] : []),
+        ];
+      }
+      case "customer-update": {
+        const fields = CUSTOMER_FIELDS.filter((field) => change.patch[field] !== undefined);
+        if (fields.length === 1 && (fields[0] === "statusId" || fields[0] === "ownerAgentId")) return [];
+        const customer = crm.customer(change.customerId);
+        return fields.map((field) =>
+          detail(
+            t(PATCH_FIELD_KEY[field]),
+            customerValue(change.patch, field),
+            customer ? customerValue(customer, field) : "",
+          ),
+        );
+      }
+      case "plan-create":
+        return [detail(t("crm.form.startsOn"), formatDay(format, change.plan.startsOn))];
+      case "plan-update": {
+        const found = plan(change.planId);
+        const priced = change.patch.amountMinor !== undefined && found !== undefined;
+        const currency = found?.customer.currency;
+        const value = (source: CrmPlanPatch, field: keyof CrmPlanPatch) =>
+          fieldValue(field, String(source[field] ?? ""), currency);
+        return PLAN_FIELDS.filter((field) => change.patch[field] !== undefined && !(priced && field !== "name")).map(
+          (field) =>
+            detail(
+              fieldLabel(PLAN_FIELD_KEY, field),
+              value(change.patch, field),
+              found ? value(found.plan, field) : "",
+            ),
+        );
+      }
+      case "payment-create": {
+        const input = change.payment;
+        return [
+          detail(t("crm.paymentField.label"), input.label),
+          ...(input.paidAt
+            ? [detail(t("crm.paymentField.paidAt"), fieldValue("paidAt", input.paidAt, undefined))]
+            : []),
+          ...(input.method ? [detail(t("crm.paymentField.method"), method(input.method))] : []),
+        ];
+      }
+      case "payment-update": {
+        const payment = crm.payment(change.paymentId);
+        const fields = PAYMENT_FIELDS.filter((field) => change.patch[field] !== undefined);
+        if (payment && fields.length === 1 && fields[0] === "dueOn") return [];
+        const currency = payment?.currency ?? crm.customer(item.customerId)?.currency;
+        const value = (source: CrmPaymentPatch, field: keyof CrmPaymentPatch) =>
+          fieldValue(field, String(source[field] ?? ""), currency);
+        return fields.map((field) =>
+          detail(
+            fieldLabel(PAYMENT_FIELD_KEY, field),
+            value(change.patch, field),
+            payment ? value(payment, field) : "",
+          ),
+        );
+      }
+      case "payment-paid": {
+        const payments = change.paymentIds.flatMap((id) => crm.payment(id) ?? []);
+        const [only] = payments;
+        const paid = change.paidAt
+          ? [detail(t("crm.paymentField.paidAt"), fieldValue("paidAt", change.paidAt, undefined))]
+          : [];
+        if (!only) return paid;
+        const amount = (payment: CrmPayment) => money(payment.amountMinor, payment.currency);
+        if (change.paymentIds.length === 1) return [detail(t("crm.paymentField.amount"), amount(only)), ...paid];
+        return [
+          ...payments.map((payment) =>
+            detail(invoice(payment.number), `${customerName(payment.customerId)} · ${amount(payment)}`),
+          ),
+          ...paid,
+        ];
+      }
+      case "payment-split": {
+        const currency = crm.payment(change.paymentId)?.currency ?? crm.customer(item.customerId)?.currency;
+        return change.parts.map((part) => detail(formatDay(format, part.dueOn), money(part.amountMinor, currency)));
+      }
+      case "customer-tags":
+      case "plan-end":
+        return [];
+    }
+  };
+
   const activity = (entry: CrmActivity): string => {
     const name = actor(entry);
     const text = (key: string) => detailText(entry, key);
@@ -332,5 +456,5 @@ export function useCrmText(crm: CrmViewModel) {
     }
   };
 
-  return { money, invoice, customerName, price, method, due, timing, proposal, actor, activity };
+  return { money, invoice, customerName, price, method, due, timing, proposal, proposalDetails, actor, activity };
 }

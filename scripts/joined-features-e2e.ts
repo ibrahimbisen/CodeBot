@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { type DynamicRecord, isDynamicRecord } from "@codebot/contracts/runtime-values";
+import { strToU8, zipSync } from "fflate";
 import { Checks } from "./account-e2e-support";
 import { say, until } from "./chat-e2e-support";
 import { NETWORK_STEPS } from "./joined-features-e2e/more-steps";
@@ -17,14 +19,13 @@ const NOT_ON_A_JOINED_COMPUTER: Record<string, RegExp> = {
   "files: saved points": /cannot show the files of a server/u,
   "settings: voice model": /not supported by this connection/u,
   "computer: warnings about its load": /not supported by this connection/u,
-  "computer: apps for messages": /do not work on a joined server yet/u,
-  "computer: GitHub": /do not work on a joined server yet/u,
   "computer: app version": /not supported by this connection/u,
   "computer: the vault starts again": /can be read, so it was not reset/u,
 };
 const { "settings: voice model": _voiceModel, ...NOT_ON_A_SECOND_SERVER } = NOT_ON_A_JOINED_COMPUTER;
-const SAVED_FILES = ["attachments.zip", "team plan.md", "plan 2.txt"];
+const SAVED_FILES = ["attachments.zip", "team plan.md", "plan 2.txt", "Long letters.codebot-workflow.json"];
 const ONLY_ON_A_JOINED_COMPUTER: Record<string, RegExp> = {
+  "transfer: an agent goes to the other computer and comes back": /the servers are the same/u,
   "group chat: typing": /You are not in this chat/u,
   "group chat: folders": /not available on the host computer/u,
   "folders: browse and make a folder": /not available on the host computer/u,
@@ -34,7 +35,6 @@ const ONLY_ON_A_JOINED_COMPUTER: Record<string, RegExp> = {
   "provider: default": /not supported by this connection/u,
   "provider: on and off": /not supported by this connection/u,
   "computer: the order of the accounts": /not supported by this connection/u,
-  "computer: the roles of the agents": /not supported by this connection/u,
   "computer: app version": /not supported by this connection/u,
 };
 
@@ -44,7 +44,10 @@ const world: World = new World({
   ...(clientShell ? { clientShell } : {}),
   ...(hostShell ? { hostShell } : {}),
   appEnvironment: (name) => ({
-    CODEBOT_SHELL_TEST_OPEN_PATHS: join(world.runDir, name, "workspace", "Tools"),
+    CODEBOT_SHELL_TEST_OPEN_PATHS: [
+      join(world.runDir, name, "workspace", "Tools"),
+      join(world.runDir, name, "agents.zip"),
+    ].join(delimiter),
     CODEBOT_SHELL_TEST_SAVE_DIR: join(world.runDir, name, "saved"),
   }),
 });
@@ -109,11 +112,40 @@ function addResults(where: string, answers: Map<string, Answer>, gaps: Record<st
   }
 }
 
-function makeFiles(app: AppHandle, home: string): void {
+/** An export with a file that is larger than one part of an upload. */
+function exportOfAnotherApp(): Uint8Array {
+  const schedule = { kind: "custom", expression: "0 9 * * *" };
+  const robin = {
+    key: "robin",
+    name: "Robin",
+    title: "Gardener",
+    description: "Knows plants.",
+    skills: ["agents/robin/skills/plants"],
+    files: "agents/robin/files",
+    routines: [{ name: "Water", instruction: "Water the plants.", active: false, timezone: "UTC", schedule }],
+    memories: ["Likes roses."],
+  };
+  const garden = { key: "garden", name: "Garden", title: "", instructions: "", members: ["robin"], lead: "robin" };
+  const source = { app: "grok-bot", exportedAt: "2026-12-01T10:00:00.000Z" };
+  const manifest = { format: "codebot-agent-import", version: 1, source, agents: [robin], channels: [garden] };
+  const skill = "---\nname: Plants\ndescription: Names of plants.\n---\nName the plant.\n";
+  return zipSync({
+    "codebot-import.json": strToU8(JSON.stringify(manifest)),
+    "agents/robin/skills/plants/SKILL.md": strToU8(skill),
+    "agents/robin/files/notes.txt": strToU8("roses"),
+    "agents/robin/files/plants.bin": randomBytes(9 * 1024 * 1024),
+  });
+}
+
+function makeFiles(app: AppHandle, home: string, workspaces = "CodeBot"): void {
   const tools = join(home, "Tools");
-  const shared = join(app.dir, "home", "CodeBot", "Shared");
+  const shared = join(app.dir, "home", workspaces, "Shared");
   for (const folder of [tools, shared, join(app.dir, "saved")]) mkdirSync(folder, { recursive: true });
   writeFileSync(join(shared, "team plan.md"), "The plan of the team");
+  writeFileSync(join(app.dir, "agents.zip"), exportOfAnotherApp());
+  const hermes = join(app.dir, "home", ".hermes");
+  mkdirSync(hermes, { recursive: true });
+  writeFileSync(join(hermes, "SOUL.md"), "You answer in short sentences.");
   const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
   const person = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"];
   const git = (...parts: string[]) => execFileSync("git", [...person, ...parts], { cwd: tools, env });
@@ -150,6 +182,17 @@ async function joinHost(app: AppHandle): Promise<string> {
   return servers.find((item) => item.kind !== "local")?.id ?? "";
 }
 
+/** It has a name of its own, not the one of the server in the account. */
+async function folderOfSecondServer(app: AppHandle): Promise<string> {
+  const servers = join(app.dir, "home", "CodeBot", "Servers");
+  const [name = ""] = await until(
+    "the folder of the second server",
+    async () => (existsSync(servers) ? readdirSync(servers) : []),
+    (names) => names.length > 0,
+  );
+  return join("CodeBot", "Servers", name);
+}
+
 let passed = false;
 try {
   await waitForTurn(1);
@@ -167,8 +210,8 @@ try {
     checkSavedFiles(client, "own");
   }
   if (!ownOnly) {
-    if (second) makeFiles(client, join(client.dir, "home"));
     const server = second ? await world.secondServer(client, "Second studio") : await joinHost(client);
+    if (second) makeFiles(client, join(client.dir, "home"), await folderOfSecondServer(client));
     await client.call(`async (id) => { await window.codebot.servers.select(id); return true; }`, server);
     await features(client, server);
     const joined = await runAll(client, server, "joined");

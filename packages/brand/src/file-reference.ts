@@ -48,8 +48,10 @@ const GREEN_EXTENSIONS = new Set(["vue", ...DATA_BADGES]);
 const RED_EXTENSIONS = new Set(["rb", "pdf"]);
 const PINK_EXTENSIONS = new Set([...IMAGE_BADGES, ...MEDIA_BADGES]);
 
+const LOCATION_SUFFIX = /(?::\d+(?::\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/u;
+
 function fileReferenceExtension(name: string): string {
-  return name.split(".").at(-1)?.toLocaleLowerCase() ?? "";
+  return name.replace(LOCATION_SUFFIX, "").split(".").at(-1)?.toLocaleLowerCase() ?? "";
 }
 
 export function fileReferenceBadge(name: string): string | null {

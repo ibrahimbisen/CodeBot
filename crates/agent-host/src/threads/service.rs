@@ -131,6 +131,7 @@ pub struct StartTaskInput {
     pub text: String,
     pub attachment_draft_ids: Option<Vec<String>>,
     pub client_message_id: Option<String>,
+    pub from_other_device: bool,
 }
 
 /// `userSendKey(sender, agentId, clientMessageId)`.
@@ -221,7 +222,7 @@ async fn start_new_task(
     if let Some(id) = &input.client_message_id {
         message.insert("clientMessageId".into(), json!(id));
     }
-    if let Err(error) = deps::send_message(host, Value::Object(message), sender, timezone, from_chrome).await {
+    if let Err(error) = deps::send_message(host, Value::Object(message), sender, timezone, from_chrome, input.from_other_device).await {
         tasks::discard(host, &task)?;
         tasks::changed(host, &task.agent_id)?;
         return Err(error);
@@ -497,6 +498,7 @@ pub async fn service_start_task(host: &AgentHost, input: Value, sender: Value, t
             ids.iter().filter_map(|id| id.as_str().map(str::to_string)).collect()
         }),
         client_message_id: input.get("clientMessageId").and_then(Value::as_str).map(str::to_string),
+        from_other_device: false,
     };
     on_agent_thread(host, move |host| async move { start_task(&host, input, sender, timezone, false).await }).await
 }

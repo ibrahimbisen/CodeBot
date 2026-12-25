@@ -27,6 +27,7 @@ import { holdHiddenReload } from "../../window/hidden-reload";
 import { EMPTY_DRAFT } from "../composer-draft";
 import type { ConversationRuntime } from "../conversation-runtime";
 import type { ComposerDraft, ConversationTarget } from "../conversation-types";
+import { type MicrophoneWatch, openMicrophone, watchMicrophone } from "../microphone";
 import { voiceCaptureError, voiceTranscriptionError } from "../voice-status";
 import type { VoiceSend } from "./composer-actions";
 
@@ -59,6 +60,8 @@ function createRecorder(stream: MediaStream): MediaRecorder {
 function currentRecording(turn: Recording): Recording {
   return { recorder: turn.recorder, chunks: turn.chunks, startedAt: turn.startedAt, livePreview: turn.livePreview };
 }
+
+const SILENCE_WARNING_MS = 10_000;
 
 function quietLevels(): number[] {
   return new Array(SPEECH_LEVEL_COUNT).fill(0);
@@ -107,6 +110,7 @@ interface Turn extends Recording {
   timers: Array<ReturnType<typeof setInterval>>;
   spoke: boolean;
   roomNoise: boolean;
+  watch: MicrophoneWatch | undefined;
 }
 
 export function createVoiceConversation(deps: VoiceConversationDeps) {
@@ -125,6 +129,7 @@ export function createVoiceConversation(deps: VoiceConversationDeps) {
   let disposed = false;
   onCleanup(holdHiddenReload("voice", () => !disposed));
   let turn: Turn | undefined;
+  let everHeard = false;
   let ready = false;
   let loading = false;
   let pushToTalk = false;
@@ -405,10 +410,7 @@ export function createVoiceConversation(deps: VoiceConversationDeps) {
     if (muted || disposed || !online) return;
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        video: false,
-      });
+      stream = await openMicrophone({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
     } catch (error) {
       if (own !== generation || disposed) return;
       desktopAnalytics.track("voice_turn", {
@@ -439,10 +441,12 @@ export function createVoiceConversation(deps: VoiceConversationDeps) {
       spoke: false,
       roomNoise: false,
       livePreview: undefined,
+      watch: undefined,
     };
     turn = current;
     record(current, current.recorder);
     startMeter(current);
+    current.watch = watchMicrophone(stream, { warnAfterMs: SILENCE_WARNING_MS, warn: () => !everHeard });
     if (livePreview)
       current.timers.push(
         setInterval(() => {
@@ -538,6 +542,7 @@ export function createVoiceConversation(deps: VoiceConversationDeps) {
           restartRecording(current);
         const replying = step === "waiting" && reading() !== null;
         if (loudness >= (replying ? REPLY_SPEECH_LOUDNESS : SPEECH_LOUDNESS)) {
+          everHeard = true;
           loudFor += LEVEL_INTERVAL_MS;
           quietFor = 0;
           if (loudFor >= (replying ? REPLY_SPEECH_START_MS : SPEECH_START_MS) && !current.spoke) {
@@ -754,6 +759,8 @@ export function createVoiceConversation(deps: VoiceConversationDeps) {
     current.timers = [];
     void current.context?.close();
     current.context = undefined;
+    current.watch?.stop();
+    current.watch = undefined;
     for (const track of current.stream.getTracks()) track.stop();
   }
 

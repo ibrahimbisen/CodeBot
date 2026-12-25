@@ -139,7 +139,7 @@ impl Host {
 
     fn transcribe(&mut self, request: &Request) -> Result<String, Failure> {
         let recording = signal::to_samples(&request.pcm, request.leading_silence_samples);
-        if request.engine == Engine::Whisper && !self.has_speech(&request.library, &request.speech_detector, &recording) {
+        if !self.has_speech(&request.library, &request.speech_detector, &recording) {
             return Ok(String::new());
         }
         self.recognizer_for(request)?;

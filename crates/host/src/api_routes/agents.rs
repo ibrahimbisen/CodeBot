@@ -142,6 +142,8 @@ fn is_uuid_v4(text: &str) -> bool {
         && hex(24..36)
 }
 
+const WEBRTC_SESSION_HEADER: &str = "X-CodeBot-WebRTC-Session";
+
 /// The member of a request, as the agent service needs it.
 #[derive(Debug, Clone)]
 pub struct Caller {
@@ -153,16 +155,21 @@ pub struct Caller {
     pub role: TeamRole,
     /// The request comes from a session that shares its Chrome (`fromChrome`).
     pub from_chrome: bool,
+    pub other_device: bool,
 }
 
 impl Caller {
     pub fn of(member: &codebot_team::store::MemberSummary) -> Self {
-        Self { id: member.id.clone(), name: member.name.clone(), sender: member_sender(member), role: member.role, from_chrome: false }
+        Self { id: member.id.clone(), name: member.name.clone(), sender: member_sender(member), role: member.role, from_chrome: false, other_device: false }
     }
 
     /// The caller of a request: its member, and whether the session shares its Chrome.
     pub fn of_request(request: &super::RouteRequest<'_>) -> Self {
-        Self { from_chrome: request.from_chrome(), ..Self::of(request.member) }
+        Self {
+            from_chrome: request.from_chrome(),
+            other_device: request.header(WEBRTC_SESSION_HEADER).is_some(),
+            ..Self::of(request.member)
+        }
     }
 
     pub fn owner(&self) -> bool {

@@ -280,7 +280,7 @@ impl World {
     }
 
     async fn op(&self, who: &str, op: &str, payload: Value) -> Value {
-        let caller = Caller { id: self.ids[who].clone(), name: None, sender: None, role: if who == "admin" { TeamRole::Admin } else { TeamRole::Member }, from_chrome: false };
+        let caller = Caller { id: self.ids[who].clone(), name: None, sender: None, role: if who == "admin" { TeamRole::Admin } else { TeamRole::Member }, from_chrome: false, other_device: false };
         AgentRoutes::new(self.host.clone(), self.registry.clone()).channels(op, payload, &caller).await.ok().expect("an answer")
     }
 
@@ -520,7 +520,7 @@ async fn two_computers_and_a_phone_share_a_private_chat() {
     w.local("agent:channels:set-people", without_dave_as_member).await.expect("carol joins while dave is still listed");
     let with_agent = json!({ "name": "With Max", "title": "", "instructions": "", "members": [{ "agentId": "max" }], "leadAgentId": "max", "people": [{ "memberId": brother }], "talk": "people" });
     w.local_command(json!({ "type": "save", "operationId": "s9", "channelId": "g9", "draft": with_agent })).await.expect("a chat with an agent");
-    let caller = Caller { id: brother.clone(), name: None, sender: None, role: TeamRole::Member, from_chrome: false };
+    let caller = Caller { id: brother.clone(), name: None, sender: None, role: TeamRole::Member, from_chrome: false, other_device: false };
     let send = async |operation: &str, extra: Value, closed: Value| {
         let mut command = json!({ "type": "send", "operationId": operation, "channelId": "g9", "text": "hi", "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [], "closedAgentIds": closed });
         for (key, value) in extra.as_object().cloned().unwrap_or_default() {

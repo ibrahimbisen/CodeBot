@@ -14,6 +14,8 @@ export interface StoredComposerDrafts {
   agents: Drafts;
   channels: Drafts;
   threads: Drafts;
+  /** The text of a direct chat with a person. Direct chats send text only. */
+  direct?: Record<string, string>;
 }
 
 interface ComposerDraftOwner {
@@ -26,6 +28,7 @@ interface ComposerDraftOwner {
   threadQueueEdit: () => { draftKey: string; backup: ComposerDraft } | null;
   unsentTexts: () => Record<string, string[]>;
   unsentChannelTexts?: () => Record<string, string[]>;
+  directDrafts?: () => Record<string, string>;
 }
 
 function withUnsent(drafts: Drafts, unsent: Record<string, string[]>): Drafts {
@@ -51,6 +54,7 @@ function decodeStoredDrafts(value: unknown): StoredComposerDrafts {
         agents: decodeDrafts(value.agents),
         channels: decodeDrafts(value.channels),
         threads: decodeThreadDrafts(value.threads),
+        direct: decodeDirectDrafts(value.direct),
       }
     : { agents: {}, channels: {}, threads: {} };
 }
@@ -76,6 +80,7 @@ export function writeComposerDraftsOnChange(owner: ComposerDraftOwner): void {
           agents: storableDrafts(withUnsent(agents, owner.unsentTexts())),
           channels: storableDrafts(withUnsent(owner.channelDrafts(), owner.unsentChannelTexts?.() ?? {})),
           threads: storableThreadDrafts(threads),
+          direct: storableDirectDrafts(owner.directDrafts?.() ?? {}),
         }),
       );
     } catch {}
@@ -91,6 +96,7 @@ export function writeComposerDraftsOnChange(owner: ComposerDraftOwner): void {
         owner.threadQueueEdit(),
         owner.unsentTexts(),
         owner.unsentChannelTexts?.(),
+        owner.directDrafts?.(),
       ] as const,
     () => {
       timer ??= setTimeout(write, WRITE_DELAY_MS);
@@ -118,6 +124,15 @@ function storableDrafts(drafts: Drafts): Record<string, { text: string }> {
 
 function storableThreadDrafts(drafts: Drafts): Record<string, string> {
   return Object.fromEntries(Object.entries(storableDrafts(drafts)).map(([key, draft]) => [key, draft.text]));
+}
+
+function storableDirectDrafts(drafts: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(drafts).filter(([, text]) => text.trim()));
+}
+
+function decodeDirectDrafts(value: unknown): Record<string, string> {
+  if (!isDynamicRecord(value)) return {};
+  return Object.fromEntries(Object.entries(value).flatMap(([key, text]) => (isString(text) ? [[key, text]] : [])));
 }
 
 function decodeDrafts(value: unknown): Drafts {

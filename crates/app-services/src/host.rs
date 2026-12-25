@@ -164,6 +164,10 @@ pub trait HostService: Send + Sync {
         Vec::new()
     }
 
+    /// Reads the members from the account when it answers soon: a person who took an invitation and never connected is
+    /// not in [`Self::team_members`] before. Not ready: nothing.
+    async fn refresh_members(&self) {}
+
     async fn list_invites(&self) -> Result<Value, ServiceError> {
         not_ready()
     }

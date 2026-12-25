@@ -57,6 +57,15 @@ export function passiveRoutes(repo = REPO): string[] {
   return [...block.matchAll(/"(\/v1\/[^"]+)"/gu)].map((match) => match[1] ?? "");
 }
 
+function getRoutesOf(text: string): string[] {
+  const named = new Map(
+    [...text.matchAll(/const ([A-Z0-9_]+): &str = "(\/v1\/[^"]+)"/gu)].map((match) => [match[1] ?? "", match[2] ?? ""]),
+  );
+  return [...text.matchAll(/\("GET",\s*(?:"(\/v1\/[^"]+)"|([A-Z0-9_]+))/gu)]
+    .map((match) => match[1] ?? named.get(match[2] ?? "") ?? "")
+    .filter((path) => path !== "");
+}
+
 /** The routes that the host dispatches for GET. */
 export function getRoutes(repo = REPO): string[] {
   const out = new Set<string>();
@@ -64,9 +73,7 @@ export function getRoutes(repo = REPO): string[] {
     for (const name of readdirSync(dir)) {
       const full = join(dir, name);
       if (statSync(full).isDirectory()) walk(full);
-      else if (name.endsWith(".rs"))
-        for (const match of readFileSync(full, "utf8").matchAll(/\("GET",\s*"(\/v1\/[^"]+)"/gu))
-          out.add(match[1] ?? "");
+      else if (name.endsWith(".rs")) for (const path of getRoutesOf(readFileSync(full, "utf8"))) out.add(path);
     }
   };
   walk(join(repo, "crates/host/src"));

@@ -38,6 +38,9 @@ const LAUNCHER = ".side-panel-launcher .side-panel-launch";
 const TOGGLE = ".side-panel-toggle";
 const SETTINGS_ROWS = ".settings-panel .settings-link";
 const SETTINGS_BACK = ".settings-panel button:has(.settings-back-icon)";
+const EXPORT_TILE = ".instance-transfer-tile";
+/** A hidden test app does not set up the remote desktop, and its settings page says so. */
+const NO_DESKTOP = "Remote desktop setup is unavailable.";
 
 interface View {
   text: string;
@@ -155,7 +158,7 @@ async function crawl(app: AppHandle, place: string): Promise<Map<string, View>> 
   const look = async (name: string, root = "body", withTabs = true): Promise<void> => {
     const view = await app.call<View>(LOOK, { root });
     const uncaught = (await pageErrors(app)).filter((error) => !error.startsWith("ResizeObserver loop"));
-    const shown = view.errors;
+    const shown = view.errors.filter((error) => error !== NO_DESKTOP);
     view.errors = shown.filter((error) => !before.includes(error));
     before = shown;
     view.errors.push(...uncaught.map((error) => `uncaught: ${error}`));
@@ -187,7 +190,12 @@ async function crawl(app: AppHandle, place: string): Promise<Map<string, View>> 
     const sections = await labels(app, SECTIONS);
     await look(`page ${label.replaceAll(/\d+/gu, "N")}`, "body", sections.length === 0);
     for (const section of sections)
-      if (await press(app, SECTIONS, section)) await look(`page ${label} / ${section}`, ".settings-page-content");
+      if (await press(app, SECTIONS, section)) {
+        const name = `page ${label} / ${section}`;
+        await look(name, ".settings-page-content");
+        if (section === "Transfer" && (await press(app, EXPORT_TILE, "")))
+          await look(`${name} / Export`, ".settings-page-content", false);
+      }
   }
   for (const chat of ["Nova", "Trip"]) {
     await press(app, RAIL, (await labels(app, RAIL))[0] ?? "");
@@ -335,15 +343,15 @@ try {
       );
       checks.add("the app goes back to the own computer", active === "local", active);
       const members = await until(
-        "the host does not list the person any more",
+        "the host lists only the people who are still there",
         () =>
           world.host.call<string[]>(
-            `async () => (await window.codebot.servers.listMembers("local")).map((member) => String(member.name))`,
+            `async () => (await window.codebot.host.listMembers()).filter((member) => !member.disabled).map((member) => String(member.name))`,
           ),
         (names) => !names.includes(person.name),
         30_000,
       ).catch(() => [person.name]);
-      checks.add("the host does not list the person any more", !members.includes(person.name), members);
+      checks.add("at the host the person is not active any more", !members.includes(person.name), members);
       const after = await client.call<View>(LOOK, { root: "body" });
       checks.add("no error shows after the person left", after.errors.length === 0, after.errors);
     }
