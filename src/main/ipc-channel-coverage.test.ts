@@ -72,6 +72,7 @@ const FORWARDED_CHANNEL_ARGUMENTS: readonly string[] = [
   "src/preload/index.ts: ipcRenderer.on(endpoint.channel)",
   "src/preload/index.ts: ipcRenderer.removeListener(endpoint.channel)",
   "src/preload/index.ts: listen(endpoint)",
+  "src/preload/index.ts: ipcRenderer.invoke(SHELL_PROCESS_MEMORY_CHANNEL)",
 ];
 
 const mainCalls = collectCalls(mainSources, PRELOAD_ONLY_CALLEES);
