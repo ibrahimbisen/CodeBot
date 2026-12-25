@@ -8,6 +8,7 @@ import {
   type InvitePreview,
   type InviteSummary,
   isAvatarColor,
+  isAvatarHue,
   isLockedScreenAccessState,
   isRemoteControlAccess,
   type LockedScreenAccessStatus,
@@ -21,6 +22,8 @@ import {
   type ScopedTeamPresenceSnapshot,
   SERVER_LIST_PROBLEMS,
   SERVER_NOTIFICATION_LEVELS,
+  type ServerAttention,
+  type ServerAttentionChat,
   type ServerCompatibility,
   type ServerConnectionIssue,
   type ServerListProblem,
@@ -285,6 +288,7 @@ export function decodeRemoteDesktopConnectResult(value: unknown): RemoteDesktopC
 
 function server(summary: DynamicRecord): ServerSummary {
   const {
+    attention,
     notificationLevel,
     kind,
     state,
@@ -349,6 +353,30 @@ function server(summary: DynamicRecord): ServerSummary {
     ...(thisComputer === undefined ? {} : { thisComputer }),
     ...(hidden === undefined ? {} : { hidden }),
     ...(usageHandoff === undefined ? {} : { usageHandoff }),
+    ...(attention === undefined ? {} : { attention: serverAttention(attention) }),
+  };
+}
+
+function serverAttention(value: unknown): ServerAttention {
+  const attention = decodeRecord(value, "server attention");
+  return {
+    chats: decodeList(attention.chats, "server attention chat list", serverAttentionChat),
+    working: requiredBoolean(attention, "working"),
+  };
+}
+
+function serverAttentionChat(chat: DynamicRecord): ServerAttentionChat {
+  const { kind, avatarSeed, avatarHue, avatarColor, avatarUrl } = chat;
+  if (kind !== "agent" && kind !== "channel") throw new Error("Invalid kind.");
+  return {
+    kind,
+    id: requiredString(chat, "id"),
+    name: requiredString(chat, "name"),
+    waiting: requiredBoolean(chat, "waiting"),
+    ...(isString(avatarSeed) ? { avatarSeed } : {}),
+    ...(avatarHue === null || isAvatarHue(avatarHue) ? { avatarHue } : {}),
+    ...(avatarColor === null || isAvatarColor(avatarColor) ? { avatarColor } : {}),
+    ...(avatarUrl === null || isString(avatarUrl) ? { avatarUrl } : {}),
   };
 }
 

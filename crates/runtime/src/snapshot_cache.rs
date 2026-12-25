@@ -299,6 +299,17 @@ pub fn bounded_conversation_snapshot(snapshot: &Value, limits: &Limits, now: u64
     Bounded { snapshot: bounded, cached }
 }
 
+/// The newest of these older messages that fit in front of the snapshot within its byte limit.
+pub fn fitting_before(snapshot: &Value, mut older: Vec<Value>, limits: &Limits) -> Vec<Value> {
+    let mut room = limits.snapshot_bytes.saturating_sub(json_text(snapshot).len());
+    let mut from = older.len();
+    while let Some(size) = from.checked_sub(1).map(|at| message_bytes(&older[at])).filter(|size| *size <= room) {
+        room -= size;
+        from -= 1;
+    }
+    older.split_off(from)
+}
+
 /// `next` takes the place of the snapshot `live`, but nobody saved all of it: what `live` had not saved yet stays
 /// unsaved, so the next emit saves it. An engine changes a chat in one step and saves it in a later one, and another
 /// part of the app may store the chat between the two.

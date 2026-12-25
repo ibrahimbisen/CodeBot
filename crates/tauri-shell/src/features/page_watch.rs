@@ -91,7 +91,15 @@ fn ping(app: &AppHandle, pages: &Pages) {
             continue;
         }
         let page = pages.entry(label.clone()).or_default();
-        if page.next_ping() {
+        let misses = page.misses;
+        let asks = page.next_ping();
+        // A stop that ends on its own must also be in the log, or nothing shows it later.
+        if page.misses == 1 {
+            tracing::warn!(window = %label, "The page of a window did not answer for 30 seconds.");
+        } else if page.misses == 0 && misses > 0 {
+            tracing::warn!(window = %label, seconds = u64::from(misses) * PING_INTERVAL.as_secs(), "The page of a window answers again.");
+        }
+        if asks {
             let answered = page.answered.clone();
             if let Err(error) = window.eval_with_callback("1", move |_| answered.store(true, Ordering::SeqCst)) {
                 tracing::debug!(window = %label, %error, "The page was not asked");
