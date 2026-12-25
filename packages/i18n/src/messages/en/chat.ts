@@ -99,7 +99,7 @@ export const messages = defineMessages("chat", {
   "chat.awaiting.count": "{done}/{total}",
   "chat.awaiting.summary": { one: "{done} of {count} reply in", other: "{done} of {count} replies in" },
   "chat.awaiting.ended": "Requests ended",
-  "chat.awaiting.endedCount": "{done} replied · {failed} failed",
+  "chat.awaiting.endedCount": "{done}/{total} · {failed} failed",
   "chat.awaiting.endedSummary": "{done} replied, {failed} failed",
   "chat.awaiting.state.asked": "Asked",
   "chat.awaiting.state.working": "Working",

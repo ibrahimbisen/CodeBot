@@ -4,15 +4,7 @@ import { matchesShortcut } from "../../keyboard-shortcut-preference";
 
 type WorkspaceShortcutCommand = Extract<
   ShortcutCommand,
-  | "newAgent"
-  | "toggleSidebar"
-  | "showShortcuts"
-  | "newChat"
-  | "switchProject"
-  | "splitPanel"
-  | "closePanel"
-  | "openCommandMenu"
-  | "toggleTerminal"
+  "newAgent" | "toggleSidebar" | "showShortcuts" | "newChat" | "openCommandMenu" | "toggleTerminal"
 >;
 
 export type WorkspaceShortcutActions = Partial<Record<WorkspaceShortcutCommand, () => boolean>>;
@@ -22,9 +14,6 @@ const WORKSPACE_SHORTCUT_COMMANDS: readonly WorkspaceShortcutCommand[] = [
   "toggleSidebar",
   "showShortcuts",
   "newChat",
-  "switchProject",
-  "splitPanel",
-  "closePanel",
   "openCommandMenu",
   "toggleTerminal",
 ];

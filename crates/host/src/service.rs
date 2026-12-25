@@ -1714,10 +1714,26 @@ impl HostService {
         if let Some(gateway) = &self.ports.webrtc {
             gateway.revoke_session(session_id.to_string()).await?;
         }
+        self.end_session_work(session_id).await
+    }
+
+    /// The remote desktop, the live views and the browser tab that a session holds end with it.
+    async fn end_session_work(&self, session_id: &str) -> HostResult<()> {
         self.ports.screen.revoke_team_session(session_id.to_string()).await?;
         self.ports.browser.revoke_view_session(session_id.to_string()).await?;
         self.ports.browser.release_user_control_held_by(ControlHolder::Session(session_id.to_string()));
         Ok(())
+    }
+
+    /// `pathChanged(sessionId, lost)` of the gateway.
+    pub fn session_path_changed(&self, session_id: &str, lost: bool) {
+        self.ports.api.session_path_changed(session_id, lost);
+    }
+
+    /// `closeSession(sessionId)` of the gateway: the session ended for good.
+    pub async fn session_closed(&self, session_id: &str) -> HostResult<()> {
+        self.ports.api.session_closed(session_id);
+        self.end_session_work(session_id).await
     }
 
     // ------------------------------------------------------------------------------------- sessions, invites
@@ -1760,9 +1776,7 @@ impl HostService {
         ended?;
         revoked?;
         self.store.lock().revoke_session(session_id)?;
-        self.ports.screen.revoke_team_session(session_id.to_string()).await?;
-        self.ports.browser.revoke_view_session(session_id.to_string()).await?;
-        self.ports.browser.release_user_control_held_by(ControlHolder::Session(session_id.to_string()));
+        self.end_session_work(session_id).await?;
         self.ports.api.refresh_presence();
         Ok(())
     }
