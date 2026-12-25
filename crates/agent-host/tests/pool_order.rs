@@ -1019,3 +1019,37 @@ async fn without_a_pool_the_agents_and_new_ones_use_the_chosen_account() {
     assert_eq!(world.account_of(&new), second);
     assert_eq!(lock(&world.provider.turns)[1], second);
 }
+
+impl World {
+    async fn queue(&mut self, agent: &str, text: &str) {
+        let input = json!({ "agentId": agent, "text": text, "clientMessageId": format!("client-{text}"), "busyMessageMode": "queue" });
+        self.client.call("agent:send-message", input).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn messages_that_wait_in_the_queue_of_a_working_agent_run_on_the_chosen_account() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = open(folder.path());
+    world.start().await;
+    let second = world.add().await;
+    let ([idle, working, _], [_, working_thread, _]) = three_agents_on_default(&mut world).await;
+
+    lock(&world.provider.held).insert(working_thread);
+    world.send(&working, "long").await;
+    wait("the long turn starts", || lock(&world.provider.turns).len() == 1).await;
+    world.queue(&working, "queued-one").await;
+    world.queue(&working, "queued-two").await;
+    world.use_account(&second, false).await.expect("the account is used");
+    assert_eq!(world.account_of(&idle), second);
+    assert_eq!(world.account_of(&working), "default", "a turn keeps its account");
+
+    lock(&world.provider.held).clear();
+    wait("the queued messages run", || lock(&world.provider.turns).len() >= 2).await;
+    world.idle(&working).await;
+    let turns = lock(&world.provider.turns).clone();
+    assert_eq!(turns[0], "default");
+    assert!(turns[1..].iter().all(|account| *account == second), "the queue runs on the chosen account: {turns:?}");
+    wait("nothing waits", || world.waiting().is_empty()).await;
+    assert_eq!(world.account_of(&working), second);
+}

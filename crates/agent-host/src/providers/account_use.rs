@@ -218,6 +218,7 @@ async fn advance_locked(host: &Arc<AgentHost>, agent_id: &str) -> bool {
     let mut input = Map::new();
     input.insert("agentId".into(), json!(agent_id));
     input.insert("providerAccountId".into(), json!(used.account));
+    input.insert("pinnedAccountId".into(), Value::Null);
     if let Some(pending) = pending {
         for key in ["provider", "model", "reasoningEffort"] {
             if let Some(value) = pending.get(key) {
@@ -226,7 +227,7 @@ async fn advance_locked(host: &Arc<AgentHost>, agent_id: &str) -> bool {
         }
     }
     let moved = match super::agent_update::with_account_model(host, input) {
-        Ok(input) => Box::pin(super::agent_update::apply_agent_update(host, input, None, None, false)).await.map(drop),
+        Ok(input) => Box::pin(super::agent_update::apply_agent_update(host, input, None, Some("next-turn"), false)).await.map(drop),
         Err(error) => Err(error),
     };
     match moved {
