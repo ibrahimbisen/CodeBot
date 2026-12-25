@@ -230,7 +230,7 @@ pub(crate) async fn open_socket(url: &url::Url, protocols: &[String]) -> Result<
     let host = url.host_str().ok_or("no host")?.trim_start_matches('[').trim_end_matches(']').to_string();
     let secure = url.scheme() == "wss";
     let port = url.port_or_known_default().unwrap_or(if secure { 443 } else { 80 });
-    let tcp = tokio::net::TcpStream::connect((host.as_str(), port)).await.map_err(|error| error.to_string())?;
+    let tcp = codebot_tls::tcp::connect(&host, port).await.map_err(|error| error.to_string())?;
     let _ = tcp.set_nodelay(true);
     let io: Box<dyn Io> = if secure {
         let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host.clone()).map_err(|error| error.to_string())?;

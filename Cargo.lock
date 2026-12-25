@@ -1322,6 +1322,7 @@ dependencies = [
  "codebot-services",
  "codebot-team",
  "codebot-team-webrtc",
+ "codebot-tls",
  "codebot-velm-host",
  "codebot-velm-tools",
  "codebot-voice",
@@ -1923,9 +1924,8 @@ dependencies = [
  "bytes",
  "codebot-team",
  "codebot-team-webrtc",
+ "codebot-tls",
  "futures-util",
- "rustls",
- "rustls-platform-verifier",
  "serde_json",
  "tokio",
  "tokio-rustls",
@@ -1941,9 +1941,11 @@ dependencies = [
 name = "codebot-tls"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "rcgen",
  "rustls",
  "rustls-platform-verifier",
+ "tokio",
  "ureq",
  "webpki-roots",
 ]
@@ -2006,6 +2008,7 @@ dependencies = [
  "codebot-app-services",
  "codebot-bridge",
  "codebot-services",
+ "codebot-tls",
  "futures-util",
  "libloading",
  "nix 0.30.1",

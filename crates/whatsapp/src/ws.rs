@@ -5,7 +5,6 @@ use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
 use std::io;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -58,7 +57,7 @@ impl Dialer for WsDialer {
         };
         let host = url.host_str().ok_or_else(|| other("no host"))?.to_string();
         let port = url.port().unwrap_or(if secure { 443 } else { 80 });
-        let tcp = TcpStream::connect((host.as_str(), port)).await?;
+        let tcp = codebot_tls::tcp::connect(&host, port).await?;
         let _ = tcp.set_nodelay(true);
         let stream: Box<dyn Io> = if secure {
             let name = ServerName::try_from(host.clone()).map_err(other)?;

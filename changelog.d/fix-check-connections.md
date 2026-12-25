@@ -173,3 +173,6 @@
 - The AI programs that a second server on your computer downloaded for itself no longer take space on the disk.
 - A turn of an agent that is over right after its start ends one time only. Before, CodeBot could end it a second time
   as stopped, so a goal stopped and the next message waited.
+- CodeBot connects also in a network that does not carry IPv6 completely: messages from Slack, Discord and WhatsApp,
+  live voice, joined computers and the sites that an agent opens through your computer. Before, CodeBot waited for the
+  IPv6 address of the server and gave up.
