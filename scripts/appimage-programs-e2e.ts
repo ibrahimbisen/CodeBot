@@ -6,7 +6,12 @@ import { Checks } from "./account-e2e-support";
 import { endApp, SHELL, say, sleep, startOwner, until } from "./chat-e2e-support";
 import { waitForTurn } from "./server-connection-e2e/world";
 
-const APP_FOLDER = SHELL.endsWith("/AppRun") ? dirname(SHELL) : "";
+function appFolder(): string {
+  if (SHELL.endsWith("/AppRun")) return dirname(SHELL);
+  return SHELL.endsWith(".AppImage") ? join(tmpdir(), ".mount_") : "";
+}
+
+const APP_FOLDER = appFolder();
 const OWN_VALUES = {
   LD_LIBRARY_PATH: "/opt/own/lib",
   PYTHONPATH: "/opt/own/python",
