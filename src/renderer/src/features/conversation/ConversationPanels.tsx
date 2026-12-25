@@ -593,6 +593,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
         tab.loading && !tab.title
           ? t("common.loading")
           : tab.title || browserDisplayUrl(tab.url) || t("browser.preview.pageFallback"),
+      icon: tab.icon,
       loading: tab.loading,
     })),
     selectedId: browserSelected() ? (activeBrowserTab()?.id ?? null) : null,

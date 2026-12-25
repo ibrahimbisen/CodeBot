@@ -45,6 +45,7 @@ import { type TextValue, useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, flush, onSettled, Show, untrack } from "solid-js";
 import { createTabRow } from "../../components/createTabRow";
+import { BrowserSiteIcon } from "../browser/BrowserTabIcon";
 import { useBrowserPageCover } from "../browser/browser-page-cover";
 import { onCloseTab } from "../window/close-tab";
 import { ThreadStatusText, ThreadTabIcon, threadAttention } from "./threads/ThreadStatusMark";
@@ -134,8 +135,8 @@ function PaneBadge(props: { badge: SidePanelPaneBadge | undefined }) {
 
 function PageTabIcon(props: { page: SidePanelBrowserTab }): JSX.Element {
   return (
-    <Show when={props.page.loading} fallback={<Globe2 aria-hidden="true" />}>
-      <LoaderCircle class="browser-full-spin" aria-hidden="true" />
+    <Show when={!props.page.loading} fallback={<LoaderCircle class="browser-full-spin" aria-hidden="true" />}>
+      <BrowserSiteIcon icon={props.page.icon} fallback={<Globe2 aria-hidden="true" />} />
     </Show>
   );
 }
@@ -249,6 +250,7 @@ export interface SidePanelFiles {
 export interface SidePanelBrowserTab {
   id: string;
   title: string;
+  icon?: string | undefined;
   loading: boolean;
 }
 

@@ -23,6 +23,7 @@ pub mod pane;
 pub mod remote;
 pub mod script;
 pub mod sessions;
+mod site_icon;
 pub mod state;
 pub mod text;
 
@@ -284,6 +285,7 @@ struct AppTab {
     filled_card: bool,
     operations: u64,
     image: Option<agent_snapshot::TakenImage>,
+    site_icon: Option<site_icon::SiteIcon>,
     site_recall: Option<(String, String)>,
     pending_operations: usize,
     preview: Option<((String, u64), Value)>,
@@ -337,6 +339,7 @@ impl AppTab {
             filled_card: false,
             operations: 0,
             image: None,
+            site_icon: None,
             site_recall: None,
             pending_operations: 0,
             preview: None,
@@ -480,6 +483,7 @@ pub struct BrowserApp {
     secrets: secret::Secrets,
     agent_code_origins: Mutex<HashMap<Option<String>, HashSet<String>>>,
     downloads: Mutex<downloads::Downloads>,
+    site_icons: site_icon::SiteIcons,
     /// The runtime of the app: sync methods (`apply_view`, `schedule_persist`, ...) can come from a thread without a Tokio runtime.
     rt: tokio::runtime::Handle,
 }
@@ -604,6 +608,7 @@ impl BrowserApp {
                 secrets: Default::default(),
                 agent_code_origins: Mutex::default(),
                 downloads: Mutex::default(),
+                site_icons: Default::default(),
                 rt,
             }
         });
@@ -815,6 +820,9 @@ impl BrowserApp {
             v["httpSignIn"] = if prompt.refused { json!({"origin": prompt.origin, "refused": true}) } else { json!({"origin": prompt.origin}) };
         }
         if listed {
+            if let Some(icon) = site_icon::shown_icon(tab, v["url"].as_str().unwrap_or_default()) {
+                v["icon"] = json!(icon);
+            }
             v["hosted"] = json!(true);
             v["lastUsedAt"] = json!(tab.last_used_at);
             if s.shown.as_deref() == Some(tab.id.as_str()) {
@@ -1112,6 +1120,7 @@ impl BrowserApp {
                         app.set_loading(&tab_id, false);
                         app.refresh_history(&tab_id).await;
                         app.record_page(&tab_id);
+                        app.read_site_icon(&tab_id);
                     }
                     "Page.navigatedWithinDocument" if top(&event.params) => {
                         app.refresh_history(&tab_id).await;

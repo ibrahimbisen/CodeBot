@@ -229,6 +229,11 @@
 - "What's new" and the Help menu show the news up to this version. Before, the newest entry was version 0.79.0. The news
   now come with each release.
 
+### Changed
+
+- A browser tab shows the icon of its site. Before, it showed the picture of the agent. The name of the agent shows when
+  you point at the tab. The tabs of another computer show the agent as before.
+
 ### Removed
 
 - Settings > Keyboard no longer lists "Switch to the next project", "Split the panel" and "Close the panel". These

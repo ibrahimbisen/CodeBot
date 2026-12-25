@@ -2,7 +2,8 @@ import type { BrowserTab, BrowserTabAgent } from "@codebot/contracts/ipc";
 import { Globe2, LoaderCircle } from "@codebot/ui";
 import { AgentAvatar } from "@codebot/ui/features/agents/AgentAvatar";
 import { useText } from "@codebot/ui/text";
-import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createSignal, Show } from "solid-js";
 import type { BrowserFullViewProps } from "./browser-full-view-types";
 import { browserDisplayUrl } from "./browser-suggestions";
 import { type BrowserShortcutName, browserShortcutGlyph } from "./browser-view-shortcuts";
@@ -20,12 +21,31 @@ export function BrowserOwnerIcon(props: { agent: BrowserTabAgent | undefined; ac
   );
 }
 
+export function BrowserSiteIcon(props: { icon: string | undefined; acting?: boolean; fallback: JSX.Element }) {
+  const [broken, setBroken] = createSignal<string>();
+  return (
+    <Show when={props.icon !== broken() && props.icon} fallback={props.fallback}>
+      {(icon) => (
+        <img
+          class={props.acting ? "browser-site-icon browser-full-owner-acting" : "browser-site-icon"}
+          src={icon()}
+          alt=""
+          draggable={false}
+          onError={() => setBroken(icon())}
+        />
+      )}
+    </Show>
+  );
+}
+
 export function BrowserTabIcon(props: { view: BrowserFullViewProps; tab: BrowserTab }) {
+  const acting = () => props.view.controlForTab(props.tab)?.phase === "acting";
   return (
     <Show when={!props.tab.loading} fallback={<LoaderCircle class="browser-full-spin" aria-hidden="true" />}>
-      <BrowserOwnerIcon
-        agent={props.view.ownerForTab(props.tab)}
-        acting={props.view.controlForTab(props.tab)?.phase === "acting"}
+      <BrowserSiteIcon
+        icon={props.tab.icon}
+        acting={acting()}
+        fallback={<BrowserOwnerIcon agent={props.view.ownerForTab(props.tab)} acting={acting()} />}
       />
     </Show>
   );

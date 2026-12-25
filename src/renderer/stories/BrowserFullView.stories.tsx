@@ -12,6 +12,7 @@ import { createSignal } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { requireFixture, STORY_AGENTS } from "./fixtures";
+import { storySiteIcon } from "./story-site-icon";
 
 const chief = requireFixture(STORY_AGENTS[0], "Story agent 0");
 
@@ -19,6 +20,7 @@ const tab: BrowserTab = {
   id: "tab-docs",
   title: "CodeBot documentation",
   url: "https://codebot.example/docs",
+  icon: storySiteIcon("C", "seagreen"),
   loading: false,
   ownerThreadId: "thread-chief",
   ownerAgentId: chief.id,
@@ -35,6 +37,7 @@ const tabs: BrowserTab[] = [
     id: "tab-search",
     title: "browser automation - Google Search",
     url: "https://www.google.com/search?q=browser+automation",
+    icon: storySiteIcon("G", "royalblue"),
     ownerThreadId: null,
     ownerAgentId: null,
   },

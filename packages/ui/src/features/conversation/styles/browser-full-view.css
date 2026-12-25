@@ -188,6 +188,17 @@ body[data-browser-full-view] .app-frame {
   box-shadow: 0 0 0 1.5px var(--codebot-accent);
 }
 
+.browser-site-icon {
+  width: var(--codebot-icon-md);
+  height: var(--codebot-icon-md);
+  flex: none;
+  object-fit: contain;
+}
+
+.browser-site-icon.browser-full-owner-acting {
+  border-radius: var(--codebot-radius-xs);
+}
+
 .browser-full-owner-globe {
   width: var(--codebot-icon-sm);
   height: var(--codebot-icon-sm);
