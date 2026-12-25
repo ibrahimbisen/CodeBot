@@ -244,6 +244,20 @@ describe("team decoders", () => {
     ["server without a connection issue", decodeServer, { ...remoteServer, compatibility: null, issue: null }],
     ["server on this computer", decodeServer, { ...remoteServer, thisComputer: true }],
     ["server with a key change time", decodeServer, { ...remoteServer, keyChangedAt: 1_700_000_000_000 }],
+    [
+      "server with new answers and a question",
+      decodeServer,
+      {
+        ...remoteServer,
+        attention: {
+          chats: [
+            { kind: "agent", id: "agent-1", name: "Ada", waiting: true, avatarSeed: "seed", avatarHue: null },
+            { kind: "channel", id: "channel-1", name: "Team", waiting: false },
+          ],
+          working: true,
+        },
+      } satisfies ServerSummary,
+    ],
     ["invite preview", decodeInvitePreview, invitePreview],
     ["invite link", decodeInviteUrl, "codebot://join/invite-1"],
     ["pending invite", decodePendingInvite, "codebot://join/invite-1"],

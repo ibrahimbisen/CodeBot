@@ -25,6 +25,7 @@ const probe = `
   window.__behind = false;
   const realSend = WebSocket.prototype.send;
   WebSocket.prototype.send = function (data) {
+    window.__socket = this;
     if (typeof data === "string") { try { window.__sent.push(JSON.parse(data)); } catch {} }
     return realSend.call(this, data);
   };
@@ -470,6 +471,43 @@ const checks = {
     expect(Math.abs(at.x - 0.5) < 0.01 && Math.abs(at.y - 0.5) < 0.01, `the middle of the picture is ${at.x}, ${at.y}`);
     await viewer.parent({ type: "input-options", actualSize: false });
     await until("the fitted size", async () => (await viewer.canvas()).layout === "fit");
+  },
+  async "9 copy: a copy that the frame may not write goes to the window until it is written"({ viewer }) {
+    await viewer.page.evaluate(() => {
+      window.__writes = [];
+      window.__toWindow = [];
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: (text) => {
+            window.__writes.push(text);
+            return Promise.reject(new Error("refused"));
+          },
+        },
+      });
+      window.addEventListener("message", (event) => {
+        if (event.data?.type === "viewer-copied") window.__toWindow.push(event.data.text);
+      });
+    });
+    await viewer.page.mouse.move(300, 300);
+    await viewer.page.evaluate(() => {
+      for (const [part, text] of ["from the ", "host"].entries()) {
+        window.__socket.dispatchEvent(
+          new MessageEvent("message", {
+            data: JSON.stringify({ type: "clipboard", id: "c1", part, last: part === 1, text }),
+          }),
+        );
+      }
+    });
+    await until("the copy for the window", async () =>
+      (await viewer.page.evaluate(() => window.__toWindow.join("|"))) === "from the host" ? true : null,
+    );
+    await viewer.page.evaluate(() => window.__fromParent({ type: "copy-written", text: "from the host" }));
+    await viewer.page.mouse.down();
+    await viewer.page.mouse.up();
+    await sleep(200);
+    const writes = await viewer.page.evaluate(() => window.__writes.length);
+    expect(writes === 1, `the viewer wrote the copy ${writes} times`);
   },
   async "8 watch only: a viewer that may only watch sends no input"({ host, viewer }) {
     await viewer.parent({ type: "input-options", control: false });

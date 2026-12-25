@@ -3,6 +3,7 @@ import { useAgents } from "../agents/agents-context";
 import { useServers } from "../servers/servers-context";
 import { useAuth } from "./account-context";
 import { createUsageRefreshPoll } from "./usage-refresh-poll";
+import { accountUsageTargetKey } from "./usage-target-key";
 
 export function useAccountUsagePolling() {
   const auth = useAuth();
@@ -17,13 +18,7 @@ export function useAccountUsagePolling() {
   });
   const usageTargetKey = createMemo(() => {
     const serverId = activeServerId();
-    if (!serverId) return null;
-    const connected = (agentStatus().providers ?? [])
-      .filter((item) => item.state === "available" && item.connectionState !== "connecting")
-      .map((item) => item.id)
-      .sort()
-      .join(",");
-    return `${serverId}:${connected}`;
+    return serverId ? accountUsageTargetKey(serverId, agentStatus().providers ?? []) : null;
   });
   const providersLoading = createMemo(() => {
     const status = agentStatus();
