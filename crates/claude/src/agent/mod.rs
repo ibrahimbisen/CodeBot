@@ -9,6 +9,9 @@ mod plan;
 mod private_files;
 mod probe;
 mod processes;
+mod rewind;
+pub use rewind::BACKGROUND_RESULT_METHOD;
+use rewind::Opening;
 mod command_time;
 mod stall;
 pub use stall::StallLimits;
@@ -355,6 +358,8 @@ pub(crate) struct Runtime {
     pub unreported_tasks: Vec<BackgroundTask>,
     pub plan: plan::Plan,
     pub awaits_result_turn: bool,
+    pub detached: Option<rewind::Detached>,
+    pub unread_results: Vec<Value>,
     pub takes_own_turns: bool,
     pub task_turns: HashMap<String, Option<String>>,
     pub ended_task_turns: Vec<Option<String>>,
@@ -818,13 +823,31 @@ impl ClaudeAgentClient {
                 self.close_agent(options::str_param(&params, "agentId").ok_or_else(|| other("agentId is required."))?);
                 Ok(json!({}))
             }
+            "codebot/session/background" => self.background_state(&params),
+            "codebot/session/detach" => self.detach_session(&params),
             "codebot/subagents/transcript" => self.subagent_transcript(&params).await,
             "thread/start" => {
                 let thread_id = new_uuid();
                 let config = options::read_thread_config(&params, self.inner.host.chrome()).map_err(other)?;
-                self.start_thread(&thread_id, config, false).await?;
+                let forked = match self.fork_opening(&params, &config.cwd).await {
+                    Some(opening) => match self.start_thread(&thread_id, config.clone(), opening).await {
+                        Ok(()) => true,
+                        Err(failure) => {
+                            tracing::warn!(error = %codebot_runtime::redaction::redact_text(&failure.to_string()), "Claude could not go back in a chat.");
+                            false
+                        }
+                    },
+                    None => false,
+                };
+                if !forked {
+                    self.start_thread(&thread_id, config, Opening::New).await?;
+                }
                 self.inner.lock().turn_context.set(&thread_id, &params, false);
-                Ok(json!({"thread": {"id": thread_id}}))
+                let mut answer = json!({"thread": {"id": thread_id}});
+                if forked {
+                    answer["forked"] = json!(true);
+                }
+                Ok(answer)
             }
             "turn/start" => {
                 let thread_id = options::str_param(&params, "threadId").ok_or_else(|| other("threadId is required."))?.to_string();
@@ -870,7 +893,7 @@ impl ClaudeAgentClient {
         turn::resolve_server_request(&self.inner, id, Err((code, message.to_string())));
     }
 
-    async fn thread_plan(&self, thread_id: &str, config: &ThreadConfig, resume: bool, lock: Option<&lock_gate::LockPlan>) -> ThreadPlan {
+    async fn thread_plan(&self, thread_id: &str, config: &ThreadConfig, opening: &Opening, lock: Option<&lock_gate::LockPlan>) -> ThreadPlan {
         let inner = &self.inner;
         let host = &inner.host;
         let (applied_effort, ultracode, on_api_key, sdk_model) = {
@@ -1032,11 +1055,20 @@ impl ClaudeAgentClient {
         if let Some(effort) = &applied_effort {
             entries.push(("effort", J::Str(effort.clone())));
         }
-        if resume {
-            entries.push(("resume", J::Str(thread_id.to_string())));
-        } else {
-            entries.push(("sessionId", J::Str(thread_id.to_string())));
-            entries.push(("title", J::Str(options::CLAUDE_SESSION_TITLE.into())));
+        match opening {
+            Opening::Resume => entries.push(("resume", J::Str(thread_id.to_string()))),
+            Opening::New => {
+                entries.push(("sessionId", J::Str(thread_id.to_string())));
+                entries.push(("title", J::Str(options::CLAUDE_SESSION_TITLE.into())));
+            }
+            Opening::Fork { source, at } => {
+                entries.push(("resume", J::Str(source.clone())));
+                entries.push(("forkSession", J::Bool(true)));
+                if let Some(at) = at {
+                    entries.push(("resumeSessionAt", J::Str(at.clone())));
+                }
+                entries.push(("sessionId", J::Str(thread_id.to_string())));
+            }
         }
         entries.push((
             "systemPrompt",
@@ -1141,7 +1173,7 @@ impl ClaudeAgentClient {
         if handoff && env_get(&cli_environment, "MCP_TIMEOUT").is_none_or(|value| value.trim().is_empty()) {
             env_set(&mut env, "MCP_TIMEOUT", &options::MCP_STDIO_PROBE_TIMEOUT_MS.to_string());
         }
-        if resume && env_get(&cli_environment, "MCP_CONNECTION_NONBLOCKING").is_none() {
+        if opening.has_history() && env_get(&cli_environment, "MCP_CONNECTION_NONBLOCKING").is_none() {
             env_set(&mut env, "MCP_CONNECTION_NONBLOCKING", "0");
         }
         if config.short_prompt_cache {
@@ -1200,7 +1232,8 @@ impl ClaudeAgentClient {
         let _opening = gate.lock().await;
         {
             let mut state = self.inner.lock();
-            if let Some(current) = state.threads.get(thread_id) {
+            if let Some(current) = state.threads.get_mut(thread_id) {
+                current.detached = None;
                 if current.config.same(&config, true) {
                     return Ok(());
                 }
@@ -1214,7 +1247,7 @@ impl ClaudeAgentClient {
                 closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false);
             }
         }
-        self.start_thread(thread_id, config, true).await
+        self.start_thread(thread_id, config, Opening::Resume).await
     }
 
     /// TS `IdleThreadPool.wake`: a thread whose query was released (idle or ended) opens its session again.
@@ -1229,7 +1262,7 @@ impl ClaudeAgentClient {
             if state.threads.contains_key(thread_id) { None } else { state.released.get(thread_id).cloned() }
         };
         match released {
-            Some(config) => self.start_thread(thread_id, config, true).await,
+            Some(config) => self.start_thread(thread_id, config, Opening::Resume).await,
             None => Ok(()),
         }
     }
@@ -1261,12 +1294,12 @@ impl ClaudeAgentClient {
         cloud_config::prepare(&folders, host.cloud_files(), host.cloud_limits(), &tell).await.map_err(other)
     }
 
-    async fn start_thread(&self, thread_id: &str, config: ThreadConfig, resume: bool) -> Result<(), ClaudeFailure> {
+    async fn start_thread(&self, thread_id: &str, config: ThreadConfig, opening: Opening) -> Result<(), ClaudeFailure> {
         self.inner.decide_api_key();
         let lock = self.lock_plan(&config).await?;
         let container = lock.as_ref().is_some_and(|plan| plan.container.is_some());
         let skipped = self.download_setup_files(thread_id, &config, container).await?;
-        let plan = self.thread_plan(thread_id, &config, resume, lock.as_ref()).await;
+        let plan = self.thread_plan(thread_id, &config, &opening, lock.as_ref()).await;
         let spawn = spawn_plan::plan(&plan.options, &plan.process_env).map_err(other)?;
         if !self.running() {
             return Err(other("Claude Agent SDK is not running."));
@@ -1283,6 +1316,7 @@ impl ClaudeAgentClient {
                 drop(file);
             });
         }
+        let resume = opening == Opening::Resume;
         if !resume {
             // A new session counts as started only when Claude answers `initialize`. A failed start must not
             // leave a session id that the app saves and resumes later ("No conversation found").
@@ -1306,7 +1340,7 @@ impl ClaudeAgentClient {
                 custom_api_host: plan.custom_api_host,
                 usage_counter_id: new_uuid(),
                 usage_cost: 0.0,
-                resumed_usage: resume,
+                resumed_usage: opening.has_history(),
                 request_usage: Vec::new(),
                 context_request: 0,
                 context_limit: context_limit(&plan.process_env),
@@ -1325,6 +1359,8 @@ impl ClaudeAgentClient {
                 unreported_tasks: Vec::new(),
                 plan: plan::Plan::default(),
                 awaits_result_turn: false,
+                detached: None,
+                unread_results: Vec::new(),
                 takes_own_turns: false,
                 task_turns: HashMap::new(),
                 ended_task_turns: Vec::new(),
@@ -1396,7 +1432,7 @@ impl ClaudeAgentClient {
             restart
         };
         match restart {
-            Some((config, resume)) => self.start_thread(thread_id, config, resume).await,
+            Some((config, resume)) => self.start_thread(thread_id, config, if resume { Opening::Resume } else { Opening::New }).await,
             None => Ok(()),
         }
     }
@@ -1697,7 +1733,7 @@ impl ClaudeAgentClient {
         if let Some(stopped) = &stopped {
             turn::close_if_stop_ignored(self.inner.clone(), thread_id.clone(), serial, stopped.clone());
         }
-        if let Err(failure) = query.interrupt().await {
+        if let Err(failure) = query.interrupt(params.get("keepsBackgroundWork") == Some(&json!(true))).await {
             let state = self.inner.lock();
             let gone = match &stopped {
                 Some(stopped) => state

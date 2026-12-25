@@ -76,7 +76,7 @@ function senderTables(db: DatabaseSync) {
 }
 
 function expectHealthy(db: DatabaseSync): void {
-  expect(db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get()).toEqual({ version: 69 });
+  expect(db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get()).toEqual({ version: 70 });
   expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
   expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   expect(db.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
@@ -102,6 +102,8 @@ describe("messaging allowed senders migration", () => {
         projection_messaging_pings: [],
         projection_messaging_history: [],
         ...CRM_TABLES_AFTER_MIGRATION,
+        projection_thread_rewinds: [],
+        projection_rewound_messages: [],
         ...THREAD_EVENT_COMPACTION_TABLES_AFTER_MIGRATION,
         projection_pinned_thread_messages: [],
       });
@@ -132,6 +134,8 @@ describe("messaging allowed senders migration", () => {
       projection_messaging_pings: [],
       projection_messaging_history: [],
       ...CRM_TABLES_AFTER_MIGRATION,
+      projection_thread_rewinds: [],
+      projection_rewound_messages: [],
       ...THREAD_EVENT_COMPACTION_TABLES_AFTER_MIGRATION,
       projection_pinned_thread_messages: [],
     });
@@ -142,9 +146,9 @@ describe("messaging allowed senders migration", () => {
     const db = databaseAt(50);
     seed(db, 50);
     const before = contents(db);
-    db.exec("INSERT INTO schema_migrations VALUES(70,'now')");
+    db.exec("INSERT INTO schema_migrations VALUES(71,'now')");
     expect(() => migrateCodeBotDatabase(db)).toThrow("newer than this application supports");
-    db.exec("DELETE FROM schema_migrations WHERE version=70; DELETE FROM schema_migrations WHERE version=20");
+    db.exec("DELETE FROM schema_migrations WHERE version=71; DELETE FROM schema_migrations WHERE version=20");
     expect(() => migrateCodeBotDatabase(db)).toThrow("missing version 20");
     expect(contents(db)).toEqual(before);
     expect(senderTables(db)).toEqual([]);

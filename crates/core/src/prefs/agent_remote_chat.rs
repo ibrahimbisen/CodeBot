@@ -50,6 +50,7 @@ mod capability {
     pub const SIDE_QUESTION: &str = "side-question-v1";
     pub const SIDE_QUESTION_THREADS: &str = "side-question-threads-v1";
     pub const AGENT_CHECKER: &str = "agent-checker-v1";
+    pub const CHAT_REWIND: &str = "chat-rewind-v1";
     pub const SKILL_LEARNING: &str = "skill-learning-v1";
     pub const CHANNEL_DELETE: &str = "channel-delete-v1";
     pub const MESSAGE_DELETE: &str = "message-delete-v1";
@@ -105,6 +106,9 @@ mod route {
     pub const SESSION_SETTINGS_SET: &str = "/v1/admin/agents/session-settings/set";
     pub const SESSION_SETTINGS_RESET: &str = "/v1/admin/agents/session-settings/reset";
     pub const SIDE_QUESTION: &str = "/v1/side-questions/ask";
+    pub const CHAT_REWIND_READ: &str = "/v1/chat-rewind/read";
+    pub const CHAT_REWIND_RUN: &str = "/v1/chat-rewind/run";
+    pub const CHAT_REWIND_UNDO: &str = "/v1/chat-rewind/undo";
     pub const CHECKERS_LIST: &str = "/v1/agent-checkers/list";
     pub const CHECKERS_START: &str = "/v1/agent-checkers/start";
     pub const CHECKERS_CONTROL: &str = "/v1/agent-checkers/control";
@@ -922,6 +926,26 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
             }
             post_long(remote, route::SIDE_QUESTION, body, decode_side_question)
         }),
+        "agent:read-chat-rewind" => checked(codebot_agent_host::rewind::parse_read, payload).and_then(|_| {
+            if !remote.supports(capability::CHAT_REWIND) {
+                return Ok(json!({ "offer": null, "undo": null }));
+            }
+            remote.post(route::CHAT_REWIND_READ, payload.clone(), object)
+        }),
+        "agent:rewind-chat" | "agent:undo-chat-rewind" => {
+            use codebot_agent_host::rewind;
+            let runs = method == "agent:rewind-chat";
+            let parsed = if runs { checked(rewind::parse_rewind, payload).map(drop) } else { checked(rewind::parse_undo, payload).map(drop) };
+            parsed.and_then(|()| {
+                if !remote.supports(capability::CHAT_REWIND) {
+                    return Err(Failure::text(text("error.team.chatRewindUnsupported")));
+                }
+                if runs {
+                    return post_long(remote, route::CHAT_REWIND_RUN, payload.clone(), object);
+                }
+                remote.post(route::CHAT_REWIND_UNDO, payload.clone(), nothing)
+            })
+        }
         "agent:checker:list" | "agent:checker:start" | "agent:checker:control" => {
             use codebot_agent_host::checkers;
             let (path, parsed) = match method {

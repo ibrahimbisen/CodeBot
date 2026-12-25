@@ -10,6 +10,7 @@ import {
   Clock3,
   DropdownMenu,
   Globe2,
+  History,
   LoaderCircle,
   LogIn,
   Marker,
@@ -61,6 +62,7 @@ interface ChatActionMarkerProps {
   instructions?: AgentInstructionsFileCalls | undefined;
   onOpenInstructions?: ((agentId: string) => void) | undefined;
   onSignInProvider?: ((provider: AgentProviderId) => void) | undefined;
+  onGoBack?: (() => void) | undefined;
 }
 
 export type ChangeMarkerActions = Pick<ChatActionMarkerProps, "onOpenSkill" | "instructions" | "onOpenInstructions">;
@@ -559,6 +561,17 @@ function SingleChatActionMarker(
                 name={t("provider.action.signIn")}
                 icon={LogIn}
                 onOpen={() => props.onSignInProvider?.(marker().provider)}
+              />
+            )}
+          </Show>
+          <Show when={props.onGoBack}>
+            {(goBack) => (
+              <ActionTarget
+                available
+                actionLabel={t("composer.rewind.goBack")}
+                name={t("composer.rewind.goBack")}
+                icon={History}
+                onOpen={() => goBack()()}
               />
             )}
           </Show>

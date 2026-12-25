@@ -98,6 +98,7 @@ import { CHAT_EMAIL_INVITES_CAPABILITY } from "./chat-email-invites-v1";
 import { CHAT_GUEST_VIEW_CAPABILITY, CHAT_GUESTS_CAPABILITY } from "./chat-guests-v1";
 import { CHAT_HISTORY_CAPABILITY } from "./chat-history-v1";
 import { CHAT_INVITATIONS_CAPABILITY } from "./chat-invitations-v1";
+import { CHAT_REWIND_CAPABILITY } from "./chat-rewind-v1";
 import { CLAUDE_API_KEY_CAPABILITY } from "./claude-api-key-v1";
 import { CLAUDE_CHROME_CAPABILITY } from "./claude-chrome-v1";
 import { CLAUDE_COMPACT_WINDOW_CAPABILITY } from "./claude-compact-window-v1";
@@ -422,6 +423,7 @@ export {
   CHANNEL_TASK_WAITS_CAPABILITY,
   CHAT_COLORS_CAPABILITY,
   CHAT_HISTORY_CAPABILITY,
+  CHAT_REWIND_CAPABILITY,
   CODEBOT_CREDITS_EVENTS_CAPABILITY,
   COMPUTER_ACTIVITY_CAPABILITY,
   CONNECTORS_CAPABILITY,
@@ -964,6 +966,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [PEER_AGENTS_CAPABILITY, V10],
   [AGENT_CHECKER_CAPABILITY, V10],
   [PROVIDER_ACCOUNT_ORDER_CAPABILITY, V10],
+  [CHAT_REWIND_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

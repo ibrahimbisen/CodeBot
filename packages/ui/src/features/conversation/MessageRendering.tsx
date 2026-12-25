@@ -968,6 +968,7 @@ export function MessageActions(props: {
   readAloud?: { reading: boolean; onToggle: () => void } | undefined;
   onBranch?: (() => void) | undefined;
   branchDisabled?: boolean | undefined;
+  onRewind?: (() => void) | undefined;
   menu?: (() => JSX.Element) | undefined;
 }) {
   const { t } = useText();
@@ -1100,6 +1101,19 @@ export function MessageActions(props: {
           </Button>
         )}
       </Show>
+      <Show when={props.onRewind}>
+        {(onRewind) => (
+          <Button
+            variant="ghost"
+            type="button"
+            class="message-action-button"
+            aria-label={t("chat.actions.rewind")}
+            onClick={() => onRewind()()}
+          >
+            <History aria-hidden="true" />
+          </Button>
+        )}
+      </Show>
       <Show when={props.menu}>
         {(menu) => (
           <div class="message-action-popover-anchor">
@@ -1129,7 +1143,6 @@ export interface MessageMenuItemsProps {
   onBranch?: (() => void) | undefined;
   branchDisabled?: boolean | undefined;
   onRewind?: (() => void) | undefined;
-  rewindDisabled?: boolean | undefined;
   sendToChannel?: { channels: { id: string; name: string }[]; onSend: (channelId: string) => void } | undefined;
   pin?: { pinned: boolean; onToggle: () => void } | undefined;
   onUseAsBackdrop?: (() => void) | undefined;
@@ -1251,7 +1264,7 @@ export function MessageMenuItems(props: MessageMenuItemsProps) {
       </Show>
       <Show when={props.onRewind}>
         {(onRewind) => (
-          <ContextMenu.Item disabled={props.rewindDisabled === true} onSelectAfterClose={onRewind()}>
+          <ContextMenu.Item onSelectAfterClose={onRewind()}>
             <History aria-hidden="true" />
             <span>{t("chat.menu.rewind")}</span>
           </ContextMenu.Item>

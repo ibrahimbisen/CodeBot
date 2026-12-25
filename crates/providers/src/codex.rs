@@ -212,7 +212,7 @@ pub fn wire_params(method: &str, params: &Value) -> Value {
     };
     match method {
         "thread/start" => Value::Object(stripped()),
-        "thread/resume" => {
+        "thread/resume" | "thread/fork" => {
             let mut map = stripped();
             map.insert("excludeTurns".into(), Value::Bool(true));
             Value::Object(map)

@@ -1739,6 +1739,11 @@
    "name": "provider-account-order-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "chat-rewind-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3453,7 +3458,8 @@
     "chat-commands-v1",
     "peer-agents-v1",
     "agent-checker-v1",
-    "provider-account-order-v1"
+    "provider-account-order-v1",
+    "chat-rewind-v1"
    ]
   },
   {
@@ -3807,7 +3813,8 @@
     "chat-commands-v1",
     "peer-agents-v1",
     "agent-checker-v1",
-    "provider-account-order-v1"
+    "provider-account-order-v1",
+    "chat-rewind-v1"
    ]
   },
   {
@@ -4161,7 +4168,8 @@
     "chat-commands-v1",
     "peer-agents-v1",
     "agent-checker-v1",
-    "provider-account-order-v1"
+    "provider-account-order-v1",
+    "chat-rewind-v1"
    ]
   },
   {
@@ -4515,7 +4523,8 @@
     "chat-commands-v1",
     "peer-agents-v1",
     "agent-checker-v1",
-    "provider-account-order-v1"
+    "provider-account-order-v1",
+    "chat-rewind-v1"
    ]
   }
  ],
@@ -4639,6 +4648,7 @@
     "chat-guests-v1",
     "visiting-agents-v1",
     "peer-agents-v1",
+    "chat-rewind-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -4810,6 +4820,7 @@
     "chat-guests-v1",
     "visiting-agents-v1",
     "peer-agents-v1",
+    "chat-rewind-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -4981,6 +4992,7 @@
     "chat-guests-v1",
     "visiting-agents-v1",
     "peer-agents-v1",
+    "chat-rewind-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5194,6 +5206,7 @@
     "chat-guests-v1",
     "visiting-agents-v1",
     "peer-agents-v1",
+    "chat-rewind-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5314,6 +5327,7 @@
     "chat-guests-v1",
     "visiting-agents-v1",
     "peer-agents-v1",
+    "chat-rewind-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ]
@@ -5437,6 +5451,7 @@
     "chat-guests-v1",
     "visiting-agents-v1",
     "peer-agents-v1",
+    "chat-rewind-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5557,6 +5572,7 @@
     "chat-guests-v1",
     "visiting-agents-v1",
     "peer-agents-v1",
+    "chat-rewind-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ]

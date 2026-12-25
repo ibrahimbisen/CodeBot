@@ -266,6 +266,11 @@ export const messages = defineMessages("error.backend", {
     "Only a run of one of your routines wakes a wait, and you have no routine. Create one with codebot.create_routine, then open the wait.",
   "error.backend.markUnreadRemoteUnsupported":
     "Marking a message unread is only available for agents on this computer.",
+  "error.backend.chatRewindNotFound": "You cannot go back to this message.",
+  "error.backend.chatRewindForbidden":
+    "Later messages are from other people. You can go back only past your own messages.",
+  "error.backend.chatRewindBusy": "The agent is still busy with this chat. Try again in a moment.",
+  "error.backend.chatRewindUndoEnded": "You cannot undo this any more, because the chat has a new message.",
   "error.backend.messageDeleteUnsupported": "Deleting messages is not supported by this server.",
   "error.backend.messageDeleteNotFound": "This message is not in the chat.",
   "error.backend.messageDeleteBusy": "This message is part of a running turn. Delete it when the turn ends.",

@@ -140,6 +140,15 @@ export const messages = defineMessages("composer", {
   "composer.error.attachFailed": "The file could not be attached. Try again.",
   "composer.error.retryFilesGone":
     "CodeBot did not send the message again, because these files are no longer available: {names}. Attach them again in a new message.",
+  "composer.error.rewindFilesGone":
+    "These files are not in the message box, because they are no longer available or there are too many: {names}.",
+  "composer.rewind.undoBody": {
+    one: "You went back in this chat. {count} message is no longer part of it.",
+    other: "You went back in this chat. {count} messages are no longer part of it.",
+  },
+  "composer.rewind.undo": "Undo",
+  "composer.rewind.undoPending": "Undoing…",
+  "composer.rewind.goBack": "Go back to before this message",
   "composer.error.pasteEmpty": "The clipboard has no text, picture or file that you can paste here.",
   "composer.error.pasteFiles": "You cannot paste files here.",
   "composer.error.pasteWhileSending": "The message is being sent. Paste the files again in a moment.",

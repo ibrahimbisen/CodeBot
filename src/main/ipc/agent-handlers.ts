@@ -35,7 +35,9 @@ import {
   parseGenerateAgentProfile,
   parseHostAnalyticsInput,
   parseLocalBrowserSecretResponse,
+  parseReadChatRewind,
   parseResetAgentSessionSetting,
+  parseRewindChat,
   parseSaveAgentProfile,
   parseSaveSkillSuggestion,
   parseSetAgentGoal,
@@ -47,6 +49,7 @@ import {
   parseSetSidebarPinsInput,
   parseSetSidebarPlacementsInput,
   parseStartAgentChecker,
+  parseUndoChatRewind,
   parseUpdateAgentGoal,
   remoteBrowserSecretResponse,
   type SetSidebarPinsInput,
@@ -340,6 +343,14 @@ const accountLogger = createCodeBotLogger("provider-accounts");
 
 function noCheckers() {
   return { checkers: [] };
+}
+
+function noChatRewind() {
+  return { offer: null, undo: null };
+}
+
+function chatRewindUnsupported(): never {
+  throw new Error(sourceText("error.team.chatRewindUnsupported"));
 }
 
 function goalsUnsupported(): never {
@@ -1640,6 +1651,12 @@ export function agentIpcHandlers({
               body: { deliveryId: parsed.deliveryId },
             }),
           ),
+      }),
+      readChatRewind: scopedHandler(parseReadChatRewind, { local: noChatRewind, remote: noChatRewind }),
+      rewindChat: scopedHandler(parseRewindChat, { local: chatRewindUnsupported, remote: chatRewindUnsupported }),
+      undoChatRewind: scopedHandler(parseUndoChatRewind, {
+        local: chatRewindUnsupported,
+        remote: chatRewindUnsupported,
       }),
       listCheckers: scopedHandler(parseAgentCheckerListInput, { local: noCheckers, remote: noCheckers }),
       startChecker: scopedHandler(parseStartAgentChecker, { local: noCheckers, remote: noCheckers }),

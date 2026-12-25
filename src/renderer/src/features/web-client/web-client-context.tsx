@@ -1682,8 +1682,7 @@ export function createWebWorkspace(
         const apart =
           merge === "latest" &&
           !around &&
-          page.pageInfo.hasOlder &&
-          !(old?.messages ?? []).some((message) => pageIds.has(message.id));
+          (!page.pageInfo.hasOlder || !(old?.messages ?? []).some((message) => pageIds.has(message.id)));
         item.page = {
           ...page,
           messages: around

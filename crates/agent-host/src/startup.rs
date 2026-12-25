@@ -93,6 +93,9 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     if let Err(error) = crate::cut_turns::tell(host) {
         tracing::error!(error = %error.message, "The chats could not say which turns ended with the app.");
     }
+    if let Err(error) = crate::rewind::recover(host).await {
+        tracing::error!(error = %error.message, "The open chat rewinds could not be read at the start.");
+    }
     if let Err(error) = crate::channels::recover::recover(host) {
         tracing::error!(error = %error.message, "The open channel work could not be settled at the start.");
     }

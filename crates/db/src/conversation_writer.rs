@@ -20,7 +20,7 @@ fn err(text: impl Into<String>) -> DbError {
     DbError::Message(text.into())
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
@@ -37,7 +37,7 @@ fn to_text(value: &Value) -> Result<String> {
     serde_json::to_string(value).map_err(|e| err(e.to_string()))
 }
 
-fn object(pairs: Vec<(&str, Value)>) -> Value {
+pub(crate) fn object(pairs: Vec<(&str, Value)>) -> Value {
     let mut map = Map::new();
     for (key, value) in pairs {
         map.insert(key.to_string(), value);
@@ -130,7 +130,7 @@ const UPSERT_MESSAGE: &str = "
             last_event_sequence = excluded.last_event_sequence
         ";
 
-fn upsert_message(conn: &Connection, thread_id: &str, message: &Value, ordinal: i64, sequence: i64) -> Result<()> {
+pub(crate) fn upsert_message(conn: &Connection, thread_id: &str, message: &Value, ordinal: i64, sequence: i64) -> Result<()> {
     conn.prepare_cached(UPSERT_MESSAGE)?.execute(params![
         thread_id,
         text(message, "id"),
@@ -146,7 +146,7 @@ fn upsert_message(conn: &Connection, thread_id: &str, message: &Value, ordinal: 
     Ok(())
 }
 
-fn insert_attachments(conn: &Connection, thread_id: &str, message: &Value, sequence: i64, or_replace: bool) -> Result<()> {
+pub(crate) fn insert_attachments(conn: &Connection, thread_id: &str, message: &Value, sequence: i64, or_replace: bool) -> Result<()> {
     let sql = if or_replace {
         "INSERT OR REPLACE INTO projection_attachments
             (attachment_id, owner_kind, owner_id, name, path, metadata_json, created_at, last_event_sequence)
@@ -179,7 +179,7 @@ fn next_ordinal(conn: &Connection, thread_id: &str) -> Result<i64> {
 }
 
 #[allow(clippy::too_many_arguments)] // the columns of one row
-fn insert_activity(conn: &Connection, id: &str, thread_id: &str, turn: &Value, event_type: &str, payload: &Value, created_at: &str, sequence: i64) -> Result<()> {
+pub(crate) fn insert_activity(conn: &Connection, id: &str, thread_id: &str, turn: &Value, event_type: &str, payload: &Value, created_at: &str, sequence: i64) -> Result<()> {
     conn.prepare_cached(
         "INSERT INTO projection_thread_activities
             (activity_id, thread_id, turn_id, activity_type, payload_json, created_at, last_event_sequence)
@@ -273,7 +273,7 @@ fn prune_conversation_snapshots(conn: &Connection, thread_id: &str, retained: i6
     delete_receipts_of(conn, &commands)
 }
 
-fn event(thread_id: &str, event_type: &str, payload: &Value, occurred_at: Option<String>) -> Result<EventInput> {
+pub(crate) fn event(thread_id: &str, event_type: &str, payload: &Value, occurred_at: Option<String>) -> Result<EventInput> {
     Ok(EventInput {
         aggregate_type: "thread".into(),
         aggregate_id: thread_id.into(),
@@ -913,6 +913,7 @@ pub fn delete_thread_history(db: &CodeBotDb, input: &Value) -> Result<i64> {
         )?;
         conn.execute("DELETE FROM projection_thread_messages WHERE thread_id = ?", [thread_id])?;
         conn.execute("DELETE FROM projection_thread_summaries WHERE thread_id = ?", [thread_id])?;
+        crate::thread_rewinds::delete_of_thread(conn, thread_id)?;
         let summary_events = "FROM orchestration_events WHERE aggregate_type = 'thread' AND aggregate_id = ? AND event_type = 'thread.summary-created'";
         let commands: Vec<String> = {
             let mut statement = conn.prepare(&format!("SELECT DISTINCT command_id {summary_events}"))?;

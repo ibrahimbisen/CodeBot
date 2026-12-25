@@ -72,7 +72,7 @@ async fn main_context_busy(host: &Arc<AgentHost>, agent: &Agent) -> AgentResult<
 
 /// The checks of `clearAgentContext` and `compactAgentContext` without `mainContextBusy`: a running turn or an
 /// unfinished delivery outside the tasks.
-fn turn_or_delivery(host: &Arc<AgentHost>, agent_id: &str, except_queued: &[String]) -> AgentResult<(Agent, bool)> {
+pub(crate) fn turn_or_delivery(host: &Arc<AgentHost>, agent_id: &str, except_queued: &[String]) -> AgentResult<(Agent, bool)> {
     let agent = require_known_agent(host, agent_id)?;
     let turn = active_turn(host, agent_id, &agent)?;
     let busy = turn.is_some_and(|turn| !turn.is_empty()) || unfinished_outside_tasks(host, agent_id, except_queued, true)?;
@@ -135,6 +135,7 @@ pub async fn clear_main_context(host: &Arc<AgentHost>, agent_id: &str, queued_ru
             Ok((thread_id, marker_id))
         })
         .map_err(AgentError::new)??;
+    crate::rewind::context_cleared(host, &thread_id)?;
     thread_calls::end_thread_context(host, &thread_id).await?;
     crate::memory_review::chat_cleared(host, agent_id);
     Ok(marker_id)

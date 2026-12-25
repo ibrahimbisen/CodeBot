@@ -98,6 +98,7 @@ mod m0066;
 mod m0067;
 mod m0068;
 mod m0069;
+mod m0070;
 
 /// All migrations, in version order, from the frozen v8 baseline up.
 pub fn registry() -> Vec<&'static Migration> {
@@ -164,5 +165,6 @@ pub fn registry() -> Vec<&'static Migration> {
         &m0067::MIGRATION,
         &m0068::MIGRATION,
         &m0069::MIGRATION,
+        &m0070::MIGRATION,
     ]
 }

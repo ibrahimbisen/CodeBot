@@ -77,7 +77,6 @@ import { ApprovalCard, preloadConversationCards, QuestionPromptBubble, UiBlockPr
 import { useConversationController } from "./conversation-controller-context";
 import { conversationPort } from "./conversation-port";
 import { isIncomingAgentMessage } from "./conversation-read-state";
-import { canRewindToMessage } from "./conversation-rewind";
 import { conversationRuntime } from "./conversation-runtime";
 import { useConversationViewScope } from "./conversation-scope";
 import { MarketplaceSuggestionChatCard, marketplaceSuggestionKnown } from "./MarketplaceSuggestionChatCard";
@@ -232,6 +231,8 @@ export function ConversationTimeline() {
     toggleSubagentPanel,
     sideThreadOpen,
     messagePins,
+    prepareRewindDraft,
+    dismissCurrentChatErrors,
   } = useConversationViewScope();
   const { t, format } = useText();
   const controller = useConversationController();
@@ -261,10 +262,14 @@ export function ConversationTimeline() {
     return () => setDeleteTargetId(message.id);
   };
   const deleteMessage = (messageId: string) => props.onDeleteMessage?.(messageId) ?? Promise.resolve();
-  const [rewindTarget, setRewindTarget] = createSignal<AgentMessage | null>(null);
   const rewindAction = (message: AgentMessage) => {
-    if (channel || !props.rewind || props.discontinuous || !canRewindToMessage(message)) return;
-    return () => setRewindTarget(message);
+    const rewind = props.rewind;
+    if (channel || !rewind?.available(message)) return;
+    return () => rewind.ask(message);
+  };
+  const goBackAction = (message: AgentMessage | undefined) => {
+    const failed = message?.actionMarker?.kind === "no-answer" ? props.rewind?.failedMessage() : null;
+    return failed && props.messages.at(-1)?.id === message?.id ? rewindAction(failed) : undefined;
   };
   const pinAction = (message: AgentMessage) => {
     if (!messagePins.available() || message.streaming || message.id.startsWith(PENDING_SEND_ID_PREFIX)) return;
@@ -1142,6 +1147,7 @@ export function ConversationTimeline() {
                                                         instructions={changeMarkerActions.instructions}
                                                         onOpenInstructions={changeMarkerActions.onOpenInstructions}
                                                         onSignInProvider={signInAction(message())}
+                                                        onGoBack={goBackAction(message())}
                                                       />
                                                     }
                                                   >
@@ -1503,7 +1509,6 @@ export function ConversationTimeline() {
                   onBranch: branchAction(message() ?? initialMessage),
                   branchDisabled: Boolean(props.activeTurnId),
                   onRewind: rewindAction(message() ?? initialMessage),
-                  rewindDisabled: Boolean(props.activeTurnId),
                   pin: pinAction(message() ?? initialMessage),
                   onUseAsBackdrop: backdropAction(message() ?? initialMessage),
                   onDelete: deleteAction(message() ?? initialMessage),
@@ -1513,6 +1518,7 @@ export function ConversationTimeline() {
                 const rowCopied = () => !compactActions() && copiedMessageId() === message()?.id;
                 const rowReadAloud = () => (compactActions() ? undefined : messageReadAloud());
                 const rowBranch = () => (compactActions() ? undefined : branchAction(message() ?? initialMessage));
+                const rowRewind = () => (compactActions() ? undefined : rewindAction(message() ?? initialMessage));
                 const rowActionTime = () => Boolean(channel) || !compactActions();
                 return (
                   <div
@@ -1682,6 +1688,7 @@ export function ConversationTimeline() {
                                     readAloud={rowReadAloud()}
                                     onBranch={rowBranch()}
                                     branchDisabled={Boolean(props.activeTurnId)}
+                                    onRewind={rowRewind()}
                                   />
                                 </Show>
                               </>
@@ -1853,7 +1860,7 @@ export function ConversationTimeline() {
         onDelete={deleteMessage}
         onClose={() => setDeleteTargetId(null)}
       />
-      <RewindMessageDialog message={rewindTarget()} rewind={props.rewind} onClose={() => setRewindTarget(null)} />
+      <RewindMessageDialog rewind={props.rewind} prepareDraft={prepareRewindDraft} onDone={dismissCurrentChatErrors} />
     </>
   );
 }
