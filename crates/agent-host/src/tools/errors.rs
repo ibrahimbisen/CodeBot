@@ -7,9 +7,6 @@
 use codebot_runtime::tools::ToolError;
 use codebot_runtime::tools::zod::{Code, Issue, Seg};
 
-/// `UNSUPPORTED_PROFILE_FIELDS`.
-pub const UNSUPPORTED_PROFILE_FIELDS: &str = "Remove unsupported profile fields.";
-
 const CREATE_AGENT_FIELDS: &[&str] =
     &["name", "title", "description", "avatarSeed", "avatarHue", "initialMessage", "provider", "model", "reasoningEffort"];
 const UPDATE_PROFILE_FIELDS: &[&str] = &[
@@ -61,8 +58,8 @@ pub fn invalid(mut issues: Vec<Issue>, report_input: bool) -> ToolError {
     ToolError::Invalid(issues)
 }
 
-/// `profileToolErrorMessage(error, unsupportedFields)`.
-pub fn profile_tool_error_message(error: &ToolError, unsupported_fields: &dyn Fn(&[Seg]) -> String) -> String {
+/// `profileToolErrorMessage(error, takes)`: `takes` words the fields that the object at a path does take.
+pub fn profile_tool_error_message(error: &ToolError, takes: &dyn Fn(&[Seg]) -> Option<String>) -> String {
     let issues = match error {
         ToolError::Failed(message) | ToolError::Other(message) => return message.clone(),
         ToolError::Invalid(issues) => issues,
@@ -71,7 +68,8 @@ pub fn profile_tool_error_message(error: &ToolError, unsupported_fields: &dyn Fn
         .iter()
         .map(|issue| {
             if issue.code == Code::UnrecognizedKeys {
-                return unsupported_fields(&issue.path);
+                let fields = issue.unsupported_fields();
+                return takes(&issue.path).map_or_else(|| fields.clone(), |takes| format!("{fields} {takes}"));
             }
             let path = issue.path_text();
             let field = if path.is_empty() { "arguments".to_string() } else { path };
@@ -86,9 +84,9 @@ pub fn profile_tool_error_message(error: &ToolError, unsupported_fields: &dyn Fn
     format!("{} Correct the arguments and retry.", details.join(" "))
 }
 
-/// `profileToolErrorMessage(error)` with the default unsupported-fields text.
+/// `profileToolErrorMessage(error)`.
 pub fn profile_error_message(error: &ToolError) -> String {
-    profile_tool_error_message(error, &|_| UNSUPPORTED_PROFILE_FIELDS.to_string())
+    profile_tool_error_message(error, &|_| None)
 }
 
 /// `profileAgentToolErrorMessage(tool, error)`.
@@ -105,19 +103,16 @@ pub fn profile_agent_tool_error_message(tool: &str, error: &ToolError) -> String
             None
         };
         if let Some(fields) = tool_fields {
-            return format!("{UNSUPPORTED_PROFILE_FIELDS} {tool} takes only: {}.", fields.join(", "));
+            return Some(format!("{tool} takes only: {}.", fields.join(", ")));
         }
         if tool != "update_profile" || path.first() != Some(&Seg::Key("backupModels".into())) {
-            return UNSUPPORTED_PROFILE_FIELDS.to_string();
+            return None;
         }
         let entry_fields = format!("Each backupModels.order entry takes only: {BACKUP_MODEL_FIELDS}.");
         if path.len() == 1 {
-            return format!("{UNSUPPORTED_PROFILE_FIELDS} backupModels takes only: {BACKUP_MODELS_FIELDS}. {entry_fields}");
+            return Some(format!("backupModels takes only: {BACKUP_MODELS_FIELDS}. {entry_fields}"));
         }
-        if path.len() == 3 && path[1] == Seg::Key("order".into()) && matches!(path[2], Seg::Idx(_)) {
-            return format!("{UNSUPPORTED_PROFILE_FIELDS} {entry_fields}");
-        }
-        UNSUPPORTED_PROFILE_FIELDS.to_string()
+        (path.len() == 3 && path[1] == Seg::Key("order".into()) && matches!(path[2], Seg::Idx(_))).then_some(entry_fields)
     })
 }
 
@@ -126,19 +121,9 @@ pub fn channel_agent_tool_error_message(tool: &str, error: &ToolError) -> String
     profile_tool_error_message(error, &|path| {
         if path.is_empty() {
             let fields = if tool == "create_channel" { CREATE_CHANNEL_FIELDS } else { UPDATE_CHANNEL_FIELDS };
-            return format!("Remove the fields that {tool} does not take. It takes: {}.", fields.join(", "));
+            return Some(format!("{tool} takes only: {}.", fields.join(", ")));
         }
-        if path.len() == 1 && path[0] == Seg::Key("icon".into()) {
-            return format!("Remove the fields that icon does not take. It takes: {}.", ICON_FIELDS.join(", "));
-        }
-        let joined: Vec<String> = path
-            .iter()
-            .map(|segment| match segment {
-                Seg::Key(key) => key.clone(),
-                Seg::Idx(index) => index.to_string(),
-            })
-            .collect();
-        format!("Remove the fields that {} does not take.", joined.join("."))
+        (path.len() == 1 && path[0] == Seg::Key("icon".into())).then(|| format!("icon takes only: {}.", ICON_FIELDS.join(", ")))
     })
 }
 

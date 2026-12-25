@@ -39,6 +39,8 @@ const SOON_RESET: f64 = LATE_RESET - 86_400.0;
 struct Provider {
     /// The used percent and reset time of the weekly window that a usage read gives.
     readings: Mutex<HashMap<String, (f64, f64)>>,
+    /// How many usage reads there were.
+    reads: AtomicU64,
     /// The accounts whose next turns fail at a usage limit, with the reset time that the limit names.
     limited: Mutex<HashMap<String, f64>>,
     /// The accounts whose turns run a command before they reach their limit.
@@ -122,6 +124,7 @@ impl RuntimeClient for FakeCodex {
                 json!({ "account": { "type": "chatgpt", "email": format!("{}@example.com", self.account), "planType": "pro" } })
             }
             "account/rateLimits/read" => {
+                self.provider.reads.fetch_add(1, Ordering::SeqCst);
                 let (used, resets) = lock(&self.provider.readings).get(&self.account).copied().unwrap_or((10.0, LATE_RESET));
                 json!({ "rateLimits": { "limitId": "codex", "primary": null,
                     "secondary": { "usedPercent": used, "windowDurationMins": 10_080, "resetsAt": resets } } })
@@ -484,7 +487,17 @@ async fn the_account_in_use_follows_the_newest_reading() {
     let second = world.add().await;
     world.set(true, &[], Some(&["default", &second])).await;
     wait("the first account is in use", || world.pool()["inUse"] == "default").await;
+    let (mut reads, mut since) = (0, Instant::now());
+    wait("the end of the pool's own reads", || {
+        let now = world.provider.reads.load(Ordering::SeqCst);
+        if now != reads {
+            (reads, since) = (now, Instant::now());
+        }
+        reads > 0 && since.elapsed() > Duration::from_millis(500)
+    })
+    .await;
 
+    lock(&world.provider.readings).insert("default".into(), (100.0, LATE_RESET));
     let used_up = json!({ "rateLimits": { "limitId": "codex", "secondary": { "usedPercent": 100, "windowDurationMins": 10_080, "resetsAt": LATE_RESET } } });
     let client = world.host.providers().current_client("codex").expect("a client");
     world.host.providers().apply_pushed_usage(&client, &used_up);
@@ -548,23 +561,23 @@ async fn an_account_whose_sign_in_ends_during_a_turn_is_skipped() {
     assert_eq!(*lock(&world.provider.turns), vec![second.clone(), default(), default()]);
 }
 
-/// The provider refused the sign-in of an agent's account, so the next messages wait. A new sign-in lets them go at once.
+/// The provider refused the sign-in of every account of the pool, so the next message waits. A new sign-in lets it go at
+/// once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_waiting_message_goes_on_after_a_new_sign_in_of_its_account() {
+async fn a_waiting_message_goes_on_after_a_new_sign_in_of_an_account() {
     let folder = tempfile::tempdir().expect("a folder");
     let mut world = open(folder.path());
     world.start().await;
     let second = world.add().await;
-    world.set(false, &[], None).await;
     let agent = &world.agent().await;
-    world.client.call("agent:update", json!({ "agentId": agent, "providerAccountId": second })).await;
-    lock(&world.provider.expired).insert(second.clone());
+    lock(&world.provider.expired).extend(["default".to_string(), second.clone()]);
     world.send(agent, "one").await;
-    wait("the account is signed out", || world.accounts().contains(&(second.clone(), "signed-out".into()))).await;
+    wait("both accounts are signed out", || world.accounts().iter().all(|(_, state)| state == "signed-out")).await;
     world.idle(agent).await;
+    let tried = lock(&world.provider.turns).len();
     world.send(agent, "two").await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(*lock(&world.provider.turns), [second.clone()], "the next message waits");
+    assert_eq!(lock(&world.provider.turns).len(), tried, "the next message waits");
 
     lock(&world.provider.expired).clear();
     world.sign_in_again(&second).await;

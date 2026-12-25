@@ -107,11 +107,9 @@ export function channelAgentToolErrorMessage(tool: string, error: unknown): stri
   return profileToolErrorMessage(error, (path) => {
     if (path.length === 0) {
       const fields = tool === "create_channel" ? CREATE_CHANNEL_FIELDS : UPDATE_CHANNEL_FIELDS;
-      return `Remove the fields that ${tool} does not take. It takes: ${fields.join(", ")}.`;
+      return `${tool} takes only: ${fields.join(", ")}.`;
     }
-    if (path.length === 1 && path[0] === "icon")
-      return `Remove the fields that icon does not take. It takes: ${ICON_FIELDS.join(", ")}.`;
-    return `Remove the fields that ${path.map(String).join(".")} does not take.`;
+    return path.length === 1 && path[0] === "icon" ? `icon takes only: ${ICON_FIELDS.join(", ")}.` : null;
   });
 }
 
