@@ -209,3 +209,14 @@
 - A size of 100 MB or more shows without a decimal place, so that the progress of a download fits its card.
 - A long page name at the top of a page, or a long server name, ends with dots. Before, it was cut in the middle of a
   letter.
+- After "Commit & push" or "Commit, push & PR", the window stays open until the end and shows the result, the link of the
+  pull request, or why the push did not work. Before, it closed after the commit, and nobody saw that a push failed.
+- When a push does not work, a second try sends the commit that you already have. Before, it said that there was nothing
+  to commit. When the remote has newer commits, the app says so in plain words.
+- In a narrow window, the bar at the top of a workflow shows all its buttons, also "Stop", and the tools no longer lie
+  over the zoom buttons.
+- The activity chart on the Usage page shows the names of the days completely in a narrow window.
+- The example texts in empty fields look like examples. Before, they looked like text that you typed.
+- The menu of the settings always shows the page that is open. Before, it could be hidden at the edge.
+- A settings page no longer moves down by itself when it opens in a small window.
+- In the light look, you see which page is open in the left bar and which view is on in the Library.
