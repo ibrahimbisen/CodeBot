@@ -17,7 +17,7 @@ const PROBE = `async (selector) => {
     const last = Math.max(-1, ...rows.map((row) => Number(row.dataset.index))) + 1;
     const top = view?.getBoundingClientRect().top ?? 0;
     const inView = rows.filter((row) => { const box = row.getBoundingClientRect(); return box.bottom > top + 40 && box.top < top + view.clientHeight - 40; });
-    const shown = Object.fromEntries(inView.map((row) => [/say (\\d+)\\b/.exec(row.textContent)?.[0] ?? "", Math.round(row.getBoundingClientRect().top - top)]).filter(([name]) => name));
+    const shown = Object.fromEntries(inView.map((row) => [/(E2E .*)?say \\d+\\b/.exec(row.textContent)?.[0] ?? "", Math.round(row.getBoundingClientRect().top - top)]).filter(([name]) => name));
     if (last < place.rows - 40) {
       const moves = Object.entries(shown).filter(([name]) => name in (place.shown ?? {})).map(([name, at]) => at - place.shown[name]);
       place.releases.push({ from: place.rows, to: last, shared: moves.length, moved: moves.length ? Math.max(...moves.map(Math.abs)) : null, before: place.shown, after: shown, fromEnd: Math.round(view.scrollHeight - view.scrollTop - view.clientHeight) });
