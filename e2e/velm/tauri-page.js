@@ -11,11 +11,12 @@
   const pause = (ms) => new Promise((done) => setTimeout(done, ms));
   const plain = (value) => (value === undefined ? null : JSON.parse(JSON.stringify(value)));
 
-  // biome-ignore lint/security/noGlobalEval: the end-to-end driver sends the code to run in the page, as Playwright's evaluate does
-  const evaluate = globalThis.eval;
-
   async function run(source) {
-    return plain(await evaluate(source));
+    const compiled = new Promise((resolve) => {
+      window.__velmQaStep = resolve;
+    });
+    await window.__TAURI__.core.invoke("shell_test_eval", { script: `window.__velmQaStep(async () => (${source}));` });
+    return plain(await (await compiled)());
   }
 
   async function loop() {

@@ -22,9 +22,15 @@ all = { level = "warn", priority = -1 }
 # tauri 2.13.0 with one change: a window stays a webview window while it has child web views (`is_webview_window` in
 # `vendor/tauri/src/window/mod.rs`; callers in `lib.rs` and `webview_window.rs` check the label). Re-apply it, or drop
 # it, when Tauri is updated (the test `live_pages::tests::the_tauri_crate_is_the_patched_copy` fails then).
+# wry 0.58.2 with one change, for macOS (`wry_web_view_delegate.rs` and `wry_web_view_ui_delegate.rs` in
+# `vendor/wry/src/wkwebview/class`): a value that the system does not give is an answer of "none", not the end of the
+# app. The copy has no examples and no Android code. When Tauri is updated (the test
+# `live_pages::tests::the_wry_crate_is_the_patched_copy` fails then): if the new version of wry checks these values
+# itself, drop the copy. If not, apply the change again.
 [patch.crates-io]
 tauri = { path = "vendor/tauri" }
 tauri-runtime-wry = { path = "vendor/tauri-runtime-wry" }
+wry = { path = "vendor/wry" }
 
 [profile.release]
 lto = "thin"

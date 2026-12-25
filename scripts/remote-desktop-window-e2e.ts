@@ -7,7 +7,7 @@ import { generateAccountKeys } from "../apps/auth-api/src/bun/keys";
 import { REPO } from "../e2e/harness/paths";
 import { StepServer } from "../e2e/harness/step-server";
 import { api, Checks, freePort, startAccountService } from "./account-e2e-support";
-import { SHELL, say, sleep, startOwner, until } from "./chat-e2e-support";
+import { SHELL, say, sleep, startOwner, stoppedByPageRule, until } from "./chat-e2e-support";
 
 const PASSWORD = "remote-window-password-1";
 const EMAIL = "ada@example.com";
@@ -548,6 +548,7 @@ const running: { child?: Awaited<ReturnType<typeof startOwner>>["child"] } = {};
 let code = 1;
 try {
   await main();
+  checks.add("the page rule stops nothing on these pages", stoppedByPageRule().length === 0, stoppedByPageRule());
   code = (await checks.writeReport("remote-desktop-window")) ? 0 : 1;
 } catch (error) {
   say(`ERROR ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);

@@ -100,7 +100,7 @@ pub fn eval_script(test: bool, file: Option<std::ffi::OsString>) -> Option<PathB
 pub fn run_eval_file(window: &WebviewWindow, path: &std::path::Path) {
     match std::fs::read_to_string(path) {
         Ok(code) => {
-            if let Err(error) = window.eval(&code) {
+            if let Err(error) = window.eval(crate::test_compat::page_script(test_mode(), &code)) {
                 tracing::warn!(%error, "SPIKE_EVAL_FILE did not run");
             }
         }

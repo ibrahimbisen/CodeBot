@@ -17,6 +17,7 @@ import { handOverFirst } from "./mock-handover";
 // Overlay windows (Dynamic Island, agent dock, Picture in Picture) when the shell has them on.
 import { overlayGroups, useOverlayGroups } from "./overlays/groups";
 import { isOverlaySurface, startOverlaySurface } from "./overlays/surface";
+import { installPageRule } from "./page-rule";
 import { webviewLabel } from "./tauri-global";
 import { useVelmGroup, velmGroup } from "./velm-group";
 import { markWebKitEngine } from "./webkit-engine";
@@ -26,7 +27,8 @@ import { installWindowControls } from "./window-controls";
 import { installWindowDrag } from "./window-drag";
 
 // requestIdleCallback is guarded in the renderer now (completion-sound.ts), so no polyfill here.
-// First: the Windows form of the picture and file addresses, before any element exists.
+// First: what the page rule needs, and the Windows form of the picture and file addresses, before any element exists.
+installPageRule();
 installAppSchemes();
 markWebKitEngine();
 installImeKeyNormalization();

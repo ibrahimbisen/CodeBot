@@ -16,7 +16,7 @@ import { type Browser, chromium, type Page } from "playwright-core";
 import { generateAccountKeys } from "../../apps/auth-api/src/bun/keys";
 import { REPO } from "../../e2e/harness/paths";
 import { type AccountService, api, freePort, startAccountService, textField } from "../account-e2e-support";
-import { SHELL, say, sleep, startOwner, until } from "../chat-e2e-support";
+import { endApp, SHELL, say, sleep, startOwner, until } from "../chat-e2e-support";
 import { type SignalProcess, startSignal, stopSignal } from "../signal-e2e-support";
 
 export const PASSWORD = "server-connection-password-1";
@@ -27,8 +27,9 @@ export const NO_ANSWER = "no answer in 8 seconds";
 
 const secret = () => randomBytes(48).toString("hex");
 
-/** How many hidden copies of the app run now (the installed app does not count). */
+/** How many hidden copies of the app run now (the installed app does not count). A Windows test machine has no other. */
 export function hiddenCopies(): number {
+  if (process.platform === "win32") return 0;
   const rows = execFileSync("ps", ["-axo", "comm="], { encoding: "utf8" }).split("\n");
   return rows.filter((row) => row.endsWith("/codebot-tauri-shell") && !row.includes("/Applications/CodeBot.app"))
     .length;
@@ -77,6 +78,8 @@ export interface WorldOptions {
   teamClientSource?: string;
   /** Start no client app (only the host and the page). */
   noClientApp?: boolean;
+  /** Start no Signal: the test needs one computer only. */
+  noSignal?: boolean;
   signalIdleSeconds?: number;
   accountEnvironment?: Record<string, string>;
   appEnvironment?: (name: string) => Record<string, string>;
@@ -197,7 +200,7 @@ export class World {
       waitForHello: async (ms) => (await app.steps.waitForHello(ms)) !== null,
       quit: async () => {
         const gone = new Promise((done) => app.child.once("exit", done));
-        if (app.child.pid) process.kill(-app.child.pid, "SIGTERM");
+        endApp(app.child);
         await Promise.race([gone, sleep(15_000)]);
       },
       freeze: (on) => {
@@ -206,7 +209,7 @@ export class World {
     };
     this.closers.push(async () => {
       await handle.stop().catch(() => undefined);
-      if (app.child.pid && app.child.exitCode === null) process.kill(-app.child.pid, "SIGKILL");
+      endApp(app.child, true);
     });
     if (!(await handle.waitForHello(120_000))) throw new Error(`The page of ${name} did not start. See ${app.log}.`);
     return handle;
@@ -257,8 +260,10 @@ export class World {
       turnHost: "127.0.0.1",
       turnPort: this.turnPort,
     };
-    await this.startSignalServer();
-    this.closers.push(() => stopSignal(this.signal));
+    if (!this.options.noSignal) {
+      await this.startSignalServer();
+      this.closers.push(() => stopSignal(this.signal));
+    }
     this.owner = await this.signUp("Ada Owner", "ada@example.com");
   }
 

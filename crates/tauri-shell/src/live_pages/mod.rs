@@ -597,6 +597,17 @@ mod tests {
     }
 
     #[test]
+    fn the_wry_crate_is_the_patched_copy() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
+        let entry = lock.split("[[package]]").find(|entry| entry.contains("name = \"wry\"\n")).unwrap();
+        assert!(!entry.contains("source ="), "wry comes from crates.io, not from vendor/:{entry}");
+        let source = |name: &str| std::fs::read_to_string(root.join("vendor/wry/src/wkwebview/class").join(name)).unwrap();
+        assert!(source("wry_web_view_delegate.rs").contains("if !url_utf8.is_null()\n            && !js_utf8.is_null()\n"));
+        assert!(source("wry_web_view_ui_delegate.rs").contains("&& let Some(current_window) = webview.window()\n"));
+    }
+
+    #[test]
     fn live_page_labels_are_recognized() {
         assert!(is_live_page("live-page-0123abcd"));
         assert!(is_live_page("live-page-preview-0123abcd"));

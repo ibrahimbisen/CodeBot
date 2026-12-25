@@ -114,8 +114,9 @@ mod tests {
         assert!(!main_window_only("explorer:changed"));
     }
 
-    /// A CSP for the shell (today `null`) must keep what the Velm pages under `/velm/` need, and the Tauri asset
-    /// server gives their WebAssembly and JSON files the types the browser needs (instantiateStreaming).
+    /// A CSP for the whole shell (today `null`: each page has its own rule, `page_rule.rs`) must keep what the Velm
+    /// pages under `/velm/` need, and the Tauri asset server gives their WebAssembly and JSON files the types the
+    /// browser needs (instantiateStreaming).
     #[test]
     fn the_velm_pages_load_in_the_shell() {
         let config: serde_json::Value =
