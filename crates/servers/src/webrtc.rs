@@ -866,6 +866,12 @@ impl TInner {
                 if report {
                     let failures = state.retries.get(&host_id).map_or(0, |retry| retry.failures) + 1;
                     let delay = CONNECT_RETRY_LIMIT_MS.min(CONNECT_RETRY_START_MS * 2_f64.powi(failures.saturating_sub(1).min(30) as i32));
+                    // Once for each new reason, not for each try. Without the computer's name or an address.
+                    let reference = failure.reference();
+                    if state.retries.get(&host_id).is_none_or(|last| last.failure.reference() != reference) {
+                        let reference = reference.as_deref().unwrap_or("none");
+                        tracing::info!(server_id = %host_id, reference, "A connection to another computer did not start.");
+                    }
                     state.retries.insert(host_id.clone(), Retry {
                         failure: failure.clone(),
                         failures,

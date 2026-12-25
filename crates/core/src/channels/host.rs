@@ -65,14 +65,24 @@ mod route_guard;
 #[derive(Default)]
 struct HostStore(std::sync::OnceLock<codebot_team::store::SharedTeamStore>);
 
+/// The one host of [`host_core`].
+#[derive(Default)]
+struct HostCore(std::sync::OnceLock<Arc<HostApp>>);
+
 /// `ownerMemberId()` of the agent service. The agent host asks at each event, also while the host is made.
 pub(super) fn owner_member_id(context: &Context) -> impl Fn() -> Option<String> + Send + Sync + 'static {
     let host = context.shared(|_| HostStore::default());
     move || host.0.get().and_then(codebot_team::store::SharedTeamStore::owner_member_id)
 }
 
-pub fn app_host(context: &Context) -> Arc<HostApp> {
-    let shared = context.shared(|context| {
+/// The app's host, without the services of its Team API routes: for a caller that needs the team store or the host
+/// service only. Any thread may ask, also while the groups register (the Vault asks the rules for members from a
+/// thread of its own). It is made once: a second host would take the first one's place in the shared services.
+pub(crate) fn host_core(context: &Context) -> Arc<HostApp> {
+    let cell = context.shared(|_| HostCore::default());
+    Arc::clone(cell.0.get_or_init(|| {
+        // The host starts tasks, and its start must run on the core's runtime.
+        let _runtime = context.enter_runtime();
         let sender = context.clone();
         let on_status: StatusListener = Arc::new(move |status| sender.emit(codebot_host::rpc::EVENT, status.clone()));
         let options = HostAppOptions {
@@ -108,6 +118,14 @@ pub fn app_host(context: &Context) -> Arc<HostApp> {
             codebot_host_admin::access::Levels::Closed => serde_json::json!("closed"),
             codebot_host_admin::access::Levels::Open(state) => state.value(),
         }));
+        app
+    }))
+}
+
+/// The app's host with its Team API routes.
+pub fn app_host(context: &Context) -> Arc<HostApp> {
+    let shared = context.shared(|context| {
+        let app = host_core(context);
         // The services of the Team API route groups (`options.vault`, `options.admin`, ...).
         let store = app.team_api().store();
         app.team_api().install_routes(|routes| team_api_routes::install(context, routes, store, Arc::clone(&app.service)));
@@ -241,6 +259,22 @@ mod tests {
         let saved = tokio::task::spawn_blocking(move || access.set("server-1", &change, &agents, &agents).is_ok());
         assert!(saved.await.unwrap());
         assert_eq!(told.load(Ordering::SeqCst), 1);
+    }
+
+    /// The Vault writes the key copies of the agents on a thread of its own at the start, and it asks the rules for
+    /// members there, which can be before the groups made the host.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_thread_without_a_runtime_can_ask_for_the_host_first() {
+        let (context, _folder) = super::capability_guard::test_context();
+        let asked = context.clone();
+        std::thread::spawn(move || {
+            use codebot_agent_host::member_rules::MemberRules as _;
+            crate::member_rules::member_rules(&asked).member_of_agent("agent-1");
+        })
+        .join()
+        .expect("no panic");
+        let first = host_core(&context);
+        assert!(Arc::ptr_eq(&first, &app_host(&context)), "the app has one host");
     }
 
     /// The renderer reads `host:get-status` at the start (`servers-context.tsx`) and `host:get-presence` for the

@@ -39,7 +39,7 @@ impl AppMemberRules {
     fn parts(&self) -> &Parts {
         self.parts.get_or_init(|| Parts {
             agents: Arc::clone(crate::channels::host_admin::host_admin(&self.context).access()),
-            team: crate::channels::host::app_host(&self.context).team_api().store(),
+            team: crate::channels::host::host_core(&self.context).team_api().store(),
             mcp_owners: crate::channels::host::team_api_routes::mcp_server_owners(&self.context),
             mcp_access: crate::channels::mcp_servers::mcp_access_store(&self.context),
         })

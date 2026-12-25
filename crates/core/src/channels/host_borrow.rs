@@ -91,7 +91,7 @@ impl BorrowPeople {
     fn parts(&self) -> &PeopleParts {
         self.parts.get_or_init(|| PeopleParts {
             access: Arc::clone(super::host_admin::host_admin(&self.context).access()),
-            team: super::host::app_host(&self.context).team_api().store(),
+            team: super::host::host_core(&self.context).team_api().store(),
             agents: super::agent::host(&self.context),
         })
     }
