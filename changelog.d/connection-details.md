@@ -6,3 +6,4 @@
   can do. Before, nothing happened.
 - A person whose computer goes to sleep or loses its network shows as offline after about one and a half minutes.
   Before, the person stayed "online" for up to 10 minutes.
+- On a Mac, the question about sound does not say any more that the remote desktop sends sound. CodeBot sends no sound.
