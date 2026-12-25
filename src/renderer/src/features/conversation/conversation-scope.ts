@@ -17,7 +17,7 @@ import {
 } from "@codebot/contracts/ipc";
 import { AGENT_FAST_MODE_CAPABILITY } from "@codebot/contracts/team-protocol/agent-fast-mode-v1";
 import { AGENT_SPEED_CAPABILITY } from "@codebot/contracts/team-protocol/agent-speed-v1";
-import { dialogShown, toast } from "@codebot/ui";
+import { dialogShown, escapeBelongsToLayer, toast } from "@codebot/ui";
 import type { QuestionPromptComposerAnswer } from "@codebot/ui/components/QuestionPromptBubble";
 import type { AgentMessage } from "@codebot/ui/data";
 import { awaitingReplyEnded } from "@codebot/ui/features/conversation/AwaitingReplies";
@@ -1757,12 +1757,7 @@ export function createConversationViewScope(props: ConversationProps) {
       }
     });
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (
-        event.target instanceof Element &&
-        event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
-      )
-        return;
+      if (event.key !== "Escape" || event.defaultPrevented || escapeBelongsToLayer(event)) return;
       if (browserExpandedOpen() && !props.globalOverlayOpen) {
         event.preventDefault();
         setActiveRightPanel("browser");
