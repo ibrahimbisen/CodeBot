@@ -216,6 +216,8 @@
     "/v1/admin/providers/accounts/sign-in/start": "closed",
     "/v1/admin/providers/accounts/sign-in/status": "closed",
     "/v1/admin/providers/accounts/usage": "closed",
+    "/v1/admin/providers/accounts/use": "closed",
+    "/v1/admin/providers/accounts/use/update": "closed",
     "/v1/admin/providers/api-key/clear": "closed",
     "/v1/admin/providers/api-key/set": "closed",
     "/v1/admin/providers/api-key/state": "closed",
