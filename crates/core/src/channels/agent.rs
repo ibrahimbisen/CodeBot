@@ -17,6 +17,7 @@ use codebot_agent_host::providers::runtime::ProviderRuntimeOptions;
 use codebot_agent_host::{AgentHost, AgentHostConfig};
 use codebot_bridge::server::Registry;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -177,6 +178,12 @@ impl codebot_agent_host::lifecycle::removal::AgentPlaces for AppAgentPlaces {
     fn remove_library_folders(&self, agent_id: &str) {
         if let Err(error) = super::storage::remove_agent_library_folders(&self.0, agent_id) {
             tracing::warn!(error = %error, "The Library folders of a deleted agent were not removed.");
+        }
+    }
+
+    fn settle_library_folders(&self, agent_ids: &HashSet<String>, file_ids: &HashSet<String>) {
+        if let Err(error) = super::storage::settle_library_folders(&self.0, agent_ids, file_ids) {
+            tracing::warn!(error = %error, "The Library folders of deleted agents and files were not removed.");
         }
     }
 

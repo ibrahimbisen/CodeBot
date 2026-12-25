@@ -725,6 +725,29 @@ impl Store {
         })
     }
 
+    /// `reconcileAgents(agentIds)` and `reconcileFiles(fileIds)`: the folders of agents that are gone and the placements of
+    /// files that are gone leave this list, as one change. The files themselves are not touched. A list without any
+    /// agent or file more likely means that the app could not read them, so it takes nothing away.
+    pub fn settle(&self, agent_ids: &HashSet<String>, file_ids: &HashSet<String>) -> Result<Snapshot, Failure> {
+        self.with(|loaded| {
+            let now = &loaded.snapshot;
+            let folders: Vec<Folder> =
+                now.folders.iter().filter(|folder| agent_ids.is_empty() || agent_ids.contains(&folder.agent_id)).cloned().collect();
+            let kept: HashSet<&str> = folders.iter().map(|folder| folder.id.as_str()).collect();
+            let placement: BTreeMap<String, String> = now
+                .placement
+                .iter()
+                .filter(|(file, folder)| kept.contains(folder.as_str()) && (file_ids.is_empty() || file_ids.contains(*file)))
+                .map(|(file, folder)| (file.clone(), folder.clone()))
+                .collect();
+            if folders.len() != now.folders.len() || placement.len() != now.placement.len() {
+                let next = Snapshot { revision: now.revision + 1, folders, placement };
+                commit(loaded, next)?;
+            }
+            Ok(loaded.snapshot.clone())
+        })
+    }
+
     /// `removeFiles(fileIds)`: the placements of deleted files go.
     pub fn remove_files(&self, deleted: &HashSet<String>) -> Result<Snapshot, Failure> {
         self.with(|loaded| {

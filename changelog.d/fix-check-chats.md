@@ -250,3 +250,9 @@
   until the agent was ready.
 - The list of your AI accounts shows at once which account the agents use now. Before, the mark could stay on an
   account at its limit until the next task.
+- When an agent calls a CodeBot tool with a field that the tool does not take, the answer names the field, so
+  the agent corrects its call at once. Before, it only heard "Remove unsupported profile fields.".
+- When a new version of CodeBot is required, the screen "Update required" shows, and the update installs as soon
+  as no agent works. Before, the screen never showed.
+- When CodeBot starts, the folders of the Library lose their entries of deleted agents and files. No file is
+  deleted. Before, these entries stayed.

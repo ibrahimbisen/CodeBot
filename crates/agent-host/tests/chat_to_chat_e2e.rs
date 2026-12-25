@@ -8,6 +8,7 @@ use codebot_agent_host::delivery::{parse_send_message, send_message};
 use codebot_agent_host::dev_servers::dev_servers;
 use codebot_agent_host::engine_routes::thread_ports::set_option_source;
 use codebot_agent_host::lifecycle::removal::{AgentPlaces, delete_released_folders};
+use codebot_agent_host::mailbox::service::prepare_attachments;
 use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
 use codebot_agent_host::ports::Answer;
@@ -27,6 +28,7 @@ use codebot_runtime::attention_approvals::registry::PortError;
 use codebot_runtime::tools::net::browser::client::{ClientAgent, ClientBrowser, ClientBrowserFailed, ClientBrowserResult, SharedChrome};
 use codebot_runtime::tools::net::BoxFuture as VaultFuture;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -1288,11 +1290,17 @@ async fn an_agent_uses_the_chrome_that_the_person_shares_with_the_message() {
 #[derive(Default)]
 struct Places {
     changed: Mutex<Vec<String>>,
+    settled: Mutex<Vec<(Vec<String>, HashSet<String>)>>,
 }
 
 impl AgentPlaces for Places {
     fn copy_agent_access(&self, _source_agent_id: &str, _agent_id: &str) {}
     fn remove_library_folders(&self, _agent_id: &str) {}
+    fn settle_library_folders(&self, agent_ids: &HashSet<String>, file_ids: &HashSet<String>) {
+        let mut agents: Vec<String> = agent_ids.iter().cloned().collect();
+        agents.sort();
+        lock(&self.settled).push((agents, file_ids.clone()));
+    }
     fn revoke_approval(&self, _agent_id: &str, _known_agent_ids: &[String]) -> Result<(), String> {
         Ok(())
     }
@@ -1324,6 +1332,43 @@ async fn a_deleted_agent_leaves_no_browser_data_and_its_workflows_show_it() {
     }
     assert_eq!(*lock(&places.changed), [format!("workflow of {worker}")]);
     assert_eq!(*lock(&browser.cleared), [worker], "the browser data of the deleted agent stays");
+}
+
+/// The Library hears at each start of the app which agents and files there are, so it can forget the others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_library_hears_at_the_start_which_agents_and_files_there_are() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let start = |folder: &Path| {
+        let (host, factory) = open(folder);
+        let places = Arc::new(Places::default());
+        host.lifecycle().set_places(places.clone());
+        let mut registry = Registry::new();
+        codebot_agent_host::register(&mut registry, &host);
+        (Client::start(registry), host, factory, places)
+    };
+    let (worker, sent) = {
+        let (mut client, host, factory, _places) = start(folder.path());
+        idle_main(&mut client).await;
+        let worker = make_worker(&mut client).await;
+        worker_is_idle(&host, &factory.log, &worker).await;
+        let note = folder.path().join("note.txt");
+        std::fs::write(&note, "a note").expect("a file");
+        let drafts = prepare_attachments(&host, vec![note.display().to_string()]).await.expect("a draft");
+        let message = json!({ "agentId": worker, "text": "See the file", "attachmentDraftIds": [drafts[0]["id"]] });
+        client.call("agent:send-message", message).await.expect("queued");
+        until("the agent answers", || !turns_with_any(&factory.log, "See the file").is_empty() && is_idle(&host, &worker)).await;
+        let stored = host.mailbox().with(|mailbox| mailbox.list_stored_files());
+        let sent: HashSet<String> = stored.iter().filter_map(|file| file["attachment"]["id"].as_str().map(str::to_string)).collect();
+        assert_eq!(sent.len(), 1, "{stored:?}");
+        host.run(|host| async move { codebot_agent_host::startup::stop(&host).await }).await.expect("the app closes");
+        (worker, sent)
+    };
+    let (mut client, _host, _factory, places) = start(folder.path());
+    client.call("agent:list", Value::Null).await.expect("the app starts");
+    until("the app has started", || !lock(&places.settled).is_empty()).await;
+    let mut agents = vec!["agent-1".to_string(), worker];
+    agents.sort();
+    assert_eq!(*lock(&places.settled), [(agents, sent)]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

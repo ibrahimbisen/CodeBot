@@ -10,6 +10,7 @@ use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::store::Agent;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -41,6 +42,9 @@ pub trait AgentPlaces: Send + Sync {
     /// `libraryFolders.removeAgent(agentId)`: the agent's Library folders and the file places in them go. A failure is
     /// only logged.
     fn remove_library_folders(&self, agent_id: &str);
+    /// `libraryFolders.reconcileAgents(agentIds)` and `.reconcileFiles(fileIds)` at the start: the Library forgets the
+    /// agents and files that are gone. A failure is only logged.
+    fn settle_library_folders(&self, _agent_ids: &HashSet<String>, _file_ids: &HashSet<String>) {}
     fn revoke_approval(&self, agent_id: &str, known_agent_ids: &[String]) -> Result<(), String>;
     fn end_approval_delete(&self, agent_id: &str, remaining_agent_ids: &[String]);
     /// `workflowStore.workflowsOfAgent(agentId)`: read before the delete, which takes the agent out of its workflows.
