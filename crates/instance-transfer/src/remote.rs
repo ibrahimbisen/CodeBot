@@ -44,8 +44,17 @@ fn is_record_with(value: &Value, list: &str) -> Result<Value, String> {
     }
 }
 
+/// The agents of a host's answer with `avatarUrl: null`: a host sends no pictures, and the window takes no agent
+/// without this field (`decodeRemoteInstanceTransferSummary`, `decodeRemoteInstanceTransferPreview`).
+pub(crate) fn without_pictures(mut answer: Value) -> Value {
+    for agent in answer["agents"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        agent.insert("avatarUrl".into(), Value::Null);
+    }
+    answer
+}
+
 fn decode_summary(value: &Value) -> Result<Value, String> {
-    is_record_with(value, "agents")
+    is_record_with(value, "agents").map(without_pictures)
 }
 
 fn decode_preview(value: &Value) -> Result<Value, String> {
@@ -337,4 +346,17 @@ async fn write_atomically(path: &Path, bytes: Vec<u8>) -> Outcome<()> {
     .await
     .map_err(|error| ChannelError::plain(error.to_string()))?
     .map_err(|error| ChannelError::plain(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_agents_of_a_host_come_without_a_picture() {
+        let (sent, shown) = (json!([{ "name": "Ada" }]), json!([{ "name": "Ada", "avatarUrl": null }]));
+        assert_eq!(decode_summary(&json!({ "agents": sent })), Ok(json!({ "agents": shown })));
+        let preview = crate::remote_chunks::decode_preview(&json!({ "token": "t-1", "agents": sent }));
+        assert_eq!(preview, Ok(json!({ "token": "t-1", "agents": shown })));
+    }
 }
