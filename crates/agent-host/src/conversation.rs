@@ -226,6 +226,24 @@ impl HostConversationStore {
     }
 }
 
+fn read_page(db: &CodeBotDb, agent_id: &str, thread_id: Option<&str>, anchor: &Value, limit: usize) -> codebot_db::schema::Result<Value> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    conversation_queries::read_conversation_page(db.connection(), agent_id, thread_id, anchor, limit, &json!({}))
+}
+
+/// The last `count` messages before the cursor, fewer when the chat has no more.
+fn read_before(db: &CodeBotDb, agent_id: &str, thread_id: Option<&str>, cursor: String, count: usize) -> codebot_db::schema::Result<Vec<Value>> {
+    let mut found: Vec<Value> = Vec::new();
+    let mut next = Some(cursor);
+    while let Some(cursor) = next.take().filter(|_| found.len() < count) {
+        let mut page = read_page(db, agent_id, thread_id, &json!({ "type": "before", "cursor": cursor }), count - found.len())?;
+        found.splice(0..0, page["messages"].as_array_mut().map(std::mem::take).unwrap_or_default());
+        next = page["pageInfo"]["olderCursor"].as_str().map(str::to_string);
+    }
+    found.drain(..found.len().saturating_sub(count));
+    Ok(found)
+}
+
 impl ConversationStore for HostConversationStore {
     fn agent(&mut self, agent_id: &str) -> Option<AgentThreadInfo> {
         self.identity.agent_thread(agent_id)
@@ -243,17 +261,27 @@ impl ConversationStore for HostConversationStore {
         self.identity.restore_thread_identity(agent_id, thread_id, updated_at)
     }
 
+    /// A page has whole turns only, so it can have fewer messages than `limit` in a chat with more. The live chat takes
+    /// the rest from the turns before.
     fn read_conversation_page_latest(&mut self, agent_id: &str, thread_id: Option<&str>, limit: usize) -> Res<Value> {
-        let requested = i64::try_from(limit).unwrap_or(i64::MAX);
         self.db(|db| {
-            conversation_queries::read_conversation_page(
-                db.connection(),
-                agent_id,
-                thread_id,
-                &json!({ "type": "latest" }),
-                requested,
-                &json!({}),
-            )
+            let mut page = read_page(db, agent_id, thread_id, &json!({ "type": "latest" }), limit)?;
+            let count = page["messages"].as_array().map_or(0, Vec::len);
+            if count < limit
+                && let Some(cursor) = page["pageInfo"]["olderCursor"].as_str().map(str::to_string)
+            {
+                let mut messages = read_before(db, agent_id, thread_id, cursor, limit - count)?;
+                messages.append(page["messages"].as_array_mut().unwrap_or(&mut Vec::new()));
+                page["messages"] = Value::Array(messages);
+            }
+            Ok(page)
+        })
+    }
+
+    fn messages_before(&mut self, agent_id: &str, thread_id: &str, message_id: &str, count: usize) -> Res<Option<Vec<Value>>> {
+        self.db(|db| {
+            let cursor = conversation_queries::conversation_cursor_at(db.connection(), thread_id, message_id)?;
+            cursor.map(|cursor| read_before(db, agent_id, Some(thread_id), cursor, count)).transpose()
         })
     }
 

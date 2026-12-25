@@ -1,7 +1,7 @@
 mod common;
 
 use codebot_bridge::server::Registry;
-use codebot_connectors::{Connectors, ConnectorsConfig, RENDERER_EVENTS, RENDERER_METHODS};
+use codebot_connectors::{Connectors, ConnectorsConfig, FOR_ANOTHER_COMPUTER, RENDERER_EVENTS, RENDERER_METHODS};
 use codebot_services::ServiceError;
 use codebot_services::bitwarden::BwCli;
 use codebot_services::bw_cli::{CliFinder, CliRunner};
@@ -60,7 +60,7 @@ async fn every_listed_channel_is_registered() {
     let connectors = Connectors::new(ConnectorsConfig::new(folder.path().to_path_buf()));
     let mut registry = Registry::new();
     codebot_connectors::register(&mut registry, &connectors);
-    let mut listed: Vec<String> = RENDERER_METHODS.iter().map(|name| (*name).to_owned()).collect();
+    let mut listed: Vec<String> = RENDERER_METHODS.iter().chain(&FOR_ANOTHER_COMPUTER).map(|name| (*name).to_owned()).collect();
     listed.sort();
     assert_eq!(registry.methods(), listed);
     for event in RENDERER_EVENTS {
