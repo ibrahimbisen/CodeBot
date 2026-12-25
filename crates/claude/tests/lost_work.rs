@@ -4,7 +4,7 @@
 
 mod support;
 
-use codebot_claude::agent::StallLimits;
+use codebot_claude::agent::{IdleRelease, StallLimits};
 use serde_json::{Value, json};
 use std::time::Duration;
 use support::{World, alive};
@@ -240,4 +240,20 @@ async fn a_new_session_of_a_new_client_can_resume_the_old_subagents() {
     world.say(&next, "again").await;
     world.notified("turn/completed").await;
     assert!(!content(world.users().last().unwrap()).contains("codebot_lost_background_work"), "told once");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_process_that_ends_stops_no_work() {
+    let mut world = World::new();
+    let quiet = Duration::from_millis(500);
+    world.client.set_idle_release(IdleRelease { after_turn: quiet, own_turn: quiet, check_every: Duration::from_millis(50) });
+    let thread = world.start(json!({"codebotAgentId": "agent-idle"})).await;
+    world.play(&thread, json!([tasks(json!([subagent("a4")])), {"end": true}, {"wait": 300}, tasks(json!([]))])).await;
+    world.notified("turn/completed").await;
+    world.until("the idle process ended", || !world.runs(&thread)).await;
+
+    world.say(&thread, "hello").await;
+    world.notified("turn/completed").await;
+    assert_eq!(world.launches().len(), 2);
+    assert!(!content(world.users().last().unwrap()).contains("codebot_lost_background_work"));
 }
