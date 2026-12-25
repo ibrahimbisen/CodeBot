@@ -1,0 +1,62 @@
+name: Web client page rule
+
+# Builds the site with the web client and opens it without a window in three browsers. It publishes nothing.
+on:
+  push:
+    branches: [feature/web-client-rule]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: web-client-rule-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rule:
+    name: The web client in three browsers
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun and Node
+        uses: ./.github/actions/setup-bun
+        with:
+          install: ignore-scripts
+
+      - name: Check the types of the site
+        run: bun run typecheck:api
+
+      - name: Build the site
+        run: bun run api:build:check
+
+      - name: Install the browsers
+        run: bunx playwright-core install --with-deps firefox webkit
+
+      - name: Chrome
+        run: bun scripts/web-client-rule-e2e.ts --site
+
+      - name: Firefox
+        if: ${{ !cancelled() }}
+        run: bun scripts/web-client-rule-e2e.ts --site --browser=firefox
+
+      - name: WebKit, as in Safari
+        if: ${{ !cancelled() }}
+        run: bun scripts/web-client-rule-e2e.ts --site --browser=webkit
+
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: web-client-rule
+          path: |
+            .codebot-build/web-client-rule-*/*.png
+            .codebot-build/web-client-rule-*/report.json
+          if-no-files-found: ignore
+          retention-days: 5

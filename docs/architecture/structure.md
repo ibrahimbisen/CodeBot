@@ -95,6 +95,18 @@ run code in every way that a page knows. The tests that open the other pages (`j
 `joined-browser-e2e.ts`, `remote-desktop-window-e2e.ts`, `page-recovery-e2e.ts`) end with a check that the rule stopped
 nothing (`stoppedByPageRule` in `chat-e2e-support.ts`).
 
+The web client (`/app` of the site) has the same rule as headers (`apps/auth-api/src/lib/web-client-csp.ts`): it runs
+only the files of the site, and the scripts of its first page carry a number that is new in each answer
+(`csp-nonce.ts`).
+
+- The web client may connect only to the site and to the Signal addresses of the server settings. A new address needs
+  its entry in `connect-src`.
+- A page of an agent does not go straight into a frame as a text, because such a frame gets the rule of the window and
+  its scripts stop. The frame opens `/app-frame`, which has no part in the site, and gets the text from its window
+  (`features/conversation/page-frame.ts`). The desktop app and Storybook do not need this.
+- Links from other pages of the site to `/app` must load a new page (`reloadDocument`), or the page keeps its old rule.
+- Test: `scripts/web-client-rule-e2e.ts`; the workflow `web-client-rule.yml` runs it in three browsers.
+
 ## State ownership
 
 - `codebot.db` is the source of truth for CodeBot agents, conversations, queues, reactions,

@@ -208,6 +208,7 @@
     "./features/conversation/chat-backdrop": "./src/features/conversation/chat-backdrop.ts",
     "./features/conversation/ChatBackdrop": "./src/features/conversation/ChatBackdrop.tsx",
     "./features/conversation/CustomBackdrop": "./src/features/conversation/CustomBackdrop.tsx",
+    "./features/conversation/page-frame": "./src/features/conversation/page-frame.ts",
     "./features/conversation/own-bubble": "./src/features/conversation/own-bubble.ts",
     "./features/conversation/PendingSendStatus": "./src/features/conversation/PendingSendStatus.tsx",
     "./features/conversation/PinnedMessages": "./src/features/conversation/PinnedMessages.tsx",

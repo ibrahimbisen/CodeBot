@@ -14,6 +14,7 @@ import { Route as HomeRouteImport } from './routes/_home'
 import { Route as PricingRouteImport } from './routes/_pricing'
 import { Route as TeamsRouteImport } from './routes/_teams'
 import { Route as AppRouteImport } from './routes/app'
+import { Route as AppFrameRouteImport } from './routes/app-frame'
 import { Route as AppPreviewRouteImport } from './routes/app-preview'
 import { Route as BrandingRouteImport } from './routes/branding'
 import { Route as ChangelogRouteImport } from './routes/changelog'
@@ -317,6 +318,11 @@ const AppRoute = AppRouteImport.update({
   path: '/app',
   getParentRoute: () => rootRouteImport,
 } as any).lazy(() => import('./routes/app.lazy').then((d) => d.Route))
+const AppFrameRoute = AppFrameRouteImport.update({
+  id: '/app-frame',
+  path: '/app-frame',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppPreviewRoute = AppPreviewRouteImport.update({
   id: '/app-preview',
   path: '/app-preview',
@@ -1805,6 +1811,7 @@ const V2RemoteHostsHostIdMembersMembershipIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof HomeIndexRoute
   '/app': typeof AppRoute
+  '/app-frame': typeof AppFrameRoute
   '/app-preview': typeof AppPreviewRoute
   '/branding': typeof BrandingRoute
   '/changelog': typeof ChangelogRoute
@@ -2089,6 +2096,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof HomeIndexRoute
   '/app': typeof AppRoute
+  '/app-frame': typeof AppFrameRoute
   '/app-preview': typeof AppPreviewRoute
   '/branding': typeof BrandingRoute
   '/changelog': typeof ChangelogRoute
@@ -2377,6 +2385,7 @@ export interface FileRoutesById {
   '/_pricing': typeof PricingRouteWithChildren
   '/_teams': typeof TeamsRouteWithChildren
   '/app': typeof AppRoute
+  '/app-frame': typeof AppFrameRoute
   '/app-preview': typeof AppPreviewRoute
   '/branding': typeof BrandingRoute
   '/changelog': typeof ChangelogRoute
@@ -2664,6 +2673,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/app'
+    | '/app-frame'
     | '/app-preview'
     | '/branding'
     | '/changelog'
@@ -2948,6 +2958,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/app'
+    | '/app-frame'
     | '/app-preview'
     | '/branding'
     | '/changelog'
@@ -3235,6 +3246,7 @@ export interface FileRouteTypes {
     | '/_pricing'
     | '/_teams'
     | '/app'
+    | '/app-frame'
     | '/app-preview'
     | '/branding'
     | '/changelog'
@@ -3524,6 +3536,7 @@ export interface RootRouteChildren {
   PricingRoute: typeof PricingRouteWithChildren
   TeamsRoute: typeof TeamsRouteWithChildren
   AppRoute: typeof AppRoute
+  AppFrameRoute: typeof AppFrameRoute
   AppPreviewRoute: typeof AppPreviewRoute
   BrandingRoute: typeof BrandingRoute
   ChangelogRoute: typeof ChangelogRoute
@@ -3745,6 +3758,13 @@ declare module '@tanstack/solid-router' {
       path: '/app'
       fullPath: '/app'
       preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app-frame': {
+      id: '/app-frame'
+      path: '/app-frame'
+      fullPath: '/app-frame'
+      preLoaderRoute: typeof AppFrameRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/app-preview': {
@@ -6056,6 +6076,7 @@ const rootRouteChildren: RootRouteChildren = {
   PricingRoute: PricingRouteWithChildren,
   TeamsRoute: TeamsRouteWithChildren,
   AppRoute: AppRoute,
+  AppFrameRoute: AppFrameRoute,
   AppPreviewRoute: AppPreviewRoute,
   BrandingRoute: BrandingRoute,
   ChangelogRoute: ChangelogRoute,

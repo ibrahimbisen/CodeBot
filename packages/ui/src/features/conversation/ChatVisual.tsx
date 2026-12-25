@@ -20,6 +20,7 @@ import { documentColorScheme } from "../../document-color-scheme";
 import { useText } from "../../text";
 import { CloseIcon } from "./ConversationIcons";
 import { ImageLightbox, type ImageLightboxOpening } from "./ImageLightbox";
+import { usePageFrame } from "./page-frame";
 import { safeBrowserUrl } from "./RichMessageText";
 import {
   isQuoteShortcut,
@@ -120,6 +121,7 @@ function VisualFrame(props: ChatVisualProps) {
     const current = theme();
     return current && props.html !== undefined ? chatVisualDocument(props.html, { theme: current }) : undefined;
   };
+  const pageFrame = usePageFrame(() => frame, pageDocument);
   const filled = () => props.fill === true || fullscreen();
 
   const userActed = () => document.activeElement === frame && navigator.userActivation.isActive;
@@ -297,8 +299,8 @@ function VisualFrame(props: ChatVisualProps) {
           sandbox={CHAT_VISUAL_FRAME_SANDBOX}
           referrerpolicy="no-referrer"
           loading={props.fill ? undefined : "lazy"}
-          src={url()}
-          srcdoc={pageDocument()}
+          src={url() ?? pageFrame.src()}
+          srcdoc={pageFrame.srcdoc()}
           style={filled() ? undefined : `height: ${chatVisualFrameHeight(reported(), props.height)}px`}
           onLoad={() => {
             if (frame && untrack(theme))

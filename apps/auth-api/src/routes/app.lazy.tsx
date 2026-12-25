@@ -1,10 +1,12 @@
 import { AppLoadingShell } from "@codebot/ui/features/account/AppLoadingShell";
+import { PageFrameAddress } from "@codebot/ui/features/conversation/page-frame";
 import { Dynamic } from "@solidjs/web";
 import { createLazyFileRoute } from "@tanstack/solid-router";
 import { type Component, createSignal, flush, lazy, onSettled, Show } from "solid-js";
 import { WebSlowLoadNotice } from "../../../../src/renderer/src/features/web-client/WebSlowLoadNotice";
 import { showSavedAppearance } from "../../../../src/renderer/src/features/web-client/web-appearance-preference";
 import { markSoftwareRendering } from "../../../../src/renderer/src/features/web-client/web-software-rendering";
+import { WEB_CLIENT_FRAME_PATH } from "../lib/web-client-csp";
 import "../../../../src/renderer/src/features/web-client/web-client.css";
 
 const loadWebApp = () => import("@codebot/renderer-web");
@@ -39,7 +41,9 @@ function BrowserAppPage() {
           </div>
         }
       >
-        <WebApp />
+        <PageFrameAddress value={WEB_CLIENT_FRAME_PATH}>
+          <WebApp />
+        </PageFrameAddress>
       </Show>
     </div>
   );

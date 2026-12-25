@@ -34,6 +34,29 @@ export const CHAT_VISUAL_ITEM_TYPE_PREFIX = "visual-reply:";
 export const CHAT_VISUAL_HTML_LIMIT = 512_000;
 export const CHAT_VISUAL_PAGE_LIMIT = 8 * 1_024 * 1_024;
 export const CHAT_VISUAL_FRAME_SANDBOX = "allow-scripts allow-forms";
+
+const FRAME_PAGE_READY = "codebot/frame-page/ready";
+const FRAME_PAGE_DOCUMENT = "codebot/frame-page/document";
+
+export function chatVisualFramePage(): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><title></title><script>
+addEventListener("message",(event)=>{
+if(parent===window||event.source!==parent||!event.data||event.data.type!=="${FRAME_PAGE_DOCUMENT}")return;
+document.open();
+document.write(event.data.html);
+document.close();
+});
+if(parent!==window)parent.postMessage({type:"${FRAME_PAGE_READY}"},"*");
+</script></head><body></body></html>`;
+}
+
+export function isChatVisualFramePageReady(data: unknown): boolean {
+  return isDynamicRecord(data) && data.type === FRAME_PAGE_READY;
+}
+
+export function chatVisualFramePageDocument(html: string) {
+  return { type: FRAME_PAGE_DOCUMENT, html } as const;
+}
 export const CHAT_VISUAL_TITLE_LIMIT = 200;
 
 export function chatVisualItemType(height?: number): string {

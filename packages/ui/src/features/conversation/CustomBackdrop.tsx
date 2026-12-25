@@ -7,6 +7,7 @@ import {
 import { Match, onSettled, Switch } from "solid-js";
 import { documentColorScheme } from "../../document-color-scheme";
 import { REDUCED_MOTION_QUERY } from "../../utils";
+import { usePageFrame } from "./page-frame";
 
 export type CustomBackdropSource =
   | { kind: "image"; url: string }
@@ -54,6 +55,32 @@ function BackdropVideo(props: { url: string }) {
   );
 }
 
+function BackdropPage(props: { html: string; title: string }) {
+  let frame: HTMLIFrameElement | undefined;
+  const pageFrame = usePageFrame(
+    () => frame,
+    () =>
+      chatVisualDocument(props.html, {
+        theme: chatVisualAppTheme(documentColorScheme()),
+        appearance: documentColorScheme(),
+      }),
+  );
+  return (
+    <iframe
+      ref={(element) => {
+        frame = element;
+      }}
+      class="chat-backdrop-media"
+      title={props.title}
+      sandbox={CHAT_VISUAL_FRAME_SANDBOX}
+      referrerpolicy="no-referrer"
+      tabindex={-1}
+      src={pageFrame.src()}
+      srcdoc={pageFrame.srcdoc()}
+    />
+  );
+}
+
 export function CustomBackdrop(props: { source: CustomBackdropSource; title: string }) {
   const theme = () => chatVisualAppTheme(documentColorScheme());
   return (
@@ -78,16 +105,7 @@ export function CustomBackdrop(props: { source: CustomBackdropSource; title: str
           )}
         </Match>
         <Match when={"html" in props.source ? props.source.html : undefined}>
-          {(html) => (
-            <iframe
-              class="chat-backdrop-media"
-              title={props.title}
-              sandbox={CHAT_VISUAL_FRAME_SANDBOX}
-              referrerpolicy="no-referrer"
-              tabindex={-1}
-              srcdoc={chatVisualDocument(html(), { theme: theme(), appearance: documentColorScheme() })}
-            />
-          )}
+          {(html) => <BackdropPage html={html()} title={props.title} />}
         </Match>
       </Switch>
     </div>
