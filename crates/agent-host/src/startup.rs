@@ -119,6 +119,12 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     {
         tracing::warn!(%error, "The built-in skills could not be synced for the existing agents.");
     }
+    if let Some(places) = host.lifecycle().places() {
+        let agents = store.list().iter().map(|agent| crate::store::agent::id(agent).to_owned()).collect();
+        let stored = host.mailbox().with(|mailbox| mailbox.list_stored_files());
+        let files = stored.iter().filter_map(|file| file["attachment"]["id"].as_str().map(str::to_owned)).collect();
+        places.settle_library_folders(&agents, &files);
+    }
     // `publish queues`.
     for agent in store.list() {
         crate::mailbox::sync::emit_queue(host, crate::store::agent::id(&agent));

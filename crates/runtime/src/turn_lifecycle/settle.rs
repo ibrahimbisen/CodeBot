@@ -141,7 +141,7 @@ impl TurnLifecycle {
         if let Some(thread) = running_thread
             && call_bool(ports, "conversation.isRoutineSession", &[json!(thread)])? {
                 let archive = !self.subagents_work(agent_id, turn_id);
-                call(ports, "hooks.closeRoutineSession", &[json!(thread), json!(archive)])?;
+                ports.call_forked("hooks.closeRoutineSession", &[json!(thread), json!(archive)]);
             }
         if let Err(e) = call(ports, "mailboxSync.emitQueue", &[json!(agent_id)]) {
             self.report_settle_failure(ports, agent_id, e)?;

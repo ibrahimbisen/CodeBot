@@ -1,7 +1,7 @@
 //! The `update:*` channels of the Tauri shell: a port of Electron's `src/main/update-service.ts` (the update service),
 //! `idle-restart.ts` (the restart when idle), the local part of `requested-update.ts` (the automatic install, the
 //! scheduled restart and the preference) and `update-readiness.ts` (what a restart would stop), with the handlers of
-//! `ipc/update-handlers.ts`.
+//! `ipc/update-handlers.ts`. The minimum version comes from `features::required_update`.
 //!
 //! Same as Electron: the phases and their order, the progress in percent (0 to 100), the error codes and the catalog
 //! texts, the first check 12 s after the start and one check per hour, the time limits of the busy phases (check 90 s,
@@ -13,8 +13,8 @@
 //! `<data>/logs/update/update.log`.
 //!
 //! Not ported, because the Tauri app does not have them yet: host-managed updates (`managedByHost`, the host update
-//! coordinator), the minimum version (`required-update.ts`), the staged rollout of electron-updater, the manual
-//! download of unsigned macOS builds, and `requestWhenIdle`. An owner or admin of this server starts an update from
+//! coordinator), the staged rollout of electron-updater, the manual download of unsigned macOS builds, and
+//! `requestWhenIdle`. An owner or admin of this server starts an update from
 //! another computer through the Team API (`crate::host_update`: [`Updates::request_from_member`],
 //! [`Updates::change_settings`]).
 //!
@@ -147,8 +147,8 @@ pub struct IdleRestart {
     pub error: Option<String>,
 }
 
-/// `UpdateStatus` of `packages/contracts/src/ipc-app-auth.ts` (`managedByHost`, `stagedVersion` and
-/// `requiredVersion` are never set here; they are left out as in Electron).
+/// `UpdateStatus` of `packages/contracts/src/ipc-app-auth.ts` (`managedByHost` and `stagedVersion` are never set here;
+/// they are left out as in Electron).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
@@ -163,6 +163,9 @@ pub struct Status {
     pub scheduled_restart: Option<ScheduledRestart>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idle_restart: Option<IdleRestart>,
+    /// The minimum version of the update server while this app is older: the page shows "Update required".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub required_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -576,6 +579,11 @@ impl State {
         self.requested.installing || self.status.phase == Phase::Installing
     }
 
+    /// `RequestedUpdate.#installsByItself`.
+    fn installs_by_itself(&self) -> bool {
+        self.requested.auto_install || self.status.required_version.is_some()
+    }
+
     fn cancel_download(&mut self) {
         if let Some(cancel) = self.download_cancel.take() {
             cancel.notify_one();
@@ -635,6 +643,7 @@ impl<B: Backend> Updates<B> {
             error_code: None,
             scheduled_restart: None,
             idle_restart: None,
+            required_version: None,
         };
         let state = State {
             status,
@@ -726,6 +735,11 @@ impl<B: Backend> Updates<B> {
     /// `setFeed(configured)`: a new update server.
     pub fn set_feed(&self, configured: bool) {
         self.inner.set_feed(configured);
+    }
+
+    /// `setRequiredVersion(version)` and `requestedUpdate.setRequired(…)`: the minimum version that this app is below.
+    pub fn set_required_version(&self, version: Option<String>) {
+        self.inner.set_required_version(version);
     }
 
     /// `checkForUpdates()`.
@@ -1457,11 +1471,41 @@ impl<B: Backend> Inner<B> {
         }
     }
 
+    /// `setRequiredVersion` of the update service, then `#applyRequired` of the scheduled restart: a required update is
+    /// looked for at once, downloaded, and installed when no work runs.
+    fn set_required_version(self: &Arc<Self>, version: Option<String>) {
+        let (status, clear) = {
+            let mut state = self.lock();
+            if state.status.required_version == version {
+                return;
+            }
+            state.status.required_version = version;
+            let automatic = state.requested.schedule.as_ref().is_some_and(|schedule| schedule.member_id.is_none());
+            (state.status.clone(), automatic && !state.installs_by_itself() && !state.requested_restarting())
+        };
+        self.host.status_changed(&status);
+        if clear {
+            self.clear_schedule();
+            return;
+        }
+        let unknown = matches!(status.phase, Phase::Idle | Phase::UpToDate)
+            || (status.phase == Phase::Error && status.error_code == Some(FailureCode::CheckFailed));
+        if status.required_version.is_none() || !unknown {
+            self.advance();
+            return;
+        }
+        let this = Arc::clone(self);
+        spawn(async move {
+            this.check(true).await;
+        });
+    }
+
     /// `#installAutomatically`: with `autoInstall`, a found update is downloaded and installed when no work runs, at
-    /// a random time within 30 minutes (so the computers of a team do not restart at once).
+    /// a random time within 30 minutes (so the computers of a team do not restart at once). A required update does not
+    /// wait for that time.
     fn install_automatically(self: &Arc<Self>) {
         let mut state = self.lock();
-        if !state.requested.auto_install {
+        if !state.installs_by_itself() {
             return;
         }
         let Some(available) = state.status.available_version.clone() else { return };
@@ -1474,10 +1518,11 @@ impl<B: Backend> Inner<B> {
                 self.fork_download();
             }
             Phase::Ready => {
-                if state.requested.spread_timer != 0 {
+                if state.status.required_version.is_some() {
+                    state.requested.spread_timer = 0;
+                } else if state.requested.spread_timer != 0 {
                     return;
-                }
-                if state.requested.spread_version.as_ref() != Some(&available) {
+                } else if state.requested.spread_version.as_ref() != Some(&available) {
                     state.requested.spread_version = Some(available.clone());
                     let spread = self.options.timing.automatic_spread.as_millis() as f64;
                     let wait = (self.host.random() * spread).floor();
@@ -1678,7 +1723,7 @@ impl<B: Backend> Inner<B> {
             state.requested.auto_install = preference.auto_install;
             match &state.requested.schedule {
                 Some(schedule) if !state.requested_restarting() => {
-                    if schedule.member_id.is_none() { !state.requested.auto_install } else { !state.requested.allowed }
+                    if schedule.member_id.is_none() { !state.installs_by_itself() } else { !state.requested.allowed }
                 }
                 _ => false,
             }

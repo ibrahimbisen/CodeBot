@@ -50,6 +50,15 @@ impl Code {
 }
 
 impl Issue {
+    /// `unsupportedFields(issue)`: the keys of an `unrecognized_keys` issue, and the object that does not take them.
+    pub fn unsupported_fields(&self) -> String {
+        let keys = self.fields.iter().find(|(name, _)| *name == "keys").and_then(|(_, keys)| keys.as_array());
+        let keys: Vec<String> = keys.into_iter().flatten().filter_map(Value::as_str).map(|key| format!("\"{key}\"")).collect();
+        let (word, them) = if keys.len() == 1 { ("key", "it") } else { ("keys", "them") };
+        let place = if self.path.is_empty() { String::new() } else { format!(" in {}", self.path_text()) };
+        format!("Unrecognized {word}{place}: {}. Remove {them}.", keys.join(", "))
+    }
+
     /// The issue as zod's `JSON.stringify` shows it.
     pub fn to_json(&self) -> Value {
         let mut map = Map::new();
@@ -709,16 +718,12 @@ fn js_number(x: f64) -> String {
 }
 
 /// `profileToolErrorMessage(error)` for a `ZodError`: the issues in plain words, then the retry line.
-/// `unsupported` words an `unrecognized_keys` issue (the router passes the text of `profileAgentToolErrorMessage`).
-pub fn profile_tool_error_message(
-    issues: &[Issue],
-    unsupported: &dyn Fn(&[Seg]) -> String,
-) -> String {
+pub fn profile_tool_error_message(issues: &[Issue]) -> String {
     let details: Vec<String> = issues
         .iter()
         .map(|issue| {
             if issue.code == Code::UnrecognizedKeys {
-                return unsupported(&issue.path);
+                return issue.unsupported_fields();
             }
             let field = match issue.path_text() {
                 p if p.is_empty() => "arguments".to_string(),

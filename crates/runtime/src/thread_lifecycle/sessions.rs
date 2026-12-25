@@ -3,7 +3,7 @@
 //! that is replaced, rotation and retirement, and the history handoff of a new session (`buildProviderHandoff`).
 use super::ctx::{Client, Res, arr, effect, error_of, gs, hook_error, is_defect, js_order, missing_file, resolve_client, same_client, sha256_hex, sync, text_of, throw, truthy};
 use super::handoff_history::{Steps, has_earlier_chat, read_handoff_history, render_provider_handoff, unsent_handoff};
-use super::{PortDatabase, RefreshHold, ThreadLifecycle, provider};
+use super::{HANDOFF_WRITES, PortDatabase, RefreshHold, ThreadLifecycle, idle_release, provider};
 use crate::redaction::Redactor;
 use crate::turn_lifecycle::{PortError, TurnError, TurnPorts};
 use serde_json::{Map, Value, json};
@@ -42,18 +42,19 @@ impl ThreadLifecycle {
     // ------------------------------------------------------------------ pending handoffs
 
     /// `consumePendingHandoff(threadId)`: the handoff of a session that waits for its first turn.
-    pub fn consume_pending_handoff(&self, thread_id: &str) -> Option<&str> {
-        self.pending_handoffs.get(thread_id).map(String::as_str)
+    pub fn consume_pending_handoff(&self, thread_id: &str) -> Option<String> {
+        self.state().pending_handoffs.get(thread_id).cloned()
     }
 
     /// The writer side of the table (`#pendingHandoffs.set`), for a host that keeps handoffs of its own.
     pub fn set_pending_handoff(&mut self, thread_id: &str, handoff: &str) {
-        self.pending_handoffs.insert(thread_id.to_string(), handoff.to_string());
+        self.state().pending_handoffs.insert(thread_id.to_string(), handoff.to_string());
     }
 
     /// `deletePendingHandoff(threadId, sent)`: drop what the turn sent, in the table and in the handoff file.
     pub fn delete_pending_handoff(&mut self, ports: &mut dyn TurnPorts, thread_id: &str, sent: Option<&str>) -> Res<()> {
-        let Some(current) = self.pending_handoffs.get(thread_id).cloned() else { return Ok(()) };
+        let _writes = self.enter(ports, HANDOFF_WRITES);
+        let Some(current) = self.consume_pending_handoff(thread_id) else { return Ok(()) };
         let rest = unsent_handoff(&current, sent);
         if rest.as_deref() == Some(current.as_str()) {
             return Ok(());
@@ -61,11 +62,11 @@ impl ThreadLifecycle {
         match rest {
             None => {
                 effect(ports, "fs.rm", &[json!(self.handoff_path(thread_id)), json!({ "force": true })])?;
-                self.pending_handoffs.remove(thread_id);
+                self.state().pending_handoffs.remove(thread_id);
             }
             Some(rest) => {
                 effect(ports, "fs.writeFile", &[json!(self.handoff_path(thread_id)), json!(rest), json!({ "mode": 0o600 })])?;
-                self.pending_handoffs.insert(thread_id.to_string(), rest);
+                self.state().pending_handoffs.insert(thread_id.to_string(), rest);
             }
         }
         Ok(())
@@ -80,8 +81,8 @@ impl ThreadLifecycle {
             Some(client) => Some(client.clone()),
             None => Self::open_client_for(ports, external_thread_id)?,
         };
-        self.given_turn_context.remove(external_thread_id);
-        self.given_rules.remove(external_thread_id);
+        self.state().given_turn_context.remove(external_thread_id);
+        self.state().given_rules.remove(external_thread_id);
         let Some(client) = client.filter(|c| c.has("releaseThread")) else { return Ok(()) };
         if let Err(e) = effect(ports, "client.releaseThread", &[client.arg(), json!(external_thread_id), json!(resumes)]) {
             if is_defect(&e) {
@@ -90,18 +91,6 @@ impl ThreadLifecycle {
             sync(ports, "hooks.logReleaseFailure", &[json!(client.provider), hook_error(&error_of(&e))])?;
         }
         Ok(())
-    }
-
-    /// `#archiveSession(client, externalThreadId)`.
-    pub(super) fn archive_session(&mut self, ports: &mut dyn TurnPorts, client: &Client, external_thread_id: &str) -> Res<()> {
-        let path = self.archive_path();
-        self.archives.archive(ports, &path, client, external_thread_id)
-    }
-
-    /// `#archiveRetries.retry(client)`.
-    pub(super) fn retry_archives(&mut self, ports: &mut dyn TurnPorts, client: &Client) -> Res<()> {
-        let path = self.archive_path();
-        self.archives.retry(ports, &path, client)
     }
 
     /// `releaseAgentSessions(agentId, recorded)`: the open sessions of a deleted agent, then the recorded ones that are
@@ -161,7 +150,7 @@ impl ThreadLifecycle {
         if !arr(&ids).iter().any(|id| id.as_str() != database_session_id) {
             effect(ports, "fs.rm", &[json!(self.legacy_work_steps_path(session_id)), force])?;
         }
-        self.pending_handoffs.remove(session_id);
+        self.state().pending_handoffs.remove(session_id);
         Ok(())
     }
 
@@ -192,12 +181,13 @@ impl ThreadLifecycle {
 
     /// `dispose()`.
     pub fn dispose(&mut self) {
-        self.pending_handoffs.clear();
-        self.pending_rewinds.clear();
-        self.pending_runtime_refreshes.clear();
-        self.mcp_runtime_refreshes.clear();
-        self.pending_starts.clear();
-        self.pending_main_starts.clear();
+        let mut state = self.state();
+        state.pending_handoffs.clear();
+        state.pending_rewinds.clear();
+        state.pending_runtime_refreshes.clear();
+        state.mcp_runtime_refreshes.clear();
+        state.pending_starts.clear();
+        state.pending_main_starts.clear();
     }
 
     // ------------------------------------------------------------------ runtime refresh holds
@@ -205,9 +195,9 @@ impl ThreadLifecycle {
     /// `holdRuntimeRefresh(agentId, sideThread)`: a session start of the agent is under way. Release the hold with
     /// [`Self::release_runtime_refresh`].
     pub fn hold_runtime_refresh(&mut self, agent_id: &str, side_thread: bool) -> RefreshHold {
-        *self.pending_starts.entry(agent_id.to_string()).or_insert(0) += 1;
+        *self.state().pending_starts.entry(agent_id.to_string()).or_insert(0) += 1;
         if !side_thread {
-            *self.pending_main_starts.entry(agent_id.to_string()).or_insert(0) += 1;
+            *self.state().pending_main_starts.entry(agent_id.to_string()).or_insert(0) += 1;
         }
         RefreshHold { agent_id: agent_id.to_string(), side_thread, released: false }
     }
@@ -218,9 +208,9 @@ impl ThreadLifecycle {
             return;
         }
         hold.released = true;
-        decrement(&mut self.pending_starts, &hold.agent_id);
+        decrement(&mut self.state().pending_starts, &hold.agent_id);
         if !hold.side_thread {
-            decrement(&mut self.pending_main_starts, &hold.agent_id);
+            decrement(&mut self.state().pending_main_starts, &hold.agent_id);
         }
     }
 
@@ -238,17 +228,19 @@ impl ThreadLifecycle {
     /// before its release drops the earlier release function, and that hold stays, like a TS caller that loses it.
     pub(super) fn hold_by_handle(&mut self, handle: String, agent_id: &str, side_thread: bool) {
         let hold = self.hold_runtime_refresh(agent_id, side_thread);
-        self.holds.insert(handle, hold);
+        self.state().holds.insert(handle, hold);
     }
 
     /// A new handle for a hold of a caller that names none.
     pub(super) fn new_hold_handle(&mut self) -> Value {
-        self.next_hold += 1;
-        json!({ "$hold": self.next_hold })
+        let mut state = self.state();
+        state.next_hold += 1;
+        json!({ "$hold": state.next_hold })
     }
 
     pub(super) fn release_by_handle(&mut self, handle: &str) {
-        if let Some(mut hold) = self.holds.remove(handle) {
+        let hold = self.state().holds.remove(handle);
+        if let Some(mut hold) = hold {
             self.release_runtime_refresh(&mut hold);
         }
     }
@@ -285,7 +277,7 @@ impl ThreadLifecycle {
         }
         let id = text_of(Some(&agent_id));
         let held = truthy(Some(&sync(ports, "caller.held", std::slice::from_ref(&agent_id))?))
-            || self.pending_starts.contains_key(&id)
+            || self.state().pending_starts.contains_key(&id)
             || !truthy(Some(&sync(ports, "compaction.mayDrain", std::slice::from_ref(&agent_id))?))
             || !arr(&sync(ports, "mailbox.startingDeliveriesForAgent", std::slice::from_ref(&agent_id))?).is_empty()
             || !Self::active_turn_of(ports, &agent_id, &json!(public))?.is_null();
@@ -310,6 +302,7 @@ impl ThreadLifecycle {
         if after != "idle" {
             return Ok(after);
         }
+        let _releasing = self.enter(ports, &idle_release(external_thread_id));
         sync(ports, "conversation.unloadThread", &[json!(external_thread_id)])?;
         self.release_provider_session(ports, external_thread_id, Some(client), true)?;
         Ok("released")
@@ -319,13 +312,13 @@ impl ThreadLifecycle {
 
     /// `runtimeRefreshPending(agentId)`.
     pub fn runtime_refresh_pending(&self, agent_id: &str) -> bool {
-        self.pending_runtime_refreshes.contains(agent_id)
+        self.state().pending_runtime_refreshes.contains(agent_id)
     }
 
     /// `refreshAgentRuntime(agentId)`.
     pub fn refresh_agent_runtime(&mut self, ports: &mut dyn TurnPorts, agent_id: &str) -> Res<()> {
         let Some(agent) = Self::agent_of(ports, agent_id)? else { return Err(throw(provider::SELECTED_GONE)) };
-        self.pending_runtime_refreshes.insert(agent_id.to_string());
+        self.state().pending_runtime_refreshes.insert(agent_id.to_string());
         self.apply_pending_runtime_refresh(ports, &agent, None)
     }
 
@@ -334,9 +327,9 @@ impl ThreadLifecycle {
         let agents = sync(ports, "store.list", &[])?;
         for agent in arr(&agents) {
             let id = text_of(agent.get("id"));
-            self.pending_runtime_refreshes.insert(id.clone());
+            self.state().pending_runtime_refreshes.insert(id.clone());
             if timing == "now" {
-                self.mcp_runtime_refreshes.insert(id);
+                self.state().mcp_runtime_refreshes.insert(id);
             }
             self.apply_pending_runtime_refresh(ports, agent, None)?;
         }
@@ -350,15 +343,15 @@ impl ThreadLifecycle {
         let identity = provider::session_settings_identity(agent);
         let current = Self::agent_of(ports, &id)?;
         if arr(current.as_ref().and_then(|a| a.get("sessionSettingResets")).unwrap_or(&Value::Null)).iter().any(|reset| reset.as_str() == Some(identity.as_str())) {
-            self.pending_runtime_refreshes.insert(id.clone());
+            self.state().pending_runtime_refreshes.insert(id.clone());
         }
-        if !self.pending_runtime_refreshes.contains(&id) {
+        if !self.state().pending_runtime_refreshes.contains(&id) {
             return Ok(());
         }
         if !truthy(Some(&sync(ports, "compaction.mayDrain", std::slice::from_ref(&agent_id))?)) {
             return Ok(());
         }
-        if self.pending_starts.contains_key(&id) {
+        if self.state().pending_starts.contains_key(&id) {
             return Ok(());
         }
         let unconfirmed = sync(ports, "mailbox.startingDeliveriesForAgent", std::slice::from_ref(&agent_id))?;
@@ -370,7 +363,7 @@ impl ThreadLifecycle {
         let threads = sync(ports, "store.database.activeProviderSessionThreads", std::slice::from_ref(&agent_id))?;
         let provider = gs(agent, "provider").unwrap_or("");
         let reload = provider::runtime_reloaded_on_resume(provider).then_some(provider);
-        let waits_for_background = reload.is_some() && !self.mcp_runtime_refreshes.contains(&id);
+        let waits_for_background = reload.is_some() && !self.state().mcp_runtime_refreshes.contains(&id);
         for thread in arr(&threads) {
             if truthy(Some(&Self::active_turn_of(ports, &agent_id, thread)?)) || (waits_for_background && Self::runs_background_work(ports, thread, None)?) {
                 deferred = true;
@@ -379,8 +372,8 @@ impl ThreadLifecycle {
             }
         }
         if !deferred {
-            self.pending_runtime_refreshes.remove(&id);
-            self.mcp_runtime_refreshes.remove(&id);
+            self.state().pending_runtime_refreshes.remove(&id);
+            self.state().mcp_runtime_refreshes.remove(&id);
             sync(ports, "store.clearSessionSettingReset", &[agent_id, json!(identity)])?;
         }
         Ok(())
@@ -415,7 +408,7 @@ impl ThreadLifecycle {
     /// `providerContextBusy(agent)`.
     pub fn provider_context_busy(&self, ports: &mut dyn TurnPorts, agent: &Value) -> Res<bool> {
         let agent_id = agent.get("id").cloned().unwrap_or(Value::Null);
-        if !truthy(Some(&sync(ports, "compaction.mayDrain", std::slice::from_ref(&agent_id))?)) || self.pending_starts.contains_key(&text_of(Some(&agent_id))) {
+        if !truthy(Some(&sync(ports, "compaction.mayDrain", std::slice::from_ref(&agent_id))?)) || self.state().pending_starts.contains_key(&text_of(Some(&agent_id))) {
             return Ok(true);
         }
         if !arr(&sync(ports, "mailbox.startingDeliveriesForAgent", std::slice::from_ref(&agent_id))?).is_empty() {
@@ -435,7 +428,7 @@ impl ThreadLifecycle {
     /// `mainContextBusy(agent)`.
     pub fn main_context_busy(&self, ports: &mut dyn TurnPorts, agent: &Value) -> Res<bool> {
         let agent_id = agent.get("id").cloned().unwrap_or(Value::Null);
-        if self.pending_main_starts.contains_key(&text_of(Some(&agent_id))) {
+        if self.state().pending_main_starts.contains_key(&text_of(Some(&agent_id))) {
             return Ok(true);
         }
         let held = sync(ports, "compaction.heldThreads", std::slice::from_ref(&agent_id))?;
@@ -455,7 +448,7 @@ impl ThreadLifecycle {
 
     /// `endThreadContext(threadId)`.
     pub fn end_thread_context(&mut self, ports: &mut dyn TurnPorts, thread_id: &str) -> Res<()> {
-        self.pending_rewinds.remove(thread_id);
+        self.state().pending_rewinds.remove(thread_id);
         self.refresh_thread_runtime(ports, &json!(thread_id), None)
     }
 
@@ -480,7 +473,7 @@ impl ThreadLifecycle {
             sync(ports, "conversation.unbindThread", &[json!(external)])?;
             sync(ports, "conversation.unloadThread", &[json!(external)])?;
             effect(ports, "compaction.forgetThread", &[json!(external)])?;
-            self.pending_handoffs.remove(external);
+            self.state().pending_handoffs.remove(external);
         }
         Ok(())
     }
@@ -613,10 +606,10 @@ impl ThreadLifecycle {
         sync(ports, "store.database.deactivateProviderSessions", &[json!(public)])?;
         sync(ports, "conversation.unbindThread", &[json!(external_thread_id)])?;
         sync(ports, "conversation.unloadThread", &[json!(external_thread_id)])?;
-        self.given_turn_context.remove(external_thread_id);
-        self.given_rules.remove(external_thread_id);
+        self.state().given_turn_context.remove(external_thread_id);
+        self.state().given_rules.remove(external_thread_id);
         let _forked = effect(ports, "compaction.forgetThread", &[json!(external_thread_id)]);
-        self.pending_handoffs.remove(external_thread_id);
+        self.state().pending_handoffs.remove(external_thread_id);
         Ok(())
     }
 
@@ -687,7 +680,13 @@ mod tests {
     }
 
     fn counts(lifecycle: &ThreadLifecycle, agent_id: &str) -> (u32, u32) {
-        (lifecycle.pending_starts.get(agent_id).copied().unwrap_or(0), lifecycle.pending_main_starts.get(agent_id).copied().unwrap_or(0))
+        let state = lifecycle.state();
+        (state.pending_starts.get(agent_id).copied().unwrap_or(0), state.pending_main_starts.get(agent_id).copied().unwrap_or(0))
+    }
+
+    fn holds_nothing(lifecycle: &ThreadLifecycle) -> bool {
+        let state = lifecycle.state();
+        state.pending_starts.is_empty() && state.pending_main_starts.is_empty()
     }
 
     /// `holdRuntimeRefresh`: nested holds count, a side thread holds only the start count, a second call of a release
@@ -702,12 +701,12 @@ mod tests {
         lifecycle.release_runtime_refresh(&mut main);
         lifecycle.release_runtime_refresh(&mut main);
         assert_eq!(counts(&lifecycle, "a1"), (1, 0));
-        assert!(!lifecycle.pending_main_starts.contains_key("a1"));
+        assert!(!lifecycle.state().pending_main_starts.contains_key("a1"));
         lifecycle.release_runtime_refresh(&mut side);
-        assert!(!lifecycle.pending_starts.contains_key("a1"));
+        assert!(!lifecycle.state().pending_starts.contains_key("a1"));
         assert_eq!(counts(&lifecycle, "a2"), (1, 1));
         lifecycle.release_runtime_refresh(&mut other);
-        assert!(lifecycle.pending_starts.is_empty() && lifecycle.pending_main_starts.is_empty());
+        assert!(holds_nothing(&lifecycle));
     }
 
     /// Holds by handle: a release of an unknown handle does nothing; a handle used again before its release loses the
@@ -757,11 +756,11 @@ mod tests {
         let failed = lifecycle.start_provider_thread(&mut ports, &redactor, &agent, &client, "pub-a1", None);
         assert!(failed.is_err_and(|e| is_defect(&e)));
         assert!(ports.calls.len() > 1, "{:?}", ports.calls);
-        assert!(lifecycle.pending_starts.is_empty() && lifecycle.pending_main_starts.is_empty());
+        assert!(holds_nothing(&lifecycle));
 
         let mut ports = FailingPorts { panic: true, calls: Vec::new() };
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lifecycle.start_provider_thread(&mut ports, &redactor, &agent, &client, "pub-a1", None)));
         assert!(panicked.is_err());
-        assert!(lifecycle.pending_starts.is_empty() && lifecycle.pending_main_starts.is_empty());
+        assert!(holds_nothing(&lifecycle));
     }
 }

@@ -1,7 +1,7 @@
 //! `ChannelService.deleteChannel` (`agent:channels:delete`, `src/backend/channel-service.ts`).
 //!
 //! Differences from TypeScript:
-//! - The summary fiber (`#summaries`) has no state to interrupt: the channel summaries are not dispatched by Rust yet.
+//! - A summary that is written now is not interrupted: it ends by itself and is not saved ([`super::summaries`]).
 //! - `waitForAssignmentTerminal` ends on the `complete` of the assignment (`channels::complete`), which the
 //!   `turn-completed` event calls ([`super::events`]), or on the end of the interrupt, whichever comes first.
 use super::commands::{serialize, terminal};

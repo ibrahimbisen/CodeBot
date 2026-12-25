@@ -13,6 +13,7 @@ struct Ports {
     tasks: i64,
     codex_forks: bool,
     provider: String,
+    result_during_start: Option<(ThreadLifecycle, Value)>,
 }
 
 impl Ports {
@@ -54,6 +55,12 @@ impl TurnPorts for Ports {
             "conversation.openClientFor" => json!({ "$client": "c1", "provider": self.provider, "turnContext": false, "methods": ["releaseThread"] }),
             "crypto.randomUUID" => json!("uuid"),
             "store.list" => json!([]),
+            "store.bindProviderSession" => {
+                if let Some((mut lifecycle, result)) = self.result_during_start.take() {
+                    lifecycle.call(&mut Ports::default(), &Redactor::new(), "addBackgroundResult", &result).unwrap();
+                }
+                Value::Null
+            }
             _ => Value::Null,
         })
     }
@@ -136,4 +143,21 @@ fn results_of_helpers_wait_for_the_next_message() {
     let client = json!({ "$client": "c1", "provider": "claude", "turnContext": false, "methods": [] });
     lifecycle.call(&mut ports, &redactor, "startProviderThread", &json!({ "agent": agent, "client": client, "publicThreadId": "pub" })).unwrap();
     assert!(ports.handoff().contains("SUB-42"));
+}
+
+#[test]
+fn a_result_that_comes_while_the_new_session_starts_is_told_too() {
+    let redactor = Redactor::new();
+    let mut lifecycle = ThreadLifecycle::default();
+    lifecycle.set_pending_rewind("pub", Some(rewind("claude")));
+    let agent = json!({ "id": "a1", "name": "Ada", "provider": "claude", "threadId": "pub" });
+    let result = |text: &str| json!({ "agent": agent, "threadId": "pub", "text": text });
+    let mut ports = Ports { forked: true, provider: "claude".into(), sessions: vec![session("claude")], ..Ports::default() };
+    lifecycle.call(&mut ports, &redactor, "addBackgroundResult", &result("EARLY-1")).unwrap();
+    ports.result_during_start = Some((lifecycle.clone(), result("LATE-7")));
+    let client = json!({ "$client": "c1", "provider": "claude", "turnContext": false, "methods": [] });
+    lifecycle.call(&mut ports, &redactor, "startProviderThread", &json!({ "agent": agent, "client": client, "publicThreadId": "pub" })).unwrap();
+    let handoff = ports.handoff();
+    assert_eq!((handoff.matches("EARLY-1").count(), handoff.matches("LATE-7").count()), (1, 1), "{handoff}");
+    assert_eq!(lifecycle.consume_pending_handoff("new").as_deref(), Some(handoff.as_str()));
 }

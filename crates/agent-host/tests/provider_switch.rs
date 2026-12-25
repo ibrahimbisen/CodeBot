@@ -391,6 +391,48 @@ async fn the_own_process_of_an_agent_ends_when_its_provider_is_signed_out() {
     assert_eq!(world.factory.running(), 0);
 }
 
+/// Before, the own processes of all agents started one after the other, so one that never answered held back the others.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_own_processes_of_two_agents_start_at_the_same_time() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let gate = Arc::new(Semaphore::new(1));
+    let factory = Factory {
+        scripted: codebot_agent_host::providers::drivers::BUILT_IN_PROVIDERS.map(String::from).to_vec(),
+        gated: HashMap::from([("kimi".to_string(), Arc::clone(&gate))]),
+        ..Factory::default()
+    };
+    let world = open(folder.path(), factory, Lookup::default(), Vec::new());
+    let host = &world.host;
+    start_provider(host, "kimi").await;
+    let mut starts = Vec::new();
+    let mut ids = Vec::new();
+    for name in ["one", "two"] {
+        let id = create_agent(host, name).await;
+        let agent = json!({ "id": id, "provider": "kimi", "model": "kimi-k2", "access": "workspace", "workspacePath": folder.path() });
+        let started = host.clone();
+        starts.push(tokio::spawn(async move {
+            started.run(|host| async move { host.providers().ensure_agent_client(&agent).await.map(drop) }).await
+        }));
+        ids.push(id);
+    }
+    wait_until(host, "both own processes", || world.factory.made("kimi") == 3).await;
+    assert!(ids.iter().all(|id| host.providers().runs_on_own_process(id)), "a process that starts counts");
+    let ends = host.clone();
+    let first = ids[0].clone();
+    let end = tokio::spawn(async move { ends.run(move |host| async move { host.providers().stop_agent_process(&first).await }).await });
+    flush(host).await;
+    assert!(!end.is_finished(), "the end of a process waits for its start");
+
+    gate.add_permits(2);
+    for start in starts {
+        within("the start", start).await.unwrap().expect("the agent thread runs").unwrap_or_else(|error| panic!("{}", error.message()));
+    }
+    within("the end", end).await.unwrap().expect("the agent thread runs").unwrap_or_else(|error| panic!("{}", error.message()));
+    assert_eq!(ids.iter().map(|id| host.providers().runs_on_own_process(id)).collect::<Vec<_>>(), [false, true]);
+    assert_eq!(world.factory.running(), 2);
+}
+
 // ---------- 1: a real switch to Kimi through the ACP facade ----------
 
 /// The fake Kimi CLI: the fake ACP agent, copied to `folder` with the run permission (Node runs it).

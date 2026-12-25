@@ -5,14 +5,13 @@
 //! data tools. [`Router::new`] takes the handlers in that order; a caller that adds a tool group puts its handler
 //! where the TypeScript has the group.
 
-use super::zod::{self, Seg};
+use super::zod;
 use super::{HandlerResult, ToolCall, ToolError, failure_text, tool_failure};
 use crate::tool_catalog::{Gate, tool_hidden};
 use serde_json::Value;
 
 const FEATURE_OFF: &str = "This tool is not available because the feature is off. The user can turn it on in Settings > Advanced features.";
 const SENDER_UNKNOWN: &str = "The sending CodeBot agent is unknown.";
-const UNSUPPORTED_PROFILE_FIELDS: &str = "Remove unsupported profile fields.";
 
 /// What the router resolves for a handler before it runs.
 pub struct Ctx<'a> {
@@ -80,11 +79,7 @@ const SIDEBAR_TOOLS: [&str; 5] = [
 pub fn agent_tool_error_message(error: &ToolError) -> String {
     match error {
         ToolError::Failed(message) | ToolError::Other(message) => message.clone(),
-        ToolError::Invalid(issues) => {
-            zod::profile_tool_error_message(issues, &|_path: &[Seg]| {
-                UNSUPPORTED_PROFILE_FIELDS.to_string()
-            })
-        }
+        ToolError::Invalid(issues) => zod::profile_tool_error_message(issues),
     }
 }
 

@@ -244,6 +244,7 @@ impl Inner {
         let number = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         let mut spec = self.spec.clone();
         spec.extras.known_models = Some(self.first.known_models());
+        spec.extras.one_chat = true;
         let process = Arc::new(AcpFacadeRuntimeClient::new(spec).with_sources(self.mcp.clone(), self.history.clone()));
         lock(&self.state).processes.insert(number, Arc::clone(&process));
         let mut unopened = Unopened { inner: Arc::clone(self), number: Some(number) };
@@ -530,6 +531,11 @@ impl RuntimeClient for SessionProcesses {
         self.inner.all().iter().any(|process| process.runs_background_work())
     }
 
+    async fn wakes_after_background_work(&self, thread_id: &str) -> Result<bool, ClientFailure> {
+        let process = self.inner.live(thread_id).unwrap_or_else(|| Arc::clone(&self.inner.first));
+        process.wakes_after_background_work(thread_id).await
+    }
+
     fn mcp_tools_fixed_at_start(&self, external_thread_id: &str) -> bool {
         self.inner.first.mcp_tools_fixed_at_start(external_thread_id)
     }
@@ -665,7 +671,12 @@ mod tests {
         /// One turn: the thread that its tool call came for, and the thread and the state of its end.
         async fn turn(&mut self, thread: &str, text: &str) -> (Option<String>, String, String) {
             let input = json!([{ "type": "text", "text": text, "text_elements": [] }]);
-            self.client.request("turn/start", json!({ "threadId": thread, "input": input }), None).await.unwrap();
+            let params = json!({ "threadId": thread, "input": input, "wakeAfterCommands": true });
+            self.client.request("turn/start", params, None).await.unwrap();
+            self.turn_end().await
+        }
+
+        async fn turn_end(&mut self) -> (Option<String>, String, String) {
             let mut called = None;
             loop {
                 let event = tokio::time::timeout(Duration::from_secs(20), self.events.recv()).await.expect("an event in time").expect("the client runs");
@@ -702,8 +713,14 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn each_chat_of_an_agent_with_one_tool_server_has_a_process_of_its_own() {
+        for flavor in ["mistral", "antigravity"] {
+            each_chat_has_its_own_process(flavor).await;
+        }
+    }
+
+    async fn each_chat_has_its_own_process(flavor: &str) {
         let folder = tempfile::tempdir().unwrap();
-        let Some((spec, log)) = agent(folder.path(), "mistral", "9.9.9") else { return };
+        let Some((spec, log)) = agent(folder.path(), flavor, "9.9.9") else { return };
         let mut app = App::start(client(spec, None, None), folder.path()).await;
         let first = app.chat().await;
         let second = app.chat().await;
@@ -734,6 +751,73 @@ mod tests {
         assert!(app.client.running());
         assert_eq!(app.turn(&chat, "Use the tool.").await, (Some(chat.clone()), chat.clone(), "completed".to_string()));
         assert_eq!(processes_with(&log, "session/load").len(), 1);
+        app.client.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_process_of_a_chat_lives_while_its_command_runs() {
+        let folder = tempfile::tempdir().unwrap();
+        let Some((spec, _)) = agent(folder.path(), "antigravity", "1.5.16") else { return };
+        let mut app = App::start(Arc::new(SessionProcesses::new(spec, None, None, None, Duration::from_millis(50))), folder.path()).await;
+        let chat = app.chat().await;
+        let done = (None, chat.clone(), "completed".to_string());
+        assert_eq!(app.turn(&chat, "please build").await, done);
+        assert!(app.client.wakes_after_background_work(&chat).await.unwrap());
+        assert!(app.client.runs_background_work());
+        assert_eq!(app.turn_end().await, done, "the agent told the end of its command, and no turn showed it");
+        assert!(!app.client.wakes_after_background_work(&chat).await.unwrap());
+        app.client.stop().await;
+        assert!(!app.client.wakes_after_background_work(&chat).await.unwrap());
+    }
+
+    /// The user's MCP servers "mail" and "notes", and what the user hears about them.
+    #[derive(Default)]
+    struct Servers(Mutex<Vec<Value>>);
+
+    impl McpServerSource for Servers {
+        fn usable(&self, _: Option<String>, _: bool) -> super::super::super::BoxFuture<Result<Vec<Value>, String>> {
+            let server = |name: &str| {
+                let config = json!({ "id": name, "name": name, "transport": "http", "enabled": true, "url": "http://127.0.0.1:9/mcp", "headers": [] });
+                json!({ "config": config, "command": "", "args": [], "workingDirectory": "", "url": "http://127.0.0.1:9/mcp", "proxied": false })
+            };
+            Box::pin(std::future::ready(Ok(vec![server("mail"), server("notes")])))
+        }
+
+        fn report_drops(&self, _: &str, drops: &Value) {
+            lock(&self.0).extend(drops.as_array().cloned().unwrap_or_default());
+        }
+
+        fn secret_values(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_chat_goes_on_in_a_new_process_without_a_server_that_the_provider_refuses() {
+        let folder = tempfile::tempdir().unwrap();
+        let Some((mut spec, log)) = agent(folder.path(), "antigravity", "1.5.4") else { return };
+        spec.env.extend([("FAKE_RESUME", "1"), ("FAKE_REFUSED", "mail")].map(|(name, value)| (name.to_string(), value.to_string())));
+        let servers = Arc::new(Servers::default());
+        let mut app = App::start(client(spec, Some(servers.clone()), None), folder.path()).await;
+        let chat = app.chat().await;
+        let before = app.client.processes();
+        let done = (Some(chat.clone()), chat.clone(), "completed".to_string());
+        assert_eq!(app.turn(&chat, "Use the tool.").await, done);
+        assert_eq!(app.turn(&chat, "Use the tool.").await, done);
+        let after = app.client.processes();
+        assert_eq!((before.len(), after.len()), (2, 2), "the old process of the chat did not end: {after:?}");
+        assert_ne!(before, after);
+
+        let lines = std::fs::read_to_string(&log).unwrap();
+        let of = |what: &str| lines.lines().filter_map(|line| line.split_once(' ')).filter(|(_, said)| *said == what).map(|(process, _)| process).collect::<Vec<_>>();
+        let (first, second) = (of("opened with codebot,mail,notes"), of("opened with codebot,notes"));
+        let (first, second) = if first.is_empty() { (of("opened with mail,notes,codebot"), of("opened with notes,codebot")) } else { (first, second) };
+        assert_eq!((first.len(), second.len()), (1, 1), "{lines}");
+        assert_eq!(of("session/prompt"), [first[0], second[0], second[0]], "{lines}");
+        let told = lock(&servers.0).clone();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!((&told[0]["name"], &told[0]["reason"]), (&json!("mail"), &json!("failed_to_start")));
+        assert!(told[0]["detail"].as_str().unwrap().starts_with("Its tool find has an input format"), "{told:?}");
         app.client.stop().await;
     }
 

@@ -6,7 +6,7 @@
 //! (`reconcileUnresolvedDeliveries`); here each is an engine request that the caller waits for, except the read
 //! `hasOrphanedOwnChatDelivery`, which reads the boot state at once
 //! ([`codebot_runtime::host_ports::engines::Engines::boot_read`]): a drain port asks it while the drain request holds
-//! the engine lock that boot recovery shares.
+//! the engine lock that boot recovery shares. A boot request keeps that lock also while it waits for a port.
 //!
 //! Owner: AGENT-ENGINES.
 use super::workspace::session_working_folder;
@@ -20,8 +20,7 @@ use std::sync::Arc;
 /// One `runtime:boot.<method>` request.
 async fn request(host: &Arc<AgentHost>, method: &str, params: Value) -> AgentResult<Value> {
     start_engines(host).await?;
-    // The boot engine holds the agent engine, as a drain request does (see `drain::ask`).
-    let _engine = super::drain::agent_engine_busy(host);
+    let _engine = super::drain::boot_runs(host);
     let reply = host
         .engine_call(&format!("runtime:boot.{method}"), params)
         .await

@@ -80,6 +80,23 @@ pub trait TurnPorts {
     /// One call to a dependency. `name` is `dep.method`; `args` are the JSON of the TS arguments (clients as
     /// `{"$client": id}`, snapshots as their JSON). The answer is the JSON of the TS return value (`null` for none).
     fn call(&mut self, name: &str, args: &[Value]) -> PortResult;
+    /// [`TurnPorts::call`] of a dependency that the TS awaits: when the answer is not there at once, the ports run
+    /// `on_wait` before they wait, so that the caller lets other operations of its engine run meanwhile. Ports that
+    /// answer at once never run it.
+    fn call_waiting(&mut self, name: &str, args: &[Value], on_wait: &mut dyn FnMut()) -> PortResult {
+        let _ = on_wait;
+        self.call(name, args)
+    }
+    /// A call whose answer the loop does not need: a fork of the TS, or the last wait of a turn. The app goes on with it
+    /// alone, because the loop runs the events of all agents one after the other. A recording sees a plain call.
+    fn call_forked(&mut self, name: &str, args: &[Value]) {
+        let _ = self.call(name, args);
+    }
+    /// Runs `wait`, which blocks until another operation of the engine ended. Ports that hold the engine give it back
+    /// meanwhile.
+    fn wait_for_others(&mut self, wait: &mut dyn FnMut()) {
+        wait();
+    }
     /// Store the working copy of a conversation snapshot after the loop edited it. Not a TS call.
     fn put_snapshot(&mut self, agent_id: &str, thread_id: &str, snapshot: &Value);
     /// The cached snapshot as it is now, without a TS call: the finish check reads it again when the completion goes

@@ -1,8 +1,6 @@
 //! The failures of the Antigravity CLI (Gemini), from `src/backend/acp-flavor-antigravity.ts`. The CLI sends most of
 //! them as a normal answer (`sdkHarness`), some as request errors (`turnFailure`), and writes the cause of others only
-//! in its log.
-//!
-//! Not here: `refusedMcpTools` (the MCP server whose tool Google refused) and the new try without a failed MCP server.
+//! in its log. The new try without an MCP server that stops the turn is in `acp_facade/left_out.rs`.
 
 use crate::acp_config::js_trim;
 use crate::acp_flavor::{FlavorError, text};
@@ -41,6 +39,9 @@ macro_rules! patterns {
         })*
     };
 }
+
+pub(crate) mod approved_edits;
+mod refused_tools;
 
 patterns! {
     quota_chunk(false) = r"^\s*(?:⚠ )?Usage Limit Reached\n\n([\s\S]*)$";
@@ -247,6 +248,18 @@ pub fn mcp_load_failure(answer: &str) -> Option<(String, String)> {
     let given = captures.get(2).map(|reason| reason.as_str()).filter(|reason| !reason.is_empty());
     let reason = given.map_or_else(|| without(server_advice(), captures.get(0).map_or("", |all| all.as_str())), str::to_string);
     Some((name, js_trim(&spaces().replace_all(&reason, " ")).to_string()))
+}
+
+/// `antigravityOwnMcpServerNames(cwd, argv)`: the MCP servers of the Gemini home and of the workspace, which the CLI loads
+/// itself.
+pub fn own_mcp_server_names(home: Option<&Path>, cwd: &str) -> Vec<String> {
+    let in_home = home.map(|home| home.join("config").join("mcp_config.json"));
+    let files = in_home.into_iter().chain([Path::new(cwd).join(".agents").join("mcp_config.json")]);
+    files
+        .filter_map(|file| serde_json::from_slice::<serde_json::Value>(&std::fs::read(file).ok()?).ok())
+        .filter_map(|settings| Some(settings.get("mcpServers")?.as_object()?.keys().cloned().collect::<Vec<_>>()))
+        .flatten()
+        .collect()
 }
 
 /// `textToolCall.starts`: `message` starts like a tool call that the model writes as text, or can still become one.

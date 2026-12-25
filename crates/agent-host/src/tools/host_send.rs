@@ -211,7 +211,7 @@ impl HostEnv {
         let host = &self.host;
         let starting = || host.mailbox().with(|mailbox| mailbox.starting_delivery_for_agent(agent_id, Some(None)));
         if starting().map_err(failed)?.is_some() {
-            if let Some(drained) = crate::engine_routes::drain::task_for(host) {
+            if let Some(drained) = crate::engine_routes::drain::task_for(host, Some(agent_id)) {
                 drained.await;
             }
         }
@@ -403,13 +403,8 @@ impl HostEnv {
             .map_err(AgentError::from)?;
         let snapshot = host
             .conversation()
-            .with(host, |runtime| {
-                runtime.active_snapshots().into_iter().find(|(id, snapshot)| {
-                    id == agent_id && codebot_runtime::snapshot_cache::active_turn_id(snapshot) == Some(turn_id)
-                })
-            })
-            .map_err(AgentError::new)?
-            .map(|(_, snapshot)| snapshot);
+            .with(host, |runtime| runtime.head_with_turn(agent_id, turn_id))
+            .map_err(AgentError::new)?;
         let Some(snapshot) = snapshot else { return Ok(false) };
         let deliveries = host.mailbox().with(|mailbox| mailbox.find_deliveries_by_turn(agent_id, turn_id))?;
         if !owned_by(&deliveries, caller) {

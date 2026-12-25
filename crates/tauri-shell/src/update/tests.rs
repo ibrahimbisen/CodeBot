@@ -817,6 +817,100 @@ async fn auto_install_waits_a_random_spread_and_a_cancel_declines_the_version() 
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_required_update_is_downloaded_and_installed_when_no_work_runs() {
+    let rig = rig(manual());
+    *rig.host.random.lock().unwrap() = 0.9;
+    rig.host.work(&["agent:a"]);
+    rig.updates.start(true);
+    rig.fake.found(Some("1.1.0"));
+    rig.updates.set_required_version(Some("1.0.5".into()));
+    assert_eq!(serde_json::to_value(rig.updates.status()).unwrap()["requiredVersion"], json!("1.0.5"));
+    assert_eq!(rig.host.statuses.lock().unwrap()[0].required_version.as_deref(), Some("1.0.5"));
+    wait_until("waiting", || {
+        rig.updates.status().scheduled_restart.is_some_and(|restart| restart.waiting_for == ["agent:a"])
+    })
+    .await;
+    assert_eq!(rig.fake.state().download_calls, 1);
+    assert_eq!(rig.fake.state().install_calls, 0);
+    rig.host.work(&[]);
+    wait_until("installed", || rig.fake.state().install_calls == 1).await;
+    assert_eq!(rig.updates.status().required_version.as_deref(), Some("1.0.5"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_update_that_is_no_longer_required_waits_for_the_person_again() {
+    let rig = rig(manual());
+    rig.host.work(&["agent:a"]);
+    ready(&rig, "1.1.0").await;
+    assert!(rig.updates.status().scheduled_restart.is_none());
+    rig.updates.set_required_version(Some("1.0.5".into()));
+    wait_until("scheduled", || rig.updates.status().scheduled_restart.is_some()).await;
+    rig.updates.set_required_version(None);
+    let status = rig.updates.status();
+    assert!(status.scheduled_restart.is_none());
+    assert!(serde_json::to_value(&status).unwrap().get("requiredVersion").is_none());
+    rig.host.work(&[]);
+    tokio::time::sleep(Duration::from_secs(60 * 60)).await;
+    assert_eq!((rig.updates.status().phase, rig.fake.state().install_calls), (Phase::Ready, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_required_version_without_an_update_server_only_shows() {
+    let rig = rig(manual());
+    rig.updates.start(false);
+    rig.updates.set_required_version(Some("1.0.5".into()));
+    settle().await;
+    let status = rig.updates.status();
+    assert_eq!((status.phase, status.required_version.as_deref()), (Phase::Unsupported, Some("1.0.5")));
+    assert_eq!(rig.fake.state().check_calls, 0);
+}
+
+/// Answers one request after the other; returns the folder's address and the requested paths.
+fn minimum_version_server(answers: Vec<(&'static str, &'static str)>) -> (String, Arc<Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let folder = format!("http://127.0.0.1:{}/codebot/?key=1", listener.local_addr().unwrap().port());
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let paths = Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for (status, body) in answers {
+            let Ok((mut stream, _)) = listener.accept() else { return };
+            let mut request = [0u8; 4096];
+            let read = stream.read(&mut request).unwrap_or(0);
+            let line = String::from_utf8_lossy(&request[..read]).lines().next().unwrap_or("").to_owned();
+            paths.lock().unwrap().push(line.split(' ').nth(1).unwrap_or("").to_owned());
+            let length = body.len();
+            let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
+        }
+    });
+    (folder, asked)
+}
+
+#[tokio::test]
+async fn the_minimum_version_of_the_update_server_is_followed() {
+    use crate::features::{required_update, update_feed::UpdateFeed};
+    let rig = rig(manual());
+    let (folder, asked) = minimum_version_server(vec![
+        ("404 Not Found", "no"),
+        ("200 OK", r#"{ "desktop": "1.0.0", "host": "2.0.0" }"#),
+        ("200 OK", r#"{ "desktop": "1.0.1" }"#),
+        ("503 Service Unavailable", "later"),
+        ("200 OK", r#"{ "desktop": "1.2.0" }"#),
+        ("200 OK", "<html>not that file</html>"),
+        ("200 OK", r#"{ "desktop": "1.0.1" }"#),
+    ]);
+    let feed = UpdateFeed::load(rig.dir.path().join("feed.json"), Some(folder), None);
+    for expected in [None, None, Some("1.0.1"), Some("1.0.1"), Some("1.2.0"), None, Some("1.0.1")] {
+        required_update::check(&feed, &rig.updates).await;
+        assert_eq!(rig.updates.status().required_version.as_deref(), expected);
+    }
+    assert_eq!(asked.lock().unwrap().as_slice(), ["/codebot/codebot-minimum-version.json?key=1"; 7]);
+    let without_server = UpdateFeed::load(rig.dir.path().join("feed.json"), None, None);
+    required_update::check(&without_server, &rig.updates).await;
+    assert_eq!(rig.updates.status().required_version, None);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_member_request_checks_downloads_and_restarts_now_without_waiting_for_work() {
     let rig = rig(manual());
     rig.updates.start(true);

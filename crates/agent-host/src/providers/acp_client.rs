@@ -124,6 +124,8 @@ pub struct SpecExtras {
     pub refused_start: Option<String>,
     /// The models that the first process of this agent listed ([`session_processes`]).
     pub known_models: Option<Vec<codebot_providers::acp_config::AcpModel>>,
+    /// The process serves one chat ([`session_processes`]).
+    pub one_chat: bool,
     /// `readRateLimits` of Cursor (`readCursorUsage`).
     pub cursor: Option<CursorAccount>,
     /// `savedKeyRefusedMessage`.
@@ -1124,6 +1126,7 @@ impl AcpFacadeRuntimeClient {
             encodes_model_ids: spec.extras.encodes_model_ids,
             signed_out_when_only_method: spec.extras.signed_out_when_only_method.clone(),
             known_models: spec.extras.known_models.clone(),
+            one_chat: spec.extras.one_chat,
             opencode: spec.extras.opencode.as_ref().map(|opencode| {
                 codebot_providers::opencode_usage::OpenCodeAccount::new(
                     (opencode.agent_environment)().into_iter().collect(),
@@ -1605,6 +1608,10 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
 
     fn runs_background_work(&self) -> bool {
         self.facade().is_some_and(|facade| facade.runs_background_work())
+    }
+
+    async fn wakes_after_background_work(&self, thread_id: &str) -> Result<bool, ClientFailure> {
+        Ok(self.facade().is_some_and(|facade| facade.wakes_after_background_work(thread_id)))
     }
 
     fn mcp_tools_fixed_at_start(&self, _external_thread_id: &str) -> bool {

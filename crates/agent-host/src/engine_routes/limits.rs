@@ -579,10 +579,10 @@ pub(super) fn install(host: &Arc<AgentHost>) {
         };
         let agent_id = agent(request);
         let queued_runs = texts(request.arg(1));
-        Answer::Later(Box::pin(drain::in_drain_answer(async move {
+        Answer::Later(Box::pin(async move {
             start_requested_new_chat(&host, &agent_id, &queued_runs).await;
             Ok(Value::Null)
-        })))
+        }))
     });
     host.usage_limits().set_held(Arc::new(held));
     host.usage_limits().set_released(Arc::new(released));
@@ -617,8 +617,7 @@ enum ClearOutcome {
     Busy,
 }
 
-/// `clearAgentContext(agentId, queuedRuns)` (AGENT-STORE's `lifecycle::context`). It ends the plan continuation
-/// through the drain queue: from inside a drain request that request is sent after it (see `drain::ask`).
+/// `clearAgentContext(agentId, queuedRuns)` (AGENT-STORE's `lifecycle::context`).
 async fn clear_agent_context(host: &Arc<AgentHost>, agent_id: &str, queued_runs: &[String]) -> AgentResult<ClearOutcome> {
     match Box::pin(crate::lifecycle::context::clear_agent_context(host, agent_id, queued_runs)).await {
         Ok(()) => Ok(ClearOutcome::Cleared),

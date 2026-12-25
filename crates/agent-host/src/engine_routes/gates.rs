@@ -15,7 +15,9 @@
 //!
 //! Owner: AGENT-ENGINES.
 use super::thread_ports;
+use crate::error::AgentError;
 use crate::host::AgentHost;
+use crate::ports::Answer;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
@@ -60,10 +62,20 @@ pub(super) fn register_ports(host: &Arc<AgentHost>) {
         Ok(json!(host.lifecycle().profile_may_drain(agent_id) && !crate::access_end::holds_queue(host, agent_id)))
     }));
     let id_of = |request: &crate::ports::PortRequest<'_>| request.arg(0)["delivery"]["id"].as_str().unwrap_or_default().to_string();
-    ports.answer("drain", "channels.prepare", super::port_now(&weak, move |host, request| {
+    let channels = weak.clone();
+    ports.answer_async("drain", "channels.prepare", move |request| {
+        use crate::channels::{delivery, summaries};
+        let Some(host) = channels.upgrade() else { return Answer::Now(Err(AgentError::text("error.app.notReady").message)) };
         let id = id_of(request);
-        crate::channels::delivery::prepare(host, &id).map_err(|e| e.message)
-    }));
+        let prepare = |host: &Arc<AgentHost>, id: &str| delivery::prepare(host, id).map_err(|e| e.message);
+        match delivery::waits_for_summary(&host, &id) {
+            None => Answer::Now(prepare(&host, &id)),
+            Some((channel_id, characters)) => Answer::Later(Box::pin(async move {
+                summaries::for_packet(&host, &channel_id, characters).await;
+                prepare(&host, &id)
+            })),
+        }
+    });
     ports.answer("drain", "channels.accepted", super::port_now(&weak, |host, request| {
         let id = request.arg(0).as_str().unwrap_or_default().to_string();
         let session = request.arg(1).as_str().unwrap_or_default().to_string();

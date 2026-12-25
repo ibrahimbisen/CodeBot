@@ -352,7 +352,7 @@ pub async fn set_provider_account_pool(
     on_agent_thread(host, move |host| async move {
         let runtime = host.providers();
         runtime.set_provider_account_pool(&provider, enabled, &left_out, order.as_deref())?;
-        super::failover::refresh_pool_in_use(&host, &provider);
+        super::failover::pool_changed(&host, &provider, enabled);
         Ok(runtime.status())
     })
     .await
