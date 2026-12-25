@@ -73,8 +73,8 @@
   started the app again.
 - A provider that needs longer than 30 seconds to start, or to open a long chat, gets the time. Before,
   CodeBot stopped it.
-- Each chat of Mistral and of older versions of Hermes has its own process, so the chats do not disturb each
-  other.
+- Each chat of Gemini, Mistral and older versions of Hermes has its own process, so the chats do not disturb
+  each other.
 - A chat stays open while a subagent of OpenCode works in the background.
 - Cursor gets the tools of CodeBot also in a project where they were switched off in Cursor.
 - The chat says when an MCP server did not start for an ACP provider.
@@ -100,7 +100,6 @@
 - A search hit in your own message is readable. Before, the word was a black box.
 - When you send a message while an old part of the chat is open, the chat goes to the newest messages. Before,
   the answer showed above your question, right after the old messages.
-- "Rewind to here" is there after a search in the newest part of a chat.
 - The search in a chat works while the agent answers. Before, it showed 0/0 until the answer was complete.
 - When the sign-in of one of your AI accounts ends during a task, the task goes on with the next account.
 - OpenCode gets more time when it still loads. Before, you had to connect it again.
@@ -258,3 +257,8 @@
   deleted. Before, these entries stayed.
 - In a long group chat, the agents get a summary of the older messages that do not fit into their task. A small
   model writes it after an answer, so agents seldom wait for it. Before, they got only the newest messages.
+- A chat with Gemini goes on when an MCP server does not start, or when Google refuses one of its tools: Gemini
+  works without this server, and CodeBot tells you which one it is. Before, each message failed.
+- When Gemini loses a message, CodeBot sends it one more time after 3 minutes. Before, the chat showed "working"
+  for 15 minutes and then an error.
+- A file change of Gemini that you allowed no longer shows as failed when Gemini made it.

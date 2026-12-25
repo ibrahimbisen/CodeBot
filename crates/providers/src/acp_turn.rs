@@ -8,7 +8,7 @@
 //! Subagent cards (`#foldSubagentTool`, `endSubagentTurn`) go through the client's [`SubagentHook`].
 //! The failures that Gemini sends as answers (`sdkHarness`) are in [`crate::acp_gemini`]. The caller does steering, the
 //! watch of background tasks and the end of the agent process. The pictures and videos of Grok (`mediaTools`) are in
-//! [`crate::grok_media`]. Not here: wake and echo turns and approved edit sweeps.
+//! [`crate::grok_media`]. Not here: wake and echo turns.
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -20,6 +20,7 @@ use crate::acp_flavor::{
     Flavor, FlavorError, ReplyEvent, RequestError, RetryNotice, empty_answer_failure, flavor_flag, flavor_regex, flavor_value,
     model_retry_text, prompt_usage, retry_update, text, turn_failure,
 };
+use crate::acp_gemini::approved_edits::{self, ApprovedEdits};
 use crate::acp_gemini::{self, Failure, TurnFacts};
 use crate::acp_slash::decode_acp_available_commands;
 use crate::acp_subagents::{SubagentHook, ToolCall};
@@ -170,6 +171,7 @@ pub struct TurnMapper {
     account_page: Option<String>,
     session_lost: bool,
     failed_server: Option<(String, String)>,
+    approved_edits: ApprovedEdits,
 }
 
 impl TurnMapper {
@@ -228,6 +230,7 @@ impl TurnMapper {
             account_page: None,
             session_lost: false,
             failed_server: None,
+            approved_edits: ApprovedEdits::default(),
         }
     }
 
@@ -254,6 +257,33 @@ impl TurnMapper {
     /// The MCP server that did not start in the agent, with the reason.
     pub fn take_failed_server(&mut self) -> Option<(String, String)> {
         self.failed_server.take()
+    }
+
+    /// The text and the facts of an answer that is only a failure, when the agent did nothing before it.
+    pub fn only_failure(&self, response: &Value) -> Option<(String, TurnFacts)> {
+        let ended = response.get("stopReason").and_then(Value::as_str) == Some("end_turn");
+        let nothing_done = self.failure_at == Some(0) && !self.thought_started && self.tool_names.is_empty();
+        if !ended || !nothing_done || self.stopped || self.completing {
+            return None;
+        }
+        Some((self.text.clone(), self.gemini.clone()?))
+    }
+
+    /// The prompt goes out again: nothing of the answer before it stays.
+    pub fn forget_answer(&mut self) {
+        self.text.clear();
+        self.failure_at = None;
+        self.tool_text_at = None;
+        self.received_output = false;
+        self.text_message_id = None;
+        self.text_message_start = 0;
+        self.message_chunks = 0;
+        self.last_chunk_at = None;
+    }
+
+    /// A prompt goes out: the agent did not answer it yet.
+    pub fn await_answer(&mut self) {
+        self.answered = false;
     }
 
     /// The end of this turn is a failure that the check of the Google account can explain.
@@ -906,7 +936,8 @@ impl TurnMapper {
             .unwrap_or_else(|| "other".into());
         Self::remember(&mut self.tool_kinds, &id, &tool_kind);
         let prior = self.tool_items.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone());
-        let reported = non_null(update.get("status")).and_then(Value::as_str).map(str::to_string);
+        let made = self.allowed_edit_made(update, kind, &id, &tool_kind);
+        let reported = if made { Some("completed") } else { non_null(update.get("status")).and_then(Value::as_str) }.map(str::to_string);
         let status = reported.clone().or_else(|| prior.as_ref().and_then(|p| p.get("status")).and_then(Value::as_str).map(str::to_string));
         let mut item = prior.clone().unwrap_or_default();
         item.insert("id".into(), json!(id));
@@ -921,7 +952,7 @@ impl TurnMapper {
             Some(v) => item.insert("arguments".into(), v),
             None => item.remove("arguments"),
         };
-        match non_null(update.get("rawOutput")).cloned().or_else(|| prior_value("result")) {
+        match non_null(update.get("rawOutput")).filter(|_| !made).cloned().or_else(|| prior_value("result")) {
             Some(v) => item.insert("result".into(), v),
             None => item.remove("result"),
         };
@@ -979,6 +1010,34 @@ impl TurnMapper {
             self.tool_locations.retain(|(k, _)| *k != id);
             self.media_kinds.retain(|(k, _)| *k != id);
             self.count_repeated_failure(if reported.as_deref() == Some("failed") { Some(&item) } else { None });
+        }
+    }
+
+    /// `#isApprovedEditSweep`: the agent says that this change failed, but it made it under another id.
+    fn allowed_edit_made(&mut self, update: &Value, kind: &str, id: &str, tool_kind: &str) -> bool {
+        if self.gemini.is_none() {
+            return false;
+        }
+        let status = update.get("status").and_then(Value::as_str);
+        if kind == "tool_call" && tool_kind == "edit" && status != Some("pending") {
+            let files = approved_edits::files(update.get("locations"), &[update.get("rawInput")]);
+            self.approved_edits.started(id, &files);
+        }
+        if status == Some("completed") {
+            self.approved_edits.completed(id);
+        }
+        status == Some("failed") && self.approved_edits.was_made(id, update.get("rawOutput"))
+    }
+
+    /// The person allowed this tool call.
+    pub fn call_allowed(&mut self, call: &Value) {
+        let id = call.get("toolCallId").and_then(Value::as_str).unwrap_or("");
+        let known = self.tool_facts(id);
+        let kind = call.get("kind").and_then(Value::as_str).or(known.kind.as_deref());
+        if self.gemini.is_some() && kind == Some("edit") {
+            let locations = non_null(call.get("locations")).or(known.locations.as_ref());
+            let files = approved_edits::files(locations, &[call.get("rawInput"), known.raw_input.as_ref()]);
+            self.approved_edits.allowed(id, files);
         }
     }
 
