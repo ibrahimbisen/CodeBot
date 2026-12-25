@@ -37,7 +37,6 @@ mod dialogs;
 mod drops;
 // The shell's effects for the core's channel groups: links, clipboard, dialogs (`codebot_app_services::ShellEffects`).
 mod effects;
-mod event_changes;
 // SHELL-FEAT: the OS features of the Electron main process (menus, tray, links, window place, quit, permissions).
 mod features;
 mod host_update;

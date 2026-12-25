@@ -19,12 +19,11 @@ import {
   agentMessagesEqual,
   collectThreadMessageMatches,
   formatMessageTime,
-  keptAgentMessages,
   retainThinkingMessages,
   toAgentMessage,
   toAgentMessages,
 } from "../../app-message-projection";
-import { createStoredMessage, isStoredFrom, setStoredSource, updateStored } from "../../app-stored-values";
+import { createStoredMessage, updateStored } from "../../app-stored-values";
 import { rendererPerfCount } from "../../perf-count";
 import { usePlatform } from "../../platform";
 import { createScopeGuard } from "../../scope-lifetime";
@@ -680,11 +679,7 @@ const Conversation = createSimpleContext({
           snapshot.messages.length >= CONVERSATION_SNAPSHOT_MESSAGE_LIMIT || conversation.page?.hasOlder === true;
         if (!capped && conversation.windowMode === "around") setWindowMode(conversation, "latest");
         const previousById = new Map(previous.map((message) => [message.id, message]));
-        const allMappedMessages = toAgentMessages(
-          sourceMessages,
-          snapshot.agentId,
-          keptAgentMessages(snapshot.agentId),
-        );
+        const allMappedMessages = toAgentMessages(sourceMessages, snapshot.agentId);
         const mappedMessages = retainThinkingMessages(
           previous,
           windowedSnapshotMessages(previous, allMappedMessages, { mode: windowMode, capped }),
@@ -692,11 +687,10 @@ const Conversation = createSimpleContext({
         );
         const next = mappedMessages.map((mapped) => {
           const existing = previousById.get(mapped.id);
-          const shown = existing ?? createStoredMessage({ ...mapped, animate: !initialLoad });
-          if (existing && !isStoredFrom(existing, mapped) && !agentMessagesEqual(existing, mapped))
+          if (!existing) return createStoredMessage({ ...mapped, animate: !initialLoad });
+          if (!agentMessagesEqual(existing, mapped))
             updateStored(existing, existing.animate === undefined ? mapped : { ...mapped, animate: existing.animate });
-          setStoredSource(shown, mapped);
-          return shown;
+          return existing;
         });
         if (previous.length === next.length && previous.every((message, index) => message === next[index])) {
           return;

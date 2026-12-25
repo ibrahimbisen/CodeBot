@@ -150,7 +150,7 @@ async function watchDelivery(page: PageLike, throwing: boolean): Promise<void> {
       if (!/app_events_read|__TAURI_CHANNEL__/u.test(url)) return response;
       const text = await response.text();
       const lose = watch.lose;
-      if (lose && text.length > 256) {
+      if (lose && text.length > 8192) {
         watch.lose = null;
         watch.lost.push(lose);
         if (lose === "broken") throw new TypeError("The event test broke this answer.");

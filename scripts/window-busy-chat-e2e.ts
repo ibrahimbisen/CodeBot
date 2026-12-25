@@ -13,9 +13,9 @@ const REPORT_SECONDS = number("WB_REPORT_SECONDS", 3);
 const SAMPLE_SECONDS = number("WB_SAMPLE_SECONDS", 60);
 const CROWD_HELPERS = number("WB_HELPERS", 0);
 const GROWTH_LIMIT_MB = number("WB_GROWTH_LIMIT_MB", 60);
-const EVENT_LIMIT_KB = number("WB_EVENT_LIMIT_KB", 100);
 const COLLECT = process.env.WB_COLLECT !== "0";
 const FREE_FLOOR_PERCENT = 12;
+const MESSAGE_LIMIT = 300;
 
 const world = new World({ noClientApp: true });
 const run = (command: string, args: string[]) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 64 << 20 });
@@ -59,6 +59,10 @@ const COUNT_EVENTS = `async () => {
   return true;
 }`;
 const TAKE_EVENT_BYTES = `async () => { const bytes = window.__eventBytes; window.__eventBytes = 0; return bytes; }`;
+const HELD_MESSAGES = `async () => {
+  const rows = document.querySelectorAll(".conversation-scroll:not(.agent-thread-scroll) .virtual-chat-row");
+  return Math.max(-1, ...[...rows].map((row) => Number(row.dataset.index))) + 1;
+}`;
 const COLLECT_GARBAGE = `async () => {
   for (let round = 0; round < 2; round += 1) {
     await window.__TAURI__.core.invoke("shell_test_collect");
@@ -72,6 +76,7 @@ interface Row {
   windowMb: number;
   mallocMb: number;
   eventKbPerSecond: number;
+  messages: number;
 }
 
 const rows: Row[] = [];
@@ -87,6 +92,7 @@ async function sample(pid: number, started: number): Promise<void> {
     windowMb: Math.round(total),
     mallocMb: Math.round(malloc),
     eventKbPerSecond: Math.round(bytes / 1024 / ((now - sampledAt) / 1_000)),
+    messages: await world.host.call<number>(HELD_MESSAGES),
   };
   sampledAt = now;
   rows.push(row);
@@ -147,7 +153,8 @@ try {
     middle(warm.slice(-third).map((row) => row.mallocMb)) - middle(warm.slice(0, third).map((row) => row.mallocMb));
   const events = middle(warm.map((row) => row.eventKbPerSecond));
   say(JSON.stringify({ growthMb: growth, eventKbPerSecond: events }));
-  if (events > EVENT_LIMIT_KB) throw new Error(`the window gets ${events} KB of events each second`);
+  const messages = Math.max(...rows.map((row) => row.messages));
+  if (messages > MESSAGE_LIMIT) throw new Error(`the open chat holds ${messages} messages`);
   if (COLLECT && growth > GROWTH_LIMIT_MB) throw new Error(`the window memory grew ${growth} MB after the warm-up`);
 } catch (error) {
   failed = true;

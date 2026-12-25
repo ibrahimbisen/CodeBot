@@ -5,7 +5,6 @@ type StoredValue = AgentProfile | AgentMessage;
 type StoredSetter = (value: StoredValue) => void;
 
 const storeSetters = new WeakMap<object, StoredSetter>();
-const storedSources = new WeakMap<object, AgentMessage>();
 
 function isAgentProfile(value: StoredValue): value is AgentProfile {
   return "avatarSeed" in value;
@@ -45,14 +44,5 @@ export function createStoredMessage(value: AgentMessage): AgentMessage {
 }
 
 export function updateStored(store: StoredValue, value: StoredValue): void {
-  storedSources.delete(store);
   storeSetters.get(store)?.(value);
-}
-
-export function isStoredFrom(store: AgentMessage, source: AgentMessage): boolean {
-  return storedSources.get(store) === source;
-}
-
-export function setStoredSource(store: AgentMessage, source: AgentMessage): void {
-  storedSources.set(store, source);
 }
