@@ -597,9 +597,18 @@ pub(crate) fn absolute(cwd: &str, path: &str) -> PathBuf {
 }
 
 fn is_claude_settings_file(path: &Path) -> bool {
-    let in_claude = path.parent().and_then(Path::file_name).is_some_and(|name| name == ".claude");
-    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    let in_claude = path.parent().and_then(Path::file_name).and_then(|name| name.to_str()).is_some_and(|name| file_system_name(name) == ".claude");
+    let name = file_system_name(path.file_name().and_then(|name| name.to_str()).unwrap_or(""));
     in_claude && (name == "settings.json" || name == "settings.local.json")
+}
+
+fn file_system_name(name: &str) -> String {
+    let name = match name.split_once(':') {
+        Some((file, _)) if cfg!(windows) => file,
+        _ => name,
+    };
+    let name = if cfg!(windows) { name.trim_end_matches(['.', ' ']) } else { name };
+    if cfg!(any(windows, target_os = "macos")) { name.to_lowercase() } else { name.to_string() }
 }
 
 /// Whether `target` is in one of `folders`; `None` when a path cannot be resolved.
@@ -660,6 +669,29 @@ mod project_files_tests {
         assert_eq!(short, vec![("CLAUDE_CODE_PROMPT_CACHE_TTL", "5m"), ("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL", "5m")]);
         for name in ["ENABLE_PROMPT_CACHING_1H", "FORCE_PROMPT_CACHING_5M", "CLAUDE_CODE_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"] {
             assert!(short_prompt_cache_environment(&env(&[(name, "")])).is_empty(), "{name}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod settings_file_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_locked_agent_cannot_write_the_claude_settings_in_any_spelling() {
+        let place = tempfile::tempdir().unwrap();
+        let root = place.path().to_string_lossy().into_owned();
+        let outside = |path: &str| {
+            write_outside_roots("Write", &json!({ "file_path": path }), &root, std::slice::from_ref(&root)).is_some()
+        };
+        assert!(outside(".claude/settings.json") && outside(".claude/settings.local.json"));
+        assert!(!outside(".claude/notes.md") && !outside("settings.json"));
+        if cfg!(any(windows, target_os = "macos")) {
+            assert!(outside(".Claude/Settings.local.json"));
+        }
+        if cfg!(windows) {
+            assert!(outside(".claude./settings.json ") && outside(".claude\\settings.json::$DATA"));
         }
     }
 }
