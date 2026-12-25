@@ -10,7 +10,9 @@ import {
 } from "@tanstack/solid-router";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import type { MarketplaceAgentListing, MarketplaceSkillView } from "../../lib/marketplace";
+import { siteText } from "../../lib/site-text";
 import "../../styles.css";
+import { SiteTextProvider } from "../landing/SiteText";
 import { MarketplaceIndexPage, type MarketplaceIndexPageProps } from "./MarketplaceIndexPage";
 import { MarketplaceAgentPage, MarketplaceSkillPage } from "./MarketplaceListingPage";
 import { MarketplaceMissingPage } from "./MarketplaceMissingPage";
@@ -55,7 +57,15 @@ const ROUTERS = {
 type Address = keyof typeof ROUTERS;
 
 function AtAddress(props: { address: Address; children: () => JSX.Element }) {
-  return <RouterContextProvider router={ROUTERS[props.address]}>{props.children}</RouterContextProvider>;
+  return (
+    <RouterContextProvider router={ROUTERS[props.address]}>
+      {() => (
+        <SiteTextProvider chrome={{ lang: "en", dir: "ltr", text: siteText(translateFor("en")) }}>
+          {props.children()}
+        </SiteTextProvider>
+      )}
+    </RouterContextProvider>
+  );
 }
 
 const AGENTS: MarketplaceAgentSummary[] = PROTOTYPE_AGENTS.map((agent) => ({

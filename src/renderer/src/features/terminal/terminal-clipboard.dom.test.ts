@@ -30,7 +30,21 @@ function fakeClipboard(): void {
 afterEach(() => {
   written.mockClear();
   delete window.__codebotTerminalPaste;
+  delete window.__codebotClipboardFiles;
 });
+
+async function pasted(platform: string, types: string[], text: string, files: string[]): Promise<string[]> {
+  window.__codebotClipboardFiles = async () => files;
+  const term = terminal();
+  const host = document.createElement("div");
+  const disconnect = connectClipboard(term as unknown as Terminal, host, platform);
+  const event = new Event("paste", { cancelable: true });
+  Object.defineProperty(event, "clipboardData", { value: { getData: () => text, types } });
+  host.dispatchEvent(event);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  disconnect();
+  return term.pasted;
+}
 
 describe("copy and paste keys", () => {
   it("copies with Ctrl+C only when text is selected", () => {
@@ -81,6 +95,25 @@ describe("copied and pasted text", () => {
   it("quotes paths for the shell", () => {
     expect(quotedPaths(["/tmp/a.txt", "/tmp/it's ü.png"], "darwin")).toBe("/tmp/a.txt '/tmp/it'\\''s ü.png' ");
     expect(quotedPaths(["C:\\a\\b.txt", "C:\\My Files\\c"], "win32")).toBe('C:\\a\\b.txt "C:\\My Files\\c" ');
+  });
+
+  it("never gives a Windows shell a path that could run", () => {
+    expect(quotedPaths(["C:\\a,b", "C:\\$Recycle.Bin\\x", "C:\\$(calc).txt"], "win32")).toBe(
+      '"C:\\a,b" "C:\\$Recycle.Bin\\x" \'C:\\$(calc).txt\' ',
+    );
+    expect(quotedPaths(["C:\\x” & calc.txt", "C:\\`a'b"], "win32")).toBe("");
+  });
+
+  it("quotes for fish as for bash, and leaves out a name with a control character", () => {
+    expect(quotedPaths(["/tmp/a\\';id"], "linux")).toBe("'/tmp/a'\\\\''\\'';id' ");
+    expect(quotedPaths(["/tmp/a\nid", "/tmp/b\u001b[201~"], "linux")).toBe("");
+  });
+
+  it("pastes the paths of copied files on Windows and Linux, and else the text", async () => {
+    expect(await pasted("win32", ["Files"], "", ["C:\\My Files\\a.png"])).toEqual(['"C:\\My Files\\a.png" ']);
+    expect(await pasted("linux", ["text/plain"], "/tmp/my file", ["/tmp/my file"])).toEqual(["'/tmp/my file' "]);
+    expect(await pasted("linux", ["text/plain"], "/usr/bin/env -i", [])).toEqual(["/usr/bin/env -i"]);
+    expect(await pasted("win32", ["text/plain", "Files"], "a\tb", [])).toEqual(["a\tb"]);
   });
 
   it("takes an escape out of a paste, so the text cannot end the bracketed paste", () => {

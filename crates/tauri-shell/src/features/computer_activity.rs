@@ -73,7 +73,7 @@ async fn check(app: &AppHandle, reports: &mut Reports) {
     if servers.is_empty() {
         return;
     }
-    let Ok(Ok(seconds)) = tokio::task::spawn_blocking(codebot_os::idle::idle_seconds).await else { return };
+    let Ok(Ok(seconds)) = tokio::task::spawn_blocking(codebot_os::idle::presence_seconds).await else { return };
     let idle = Duration::from_secs(seconds);
     if idle >= AWAY_AFTER {
         return;
