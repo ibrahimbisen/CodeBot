@@ -238,6 +238,9 @@
   again.
 - A routine from another app shows its time in words, for example "Every day at 2:00 AM". Before, it showed a rule for
   computers, for example "Cron 0 2 * * *". A routine that runs one time in another year shows the year.
+- A link to a file in a folder with a space in its name, such as `My Work`, opens the file. Before, the chat showed
+  the raw text of the link.
+- A file link with a line number shows the type of the file.
 
 ### Changed
 
