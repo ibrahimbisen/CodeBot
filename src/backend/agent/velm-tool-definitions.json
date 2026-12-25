@@ -124,7 +124,7 @@
   },
   {
     "name": "velm_add_items",
-    "description": "Add items to a Velm board in one change: sticky notes, text, shapes, frames, connectors, tables, charts, kanbans, mind maps, images and link cards. A Velm tab with the board open shows them at its next sync. x/y is an item's centre; leave it out and Velm lays the new items out beside the content (or on the frame named). Give items a ref to connect them or frame them in the same call. Answers each new item's id and place.",
+    "description": "Add items to a Velm board in one change: sticky notes, text, shapes, frames, connectors, tables, charts, kanbans, mind maps, images and link cards. A Velm tab with the board open shows them at its next sync. x/y is an item's centre; leave it out and Velm lays the new items out beside the content (or on the frame named). Leave width and height out unless a size is asked for: each item then fits its words. Give items a ref to connect them or frame them in the same call. Answers each new item's id and place.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -170,11 +170,11 @@
               },
               "width": {
                 "type": "number",
-                "description": "Width. Defaults: sticky 199, text fits its words, shape 200, frame 1600, table/kanban/mind map fit their content, chart 480, link 250, image its own size up to 1200."
+                "description": "Width. Defaults: sticky 199, text and shape fit their words, frame 1600, table/kanban/mind map fit their content, chart 480, link 320, image its own size up to 1200."
               },
               "height": {
                 "type": "number",
-                "description": "Height. Defaults: sticky 228, shape 200, frame 900, chart 320, link 190; an image keeps its shape when only width or height is given."
+                "description": "Height. Defaults: sticky 228, frame 900, chart 320; the others fit their content at the width they have. An image or mind map keeps its shape when only width or height is given."
               },
               "rotation": {
                 "type": "number",
@@ -186,7 +186,7 @@
               },
               "text": {
                 "type": "string",
-                "description": "Words of a sticky, text item or shape. Markdown: **bold**, *italic*, ~~strike~~, <u>underline</u>, [link](url). Velm draws no heading or list styles, so lines are stored as drawn: \"# Title\" becomes a bold line, \"- item\" becomes \"• item\" (two spaces of indent per level), \"- [ ] item\" and \"- [x] item\" become \"☐ item\" and \"☑ item\", \"1. item\" stays as typed."
+                "description": "Words of a sticky, text item or shape. Markdown: **bold**, *italic*, ~~strike~~, <u>underline</u>, [link](url), and lists: \"- item\", \"1. item\", \"- [ ] item\" and \"- [x] item\", with two spaces of indent per level. \"# Title\" is a bold line."
               },
               "shape": {
                 "type": "string",
@@ -554,15 +554,15 @@
               },
               "color": {
                 "type": "string",
-                "description": "The item's main colour: a sticky's colour, a shape's fill, a frame's background, a connector's line, a text item's words, a table/chart/kanban/mind map's background. null (update only) goes back to the default. A name (yellow, orange, red, pink, violet, blue, cyan, green, white, paper, light_gray, gray, mid_gray, dark_gray, black, strong_red, strong_orange, strong_yellow, strong_green, teal, strong_cyan, strong_blue, magenta) or #rrggbb."
+                "description": "The item's main colour: a sticky's colour, a shape's fill, a frame's background, a connector's line, a text item's words, a table/chart/kanban/mind map's background. null (update only) goes back to the default. A name (light_yellow, yellow, orange, red, light_pink, pink, light_blue, violet, cyan, blue, teal, dark_green, light_green, green, white, light_gray, gray, mid_gray, dark_gray, black, strong_yellow, strong_orange, strong_red, strong_green, strong_blue, strong_violet, deep_yellow, deep_orange, deep_red, deep_green, deep_blue, deep_violet) or #rrggbb."
               },
               "text_color": {
                 "type": "string",
-                "description": "Colour of the words on a sticky or shape. A name (yellow, orange, red, pink, violet, blue, cyan, green, white, paper, light_gray, gray, mid_gray, dark_gray, black, strong_red, strong_orange, strong_yellow, strong_green, teal, strong_cyan, strong_blue, magenta) or #rrggbb."
+                "description": "Colour of the words on a sticky or shape. A name as for color, or #rrggbb."
               },
               "border_color": {
                 "type": "string",
-                "description": "Outline of a shape, frame, table, chart, kanban or mind map. A name (yellow, orange, red, pink, violet, blue, cyan, green, white, paper, light_gray, gray, mid_gray, dark_gray, black, strong_red, strong_orange, strong_yellow, strong_green, teal, strong_cyan, strong_blue, magenta) or #rrggbb."
+                "description": "Outline of a shape, frame, table, chart, kanban or mind map. A name as for color, or #rrggbb."
               },
               "border_width": {
                 "type": "number",
@@ -570,7 +570,7 @@
               },
               "font_size": {
                 "type": "number",
-                "description": "Font size of the words on a sticky, text item or shape, 4 to 400. Velm shrinks a sticky's words to fit."
+                "description": "Font size of the words on a sticky, text item or shape, 4 to 400. Left out, words on a sticky or shape take the size that fits, and a text item's are 18, or 48, 36 or 24 when it is only a #, ## or ### heading."
               },
               "align": {
                 "type": "string",
@@ -1265,15 +1265,15 @@
               },
               "color": {
                 "type": "string",
-                "description": "The item's main colour: a sticky's colour, a shape's fill, a frame's background, a connector's line, a text item's words, a table/chart/kanban/mind map's background. null (update only) goes back to the default. A name (yellow, orange, red, pink, violet, blue, cyan, green, white, paper, light_gray, gray, mid_gray, dark_gray, black, strong_red, strong_orange, strong_yellow, strong_green, teal, strong_cyan, strong_blue, magenta) or #rrggbb."
+                "description": "The item's main colour: a sticky's colour, a shape's fill, a frame's background, a connector's line, a text item's words, a table/chart/kanban/mind map's background. null (update only) goes back to the default. A name (light_yellow, yellow, orange, red, light_pink, pink, light_blue, violet, cyan, blue, teal, dark_green, light_green, green, white, light_gray, gray, mid_gray, dark_gray, black, strong_yellow, strong_orange, strong_red, strong_green, strong_blue, strong_violet, deep_yellow, deep_orange, deep_red, deep_green, deep_blue, deep_violet) or #rrggbb."
               },
               "text_color": {
                 "type": "string",
-                "description": "Colour of the words on a sticky or shape. A name (yellow, orange, red, pink, violet, blue, cyan, green, white, paper, light_gray, gray, mid_gray, dark_gray, black, strong_red, strong_orange, strong_yellow, strong_green, teal, strong_cyan, strong_blue, magenta) or #rrggbb."
+                "description": "Colour of the words on a sticky or shape. A name as for color, or #rrggbb."
               },
               "border_color": {
                 "type": "string",
-                "description": "Outline of a shape, frame, table, chart, kanban or mind map. A name (yellow, orange, red, pink, violet, blue, cyan, green, white, paper, light_gray, gray, mid_gray, dark_gray, black, strong_red, strong_orange, strong_yellow, strong_green, teal, strong_cyan, strong_blue, magenta) or #rrggbb."
+                "description": "Outline of a shape, frame, table, chart, kanban or mind map. A name as for color, or #rrggbb."
               },
               "border_width": {
                 "type": "number",
@@ -1281,7 +1281,7 @@
               },
               "font_size": {
                 "type": "number",
-                "description": "Font size of the words on a sticky, text item or shape, 4 to 400. Velm shrinks a sticky's words to fit."
+                "description": "Font size of the words on a sticky, text item or shape, 4 to 400. Left out, words on a sticky or shape take the size that fits, and a text item's are 18, or 48, 36 or 24 when it is only a #, ## or ### heading."
               },
               "align": {
                 "type": "string",
