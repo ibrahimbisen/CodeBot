@@ -905,6 +905,18 @@ impl Peer {
         peer
     }
 
+    async fn quiet(&self) {
+        let mut seen = usize::MAX;
+        loop {
+            let count = self.frames.lock().unwrap().len();
+            if count == seen {
+                break;
+            }
+            seen = count;
+            tokio::time::sleep(SETTLE * 4).await;
+        }
+    }
+
     fn text(&self) -> String {
         self.frames.lock().unwrap().iter().map(Value::to_string).collect::<Vec<_>>().join("\n")
     }
@@ -1563,6 +1575,8 @@ mod diff_and_log {
             let (status, answer) = setup.raw("ben", "GET", &target, None, &setup.capabilities()).await;
             answers.push((format!("GET {target}"), status, answer));
         }
+        ben.quiet().await;
+        olga.quiet().await;
         let frames = ben.frames.lock().unwrap().clone();
         let owner = format!("{}\n{}", olga.text(), setup.raw("olga", "GET", "/v1/agents/g1/conversation", None, &setup.capabilities()).await.1);
         setup.api.stop().await.expect("stop");
