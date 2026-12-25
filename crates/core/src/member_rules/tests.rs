@@ -439,6 +439,25 @@ async fn the_agent_of_a_member_gets_no_login_for_every_agent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_can_fill_a_login_with_the_id_that_the_vault_tools_give() {
+    let world = World::new().await;
+    world.host();
+    world.claim("agent-of-member");
+    let connectors = crate::channels::vault::connectors(&world.context);
+    connectors.vault().load();
+    let vault = crate::agent_vault::for_test(&world.context);
+    let agent = json!({ "id": "agent-1", "name": "One" });
+    let saved = vault.save_login(&json!({ "origin": "https://example.com", "username": "ada", "password": "own" }), &agent).unwrap();
+    let id = saved["id"].as_str().unwrap();
+    assert_eq!(vault.list_for_agent("agent-1").unwrap()["logins"][0]["id"], id);
+    let fill = |id: &str, page: &str, agent: &str| vault.secret_for(id, page, "password", Some(agent)).unwrap();
+    assert_eq!(fill(id, "https://example.com", "agent-1").as_deref(), Some("own"));
+    assert_eq!(fill(id, "https://other.example", "agent-1"), None);
+    assert_eq!(fill(id, "https://example.com", "agent-of-member"), None);
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_saved_card_goes_to_its_agents_and_remembers_the_allowed_page() {
     use codebot_connectors::vault::inputs::{SaveInput, SaveItem, SaveScope};
     let world = World::new().await;

@@ -1,8 +1,7 @@
 import type { RoutineFields, RoutineSchedule } from "@codebot/contracts/ipc";
 import type { EventRoutine } from "@codebot/contracts/ipc-events";
-import { routineDraftSummary } from "@codebot/ui/features/conversation/routine-schedule-draft";
-import { routineScheduleToDraft } from "@codebot/ui/features/conversation/routine-schedule-saved";
-import { type RoutineText, routineScheduleSummary } from "@codebot/ui/features/conversation/routine-schedule-ui";
+import { routineScheduleText } from "@codebot/ui/features/conversation/routine-schedule-saved";
+import type { RoutineText } from "@codebot/ui/features/conversation/routine-schedule-ui";
 import type { RoutineEditorRecord } from "./routines-port";
 
 export function isEventRoutine(routine: RoutineEditorRecord): routine is EventRoutine {
@@ -23,10 +22,7 @@ export function routineListSummary(routine: RoutineEditorRecord, text: RoutineTe
       ? text.t("routine.settings.webhookSummary", { eventType })
       : text.t("routine.settings.webhookSummaryAny");
   }
-  const schedule = routineScheduleOf(routine);
-  const draft = routineScheduleToDraft(schedule);
-  if (draft.kind === "custom") return routineScheduleSummary(schedule, false, text);
-  return routineDraftSummary(draft, text);
+  return routineScheduleText(routineScheduleOf(routine), text);
 }
 
 export function routinePausedByRunLabel(

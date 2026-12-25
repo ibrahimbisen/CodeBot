@@ -6,7 +6,7 @@ import {
   type MarketplaceListingLink,
 } from "@codebot/contracts/marketplace-links";
 import type { AppTranslate, TranslatedLocale } from "@codebot/i18n";
-import { routineScheduleSummary } from "@codebot/ui/features/conversation/routine-schedule-ui";
+import { routineScheduleText } from "@codebot/ui/features/conversation/routine-schedule-saved";
 import { CATEGORY_LABELS } from "@codebot/ui/features/marketplace/marketplace-listing";
 import { type TextValue, useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
@@ -274,7 +274,7 @@ function AgentListingContent(props: { listing: MarketplaceAgentListing }) {
   const skillIcon = (skill: MarketplaceAgentSkill) => ({ iconUrl: listed(skill)?.iconUrl ?? null });
   const routineLine = (routine: MarketplaceRoutineView) =>
     [
-      routineScheduleSummary(routine.schedule, false, text),
+      routineScheduleText(routine.schedule, text),
       ...(routine.active ? [] : [t("sitePage.marketplace.routineOff")]),
     ].join(" · ");
   const mark = () => <AgentMark agent={agent()} />;
