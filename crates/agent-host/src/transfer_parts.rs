@@ -366,17 +366,32 @@ pub async fn import_transfer_history(host: &Arc<AgentHost>, input: &Value, reade
         crate::reads::mark_thread_read(host, reader_id, &thread_id, last, &Value::Null)?;
     }
     let thread = &input["thread"];
-    if thread["main"] != Value::Bool(true) {
+    if thread["main"] == Value::Bool(true) {
+        read_open_chat_again(host, &agent_id, &thread_id)?;
+        if let Some(preview) = thread["preview"].as_str().filter(|preview| !preview.is_empty()) {
+            host.store()?.update_preview(&agent_id, preview)?;
+            crate::lifecycle::emit_agents_changed(host)?;
+        }
+    } else {
         crate::threads::tasks::changed(host, &agent_id)?;
-    } else if let Some(preview) = thread["preview"].as_str().filter(|preview| !preview.is_empty()) {
-        host.store()?.update_preview(&agent_id, preview)?;
-        crate::lifecycle::emit_agents_changed(host)?;
     }
     let revision = db(host, |db| {
         codebot_db::conversation_queries::read_conversation_revision(db.connection(), &agent_id, Some(&thread_id))
     })?;
     host.emit(json!({ "type": "conversation-invalidated", "agentId": agent_id, "revision": revision }));
     Ok(())
+}
+
+/// The imported messages are only in the database: a chat that is open already must learn of them.
+fn read_open_chat_again(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) -> AgentResult<()> {
+    host.deltas().save_agent(host, agent_id);
+    host.conversation()
+        .with(host, |runtime| match runtime.loaded_snapshot(agent_id) {
+            Some(_) => runtime.reload_main_chat(agent_id, thread_id),
+            None => Ok(()),
+        })
+        .and_then(|done| done)
+        .map_err(AgentError::new)
 }
 
 pub fn import_routine_runs(host: &Arc<AgentHost>, kind: &str, owner_id: &str, routine_id: &str, runs: Vec<Value>) -> AgentResult<Vec<String>> {

@@ -223,7 +223,8 @@ mod tests {
     /// The ports with no answer yet, by owner (the gap table of `agent-host.md`). A port that gets an answer leaves the
     /// list; a new port with no answer fails the test.
     const KNOWN_GAPS: &[&str] = &[
-        // RT-WIRE3: client members.
+        // Left out on purpose: the history of Claude gives each turn as completed, so an answer that a crash cut off
+        // would look finished.
         "boot client.readHistory",
     ];
 

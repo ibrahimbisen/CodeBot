@@ -231,7 +231,7 @@ impl MailboxSync {
             .iter_mut()
             .find(|m| text(m, "id") == Some(delivery_id))
         {
-            message["delivery"] = json!({ "id": delivery["id"], "status": delivery["status"], "position": delivery["position"] });
+            message["delivery"] = delivery_summary(delivery);
         }
     }
 
@@ -305,6 +305,7 @@ impl MailboxSync {
         for message in messages.iter_mut() {
             if !read.contains(text(message, "id").unwrap_or("")) {
                 refresh_open_request(ports, message);
+                refresh_open_delivery(ports, message);
             }
         }
         let reactions = ports.reactions_for(&agent_id);
@@ -589,6 +590,18 @@ impl MailboxSync {
             }
         }
     }
+}
+
+fn delivery_summary(delivery: &Value) -> Value {
+    json!({ "id": delivery["id"], "status": delivery["status"], "position": delivery["position"] })
+}
+
+/// The mailbox lists only the newest finished messages: an older one that the chat still shows as open gets its present
+/// state.
+fn refresh_open_delivery(ports: &mut dyn MailboxSyncPorts, message: &mut Value) {
+    let shown = message.get("delivery").filter(|d| OPEN_STATUSES.contains(&text(d, "status").unwrap_or("")));
+    let Some(context) = shown.and_then(|d| text(d, "id")).and_then(|id| ports.get_delivery(id)) else { return };
+    message["delivery"] = delivery_summary(&context["delivery"]);
 }
 
 fn refresh_open_request(ports: &mut dyn MailboxSyncPorts, message: &mut Value) {

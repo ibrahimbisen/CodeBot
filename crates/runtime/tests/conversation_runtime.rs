@@ -375,6 +375,19 @@ fn a_chat_with_unsaved_changes_is_not_read_again_from_the_store() {
 }
 
 #[test]
+fn the_thread_of_the_provider_is_the_live_chat_with_the_messages_that_no_page_has() {
+    let mut rt = runtime();
+    rt.ensure_snapshot("ag", Some("th-1")).unwrap();
+    rt.registry.bind_thread("the thread of the provider", "ag", Some("th-1"));
+    rt.edit_snapshot(&Target::Agent("ag".into()), |s| s["messages"].as_array_mut().unwrap().push(msg("welcome", "hello")));
+    rt.emit_conversation(&Target::Agent("ag".into()), None, None).unwrap();
+    let again = rt.ensure_snapshot("ag", Some("the thread of the provider")).unwrap();
+    assert_eq!(ids(&again["messages"]), ["a", "welcome"]);
+    assert_eq!(rt.store.reads, 1);
+    assert_eq!(rt.loaded_target("ag", "the thread of the provider"), Some(Target::Agent("ag".into())));
+}
+
+#[test]
 fn nested_transaction_commit_effects_wait_for_the_outer_one() {
     let mut rt = runtime();
     let outer = rt.begin_transaction("ag", None).unwrap();
