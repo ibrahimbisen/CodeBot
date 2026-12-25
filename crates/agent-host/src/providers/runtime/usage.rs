@@ -367,6 +367,8 @@ pub struct UsageState {
     last: HashMap<String, Value>,
     unreported: HashSet<String>,
     read_failed: HashSet<String>,
+    /// The last read failure that is in the log, per provider.
+    logged_failures: HashMap<String, String>,
     /// The providers whose last read failed because the saved sign-in is expired or gone.
     sign_in_needed: HashSet<String>,
     forgets: HashMap<String, u64>,
@@ -521,6 +523,7 @@ impl ProviderRuntime {
         let mut state = lock(&self.usage);
         state.unreported.remove(provider);
         state.read_failed.remove(provider);
+        state.logged_failures.remove(provider);
         state.sign_in_needed.remove(provider);
         let mut kept = limit.clone();
         kept["id"] = json!(provider);
@@ -543,6 +546,7 @@ impl ProviderRuntime {
         let mut state = lock(&self.usage);
         state.last.remove(provider);
         state.read_failed.remove(provider);
+        state.logged_failures.remove(provider);
         state.sign_in_needed.remove(provider);
         state.own_reset_credits.remove(provider);
         state.released.retain(|(item, _), _| item != provider);
@@ -588,8 +592,12 @@ impl ProviderRuntime {
     }
 
     /// `#logUsageFailure(provider)`.
+    /// Only a new failure goes to the log: each open usage view reads again, and an expired sign-in fails each time.
     fn log_usage_failure(&self, provider: &str, error: &ProviderError) {
-        tracing::warn!(provider, message = %self.redact_mcp(&error.message()), "Could not read provider usage.");
+        let message = self.redact_mcp(&error.message()).to_string();
+        if lock(&self.usage).logged_failures.insert(provider.to_string(), message.clone()).as_ref() != Some(&message) {
+            tracing::warn!(provider, %message, "Could not read provider usage.");
+        }
     }
 
     /// `#refreshUsage(client, model, emit)`.
