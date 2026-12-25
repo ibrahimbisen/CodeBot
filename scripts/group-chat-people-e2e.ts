@@ -17,7 +17,9 @@ const ADA = "ada@example.com";
 const ANN = "ann@example.com";
 const DAY_MS = 86_400_000;
 const OUT = join(ROOT, ".codebot-build", "group-chat-people");
-const PARTS = (process.env.CODEBOT_E2E_PARTS ?? "phone,messages,agents,privacy,trouble,removal").split(",");
+const PARTS = (process.env.CODEBOT_E2E_PARTS ?? "phone,messages,agents,privacy,pictures,rights,trouble,removal").split(
+  ",",
+);
 const checks = new Checks();
 const secret = () => randomBytes(48).toString("hex");
 const runDir = await mkdtemp(join(process.env.CODEBOT_E2E_RUN_ROOT ?? tmpdir(), "group-people-"));
@@ -982,6 +984,252 @@ async function main(): Promise<void> {
         answers: after - total,
         states: (await guest.page("trip", at)).agentStates,
       });
+    });
+  }
+
+  if (PARTS.includes("pictures")) {
+    await checks.scenario("pictures", async () => {
+      await host.openRow("Weekend trip");
+      await guest.openRow("Weekend trip");
+      // The pictures of a chat that show as pictures (loaded, not broken) in its sidebar row and in its header.
+      const shown = (app: App) =>
+        app.call<{ row: number; header: number; source: string }>(`async () => {
+          const row = [...document.querySelectorAll(".agent-row, .channel-row")].find((e) => e.innerText.includes("Weekend trip"));
+          const loaded = (scope) => [...(scope?.querySelectorAll("img.channel-picture-image") ?? [])].filter((image) => image.complete && image.naturalWidth > 0);
+          const header = document.querySelector(".channel-header-title")?.closest("header");
+          return { row: loaded(row).length, header: loaded(header).length, source: loaded(row)[0]?.src ?? "" };
+        }`);
+      const choose = (app: App, color: string) =>
+        app.call<string>(
+          `async (color) => {
+            const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = 64;
+            const paint = canvas.getContext("2d");
+            paint.fillStyle = color;
+            paint.fillRect(0, 0, 64, 64);
+            const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
+            let input;
+            for (let tries = 0; tries < 40 && !input; tries += 1) {
+              input = document.querySelector(".channel-picture-editor input[type=file]");
+              if (!input) {
+                if (tries % 10 === 0) document.querySelector(".channel-picture-trigger")?.click();
+                await wait(250);
+              }
+            }
+            if (!input) return "no picture editor";
+            const data = new DataTransfer();
+            data.items.add(new File([blob], "group.png", { type: "image/png" }));
+            input.files = data.files;
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+            return "";
+          }`,
+          color,
+        );
+      await host.press("Show who is in this chat").catch(() => undefined);
+      await sleep(1_000);
+      await host.press("Group chat settings", "body", 10_000).catch(() => undefined);
+      await sleep(1_500);
+      const chosen = await choose(host, "#ff0000");
+      const appears = (app: App, label: string) =>
+        until(
+          label,
+          () => shown(app),
+          (value) => value.row > 0,
+          45_000,
+        ).catch(() => shown(app));
+      const atHost = await appears(host, "the picture at Ada");
+      checks.add("a chosen group picture shows at the owner", chosen === "" && atHost.row > 0, { chosen, atHost });
+      const atGuest = await appears(guest, "the picture at Ann");
+      checks.add("the guest sees the group picture", atGuest.row > 0 && atGuest.header > 0, atGuest);
+      await host.snapshot("12-host-group-picture");
+      await guest.snapshot("13-guest-group-picture");
+      await choose(host, "#0000ff");
+      const changed = await until(
+        "the new picture at Ann",
+        () => shown(guest),
+        (value) => value.row > 0 && value.source !== atGuest.source,
+        45_000,
+      ).catch(() => shown(guest));
+      checks.add(
+        "a new group picture replaces the old one at the guest",
+        changed.source !== atGuest.source && changed.row > 0,
+        changed,
+      );
+      await host.call(`async () => window.codebot.agent.setChannelImage({ channelId: "trip", image: null }, "local")`);
+      const removed = await until(
+        "the picture goes at Ann",
+        () => shown(guest),
+        (value) => value.row === 0 && value.header === 0,
+        45_000,
+      ).catch(() => shown(guest));
+      checks.add("a removed group picture goes at the guest", removed.row === 0 && removed.header === 0, removed);
+      await host.press("Close", "body", 3_000).catch(() => undefined);
+
+      const paste = (app: App, name: string) =>
+        app.call<string>(
+          `async (name) => {
+            const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+            const box = [...document.querySelectorAll('[contenteditable="true"]')].find((e) => e.offsetParent !== null);
+            if (!box) return "no message box";
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = 32;
+            canvas.getContext("2d").fillRect(0, 0, 32, 32);
+            const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
+            const data = new DataTransfer();
+            data.items.add(new File([blob], name, { type: "image/png" }));
+            box.focus();
+            box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+            await wait(3_000);
+            box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+            return "";
+          }`,
+          name,
+        );
+      const pictureShown = (app: App, name: string) =>
+        until(
+          `${name} shows`,
+          () =>
+            app.call<boolean>(
+              `async (name) => [...document.querySelectorAll("img")].some((image) => (image.alt ?? "").includes(name) && image.complete && image.naturalWidth === 32)`,
+              name,
+            ),
+          Boolean,
+          45_000,
+        ).then(
+          () => true,
+          () => false,
+        );
+      await host.openRow("Weekend trip");
+      await sleep(1_000);
+      for (const [from, other, name] of [
+        [guest, host, "pasted-by-ann.png"],
+        [host, guest, "pasted-by-ada.png"],
+      ] as const) {
+        const pasted = await paste(from, name);
+        const there = await pictureShown(other, name);
+        const here = await pictureShown(from, name);
+        checks.add(`a pasted picture of ${from.name} shows as a picture on both computers`, here && there, {
+          pasted,
+          here,
+          there,
+        });
+      }
+      await host.snapshot("14-host-pasted");
+      await guest.snapshot("15-guest-pasted");
+    });
+  }
+
+  if (PARTS.includes("rights")) {
+    await checks.scenario("a right goes while it is in use", async () => {
+      const allow = (mayAskAgents: boolean) =>
+        host.call(
+          `async (mayAskAgents) => window.codebot.agent.channelGuests({ channelId: "trip", action: "set-agents", mayAskAgents }, "local")`,
+          mayAskAgents,
+        );
+      await allow(true);
+      await guest.openRow("Weekend trip");
+      await sleep(2_000);
+      const box = (source: string, arg?: unknown) =>
+        guest.call<string>(
+          `async (arg) => {
+            const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+            const box = [...document.querySelectorAll('[contenteditable="true"]')].find((e) => e.offsetParent !== null);
+            if (!box) return "no message box";
+            box.focus();
+            ${source}
+          }`,
+          arg ?? null,
+        );
+      const state = () =>
+        guest.call<{ box: string; choices: string; errors: string; body: string }>(`async () => {
+          const box = [...document.querySelectorAll('[contenteditable="true"]')].find((e) => e.offsetParent !== null);
+          const all = (s) => [...document.querySelectorAll(s)].map((e) => e.innerText.trim()).join(" | ");
+          return { box: box?.innerText ?? "(none)", choices: all("[role=option]"), errors: all("[role=alert], [data-sonner-toast]"), body: document.body.innerText.slice(0, 900) };
+        }`);
+      const typed = await box(`document.execCommand("insertText", false, "@He"); await wait(800); return "";`);
+      const before = await state();
+      checks.add("with the right the guest can pick an agent with @", before.choices.includes("Helper"), {
+        typed,
+        before,
+      });
+      await allow(false);
+      await sleep(4_000);
+      const after = await state();
+      await guest.snapshot("16-guest-right-gone-while-typing");
+      checks.add("the right goes: the text in the box stays", after.box.includes("@He"), after);
+      checks.add("the right goes: the open list offers no agent any more", !after.choices.includes("Helper"), after);
+      const answers = async () =>
+        (await host.page("trip")).messages.filter((entry) => entry.author.kind === "agent").length;
+      const count = await answers();
+      await box(
+        `document.execCommand("insertText", false, "lper are you there"); await wait(600); box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(300); box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true })); return "";`,
+      );
+      await sleep(8_000);
+      const sent = await state();
+      await guest.snapshot("17-guest-right-gone-after-send");
+      const arrived = texts(await host.page("trip")).filter((value) => value.includes("are you there"));
+      checks.add("the right goes: the typed message still reaches the people, once", arrived.length === 1, {
+        arrived,
+        sent,
+      });
+      checks.add("the right goes: the message starts no agent", (await answers()) === count, (await answers()) - count);
+      checks.add(
+        "the right goes: the box is empty and no error shows",
+        sent.box.trim() === "" && sent.errors === "",
+        sent,
+      );
+
+      await allow(true);
+      await sleep(3_000);
+      const running = await answers();
+      await guest.send("trip", "@Nova [claude long] a very long job", at, { recipientAgentId: agents.Nova });
+      const stopButtons = () =>
+        guest.call<string>(
+          `async () => [...document.querySelectorAll("button[aria-label]")].map((e) => e.getAttribute("aria-label")).filter((label) => label.startsWith("Stop")).join(" | ")`,
+        );
+      const before2 = await until("the Stop button of the guest", stopButtons, (value) => value !== "", 30_000).catch(
+        () => "",
+      );
+      checks.add("with the right the guest sees Nova work, with Stop", before2 !== "", before2);
+      await allow(false);
+      await sleep(5_000);
+      const seen = await guest.page("trip", at);
+      const stopped = {
+        buttons: await stopButtons(),
+        states: seen.agentStates ?? [],
+        running: (await host.page("trip")).tasks.filter((task) => task.state === "running").length,
+      };
+      await guest.snapshot("18-guest-right-gone-while-agent-works");
+      // A request that the guest made while allowed goes on. The guest keeps only the Stop of that own request.
+      checks.add(
+        "the right goes while an agent works: the guest still sees the own request with Stop",
+        stopped.buttons === "Stop agent" && stopped.states.length === 1 && stopped.states[0]?.stop === true,
+        stopped,
+      );
+      const again = await guest.failure(
+        `async ({ at, id }) => window.codebot.agent.channelCommand({ type: "send", operationId: crypto.randomUUID(), channelId: "trip", text: "once more", recipientAgentId: id, replyToMessageId: null, attachmentDraftIds: [] }, at)`,
+        { at, id: agents.Nova },
+      );
+      checks.add("the right is gone: a new question to the agent is refused", again !== "", again.slice(0, 160));
+      await guest.press("Stop agent", "body", 10_000);
+      const ended = await until(
+        "the request ends",
+        () => host.page("trip"),
+        (value) => value.tasks.every((task) => task.state !== "running"),
+        30_000,
+      ).then(
+        () => true,
+        () => false,
+      );
+      await sleep(3_000);
+      checks.add(
+        "Stop of the guest still ends the own request",
+        ended && (await stopButtons()) === "" && (await answers()) === running,
+        { ended, buttons: await stopButtons(), answers: (await answers()) - running },
+      );
+      await guest.snapshot("19-guest-stopped-after-right-gone");
+      await allow(true);
     });
   }
 
