@@ -34,7 +34,6 @@
   gap: var(--codebot-space-1);
 }
 
-/* In a narrow window the button goes below the account, so it does not push the usage bars together. */
 .provider-settings-account.ui-item:has(.account-use-action) {
   flex-wrap: wrap;
 }

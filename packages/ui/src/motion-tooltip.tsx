@@ -14,7 +14,6 @@ export interface MotionTooltipProps {
   openDelay?: number;
   closeDelay?: number;
   suppressed?: boolean;
-  /** A press closes a tooltip. With this, the click that follows opens it again. A press with a key also goes into it. */
   openOnPress?: boolean | undefined;
   children: JSX.Element;
 }

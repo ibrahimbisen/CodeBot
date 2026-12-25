@@ -1,8 +1,3 @@
-// "Use this account" with real apps: a hidden host app and a hidden client app that joined it, a stand-in for `claude`
-// and two stand-in accounts. An idle agent, a working agent and an agent with a background subagent move to the chosen
-// account, and each next message shows which account it uses. Nothing here touches a real account.
-//
-//   CODEBOT_E2E_SHELL_BIN=<the app> CODEBOT_REMOTE_API_DIR=<the Signal code> bun scripts/switch-account-e2e.ts
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Checks } from "./account-e2e-support";
@@ -114,7 +109,6 @@ try {
     app
       .call(`async (name) => window.__TAURI_INTERNALS__.invoke("shell_test_snapshot", { name })`, name)
       .catch((error) => say(`no picture ${name}: ${error}`));
-  /** Opens the usage pop-up of the left bar and presses the button of the account there. */
   async function pressInPopup(app: AppHandle, computer: string | null, shot: string): Promise<string> {
     const open = `async () => {
       for (const ring of document.querySelectorAll(".window-rail-usage")) {

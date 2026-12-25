@@ -396,7 +396,6 @@ export function accountUsageRowLabel(
 
 export interface AccountUseRow {
   offered: boolean;
-  /** The agents that change to this account on their next message. */
   waiting: readonly string[];
   blocked: { reason: ProviderAccountBlockReason; resetsAt: number | null } | null;
   paid: boolean;

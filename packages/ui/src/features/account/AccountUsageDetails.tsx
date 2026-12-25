@@ -40,7 +40,6 @@ export function AccountUsageDetails(props: {
   refreshDisabled: boolean;
   onRefresh: () => void;
   onSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
-  /** `computerId` is absent for this computer. */
   onUse?: ((row: AccountUsageProviderRow, computerId?: string) => void) | undefined;
   title: JSX.Element;
   computers?: ComputersUsage | undefined;

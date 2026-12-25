@@ -14,7 +14,6 @@ interface Choice {
   computerId: string | undefined;
 }
 
-/** The "Use this account" button of the usage pop-up. An account that is billed per request asks first. */
 export function createSwitchAccount(
   use: (input: UseProviderAccountInput, computerId: string | undefined) => Promise<ProviderAccountUse | undefined>,
 ) {
