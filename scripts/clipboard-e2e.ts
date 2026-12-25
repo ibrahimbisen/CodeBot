@@ -264,7 +264,7 @@ try {
       });
     });
     const script = readFileSync(resolve(ROOT, "crates/tauri-shell/src/features/app_input.js"), "utf8");
-    await shell.addInitScript(script.replace("__CODEBOT_MAC__", "true"));
+    await shell.addInitScript(script.replace("__CODEBOT_MAC__", "true").replace("__CODEBOT_REPORTS_INPUT__", "false"));
     await shell.goto("about:blank");
     assert.equal(await shell.evaluate(() => window.__codebotWriteClipboard?.("ü text")), true);
     await shell.close();
