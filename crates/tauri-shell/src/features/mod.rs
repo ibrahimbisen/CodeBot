@@ -42,6 +42,7 @@ pub mod remote_fullscreen;
 pub mod remote_fullscreen_bar;
 pub mod remote_window;
 pub mod renderer_recovery;
+pub mod required_update;
 pub mod run_marker;
 pub mod single_instance;
 pub mod start_attempts;
@@ -97,6 +98,8 @@ pub struct Started {
     pub tray: tray::Tray,
     /// The update server URL (`app-update:*`, the updater's feed).
     pub update_feed: Arc<update_feed::UpdateFeed>,
+    /// Another update server: its minimum version is read at once ([`required_update`]).
+    feed_changed: Arc<tokio::sync::Notify>,
     /// The bounds the main window was made with (the builder and [`main_window_built`] use the same).
     placement: Mutex<Option<window_state::Rect>>,
 }
@@ -283,6 +286,7 @@ pub async fn call(app: &AppHandle, label: &str, channel: &str, args: &[Value]) -
                 && let Some(native) = app.try_state::<Arc<crate::native::Native>>()
             {
                 native.updates().set_feed(after.is_some());
+                started.feed_changed.notify_one();
             }
             Ok(saved)
         }
@@ -314,6 +318,7 @@ pub fn start(app: &AppHandle, user_data: &Path) {
         bounds,
         tray: tray::Tray::default(),
         update_feed: Arc::new(update_feed::for_app(user_data, packaged())),
+        feed_changed: Arc::default(),
         placement: Mutex::new(None),
     });
     // `refreshLoginItem` once at the start, off the main thread.
@@ -331,6 +336,10 @@ pub fn start(app: &AppHandle, user_data: &Path) {
     // `updater.start()`: the first check 12 s after the start when an update server is set.
     if let (Some(native), Some(started)) = (app.try_state::<Arc<crate::native::Native>>(), app.try_state::<Started>()) {
         native.updates().start(started.update_feed.current().url.is_some());
+        if packaged() {
+            let (feed, changed) = (Arc::clone(&started.update_feed), Arc::clone(&started.feed_changed));
+            required_update::start(feed, native.updates().clone(), changed);
+        }
     }
     // `workflows.on("notice", forwardWorkflowNotice)`.
     workflow_notices::start(app);

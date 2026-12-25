@@ -53,6 +53,8 @@ dirs = "7"
 codebot-app-services = { path = "../app-services" }
 codebot-workspace = { path = "../workspace" }
 codebot-catalog = { path = "../catalog" }
+# The file reads next to the app updates (`features/required_update.rs`).
+codebot-provider-admin = { path = "../provider-admin" }
 codebot-os = { path = "../os" }
 # `redactText` for the main log file (features/logs.rs).
 codebot-runtime = { path = "../runtime" }
