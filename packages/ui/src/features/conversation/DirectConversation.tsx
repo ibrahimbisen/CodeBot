@@ -27,7 +27,22 @@ import { calculateChatScrollMargin, chatHistoryBoundaryReached, createChatVirtua
 import { anchorNewMessages, type NewMessageTally, tallyNewMessages } from "./new-message-tally";
 import { isSendShortcutKey, type SendShortcut, sendShortcutAriaKey, sendShortcutHintKey } from "./send-shortcut";
 
+/** The unsent text of one direct chat, kept while the person looks at another chat and across restarts. */
+export interface DirectDraft {
+  text: () => string;
+  setText: (text: string) => void;
+  sending: () => boolean;
+  setSending: (sending: boolean) => void;
+}
+
+function localDraft(): DirectDraft {
+  const [text, setText] = createSignal("");
+  const [sending, setSending] = createSignal(false);
+  return { text, setText, sending, setSending };
+}
+
 interface DirectConversationProps {
+  draft?: DirectDraft | undefined;
   member: TeamPresenceMember;
   currentMemberId: string;
   snapshot: DirectConversationSnapshot | undefined;
@@ -49,8 +64,10 @@ interface DirectConversationProps {
 
 export function DirectConversation(props: DirectConversationProps) {
   const { t, format, errorMessage } = useText();
-  const [text, setText] = createSignal("");
-  const [sending, setSending] = createSignal(false);
+  const own = localDraft();
+  const draft = () => props.draft ?? own;
+  const text = () => draft().text();
+  const sending = () => draft().sending();
   const [error, setError] = createSignal<string | null>(null);
   const [markingRead, setMarkingRead] = createSignal(false);
   const [showScrollToLatest, setShowScrollToLatest] = createSignal(false);
@@ -166,7 +183,7 @@ export function DirectConversation(props: DirectConversationProps) {
   });
 
   function updateText(value: string): void {
-    setText(value);
+    draft().setText(value);
     if (typingIdleTimer) clearTimeout(typingIdleTimer);
     if (!value.trim()) {
       props.onTypingChange(false);
@@ -210,18 +227,20 @@ export function DirectConversation(props: DirectConversationProps) {
     if (!body || sending() || props.connectionReady === false) return;
     if (typingIdleTimer) clearTimeout(typingIdleTimer);
     props.onTypingChange(false);
-    setSending(true);
+    // The person can open another chat while the message goes out; the answer still belongs to this chat.
+    const sent = draft();
+    sent.setSending(true);
     setError(null);
     // A click on the Send button took the keyboard. The person goes on to type the next message.
     input?.focus();
     try {
       const result = await props.onSend(body, crypto.randomUUID());
-      setText("");
+      sent.setText("");
       if (result.readError) setError(result.readError);
     } catch (cause) {
       setError(errorMessage(cause, t("conversation.direct.sendFailed")));
     } finally {
-      setSending(false);
+      sent.setSending(false);
     }
   }
 

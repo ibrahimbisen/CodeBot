@@ -1179,6 +1179,14 @@ async function main(): Promise<void> {
         screen !== "" && !screen.includes("walnut-55"),
         (await guest.body()).slice(0, 300),
       );
+      // Ann has no agent of their own here: the place of the chat must offer to make one, not an empty chat.
+      const after = await until(
+        "the place of the chat that went away",
+        () => guest.body(),
+        (value) => value.includes("no longer in this chat") || value.includes("What should this agent help with?"),
+        20_000,
+      ).catch(() => "");
+      checks.add("no empty chat stays behind", after !== "", (await guest.body()).slice(0, 300));
       await guest.snapshot("22-guest-removed");
       checks.add(
         "the owner still has the new message",
