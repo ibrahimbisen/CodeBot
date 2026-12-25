@@ -291,7 +291,7 @@ fn secret_fields(source: &Source<'_>, graph: &Value) -> Vec<Value> {
     if (source.has_secret)(&source.title) {
         found.push(json!({ "node": "", "step": "", "field": "title" }));
     }
-    let wanted = needs(graph);
+    let wanted = needs(&source.graph);
     let agents = wanted.agents.iter().filter_map(|id| source.agents.get(id));
     let names = agents
         .flat_map(|(name, title)| [Some(name), title.as_ref()].into_iter().flatten())
