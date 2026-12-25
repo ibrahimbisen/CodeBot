@@ -42,6 +42,8 @@
       "appimage": {
         "bundleMediaFramework": true,
         "files": {
+          "/usr/share/doc/gstreamer1.0-plugins-base/copyright": "/usr/share/doc/gstreamer1.0-plugins-base/copyright",
+          "/usr/share/doc/gstreamer1.0-plugins-good/copyright": "/usr/share/doc/gstreamer1.0-plugins-good/copyright",
           "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess.program": "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess.program",
           "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess.program": "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess.program"
         }

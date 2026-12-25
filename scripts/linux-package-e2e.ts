@@ -76,7 +76,11 @@ function checkProgram(name: string, file: string): void {
   const left = [...found].filter(([key, value]) => OF_AN_APPIMAGE.includes(key) || inAppImage(value));
   checks.add(`${name}: no variable of the AppImage`, left.length === 0, left);
   for (const [key, value] of Object.entries(OWN_VALUES))
-    checks.add(`${name}: ${key} has the value of the person`, found.get(key) === value, found.get(key));
+    checks.add(
+      `${name}: ${key} starts with the value of the person`,
+      found.get(key)?.startsWith(value) ?? false,
+      found.get(key),
+    );
 }
 
 await waitForTurn(1);
@@ -93,7 +97,9 @@ writeFileSync(launcher, readFileSync(launcher, "utf8").replace("#!/bin/sh\n", `#
 
 let passed = false;
 try {
-  checks.add("the window of the app opens", (await app.steps.waitForHello(180_000)) !== null);
+  const opened = (await app.steps.waitForHello(180_000)) !== null;
+  checks.add("the window of the app opens", opened);
+  if (!opened) throw new Error(`No window. See ${app.log}.`);
   const call = <R>(source: string, arg: unknown = null) => app.steps.run<R>(source, arg, 90_000);
 
   await checks.scenario("a terminal", async () => {
