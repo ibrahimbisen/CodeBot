@@ -9,7 +9,7 @@
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
 import { Checks, freePort } from "./account-e2e-support";
-import { say, sleep } from "./chat-e2e-support";
+import { say, sleep, stoppedByPageRule } from "./chat-e2e-support";
 import { type AppHandle, until, World, waitForTurn } from "./server-connection-e2e/world";
 
 interface Tab {
@@ -342,6 +342,7 @@ try {
     await listen(world.host);
     await checks.scenario("a joined computer", () => joinedComputer(client));
   }
+  checks.add("the page rule stops nothing on these pages", stoppedByPageRule().length === 0, stoppedByPageRule());
   passed = await checks.writeReport("joined-browser");
 } catch (error) {
   say(`ERROR ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);

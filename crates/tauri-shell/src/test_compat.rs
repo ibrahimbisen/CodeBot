@@ -6,6 +6,9 @@
 //!   the pointer is not used, so a run never moves anything on the user's screen. A file drop goes the real way (wry's
 //!   handler, the `tauri://drag-*` events, the shim and `shell_drop_entries`); a text goes to WebKit.
 //! - `shell_test_appearance`: the app's appearance (dark, light or the system's), for the walk's dark screens.
+//! - `shell_test_eval`: a script of the test in the calling web view. The page itself makes no code from text
+//!   (`page_rule.rs`), so the page scripts of the tests ask the shell. As `SPIKE_EVAL_FILE`, it needs only
+//!   `CODEBOT_SHELL_TEST=1`.
 //! - [`pick_answer`]: the answer of `shell_pick_color` in the test mode (`CODEBOT_SHELL_TEST_PICK_COLOR`).
 use std::path::PathBuf;
 use std::time::Duration;
@@ -134,6 +137,15 @@ pub async fn shell_test_drag(
         });
     }
     Ok(answer)
+}
+
+/// `shell_test_eval {script}`: runs the script in the calling web view.
+#[tauri::command]
+pub fn shell_test_eval(webview: tauri::Webview, script: String) -> Result<(), String> {
+    if !shell::test_mode() {
+        return Err(format!("shell_test_eval needs {}=1.", shell::TEST_MODE_ENV));
+    }
+    webview.eval(script).map_err(|error| error.to_string())
 }
 
 /// `shell_test_appearance {dark}`: the app's appearance; true dark, false light, null the system's. Answers the

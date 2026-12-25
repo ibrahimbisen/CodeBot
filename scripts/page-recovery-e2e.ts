@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { Checks } from "./account-e2e-support";
-import { say, sleep } from "./chat-e2e-support";
+import { say, sleep, stoppedByPageRule } from "./chat-e2e-support";
 import { until, World, waitForTurn } from "./server-connection-e2e/world";
 
 const OWNER = "Ada Owner";
@@ -123,6 +123,7 @@ try {
   await sleep(5_000);
   const after = await back(180_000);
   checks.add("after the hang the client connects again", await serves(), { seconds: after });
+  checks.add("the page rule stops nothing on these pages", stoppedByPageRule().length === 0, stoppedByPageRule());
   passed = await checks.writeReport("page-recovery");
 } catch (error) {
   say(`ERROR ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);

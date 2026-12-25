@@ -34,11 +34,24 @@ export async function until<T>(
   throw new Error(`timeout: ${label}; last: ${last}`);
 }
 
+const logs = new Set<string>();
+
+/**
+ * The lines about the page rule (`crates/tauri-shell/src/page_rule.rs`) in the logs of the apps of this test. The pages
+ * of the app need nothing that the rule stops, so a test that opens them ends without such a line.
+ */
+export const stoppedByPageRule = () =>
+  [...logs]
+    .flatMap((log) => readFileSync(log, "utf8").split("\n"))
+    .filter((line) => line.includes("The page rule stopped"));
+
+/** `firstStart`: the app starts as after its installation, so its window asks for an account and an AI provider. */
 export async function startOwner(
   root: string,
   account: string,
   shell = SHELL,
   environment: Record<string, string> = {},
+  firstStart = false,
 ) {
   const folders = await makeFolders(root);
   const userData = join(root, "user-data");
@@ -46,7 +59,7 @@ export async function startOwner(
   mkdirSync(join(root, "reports"), { recursive: true });
   writeFileSync(join(userData, "provider-runtimes", ".downloads"), "e2e: no runtime downloads\n");
   const setup = { version: 2, preferredProvider: "claude", completedAt: new Date().toISOString() };
-  writeFileSync(join(userData, "codebot-setup-v2.json"), `${JSON.stringify(setup)}\n`);
+  if (!firstStart) writeFileSync(join(userData, "codebot-setup-v2.json"), `${JSON.stringify(setup)}\n`);
   const steps = await StepServer.start();
   const script = join(root, "page.js");
   writeFileSync(
@@ -62,6 +75,7 @@ export async function startOwner(
   });
   const log = join(root, "shell.log");
   const fd = openSync(log, "w");
+  logs.add(log);
   const child = spawn(shell, [], {
     cwd: folders.workspace,
     stdio: ["ignore", fd, fd],

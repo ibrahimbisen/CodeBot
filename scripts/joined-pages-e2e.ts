@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { Checks } from "./account-e2e-support";
-import { say, until } from "./chat-e2e-support";
+import { say, stoppedByPageRule, until } from "./chat-e2e-support";
 import { features, pageErrors, runStep, watchPage } from "./joined-features-e2e/run";
 import { STEPS } from "./joined-features-e2e/steps";
 import { type AppHandle, World, waitForTurn } from "./server-connection-e2e/world";
@@ -376,6 +376,7 @@ try {
   const file = join(client.dir, "reports", "joined-pages.txt");
   writeFileSync(file, report.join("\n"));
   say(`The differences of the texts are in ${file}`);
+  checks.add("the page rule stops nothing on these pages", stoppedByPageRule().length === 0, stoppedByPageRule());
   passed = await checks.writeReport("joined-pages");
 } catch (error) {
   say(`ERROR ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);

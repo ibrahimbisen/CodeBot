@@ -65,6 +65,27 @@ UI to main, backend, and preload; main, backend, and preload to renderer; contra
 SolidJS, provider, Cloudflare, and application code; and the account server to desktop code.
 `noNodejsModules` keeps Node.js out of contracts and the team client.
 
+## What a window may run
+
+The windows of the desktop app load `crates/tauri-shell/web/index.html`, or `stopped.html` after a page that stopped
+several times. The `Content-Security-Policy` in these files is the page rule: a window runs only the app's own files.
+A text of an agent, a web page or a file never becomes code there, also when a part of the page shows it in a wrong way.
+
+- Do not add `'unsafe-inline'`, `'unsafe-eval'`, `data:`, `blob:` or a web address to `script-src` or `worker-src`.
+  The web addresses in the other parts are for pictures, sounds, copies of pictures and the viewer of a remote desktop.
+- A new address scheme of the app, or a new kind of frame, needs its entry in the rule. The tests in `page_rule.rs`
+  compare the rule with the schemes of `features/protocols.rs`.
+- Pages of agents (`codebot-visual:`), live pages, Velm and the hidden Team WebRTC page have rules of their own. An agent
+  page runs its scripts in a frame that cannot reach the window.
+- What the rule stops is one line in the log: `The page rule stopped a part of the page`, with the part of the rule and
+  the kind of address (`web/src/page-rule.ts`).
+- Page scripts of the end-to-end tests ask the shell to run their steps (`shell_test_eval`, only in the test mode).
+
+`scripts/page-rule-e2e.ts` opens the first start, the sign-in and each kind of content in a hidden app, and then tries to
+run code in every way that a page knows. The tests that open the other pages (`joined-pages-e2e.ts`, `agent-dock-e2e.ts`,
+`joined-browser-e2e.ts`, `remote-desktop-window-e2e.ts`, `page-recovery-e2e.ts`) end with a check that the rule stopped
+nothing (`stoppedByPageRule` in `chat-e2e-support.ts`).
+
 ## State ownership
 
 - `codebot.db` is the source of truth for CodeBot agents, conversations, queues, reactions,

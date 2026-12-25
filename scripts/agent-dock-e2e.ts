@@ -514,6 +514,10 @@ try {
   rmSync(root, { recursive: true, force: true });
 }
 
+const stopped = readFileSync(join(OUTPUT, "shell.log"), "utf8")
+  .split("\n")
+  .filter((line) => line.includes("The page rule stopped"));
+check("the page rule stops nothing in the overlay windows", stopped.length === 0, stopped);
 const failed = checks.filter((item) => !item.ok).length;
 writeFileSync(join(OUTPUT, "report.json"), `${JSON.stringify({ shell: SHELL_BINARY, checks, failure }, null, 2)}\n`);
 say(`${checks.length - failed} of ${checks.length} checks passed. Report: ${OUTPUT}`);
