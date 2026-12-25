@@ -170,7 +170,7 @@ struct AppAgentPlaces(Context);
 
 impl codebot_agent_host::lifecycle::removal::AgentPlaces for AppAgentPlaces {
     fn copy_agent_access(&self, source_agent_id: &str, agent_id: &str) {
-        let host = super::host::app_host(&self.0);
+        let host = super::host::host_core(&self.0);
         let Some(server_id) = host.service.store().lock().identity().map(|identity| identity.server_id) else { return };
         let admin = super::host_admin::host_admin(&self.0);
         if admin.access().copy_agent(&server_id, source_agent_id, agent_id).is_err() {
