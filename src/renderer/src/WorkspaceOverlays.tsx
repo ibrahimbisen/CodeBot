@@ -966,7 +966,7 @@ function AppSettings(props: AccountProps) {
         updateStatus={updates.status()}
         onUpdateAction={updates.runAction}
         onOpenWhatsNew={
-          whatsNew.state.version
+          whatsNew.state.current
             ? () => {
                 setAppSettingsOpen(false);
                 whatsNew.reopen();

@@ -22,10 +22,11 @@ const WhatsNew = createSimpleContext({
     const previous = readWhatsNewVersion(storage);
     const [state, setState] = createStore<{
       open: boolean;
+      current: string;
       version: string;
       previousVersion: string | null;
       notes: WhatsNewNotes;
-    }>({ open: false, version: "", previousVersion: null, notes: { status: "loading" } });
+    }>({ open: false, current: "", version: "", previousVersion: null, notes: { status: "loading" } });
     let initialized = false;
     let request = 0;
     let pending: AbortController | undefined;
@@ -70,7 +71,7 @@ const WhatsNew = createSimpleContext({
       initialized = true;
       if (previous !== null) claimWhatsNewVersion(storage, previous);
       setState((draft) => {
-        draft.version = current;
+        draft.current = current;
       });
       if (previous === null) {
         claimWhatsNewVersion(storage, current);
@@ -83,15 +84,14 @@ const WhatsNew = createSimpleContext({
 
     let started = false;
     function start(): void {
-      if (started || !state.version) return;
+      if (started || !state.current) return;
       started = true;
-      if (state.previousVersion !== null) void load(true, state.version, state.previousVersion);
+      if (state.previousVersion !== null) void load(true, state.current, state.previousVersion);
     }
 
-    function reopen(): void {
-      const version = state.version;
-      if (!version) return;
-      claimWhatsNewVersion(storage, version);
+    function reopen(version = state.current): void {
+      if (!state.current) return;
+      claimWhatsNewVersion(storage, state.current);
       started = true;
       void load(false, version, null);
     }
