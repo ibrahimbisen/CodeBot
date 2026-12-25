@@ -3,7 +3,8 @@
 import type { BrowserLiveViewEvent, BrowserLiveViewInput } from "@codebot/contracts/ipc";
 import BrowserLiveView, { type BrowserViewRuntime } from "@codebot/ui/features/browser/BrowserLiveView";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { describe, expect, it, vi } from "vitest";
+import { createSignal } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 function mount() {
   const sent: BrowserLiveViewInput[] = [];
@@ -125,5 +126,114 @@ describe("live view page dialogs and the focus", () => {
     dialog(true);
     const ok = await screen.findByRole("button", { name: "OK" });
     await waitFor(() => expect(ok).toHaveFocus());
+  });
+});
+
+// A live view that failed, ended or got no picture must come back without the person.
+describe("live view after an interruption", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function mountView(start: () => Promise<void> = async () => undefined) {
+    let emit: (event: BrowserLiveViewEvent) => void = () => undefined;
+    const startLiveView = vi.fn(start);
+    const runtime: BrowserViewRuntime = {
+      startLiveView,
+      stopLiveView: vi.fn(async () => undefined),
+      dropLiveViewFiles: async () => undefined,
+      sendLiveViewInput: async () => undefined,
+      onLiveViewEvent: (listener: (event: BrowserLiveViewEvent) => void) => {
+        emit = listener;
+        return () => undefined;
+      },
+    };
+    const [shown, setShown] = createSignal<{ tabId: string; active: boolean; session: number | null }>({
+      tabId: "tab-1",
+      active: true,
+      session: 1,
+    });
+    render(() => (
+      <BrowserLiveView
+        runtime={runtime}
+        tabId={shown().tabId}
+        active={shown().active}
+        session={shown().session}
+        clipboard
+      />
+    ));
+    const pass = (time: number) => vi.advanceTimersByTimeAsync(time);
+    await pass(0);
+    const show = async (change: Partial<ReturnType<typeof shown>>) => {
+      setShown({ ...shown(), ...change });
+      await pass(0);
+    };
+    const frame = (tabId: string) =>
+      emit({ type: "frame", tabId, sequence: 1, width: 8, height: 5, image: new Uint8Array([1]) });
+    return { startLiveView, emit: (event: BrowserLiveViewEvent) => emit(event), frame, pass, show };
+  }
+  const ended = "The live view of this page ended.";
+
+  it("starts again after a failure, each time later, and at once with the button", async () => {
+    const { startLiveView, pass } = await mountView(() => Promise.reject(new Error(ended)));
+    expect(screen.getByText(ended)).toBeInTheDocument();
+    await pass(1_000);
+    expect(startLiveView).toHaveBeenCalledTimes(2);
+    await pass(1_000);
+    expect(startLiveView).toHaveBeenCalledTimes(2);
+    await pass(1_000);
+    expect(startLiveView).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await pass(0);
+    expect(startLiveView).toHaveBeenCalledTimes(4);
+  });
+
+  it("says why a view stopped until the next picture comes", async () => {
+    const { startLiveView, emit, frame, pass } = await mountView();
+    frame("tab-1");
+    await pass(60_000);
+    expect(startLiveView).toHaveBeenCalledTimes(1);
+    emit({ type: "stopped", tabId: "tab-1", reason: ended });
+    await pass(1_000);
+    expect(startLiveView).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(ended)).toBeInTheDocument();
+    frame("tab-1");
+    await pass(0);
+    expect(screen.queryByText(ended)).not.toBeInTheDocument();
+  });
+
+  it("starts again when no picture comes", async () => {
+    const { startLiveView, pass } = await mountView();
+    expect(screen.getByText("Connecting to the page…")).toBeInTheDocument();
+    await pass(15_000);
+    expect(screen.getByText("No picture of this page came yet. CodeBot tries again.")).toBeInTheDocument();
+    await pass(1_000);
+    expect(startLiveView).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits for the connection to the other computer and starts at once with it", async () => {
+    const { startLiveView, emit, pass, show } = await mountView();
+    await show({ session: null });
+    expect(startLiveView).toHaveBeenCalledTimes(1);
+    emit({ type: "stopped", tabId: "tab-1", reason: ended });
+    await pass(30_000);
+    expect(startLiveView).toHaveBeenCalledTimes(1);
+    await show({ session: 2 });
+    expect(startLiveView).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(ended)).not.toBeInTheDocument();
+  });
+
+  it("does not start while the view is closed, and another tab does not show the old message", async () => {
+    const { startLiveView, emit, pass, show } = await mountView();
+    emit({ type: "stopped", tabId: "tab-1", reason: ended });
+    await show({ tabId: "tab-2" });
+    expect(screen.queryByText(ended)).not.toBeInTheDocument();
+    const started = startLiveView.mock.calls.length;
+    await show({ active: false });
+    await pass(120_000);
+    expect(startLiveView).toHaveBeenCalledTimes(started);
   });
 });

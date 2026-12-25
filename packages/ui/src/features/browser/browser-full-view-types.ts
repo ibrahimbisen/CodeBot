@@ -44,6 +44,8 @@ export interface BrowserFullViewProps {
   liveViewTabId: string | null;
   liveViewRuntime: BrowserViewRuntime;
   liveViewClipboard: boolean;
+  liveViewSession?: number | null | undefined;
+  liveViewRefusal?: { text: string; action?: { label: string; onClick: () => void } | undefined } | undefined;
   canCloseTabs?: boolean;
   canEnterPip?: boolean;
   canOpenWindow?: boolean;

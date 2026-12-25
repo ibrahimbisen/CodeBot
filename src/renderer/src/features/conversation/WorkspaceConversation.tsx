@@ -413,6 +413,10 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     const server = activeServer();
     if (server) openServerSettings(server.id, trigger, "browser-profiles");
   };
+  const openServerUpdates = () => {
+    const server = activeServer();
+    if (server) openServerSettings(server.id, null, "updates");
+  };
   const localProviderDownloads = createMemo(
     () => activeServer()?.kind === "local" && providerRuntimeDownloadsAvailable(),
   );
@@ -645,6 +649,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
             onSignInWithCodeProvider={composerCodeSignIn() ? signInWithCode : undefined}
             onManageProviders={manageProviders() ? openProviderSettings : undefined}
             onManageBrowserProfiles={manageBrowserProfiles() ? openBrowserProfileSettings : undefined}
+            onOpenServerUpdates={openServerUpdates}
             onOpenNotificationSettings={openNotificationLevels}
             agent={conversationAgent()}
             agents={withPeerAgents(agentList(), activeMessages(), activeAgent(), peerAgents.agents())}

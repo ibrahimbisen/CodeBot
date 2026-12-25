@@ -12,7 +12,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("error.backend.browserUserControlUnsupported", "This remote host does not support taking control of a browser tab."),
     ("error.backend.browserViewEnded", "The live view of this page ended."),
     ("error.backend.browserViewFailed", "The live view of this page failed."),
-    ("error.backend.browserViewUnsupported", "This remote host does not support a live browser view."),
+    ("error.backend.browserViewUnsupported", "CodeBot on the other computer is too old to show its browser here. Update CodeBot on that computer."),
     ("error.remote.channelNotOpen", "The WebRTC channel is not open."),
     ("error.remote.connectionServiceUnreachable", "This computer cannot reach the CodeBot connection service. Check its internet connection. CodeBot connects again automatically."),
     ("error.remote.eventGap", "The host event sequence has a gap."),

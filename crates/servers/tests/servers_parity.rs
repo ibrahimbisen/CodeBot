@@ -210,6 +210,33 @@ impl HostService for FakeHostService {
     }
 }
 
+struct HostWithMembers;
+
+#[async_trait]
+impl HostService for HostWithMembers {
+    async fn team_members(&self) -> Vec<Value> {
+        vec![
+            json!({ "id": "m1", "username": "ada@example.test", "email": "ada@example.test", "name": "Ada", "avatarUrl": null, "role": "owner", "disabled": false }),
+            json!({ "id": "m2", "username": "bob@example.test", "email": "bob@example.test", "name": " ", "avatarUrl": "https://a.test/b.png", "role": "member", "disabled": false }),
+            json!({ "id": "m3", "username": "cy@example.test", "email": "cy@example.test", "name": "Cy", "avatarUrl": null, "role": "member", "disabled": true }),
+        ]
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_group_chat_of_this_computer_can_take_its_members() {
+    let folder = tempfile::tempdir().unwrap();
+    let services = AppServices::default();
+    services.install_account(Arc::new(FakeAccount));
+    services.install_host(Arc::new(HostWithMembers));
+    let file = folder.path().join("codebot-remote-servers-v1.json");
+    let manager = RemoteServerManager::new(ManagerConfig::new(file, Arc::new(SealedCipher), services));
+    manager.initialize().await.unwrap();
+    let people = rpc::handle(&manager, "servers:list-people", &json!("local")).await.unwrap();
+    let bob = json!({ "memberId": "m2", "name": "bob@example.test", "avatarUrl": "https://a.test/b.png" });
+    assert_eq!(people, json!([{ "memberId": "m1", "name": "Ada" }, bob]));
+}
+
 fn outcome(result: Result<Value, codebot_bridge::protocol::RpcError>, api: &str) -> Value {
     match result {
         Ok(value) => json!({ "result": replace_api(&value, api) }),

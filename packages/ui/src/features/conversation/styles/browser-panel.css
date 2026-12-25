@@ -255,3 +255,8 @@
 .browser-empty-state span {
   font-size: var(--codebot-text-sm);
 }
+
+.browser-surface .browser-empty-state > .ui-button {
+  justify-self: center;
+  margin-top: var(--codebot-space-2);
+}

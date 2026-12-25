@@ -362,6 +362,7 @@ export default function BrowserFullView(props: BrowserFullViewProps) {
                   runtime={props.liveViewRuntime}
                   tabId={tabId()}
                   active={props.open}
+                  session={props.liveViewSession}
                   clipboard={props.liveViewClipboard}
                   site={browserPageSite(props.tabs.find((entry) => entry.id === tabId())?.url)}
                   onFrameSize={setFrameSize}
@@ -372,6 +373,20 @@ export default function BrowserFullView(props: BrowserFullViewProps) {
                     return true;
                   }}
                 />
+              )}
+            </Show>
+            <Show when={props.tabs.length > 0 && props.liveViewRefusal}>
+              {(refusal) => (
+                <div class="browser-empty-state" role="status">
+                  <span>{refusal().text}</span>
+                  <Show when={refusal().action}>
+                    {(action) => (
+                      <Button variant="secondary" size="sm" onClick={() => action().onClick()}>
+                        {action().label}
+                      </Button>
+                    )}
+                  </Show>
+                </div>
               )}
             </Show>
             <Show when={props.open && props.tabs.length > 0 && !props.teach}>{props.dock}</Show>
