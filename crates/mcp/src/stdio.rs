@@ -30,8 +30,14 @@ const CLOSE_WAIT: Duration = Duration::from_millis(2_000);
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// `DEFAULT_INHERITED_ENV_VARS` (POSIX).
+/// `DEFAULT_INHERITED_ENV_VARS`.
+#[cfg(not(windows))]
 const DEFAULT_INHERITED_ENV_VARS: [&str; 6] = ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER"];
+#[cfg(windows)]
+const DEFAULT_INHERITED_ENV_VARS: [&str; 12] = [
+    "APPDATA", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "PATH", "PROCESSOR_ARCHITECTURE", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP",
+    "USERNAME", "USERPROFILE", "PROGRAMFILES",
+];
 
 /// `getDefaultEnvironment()`: the inherited variables that are set, without shell functions (`()...`).
 pub fn default_environment() -> JsRecord {

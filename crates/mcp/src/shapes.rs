@@ -345,7 +345,7 @@ fn append_tool_runtimes(path: Option<String>, bin_directories: &[String]) -> Opt
 /// `expandHomePath(value)`: `~` and `~/...` start at the home folder; anything else is only trimmed.
 pub fn expand_home_path(value: &str, home: &str) -> String {
     let trimmed = codebot_runtime::js_text::js_trim(value);
-    if trimmed != "~" && !trimmed.starts_with("~/") {
+    if trimmed != "~" && !trimmed.starts_with("~/") && !(cfg!(windows) && trimmed.starts_with("~\\")) {
         return trimmed.to_owned();
     }
     let rest = trimmed.get(2..).unwrap_or("");
@@ -372,7 +372,7 @@ async fn resolve_mcp_command(command: &str, path: Option<&str>, home: &str) -> O
     if trimmed.is_empty() {
         return None;
     }
-    if js::is_absolute(&trimmed) {
+    if is_full_path(&trimmed) {
         return if is_missing_command_file(&trimmed).await { None } else { Some(trimmed) };
     }
     if trimmed.starts_with('.') {
@@ -421,27 +421,51 @@ fn nix_enotdir() -> i32 {
 /// `lookUpMcpCommand(name, path)`: the first folder of the search path (absolute folders only) where `name` is an
 /// executable file. A check that takes over 2 seconds ends the look in that folder.
 async fn look_up_mcp_command(name: String, path: Option<String>) -> Option<String> {
-    if name.contains('/') {
+    if name.contains('/') || (cfg!(windows) && name.contains('\\')) {
         return None;
     }
     let value = path.or_else(|| env_value("PATH")).unwrap_or_default();
+    let names = command_file_names(&name);
     for folder in value.split(js::DELIMITER) {
-        if !js::is_absolute(folder) {
+        if !is_full_path(folder) {
             continue;
         }
-        let candidate = js::join(&[folder, &name]);
-        let probe = candidate.clone();
-        let check = tokio::task::spawn_blocking(move || is_executable(&probe));
-        match tokio::time::timeout(COMMAND_FILE_CHECK, check).await {
-            Err(_) => continue,
-            Ok(found) => {
-                if found.unwrap_or(false) {
-                    return Some(candidate);
+        for name in &names {
+            let candidate = if cfg!(windows) {
+                std::path::Path::new(folder).join(name).to_string_lossy().into_owned()
+            } else {
+                js::join(&[folder, name])
+            };
+            let probe = candidate.clone();
+            let check = tokio::task::spawn_blocking(move || is_executable(&probe));
+            match tokio::time::timeout(COMMAND_FILE_CHECK, check).await {
+                Err(_) => break,
+                Ok(found) => {
+                    if found.unwrap_or(false) {
+                        return Some(candidate);
+                    }
                 }
             }
         }
     }
     None
+}
+
+fn is_full_path(path: &str) -> bool {
+    js::is_absolute(path) || (cfg!(windows) && std::path::Path::new(path).is_absolute())
+}
+
+fn command_file_names(name: &str) -> Vec<String> {
+    if !cfg!(windows) {
+        return vec![name.to_owned()];
+    }
+    let extensions = env_value("PATHEXT").unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".to_owned()).to_ascii_lowercase();
+    let extensions: Vec<&str> = extensions.split(';').filter(|extension| !extension.is_empty()).collect();
+    let lower = name.to_ascii_lowercase();
+    if extensions.iter().any(|extension| lower.ends_with(extension)) {
+        return vec![name.to_owned()];
+    }
+    extensions.iter().map(|extension| format!("{name}{extension}")).collect()
 }
 
 /// `isExecutable(path)` of `cli.ts`: `access(path, X_OK)` and a regular file.
@@ -466,7 +490,7 @@ pub async fn needs_managed_runtime(
     if tools.catalog_command(config) == Some(CatalogCommand::Pending) {
         return Ok(true);
     }
-    if js::is_absolute(&expand_home_path(&config.command, &platform.home)) {
+    if is_full_path(&expand_home_path(&config.command, &platform.home)) {
         return Ok(false);
     }
     let resolved = usable_mcp_server(config, tools, None, None, platform).await?;

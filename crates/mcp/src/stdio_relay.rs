@@ -85,6 +85,15 @@ impl Default for RelayTimings {
     }
 }
 
+fn system_variables() -> Vec<(&'static str, std::ffi::OsString)> {
+    let names: &[&str] = if cfg!(windows) {
+        &["HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "PATH", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR"]
+    } else {
+        &[]
+    };
+    names.iter().filter_map(|name| std::env::var_os(name).map(|value| (*name, value))).collect()
+}
+
 /// `StdioMcpLaunch`, with the command already a spawn target.
 #[derive(Clone)]
 pub struct StdioMcpLaunch {
@@ -746,6 +755,7 @@ fn launch_server(shared: &Arc<Shared>, state: &mut State, transport: u64) -> u64
     }
     command
         .env_clear()
+        .envs(system_variables())
         .envs(launch.env.iter().map(|(name, value)| (name.as_str(), value.as_str())))
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
