@@ -97,6 +97,8 @@ pub struct AppConfig {
     pub user_data: PathBuf,
     /// `<CodeBot>/Downloads` of the agents' downloads.
     pub downloads_root: Option<PathBuf>,
+    /// The folder of the downloaded browser, when it is not in `user_data` (`CODEBOT_CHROME_ROOT` comes first).
+    pub chrome_root: Option<PathBuf>,
     pub languages: Vec<String>,
     pub system_version: Option<String>,
     /// The `CODEBOT_*` variables that the launch reads (`std::env` by default).
@@ -106,7 +108,7 @@ pub struct AppConfig {
 impl AppConfig {
     pub fn new(user_data: PathBuf) -> AppConfig {
         let env = std::env::vars().filter(|(k, _)| k.starts_with("CODEBOT_")).collect();
-        AppConfig { user_data, downloads_root: None, languages: vec![], system_version: None, env }
+        AppConfig { user_data, downloads_root: None, chrome_root: None, languages: vec![], system_version: None, env }
     }
 
     fn var(&self, name: &str) -> Option<&str> {
@@ -181,7 +183,8 @@ fn profile_dir(config: &AppConfig) -> PathBuf {
 }
 
 fn chrome_root(config: &AppConfig) -> PathBuf {
-    config.var("CODEBOT_CHROME_ROOT").map(PathBuf::from).unwrap_or_else(|| config.user_data.join("chrome-for-testing"))
+    let chosen = config.var("CODEBOT_CHROME_ROOT").map(PathBuf::from).or_else(|| config.chrome_root.clone());
+    chosen.unwrap_or_else(|| config.user_data.join("chrome-for-testing"))
 }
 
 /// `rustBrowserLaunchParams` with the pages in this browser (`siteSignIn`).
@@ -2377,7 +2380,7 @@ mod tests {
     use super::*;
 
     fn config(env: &[(&str, &str)]) -> AppConfig {
-        AppConfig { user_data: PathBuf::from("/data"), downloads_root: None, languages: vec![], system_version: None, env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
+        AppConfig { user_data: PathBuf::from("/data"), downloads_root: None, chrome_root: None, languages: vec![], system_version: None, env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
     }
 
     #[test]
@@ -2402,6 +2405,15 @@ mod tests {
         assert_eq!(browser_idle_close_ms(&config(&[("CODEBOT_BROWSER_IDLE_MINUTES", ".5e1")])), Some(300_000));
         assert_eq!(browser_idle_close_ms(&config(&[("CODEBOT_BROWSER_IDLE_MINUTES", "-1")])), Some(300_000));
         assert!(system_browsers_allowed(&config(&[("CODEBOT_CHROME_ROOT", "/r"), ("CODEBOT_BROWSER_SYSTEM", "on")])));
+    }
+
+    #[test]
+    fn a_second_server_shares_the_program_and_not_the_profile() {
+        let server = |env: &[(&str, &str)]| launch_params(&AppConfig { chrome_root: Some("/app/chrome-for-testing".into()), ..config(env) });
+        let p = server(&[]);
+        assert_eq!((&p["profile"], &p["chromeRoot"]), (&json!("/data/codebot-rust-browser"), &json!("/app/chrome-for-testing")));
+        assert_eq!(p["systemChrome"], json!(true));
+        assert_eq!(server(&[("CODEBOT_CHROME_ROOT", "/root")])["chromeRoot"], json!("/root"));
     }
 
     #[test]
