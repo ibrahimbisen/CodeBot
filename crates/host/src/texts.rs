@@ -88,44 +88,68 @@ pub fn is_fixed_source_text(message: &str) -> bool {
 /// each error.
 const LITERAL_LETTERS: usize = 12;
 
-/// The texts around the placeholders (`{name}`) of a template.
-fn literals(template: &str) -> Vec<&str> {
-    let (mut parts, mut start, mut at) = (Vec::new(), 0, 0);
+/// The values that each person may read in an error. A name, a path or the words of a program can tell something about the
+/// host that the person must not know.
+const OPEN_VALUES: &[&str] = &[
+    "attempt", "attempts", "count", "field", "id", "level", "limit", "max", "min", "minimum", "minutes", "number", "percent", "provider",
+    "seconds", "size", "status", "total", "version",
+];
+const OPEN_VALUE_LENGTH: usize = 80;
+
+/// The names of the placeholders (`{name}`) of a template, and the texts around them.
+fn parts(template: &str) -> (Vec<&str>, Vec<&str>) {
+    let (mut names, mut around, mut start, mut at) = (Vec::new(), Vec::new(), 0, 0);
     while let Some(open) = template[at..].find('{').map(|found| at + found) {
         let after = &template[open + 1..];
         let name = after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(after.len());
         at = open + 1;
         if name > 0 && after[name..].starts_with('}') {
-            parts.push(&template[start..open]);
+            names.push(&after[..name]);
+            around.push(&template[start..open]);
             at = open + name + 2;
             start = at;
         }
     }
-    parts.push(&template[start..]);
-    parts
+    around.push(&template[start..]);
+    (names, around)
 }
 
-fn made_from(message: &str, template: &str) -> bool {
-    let parts = literals(template);
-    let [first, middle @ .., last] = parts.as_slice() else { return message == template };
-    if parts.iter().flat_map(|part| part.chars()).filter(|c| c.is_alphabetic()).count() < LITERAL_LETTERS {
-        return false;
+/// The placeholders of `template` with their values in `message`. `None`: the message is not made from this template.
+fn filled<'a>(message: &'a str, template: &'a str) -> Option<Vec<(&'a str, &'a str)>> {
+    let (names, around) = parts(template);
+    let [first, middle @ .., last] = around.as_slice() else { return (message == template).then(Vec::new) };
+    if around.iter().flat_map(|part| part.chars()).filter(|c| c.is_alphabetic()).count() < LITERAL_LETTERS {
+        return None;
     }
-    let Some(mut rest) = message.strip_prefix(first).and_then(|rest| rest.strip_suffix(last)) else { return false };
+    let mut rest = message.strip_prefix(first)?.strip_suffix(last)?;
+    let mut values = Vec::new();
     for part in middle {
-        let Some(at) = rest.find(part) else { return false };
+        let at = rest.find(part)?;
+        values.push(&rest[..at]);
         rest = &rest[at + part.len()..];
     }
-    true
+    values.push(rest);
+    Some(names.into_iter().zip(values).collect())
+}
+
+fn templates() -> impl Iterator<Item = &'static str> {
+    catalog().values().flat_map(|value| match value {
+        Value::Object(forms) => forms.values().filter_map(Value::as_str).collect(),
+        text => text.as_str().into_iter().collect::<Vec<_>>(),
+    })
 }
 
 /// True for a source text of this catalog, also with filled placeholders (`sourceTextValues(text, key) !== null`).
 pub fn is_source_text(message: &str) -> bool {
-    catalog().values().any(|value| match value {
-        Value::String(template) => made_from(message, template),
-        Value::Object(forms) => forms.values().filter_map(Value::as_str).any(|template| made_from(message, template)),
-        _ => false,
-    })
+    templates().any(|template| filled(message, template).is_some())
+}
+
+/// True for a source text that each person may read: a fixed text, or one that names only numbers, ids and the like.
+pub fn is_open_text(message: &str) -> bool {
+    let open = |(name, value): (&str, &str)| {
+        OPEN_VALUES.contains(&name) && value.len() <= OPEN_VALUE_LENGTH && !value.contains(['/', '\\', '\n'])
+    };
+    templates().any(|template| filled(message, template).is_some_and(|values| values.into_iter().all(open)))
 }
 
 /// `sourceText(key)`: the English text, or the key when the catalog has no such text.
@@ -252,8 +276,18 @@ mod tests {
         assert!(is_source_text(&text_with("error.team.leftoverBelowFloor", &[("floor", Param::from("20"))])));
         assert!(!is_source_text("EACCES: permission denied, open '/a/b.json'"));
         assert!(!is_source_text(""));
-        assert_eq!(literals("a {b} {c d} {e}f"), ["a ", " {c d} ", "f"]);
-        assert!(!made_from("anything: at all", "{name}: {reason}"));
+        assert_eq!(parts("a {b} {c d} {e}f"), (vec!["b", "e"], vec!["a ", " {c d} ", "f"]));
+        assert!(filled("anything: at all", "{name}: {reason}").is_none());
+    }
+
+    #[test]
+    fn each_person_reads_a_text_with_numbers_but_not_one_with_a_name_or_a_path() {
+        assert!(is_open_text(&text("error.team.leftoverUnsupported")));
+        assert!(is_open_text("Keep at most 50 draft attachments."));
+        assert!(is_open_text("Attachment draft no longer exists: 0f3b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"));
+        assert!(!is_open_text("Attachment draft no longer exists: /w/plan.md"));
+        assert!(!is_open_text(&text_with("error.backend.workspacePathMissing", &[("path", "/w/plan.md".into()), ("root", "~/w".into())])));
+        assert!(!is_open_text(&text_with("error.voice.live.startFailed", &[("reason", "no plan".into())])));
     }
 
     /// The catalog file is the generator's output for the current English catalog: each key is in its message file

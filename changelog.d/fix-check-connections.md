@@ -200,3 +200,8 @@
 - The settings of another computer no longer say for a moment that the computer does not send its load.
 - When a page does not open in the browser of an agent on another computer, CodeBot says why.
   Before, it said only "Request failed."
+- When something fails on another computer that you own or manage, CodeBot now says why.
+  Before, it often said only "Request failed."
+- When you edit a waiting message on another computer and that message is already gone, the edit ends.
+  Before, the edit stayed open with the text "Request failed."
+- The text about a deleted routine of a group chat no longer starts with the word "input".

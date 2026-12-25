@@ -772,6 +772,8 @@ async fn the_routines_of_a_chat_are_managed_through_the_host_events() {
     let by_old_call = json!({ "channelId": "c1", "routineId": hook_id });
     assert!(agents.test_channel_routine(by_old_call.clone()).await.is_err());
     assert!(agents.delete_channel_routine(by_old_call).await.is_err());
+    let refused = agents.delete_channel_routine(json!({ "channelId": "c1", "routineId": "gone" })).await.unwrap_err();
+    assert_eq!(refused.message, "This routine no longer exists.");
 
     let event = |delivery: &str, kind: &str| {
         json!({

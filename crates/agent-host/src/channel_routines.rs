@@ -11,6 +11,7 @@ use crate::channels::commands::committed;
 use crate::channels::store::store;
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
+use crate::routines::failed;
 use crate::routine_crud::{assert_once_ahead, delivery_to_receive, event_run, limit_policy_for, now_ms, record_to_save, validate_fields, validate_schedule, with_owner, AGENT_ROUTINE_LIMIT};
 use codebot_db::routines::RoutineStore;
 use codebot_workflows::schedule::{self, to_iso};
@@ -20,10 +21,6 @@ use std::sync::Arc;
 
 /// `INPUT_LIMITS.routineRunsPage`.
 const RUNS_PAGE: i64 = 100;
-
-fn failed(error: impl ToString) -> AgentError {
-    AgentError::new(error.to_string())
-}
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()

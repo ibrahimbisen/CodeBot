@@ -12,7 +12,7 @@ use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::mailbox::sync::RoutineHooks;
 use crate::mailbox::{EnqueueInput, Io};
-use codebot_db::routines::RoutineStore;
+use codebot_db::routines::{INPUT_ERROR, RoutineStore};
 use codebot_runtime::conversation_runtime::Target;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -24,8 +24,10 @@ pub(crate) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
+/// The store marks a wrong input with [`INPUT_ERROR`]. The mark is not for a person.
 pub(crate) fn failed(error: impl ToString) -> AgentError {
-    AgentError::new(error.to_string())
+    let message = error.to_string();
+    AgentError::new(message.strip_prefix(INPUT_ERROR).unwrap_or(&message))
 }
 
 /// Runs `work` on the agent routine tables.
