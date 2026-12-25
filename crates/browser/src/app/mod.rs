@@ -22,6 +22,7 @@ pub mod inputs;
 pub mod pane;
 pub mod remote;
 pub mod script;
+mod sent_files;
 pub mod sessions;
 mod site_icon;
 pub mod state;
@@ -465,6 +466,7 @@ pub struct BrowserApp {
     pane: Arc<Pane>,
     /// The live views of Team API peers (`remote`).
     remote: Arc<remote::RemoteViews>,
+    sent_files: Arc<sent_files::SentFiles>,
     config: AppConfig,
     state: Mutex<State>,
     persist_lock: tokio::sync::Mutex<()>,
@@ -571,6 +573,9 @@ impl BrowserApp {
         let frames = host.pane_frames();
         let hosts = Hosts::new(host);
         let write_path = config.user_data.join(BROWSER_STATE_FILE);
+        let sent_files = Arc::new(sent_files::SentFiles::new(&config.user_data));
+        let left = sent_files.clone();
+        let _ = tokio::task::spawn_blocking(move || left.clear()).await;
         let rt = tokio::runtime::Handle::current();
         let app = Arc::new_cyclic(|me: &Weak<BrowserApp>| {
             let remote = Arc::new(remote::RemoteViews::default());
@@ -584,6 +589,7 @@ impl BrowserApp {
                 shell: shell.clone(),
                 pane,
                 remote,
+                sent_files: sent_files.clone(),
                 config,
                 state: Mutex::new(State {
                     tabs: vec![],
@@ -1605,6 +1611,7 @@ impl BrowserApp {
                     self.shell.log("closeTab", &e.to_string());
                 }
             }
+            self.sent_files.forget(tab_id);
             self.persist().await
         })
     }
@@ -2170,7 +2177,10 @@ impl BrowserApp {
                 let (kind, message) = (payload["type"].as_str().unwrap_or(""), payload["message"].as_str().unwrap_or(""));
                 self.page_dialog_opened(&host_id, kind, message).await;
             }
-            "file.chooser" => self.pane.file_chooser(&host_id, payload.clone()),
+            "file.chooser" => match payload["view"].as_u64() {
+                Some(view) => self.remote_file_chooser(&host_id, view, payload),
+                None => self.pane.file_chooser(&host_id, payload.clone()),
+            },
             "cursor" => {
                 self.remote.cursor(&host_id, payload["cursor"].as_str().unwrap_or("default"));
             }
@@ -2351,6 +2361,7 @@ impl BrowserApp {
             session.host.shutdown().await;
         }
         self.hosts.main().shutdown().await;
+        self.sent_files.clear();
         for task in lock(&self.tasks).drain(..) {
             task.abort();
         }

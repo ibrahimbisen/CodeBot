@@ -6,7 +6,7 @@
 //! are hidden from the member, or a private tab (404 `error.backend.browserTabNotFound`).
 //!
 //! Also served: user control, teach, page state, permissions, HTTP sign-in and sign-in import (cookies and local
-//! storage), the panel's visibility, and the cursor, context menu, page copy, viewport and frame size of the live
+//! storage), the panel's visibility, and the cursor, context menu, page copy, viewport, frame size and files of the live
 //! view.
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,11 +23,12 @@ use crate::texts::text;
 
 /// `INPUT_LIMITS.browserUrl`.
 const URL_LIMIT: usize = 8_192;
+const FILE_NAME_LIMIT: usize = 1_024;
 
 /// The capabilities of the served routes: the base browser routes (`browser-control`), `browser-navigation`
 /// (`/v1/browser/display`, `/v1/browser/load`) and the live view with frame acknowledgements, the clipboard and page
 /// dialogs.
-pub const CAPABILITIES: [&str; 18] = [
+pub const CAPABILITIES: [&str; 19] = [
     "browser-control",
     "browser-navigation",
     "browser-view",
@@ -39,6 +40,7 @@ pub const CAPABILITIES: [&str; 18] = [
     "browser-view-page-copy-v1",
     "browser-view-viewport",
     "browser-view-frame-size",
+    "browser-view-files-v1",
     USER_CONTROL,
     TEACH,
     PAGE_STATE,
@@ -69,6 +71,8 @@ pub struct ViewOptions {
     pub cursor: bool,
     /// `pageCopy=1`.
     pub page_copy: bool,
+    /// `files=1`: the peer can send files of its computer to the page.
+    pub files: bool,
 }
 
 /// What the live view of a tab gives.
@@ -83,6 +87,8 @@ pub enum ViewEvent {
     Cursor(String),
     /// The person copied this text in the page.
     PageCopied(String),
+    /// The person opened the file window of the page; [`TeamBrowser::view_files`] answers it with this id.
+    FileChooser { id: String, multiple: bool, folder: bool },
 }
 
 /// A started view: its id and its events.
@@ -182,6 +188,12 @@ pub trait TeamBrowser: Send + Sync {
     fn view_copy(&self, view_id: u64, max: usize) -> BoxFuture<'_, Result<Option<String>, ServiceFailure>>;
     /// `answerViewDialog(tabId, id, accept)`.
     fn view_dialog(&self, view_id: u64, dialog_id: String, accept: bool) -> BoxFuture<'_, Result<(), ServiceFailure>>;
+    /// Keeps a file that the peer sent for the page; the word for it.
+    fn view_keep_file(&self, view_id: u64, name: String, bytes: Vec<u8>) -> BoxFuture<'_, Result<String, ServiceFailure>>;
+    /// The answer of the file window `chooser_id`: the words of the sent files, none when the person chose no file.
+    fn view_files(&self, view_id: u64, chooser_id: String, files: Vec<String>) -> BoxFuture<'_, Result<(), ServiceFailure>>;
+    /// The person dropped sent files at `fraction` of `frame`.
+    fn view_drop(&self, view_id: u64, fraction: (f64, f64), frame: (u32, u32), files: Vec<String>) -> BoxFuture<'_, Result<(), ServiceFailure>>;
 }
 
 /// `hiddenTabTest`: the tabs the member does not see (the agents hidden from the member own them).
@@ -300,7 +312,8 @@ pub async fn route_browser(
                     | "/v1/browser/sign-in"
                     | "/v1/browser/sign-in/storage"
             )
-    ) || (method == "DELETE" && session_path(path).is_some());
+    ) || (method == "DELETE" && session_path(path).is_some())
+        || (method == "POST" && files_path(path).is_some());
     if !known {
         return Ok(None);
     }
@@ -503,6 +516,17 @@ pub async fn route_browser(
             let created = gateway.create_session(&request.member.id, session, &id).map_err(failure)?;
             Ok(Some(RouteAnswer::Json(201, created)))
         }
+        ("POST", _) => {
+            let id = path_identifier(files_path(path).unwrap_or_default(), "sessionId")?;
+            let name = request.query.iter().find(|(key, _)| key == "name").map(|(_, name)| name.trim()).unwrap_or_default();
+            if name.is_empty() || name.len() > FILE_NAME_LIMIT {
+                return Err(HttpError::new(400, text("error.team.attachmentNameRequired")));
+            }
+            let bytes = request.raw_body().ok_or_else(|| HttpError::new(413, text("error.remote.fileTooLarge")))?;
+            let kept = gateway.keep_file(&id, &request.member.id, name, bytes).await.map_err(failure)?;
+            let file = kept.ok_or_else(|| HttpError::new(404, text("error.team.browserSessionNotFound")))?;
+            Ok(Some(RouteAnswer::Json(201, json!({ "id": file }))))
+        }
         ("DELETE", _) => {
             let raw = session_path(path).unwrap_or_default();
             let id = path_identifier(raw, "sessionId")?;
@@ -648,6 +672,11 @@ fn session_path(path: &str) -> Option<&str> {
     path.strip_prefix("/v1/browser/view/sessions/").filter(|rest| !rest.is_empty() && !rest.contains('/'))
 }
 
+/// `^/v1/browser/view/sessions/([^/]+)/files$`: `?name=`, and the body is the file.
+fn files_path(path: &str) -> Option<&str> {
+    path.strip_suffix("/files").and_then(session_path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -664,5 +693,8 @@ mod tests {
         assert_eq!(session_path("/v1/browser/view/sessions/abc"), Some("abc"));
         assert_eq!(session_path("/v1/browser/view/sessions/abc/stream"), None);
         assert_eq!(session_path("/v1/browser/view/sessions/"), None);
+        assert_eq!(files_path("/v1/browser/view/sessions/abc/files"), Some("abc"));
+        assert_eq!(files_path("/v1/browser/view/sessions//files"), None);
+        assert_eq!(files_path("/v1/browser/view/sessions/abc"), None);
     }
 }

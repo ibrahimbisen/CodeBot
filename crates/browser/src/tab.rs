@@ -120,6 +120,8 @@ pub enum BrowserEvent {
     },
     FileChooser {
         target_id: String,
+        /// The remote view whose input opened it; `None`: the app's own pane.
+        view: Option<u64>,
         session: String,
         input: String,
         multiple: bool,
@@ -179,7 +181,8 @@ pub(crate) struct TabState {
     scrub: Mutex<crate::scrub::CardValueScrub>,
     /// Pointer button held by the pane (user view).
     view_button: Mutex<Option<Button>>,
-    pressed: Mutex<Option<Instant>>,
+    /// The last press of a person and the remote view that sent it (`None`: the app's own pane).
+    pressed: Mutex<Option<(Instant, Option<u64>)>>,
     menu_world: Mutex<Option<crate::pane::World>>,
     chooser_sessions: Mutex<Vec<String>>,
     /// `performance.timeOrigin` of documents that already had their empty-page wait / busy timeout.
@@ -934,7 +937,7 @@ async fn watch_title(cdp: Cdp, session: String, frame: String) {
     let _ = cdp.send("Runtime.evaluate", json!({"expression": TITLE_SCRIPT, "contextId": context, "returnByValue": true}), s).await;
 }
 
-async fn report_file_chooser(cdp: Cdp, events: broadcast::Sender<BrowserEvent>, target_id: String, session: String, node: Value) {
+async fn report_file_chooser(cdp: Cdp, events: broadcast::Sender<BrowserEvent>, (target_id, view): (String, Option<u64>), session: String, node: Value) {
     let s = Some(session.as_str());
     let Ok(found) = cdp.send("DOM.resolveNode", json!({"backendNodeId": node}), s).await else { return };
     let Some(input) = found["object"]["objectId"].as_str().map(String::from) else { return };
@@ -942,7 +945,7 @@ async fn report_file_chooser(cdp: Cdp, events: broadcast::Sender<BrowserEvent>, 
     let about = cdp.send("Runtime.callFunctionOn", json!({"objectId": input, "functionDeclaration": read, "returnByValue": true}), s).await.unwrap_or_default();
     let about = &about["result"]["value"];
     let (multiple, folder, accept) = (about["multiple"] == json!(true), about["folder"] == json!(true), about["accept"].as_str().unwrap_or("").to_string());
-    let _ = events.send(BrowserEvent::FileChooser { target_id, session, input, multiple, folder, accept });
+    let _ = events.send(BrowserEvent::FileChooser { target_id, view, session, input, multiple, folder, accept });
 }
 
 async fn pump(
@@ -1156,9 +1159,11 @@ async fn pump(
                 let owner = tabs.into_iter().find(|t| t.session == session || t.children.lock().unwrap().iter().any(|c| c.session == session));
                 if let Some(t) = owner
                     && p["backendNodeId"].is_number()
-                    && t.pressed.lock().unwrap().take().is_some_and(|at| at.elapsed() < CHOOSER_AFTER_PRESS)
+                    && let Some((at, view)) = t.pressed.lock().unwrap().take()
+                    && at.elapsed() < CHOOSER_AFTER_PRESS
                 {
-                    jobs.spawn(report_file_chooser(inner.cdp.clone(), inner.events.clone(), t.target_id.clone(), session, p["backendNodeId"].clone()));
+                    let place = (t.target_id.clone(), view);
+                    jobs.spawn(report_file_chooser(inner.cdp.clone(), inner.events.clone(), place, session, p["backendNodeId"].clone()));
                 }
             }
             "Page.javascriptDialogClosed" => {
@@ -2743,12 +2748,14 @@ impl Tab {
         sent
     }
 
-    pub async fn expect_file_chooser(&self, input: &crate::pane::PaneInput) {
+    /// A file window that a press or a key of a person opens goes to `view`, the remote view that sent it (`None`: the
+    /// app's own pane).
+    pub async fn expect_file_chooser(&self, input: &crate::pane::PaneInput, view: Option<u64>) {
         use crate::pane::{KeyAction, PaneInput, PointerAction};
         if !matches!(input, PaneInput::Pointer { action: PointerAction::Down, .. } | PaneInput::Key { action: KeyAction::Down, .. }) {
             return;
         }
-        *self.st.pressed.lock().unwrap() = Some(Instant::now());
+        *self.st.pressed.lock().unwrap() = Some((Instant::now(), view));
         let mut sessions = vec![self.st.session.clone()];
         sessions.extend(self.st.children.lock().unwrap().iter().map(|c| c.session.clone()));
         sessions.retain(|session| !self.st.chooser_sessions.lock().unwrap().contains(session));

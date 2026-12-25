@@ -604,6 +604,96 @@ async fn a_page_that_asks_for_a_folder_gets_a_folder_window() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+async fn remote_press(app: &BrowserApp, view: u64, x: f64, y: f64) {
+    for action in ["down", "up"] {
+        let input = json!({"type": "pointer", "action": action, "x": x / 800.0, "y": y / 600.0, "button": "left", "clickCount": 1});
+        app.remote_view_input(view, &input, Some((800, 600))).await.unwrap();
+    }
+}
+
+/// The next event of the view that `wanted` finds; the pictures are left out.
+async fn remote_event<T>(view: &mut RemoteView, wanted: impl Fn(RemoteViewEvent) -> Option<T>) -> Option<T> {
+    let next = async {
+        while let Some(event) = view.events.recv().await {
+            if let Some(found) = wanted(event) {
+                return Some(found);
+            }
+        }
+        None
+    };
+    tokio::time::timeout(Duration::from_secs(5), next).await.ok().flatten()
+}
+
+async fn file_window(view: &mut RemoteView) -> Option<String> {
+    remote_event(view, |event| match event {
+        RemoteViewEvent::FileChooser { id, multiple: true, folder: false } => Some(id),
+        _ => None,
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_page_gets_the_files_of_a_person_on_another_computer() {
+    if chrome().is_none() {
+        eprintln!("SKIP: no Chrome install found");
+        return;
+    }
+    let (port, _server) = serve().await;
+    let root = temp_dir("app-sent-files");
+    let app = BrowserApp::start(config(&root), Arc::new(TestShell::default())).await;
+    let id = agent_page(&app, &format!("http://127.0.0.1:{port}/32-files.html")).await;
+    let title = async |wanted: &str| {
+        let tab = until_tab(&app, 10_000, &id, |t| t["title"] == wanted).await;
+        assert_eq!(tab["title"], wanted);
+    };
+    let options = RemoteViewOptions { viewport: Some((800, 600)), files: true, ..Default::default() };
+    let mut laptop = app.start_remote_view(&id, options).await.unwrap();
+    let send = async |view: u64, name: &str, text: &str| app.remote_view_keep_file(view, name.into(), text.into()).await;
+
+    remote_press(&app, laptop.id, 60.0, 25.0).await;
+    let first = file_window(&mut laptop).await.expect("the person hears that the page asks for files");
+    let one = send(laptop.id, "one.txt", "first").await.unwrap();
+    let two = send(laptop.id, "../two words.txt", "second").await.unwrap();
+    app.remote_view_files(laptop.id, &first, &[one.clone(), two]);
+    title("chosen one.txt=first two words.txt=second").await;
+    app.remote_view_drop(laptop.id, (260.0 / 800.0, 25.0 / 600.0), (800, 600), &[one.clone()]);
+    title("dropped one.txt=first").await;
+
+    remote_press(&app, laptop.id, 60.0, 25.0).await;
+    let second = file_window(&mut laptop).await.unwrap();
+    app.remote_view_files(laptop.id, &first, &[one.clone()]);
+    app.remote_view_files(laptop.id, &second, &["/etc/hosts".into()]);
+    title("none").await;
+
+    remote_press(&app, laptop.id, 60.0, 25.0).await;
+    let third = file_window(&mut laptop).await.unwrap();
+    let ask = send(laptop.id, "ask.txt", "third").await.unwrap();
+    app.remote_view_files(laptop.id, &third, &[ask]);
+    let question = remote_event(&mut laptop, |event| if let RemoteViewEvent::Dialog(Some(dialog)) = event { Some(dialog) } else { None }).await;
+    let question = question.expect("the question that the page asks for the file");
+    app.remote_view_dialog(laptop.id, question["id"].as_str().unwrap(), true).await.unwrap();
+    title("chosen ask.txt=third").await;
+
+    remote_press(&app, laptop.id, 60.0, 25.0).await;
+    file_window(&mut laptop).await.unwrap();
+    app.stop_remote_view(laptop.id).await;
+    title("none").await;
+    assert!(send(laptop.id, "late.txt", "late").await.is_err(), "the view ended");
+
+    let options = RemoteViewOptions { viewport: Some((800, 600)), ..Default::default() };
+    let mut old = app.start_remote_view(&id, options).await.unwrap();
+    assert!(send(old.id, "one.txt", "first").await.is_err(), "a view that did not ask for files sends none");
+    remote_press(&app, old.id, 60.0, 25.0).await;
+    assert!(file_window(&mut old).await.is_none(), "an older app does not hear about it");
+
+    let kept = || std::fs::read_dir(root.join("user-data/browser-sent-files")).map_or(0, |files| files.count());
+    assert_eq!(kept(), 3);
+    app.close(&id).await.unwrap();
+    assert_eq!(kept(), 0, "the files go with their tab");
+    app.shutdown().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 async fn icon_site() -> u16 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

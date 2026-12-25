@@ -31,7 +31,7 @@ async fn page(tag: &str) -> Option<(Browser, Tab, PathBuf)> {
 
 async fn person(tab: &Tab, value: Value) {
     let input = PaneInput::parse(&value).unwrap();
-    tab.expect_file_chooser(&input).await;
+    tab.expect_file_chooser(&input, None).await;
     tab.pane_input(&input).await.unwrap();
 }
 

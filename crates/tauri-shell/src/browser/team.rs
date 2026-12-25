@@ -119,7 +119,12 @@ impl TeamBrowser for TeamPort {
 
     fn start_view(&self, tab_id: String, options: ViewOptions) -> BoxFuture<'_, Result<StartedView, ServiceFailure>> {
         self.run(move |service| async move {
-            let asked = RemoteViewOptions { frame_box: options.frame_box, viewport: options.viewport, cursor: options.cursor };
+            let asked = RemoteViewOptions {
+                frame_box: options.frame_box,
+                viewport: options.viewport,
+                cursor: options.cursor,
+                files: options.files,
+            };
             let view = service.start_remote_view(&tab_id, asked).await?;
             let (tx, rx) = mpsc::unbounded_channel();
             if options.page_copy {
@@ -151,6 +156,7 @@ impl TeamBrowser for TeamPort {
                         RemoteViewEvent::Dialog(dialog) => ViewEvent::Dialog(dialog),
                         RemoteViewEvent::Ended(reason) => ViewEvent::Ended(reason),
                         RemoteViewEvent::Cursor(cursor) => ViewEvent::Cursor(cursor),
+                        RemoteViewEvent::FileChooser { id, multiple, folder } => ViewEvent::FileChooser { id, multiple, folder },
                     };
                     if tx.send(event).is_err() {
                         break;
@@ -267,6 +273,24 @@ impl TeamBrowser for TeamPort {
 
     fn view_dialog(&self, view_id: u64, dialog_id: String, accept: bool) -> BoxFuture<'_, Result<(), ServiceFailure>> {
         self.run(move |service| async move { service.remote_view_dialog(view_id, &dialog_id, accept).await })
+    }
+
+    fn view_keep_file(&self, view_id: u64, name: String, bytes: Vec<u8>) -> BoxFuture<'_, Result<String, ServiceFailure>> {
+        self.run(move |service| async move { service.remote_view_keep_file(view_id, name, bytes).await })
+    }
+
+    fn view_files(&self, view_id: u64, chooser_id: String, files: Vec<String>) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        self.run(move |service| async move {
+            service.remote_view_files(view_id, &chooser_id, &files);
+            Ok(())
+        })
+    }
+
+    fn view_drop(&self, view_id: u64, fraction: (f64, f64), frame: (u32, u32), files: Vec<String>) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        self.run(move |service| async move {
+            service.remote_view_drop(view_id, fraction, frame, &files);
+            Ok(())
+        })
     }
 }
 

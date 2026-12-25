@@ -129,6 +129,9 @@ pub enum RemoteViewEvent {
     Ended(String),
     /// The CSS cursor under the pointer of the view changed (only for a view that asked for it).
     Cursor(String),
+    /// A press of the view opened the file window of the page (only for a view that takes files): the answer is
+    /// [`BrowserApp::remote_view_files`] with this id.
+    FileChooser { id: String, multiple: bool, folder: bool },
 }
 
 /// What a remote view asks for.
@@ -140,6 +143,8 @@ pub struct RemoteViewOptions {
     pub viewport: Option<(u32, u32)>,
     /// The peer shows the page's cursor.
     pub cursor: bool,
+    /// The peer can send files of its computer to the page.
+    pub files: bool,
 }
 
 /// A started remote view: its id and its events.
@@ -153,8 +158,18 @@ struct Watch {
     host_tab_id: String,
     tx: mpsc::UnboundedSender<RemoteViewEvent>,
     cursor: bool,
+    files: bool,
+    /// The file input of the page that waits for the files of this view.
+    chooser: Option<Chooser>,
     /// The view got a frame.
     drawn: bool,
+}
+
+/// A file input of a page that waits for files, as the host names it.
+struct Chooser {
+    id: String,
+    session: Value,
+    input: Value,
 }
 
 /// The page sizes that remote views of one tab asked for (TS `ViewerViewports`): the newest one applies; the page
@@ -178,6 +193,7 @@ struct State {
     /// The open dialog of each host tab, as the remote views see it.
     dialogs: HashMap<String, Dialog>,
     dialog_seq: u64,
+    chooser_seq: u64,
     viewports: HashMap<String, HeldViewports>,
 }
 
@@ -221,6 +237,27 @@ impl RemoteViews {
     /// The host tab of a view and its app tab.
     fn target(&self, view_id: u64) -> Option<(String, String)> {
         lock(&self.state).views.get(&view_id).map(|w| (w.tab_id.clone(), w.host_tab_id.clone()))
+    }
+
+    fn takes_files(&self, view_id: u64) -> bool {
+        lock(&self.state).views.get(&view_id).is_some_and(|watch| watch.files)
+    }
+
+    /// `file.chooser` of the host: the view asks its person. The answer is the input that gets no files now: the one that
+    /// waited before, or this one when the view is gone.
+    fn chooser_opened(&self, view_id: u64, payload: &Value) -> Option<Chooser> {
+        let mut s = lock(&self.state);
+        s.chooser_seq += 1;
+        let id = format!("f{}", s.chooser_seq);
+        let chooser = Chooser { id: id.clone(), session: payload["session"].clone(), input: payload["input"].clone() };
+        let Some(watch) = s.views.get_mut(&view_id) else { return Some(chooser) };
+        let (multiple, folder) = (payload["multiple"] == json!(true), payload["folder"] == json!(true));
+        let _ = watch.tx.send(RemoteViewEvent::FileChooser { id, multiple, folder });
+        watch.chooser.replace(chooser)
+    }
+
+    fn take_chooser(&self, view_id: u64, id: &str) -> Option<Chooser> {
+        lock(&self.state).views.get_mut(&view_id)?.chooser.take_if(|chooser| chooser.id == id)
     }
 
     fn send_tab(&self, host_tab_id: &str, event: &RemoteViewEvent) {
@@ -300,7 +337,8 @@ impl BrowserApp {
             let mut s = lock(&self.remote.state);
             s.next += 1;
             let id = s.next;
-            let watch = Watch { tab_id: tab_id.to_string(), host_tab_id: host_id.clone(), tx, cursor: options.cursor, drawn: false };
+            let (tab_id, host_tab_id, cursor, files) = (tab_id.to_string(), host_id.clone(), options.cursor, options.files);
+            let watch = Watch { tab_id, host_tab_id, tx, cursor, files, chooser: None, drawn: false };
             s.views.insert(id, watch);
             id
         };
@@ -399,7 +437,10 @@ impl BrowserApp {
 
     /// The view ended (its socket closed or the host revoked it): the screencast stops when nobody reads it.
     pub async fn stop_remote_view(&self, view_id: u64) {
-        let Some(watch) = lock(&self.remote.state).views.remove(&view_id) else { return };
+        let Some(mut watch) = lock(&self.remote.state).views.remove(&view_id) else { return };
+        if let Some(chooser) = watch.chooser.take() {
+            self.answer_chooser(&watch.host_tab_id, chooser, &[]);
+        }
         self.release_viewport(&watch.host_tab_id, view_id).await;
         if watch.cursor && !self.remote.wants_cursor(&watch.host_tab_id) {
             let _ = self.host_call("cursorWatch", json!({"tabId": watch.host_tab_id, "enabled": false})).await;
@@ -436,7 +477,65 @@ impl BrowserApp {
         if user_action {
             self.note_person_input(&tab_id);
         }
-        self.host_call("paneInput", json!({"tabId": host_tab_id, "input": value})).await.map(|_| ())
+        let mut request = json!({"tabId": host_tab_id, "input": value});
+        if self.remote.takes_files(view_id) {
+            request["view"] = json!(view_id);
+        }
+        self.host_call("paneInput", request).await.map(|_| ())
+    }
+
+    pub(super) fn remote_file_chooser(&self, host_tab_id: &str, view_id: u64, payload: &Value) {
+        if let Some(chooser) = self.remote.chooser_opened(view_id, payload) {
+            self.answer_chooser(host_tab_id, chooser, &[]);
+        }
+    }
+
+    /// The input gets the files; without files the page hears that the person chose none.
+    fn answer_chooser(&self, host_tab_id: &str, chooser: Chooser, paths: &[String]) {
+        let answer = json!({"tabId": host_tab_id, "session": chooser.session, "input": chooser.input, "paths": paths});
+        self.give_files("chooseFiles", answer);
+    }
+
+    /// Nobody waits for this call: a page that shows a dialog for its new files answers only after the dialog.
+    fn give_files(&self, method: &'static str, params: Value) {
+        let me = self.me.clone();
+        self.rt.spawn(async move {
+            let Some(app) = me.upgrade() else { return };
+            if let Err(error) = app.host_call(method, params).await {
+                app.shell.log(method, &error.message);
+            }
+        });
+    }
+
+    /// Keeps a file that the person of the view sent for the page. The answer is the word for it in
+    /// [`Self::remote_view_files`] and [`Self::remote_view_drop`].
+    pub async fn remote_view_keep_file(&self, view_id: u64, name: String, bytes: Vec<u8>) -> AppResult<String> {
+        let ended = || AppError::new("The view ended.");
+        let (tab_id, _) = self.remote.target(view_id).filter(|_| self.remote.takes_files(view_id)).ok_or_else(ended)?;
+        let (files, kept_for) = (self.sent_files.clone(), tab_id.clone());
+        let kept = self.rt.spawn_blocking(move || files.keep(&kept_for, &name, &bytes)).await;
+        if lock(&self.state).tab(&tab_id).is_none() {
+            self.sent_files.forget(&tab_id);
+            return Err(ended());
+        }
+        kept.map_err(|error| AppError::new(error.to_string()))?.map_err(|error| AppError::new(error.to_string()))
+    }
+
+    /// The person of the view answered the file window `chooser_id`; without files they chose none.
+    pub fn remote_view_files(&self, view_id: u64, chooser_id: &str, files: &[String]) {
+        let Some((tab_id, host_tab_id)) = self.remote.target(view_id) else { return };
+        let Some(chooser) = self.remote.take_chooser(view_id, chooser_id) else { return };
+        self.note_person_input(&tab_id);
+        self.answer_chooser(&host_tab_id, chooser, &self.sent_files.paths(&tab_id, files).unwrap_or_default());
+    }
+
+    /// The person of the view dropped files at `fraction` of the frame that they saw: the page gets a real drag of them.
+    pub fn remote_view_drop(&self, view_id: u64, fraction: (f64, f64), frame: (u32, u32), files: &[String]) {
+        let Some((tab_id, host_tab_id)) = self.remote.target(view_id) else { return };
+        let Some(paths) = self.sent_files.paths(&tab_id, files).filter(|paths| !paths.is_empty()) else { return };
+        self.note_person_input(&tab_id);
+        let (x, y) = (fraction.0 * f64::from(frame.0), fraction.1 * f64::from(frame.1));
+        self.give_files("dropFiles", json!({"tabId": host_tab_id, "x": x, "y": y, "paths": paths}));
     }
 
     /// `copyViewSelection`: the selected text of the page, `None` when it is longer than `max`.

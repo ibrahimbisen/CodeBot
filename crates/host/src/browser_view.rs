@@ -13,6 +13,10 @@
 //! [`PAGE_COPY_AFTER_INPUT`] of the person's input), a page size (`viewport=<w>x<h>`) and a frame size
 //! (`frame=<w>x<h>`). The socket takes messages up to [`MAX_INPUT_MESSAGE_BYTES`] (a paste of 100 000 characters),
 //! more than the 256 KB of the event socket.
+//!
+//! With `files=1` the peer sends files of its computer: it posts each one to `/v1/browser/view/sessions/<id>/files` and
+//! gets a word for it. The words go over the socket, `{ type: "files", id, files }` for the file window that the page
+//! opened (`fileChooser`; no words: the person chose none) or `{ type: "drop", x, y, sequence?, files }`.
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
@@ -39,6 +43,9 @@ const HELD_FRAME_DEADLINE: Duration = Duration::from_millis(1_000);
 const MAX_UNACKNOWLEDGED_FRAMES: usize = 120;
 const MAX_ACK_MESSAGE_BYTES: usize = 128;
 const MAX_DIALOG_ANSWER_BYTES: usize = 256;
+/// `MAX_DROPPED_FILES` of the browser panel.
+const MAX_FILES: usize = 1_000;
+const MAX_FILE_WORD: usize = 64;
 /// `BROWSER_VIEW_MAX_CLIPBOARD_TEXT`.
 const MAX_CLIPBOARD_TEXT: usize = 100_000;
 /// `MAX_INPUT_MESSAGE_BYTES`.
@@ -129,6 +136,14 @@ struct Session {
     created: Instant,
     /// The connection that serves the session now: its number and its control channel.
     live: Option<(u64, mpsc::UnboundedSender<Control>)>,
+    /// The view of that connection.
+    view_id: Option<u64>,
+}
+
+impl Session {
+    fn serves(&self, connection: u64) -> bool {
+        self.live.as_ref().is_some_and(|(live, _)| *live == connection)
+    }
 }
 
 fn drop_unused(sessions: &mut HashMap<String, Session>, now: Instant) {
@@ -182,6 +197,7 @@ impl BrowserViewGateway {
                 team_session_id: team_session_id.to_string(),
                 created: Instant::now(),
                 live: None,
+                view_id: None,
             },
         );
         Ok(json!({ "id": id, "tabId": tab_id, "streamPath": stream_path(&id) }))
@@ -206,6 +222,13 @@ impl BrowserViewGateway {
             self.close(session, "The browser view was closed.");
         }
         true
+    }
+
+    /// Keeps a file for the page that the member sees: the word for it, `None` when the member has no such open view.
+    pub async fn keep_file(&self, id: &str, member_id: &str, name: &str, bytes: &[u8]) -> Result<Option<String>, ServiceFailure> {
+        let view_id = self.sessions().get(id).filter(|session| session.member_id == member_id).and_then(|session| session.view_id);
+        let Some(view_id) = view_id else { return Ok(None) };
+        self.port.view_keep_file(view_id, name.to_string(), bytes.to_vec()).await.map(Some)
     }
 
     fn close_where(&self, test: impl Fn(&Session) -> bool, reason: &str) {
@@ -273,6 +296,7 @@ impl BrowserViewGateway {
             viewport: value("viewport").and_then(viewport_query),
             cursor: flag("cursor"),
             page_copy: flag("pageCopy"),
+            files: flag("files"),
         };
         let wants = Wants { acks: flag("frameAck"), dialog: flag("dialog"), menu: flag("menu"), view };
         // `ws` picks the first protocol the client offered.
@@ -303,6 +327,7 @@ impl BrowserViewGateway {
             if let Some((_, old)) = session.live.replace((number, control_tx)) {
                 let _ = old.send(Control::Close("The browser view moved to a new connection.".to_string()));
             }
+            session.view_id = None;
             session.tab_id.clone()
         };
         let view = match self.port.start_view(tab_id, wants.view).await {
@@ -317,6 +342,9 @@ impl BrowserViewGateway {
             }
         };
         let (view_id, events) = view;
+        if let Some(session) = self.sessions().get_mut(&session_id).filter(|session| session.serves(number)) {
+            session.view_id = Some(view_id);
+        }
         let ended = Connection::new(Arc::clone(&self.port), view_id, socket.sender.clone(), wants)
             .run(socket, events, control)
             .await;
@@ -329,7 +357,7 @@ impl BrowserViewGateway {
     /// `#detach`: the socket of the session closed; the session ends unless a newer connection serves it.
     fn detach(&self, session_id: &str, number: u64) {
         let mut sessions = self.sessions();
-        if sessions.get(session_id).and_then(|session| session.live.as_ref()).is_some_and(|(live, _)| *live == number) {
+        if sessions.get(session_id).is_some_and(|session| session.serves(number)) {
             sessions.remove(session_id);
         }
     }
@@ -370,6 +398,21 @@ enum Job {
     Dialog { id: String, accept: bool },
     /// The context menu of a right click at `fraction` of `frame`.
     Menu { fraction: (f64, f64), frame: (u32, u32) },
+    /// The answer of the file window `id`.
+    Files { id: String, files: Vec<String> },
+    Drop { fraction: (f64, f64), frame: (u32, u32), files: Vec<String> },
+}
+
+/// The words of the sent files in a message of the peer.
+fn sent_files(message: &Value) -> Option<Vec<String>> {
+    let files = message.get("files")?.as_array().filter(|files| files.len() <= MAX_FILES)?;
+    files.iter().map(|word| word.as_str().filter(|word| word.len() <= MAX_FILE_WORD).map(str::to_string)).collect()
+}
+
+/// The place of a drop as fractions of the picture.
+fn drop_place(message: &Value) -> Option<(f64, f64)> {
+    let part = |name: &str| message.get(name)?.as_f64().filter(|part| (0.0..=1.0).contains(part));
+    Some((part("x")?, part("y")?))
 }
 
 /// One stream socket and the view it shows.
@@ -449,6 +492,11 @@ impl Connection {
                         let recent = self.last_action.is_some_and(|at| at.elapsed() <= PAGE_COPY_AFTER_INPUT);
                         if self.wants.view.page_copy && recent && !text.is_empty() && text.encode_utf16().count() <= MAX_CLIPBOARD_TEXT {
                             self.send_json(&json!({ "type": "pageCopied", "text": text }));
+                        }
+                    }
+                    Some(ViewEvent::FileChooser { id, multiple, folder }) => {
+                        if self.wants.view.files {
+                            self.send_json(&json!({ "type": "fileChooser", "id": id, "multiple": multiple, "folder": folder }));
                         }
                     }
                     Some(ViewEvent::Ended(reason)) => {
@@ -577,6 +625,28 @@ impl Connection {
         }
     }
 
+    fn refuse(&self) -> bool {
+        self.sender.close(1008, "Invalid browser view input.");
+        false
+    }
+
+    /// Sent files for the page (`files` and `drop`). False: the session ended.
+    fn on_files(&self, message: &Value) -> bool {
+        let Some(files) = sent_files(message) else { return self.refuse() };
+        if message["type"] == "files" {
+            let Some(id) = message["id"].as_str().filter(|id| id.len() <= MAX_FILE_WORD) else { return self.refuse() };
+            self.job(Job::Files { id: id.to_string(), files });
+            return true;
+        }
+        let Some(fraction) = drop_place(message) else { return self.refuse() };
+        let named = message["sequence"].as_u64().and_then(|sequence| self.sizes.get(&u32::try_from(sequence).ok()?).copied());
+        let frame = named.unwrap_or(self.frame);
+        if frame.0 > 0 && frame.1 > 0 && self.dialog.is_none() {
+            self.job(Job::Drop { fraction, frame, files });
+        }
+        true
+    }
+
     /// A text message of the peer. False: the session ended.
     fn message(&mut self, text: &str) -> bool {
         let size = text.len();
@@ -608,11 +678,11 @@ impl Connection {
                 return false;
             }
         }
+        if self.wants.view.files && matches!(kind.as_deref(), Some("files" | "drop")) {
+            return parsed.is_some_and(|message| self.on_files(&message));
+        }
         // `#handleInput`.
-        let Some(value) = parsed.filter(|value| self.port.check_view_input(value)) else {
-            self.sender.close(1008, "Invalid browser view input.");
-            return false;
-        };
+        let Some(value) = parsed.filter(|value| self.port.check_view_input(value)) else { return self.refuse() };
         match kind.as_deref() {
             Some("ack") => {
                 if let Some(sequence) = acked.and_then(|s| u32::try_from(s).ok())
@@ -723,6 +793,12 @@ async fn run_job(port: &Arc<dyn TeamBrowser>, view_id: u64, job: Job, sender: &S
                 sender.send_text(Value::Object(menu).to_string());
             }
         }
+        Job::Files { id, files } => {
+            let _ = port.view_files(view_id, id, files).await;
+        }
+        Job::Drop { fraction, frame, files } => {
+            let _ = port.view_drop(view_id, fraction, frame, files).await;
+        }
     }
 }
 
@@ -745,6 +821,7 @@ mod tests {
             team_session_id: "session".into(),
             created: Instant::now(),
             live,
+            view_id: None,
         };
         let (control, _events) = mpsc::unbounded_channel();
         let mut sessions = HashMap::from([("open".to_string(), session(Some((1, control)))), ("lost".to_string(), session(None))]);

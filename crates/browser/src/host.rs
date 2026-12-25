@@ -639,9 +639,9 @@ impl Host {
                         "tab.httpSignIn",
                         json!({"tabId": target_id, "url": challenge.url, "origin": challenge.origin, "scheme": challenge.scheme, "realm": challenge.realm, "refused": challenge.refused}),
                     ),
-                    BrowserEvent::FileChooser { target_id, session, input, multiple, folder, accept } => (
+                    BrowserEvent::FileChooser { target_id, view, session, input, multiple, folder, accept } => (
                         "file.chooser",
-                        json!({"tabId": target_id, "session": session, "input": input, "multiple": multiple, "folder": folder, "accept": accept}),
+                        json!({"tabId": target_id, "view": view, "session": session, "input": input, "multiple": multiple, "folder": folder, "accept": accept}),
                     ),
                     // The host reports the end of the browser itself (`stop_browser_parts`, with the reason).
                     BrowserEvent::Exited => continue,
@@ -1088,9 +1088,11 @@ impl Host {
             } }).await,
             "paneInput" => arm(move || async move { {
                 let (tab, input) = (self.tab(&p).await?, crate::pane::PaneInput::parse(&p["input"])?);
-                let own_view = p["ownView"] == json!(true);
+                let (own_view, view) = (p["ownView"] == json!(true), p["view"].as_u64());
+                if own_view || view.is_some() {
+                    tab.expect_file_chooser(&input, view).await;
+                }
                 if own_view {
-                    tab.expect_file_chooser(&input).await;
                     tab.watch_context_menu(&input).await;
                 }
                 tab.pane_input(&input).await?;
