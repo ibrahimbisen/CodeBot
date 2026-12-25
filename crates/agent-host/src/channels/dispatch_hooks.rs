@@ -5,8 +5,8 @@
 //!
 //! [`ServiceDispatchHooks`] answers as the object that `AgentService` passes to `new ChannelService(..)`.
 //! Differences from TypeScript:
-//! - `generate` picks the lead's model (else a fallback's), starts the provider and runs the toolless text turn. The
-//!   summaries of a long chat (`background`) are not ported.
+//! - `generate` with `background` is a method of its own, `generate_in_background`. Both count the usage of the turn as
+//!   usage of the agent whose model it is.
 //! - `skipAtLimit` cancels the open run of the request of a channel routine whose limit policy is `skip`, in the
 //!   routine store (the scheduler's own `#settle` is that one row update).
 //! - `interrupt` is `AgentService.interrupt(agentId, turnId, executionThreadId)` (`delivery::interrupt_execution`).
@@ -59,6 +59,11 @@ pub trait DispatchHooks: Send + Sync {
     async fn await_drain(&self, agent_id: &str) -> AgentResult<()>;
     /// `generate(lead, prompt, fallbacks)`: the text of one routing turn of the lead.
     async fn generate(&self, lead: &Value, prompt: &str, fallbacks: &[Value]) -> AgentResult<String>;
+    /// `generate(lead, prompt, fallbacks, background)`: a text of the smaller model of the lead's provider, for the
+    /// summary of a long chat. Its failure says nothing about the lead, except for a reached usage limit.
+    async fn generate_in_background(&self, lead: &Value, prompt: &str, fallbacks: &[Value]) -> AgentResult<String> {
+        self.generate(lead, prompt, fallbacks).await
+    }
 }
 
 /// The hooks of `AgentService`.
@@ -75,6 +80,66 @@ impl ServiceDispatchHooks {
     fn held(host: &AgentHost, agent_id: &str) -> bool {
         let limits = host.usage_limits();
         !limits.may_drain(agent_id) && !limits.may_try(agent_id)
+    }
+
+    /// `generate(lead, prompt, fallbacks, background)`.
+    async fn text_turn(&self, lead: &Value, prompt: &str, fallbacks: &[Value], background: bool) -> AgentResult<String> {
+        use crate::profile::generation::{GENERATION_TIMEOUT, generate_text_observed};
+        let Some(host) = self.host.upgrade() else { return Err(AgentError::text("error.backend.shuttingDown")) };
+        let providers = host.providers();
+        let models = crate::status::list_models(&host);
+        let model_of = |agent: &Value| {
+            if background {
+                return crate::skill_suggestion::background_model(agent, &models);
+            }
+            models.iter().find(|model| text(model, "provider") == text(agent, "provider") && text(model, "id") == text(agent, "model")).cloned()
+        };
+        let lead_started = providers.ensure_provider(&text(lead, "provider")).await;
+        let mut selected = lead.clone();
+        let mut model = if lead_started.is_ok() { model_of(lead) } else { None };
+        for fallback in fallbacks {
+            if model.is_some() {
+                break;
+            }
+            if providers.ensure_provider(&text(fallback, "provider")).await.is_err() {
+                continue;
+            }
+            model = model_of(fallback);
+            selected = fallback.clone();
+        }
+        let Some(mut model) = model else {
+            return Err(match lead_started {
+                Err(error) => AgentError::new(error.message()),
+                Ok(()) => AgentError::text("error.backend.channelLeadModelUnavailable"),
+            });
+        };
+        let (agent_id, model_id) = (text(&selected, "id"), text(&model, "id"));
+        if background {
+            model = crate::profile::service::with_background_effort(&model);
+        } else if model_id == text(&selected, "model")
+            && let Some(fields) = model.as_object_mut()
+        {
+            fields.insert("defaultReasoningEffort".into(), selected.get("reasoningEffort").cloned().unwrap_or(Value::Null));
+        }
+        let provider = text(&selected, "provider");
+        let account = selected.get("providerAccountId").and_then(Value::as_str);
+        let client = providers.create_profile_client(&provider, account).map_err(|error| AgentError::new(error.message()))?;
+        if !background {
+            host.usage_limits().try_started(&agent_id);
+        }
+        let kind = if background { "channel-summary" } else { "channel-routing" };
+        let usage = crate::usage_collect::side_session_usage_observer(&host, kind, &agent_id, &provider, &model_id);
+        let run = providers.profile_clients().begin(&provider);
+        let refused = Mutex::new(None);
+        let observe = |method: &str, params: &Value| {
+            usage(method, params);
+            if let Some(error) = provider_error(method, params) {
+                *refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+            }
+        };
+        let answer = generate_text_observed(&client, &model, prompt, &|| run.cancelled(), GENERATION_TIMEOUT, &observe).await;
+        let refused = refused.into_inner().unwrap_or_else(PoisonError::into_inner).filter(|_| !background && selected["id"] == lead["id"]);
+        answer.map_err(|failure| routing_turn_failed(&host, &selected, &failure, refused.as_ref()))
     }
 }
 
@@ -186,49 +251,11 @@ impl DispatchHooks for ServiceDispatchHooks {
     }
 
     async fn generate(&self, lead: &Value, prompt: &str, fallbacks: &[Value]) -> AgentResult<String> {
-        use crate::profile::generation::{GENERATION_TIMEOUT, generate_text_observed};
-        let Some(host) = self.host.upgrade() else { return Err(AgentError::text("error.backend.shuttingDown")) };
-        let providers = host.providers();
-        let models = crate::status::list_models(&host);
-        let model_of = |agent: &Value| models.iter().find(|model| text(model, "provider") == text(agent, "provider") && text(model, "id") == text(agent, "model")).cloned();
-        let lead_started = providers.ensure_provider(&text(lead, "provider")).await;
-        let mut selected = lead.clone();
-        let mut model = if lead_started.is_ok() { model_of(lead) } else { None };
-        for fallback in fallbacks {
-            if model.is_some() {
-                break;
-            }
-            if providers.ensure_provider(&text(fallback, "provider")).await.is_err() {
-                continue;
-            }
-            model = model_of(fallback);
-            selected = fallback.clone();
-        }
-        let Some(mut model) = model else {
-            return Err(match lead_started {
-                Err(error) => AgentError::new(error.message()),
-                Ok(()) => AgentError::text("error.backend.channelLeadModelUnavailable"),
-            });
-        };
-        if text(&model, "id") == text(&selected, "model")
-            && let Some(fields) = model.as_object_mut()
-        {
-            fields.insert("defaultReasoningEffort".into(), selected.get("reasoningEffort").cloned().unwrap_or(Value::Null));
-        }
-        let provider = text(&selected, "provider");
-        let account = selected.get("providerAccountId").and_then(Value::as_str);
-        let client = providers.create_profile_client(&provider, account).map_err(|error| AgentError::new(error.message()))?;
-        host.usage_limits().try_started(&text(&selected, "id"));
-        let run = providers.profile_clients().begin(&provider);
-        let refused = Mutex::new(None);
-        let observe = |method: &str, params: &Value| {
-            if let Some(error) = provider_error(method, params) {
-                *refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
-            }
-        };
-        let answer = generate_text_observed(&client, &model, prompt, &|| run.cancelled(), GENERATION_TIMEOUT, &observe).await;
-        let refused = refused.into_inner().unwrap_or_else(PoisonError::into_inner).filter(|_| selected["id"] == lead["id"]);
-        answer.map_err(|failure| routing_turn_failed(&host, &selected, &failure, refused.as_ref()))
+        self.text_turn(lead, prompt, fallbacks, false).await
+    }
+
+    async fn generate_in_background(&self, lead: &Value, prompt: &str, fallbacks: &[Value]) -> AgentResult<String> {
+        self.text_turn(lead, prompt, fallbacks, true).await
     }
 }
 

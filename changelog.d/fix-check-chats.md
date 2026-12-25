@@ -256,3 +256,5 @@
   as no agent works. Before, the screen never showed.
 - When CodeBot starts, the folders of the Library lose their entries of deleted agents and files. No file is
   deleted. Before, these entries stayed.
+- In a long group chat, the agents get a summary of the older messages that do not fit into their task. A small
+  model writes it after an answer, so agents seldom wait for it. Before, they got only the newest messages.

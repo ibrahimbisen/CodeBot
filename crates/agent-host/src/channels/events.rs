@@ -2,8 +2,7 @@
 //! the end of a turn of a channel thread completes its assignment (`complete`), a turn that is not a channel's wakes the
 //! pumps, and a changed queue wakes the channels that wait for an agent.
 //!
-//! Differences from TypeScript: a message that still streams is not copied into the channel (only its finished text),
-//! and the channel summaries (`#summarizeAhead`) are not made.
+//! Difference from TypeScript: a message that still streams is not copied into the channel (only its finished text).
 use super::agent_states::{answered, asked};
 use super::capture::{capture, capture_event, capture_late};
 use super::complete::complete;
@@ -66,6 +65,7 @@ pub fn event(host: &Arc<AgentHost>, event: &Value) -> bool {
                     capture_late(&host, &channel_id, &agent_id, &turn_id)?;
                 }
                 complete(&host, &channel_id, &turn_id, &status)?;
+                super::summaries::after_turn(&host, &channel_id);
                 answered(&host, &thread_id)
             });
             true

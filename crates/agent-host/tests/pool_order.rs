@@ -561,28 +561,25 @@ async fn an_account_whose_sign_in_ends_during_a_turn_is_skipped() {
     assert_eq!(*lock(&world.provider.turns), vec![second.clone(), default(), default()]);
 }
 
-/// The provider refused the sign-in of every account of the pool, so the next message waits. A new sign-in lets it go at
-/// once.
+/// A refused sign-in keeps the agents away from the account for ten minutes. A new sign-in ends that at once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_waiting_message_goes_on_after_a_new_sign_in_of_an_account() {
+async fn work_goes_back_to_an_account_after_its_new_sign_in() {
     let folder = tempfile::tempdir().expect("a folder");
     let mut world = open(folder.path());
     world.start().await;
     let second = world.add().await;
+    world.set(true, &[], Some(&[&second, "default"])).await;
     let agent = &world.agent().await;
-    lock(&world.provider.expired).extend(["default".to_string(), second.clone()]);
+    lock(&world.provider.expired).insert(second.clone());
     world.send(agent, "one").await;
-    wait("both accounts are signed out", || world.accounts().iter().all(|(_, state)| state == "signed-out")).await;
-    world.idle(agent).await;
-    let tried = lock(&world.provider.turns).len();
-    world.send(agent, "two").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(lock(&world.provider.turns).len(), tried, "the next message waits");
+    assert_eq!(world.answered(agent, 1).await, vec!["default".to_string()]);
 
     lock(&world.provider.expired).clear();
     world.sign_in_again(&second).await;
-    let answers = world.answered(agent, 1).await;
-    assert!(answers.iter().all(|account| *account == second), "{answers:?}");
+    wait("the account is signed in", || world.accounts().contains(&(second.clone(), "connected".into()))).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    world.send(agent, "two").await;
+    assert_eq!(world.answered(agent, 2).await, vec!["default".to_string(), second.clone()]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
