@@ -384,6 +384,8 @@ export type BrowserLiveViewEvent =
   | { type: "copied"; tabId: string; text: string }
   | { type: "copyTooLarge"; tabId: string }
   | { type: "dialog"; tabId: string; dialog: BrowserLiveViewDialog | null }
+  | { type: "files"; tabId: string; state: "sending" | "sent" }
+  | { type: "files"; tabId: string; state: "failed"; message: string; reference?: string }
   | ({ type: "contextMenu"; tabId: string } & BrowserViewContextMenu);
 
 export interface BrowserLiveViewDialog {

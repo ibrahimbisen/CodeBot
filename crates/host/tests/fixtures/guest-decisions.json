@@ -472,6 +472,7 @@
     "/v1/browser/user-control": "closed",
     "/v1/browser/user-control/release": "closed",
     "/v1/browser/user-control/take": "closed",
+    "/v1/browser/view/files": "closed",
     "/v1/browser/view/sessions": "closed",
     "/v1/browser/view/sessions/:p": "closed",
     "/v1/browser/view/sessions/:p/stream": "closed",

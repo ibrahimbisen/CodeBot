@@ -52,6 +52,8 @@ const ACCOUNT_LOGO_WAITS: [Duration; 2] = [Duration::from_secs(2), Duration::fro
 
 const PICTURE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const ATTACHMENTS_ROUTE: &str = "/v1/attachments";
+/// `BROWSER_VIEW_FILES_ROUTES.send`.
+const VIEW_FILES_ROUTE: &str = "/v1/browser/view/files";
 const CHANNEL_IMAGE_ROUTE: &str = "/v1/channels/image";
 const TEAM_LOGO_ROUTE: &str = "/v1/team/logo";
 const SHARED_FILES_ROUTE: &str = "/v1/shared-files";
@@ -770,6 +772,20 @@ impl RemoteServerManager {
             inner.files.attachments.keep_upload(server.id(), generation, &id, attachment);
         }
         Ok(draft)
+    }
+
+    /// Sends a file for the page of a live view of the host and gives the word for it.
+    pub(crate) async fn upload_view_file(&self, server_id: &str, session_id: &str, name: &str, bytes: Vec<u8>) -> Outcome<String> {
+        let inner = &self.0;
+        let _operation = inner.owned()?;
+        let server = lock(&inner.store).require(server_id)?;
+        let url = route_url(&server, VIEW_FILES_ROUTE, &[("session", session_id), ("name", name)])?;
+        let init = FetchInit::post("application/octet-stream", bytes);
+        let limit = Some(crate::webrtc::REMOTE_REQUEST_TIMEOUT_MS);
+        let response = inner.client_fetch(&server, &url, init, true, limit, BodyRead::All).await?;
+        let kept = response_json(&response)?;
+        let word = kept.get("id").filter(|id| identifier(Some(id))).and_then(Value::as_str);
+        word.map(str::to_string).ok_or_else(|| Failure::protocol(ProtocolCode::ProtocolError, text("error.remote.unsafeData")))
     }
 
     /// `setAgentAvatar` and `setChannelImage` for a joined computer: the picture goes to the host, or is removed.

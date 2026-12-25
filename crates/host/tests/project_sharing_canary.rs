@@ -787,6 +787,7 @@ async fn the_browser_tabs_the_totals_the_webhooks_and_the_workflows_are_closed_f
         ("POST", "/v1/browser/sign-in/storage"),
         ("POST", "/v1/browser/permissions/answer"),
         ("POST", "/v1/browser/view/sessions"),
+        ("POST", "/v1/browser/view/files"),
         ("GET", "/v1/analytics"),
         ("POST", "/v1/analytics"),
         ("POST", "/v1/usage-credits/list"),

@@ -168,6 +168,35 @@ pub(crate) fn window_zoom(app: &AppHandle, label: &str) -> f64 {
         .unwrap_or(1.0)
 }
 
+/// The file window of a page, over the app window `owner`; `None` when the person chooses nothing.
+fn pick_files(app: &AppHandle, owner: &str, pick: FilePick) -> BoxFuture<Option<Vec<String>>> {
+    use tauri_plugin_dialog::DialogExt;
+    if shell::test_mode() {
+        let mut paths = effects::test_open_paths(std::env::var_os(effects::TEST_OPEN_PATHS_ENV));
+        paths.retain(|path| Path::new(path).is_dir() == (pick == FilePick::Folder));
+        if pick != FilePick::Files {
+            paths.truncate(1);
+        }
+        return Box::pin(async move { (!paths.is_empty()).then_some(paths) });
+    }
+    let mut dialog = app.dialog().file();
+    if let Some(window) = app.get_webview_window(owner) {
+        dialog = dialog.set_parent(&window);
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let paths = |files: Vec<tauri_plugin_dialog::FilePath>| -> Vec<String> {
+        files.into_iter().filter_map(|file| file.into_path().ok()).map(|path| path.to_string_lossy().into_owned()).collect()
+    };
+    match pick {
+        FilePick::Files => dialog.pick_files(move |files| drop(tx.send(files.map(paths)))),
+        FilePick::File => dialog.pick_file(move |file| drop(tx.send(file.map(|file| paths(vec![file]))))),
+        FilePick::Folder => dialog
+            .set_title(text::CHOOSE_UPLOAD_FOLDER)
+            .pick_folder(move |folder| drop(tx.send(folder.map(|folder| paths(vec![folder]))))),
+    }
+    Box::pin(async move { rx.await.ok().flatten() })
+}
+
 impl Side {
     fn services(&self) -> Option<codebot_app_services::AppServices> {
         self.0.app.try_state::<Arc<crate::core::Core>>().map(|core| core.app_services())
@@ -208,31 +237,7 @@ impl AppShell for Side {
     }
 
     fn pick_files(&self, owner: &str, pick: FilePick) -> BoxFuture<Option<Vec<String>>> {
-        use tauri_plugin_dialog::DialogExt;
-        if shell::test_mode() {
-            let mut paths = effects::test_open_paths(std::env::var_os(effects::TEST_OPEN_PATHS_ENV));
-            paths.retain(|path| Path::new(path).is_dir() == (pick == FilePick::Folder));
-            if pick != FilePick::Files {
-                paths.truncate(1);
-            }
-            return Box::pin(async move { (!paths.is_empty()).then_some(paths) });
-        }
-        let mut dialog = self.0.app.dialog().file();
-        if let Some(window) = self.0.app.get_webview_window(owner) {
-            dialog = dialog.set_parent(&window);
-        }
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let paths = |files: Vec<tauri_plugin_dialog::FilePath>| -> Vec<String> {
-            files.into_iter().filter_map(|file| file.into_path().ok()).map(|path| path.to_string_lossy().into_owned()).collect()
-        };
-        match pick {
-            FilePick::Files => dialog.pick_files(move |files| drop(tx.send(files.map(paths)))),
-            FilePick::File => dialog.pick_file(move |file| drop(tx.send(file.map(|file| paths(vec![file]))))),
-            FilePick::Folder => dialog
-                .set_title(text::CHOOSE_UPLOAD_FOLDER)
-                .pick_folder(move |folder| drop(tx.send(folder.map(|folder| paths(vec![folder]))))),
-        }
-        Box::pin(async move { rx.await.ok().flatten() })
+        pick_files(&self.0.app, owner, pick)
     }
 
     fn agent_chat(&self, thread_id: &str) -> Option<ThreadChat> {

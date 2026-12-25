@@ -55,6 +55,7 @@ import { BROWSER_SWITCH_CODECS } from "./browser-switch-v1";
 import { BROWSER_TAB_LIMIT_CODECS } from "./browser-tab-limit-v1";
 import { BROWSER_TEACH_CODECS } from "./browser-teach-v1";
 import { BROWSER_USER_CONTROL_CODECS } from "./browser-user-control-v1";
+import { BROWSER_VIEW_FILES_CODECS } from "./browser-view-files-v1";
 import { BROWSING_MEMORY_CODECS } from "./browsing-memory-v1";
 import { CACHE_EXPIRY_COMPACTION_CODECS } from "./cache-expiry-compaction-v1";
 import { CHANNEL_COMPACT_AVAILABILITY_CODECS } from "./channel-compact-availability-v1";
@@ -394,6 +395,7 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...BROWSER_HTTP_SIGN_IN_CODECS,
   ...BROWSER_SIGN_IN_CODECS,
   ...BROWSER_SIGN_IN_STORAGE_CODECS,
+  ...BROWSER_VIEW_FILES_CODECS,
   ...AGENT_TASKS_CODECS,
   ...AGENT_THREADS_CODECS,
   ...AGENT_THREAD_READS_CODECS,

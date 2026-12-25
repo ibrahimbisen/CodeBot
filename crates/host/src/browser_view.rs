@@ -14,8 +14,8 @@
 //! (`frame=<w>x<h>`). The socket takes messages up to [`MAX_INPUT_MESSAGE_BYTES`] (a paste of 100 000 characters),
 //! more than the 256 KB of the event socket.
 //!
-//! With `files=1` the peer sends files of its computer: it posts each one to `/v1/browser/view/sessions/<id>/files` and
-//! gets a word for it. The words go over the socket, `{ type: "files", id, files }` for the file window that the page
+//! With `files=1` the peer sends files of its computer: it posts each one to `/v1/browser/view/files` (`session`, `name`)
+//! and gets a word for it. The words go over the socket, `{ type: "files", id, files }` for the file window that the page
 //! opened (`fileChooser`; no words: the person chose none) or `{ type: "drop", x, y, sequence?, files }`.
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

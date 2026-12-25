@@ -112,6 +112,13 @@ export function decodeBrowserLiveViewEvent(value: unknown): BrowserLiveViewEvent
         dialog: { id: requiredString(dialog, "id"), type: dialog.type, message: requiredString(dialog, "message") },
       };
     }
+    case "files": {
+      const { state, reference } = event;
+      if (state === "sending" || state === "sent") return { type: "files", tabId, state };
+      if (state !== "failed") throw new Error("Invalid browser live view files event.");
+      const message = requiredString(event, "message");
+      return { type: "files", tabId, state, message, ...(isString(reference) ? { reference } : {}) };
+    }
     case "contextMenu": {
       const { items } = event;
       if (!Array.isArray(items)) throw new Error("Invalid browser context menu.");

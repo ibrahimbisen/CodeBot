@@ -3,6 +3,8 @@
 //!
 //! The view is a WebSocket of the host: over HTTP with the session token as its subprotocol, over `webrtc-v2` through
 //! the viewer proxy of the remote desktop. The app shows one view at a time.
+mod files;
+
 use crate::decode::{decoder, nullable_string, record, required_boolean, required_string};
 use crate::error::{Failure, Outcome};
 use crate::events::open_socket;
@@ -11,6 +13,8 @@ use crate::sign_in::{SIGN_IN, SIGN_IN_STORAGE, SignIn, is_signed_in_page};
 use crate::texts::text;
 use codebot_team::js::{is_safe_integer, utf16_len};
 use codebot_team_webrtc::codec::browser_view_stream_session_id;
+pub use files::DroppedFiles;
+use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
@@ -27,6 +31,8 @@ const VIEW_FRAME_POINT: &str = "browser-view-frame-point";
 const VIEW_FRAME_SIZE: &str = "browser-view-frame-size";
 const VIEW_PAGE_COPY: &str = "browser-view-page-copy-v1";
 const VIEW_DIALOG: &str = "browser-view-dialog-v1";
+/// `BROWSER_VIEW_FILES_CAPABILITY`: the host gives files of this computer to its pages.
+const VIEW_FILES: &str = "browser-view-files-v1";
 const NAVIGATION: &str = "browser-navigation";
 const USER_CONTROL: &str = "browser-user-control";
 const TEACH: &str = "browser-teach-v1";
@@ -91,6 +97,8 @@ pub trait ViewWindows: Send + Sync {
     fn frame_size(&self, owner: &str) -> Option<(u32, u32)>;
     /// The tabs of the open server changed (`BrowserDisplayState`).
     fn display_state(&self, state: Value);
+    /// The person chooses files of this computer in a window over `owner`; `None` when they choose none.
+    fn pick_files(&self, owner: &str, multiple: bool) -> BoxFuture<'static, Option<Vec<String>>>;
 }
 
 struct View {
@@ -100,7 +108,10 @@ struct View {
     owner: String,
     names_frames: bool,
     clipboard: bool,
+    files: bool,
     last_action: Mutex<Option<Instant>>,
+    /// The action of the last file window of the page: each action opens one at most.
+    chooser_action: Mutex<Option<Instant>>,
     input: mpsc::UnboundedSender<String>,
 }
 
@@ -281,7 +292,9 @@ impl JoinedBrowser {
             owner: owner.to_string(),
             names_frames: self.supports(server_id, VIEW_FRAME_POINT),
             clipboard: self.supports(server_id, VIEW_CLIPBOARD),
+            files: self.supports(server_id, VIEW_FILES),
             last_action: Mutex::new(None),
+            chooser_action: Mutex::new(None),
             input,
         });
         *lock(&self.view) = Some(Arc::clone(&view));
@@ -346,7 +359,8 @@ impl JoinedBrowser {
 
     fn view_query(&self, server_id: &str, owner: &str) -> String {
         let mut query = Vec::new();
-        for (capability, name) in [(VIEW_FRAME_POINT, "frameAck"), (VIEW_PAGE_COPY, "pageCopy"), (VIEW_DIALOG, "dialog")] {
+        let wanted = [(VIEW_FRAME_POINT, "frameAck"), (VIEW_PAGE_COPY, "pageCopy"), (VIEW_DIALOG, "dialog"), (VIEW_FILES, "files")];
+        for (capability, name) in wanted {
             if self.supports(server_id, capability) {
                 query.push(format!("{name}=1"));
             }
@@ -395,7 +409,7 @@ impl JoinedBrowser {
 
     /// Runs the stream until one side ends it; the answer is why the view stopped.
     async fn stream(
-        &self,
+        self: &Arc<Self>,
         view: &std::sync::Weak<View>,
         url: &url::Url,
         protocols: &[String],
@@ -445,7 +459,7 @@ impl JoinedBrowser {
         reason
     }
 
-    fn host_message(&self, view: &View, message: HostMessage) {
+    fn host_message(self: &Arc<Self>, view: &Arc<View>, message: HostMessage) {
         match message {
             HostMessage::PageCopied(copied) => {
                 let recent = lock(&view.last_action).is_some_and(|at| at.elapsed() <= PAGE_COPY_AFTER_INPUT);
@@ -457,6 +471,7 @@ impl JoinedBrowser {
                 event.insert("tabId".into(), json!(view.tab_id));
                 self.windows.event(&view.owner, Value::Object(event));
             }
+            HostMessage::FileChooser { id, multiple, folder } => self.choose_files(view, id, multiple, folder),
         }
     }
 }
@@ -508,6 +523,8 @@ enum HostMessage {
     /// A `BrowserLiveViewEvent` without its tab.
     Event(Map<String, Value>),
     PageCopied(String),
+    /// The page opened its file window (`id`), for one file, several or a folder.
+    FileChooser { id: String, multiple: bool, folder: bool },
 }
 
 /// `decodeBrowserViewHostMessage(value)`: `None` for a message that this app does not know.
@@ -534,6 +551,11 @@ fn decode_host_message(message: &str) -> Result<Option<HostMessage>, ()> {
             let shown = dialog.get("type").filter(|shown| matches!(shown.as_str(), Some("alert" | "confirm"))).ok_or(())?;
             let message = bounded(dialog, "message", MAX_DIALOG_TEXT)?;
             event(json!({ "type": kind, "dialog": { "id": id, "type": shown, "message": message } }))
+        }
+        "fileChooser" => {
+            let id = value.get("id").filter(|id| is_identifier(id)).and_then(Value::as_str).ok_or(())?.to_string();
+            let chosen = |field: &str| value.get(field).and_then(Value::as_bool).ok_or(());
+            Ok(Some(HostMessage::FileChooser { id, multiple: chosen("multiple")?, folder: chosen("folder")? }))
         }
         _ => Ok(None),
     }
@@ -727,6 +749,9 @@ mod tests {
         fn display_state(&self, state: Value) {
             lock(&self.0).push(state);
         }
+        fn pick_files(&self, _: &str, _: bool) -> BoxFuture<'static, Option<Vec<String>>> {
+            Box::pin(async { None })
+        }
     }
 
     #[tokio::test]
@@ -772,6 +797,10 @@ mod tests {
         let dialog = json!({ "type": "dialog", "dialog": { "id": "d1", "type": "confirm", "message": "Leave?" } });
         assert_eq!(decoded(dialog.clone()), event(dialog));
         assert_eq!(decoded(json!({ "type": "cursor", "cursor": "text" })), Ok(None));
+        let chooser = json!({ "type": "fileChooser", "id": "c1", "multiple": true, "folder": false });
+        assert_eq!(decoded(chooser), Ok(Some(HostMessage::FileChooser { id: "c1".into(), multiple: true, folder: false })));
+        assert_eq!(decoded(json!({ "type": "fileChooser", "id": "", "multiple": true, "folder": false })), Err(()));
+        assert_eq!(decoded(json!({ "type": "fileChooser", "id": "c1" })), Err(()));
         assert_eq!(decoded(json!({ "type": "dialog", "dialog": { "id": "", "type": "alert", "message": "" } })), Err(()));
         assert_eq!(decoded(json!({ "type": "copied", "text": "x".repeat(MAX_CLIPBOARD_TEXT + 1) })), Err(()));
         assert_eq!(decode_host_message("{"), Err(()));

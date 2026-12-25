@@ -4,6 +4,9 @@
 
 /// `(key, English text)`.
 pub const TEXTS: &[(&str, &str)] = &[
+    ("error.backend.browserDropOtherComputer", "The page is on another computer. Attach the files to a message and ask the agent to put them on the page."),
+    ("error.backend.browserFilesTooLarge", "These files are larger than 1 GB together. Send them in smaller groups."),
+    ("error.backend.browserFolderOtherComputer", "A folder cannot go to a page on another computer. Attach its files to a message and ask the agent to put them on the page."),
     ("error.backend.browserHttpSignInUnsupported", "This remote host cannot take a site sign-in."),
     ("error.backend.browserNavigateUnsupported", "This remote host does not support address-bar navigation in an existing tab."),
     ("error.backend.browserPermissionsUnsupported", "This remote host cannot answer location requests."),
@@ -29,7 +32,10 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("error.chat.guestSelf", "This is your own email address."),
     ("error.chat.inviteTakenBack", "This invitation was taken back."),
     ("error.chat.inviteAccountChanged", "You use another account now. Open the invitation again."),
+    ("error.attachment.emptyFile", "{name} is empty or CodeBot cannot read it. Save the file again, then attach it again."),
+    ("error.attachment.namedFileTooLarge", "{name} is larger than the 100 MB limit."),
     ("error.attachment.previewTooLarge", "The file exceeds the 100 MB limit."),
+    ("error.attachment.tooMany", "Choose at most {limit} files."),
     ("error.host.borrowAccountNotYours", "This account is not yours, so you cannot remove it."),
     ("error.host.borrowUnsupported", "This server cannot share its computer yet. Update the server."),
     ("error.host.memberNotFound", "The remote member does not exist."),

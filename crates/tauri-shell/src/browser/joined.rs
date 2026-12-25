@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use codebot_browser::app::inputs::{self, NavigateInput, ViewInput};
 use codebot_browser::app::text::{AppError, AppResult};
-use codebot_core::channels::servers::{Failure, OpenServerBrowser, ViewFrame, ViewWindows};
+use codebot_browser::app::{BoxFuture, FilePick};
+use codebot_core::channels::servers::{DroppedFiles, Failure, OpenServerBrowser, ViewFrame, ViewWindows};
 use serde_json::{Value, json};
 use tauri::{Emitter, Manager};
 
@@ -43,6 +44,10 @@ impl ViewWindows for Windows {
 
     fn display_state(&self, state: Value) {
         let _ = shell::emit_to_all_windows(&self.0.app, DISPLAY_STATE_EVENT, state);
+    }
+
+    fn pick_files(&self, owner: &str, multiple: bool) -> BoxFuture<Option<Vec<String>>> {
+        super::pick_files(&self.0.app, owner, if multiple { FilePick::Files } else { FilePick::File })
     }
 }
 
@@ -139,7 +144,10 @@ impl Browser {
                 }));
             }
             "browser:drop-live-view-files" if joined.browser().active() => {
-                return Some(Err(AppError::text("error.backend.browserDropOtherComputer", &[])));
+                return Some(inputs::decode_live_view_drop(value).and_then(|drop| {
+                    let dropped = DroppedFiles { paths: drop.paths, x: drop.x, y: drop.y, sequence: drop.sequence };
+                    joined.browser().drop_files(dropped).map(|()| Value::Null).map_err(app_error)
+                }));
             }
             _ => {}
         }

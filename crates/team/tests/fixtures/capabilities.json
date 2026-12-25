@@ -1744,6 +1744,11 @@
    "name": "chat-rewind-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "browser-view-files-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3459,7 +3464,8 @@
     "peer-agents-v1",
     "agent-checker-v1",
     "provider-account-order-v1",
-    "chat-rewind-v1"
+    "chat-rewind-v1",
+    "browser-view-files-v1"
    ]
   },
   {
@@ -3814,7 +3820,8 @@
     "peer-agents-v1",
     "agent-checker-v1",
     "provider-account-order-v1",
-    "chat-rewind-v1"
+    "chat-rewind-v1",
+    "browser-view-files-v1"
    ]
   },
   {
@@ -4169,7 +4176,8 @@
     "peer-agents-v1",
     "agent-checker-v1",
     "provider-account-order-v1",
-    "chat-rewind-v1"
+    "chat-rewind-v1",
+    "browser-view-files-v1"
    ]
   },
   {
@@ -4524,7 +4532,8 @@
     "peer-agents-v1",
     "agent-checker-v1",
     "provider-account-order-v1",
-    "chat-rewind-v1"
+    "chat-rewind-v1",
+    "browser-view-files-v1"
    ]
   }
  ],

@@ -21,6 +21,9 @@ export const messages = defineMessages("error.backend", {
   "error.backend.browserDropFailed": "Reload the page, then drop the files again.",
   "error.backend.browserDropOtherComputer":
     "The page is on another computer. Attach the files to a message and ask the agent to put them on the page.",
+  "error.backend.browserFolderOtherComputer":
+    "A folder cannot go to a page on another computer. Attach its files to a message and ask the agent to put them on the page.",
+  "error.backend.browserFilesTooLarge": "These files are larger than 1 GB together. Send them in smaller groups.",
   "error.backend.browserViewHidden":
     "This page can show a password or a card number that CodeBot entered. The live view comes back when the page changes.",
   "error.backend.windowTemporarilyUnavailable": "The CodeBot window is temporarily unavailable.",

@@ -2,9 +2,10 @@ import {
   BROWSER_LIVE_VIEW_MAX_PASTE_TEXT,
   type BrowserDesktopApi,
   type BrowserLiveViewDialog,
+  type BrowserLiveViewEvent,
   type BrowserLiveViewInput,
 } from "@codebot/contracts/ipc";
-import { AlertDialog, Button, ErrorReference, Globe2, Textarea, toast } from "@codebot/ui";
+import { AlertDialog, Button, ErrorReference, Globe2, Textarea, TOAST_DURATION, toast } from "@codebot/ui";
 import { writeClipboardText } from "@codebot/ui/clipboard";
 import { useText } from "@codebot/ui/text";
 import { errorReference } from "@codebot/user-errors";
@@ -158,7 +159,29 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
   };
   onCleanup(() => settleCopy(null));
 
+  let sendingFiles = false;
+  const tellFiles = (event: Extract<BrowserLiveViewEvent, { type: "files" }>) => {
+    sendingFiles = event.state === "sending";
+    if (event.state === "failed") {
+      const { message, reference } = event;
+      toast.error(t("browser.liveView.dropFailed"), {
+        id: FILES_TOAST,
+        duration: TOAST_DURATION,
+        error: Object.assign(new Error(message), { reference }),
+        fallback: t("error.backend.browserDropFailed"),
+      });
+    } else if (event.state === "sent") toast.dismiss(FILES_TOAST);
+    else toast.loading(t("browser.liveView.sendingFiles"), { id: FILES_TOAST, duration: Number.POSITIVE_INFINITY });
+  };
+  onCleanup(() => {
+    if (sendingFiles) toast.dismiss(FILES_TOAST);
+  });
+
   const stopListening = runtime.onLiveViewEvent((event) => {
+    if (event.type === "files") {
+      tellFiles(event);
+      return;
+    }
     if (event.tabId !== props.tabId) return;
     if (event.type === "copied") {
       settleCopy({ text: event.text });
@@ -573,6 +596,7 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
 
 const CLIPBOARD_EVENTS = ["paste", "copy", "cut"] as const;
 const CLIPBOARD_UNSUPPORTED_TOAST = "browser-live-view-clipboard-unsupported";
+const FILES_TOAST = "browser-live-view-files";
 
 const COPY_WAIT_MS = 10_000;
 const RESTART_PAUSES_MS = [1_000, 2_000, 4_000, 8_000, 15_000];

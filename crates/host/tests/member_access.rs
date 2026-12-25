@@ -11,7 +11,7 @@ use codebot_host::api_routes::ServiceFailure;
 use codebot_host::api_routes::agent_view::TeamAgents;
 use codebot_host::api_routes::agents::{AttachmentOwners, Caller, TeamAgentApi};
 use codebot_host::api_routes::app_calls::TeamAppCalls;
-use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewOptions};
+use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewEvent, ViewOptions};
 use codebot_host::api_routes::live_voice::TeamLiveVoice;
 use codebot_host::api_server::LoopbackTeamApi;
 use codebot_host::browser_view::TeamBrowserControl;
@@ -236,6 +236,8 @@ struct Browser {
     opened: Mutex<Vec<(Option<String>, Option<String>)>>,
     /// Who controls each tab.
     control: Mutex<HashMap<String, TabHolder>>,
+    /// The open view.
+    view: Mutex<Option<tokio::sync::mpsc::UnboundedSender<ViewEvent>>>,
 }
 
 fn tabs() -> Value {
@@ -267,7 +269,9 @@ impl TeamBrowser for Browser {
         Box::pin(async { Ok(Value::Null) })
     }
     fn start_view(&self, _: String, _: ViewOptions) -> Answer<'_, StartedView> {
-        Box::pin(async { Err(ServiceFailure::Failed("No view.".into())) })
+        let (sender, events) = tokio::sync::mpsc::unbounded_channel();
+        *self.view.lock().unwrap() = Some(sender);
+        Box::pin(async { Ok((7, events)) })
     }
     fn view_context_menu(&self, _: u64, _: (f64, f64), _: (u32, u32)) -> Answer<'_, Value> {
         Box::pin(async { Ok(Value::Null) })
@@ -317,6 +321,15 @@ impl TeamBrowser for Browser {
         Box::pin(async { Ok(None) })
     }
     fn view_dialog(&self, _: u64, _: String, _: bool) -> Answer<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn view_keep_file(&self, view: u64, name: String, bytes: Vec<u8>) -> Answer<'_, String> {
+        Box::pin(async move { Ok(format!("{view} {name} {}", bytes.len())) })
+    }
+    fn view_files(&self, _: u64, _: String, _: Vec<String>) -> Answer<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn view_drop(&self, _: u64, _: (f64, f64), _: (u32, u32), _: Vec<String>) -> Answer<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 }
@@ -870,6 +883,31 @@ async fn a_member_who_loses_the_agent_loses_the_control_and_the_view_of_its_tab(
     let last = frames.iter().rfind(|frame| frame["type"] == "browser-changed").expect("the tabs again");
     let shown: Vec<_> = last["tabs"].as_array().unwrap().iter().map(|tab| tab["id"].clone()).collect();
     assert_eq!(shown, [json!("tab-open")]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_sends_files_only_to_the_page_that_the_member_sees() {
+    let setup = setup().await;
+    let (status, view) = setup.send("chatter", "POST", "/v1/browser/view/sessions", Some(json!({ "tabId": "tab-open" }))).await;
+    assert_eq!(status, 201, "{view}");
+    let view: Value = serde_json::from_str(&view).expect("JSON");
+    let files = format!("/v1/browser/view/files?session={}", view["id"].as_str().expect("an id"));
+    let send = async |name: &str| setup.statuses("POST", &format!("{files}{name}"), Some(json!("content"))).await;
+    assert_eq!(send("&name=a.txt").await, [404; 5], "nobody sees the page yet");
+
+    let address = format!("ws://127.0.0.1:{}{}?files=1", setup.port, view["streamPath"].as_str().expect("a path"));
+    let mut request = address.into_client_request().expect("a request");
+    let protocol = format!("codebot-token.{}", setup.tokens["chatter"]);
+    request.headers_mut().insert("Sec-WebSocket-Protocol", protocol.parse().expect("a header"));
+    let (socket, _) = tokio_tungstenite::connect_async(request).await.expect("the view opens");
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(send("&name=a.txt").await, [404, 404, 201, 404, 404], "the view belongs to one member");
+    assert_eq!(send("").await, [400; 5]);
+    let (_, kept) = setup.send("chatter", "POST", &format!("{files}&name=b%20c.txt"), Some(json!("content"))).await;
+    assert!(kept.contains("7 b c.txt 9"), "{kept}");
+    drop(socket);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(send("&name=a.txt").await, [404; 5], "the view ended");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

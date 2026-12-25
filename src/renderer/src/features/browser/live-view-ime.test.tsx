@@ -174,6 +174,38 @@ describe("live view and dropped files", () => {
       }),
     );
   });
+
+  it("shows files on their way to another computer, and what becomes of them", () => {
+    let emit: (event: BrowserLiveViewEvent) => void = () => undefined;
+    const runtime: BrowserViewRuntime = {
+      startLiveView: async () => undefined,
+      stopLiveView: async () => undefined,
+      dropLiveViewFiles: async () => undefined,
+      sendLiveViewInput: async () => undefined,
+      onLiveViewEvent: (listener) => {
+        emit = listener;
+        return () => undefined;
+      },
+    };
+    const view = render(() => <BrowserLiveView runtime={runtime} tabId="tab-1" active clipboard />);
+    const shown = () => toast.getToasts().map((item) => ("title" in item ? [item.type, item.title] : null));
+    const sending = ["loading", "Sending the files to the page…"];
+    emit({ type: "files", tabId: "tab-1", state: "sending" });
+    expect(shown()).toEqual([sending]);
+    emit({ type: "files", tabId: "tab-1", state: "sent" });
+    expect(shown()).toEqual([]);
+
+    const ended = sourceText("error.backend.browserViewEnded");
+    emit({ type: "files", tabId: "tab-1", state: "sending" });
+    emit({ type: "files", tabId: "tab-0", state: "failed", message: ended });
+    expect(shown()).toEqual([["error", "The page did not get the files"]]);
+    expect(toast.getToasts()[0]).toMatchObject({ description: ended });
+
+    emit({ type: "files", tabId: "tab-1", state: "sending" });
+    expect(shown()).toEqual([sending]);
+    view.unmount();
+    expect(shown()).toEqual([]);
+  });
 });
 
 // A live view that failed, ended or got no picture must come back without the person.

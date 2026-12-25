@@ -298,6 +298,7 @@ pub async fn route_browser(
                     | "/v1/browser/preview"
                     | "/v1/browser/visible"
                     | "/v1/browser/view/sessions"
+                    | "/v1/browser/view/files"
                     | "/v1/browser/user-control"
                     | "/v1/browser/user-control/take"
                     | "/v1/browser/user-control/release"
@@ -312,8 +313,7 @@ pub async fn route_browser(
                     | "/v1/browser/sign-in"
                     | "/v1/browser/sign-in/storage"
             )
-    ) || (method == "DELETE" && session_path(path).is_some())
-        || (method == "POST" && files_path(path).is_some());
+    ) || (method == "DELETE" && session_path(path).is_some());
     if !known {
         return Ok(None);
     }
@@ -516,14 +516,15 @@ pub async fn route_browser(
             let created = gateway.create_session(&request.member.id, session, &id).map_err(failure)?;
             Ok(Some(RouteAnswer::Json(201, created)))
         }
-        ("POST", _) => {
-            let id = path_identifier(files_path(path).unwrap_or_default(), "sessionId")?;
-            let name = request.query.iter().find(|(key, _)| key == "name").map(|(_, name)| name.trim()).unwrap_or_default();
+        // `?session=<id>&name=<name>`; the body is the file.
+        ("POST", "/v1/browser/view/files") => {
+            let query = |key: &str| request.query.iter().find(|(name, _)| name == key).map(|(_, value)| value.trim()).unwrap_or_default();
+            let name = query("name");
             if name.is_empty() || name.len() > FILE_NAME_LIMIT {
                 return Err(HttpError::new(400, text("error.team.attachmentNameRequired")));
             }
             let bytes = request.raw_body().ok_or_else(|| HttpError::new(413, text("error.remote.fileTooLarge")))?;
-            let kept = gateway.keep_file(&id, &request.member.id, name, bytes).await.map_err(failure)?;
+            let kept = gateway.keep_file(query("session"), &request.member.id, name, bytes).await.map_err(failure)?;
             let file = kept.ok_or_else(|| HttpError::new(404, text("error.team.browserSessionNotFound")))?;
             Ok(Some(RouteAnswer::Json(201, json!({ "id": file }))))
         }
@@ -672,11 +673,6 @@ fn session_path(path: &str) -> Option<&str> {
     path.strip_prefix("/v1/browser/view/sessions/").filter(|rest| !rest.is_empty() && !rest.contains('/'))
 }
 
-/// `^/v1/browser/view/sessions/([^/]+)/files$`: `?name=`, and the body is the file.
-fn files_path(path: &str) -> Option<&str> {
-    path.strip_suffix("/files").and_then(session_path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,8 +689,5 @@ mod tests {
         assert_eq!(session_path("/v1/browser/view/sessions/abc"), Some("abc"));
         assert_eq!(session_path("/v1/browser/view/sessions/abc/stream"), None);
         assert_eq!(session_path("/v1/browser/view/sessions/"), None);
-        assert_eq!(files_path("/v1/browser/view/sessions/abc/files"), Some("abc"));
-        assert_eq!(files_path("/v1/browser/view/sessions//files"), None);
-        assert_eq!(files_path("/v1/browser/view/sessions/abc"), None);
     }
 }

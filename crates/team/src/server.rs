@@ -257,9 +257,8 @@ pub async fn listen_loopback(handler: Arc<dyn Handler>, preferred_port: Option<u
 /// `INSTANCE_TRANSFER_REMOTE_BYTES`, a file for a page of the browser), one part of a file, else JSON.
 fn body_limit(path: &str) -> usize {
     match path {
-        "/v1/attachments" | "/v1/agent-import/stage" | "/v1/instance-transfer/stage" => ATTACHMENT_BODY_LIMIT,
+        "/v1/attachments" | "/v1/agent-import/stage" | "/v1/instance-transfer/stage" | "/v1/browser/view/files" => ATTACHMENT_BODY_LIMIT,
         "/v1/agent-import/v2/chunk" | "/v1/instance-transfer-chunks/upload/chunk" => PART_LIMIT,
-        _ if path.starts_with("/v1/browser/view/sessions/") && path.ends_with("/files") => ATTACHMENT_BODY_LIMIT,
         _ => BODY_LIMIT,
     }
 }

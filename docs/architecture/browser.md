@@ -799,6 +799,17 @@ previous one. Back, forward, reload, new tab and close tab use the released `bro
 routes. The account server's `browser` mobile feature flag turns the phone's browser off for an app
 version (`apps/auth-api/src/server/mobile-features-config.ts`).
 
+A page of a joined computer gets files of the computer that shows it (`browser-view-files-v1`, only the desktop app
+asks with `files=1`). When the person of a socket presses the file button of a page, that socket gets
+`{ type: "fileChooser", id, multiple, folder }`. The app opens its own file window, posts each file to
+`/v1/browser/view/files?session=<id>&name=<name>` (at most 100 MB) and gets a word for it
+(`crates/servers/src/browser/files.rs`). `{ type: "files", id, files }` gives the words to the page, and no words tell
+the page that the person chose no file; `{ type: "drop", x, y, sequence, files }` drops files on the page. The host
+keeps the files in a private folder until their tab closes, because a page reads a file only when it sends its form
+(`crates/browser/src/app/sent_files.rs`, at most 1 GB together, the oldest go first). A word is good only for its own
+tab, so nobody can name another file of the host. A folder does not go: the page gets no file and the person hears why.
+In a view without `files=1` (phones, the web client, older apps) the file button of a page opens nothing.
+
 ## Secure browser authentication
 
 `codebot_browser.submit_secret` uses the existing attention/takeover lifecycle with optional public

@@ -494,6 +494,7 @@
     "/v1/browser/user-control": "walk",
     "/v1/browser/user-control/release": "walk",
     "/v1/browser/user-control/take": "walk",
+    "/v1/browser/view/files": "walk",
     "/v1/browser/view/sessions": "walk",
     "/v1/browser/view/sessions/": "walk",
     "/v1/browser/view/sessions//stream": "walk",

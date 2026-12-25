@@ -9,7 +9,7 @@ use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, Ta
 use codebot_host::api_server::LoopbackTeamApi;
 use codebot_host::browser_view::TeamBrowserControl;
 use codebot_host::ports::{IdleRemoteScreen, TeamApi};
-use codebot_servers::browser::{JoinedBrowser, ViewFrame, ViewWindows};
+use codebot_servers::browser::{DroppedFiles, JoinedBrowser, ViewFrame, ViewWindows};
 use codebot_servers::error::Outcome;
 use codebot_servers::manager::{ManagerConfig, RemoteServerManager};
 use codebot_servers::sign_in::SignIn;
@@ -99,7 +99,7 @@ impl TeamBrowser for Browser {
         Box::pin(async move { Ok(if preview { shown } else { Value::Null }) })
     }
     fn start_view(&self, tab: String, options: ViewOptions) -> Answer<'_, StartedView> {
-        self.note(format!("view {tab} {:?} copy={}", options.frame_box, options.page_copy));
+        self.note(format!("view {tab} {:?} copy={} files={}", options.frame_box, options.page_copy, options.files));
         let (sender, events) = mpsc::unbounded_channel();
         *self.view.lock().unwrap() = Some(sender);
         Box::pin(async { Ok((1, events)) })
@@ -161,12 +161,31 @@ impl TeamBrowser for Browser {
         self.note(format!("dialog {id} {accept}"));
         Box::pin(async { Ok(()) })
     }
+    fn view_keep_file(&self, view: u64, name: String, bytes: Vec<u8>) -> Answer<'_, String> {
+        self.note(format!("file {view} {name} {:?}", String::from_utf8_lossy(&bytes)));
+        Box::pin(async move {
+            if name.starts_with("slow") {
+                tokio::time::sleep(Duration::from_millis(1_500)).await;
+            }
+            if name.starts_with("refused") { Err(ServiceFailure::Failed("The disk is full.".into())) } else { Ok(format!("word of {name}")) }
+        })
+    }
+    fn view_files(&self, _: u64, id: String, files: Vec<String>) -> Answer<'_, ()> {
+        self.note(format!("files {id} {files:?}"));
+        Box::pin(async { Ok(()) })
+    }
+    fn view_drop(&self, _: u64, at: (f64, f64), frame: (u32, u32), files: Vec<String>) -> Answer<'_, ()> {
+        self.note(format!("drop {at:?} {frame:?} {files:?}"));
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// The window of the joined computer.
 #[derive(Default)]
 struct Window {
     shown: Mutex<Vec<String>>,
+    /// The files that the person chooses.
+    chosen: Mutex<Option<Vec<String>>>,
 }
 
 impl Window {
@@ -204,6 +223,11 @@ impl ViewWindows for Window {
     }
     fn display_state(&self, state: Value) {
         self.note(format!("tabs {} active {}", state["tabs"][0]["id"], state["activeTabId"]));
+    }
+    fn pick_files(&self, owner: &str, multiple: bool) -> BoxFuture<'static, Option<Vec<String>>> {
+        self.note(format!("choose {owner} {multiple}"));
+        let chosen = self.chosen.lock().unwrap().clone();
+        Box::pin(async move { chosen })
     }
 }
 
@@ -258,11 +282,27 @@ impl Setup {
     async fn view(&self) {
         self.host.asked.lock().unwrap().clear();
         self.browser.start_view(&self.server, "t1", WINDOW).await.expect("the view starts");
-        self.host.wait("view t1 Some((1600, 1000)) copy=true").await;
+        self.host.wait("view t1 Some((1600, 1000)) copy=true files=true").await;
     }
 
     fn frame(&self) {
         self.host.show(ViewEvent::Frame { width: 800, height: 500, image: Arc::new(vec![1_u8, 2, 3]) });
+    }
+
+    /// A file of the joined computer.
+    fn file(&self, name: &str, content: &str) -> String {
+        let path = self.folders[1].path().join(name);
+        std::fs::write(&path, content).expect("write the file");
+        path.to_string_lossy().into_owned()
+    }
+
+    fn press(&self) {
+        self.browser.send_input(&json!({ "type": "pointer", "action": "up", "x": 0.5, "y": 0.5, "button": "left", "sequence": 1 }));
+    }
+
+    /// The page opens its file window.
+    fn chooser(&self, id: &str, multiple: bool, folder: bool) {
+        self.host.show(ViewEvent::FileChooser { id: id.into(), multiple, folder });
     }
 }
 
@@ -385,7 +425,7 @@ async fn a_live_view_after_a_start_of_the_app_waits_for_the_link() {
     manager.initialize().await.expect("the list of servers");
     assert!(!browser.supports(&setup.server, "browser-view"), "nothing is known before the first request");
     browser.start_view(&setup.server, "t1", WINDOW).await.expect("the view starts");
-    setup.host.wait("view t1 Some((1600, 1000)) copy=true").await;
+    setup.host.wait("view t1 Some((1600, 1000)) copy=true files=true").await;
     setup.frame();
     window.wait("main t1 frame 1 800x500 [1, 2, 3]").await;
 }
@@ -396,4 +436,76 @@ async fn a_view_of_a_tab_that_is_gone_brings_the_tabs_of_now() {
     let failure = setup.browser.start_view(&setup.server, "t9", WINDOW).await.expect_err("the host has no such tab");
     assert_eq!(failure.message(), "Browser tab not found.");
     setup.window.wait(r#"tabs "t1" active "t1""#).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_page_of_the_host_gets_files_of_the_joined_computer() {
+    let setup = setup().await;
+    let (one, empty) = (setup.file("one é.txt", "first"), setup.file("empty.txt", ""));
+    let choose = |files: &[&String]| *setup.window.chosen.lock().unwrap() = Some(files.iter().map(|file| file.to_string()).collect());
+    setup.view().await;
+    setup.frame();
+    setup.window.wait("main t1 frame 1 800x500 [1, 2, 3]").await;
+
+    setup.chooser("c0", true, false);
+    setup.host.wait("files c0 []").await;
+    assert!(!setup.window.has("choose"), "nobody pressed a button of the page");
+
+    choose(&[&one, &empty]);
+    setup.press();
+    setup.chooser("c1", true, false);
+    setup.window.wait("choose main true").await;
+    setup.host.wait("file 1 one é.txt \"first\"").await;
+    setup.host.wait("file 1 empty.txt \"\"").await;
+    setup.host.wait(r#"files c1 ["word of one é.txt", "word of empty.txt"]"#).await;
+    setup.chooser("c2", false, false);
+    setup.host.wait("files c2 []").await;
+    assert!(!setup.window.has("choose main false"), "one press opens one file window");
+
+    *setup.window.chosen.lock().unwrap() = None;
+    setup.press();
+    setup.chooser("c3", false, false);
+    setup.window.wait("choose main false").await;
+    setup.host.wait("files c3 []").await;
+
+    let drop_one = |x: f64| setup.browser.drop_files(DroppedFiles { paths: vec![one.clone()], x, y: 0.25, sequence: Some(1) });
+    drop_one(0.5).expect("the host takes files");
+    setup.host.wait(r#"drop (0.5, 0.25) (800, 500) ["word of one é.txt"]"#).await;
+    assert!(!setup.window.has(r#"main {"type":"files""#), "nothing to say about files that are there at once");
+    setup.browser.stop_view(None).await;
+    drop_one(0.75).expect("no page is open");
+    setup.host.wait("view stopped").await;
+    assert!(!setup.host.asked.lock().unwrap().iter().any(|asked| asked.starts_with("drop (0.75")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_person_hears_what_becomes_of_the_files() {
+    let setup = setup().await;
+    let choose = |file: String| *setup.window.chosen.lock().unwrap() = Some(vec![file]);
+    setup.view().await;
+    setup.press();
+    setup.chooser("c1", false, true);
+    setup.window.wait(r#"main {"type":"files","tabId":"t1","state":"failed","message":"A folder cannot go to a page on another computer. Attach its files to a message and ask the agent to put them on the page."}"#).await;
+    setup.host.wait("files c1 []").await;
+    assert!(!setup.window.has("choose"), "a folder cannot go");
+
+    choose(setup.folders[1].path().join("gone.txt").to_string_lossy().into_owned());
+    setup.press();
+    setup.chooser("c2", false, false);
+    setup.window.wait(r#"main {"type":"files","tabId":"t1","state":"failed","message":"gone.txt is empty or CodeBot cannot read it. Save the file again, then attach it again."}"#).await;
+    setup.host.wait("files c2 []").await;
+
+    choose(setup.file("refused.txt", "x"));
+    setup.press();
+    setup.chooser("c3", false, false);
+    setup.host.wait("files c3 []").await;
+    assert!(setup.window.has(r#"main {"type":"files","tabId":"t1","state":"failed","message":"The disk is full."#));
+    assert!(!setup.window.has(r#"main {"type":"files","tabId":"t1","state":"sending""#));
+
+    choose(setup.file("slow.txt", "x"));
+    setup.press();
+    setup.chooser("c4", false, false);
+    setup.window.wait(r#"main {"type":"files","tabId":"t1","state":"sending"}"#).await;
+    setup.window.wait(r#"main {"type":"files","tabId":"t1","state":"sent"}"#).await;
+    setup.host.wait(r#"files c4 ["word of slow.txt"]"#).await;
 }

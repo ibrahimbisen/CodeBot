@@ -76,6 +76,7 @@ export const messages = defineMessages("browser", {
   "browser.liveView.copyTooLarge": "The selection is too long to copy. Select less text.",
   "browser.liveView.copyFailed": "Could not copy the text. Click the page and try again.",
   "browser.liveView.dropFailed": "The page did not get the files",
+  "browser.liveView.sendingFiles": "Sending the files to the page…",
   "browser.liveView.pageCopied": "The page copied text. Select Copy to put it on your clipboard.",
   "browser.liveView.dialog.site": "{site} says",
   "browser.liveView.dialog.page": "This page says",

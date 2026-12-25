@@ -432,6 +432,7 @@
   "/v1/browser/user-control": "read",
   "/v1/browser/user-control/release": "write",
   "/v1/browser/user-control/take": "write",
+  "/v1/browser/view/files": "write",
   "/v1/browser/view/sessions": "write",
   "/v1/browser/view/sessions/": "skip",
   "/v1/browser/visible": "read",

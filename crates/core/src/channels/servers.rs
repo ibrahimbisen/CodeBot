@@ -26,7 +26,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
 
-pub use codebot_servers::browser::{VIEW, VIEW_CLIPBOARD, ViewFrame, ViewWindows};
+pub use codebot_servers::browser::{DroppedFiles, VIEW, VIEW_CLIPBOARD, ViewFrame, ViewWindows};
 pub use codebot_servers::error::Failure;
 pub use codebot_servers::sign_in;
 
