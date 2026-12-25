@@ -6,7 +6,7 @@ import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
 import { AgentAccess, Owner, SideBody } from "./CrmParts";
 import { matches, timeAgo } from "./crm-model";
 import type { CrmViewModel } from "./crm-state";
-import { PROPOSAL_ICON, useCrmText } from "./crm-text";
+import { type CrmProposalDetail, PROPOSAL_ICON, useCrmText } from "./crm-text";
 
 const AVATARS_SHOWN = 3;
 
@@ -14,6 +14,28 @@ function ChangeIcon(props: { proposal: CrmProposal }) {
   return (
     <Show when={PROPOSAL_ICON[props.proposal.change.kind]} keyed>
       {(Icon) => <Icon class="crm-suggestion-icon" aria-hidden="true" />}
+    </Show>
+  );
+}
+
+function ProposalDetails(props: { details: CrmProposalDetail[] }) {
+  return (
+    <Show when={props.details.length > 0}>
+      <dl class="crm-suggestion-details">
+        <For each={props.details}>
+          {(detail) => (
+            <div>
+              <dt>{detail.label}</dt>
+              <dd class="crm-suggestion-value" dir="auto">
+                <Show when={detail.before}>
+                  <del>{detail.before}</del>
+                </Show>
+                <span>{detail.value}</span>
+              </dd>
+            </div>
+          )}
+        </For>
+      </dl>
     </Show>
   );
 }
@@ -55,6 +77,7 @@ function ProposalCard(props: { crm: CrmViewModel; proposal: CrmProposal }) {
           {text.proposal(props.proposal)}
         </h3>
       </div>
+      <ProposalDetails details={text.proposalDetails(props.proposal)} />
       <Show when={props.proposal.reason}>
         <p class="crm-suggestion-reason">{props.proposal.reason}</p>
       </Show>
@@ -79,12 +102,15 @@ export function PendingProposal(props: { crm: CrmViewModel; proposal: CrmProposa
   return (
     <div class="crm-side-pending">
       <ChangeIcon proposal={props.proposal} />
-      <span>
-        {t("crm.review.suggests", {
-          agent: props.crm.agentName(props.proposal.agentId),
-          change: text.proposal(props.proposal),
-        })}
-      </span>
+      <div class="crm-side-pending-change">
+        <span>
+          {t("crm.review.suggests", {
+            agent: props.crm.agentName(props.proposal.agentId),
+            change: text.proposal(props.proposal),
+          })}
+        </span>
+        <ProposalDetails details={text.proposalDetails(props.proposal)} />
+      </div>
       <Button variant="ghost" size="xs" disabled={decision.busy()} onClick={() => void decision.decide(false)}>
         {t("crm.review.reject")}
       </Button>
