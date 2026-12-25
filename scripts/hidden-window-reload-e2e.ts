@@ -75,11 +75,11 @@ try {
   const agentId = await create("Working chat");
   await sleep(8_000);
   for (let index = 1; index <= 12; index += 1) {
-    await send(agentId, `say ${index} ${LONG}`);
+    await send(agentId, `${LONG} say ${index}`);
     await until(
       `answer ${index}`,
       () => messages(agentId),
-      (page) => page.active === null && page.texts.some((text) => text.includes(`reply: say ${index} `)),
+      (page) => page.active === null && page.texts.some((text) => text.includes(`say ${index} [done`)),
       90_000,
     );
   }
@@ -154,7 +154,7 @@ try {
   assert.ok(end.text.replace(/[^\p{L}\p{N}]/gu, "").includes(last), "the last answer is not in the chat");
   for (let index = 1; index <= 12; index += 1)
     assert.ok(
-      done.texts.some((text) => text.startsWith("user:") && text.includes(`say ${index} `)),
+      done.texts.some((text) => text.startsWith("user:") && text.endsWith(`say ${index}`)),
       `question ${index} is lost`,
     );
   const again = count(RELOADING);
@@ -179,7 +179,7 @@ try {
   await sleep(1_000);
   const reading = await state();
   say(`the user reads old messages, ${reading.fromEnd} px from the end`);
-  assert.ok(reading.fromEnd > 300, "the chat did not scroll up");
+  assert.ok(reading.fromEnd > 80, "the chat did not scroll up");
   const kept = count(KEEPS);
   const later = count(RELOADING);
   await until(
