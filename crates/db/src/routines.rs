@@ -12,8 +12,10 @@
 //! Not ported here (still TS): `saveRecord` and `receiveWebhook` (webhook routes), `importRuns`, `skipMissed`
 //! (decision code is in `codebot_workflows::routines`), `duplicate`, `pauseForAgentsHiddenBeforeWork`.
 
+use crate::line_json::parse_stored;
 use crate::schema::{DbError, Result};
 use crate::store::{CodeBotDb, DispatchOutcome, EventInput};
+use crate::unreadable_messages::log_unreadable;
 use codebot_workflows::{events as flows_events, routines as flows, schedule};
 use rusqlite::{OptionalExtension, Row, params_from_iter, types::Value as Sql};
 use serde_json::{Map, Value, json};
@@ -209,7 +211,7 @@ impl<'a> RoutineStore<'a> {
         }
         if !active
             && let Some(payload) = row.get::<_, Option<String>>("paused_by_run")?
-            && let Ok(value) = serde_json::from_str::<Value>(&payload)
+            && let Ok(value) = parse_stored(&payload)
             && let Some(at) = value.get("scheduledFor").and_then(Value::as_str)
         {
             out.insert("pausedByRun".into(), json!({ "scheduledFor": at }));
@@ -336,11 +338,23 @@ impl<'a> RoutineStore<'a> {
             rows.collect::<std::result::Result<_, _>>()?
         };
         let load = format!("SELECT {} FROM {} WHERE routine_id = ?", self.routine_columns(), self.t.routine_table);
-        ids.iter()
-            .map(|id| {
-                self.db.connection().query_row(&load, [id], |r| Ok(if record { self.record(r) } else { self.routine(r) }))?
-            })
-            .collect()
+        let mut out = Vec::new();
+        for id in &ids {
+            let routine = self.db.connection().query_row(&load, [id], |r| Ok(if record { self.record(r) } else { self.routine(r) }))?;
+            out.extend(self.readable(id, routine)?);
+        }
+        Ok(out)
+    }
+
+    /// A row that cannot be read is left out, so that it does not stop the others. The log names it.
+    fn readable<T>(&self, id: &str, value: Result<T>) -> Result<Option<T>> {
+        match value {
+            Err(DbError::Message(_)) => {
+                log_unreadable("routine", self.t.routine_table, id);
+                Ok(None)
+            }
+            value => value.map(Some),
+        }
     }
 
     fn query_runs(&self, sql: &str, args: Vec<Sql>) -> Result<Vec<Value>> {
@@ -348,7 +362,7 @@ impl<'a> RoutineStore<'a> {
         let mut rows = statement.query(params_from_iter(args))?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
-            out.push(self.run(row)?);
+            out.extend(self.readable(&row.get::<_, String>("run_id")?, self.run(row))?);
         }
         Ok(out)
     }
@@ -577,7 +591,8 @@ impl<'a> RoutineStore<'a> {
             if excluded.iter().any(|e| e == owner) {
                 continue;
             }
-            let schedule = stored_schedule(&row.get::<_, String>("schedule_json")?)?;
+            let schedule = stored_schedule(&row.get::<_, String>("schedule_json")?);
+            let Some(schedule) = self.readable(fields["id"].as_str().unwrap_or(""), schedule)? else { continue };
             let next: String = row.get("next_run_at")?;
             let trigger_id: String = row.get("trigger_id")?;
             let mut routine = fields;
@@ -592,7 +607,7 @@ impl<'a> RoutineStore<'a> {
     pub fn next_due_at(&self, excluded: &[String]) -> Result<Option<String>> {
         let t = self.t;
         let sql = format!(
-            "SELECT trigger.next_run_at, routine.{} FROM {} trigger JOIN {} routine ON routine.routine_id = trigger.routine_id
+            "SELECT trigger.next_run_at, routine.{}, trigger.schedule_json FROM {} trigger JOIN {} routine ON routine.routine_id = trigger.routine_id
              WHERE routine.active = 1 ORDER BY trigger.next_run_at, trigger.trigger_id",
             t.owner_column, t.trigger_table, t.routine_table
         );
@@ -600,7 +615,7 @@ impl<'a> RoutineStore<'a> {
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let owner: String = row.get(1)?;
-            if !excluded.contains(&owner) {
+            if !excluded.contains(&owner) && stored_schedule(&row.get::<_, String>(2)?).is_ok() {
                 return Ok(Some(row.get(0)?));
             }
         }
@@ -1342,7 +1357,7 @@ impl<'a> RoutineStore<'a> {
 /// `parseEventFilters`: an array of `{ pointer, value }` with a JSON-pointer text and a scalar value.
 fn parse_event_filters(text: &str) -> Result<Value> {
     let invalid = || err("Stored event filters are invalid.");
-    let parsed: Value = serde_json::from_str(text).map_err(|e| err(e.to_string()))?;
+    let parsed = parse_stored(text)?;
     let list = parsed.as_array().ok_or_else(invalid)?;
     for filter in list {
         let pointer = filter.get("pointer").and_then(Value::as_str).ok_or_else(invalid)?;
@@ -1359,7 +1374,7 @@ fn parse_event_filters(text: &str) -> Result<Value> {
 }
 
 fn stored_schedule(text: &str) -> Result<Value> {
-    let value: Value = serde_json::from_str(text).map_err(|_| err("The stored routine schedule is invalid."))?;
+    let value = parse_stored(text).map_err(|_| err("The stored routine schedule is invalid."))?;
     if value.get("kind").and_then(Value::as_str).is_none() {
         return Err(err("The stored routine schedule is invalid."));
     }

@@ -80,9 +80,9 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     if let Err(error) = crate::channels::returns::restore(host) {
         tracing::error!(error = %error.message, "The results of channel requests could not be read at the start.");
     }
-    crate::engine_routes::thread_calls::request(host, "reconcileProviderSessionFiles", json!({}))
-        .await
-        .map_err(failed("reconcile provider sessions"))?;
+    if let Err(error) = crate::engine_routes::thread_calls::reconcile_provider_session_files(host).await {
+        tracing::warn!(error = %error.message, "The files of provider sessions that are gone could not be removed.");
+    }
     // `rust.plan.init(PLAN_CONTINUATION_LIMIT)`.
     host.engine_call("runtime:planContinuation.init", json!({ "limit": PLAN_CONTINUATION_LIMIT }))
         .await
@@ -129,10 +129,12 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     for agent in store.list() {
         crate::mailbox::sync::emit_queue(host, crate::store::agent::id(&agent));
     }
-    // `#tasks.releaseAfterLostWork(taskId)` of every open task.
+    // `#tasks.releaseAfterLostWork(taskId)` of every open task. An error stays with its task.
     for agent in store.list() {
         for task_id in crate::threads::tasks::open_task_ids(host, crate::store::agent::id(&agent))? {
-            crate::threads::tasks::release_after_lost_work(host, &task_id).await?;
+            if let Err(error) = crate::threads::tasks::release_after_lost_work(host, &task_id).await {
+                tracing::error!(task_id, error = %error.message, "A task could not be settled at the start.");
+            }
         }
     }
     // `routines.resumePendingRuns()`: runs that had no delivery when the app stopped.

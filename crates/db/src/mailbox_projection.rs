@@ -2,8 +2,10 @@
 //! TypeScript sends the state as JSON (key order kept), the time (`now`, for generated attachments and the file
 //! deletion outbox) and one outbox id per file deletion (`outboxIds`).
 
+use crate::line_json::parse_stored;
 use crate::schema::{DbError, Result};
 use crate::store::{CodeBotDb, DispatchOutcome, EventInput};
+use crate::unreadable_messages::log_unreadable;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde_json::{Value, json};
 
@@ -325,7 +327,7 @@ pub fn replace_mailbox_state(db: &CodeBotDb, input: &Value) -> Result<bool> {
 fn stored_attachment_ids(conn: &Connection, message_id: &str) -> Result<Vec<String>> {
     let json: Option<String> = conn.query_row("SELECT message_json FROM projection_mailbox_messages WHERE message_id = ?", [message_id], |r| r.get(0)).optional()?;
     let Some(json) = json else { return Ok(Vec::new()) };
-    let message: Value = serde_json::from_str(&json).map_err(|e| err(e.to_string()))?;
+    let message = parse_stored(&json)?;
     Ok(message.get("attachments").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.get("id").and_then(Value::as_str).map(String::from)).collect()).unwrap_or_default())
 }
 
@@ -428,27 +430,26 @@ pub fn fail_file_deletion(conn: &Connection, id: &str, error: &str) -> Result<()
     Ok(())
 }
 
+/// The JSON of each row. A row that cannot be parsed is `null`, which its reader leaves out like other damaged rows.
 fn json_rows(conn: &Connection, sql: &str) -> Result<Vec<Value>> {
     let mut statement = conn.prepare(sql)?;
     let texts: Vec<String> = statement.query_map([], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
-    texts.iter().map(|t| serde_json::from_str(t).map_err(|e| err(e.to_string()))).collect()
+    Ok(texts.iter().map(|text| parse_stored(text).unwrap_or_default()).collect())
 }
 
 /// `readMailboxState`: null when there is no mailbox marker row.
 pub fn read_mailbox_state(conn: &Connection) -> Result<Value> {
     let marker: Option<String> = conn.query_row("SELECT metadata_json FROM projection_queue_state WHERE agent_id = ?", [MAILBOX_METADATA_ROW], |r| r.get(0)).optional()?;
     let Some(marker) = marker else { return Ok(Value::Null) };
-    let metadata: Value = serde_json::from_str(&marker).map_err(|e| err(e.to_string()))?;
-    let Some(metadata) = metadata.as_object() else { return Err(err("Invalid mailbox metadata.")) };
-    let idempotency = match metadata.get("idempotency") {
-        None => json!({}),
-        Some(Value::Object(entries)) => {
-            if entries.values().any(|v| !v.is_string()) {
-                return Err(err("Invalid mailbox idempotency entry."));
-            }
-            Value::Object(entries.clone())
-        }
-        Some(_) => return Err(err("Invalid mailbox idempotency metadata.")),
+    let idempotency = match parse_stored(&marker) {
+        Ok(Value::Object(mut metadata)) => metadata.shift_remove("idempotency").unwrap_or_else(|| json!({})),
+        _ => Value::Null,
+    };
+    let idempotency = if idempotency.is_object() {
+        idempotency
+    } else {
+        log_unreadable("mailbox metadata", "mailbox", "idempotency");
+        json!({})
     };
     let messages = json_rows(conn, "SELECT message_json FROM projection_mailbox_messages ORDER BY created_at, message_id")?;
     let deliveries = json_rows(conn, "SELECT delivery_json FROM projection_deliveries ORDER BY created_at, delivery_id")?;

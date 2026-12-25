@@ -240,7 +240,7 @@ impl CodeBotDb {
             .optional()?;
         match text {
             None => Ok(None),
-            Some(text) => serde_json::from_str(&text).map(Some).map_err(|e| DbError::Message(e.to_string())),
+            Some(text) => crate::line_json::parse_stored(&text).map(Some),
         }
     }
 

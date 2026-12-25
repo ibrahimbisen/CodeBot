@@ -9,6 +9,7 @@ use super::contract::{
 use super::store::{checked, row, rows};
 use crate::db::{optional_string, required_number, required_string};
 use crate::fail::{Failure, Outcome};
+use codebot_db::line_json::parse_stored;
 use codebot_db::store::CodeBotDb;
 use codebot_workflows::answers::{js_normalize, js_number_value};
 use codebot_workflows::schedule::to_iso;
@@ -193,7 +194,7 @@ fn invalid_step_column(column: &str) -> Failure {
 
 /// `runGraph`.
 fn run_graph(row: &Value) -> Option<Value> {
-    let graph: Value = serde_json::from_str(row.get("graph_json")?.as_str()?).ok()?;
+    let graph = parse_stored(row.get("graph_json")?.as_str()?).ok()?;
     is_workflow_graph(&graph).then(|| js_normalize(graph))
 }
 
@@ -238,7 +239,7 @@ pub fn is_step_source(value: &Value) -> bool {
 
 fn json_column(row: &Value, column: &str, valid: impl Fn(&Value) -> bool) -> Outcome<Option<Value>> {
     let Some(text) = optional_string(row, column)? else { return Ok(None) };
-    let value: Value = serde_json::from_str(&text).map_err(|_| Failure::text(syntax_error_text(&text)))?;
+    let value = parse_stored(&text).map_err(|_| Failure::text(syntax_error_text(&text)))?;
     if !valid(&value) {
         return Err(invalid_step_column(column));
     }

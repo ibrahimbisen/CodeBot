@@ -8,6 +8,7 @@ use crate::channels::contract::{
 use crate::channels::store::{ChannelStore, ChannelSummaryText};
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
+use codebot_db::unreadable_messages::is_unreadable_line;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -187,7 +188,7 @@ impl ChannelStore<'_> {
                 None => match self.get("chExistingMessage", vec![json!(channel_id), json!(id)])? {
                     Some(row) => {
                         let text = row["message_json"].as_str().unwrap_or("null");
-                        let before = serde_json::from_str::<Value>(text).map_err(|error| AgentError::new(error.to_string()))?;
+                        let before = crate::files::js_json_parse(text).map_err(|error| AgentError::new(error.to_string()))?;
                         (Some(before), row["status"].clone(), row["deleted"].as_i64() == Some(1))
                     }
                     None => (None, Value::Null, false),
@@ -232,7 +233,9 @@ impl ChannelStore<'_> {
         let channel_id = channel["id"].as_str().unwrap_or_default().to_string();
         let mut messages = Vec::with_capacity(change.messages.len());
         for message in change.messages {
-            if is_deleted_message(&message) || !self.is_deleted_row(&channel_id, message["id"].as_str().unwrap_or_default())? {
+            if is_deleted_message(&message)
+                || !is_unreadable_line(&message["message"]) && !self.is_deleted_row(&channel_id, message["id"].as_str().unwrap_or_default())?
+            {
                 messages.push(message);
             }
         }

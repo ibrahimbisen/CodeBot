@@ -6,9 +6,11 @@
 //! `randomUUID()` of the activity row). Messages and snapshots are `serde_json::Value`s with `preserve_order`, so the
 //! JSON stored is the text `JSON.stringify` makes in TypeScript, including the key order of the JS spreads.
 
+use crate::line_json::parse_stored;
 use crate::schema::{DbError, Result};
 use crate::store::{CodeBotDb, DispatchOutcome, EventInput};
 use crate::thread_messages as tm;
+use crate::unreadable_messages::{is_unreadable_line, readable_message};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -87,7 +89,7 @@ fn agent_of(conn: &Connection, agent_id: &str) -> Result<Option<(Value, String)>
     let json: Option<String> = conn.query_row("SELECT agent_json FROM projection_agents WHERE agent_id = ?", [agent_id], |r| r.get(0)).optional()?;
     match json {
         None => Ok(None),
-        Some(json) => Ok(Some((serde_json::from_str(&json).map_err(|e| err(e.to_string()))?, json))),
+        Some(json) => Ok(Some((parse_stored(&json)?, json))),
     }
 }
 
@@ -313,8 +315,10 @@ pub fn persist_conversation(db: &CodeBotDb, input: &Value) -> Result<Value> {
             params![active.as_str(), now, sequence, thread_id],
         )?;
         let kept: BTreeSet<&str> = messages.iter().filter_map(|m| text(m, "id")).collect();
-        let stale: Vec<String> = tm::thread_message_ids(conn, thread_id)?.into_iter().filter(|id| !kept.contains(id.as_str())).collect();
-        for id in &stale {
+        for id in tm::thread_message_ids(conn, thread_id)?.iter().filter(|id| !kept.contains(id.as_str())) {
+            if stored_message(conn, thread_id, id)?.is_some_and(|(_, message)| message.is_none()) {
+                continue;
+            }
             conn.execute("DELETE FROM projection_attachments WHERE owner_kind = 'thread-message' AND owner_id = ?", [format!("{thread_id}:{id}")])?;
             conn.execute("DELETE FROM projection_thread_messages WHERE thread_id = ? AND message_id = ?", params![thread_id, id])?;
         }
@@ -385,7 +389,8 @@ pub fn persist_streaming_message(db: &CodeBotDb, input: &Value) -> Result<i64> {
         return thread_revision(conn, thread);
     }
     let Some(thread_id) = thread_id else { return Ok(snapshot["revision"].as_i64().unwrap_or(0)) };
-    let Some(message) = snapshot.get("messages").and_then(Value::as_array).and_then(|m| m.iter().find(|c| text(c, "id") == Some(message_id))) else {
+    let messages = snapshot.get("messages").and_then(Value::as_array);
+    let Some(message) = messages.and_then(|m| m.iter().find(|c| text(c, "id") == Some(message_id) && !is_unreadable_line(c))) else {
         return thread_revision(conn, thread_id);
     };
     let (event_type, now) = (text(input, "eventType").unwrap_or(""), now_of(input));
@@ -688,8 +693,7 @@ fn stored_message(conn: &Connection, thread_id: &str, message_id: &str) -> Resul
         .query_row(params![thread_id, message_id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
     row.map(|(ordinal, json)| {
-        let value: Value = serde_json::from_str(&json).map_err(|e| err(e.to_string()))?;
-        Ok((ordinal, tm::current_conversation_message(&value)))
+        Ok((ordinal, readable_message(thread_id, message_id, &json)))
     })
     .transpose()
 }
@@ -765,7 +769,7 @@ fn supersede_previous_update(conn: &Connection, thread_id: &str, sequence: i64, 
     }
     let payload: Option<String> = conn.query_row("SELECT payload_json FROM orchestration_events WHERE sequence = ?", [previous_sequence], |r| r.get(0)).optional()?;
     let Some(payload) = payload else { return Ok(()) };
-    let parsed: Value = serde_json::from_str(&payload).map_err(|e| err(e.to_string()))?;
+    let parsed = parse_stored(&payload)?;
     if !replaced_update(&parsed, changed, active) {
         return Ok(());
     }
@@ -799,7 +803,7 @@ pub fn persist_conversation_changes(db: &CodeBotDb, input: &Value) -> Result<i64
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|m| !text(m, "id").is_some_and(|id| deleted.contains(id)))
+        .filter(|m| !is_unreadable_line(m) && !text(m, "id").is_some_and(|id| deleted.contains(id)))
         .cloned()
         .collect();
     let detail = input.get("detail").filter(|d| !d.is_null()).cloned().unwrap_or_else(|| json!({}));
