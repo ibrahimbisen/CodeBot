@@ -13,9 +13,9 @@ use codebot_host::ports::BoxFuture;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use super::Browser;
+use super::service::Service;
 
-pub(super) struct TeamPort(pub(super) Arc<Browser>);
+pub(super) struct TeamPort(pub(super) Arc<Service>);
 
 fn failed(error: AppError) -> ServiceFailure {
     ServiceFailure::Failed(codebot_runtime::redaction::redact_text(&error.message))
@@ -35,7 +35,7 @@ impl TeamPort {
     {
         let browser = Arc::clone(&self.0);
         Box::pin(async move {
-            let task = tauri::async_runtime::spawn(async move { work(browser.service().await).await });
+            let task = tauri::async_runtime::spawn(async move { work(browser.app().await).await });
             match task.await {
                 Ok(answer) => answer.map_err(failed),
                 Err(error) => Err(ServiceFailure::Failed(error.to_string())),
@@ -194,7 +194,7 @@ impl TeamBrowser for TeamPort {
 
     /// A browser that did not start yet holds nothing, so it stays off.
     fn release_member_control(&self, ended: ControlEnded) -> BoxFuture<'_, ()> {
-        let started = self.0.service.get().cloned();
+        let started = self.0.started().cloned();
         Box::pin(async move {
             let Some(service) = started else { return };
             let released = tauri::async_runtime::spawn(async move {

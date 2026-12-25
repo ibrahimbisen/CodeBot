@@ -16,7 +16,7 @@ use codebot_host_admin::fail::Failure as AdminFailure;
 use codebot_host_admin::ports::BrowserControl;
 use serde_json::{Value, json};
 
-use super::Browser;
+use super::service::Service;
 
 pub(super) struct ProfileOptions {
     prefs: Arc<Prefs>,
@@ -47,9 +47,9 @@ impl TabSessionOptions for ProfileOptions {
     }
 }
 
-pub(super) struct SessionPort(pub(super) Arc<Browser>);
+pub(super) struct SessionPort(pub(super) Arc<Service>);
 
-pub(super) fn install(context: &Context, browser: &Arc<Browser>) {
+pub(super) fn install(context: &Context, browser: &Arc<Service>) {
     Prefs::shared(context).install_browser(Arc::new(SessionPort(Arc::clone(browser))));
     codebot_core::channels::host_admin::host_admin(context).set_browser(Arc::new(SessionPort(Arc::clone(browser))));
 }
@@ -67,7 +67,7 @@ fn failure(error: AppError) -> Failure {
 
 impl SessionPort {
     fn service(&self) -> Arc<BrowserApp> {
-        wait(self.0.service())
+        wait(self.0.app())
     }
 
     fn run<T, Work, Run>(&self, work: Work) -> impl Future<Output = AppResult<T>> + Send + use<T, Work, Run>
@@ -78,7 +78,7 @@ impl SessionPort {
     {
         let browser = Arc::clone(&self.0);
         async move {
-            let task = tauri::async_runtime::spawn(async move { work(browser.service().await).await });
+            let task = tauri::async_runtime::spawn(async move { work(browser.app().await).await });
             task.await.unwrap_or_else(|error| Err(AppError::new(error.to_string())))
         }
     }
