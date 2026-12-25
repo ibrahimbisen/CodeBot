@@ -26,6 +26,10 @@ fn colour(what: &str) -> Value {
     })
 }
 
+fn colour_too(what: &str) -> Value {
+    json!({ "type": "string", "description": format!("{what} A name as for color, or #rrggbb.") })
+}
+
 fn number(description: &str) -> Value {
     json!({ "type": "number", "description": description })
 }
@@ -48,10 +52,10 @@ fn layout_schema(description: &str) -> Value {
 
 fn look_properties(map: &mut serde_json::Map<String, Value>) {
     map.insert("color".into(), colour("The item's main colour: a sticky's colour, a shape's fill, a frame's background, a connector's line, a text item's words, a table/chart/kanban/mind map's background. null (update only) goes back to the default."));
-    map.insert("text_color".into(), colour("Colour of the words on a sticky or shape."));
-    map.insert("border_color".into(), colour("Outline of a shape, frame, table, chart, kanban or mind map."));
+    map.insert("text_color".into(), colour_too("Colour of the words on a sticky or shape."));
+    map.insert("border_color".into(), colour_too("Outline of a shape, frame, table, chart, kanban or mind map."));
     map.insert("border_width".into(), number("Outline width, 0 to 100."));
-    map.insert("font_size".into(), number("Font size of the words on a sticky, text item or shape, 4 to 400. Velm shrinks a sticky's words to fit."));
+    map.insert("font_size".into(), number("Font size of the words on a sticky, text item or shape, 4 to 400. Left out, words on a sticky or shape take the size that fits, and a text item's are 18, or 48, 36 or 24 when it is only a #, ## or ### heading."));
     map.insert("align".into(), json!({ "type": "string", "enum": look::ALIGNS, "description": "Alignment of the words on a sticky, text item or shape." }));
     map.insert("opacity".into(), number("0 (invisible) to 1 (default)."));
     map.insert("locked".into(), json!({ "type": "boolean", "description": "A locked item cannot be moved, changed or deleted until it is unlocked." }));
@@ -146,11 +150,11 @@ fn add_item() -> Value {
     p.insert("ref".into(), json!({ "type": "string", "description": "A name for this new item, so a connector, frame or contains list later in this call can name it. Letters, digits, _ - . : (no @)." }));
     p.insert("x".into(), number("Centre x on the board. With y. Leave both out to let Velm place it (beside the content, or on the frame given)."));
     p.insert("y".into(), number("Centre y on the board (y grows downward). With x."));
-    p.insert("width".into(), number("Width. Defaults: sticky 199, text fits its words, shape 200, frame 1600, table/kanban/mind map fit their content, chart 480, link 250, image its own size up to 1200."));
-    p.insert("height".into(), number("Height. Defaults: sticky 228, shape 200, frame 900, chart 320, link 190; an image keeps its shape when only width or height is given."));
+    p.insert("width".into(), number("Width. Defaults: sticky 199, text and shape fit their words, frame 1600, table/kanban/mind map fit their content, chart 480, link 320, image its own size up to 1200."));
+    p.insert("height".into(), number("Height. Defaults: sticky 228, frame 900, chart 320; the others fit their content at the width they have. An image or mind map keeps its shape when only width or height is given."));
     p.insert("rotation".into(), number("Degrees clockwise."));
     p.insert("frame".into(), json!({ "type": "string", "description": "Put it on this frame (an id, or the ref of a frame made in this call). With no x and y it is placed below what is already there and the frame grows to fit. An item given x and y on a frame belongs to it anyway." }));
-    p.insert("text".into(), json!({ "type": "string", "description": "Words of a sticky, text item or shape. Markdown: **bold**, *italic*, ~~strike~~, <u>underline</u>, [link](url). Velm draws no heading or list styles, so lines are stored as drawn: \"# Title\" becomes a bold line, \"- item\" becomes \"• item\" (two spaces of indent per level), \"- [ ] item\" and \"- [x] item\" become \"☐ item\" and \"☑ item\", \"1. item\" stays as typed." }));
+    p.insert("text".into(), json!({ "type": "string", "description": "Words of a sticky, text item or shape. Markdown: **bold**, *italic*, ~~strike~~, <u>underline</u>, [link](url), and lists: \"- item\", \"1. item\", \"- [ ] item\" and \"- [x] item\", with two spaces of indent per level. \"# Title\" is a bold line." }));
     p.insert("shape".into(), json!({ "type": "string", "enum": shapes::NAMES, "description": "Shape form. Default rectangle." }));
     p.insert("title".into(), json!({ "type": "string", "description": "Title of a frame (default \"Frame\"), kanban (default \"Kanban\") or link card." }));
     p.insert("contains".into(), json!({ "type": "array", "items": { "type": "string" }, "description": "Frame only: ids or refs of the items it is made around (they become its contents). Without x, y, width and height it fits them with a margin." }));
@@ -310,7 +314,7 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": tools::ADD_ITEMS,
-            "description": "Add items to a Velm board in one change: sticky notes, text, shapes, frames, connectors, tables, charts, kanbans, mind maps, images and link cards. A Velm tab with the board open shows them at its next sync. x/y is an item's centre; leave it out and Velm lays the new items out beside the content (or on the frame named). Give items a ref to connect them or frame them in the same call. Answers each new item's id and place.",
+            "description": "Add items to a Velm board in one change: sticky notes, text, shapes, frames, connectors, tables, charts, kanbans, mind maps, images and link cards. A Velm tab with the board open shows them at its next sync. x/y is an item's centre; leave it out and Velm lays the new items out beside the content (or on the frame named). Leave width and height out unless a size is asked for: each item then fits its words. Give items a ref to connect them or frame them in the same call. Answers each new item's id and place.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

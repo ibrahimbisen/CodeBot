@@ -112,3 +112,111 @@
 - A browser tab no longer keeps its address as its name when another tab changes its name at the same moment.
 - An agent no longer gets an error message for each website that has no icon.
 - In the light look, a switch that is off is easy to see in the agent settings.
+- The install of Hermes no longer says that it failed when it worked.
+- CodeBot no longer downloads OpenCode or Pi for your own model or an API key when the program is already on the
+  computer.
+- When an agent asks for an approval, the chat moves so that the buttons are visible. Before, the message field could
+  cover them.
+- When an agent sends a form, the chat list and the notification show the title of the form, not only the name of its
+  first field.
+- In a long chat, no empty space or covered message shows near a question or an approval after the start of the app.
+- Server settings > Transfer takes everything that you choose: also the settings of the server and of the agents, the
+  messages of group chats, the workflows, the shared skills, the webhook routines and the choices of the members.
+  Before, the export left these out and did not say so.
+- When you remove a member from a server, the notification choices and the pinned chats of this member are removed too.
+- The windows to save and to choose a transfer file have correct titles. Before, they showed internal names.
+- A slider in the reminder of Usage keeps its new value when you move it with the mouse. Before, only the arrow keys
+  saved it. The handle of a voice or video player also moves the place when you drag it.
+- A video in a chat shows its first picture. Before, it was an empty box until you played it.
+- Server settings > Local servers shows the GPU, the memory, the loaded models and the last error of each machine.
+  Before, these values showed nowhere.
+- A Hermes agent with "_" in its name can be imported.
+- Storage > All files goes back to the overview when you click "Storage" again.
+- The window that links a Telegram chat and the pages of the connectors show their complete texts and buttons.
+- Settings > Appearance gives each theme its own name. Before, "Dark" and "Light" were there two times.
+- A long instruction of an agent no longer pushes the title out of a new chat.
+- Texts with a number say "1 file", "0 of 1 reply in" and "Every hour", not "1 files", "0 of 1 replies in" and
+  "Every 1 hours".
+- Server settings > Transfer says which parts stay on the old server.
+- With the side panel open, the search field of a chat (Command+F) is over the chat again. Before, it was over the side
+  panel, half below its tabs. It also no longer covers the model name.
+- When you drag a file over a thread in the side panel, the thread shows "Drop files to attach". Before, the hint of the
+  main chat covered both chats, and you could not see where the file goes.
+- When a file cannot be attached, the full reason shows. Before, it was cut after some letters.
+- A CSV or Markdown file in the message field and in the queue has its own label ("CSV", "MD"). Before, it was "TXT".
+- In a narrow side panel, the four buttons at the top of the group chat settings are in two rows of two.
+- In the web app, the window "Update" of a Marketplace agent shows the changed skills with "Keep" and "Replace". Before,
+  the list could be empty.
+- The cards on "Where will CodeBot run?" have room for their text. Before, a long text ran out of the card.
+- On the page "Local servers", the bars for load and memory have the same length.
+- The web app opens chats, the Marketplace and all pages of the server settings again. Before, the page stopped, because
+  it called parts that only the desktop app has.
+- In the web app, Schedule, the group chats, the Marketplace and the chat apps follow the switches of the server
+  ("Advanced features").
+- Server settings > Sharing: the sign-in with your own account shows a window where you open the page, copy its address,
+  paste the answer or cancel. Before, you could not cancel or paste. Each switch for a member has a visible name.
+- In the web app, "Duplicate agent" opens the copy, also over a group chat. A new agent stays open after a reload.
+- When your last chat is gone, the web app does not open an agent that you have hidden.
+- A new thread, routine, workflow step or leftover job starts with an agent of the left bar. Before, it could start with
+  an agent that you have hidden.
+- Schedule shows the complete time in each day of the week view. Before, a time such as "12:59 AM" lost its end.
+- The page "Permissions" of an agent names the switch for Computer Use only when this switch is there.
+- The line between the chat and the side panel goes to the bottom in the tab of a file too.
+- "New channel" works again in the web app. Before, the whole page stopped.
+- The web app fits a phone better: the bars of Workflows no longer cover each other, "Run workflow" stays in the window,
+  the template cards show their text, an open thread uses the full width, and Vault, Providers and the settings keep
+  their buttons and names in the window.
+- On a phone, a new group chat opens after you make it.
+- When Workflows or Threads cannot load, the page says why and has "Try again". Before, the page stayed empty.
+- When Schedule cannot load, the message is a small bar. Before, it filled the page.
+- An error message of the server settings has a full background, so that you can read it.
+- While an agent replies, its open settings stay as they are. Before, the app read the storage, the browser profile and
+  the permissions again at each step of the reply, and these rows could go away and come back.
+- When the Vault, the browser profiles or the members of a server cannot load, the page says so and has "Try again".
+  Before, it looked empty, or it said "No members match this search".
+- On a slow connection, the Library and the server settings show that they load. Before, they looked empty.
+- With "Reduce motion" on, the next date of a routine shows completely. Before, its end could be cut.
+- After you delete a routine, no error message shows. The history of a routine shows only its own runs.
+- In the web app, a chat that cannot load says why and has "Retry", and its message field no longer asks you to set up a
+  provider.
+- When a group chat cannot load, its title stays, and the message has a normal size and a "Retry" button.
+- In the web app, a page that needs time to load shows a sign. Before, it was empty.
+- A member of a server sees how much storage their agents use. Before, the storage page said "0 B" and "Nothing stored
+  yet", also when the agents had files.
+- When you can only read the chats of an agent, a note takes the place of the message field. Before, you could write a
+  message that the server refused. The Threads page offers only agents that you can give work to.
+- In the web app, the buttons of a sound file stay in one row. When a sound or a video cannot be played, its card says so.
+- When your access to a server ends, the web app no longer shows the names of its group chats.
+- When the web app cannot load your servers, it says so and has "Try again". Before, it showed the help for a first
+  server.
+- The left bar no longer says "Connecting…" for a server that has another version, or "No agents yet" before it knows
+  the agents.
+- In the light look, amber and green texts are easy to read, for example "Waiting for you", "Not connected" and the
+  warnings. Texts on blue buttons and marks are white.
+- In the light look, the CodeBot logo has its eyes in "What’s new" and in the window to join a server, and the picture
+  of a shared agent shows its name and description.
+- An empty checkbox is easy to see, and its mark is white.
+- The note about a new update in the left bar shows its complete text.
+- Error texts have a red that is easier to read, in the dark and in the light look.
+- The hints and reasons in the list of AI providers show completely, for example "Finish the sign-in if a browser page
+  opens". Before, their end was cut.
+- The audit log of a server shows each change completely, also in a narrow window.
+- In a narrow chat, the row of a routine or of a message to an agent shows the complete name. Before, it could show only
+  one letter.
+- The label of a file in the message field, for example "DOCX", is complete.
+- A picture below a text in a message has a small space above it.
+- The short descriptions of the apps in the Marketplace are complete, also in a narrow window.
+- A size of 100 MB or more shows without a decimal place, so that the progress of a download fits its card.
+- A long page name at the top of a page, or a long server name, ends with dots. Before, it was cut in the middle of a
+  letter.
+- After "Commit & push" or "Commit, push & PR", the window stays open until the end and shows the result, the link of the
+  pull request, or why the push did not work. Before, it closed after the commit, and nobody saw that a push failed.
+- When a push does not work, a second try sends the commit that you already have. Before, it said that there was nothing
+  to commit. When the remote has newer commits, the app says so in plain words.
+- In a narrow window, the bar at the top of a workflow shows all its buttons, also "Stop", and the tools no longer lie
+  over the zoom buttons.
+- The activity chart on the Usage page shows the names of the days completely in a narrow window.
+- The example texts in empty fields look like examples. Before, they looked like text that you typed.
+- The menu of the settings always shows the page that is open. Before, it could be hidden at the edge.
+- A settings page no longer moves down by itself when it opens in a small window.
+- In the light look, you see which page is open in the left bar and which view is on in the Library.

@@ -2148,7 +2148,7 @@ fieldset.wfn-picker-group {
 
 .wfn-stage .wfn-port[data-refused] {
   background: var(--codebot-danger);
-  color: var(--codebot-text-primary);
+  color: var(--codebot-text-on-accent);
   opacity: 1;
 }
 

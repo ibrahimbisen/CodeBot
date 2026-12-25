@@ -2,7 +2,7 @@
   --notice-composer-overlap: 14px;
   --notice-inset: 6px;
 
-  --notice-accent: var(--codebot-warning);
+  --notice-accent: var(--codebot-warning-text);
   --notice-surface: var(--codebot-warning-soft);
 
   position: relative;

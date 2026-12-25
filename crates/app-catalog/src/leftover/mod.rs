@@ -17,6 +17,7 @@ use codebot_bridge::server::Registry;
 use serde_json::{Value, json};
 
 use self::host::LeftoverHost;
+use self::service::Viewer;
 use crate::agent_text::text;
 use crate::error::{ChannelError, Outcome};
 use crate::scope;
@@ -56,20 +57,36 @@ pub fn register(registry: &mut Registry, host: &Arc<LeftoverHost>, services: &Ap
 }
 
 /// The decoded payload of a channel.
-enum Input {
+pub enum Input {
     Overview,
     Settings(Value),
     AddJob { prompt: String, agent_id: String },
-    Job(String),
+    RemoveJob(String),
+    StartJob(String),
 }
 
 impl Input {
+    /// The checked input of the channel `method`.
+    pub fn of(method: &str, payload: Option<&Value>) -> Outcome<Self> {
+        Ok(match method {
+            "leftover:overview" => Self::Overview,
+            "leftover:save-settings" => Self::Settings(contract::parse_settings(payload)?),
+            "leftover:add-job" => {
+                let (prompt, agent_id) = contract::parse_add_job(payload)?;
+                Self::AddJob { prompt, agent_id }
+            }
+            "leftover:remove-job" => Self::RemoveJob(contract::parse_job_input(payload)?),
+            "leftover:start-job" => Self::StartJob(contract::parse_job_input(payload)?),
+            _ => return Err(ChannelError::plain(format!("Unknown leftover channel {method}."))),
+        })
+    }
+
     fn body(&self) -> Value {
         match self {
             Self::Overview => json!({}),
             Self::Settings(settings) => settings.clone(),
             Self::AddJob { prompt, agent_id } => json!({ "prompt": prompt, "agentId": agent_id }),
-            Self::Job(job_id) => json!({ "jobId": job_id }),
+            Self::RemoveJob(job_id) | Self::StartJob(job_id) => json!({ "jobId": job_id }),
         }
     }
 }
@@ -77,16 +94,7 @@ impl Input {
 /// One leftover channel call, as `leftoverIpcHandlers` answers it.
 pub async fn call(host: &Arc<LeftoverHost>, services: &AppServices, method: &str, params: Value) -> Outcome<Value> {
     let (server_id, payload) = scope::parse(&params)?;
-    let input = match method {
-        "leftover:overview" => Input::Overview,
-        "leftover:save-settings" => Input::Settings(contract::parse_settings(payload)?),
-        "leftover:add-job" => {
-            let (prompt, agent_id) = contract::parse_add_job(payload)?;
-            Input::AddJob { prompt, agent_id }
-        }
-        "leftover:remove-job" | "leftover:start-job" => Input::Job(contract::parse_job_input(payload)?),
-        _ => return Err(ChannelError::plain(format!("Unknown leftover channel {method}."))),
-    };
+    let input = Input::of(method, payload)?;
     if server_id != LOCAL_SERVER_ID {
         let servers = services.servers();
         if !servers.supports_capability(server_id, CAPABILITY).await {
@@ -97,12 +105,17 @@ pub async fn call(host: &Arc<LeftoverHost>, services: &AppServices, method: &str
             .await
             .map_err(service_error);
     }
-    let (service, viewer) = (host.service(), host.local_viewer());
+    run(host, &host.local_viewer(), input).await
+}
+
+/// A checked call on the leftover limits of this computer, as `viewer` sees them.
+pub async fn run(host: &Arc<LeftoverHost>, viewer: &Viewer, input: Input) -> Outcome<Value> {
+    let service = host.service();
     match input {
-        Input::Overview => Ok(service.overview(&viewer).await),
-        Input::Settings(settings) => service.save_settings(&viewer, settings).await,
-        Input::AddJob { prompt, agent_id } => service.add_job(&viewer, &prompt, &agent_id).await,
-        Input::Job(job_id) if method == "leftover:remove-job" => service.remove_job(&viewer, &job_id).await,
-        Input::Job(job_id) => service.start_job(&viewer, &job_id).await,
+        Input::Overview => Ok(service.overview(viewer).await),
+        Input::Settings(settings) => service.save_settings(viewer, settings).await,
+        Input::AddJob { prompt, agent_id } => service.add_job(viewer, &prompt, &agent_id).await,
+        Input::RemoveJob(job_id) => service.remove_job(viewer, &job_id).await,
+        Input::StartJob(job_id) => service.start_job(viewer, &job_id).await,
     }
 }

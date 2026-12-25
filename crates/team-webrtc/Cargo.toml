@@ -26,6 +26,7 @@ futures-util = "0.3"
 indexmap = "2"
 ring = "0.17"
 base64 = "0.22"
+subtle = "2"
 url = "2"
 # The local Team API of the host (loopback HTTP/1 only) and its WebSockets (`/v1/events`, desktop streams).
 hyper = { version = "1", features = ["client", "http1"] }

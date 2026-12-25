@@ -49,6 +49,10 @@
   font-size: var(--codebot-text-sm);
 }
 
+.routine-planner-error.ui-alert {
+  align-self: start;
+}
+
 .routine-planner-body {
   display: grid;
   min-width: 0;
@@ -179,15 +183,15 @@
   width: 100%;
   height: auto;
   min-height: var(--codebot-control-sm);
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(min-content, 1fr) auto;
   grid-template-areas:
     "mark time avatars"
     "name name name";
   align-items: center;
-  gap: var(--codebot-space-0-5) var(--codebot-space-1);
+  gap: var(--codebot-space-0-5);
   border-radius: var(--codebot-radius-sm);
   background: var(--codebot-bg-control);
-  padding: var(--codebot-space-1) var(--codebot-space-1-5);
+  padding: var(--codebot-space-1);
   text-align: start;
   font-size: var(--codebot-text-sm);
 }
@@ -257,6 +261,7 @@
 .routine-planner[data-view="month"] .routine-planner-run.ui-button {
   grid-template-columns: auto auto minmax(0, 1fr);
   grid-template-areas: "mark time name";
+  column-gap: var(--codebot-space-1);
 }
 
 .routine-planner[data-view="month"] .routine-planner-run-name {
@@ -595,7 +600,7 @@
   height: var(--codebot-control-md);
 }
 
-@container (max-width: 1160px) {
+@container (max-width: 1200px) {
   .routine-planner-body {
     grid-template-columns: minmax(0, 1fr);
   }

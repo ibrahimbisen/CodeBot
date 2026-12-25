@@ -685,3 +685,51 @@ fn a_person_without_access_to_a_server_reads_what_to_do() {
     let error = codebot_account::central_auth::api_error_from_response(&reply(404, other).unwrap());
     assert_eq!(error.message, "The invitation is invalid or expired.");
 }
+
+#[tokio::test]
+async fn a_host_with_a_wrong_clock_takes_a_fresh_ticket_and_refuses_an_old_one() {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
+
+    let random = ring::rand::SystemRandom::new();
+    let document = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &random).unwrap();
+    let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, document.as_ref(), &random).unwrap();
+    let point = pair.public_key().as_ref().to_vec();
+    let (x, y) = (URL_SAFE_NO_PAD.encode(&point[1..33]), URL_SAFE_NO_PAD.encode(&point[33..]));
+    let ticket = |seconds_left_here: i64| {
+        let claims = json!({
+            "aud": "codebot-remote", "exp": (codebot_account::js::now_ms() / 1_000.0) as i64 + seconds_left_here,
+            "sessionId": "s", "hostId": "h", "userId": "u", "membershipId": "m", "role": "owner", "authEpoch": 1,
+            "sessionExpiresAt": 5_000, "clientPublicKey": "k",
+        });
+        let header = json!({ "alg": "ES256", "kid": "one" });
+        let input = format!("{}.{}", URL_SAFE_NO_PAD.encode(header.to_string()), URL_SAFE_NO_PAD.encode(claims.to_string()));
+        let signature = pair.sign(&random, input.as_bytes()).unwrap();
+        format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature.as_ref()))
+    };
+    let clock_ahead = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let ahead = clock_ahead.clone();
+    let setup = Setup::new(Service::new(move |request| match request.url.path() {
+        "/v1/me" => reply(200, user("Ada")),
+        "/.well-known/jwks.json" => {
+            let now = std::time::SystemTime::now() - Duration::from_secs(ahead.load(Ordering::SeqCst));
+            let keys = json!({ "keys": [{ "kty": "EC", "crv": "P-256", "kid": "one", "x": x, "y": y }] });
+            Ok(Response { status: 200, headers: vec![("Date".into(), httpdate::fmt_http_date(now))], body: keys.to_string().into_bytes() })
+        }
+        _ => reply(500, Value::Null),
+    }));
+    let (auth, _) = signed_in(&setup).await;
+    let expired = "\"exp\" claim timestamp check failed";
+
+    assert_eq!(auth.verify_remote_session_ticket(&ticket(180)).await.unwrap()["hostId"], "h");
+    assert_eq!(auth.verify_remote_session_ticket(&ticket(-5)).await.unwrap_err().text(), expired);
+
+    clock_ahead.store(600, Ordering::SeqCst);
+    let fresh = auth.verify_remote_session_ticket(&ticket(180 - 600)).await;
+    assert_eq!(fresh.expect("the service made this ticket a moment ago")["hostId"], "h");
+    assert_eq!(auth.verify_remote_session_ticket(&ticket(-5 - 600)).await.unwrap_err().text(), expired);
+
+    clock_ahead.store(0, Ordering::SeqCst);
+    assert_eq!(auth.verify_remote_session_ticket(&ticket(-5)).await.unwrap_err().text(), expired);
+    auth.dispose().await;
+}

@@ -759,6 +759,15 @@ export function GitPanel(props: GitPanelProps): JSX.Element {
       </Show>
       <div class="explorer-git-body">
         <Switch>
+          <Match when={session.state.status === "error"}>
+            <div class="explorer-git-state">
+              <GitBranch aria-hidden="true" />
+              <p>{errorMessage(session.state.error, t("explorer.tree.loadFailed"))}</p>
+              <Button variant="outline" size="sm" onClick={() => void session.reload()}>
+                {t("common.retry")}
+              </Button>
+            </div>
+          </Match>
           <Match when={session.state.status !== "ready" || (!session.state.gitLoaded && activeRoot() !== null)}>
             <div class="explorer-git-state">
               <Spinner />

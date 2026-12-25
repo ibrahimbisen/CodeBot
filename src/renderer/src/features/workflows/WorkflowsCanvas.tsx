@@ -11,6 +11,7 @@ import {
   workflowCatalogSource,
 } from "@codebot/contracts/ipc";
 import { Spinner } from "@codebot/ui";
+import { LoadFailed } from "@codebot/ui/components/LoadFailed";
 import { providerAvailability, providerTurnedOff } from "@codebot/ui/components/provider-model-options";
 import { WorkflowCanvas } from "@codebot/ui/features/workflows/WorkflowCanvas";
 import type { WorkflowAgentProgress } from "@codebot/ui/features/workflows/workflow-board";
@@ -280,8 +281,10 @@ export function WorkflowsCanvas(props: {
       when={workflows.detail()}
       fallback={
         <main class="window-page workflows-notice">
-          <Show when={!workflows.failed()}>
-            <Spinner size="lg" label={t("workflow.canvas.opening")} />
+          <Show when={workflows.failed()} fallback={<Spinner size="lg" label={t("workflow.canvas.opening")} />}>
+            {(message) => (
+              <LoadFailed title={t("workflow.page.loadFailed")} description={message()} onRetry={workflows.retry} />
+            )}
           </Show>
         </main>
       }

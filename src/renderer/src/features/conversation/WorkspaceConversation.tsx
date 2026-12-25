@@ -50,12 +50,14 @@ import { useAgents } from "../agents/agents-context";
 import { agentsPort } from "../agents/agents-port";
 import { runningProcessCounts } from "../agents/background-activity";
 import { withHostAccountUsage } from "../agents/host-provider-accounts";
+import { createKeptAgent } from "../agents/kept-agent";
 import { createRemoteAgentAdmin, updateRemoteAgent } from "../agents/remote-agent-admin";
 import { useBrowserTabs } from "../browser/browser-context";
 import { useChannels } from "../channels/channels-context";
 import { useConnectors } from "../connectors/connectors-context";
 import { useCustomAgents } from "../custom-agents/custom-agents-context";
 import { useCustomProviders } from "../custom-providers/custom-providers-context";
+import { newChatStarted } from "../dev-servers/new-chats";
 import { explorerPort } from "../explorer/explorer-port";
 import { useProjects } from "../projects/projects-context";
 import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
@@ -83,11 +85,7 @@ import { useConversationController } from "./conversation-controller-context";
 import { messagePromptRequestKey, promptRequestKey } from "./conversation-keys";
 import { createConversationRewind } from "./conversation-rewind";
 import type { ConversationFolderProject, ConversationThreads } from "./conversation-types";
-import {
-  createAgentMessageDeleteAccess,
-  desktopAgentMessageDeleteAccess,
-  readerCanDeleteMessage,
-} from "./message-delete-access";
+import { deletesAnyMessageOf, readerCanDeleteMessage } from "./message-delete-access";
 import { EndedChat } from "./ProjectChatNotices";
 import { createPeerAgentList, isPeerAgentId, peerMentionAgents, withPeerAgents } from "./peer-agents";
 import { createEndedChat } from "./project-ended-chat";
@@ -270,15 +268,20 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   });
   const remoteAgentSettings = remoteAgentAdmin.settings;
 
+  const contextLocked = (agentId: string) => memberBelowManage(agentId) || viewOnlyAgent(agentId);
+
   const clearActiveAgentContext = createMemo(() => {
     const agent = activeAgent();
     const server = activeServer();
-    if (!agent || !server || memberBelowManage(agent.id) || !serverSupportsCapability(server, "context-reset-v1"))
+    if (!agent || !server || contextLocked(agent.id) || !serverSupportsCapability(server, "context-reset-v1"))
       return undefined;
-    return () => turnsPort().agent.clearContext(agent.id, server.id);
+    return async () => {
+      await turnsPort().agent.clearContext(agent.id, server.id);
+      newChatStarted({ serverId: server.id, agentId: agent.id });
+    };
   });
 
-  const deletesAnyAgentMessage = createAgentMessageDeleteAccess(desktopAgentMessageDeleteAccess(activeServer));
+  const deletesAnyAgentMessage = (agentId: string | undefined) => deletesAnyMessageOf(activeServer(), agentId);
 
   const deleteActiveAgentHistory = createMemo(() => {
     const agent = activeAgent();
@@ -299,7 +302,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   const compactActiveAgentContext = createMemo(() => {
     const agent = activeAgent();
     const server = activeServer();
-    if (!agent || !server || memberBelowManage(agent.id) || !serverSupportsCapability(server, "context-compact-v1"))
+    if (!agent || !server || contextLocked(agent.id) || !serverSupportsCapability(server, "context-compact-v1"))
       return undefined;
     return () => turnsPort().agent.compactContext(agent.id, server.id);
   });
@@ -319,7 +322,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     return (taskId: string) => turnsPort().agent.compactTaskContext({ agentId: agent.id, taskId }, server.id);
   });
 
-  const conversationAgent = createMemo(() => {
+  const conversationAgent = createKeptAgent(() => {
     const agent = activeAgent();
     const settings = remoteAgentSettings();
     const automation = remoteAgentAdmin.automation();

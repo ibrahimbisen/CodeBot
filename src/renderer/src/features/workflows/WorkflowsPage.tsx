@@ -50,7 +50,7 @@ export function WorkflowsPage(props: { serverId: string }) {
 }
 
 function DesktopWorkflowsCanvas(props: { serverId: string; host: WorkflowHost; admin: boolean }) {
-  const { agentList, agentStatus, modelOptions, serverSetupChoice } = useAgents();
+  const { agentsForNewWork, agentStatus, modelOptions, serverSetupChoice } = useAgents();
   const { setupState } = useSetup();
   const { signedInAccount } = useAuth();
   const { turnProgress, turnStepLines } = useTurns();
@@ -68,7 +68,7 @@ function DesktopWorkflowsCanvas(props: { serverId: string; host: WorkflowHost; a
       host={props.host}
       serverId={props.serverId}
       admin={props.admin}
-      agents={agentList()}
+      agents={agentsForNewWork()}
       models={modelOptions()}
       status={agentStatus()}
       self={signedInAccount()?.name ?? undefined}

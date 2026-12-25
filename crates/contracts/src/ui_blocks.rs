@@ -1082,9 +1082,18 @@ pub fn ui_block_fallback_questions(spec: &Value) -> Vec<Value> {
         }
         "form" => list_at(spec, "fields")
             .iter()
-            .map(|field| {
+            .enumerate()
+            .map(|(index, field)| {
                 let id = str_at(field, "id");
                 let label = field.get("label").and_then(Value::as_str).unwrap_or(id);
+                let title = str_at(spec, "title");
+                let titled = |body: String| {
+                    if index == 0 && title != body {
+                        format!("{title}\n\n{body}")
+                    } else {
+                        body
+                    }
+                };
                 match str_at(field, "kind") {
                     "select" | "segmented" => {
                         let labels = strings_at(field, "options");
@@ -1094,10 +1103,22 @@ pub fn ui_block_fallback_questions(spec: &Value) -> Vec<Value> {
                         } else {
                             format!("{label}\n\n{}", list_text(&labels))
                         };
-                        question(id, label, &body, options, false)
+                        question(id, label, &titled(body), options, false)
                     }
-                    "date" => question(id, label, &format!("{label} (YYYY-MM-DD)"), None, false),
-                    _ => question(id, label, label, None, is_secret_form_field(field)),
+                    "date" => question(
+                        id,
+                        label,
+                        &titled(format!("{label} (YYYY-MM-DD)")),
+                        None,
+                        false,
+                    ),
+                    _ => question(
+                        id,
+                        label,
+                        &titled(label.to_string()),
+                        None,
+                        is_secret_form_field(field),
+                    ),
                 }
             })
             .collect(),

@@ -39,6 +39,9 @@ const config = {
   ],
 };
 
+const TURN_CONTEXT =
+  /^<codebot_(?:saved_memories|saved_memories_update|section_teammates|agent_instructions|saved_logins|turn_style)>\n/u;
+
 function directive(prompt, name) {
   const match = new RegExp(`\\[${name}((?:\\s+[a-z]+=[^\\s\\]]+)*)\\]`, "u").exec(prompt);
   if (!match) return null;
@@ -48,6 +51,18 @@ function directive(prompt, name) {
     options[pair.slice(0, at)] = pair.slice(at + 1);
   }
   return options;
+}
+
+const goalTurns = new Map();
+
+function goalEnd(threadId, prompt) {
+  const goal = directive(prompt, "goal");
+  if (!goal) return "";
+  const turns = (goalTurns.get(threadId) ?? 0) + 1;
+  goalTurns.set(threadId, turns);
+  if (turns < Number(goal.turns ?? "1")) return "";
+  goalTurns.delete(threadId);
+  return goal.end === "blocked" ? "\n\nGOAL_BLOCKED: I need the password." : "\n\nGOAL_MET";
 }
 
 function ask(threadId, turnId, namespace, tool, args) {
@@ -123,6 +138,7 @@ async function serveCalls(threadId, turnId, folder) {
     if (!running.has(turnId)) return "";
     const step = JSON.parse(fs.readFileSync(file, "utf8"));
     if (step.end !== undefined) return step.end;
+    if (fs.existsSync(path.join(folder, `${number}.out.json`))) continue;
     const reply = await ask(threadId, turnId, step.namespace, step.tool, step.args);
     const answer = { success: Boolean(reply?.result?.success), text: toolText(reply), reply };
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(answer));
@@ -186,11 +202,16 @@ function emitText(turn, turnId, delta) {
   write({ method: "item/agentMessage/delta", params: { threadId: turn.threadId, turnId, itemId: turn.itemId, delta } });
 }
 
-function startTurn(threadId, turnId, prompt) {
+function startTurn(threadId, turnId, prompt, context) {
   const itemId = `message-${turnId}`;
   const turn = { threadId, itemId, text: "", timer: undefined, steers: directive(prompt, "steers") !== null };
   running.set(turnId, turn);
-  log({ turnStarted: turnId, threadId, prompt: prompt.slice(0, 300) });
+  log({
+    turnStarted: turnId,
+    threadId,
+    prompt: prompt.slice(0, 300),
+    context: context.map((text) => text.slice(0, 2_000)),
+  });
   const tools = directive(prompt, "tools");
   const serve = directive(prompt, "serve");
   const slow = directive(prompt, "slow");
@@ -254,12 +275,13 @@ function startTurn(threadId, turnId, prompt) {
     turn.timer = setTimeout(() => finish(turnId, "completed", turn.text), 60);
     return;
   }
+  const end = goalEnd(threadId, prompt);
   const total = slow ? Number(slow.deltas || "600") : 6;
   const gap = slow ? Number(slow.ms || "100") : 30;
   let sent = 0;
   turn.timer = setInterval(() => {
     if (sent >= total) {
-      emitText(turn, turnId, ` [done ${turnId}]`);
+      emitText(turn, turnId, ` [done ${turnId}]${end}`);
       finish(turnId, "completed", turn.text);
       return;
     }
@@ -338,8 +360,10 @@ function answer(message) {
       write({ id: message.id, result: { turn: { id: turnId, status: "inProgress", items: [] } } });
       write({ method: "turn/started", params: { threadId: params.threadId, turn: { id: turnId } } });
       if (sideProcess) return answerSideTurn(params.threadId, turnId);
-      const prompt = (params.input || []).map((item) => item.text || "").join("\n");
-      return startTurn(params.threadId, turnId, prompt);
+      const texts = (params.input || []).map((item) => item.text || "");
+      const context = texts.filter((text) => TURN_CONTEXT.test(text));
+      const prompt = texts.filter((text) => !TURN_CONTEXT.test(text)).join("\n");
+      return startTurn(params.threadId, turnId, prompt, context);
     }
     case "thread/compact/start": {
       const turnId = `${prefix}turn-${++turns}`;

@@ -124,6 +124,13 @@ struct Probe {
     channel_notes: Map<String, Value>,
 }
 
+impl Probe {
+    /// A turn that waits for its finish check is not over yet.
+    fn is_over(&self, turn_id: &str) -> bool {
+        self.ended.contains(turn_id) && !self.completing.contains(turn_id) && !self.running.contains_key(turn_id)
+    }
+}
+
 /// A finish check that runs now.
 struct RunningCheck {
     id: u64,
@@ -477,7 +484,10 @@ impl TurnRoute {
             let failures = reply.get("quietFailures").cloned().unwrap_or(Value::Null);
             eprintln!("turn engine {what}: status {status} message {message} quiet failures {failures}");
         }
-        self.take_probe(reply);
+        let ended = self.take_probe(reply);
+        if !ended.is_empty() {
+            crate::conversation::leave_ended_turns(host, &ended);
+        }
         if ["running", "waiting"].iter().any(|section| reply["probe"].get(section).is_some()) {
             self.note_working_tasks(host);
         }
@@ -497,11 +507,14 @@ impl TurnRoute {
         }
     }
 
-    /// The probe part of `#take`: each section that is newer than the one kept.
-    fn take_probe(&self, reply: &Value) {
-        let Some(probe) = reply.get("probe").and_then(Value::as_object) else { return };
+    /// The probe part of `#take`: each section that is newer than the one kept. It gives the turns that are over with
+    /// this probe: a turn that waits for its finish check is not over yet.
+    fn take_probe(&self, reply: &Value) -> Vec<String> {
+        let Some(probe) = reply.get("probe").and_then(Value::as_object) else { return Vec::new() };
         let seq = reply.get("probeSeq").and_then(Value::as_u64);
         let mut state = self.state();
+        let ends = ["ended", "completing"].iter().any(|section| probe.contains_key(*section));
+        let before = ends.then(|| (state.probe.ended.clone(), state.probe.completing.clone()));
         let fresh = |state: &mut RouteState, section: &str| -> Option<Value> {
             let value = probe.get(section)?;
             if let Some(seq) = seq {
@@ -585,6 +598,9 @@ impl TurnRoute {
                 }
             }
         }
+        let Some((ended, completing)) = before else { return Vec::new() };
+        let was_over = |turn: &str| ended.contains(turn) && !completing.contains(turn);
+        state.probe.ended.iter().filter(|turn| state.probe.is_over(turn) && !was_over(turn)).cloned().collect()
     }
 
     // ---- finish checks ----
@@ -1010,6 +1026,11 @@ impl TurnRoute {
         self.state().probe.ended.contains(turn_id)
     }
 
+    /// The turn ended and does not wait for a finish check any more.
+    pub fn is_over(&self, turn_id: &str) -> bool {
+        self.state().probe.is_over(turn_id)
+    }
+
     /// `runsAgainAfterEmptyAnswer(deliveryId)`.
     pub fn runs_again_after_empty_answer(&self, delivery_id: &str) -> bool {
         self.state().probe.empty_answers.contains(delivery_id)
@@ -1261,6 +1282,17 @@ mod tests {
         assert_eq!(route.turn_started_at("t1"), Some(5.0), "a null section is not taken");
         assert!(route.has_ended("t1"));
         assert_eq!(route.earliest_running_turn_started_at(), Some(5.0));
+    }
+
+    #[test]
+    fn a_turn_is_over_after_its_finish_check() {
+        let route = TurnRoute::default();
+        let take = |probe: Value| route.take_probe(&json!({ "probe": probe }));
+        assert!(take(json!({ "running": { "t1": { "agentId": "a", "startedAt": 5 } } })).is_empty());
+        assert!(take(json!({ "running": {}, "ended": ["t1"], "completing": ["t1"] })).is_empty());
+        assert_eq!(take(json!({ "completing": [] })), ["t1"]);
+        assert!(take(json!({ "completing": [] })).is_empty());
+        assert_eq!(take(json!({ "ended": ["t1", "t2"] })), ["t2"]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import type { RemoteDesktopSession } from "@codebot/contracts/ipc";
 import { RemoteDesktopWorkspace } from "@codebot/ui/features/remote-desktop/RemoteDesktopWorkspace";
 import { render, screen } from "@solidjs/testing-library";
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { STORY_SERVERS } from "../../../stories/fixtures";
 
@@ -21,7 +21,7 @@ const session: RemoteDesktopSession = {
   grantExpiresAt: "2026-12-20T10:01:00.000Z",
 };
 
-function mount(state: "online" | "offline") {
+function mount(state: "online" | "offline", refusal: () => string | null = () => null) {
   const base = STORY_SERVERS.find((item) => item.kind === "remote");
   if (!base) throw new Error("no remote server fixture");
   const server = { ...base, id: "srv", name: "Test Box", state, remoteDesktopAvailable: true };
@@ -30,17 +30,17 @@ function mount(state: "online" | "offline") {
       visible
       platform="darwin"
       server={server}
-      session={session}
+      session={refusal() ? undefined : session}
       connecting={false}
-      connectionError={null}
-      connectionErrorCode={null}
+      connectionError={refusal()}
+      connectionErrorCode={refusal() ? "control_declined" : null}
       onHide={vi.fn()}
       onRetry={vi.fn(async () => undefined)}
       onSelectDisplay={vi.fn(async () => undefined)}
       onDisconnect={vi.fn(async () => undefined)}
     />
   ));
-  const frame = screen.getByTitle("Sunshine remote desktop");
+  const frame = screen.getByTitle("Remote desktop");
   if (!(frame instanceof HTMLIFrameElement)) throw new Error("no viewer frame");
   return frame;
 }
@@ -75,5 +75,17 @@ describe("the notice over the remote desktop", () => {
     expect(screen.queryByText("The screen on Test Box is locked")).toBeNull();
     expect(screen.getAllByRole("status")).toHaveLength(1);
     expect(frame.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("says why the other computer refuses a new connection, and not that the old picture ended", () => {
+    const [refusal, setRefusal] = createSignal<string | null>(null);
+    const frame = mount("online", refusal);
+    tell(frame, { type: "viewer-state", state: "connected" });
+    tell(frame, { type: "viewer-state", state: "error" });
+    expect(screen.getByText("Remote control failed. Reconnect and try again.")).toBeTruthy();
+    setRefusal("Test Box declined remote control.");
+    flush();
+    expect(screen.getByText("Test Box declined remote control.")).toBeTruthy();
+    expect(screen.queryByText("Remote control failed. Reconnect and try again.")).toBeNull();
   });
 });

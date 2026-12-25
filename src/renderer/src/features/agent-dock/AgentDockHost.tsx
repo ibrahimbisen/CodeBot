@@ -77,7 +77,7 @@ import { browserSecretVault } from "../conversation/browser-secret-vault";
 import { useConversation } from "../conversation/conversation-context";
 import { useConversationController } from "../conversation/conversation-controller-context";
 import { latestVisibleAgentMessageId } from "../conversation/conversation-read-state";
-import { createAgentMessageDeleteAccess, desktopAgentMessageDeleteAccess } from "../conversation/message-delete-access";
+import { deletesAnyMessageOf } from "../conversation/message-delete-access";
 import { usageLimitAskFrom } from "../conversation/usage-limit-ask";
 import {
   agentsNeedConfirm,
@@ -527,7 +527,7 @@ function createServerDock(serverId: string, options: { readWhenHidden: boolean }
     return null;
   };
 
-  const deletesAnyAgentMessage = createAgentMessageDeleteAccess(desktopAgentMessageDeleteAccess(activeServer));
+  const deletesAnyAgentMessage = (agentId: string) => deletesAnyMessageOf(activeServer(), agentId);
   const remote = () => activeServer()?.kind === "remote";
   const usageLimitAskFor = usageLimitAskFrom({
     serverId: () => serverId,

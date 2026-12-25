@@ -11,7 +11,9 @@ export function SidebarEmptyState() {
     <Show
       when={props.emptyAction}
       fallback={
-        <p class="empty-search">{props.agentsConnecting ? t("common.connecting") : t("sidebar.empty.noAgents")}</p>
+        <Show when={props.agentsConnecting || !props.agentsUnknown}>
+          <p class="empty-search">{props.agentsConnecting ? t("common.connecting") : t("sidebar.empty.noAgents")}</p>
+        </Show>
       }
     >
       {(action) => (

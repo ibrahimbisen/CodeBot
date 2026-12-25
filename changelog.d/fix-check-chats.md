@@ -134,3 +134,111 @@
   pictures, a transparent background and a video.
 - The details of a background command that ended show its last output. Before, they always said that no output
   was saved.
+- When ChatGPT no longer has the saved session of a chat, or has put it in its archive, the chat goes on with
+  its history. Before, each message failed with "thread not found".
+- A message that you send in the moment when a provider stops, or while it still ends a stopped turn, is sent
+  again a little later. Before, it failed or stayed in the queue.
+- When a provider gives no answer in time at the start of a turn, the message no longer shows as failed while
+  the agent already works on it.
+- When a provider refuses the chosen model because of its limit or your plan, the next account or the backup
+  model takes over at the start of a turn too.
+- A chat with Claude that failed to start once works again with your next message. Before, each message failed
+  with "Unknown Claude thread" until you started the app again.
+- When you change or remove an MCP server, open chats with Claude use the change with the next message.
+  Before, they kept the old servers for up to 15 minutes.
+- When you clear, archive or delete a chat with Claude, its process and its background commands end. Before,
+  they ran until you closed the app.
+- When Claude stops while it has background work, the agent says what stopped and goes on.
+- A message that Claude did not read before its process ended goes back to the queue.
+- When Claude gives no sign for 15 minutes, or for 60 minutes while a tool runs, the turn ends with an error.
+  Before, the chat showed "working" without an end.
+- A question or an approval of Claude goes away when nobody waits for the answer any more.
+- When the process of one chat with Claude ends, your other chats with Claude go on.
+- Claude works in chats when your Claude settings name a cloud account (Amazon Bedrock, Google Vertex), a
+  gateway or a program for the key. Before, CodeBot showed the models, but each message failed.
+- "Ultra" effort works in a chat with Claude that is open already. Before, it needed a new process.
+- A step with Claude in a workflow sees its pictures. Before, it got only the text.
+- CodeBot deletes the settings files of a chat with Claude when Claude no longer needs them.
+- The task list of Claude shows as the plan of the chat. Before, it did not show at all.
+- When an MCP server asks something in a chat with Claude, you see a card. Before, the answer was "no" without
+  a word to you.
+- The app tells you when an MCP server did not start for Claude. A server that you signed in works at once.
+- When another provider goes on with a chat of Claude, it gets the work steps too, not only the messages.
+- You can open the transcript of a Claude subagent after a restart of the app. A subagent that goes on after
+  the restart keeps its card.
+- When you write a message instead of an answer to the plan of Claude, Claude gets your message.
+- Agents with ChatGPT know their saved memories, the other agents of their section, the saved logins and the
+  file map of a project. Before, none of this reached ChatGPT: an agent could save a memory, but never saw it
+  again by itself.
+- When ChatGPT gives no sign for 15 minutes, or for 60 minutes while a tool runs, the turn ends with an error.
+  Before, the chat showed "working" without an end.
+- When ChatGPT cannot start its sandbox for an agent with "Workspace only", the message says what to do.
+- Agents with Claude and "Workspace only" can use git with your connected GitHub account. Before, git asked for
+  a sign-in.
+- When you connect or disconnect GitHub, agents with Claude, Pi, DeepSeek, OpenRouter, Inception and Muse use
+  the change with their next start. Before, they kept the old connection until you started the app again.
+- When an agent attaches a file while a message comes in, the message stays in the chat. Before, it was lost.
+- A page that a thread of an agent shows also stays in the main chat.
+- An agent can put files into a new folder of your Library, opens a listed file with its right path, and sees
+  the files of workflows.
+- An agent hears what is wrong with the schedule of a routine, for example the hour or the day. Before, it
+  heard only that the schedule is wrong.
+- When an agent adds or tests an MCP server that needs `npx`, it waits until CodeBot installed its own runner.
+  Before, the test failed on a new computer.
+- When you say yes to a skill suggestion after you started a new chat, the agent gets the chat that the
+  suggestion is about.
+- CodeBot refuses a damaged picture for an agent or a group chat. Before, it showed an empty picture.
+- An agent sees which browser profile it uses, and it hears which of your local skills CodeBot cannot read.
+- Claude stays signed in when CodeBot starts again or updates. Before, the check of the account at the start
+  could use up the sign-in, and you had to connect Claude again.
+- When the balance of your Claude account is empty, the chat says what to do.
+- When you delete a routine that a webhook starts, its signing secret also leaves the keys of the agent.
+- The write check of agents with Claude and "Workspace only" covers more kinds of paths.
+- When a script on a web page never ends, the Browser tab can load the page again or open another address.
+  Before, Reload did nothing for 30 seconds and then failed, and the tab stayed stuck.
+- An agent hears in its time limit that a web page hangs, and what to do. Before, one click could take 2
+  minutes.
+- An agent leaves a browser tab alone as soon as you take it over.
+- Dev servers, projects and pictures that an agent works with follow the access level of the agent. An agent
+  that asks before it runs a command also asks before it starts a dev server.
+- CodeBot asks you before the setup script of a project runs by itself for the first time, and again after its
+  command changes.
+- Agents with Claude work as usual when another Claude Code session started CodeBot. Before, they ran as a part
+  of that session.
+- A goal of a chat (`/goal`) ends when the agent says that it is met, or stops when the agent needs you or asks
+  a question. Before, CodeBot did not see the answer and sent the agent on until all automatic turns were used.
+- A goal goes on after a message of another agent; before, it stood still and said "working". After a restart
+  of the app it says that it stopped, with a button to go on.
+- When you paste a long text into a terminal while its program does not read, CodeBot goes on. Before, a few
+  more keys froze the app until the program ended.
+- The notification of a routine that runs in its own thread shows the start of the answer. Before, it said only
+  that the agent finished.
+- A command that prints a lot of text in a terminal no longer stops the whole window. CodeBot reads only as much
+  as it can show, and Ctrl+C works at once.
+- Plan mode in a chat with Claude stays on until you approve the plan: also for a message that waits in the
+  queue, after a restart of the app, and when your message joins work that runs already. Before, Claude could
+  change files in these cases. After you approve, the rest of the work runs without plan mode.
+- When another provider or another computer takes over a message in plan mode at a usage limit, the agent hears
+  that it must only plan.
+- When CodeBot closed, restarted or crashed while an agent worked on your message, the chat says that the work
+  stopped. Before, the message stood there without an answer and without a word.
+- CodeBot saves only the new messages of a chat after each turn. Before, it saved all your recent messages of
+  the chat again two or three times for each turn, so its database grew fast in long chats. CodeBot removes
+  the old copies in the background.
+- The switch "Run the setup script when a new chat starts" works: the setup script starts when you begin a new
+  thread or a new chat with an agent of that folder. Before, nothing happened.
+- In a chat with an agent of a project, links to files of the project open, pictures of the project show in the
+  answer, and the file list shows the folder of the project. Before, CodeBot looked only in the private folder
+  of the agent.
+- A file link also opens when the agent worked in a folder inside the project and names the file as it saw it
+  there.
+- An agent of a project with a folder lock sends only files that it may open to other agents and group chats.
+- An agent can name a file in its own folder when it sends the file to another agent. Before, this failed.
+- What an agent writes in the first moment of its work stays in the chat: its plan, its first steps, and the
+  answer or the error of a very short turn. Before, it could vanish until you opened the chat again, and an
+  agent with open steps in its plan sometimes stopped.
+- No message and no answer goes missing from a chat. Before, a message or an answer could be missing when
+  CodeBot read the chat, or added a line to it, in the moment in which an agent started or ended its work.
+- When an agent answers another agent, the note about it stays in the chat of the agent that answers. Before,
+  the note left the chat until you opened it again.
+- The text of an answer comes without delay in long chats, and CodeBot needs less processor time for it.

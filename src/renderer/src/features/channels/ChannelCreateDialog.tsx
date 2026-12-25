@@ -1,3 +1,4 @@
+import { EMPTY_PEOPLE_DIRECTORY, type PeopleDirectory } from "@codebot/contracts/chat-invitations";
 import type { ChannelDraft } from "@codebot/contracts/ipc";
 import {
   Alert,
@@ -17,9 +18,10 @@ import {
 import { ChannelMemberRow } from "@codebot/ui/features/channels/ChannelMemberRow";
 import type { GroupPerson } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
-import { createStore, For, Show, snapshot } from "solid-js";
+import { createStore, For, Show, snapshot, untrack } from "solid-js";
 import { useAuth } from "../account/account-context";
 import { mergeInvitablePeople } from "../people/invitable-people";
+import type { KnownPerson } from "../people/known-people";
 import { useKnownPeople } from "../people/use-known-people";
 import { usePeopleDirectory } from "../people/use-people-directory";
 import { useServerSettings } from "../servers/server-settings";
@@ -46,28 +48,58 @@ export function useServerPeople(): () => GroupPerson[] {
   };
 }
 
-export function ChannelCreateDialog() {
+export interface ChannelCreatePeople {
+  members: () => GroupPerson[];
+  known: () => KnownPerson[];
+  directory: () => PeopleDirectory;
+  ownEmail: () => string | null;
+  openMembers: () => void;
+}
+
+const AGENTS_ONLY: ChannelCreatePeople = {
+  members: () => [],
+  known: () => [],
+  directory: () => EMPTY_PEOPLE_DIRECTORY,
+  ownEmail: () => null,
+  openMembers: () => undefined,
+};
+
+export function useDesktopChannelPeople(): ChannelCreatePeople {
   const channels = useChannels();
-  const { t, sourceText } = useText();
   const { activeServerId } = useServers();
   const { openServerSettings } = useServerSettings();
-  const channelId = crypto.randomUUID();
-  const people = useServerPeople();
-  const peopleShown = () => channels.groupChatSupported();
-  const agentList = channels.agents;
+  const { centralAuth } = useAuth();
+  const members = useServerPeople();
   const known = useKnownPeople();
   const { directory } = usePeopleDirectory(() => channels.invites.supported());
-  const { centralAuth } = useAuth();
-  const invitable = () => {
-    const auth = centralAuth();
-    return mergeInvitablePeople({
-      directory: directory().people,
-      known: known(),
+  return {
+    members,
+    known,
+    directory,
+    ownEmail: () => {
+      const auth = centralAuth();
+      return auth.status === "signed_in" ? auth.user.email : null;
+    },
+    openMembers: () => openServerSettings(activeServerId(), null, "members"),
+  };
+}
+
+export function ChannelCreateDialog(props: { usePeople?: (() => ChannelCreatePeople) | undefined }) {
+  const channels = useChannels();
+  const { t, sourceText } = useText();
+  const source = untrack(() => props.usePeople)?.() ?? AGENTS_ONLY;
+  const channelId = crypto.randomUUID();
+  const people = source.members;
+  const peopleShown = () => channels.groupChatSupported();
+  const agentList = channels.agents;
+  const invitable = () =>
+    mergeInvitablePeople({
+      directory: source.directory().people,
+      known: source.known(),
       earlier: picked.emails.map((email) => ({ email, name: null, avatarUrl: null })),
-      ownEmail: auth.status === "signed_in" ? auth.user.email : null,
+      ownEmail: source.ownEmail(),
       taken: new Set(),
     });
-  };
   const [picked, setPicked] = createStore<{
     people: string[];
     emails: string[];
@@ -132,7 +164,7 @@ export function ChannelCreateDialog() {
   }
   const invite = () => {
     channels.closeEditor();
-    openServerSettings(activeServerId(), null, "members");
+    source.openMembers();
   };
   return (
     <Dialog.Root

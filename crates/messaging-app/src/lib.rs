@@ -31,7 +31,7 @@ use std::sync::Arc;
 pub use app::{LOOP_STATUS_FILE, MessagingApp, MessagingAppConfig, SERVICE_STATUS_FILE};
 pub use bindings::{Bindings, HOST_CREDENTIAL_UNAVAILABLE};
 pub use flows::ConnectPage;
-pub use ipc::COMPLETE_INSTALL;
+pub use ipc::{COMPLETE_INSTALL, FOR_ANOTHER_COMPUTER};
 
 /// `TEARDOWN_ORDER.messaging` of src/main/application-services.ts.
 pub const TEARDOWN_ORDER: f64 = 85.0;
@@ -48,7 +48,7 @@ pub fn remote_methods() -> Vec<&'static str> {
     ipc::REMOTE.iter().copied().chain(whatsapp::METHODS.iter().copied().filter(|name| name.starts_with("messaging:host-"))).collect()
 }
 
-/// Registers every channel of the group and the main-only `messaging:app.completeInstall`.
+/// Registers every channel of the group and the main-only methods ([`COMPLETE_INSTALL`], [`FOR_ANOTHER_COMPUTER`]).
 pub fn register(registry: &mut Registry, app: &Arc<MessagingApp>) {
     ipc::register(registry, app);
     whatsapp::register(registry, app);

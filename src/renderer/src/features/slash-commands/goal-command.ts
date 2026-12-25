@@ -1,5 +1,5 @@
 import { AGENT_GOAL_LIMITS, type AgentGoal, LOCAL_SERVER_ID, type SlashCommandEntry } from "@codebot/contracts/ipc";
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal } from "solid-js";
 
 const GOAL_COMMAND = "goal";
 
@@ -57,7 +57,10 @@ export interface GoalTarget {
   serverId: string;
 }
 
-export function createAgentGoal(target: () => GoalTarget | undefined) {
+export function createAgentGoal(chat: () => GoalTarget | undefined) {
+  const target = createMemo(chat, {
+    equals: (left, right) => left?.agentId === right?.agentId && left?.serverId === right?.serverId,
+  });
   const [goal, setGoal] = createSignal<AgentGoal | null>(null);
   let request = 0;
   createEffect(target, (current) => {

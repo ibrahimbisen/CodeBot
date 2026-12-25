@@ -63,10 +63,11 @@ import {
   withWholeApproval,
 } from "@codebot/team-client/runtime-attention";
 import { markRemoteSync } from "@codebot/team-client/sync-profile";
+import type { AgentProfile } from "@codebot/ui/data";
 import { duplicateSection as duplicateSectionWith } from "@codebot/ui/features/sidebar/duplicate-section";
 import { currentText } from "@codebot/ui/text";
 import { errorReference, type UserErrorDetails } from "@codebot/user-errors";
-import { createEffect, createMemo, createSignal, createStore, onSettled } from "solid-js";
+import { createEffect, createMemo, createProjection, createSignal, createStore, onSettled } from "solid-js";
 import { toAgentProfile } from "../../app-message-projection";
 import { reportedThreadCounts } from "../agents/running-subagents";
 import { backgroundWorkKey } from "../conversation/background-work-key";
@@ -212,6 +213,42 @@ interface WebWorkspaceState {
   agentColors: AgentColorEntry[];
   chatColors: ChatColors;
   reads: Record<string, ConversationReadState>;
+}
+
+function dropServerData(draft: WebWorkspaceState): void {
+  Object.assign(draft, {
+    workspaceLoaded: false,
+    synced: false,
+    restartReady: false,
+    agents: [],
+    agentsLoaded: false,
+    agentsFromFrame: false,
+    frameChannels: [],
+    selectedId: null,
+    conversations: {},
+    queues: {},
+    approvals: [],
+    prompts: [],
+    progress: {},
+    takeovers: [],
+    contextStates: {},
+    threadContextStates: {},
+    backgroundWork: {},
+    subagentCounts: {},
+    subagentThreadCounts: {},
+    browserTabs: [],
+    noticedBrowserTabIds: null,
+    activeBrowserTabId: null,
+    browserControlState: { sessions: [] },
+    presence: null,
+    capabilities: [],
+    duplicatingAgentIds: [],
+    sidebarLayout: defaultSidebarLayout(),
+    userHiddenAgents: [],
+    agentColors: [],
+    chatColors: { agents: [], members: [] },
+    reads: {},
+  } satisfies Partial<WebWorkspaceState>);
 }
 
 export type WebRuntimeFactory = (
@@ -959,13 +996,17 @@ export function createWebWorkspace(
       };
     });
   });
-  const profiles = createMemo(() =>
-    shownAgents().map((agent) => {
-      const profile = toAgentProfile(agent);
-      return state.agentsFromFrame ? { ...profile, preview: "" } : profile;
-    }),
+  const keptProfiles = createProjection<AgentProfile[]>(
+    () =>
+      shownAgents().map((agent) => {
+        const profile = toAgentProfile(agent);
+        return state.agentsFromFrame ? { ...profile, preview: "" } : profile;
+      }),
+    [],
+    { key: "id" },
   );
-  const selected = createMemo(() => profiles().find((agent) => agent.id === state.selectedId));
+  const profiles = () => keptProfiles;
+  const selected = createMemo(() => keptProfiles.find((agent) => agent.id === state.selectedId));
   const conversation = createMemo(() => (state.selectedId ? state.conversations[state.selectedId] : undefined));
 
   function report(error: unknown) {
@@ -1027,6 +1068,7 @@ export function createWebWorkspace(
     const ids = new Set(agents.map((agent) => agent.id));
     const nextSelected = selectedId && ids.has(selectedId) ? selectedId : null;
     selectedId = nextSelected;
+    if (state.host) saveRemoteWorkspaceFrame(props.accountId, state.host.hostId, { agents });
     setState((draft) => {
       const removed = draft.agents.filter((agent) => !ids.has(agent.id)).map((agent) => agent.id);
       draft.agents = agents;
@@ -1110,37 +1152,11 @@ export function createWebWorkspace(
           recovery.dispose();
           recovery = makeRecovery();
           selectedId = null;
+          setStepLines({});
           setState((draft) => {
+            dropServerData(draft);
             draft.host = null;
-            draft.workspaceLoaded = false;
-            draft.synced = false;
             draft.memberId = null;
-            draft.selectedId = null;
-            draft.agents = [];
-            draft.agentsLoaded = false;
-            draft.conversations = {};
-            draft.queues = {};
-            draft.approvals = [];
-            draft.contextStates = {};
-            draft.backgroundWork = {};
-            draft.subagentCounts = {};
-            draft.subagentThreadCounts = {};
-            draft.threadContextStates = {};
-            draft.prompts = [];
-            draft.progress = {};
-            setStepLines({});
-            draft.takeovers = [];
-            draft.browserTabs = [];
-            draft.noticedBrowserTabIds = null;
-            draft.activeBrowserTabId = null;
-            draft.browserControlState = { sessions: [] };
-            draft.sidebarLayout = defaultSidebarLayout();
-            draft.userHiddenAgents = [];
-            draft.agentColors = [];
-            draft.reads = {};
-            draft.chatColors = { agents: [], members: [] };
-            draft.duplicatingAgentIds = [];
-            draft.capabilities = [];
             draft.status = "offline";
             draft.error =
               leftHostIds.has(refreshHostId) || refreshHostId === earlyHostId
@@ -1252,38 +1268,10 @@ export function createWebWorkspace(
     generation += 1;
     restartCapable = false;
     selectedId = null;
+    setStepLines({});
     setState((draft) => {
+      dropServerData(draft);
       draft.revocationRevision += 1;
-      draft.restartReady = false;
-      draft.workspaceLoaded = false;
-      draft.synced = false;
-      draft.agents = [];
-      draft.agentsLoaded = false;
-      draft.conversations = {};
-      draft.queues = {};
-      draft.selectedId = null;
-      draft.approvals = [];
-      draft.contextStates = {};
-      draft.backgroundWork = {};
-      draft.subagentCounts = {};
-      draft.subagentThreadCounts = {};
-      draft.threadContextStates = {};
-      draft.prompts = [];
-      draft.progress = {};
-      setStepLines({});
-      draft.takeovers = [];
-      draft.browserTabs = [];
-      draft.noticedBrowserTabIds = null;
-      draft.activeBrowserTabId = null;
-      draft.browserControlState = { sessions: [] };
-      draft.sidebarLayout = defaultSidebarLayout();
-      draft.userHiddenAgents = [];
-      draft.agentColors = [];
-      draft.reads = {};
-      draft.chatColors = { agents: [], members: [] };
-      draft.capabilities = [];
-      draft.presence = null;
-      draft.duplicatingAgentIds = [];
     });
   }
   function blockAccess(error: unknown): boolean {
@@ -1354,7 +1342,9 @@ export function createWebWorkspace(
     const keepWorkspace = sameHost && state.workspaceLoaded;
     const savedFrame = keepWorkspace ? null : readRemoteWorkspaceFrame(props.accountId, host.hostId);
     const frame = savedFrame?.agents.length ? savedFrame : null;
-    const frameSelected = frame?.agents.find((agent) => agent.id === frame.selectedAgentId) ?? frame?.agents[0];
+    const frameSelected =
+      frame?.agents.find((agent) => agent.id === frame.selectedAgentId) ??
+      (frame ? firstShownAgent(frame.agents, frame.hiddenAgents) : undefined);
     const previousSelected = (sameHost ? selectedId : null) ?? frameSelected?.id ?? null;
     const recentAgentIds = frame?.recentAgentIds ?? [];
     hostId = host.hostId;
@@ -1500,9 +1490,15 @@ export function createWebWorkspace(
       preferences.reconcileActiveServerPins(agents.map((agent) => agent.id));
       void preferences.syncActiveServerPins().catch(() => undefined);
       const wanted = selectedId ?? previousSelected;
-      const first = agents.find((agent) => agent.id === wanted) ?? agents[0];
+      const first = agents.find((agent) => agent.id === wanted) ?? firstShownAgent(agents, state.userHiddenAgents);
       const opened = first ? select(first.id) : null;
       if (first) loadQueue(first.id);
+      else {
+        selectedId = null;
+        setState((draft) => {
+          draft.selectedId = null;
+        });
+      }
       void loadPanels(
         capabilities,
         agents.map((agent) => agent.id),
@@ -1718,7 +1714,7 @@ export function createWebWorkspace(
           if (!item) return;
           item.loading = false;
           if (older) item.olderError = currentText().errorMessage(error, currentText().t("chat.history.olderFailed"));
-          else item.error = currentText().t("webClient.error.requestFailed");
+          else item.error = currentText().errorMessage(error, currentText().t("webClient.error.requestFailed"));
         });
       throw error;
     } finally {
@@ -1877,7 +1873,7 @@ export function createWebWorkspace(
     try {
       await load(id);
     } catch (error) {
-      if (disposed || current !== generation) return;
+      if (disposed || current !== generation || state.conversations[id]?.error) return;
       report(error);
     }
   }
@@ -1964,7 +1960,8 @@ export function createWebWorkspace(
       receiveChatColors(chatColors);
       loadQueues(agents.map((agent) => agent.id));
       loadReads();
-      if (!selectedId && agents[0]) await select(agents[0].id);
+      const next = firstShownAgent(agents, userHiddenAgents);
+      if (!selectedId && next) await select(next.id);
       await refresh();
     } catch (error) {
       if (current === generation) report(error);
@@ -2135,7 +2132,9 @@ export function createWebWorkspace(
       : [];
   createHostRestartToasts(() => hostViews().filter((host) => !followsServerUpdate(host.id)));
   onSettled(() => {
-    void refreshHosts().catch(report);
+    void refreshHosts().catch((error) => {
+      if (state.host) report(error);
+    });
     const pageFocus = () => setPageFocused(!document.hidden && document.hasFocus());
     const focus = () => {
       pageFocus();
@@ -2296,10 +2295,10 @@ export function createWebWorkspace(
         if (layout.revision >= draft.sidebarLayout.revision) draft.sidebarLayout = layout;
       });
     },
-    async duplicateAgent(agentId: string): Promise<void> {
-      if (state.status !== "online" || !state.capabilities.includes("agent-duplication")) return;
-      if (!state.agents.some((agent) => agent.id === agentId)) return;
-      if (state.duplicatingAgentIds.includes(agentId)) return;
+    async duplicateAgent(agentId: string): Promise<string | null> {
+      if (state.status !== "online" || !state.capabilities.includes("agent-duplication")) return null;
+      if (!state.agents.some((agent) => agent.id === agentId)) return null;
+      if (state.duplicatingAgentIds.includes(agentId)) return null;
       const current = generation;
       setState((draft) => {
         draft.duplicatingAgentIds = [...draft.duplicatingAgentIds, agentId];
@@ -2307,12 +2306,12 @@ export function createWebWorkspace(
       });
       try {
         const result = await runtime.duplicateAgent(agentId);
-        if (disposed || current !== generation) return;
+        if (disposed || current !== generation) return null;
         setState((draft) => {
           draft.agents = [result.agent, ...draft.agents.filter((agent) => agent.id !== result.agent.id)];
           if (result.layout.revision >= draft.sidebarLayout.revision) draft.sidebarLayout = result.layout;
         });
-        await select(result.agent.id);
+        return result.agent.id;
       } catch (error) {
         if (current === generation) report(error);
         throw error;
@@ -2433,7 +2432,8 @@ export function createWebWorkspace(
         setState((draft) => {
           if (sidebarLayout.revision >= draft.sidebarLayout.revision) draft.sidebarLayout = sidebarLayout;
         });
-        if (wasSelected && selectedId === null && agents[0]) await select(agents[0].id);
+        const next = firstShownAgent(agents, state.userHiddenAgents);
+        if (wasSelected && selectedId === null && next) await select(next.id);
       } catch (error) {
         if (current === generation) report(error);
         throw error;
@@ -2630,6 +2630,13 @@ export function createWebWorkspace(
 
 const FOCUS_RESYNC_MS = 30_000;
 
+function firstShownAgent(
+  agents: readonly ClientAgentSummary[],
+  hiddenAgents: readonly HiddenAgent[],
+): ClientAgentSummary | undefined {
+  const hidden = new Set(hiddenAgents.map((entry) => entry.agentId));
+  return agents.find((agent) => !hidden.has(agent.id)) ?? agents[0];
+}
 function changedConversation(event: AgentEvent | TeamRealtimeEvent): string | undefined {
   switch (event.type) {
     case "conversation":

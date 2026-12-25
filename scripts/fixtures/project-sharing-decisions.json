@@ -341,7 +341,7 @@
     "/v1/admin/vault/v4/save": "admin",
     "/v1/admin/vault/v5/list": "admin",
     "/v1/admin/webhook-tests/send": "admin",
-    "/v1/agent-access": "admin",
+    "/v1/agent-access": "own",
     "/v1/agent-access/set": "admin",
     "/v1/agent-active-queues/list": "walk",
     "/v1/agent-approvals/media/hold": "agent",

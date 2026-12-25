@@ -256,7 +256,7 @@ jobs:
         env:
           VELM_REF_OVERRIDE: ${{ vars.VELM_REF }}
         run: |
-          ref="${VELM_REF_OVERRIDE:-5c8f72173f018799bfaf9cf62f72fef5ac2069b2}"
+          ref="${VELM_REF_OVERRIDE:-15c338c24168d97aba82ec7fa0e8ef074d8681f6}"
           if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "::error::VELM_REF must be a full 40-character commit SHA (lowercase hex). A branch or tag name is not accepted."
             exit 1
@@ -623,7 +623,7 @@ jobs:
         env:
           VELM_REF_OVERRIDE: ${{ vars.VELM_REF }}
         run: |
-          ref="${VELM_REF_OVERRIDE:-5c8f72173f018799bfaf9cf62f72fef5ac2069b2}"
+          ref="${VELM_REF_OVERRIDE:-15c338c24168d97aba82ec7fa0e8ef074d8681f6}"
           if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "::error::VELM_REF must be a full 40-character commit SHA (lowercase hex). A branch or tag name is not accepted."
             exit 1

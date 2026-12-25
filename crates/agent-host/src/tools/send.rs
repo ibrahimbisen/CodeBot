@@ -259,9 +259,11 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
             return Err(fail(&if left_out { format!("{message} {}", share::LEFT_OUT_LINE) } else { message }));
         }
     }
-    let paths: Vec<Value> = match arguments.get("paths") {
+    let paths: Vec<String> = match arguments.get("paths") {
         None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(items)) if items.iter().all(Value::is_string) => items.clone(),
+        Some(Value::Array(items)) if items.iter().all(Value::is_string) => {
+            items.iter().filter_map(Value::as_str).map(str::to_string).collect()
+        }
         Some(_) => return Err(fail("paths must be an array of local file paths.")),
     };
     let reply_to_message_id = match arguments.get("replyToMessageId") {
@@ -289,7 +291,7 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
         input.insert("audienceIds".into(), json!(audience));
         input.insert("recipientAgentIds".into(), json!(recipients));
         input.insert("text".into(), json!(text));
-        input.insert("sourcePaths".into(), Value::Array(paths));
+        input.insert("sourcePaths".into(), json!(env.sent_files(sender, paths).await?));
         input.insert("replyToMessageId".into(), route.reply_to.map_or(Value::Null, Value::String));
         // A reply ends the exchange; a new message asks for a reply only when the agent says so.
         let expects = expects_reply == Some(true) && !route.is_reply;
@@ -378,7 +380,7 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
     input.insert("audienceIds".into(), json!(audience));
     input.insert("recipientAgentIds".into(), json!(recipients));
     input.insert("text".into(), json!(text));
-    input.insert("sourcePaths".into(), Value::Array(paths));
+    input.insert("sourcePaths".into(), json!(env.sent_files(sender, paths).await?));
     input.insert("replyToMessageId".into(), reply_to.map_or(Value::Null, Value::String));
     if let Some(expects_reply) = expects_reply {
         input.insert("expectsReply".into(), json!(expects_reply));

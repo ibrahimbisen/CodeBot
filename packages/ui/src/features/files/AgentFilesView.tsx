@@ -4,13 +4,14 @@ import { currentText, useText } from "@codebot/ui/text";
 import { createMemo, createUniqueId, For, Show } from "solid-js";
 import { FileList } from "./FileList";
 import {
+  type AgentStorageRow,
   type ConversationStorageRow,
   fileCountLabel,
   type StorageBreakdown,
   type StoredFileAction,
   type StoredFileRow,
+  shownStorageTotal,
   storageBytes,
-  storageTotal,
 } from "./files-view";
 
 export interface AgentFilesViewProps {
@@ -19,6 +20,7 @@ export interface AgentFilesViewProps {
   error?: string | null;
   onRetry?: () => void;
   breakdown: readonly StorageBreakdown[];
+  agentUsage: readonly AgentStorageRow[];
   conversations: readonly ConversationStorageRow[];
   files: readonly StoredFileRow[];
   now?: Date;
@@ -33,8 +35,11 @@ export interface AgentFilesViewProps {
 
 const CHAT_ROWS = 4;
 
-export function agentFilesLinkValue(breakdown: readonly StorageBreakdown[]): string {
-  return currentText().format.fileSize(storageTotal(breakdown));
+export function agentFilesLinkValue(
+  usage: { breakdown: readonly StorageBreakdown[]; agents: readonly AgentStorageRow[] } | null,
+): string | undefined {
+  if (!usage || (usage.breakdown.length === 0 && usage.agents.length === 0)) return undefined;
+  return currentText().format.fileSize(shownStorageTotal(usage.breakdown, usage.agents));
 }
 
 export function AgentFilesView(props: AgentFilesViewProps) {
@@ -50,6 +55,7 @@ export function AgentFilesView(props: AgentFilesViewProps) {
     { label: t("files.category.generated"), bytes: storageBytes(props.breakdown, "generated") },
     { label: t("files.category.chats"), bytes: storageBytes(props.breakdown, "chats") },
   ]);
+  const measured = () => props.loading || props.breakdown.length > 0 || props.agentUsage.length > 0;
   const chats = createMemo(() =>
     [...props.conversations].sort((left, right) => right.bytes - left.bytes).slice(0, CHAT_ROWS),
   );
@@ -64,43 +70,47 @@ export function AgentFilesView(props: AgentFilesViewProps) {
         closeLabel={t("files.agent.close")}
       />
       <div class="agent-files-body">
-        <section class="agent-files-summary" aria-labelledby={`${headingId}-total`}>
-          <div>
-            <h3 id={`${headingId}-total`} class="agent-files-total-label">
-              {t("files.agent.uses", { name: props.agentName })}
-            </h3>
-            <Show when={!props.loading} fallback={<Skeleton class="agent-files-total-skeleton" />}>
-              <p class="agent-files-total">{format.fileSize(storageTotal(props.breakdown))}</p>
+        <Show when={measured()}>
+          <section class="agent-files-summary" aria-labelledby={`${headingId}-total`}>
+            <div>
+              <h3 id={`${headingId}-total`} class="agent-files-total-label">
+                {t("files.agent.uses", { name: props.agentName })}
+              </h3>
+              <Show when={!props.loading} fallback={<Skeleton class="agent-files-total-skeleton" />}>
+                <p class="agent-files-total">{format.fileSize(shownStorageTotal(props.breakdown, props.agentUsage))}</p>
+              </Show>
+            </div>
+            <Show when={props.loading || props.breakdown.length > 0}>
+              <dl class="agent-files-tiles">
+                <For each={tiles()}>
+                  {(tile) => (
+                    <div class="agent-files-tile">
+                      <dt>
+                        <span class="agent-files-tile-label">{tile.label}</span>
+                        <Show when={tile.openable}>
+                          <IconButton
+                            variant="ghost"
+                            size="icon-xs"
+                            class="agent-files-tile-action"
+                            label={t("files.agent.openWorkspace")}
+                            onClick={() => props.onOpenWorkspace?.()}
+                          >
+                            <FolderOpen aria-hidden="true" />
+                          </IconButton>
+                        </Show>
+                      </dt>
+                      <dd>
+                        <Show when={!props.loading} fallback={<Skeleton class="agent-files-tile-skeleton" />}>
+                          {format.fileSize(tile.bytes)}
+                        </Show>
+                      </dd>
+                    </div>
+                  )}
+                </For>
+              </dl>
             </Show>
-          </div>
-          <dl class="agent-files-tiles">
-            <For each={tiles()}>
-              {(tile) => (
-                <div class="agent-files-tile">
-                  <dt>
-                    <span class="agent-files-tile-label">{tile.label}</span>
-                    <Show when={tile.openable}>
-                      <IconButton
-                        variant="ghost"
-                        size="icon-xs"
-                        class="agent-files-tile-action"
-                        label={t("files.agent.openWorkspace")}
-                        onClick={() => props.onOpenWorkspace?.()}
-                      >
-                        <FolderOpen aria-hidden="true" />
-                      </IconButton>
-                    </Show>
-                  </dt>
-                  <dd>
-                    <Show when={!props.loading} fallback={<Skeleton class="agent-files-tile-skeleton" />}>
-                      {format.fileSize(tile.bytes)}
-                    </Show>
-                  </dd>
-                </div>
-              )}
-            </For>
-          </dl>
-        </section>
+          </section>
+        </Show>
 
         <Show when={!props.loading && chats().length > 0}>
           <section class="agent-files-section" aria-labelledby={`${headingId}-chats`}>

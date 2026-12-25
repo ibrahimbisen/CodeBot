@@ -646,9 +646,7 @@ impl Ctx<'_> {
             }
             let mut live = self.call("conversation.ensureSnapshot", &[json!(agent_id), json!(thread_id)])?;
             let same = gs(&live, "agentId") == gs(&snapshot, "agentId") && gs(&live, "threadId") == gs(&snapshot, "threadId");
-            if same {
-                live = snapshot.clone();
-            } else if snapshot.get("activeTurnId") == Some(&turn_id) {
+            if !same && snapshot.get("activeTurnId") == Some(&turn_id) {
                 snapshot["activeTurnId"] = Value::Null;
                 self.put_snapshot(&snapshot);
             }

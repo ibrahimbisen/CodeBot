@@ -430,7 +430,7 @@ fn core_call(app: &AppHandle, method: &'static str) {
     let Some(core) = app.try_state::<Arc<crate::core::Core>>().map(|state| Arc::clone(state.inner())) else { return };
     tauri::async_runtime::spawn(async move {
         if let Err(error) = core.request(method, serde_json::Value::Null).await {
-            tracing::debug!(method, error = %error.message, "the routine timer did not take the power event");
+            tracing::debug!(method, error = %error.message, "the core did not take the power event");
         }
     });
 }
@@ -497,15 +497,18 @@ pub fn wait_until_online(poll: Duration, max: Duration, online: impl Fn() -> boo
 
 /// After a wake: the Signal socket of the host is dead (the network went away in the sleep), but the page learns it
 /// only at its next probe, up to 4.5 minutes later, and the phone cannot connect until then. When a route to the
-/// internet is back, the host opens a new Signal socket at once.
+/// internet is back, the host opens a new Signal socket at once, and so do the message services (Slack, Telegram and
+/// the others).
 fn renew_signal_after_wake(app: &AppHandle) {
     let app = app.clone();
     std::thread::Builder::new()
         .name("codebot-wake-signal".into())
         .spawn(move || {
             let online = wait_until_online(WAKE_ONLINE_POLL, WAKE_ONLINE_MAX, || CoreRoutines(app.clone()).online());
+            core_call(&app, codebot_core::channels::messaging::RESUME);
             let Some(bridge) = crate::team_webrtc::bridge(&app) else { return };
             tracing::info!(online, "The computer woke: its Signal sockets open again.");
+            codebot_team_webrtc::relay::renew_lent_signals();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = bridge.renew_signals().await {
                     tracing::debug!(%error, "the Signal socket was not renewed after the wake");

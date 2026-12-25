@@ -12,10 +12,12 @@ use codebot_host::api_routes::agent_view::TeamAgents;
 use codebot_host::api_routes::agents::{AttachmentOwners, Caller, TeamAgentApi};
 use codebot_host::api_routes::app_calls::TeamAppCalls;
 use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewOptions};
+use codebot_host::api_routes::live_voice::TeamLiveVoice;
 use codebot_host::api_server::LoopbackTeamApi;
 use codebot_host::browser_view::TeamBrowserControl;
 use codebot_host::ports::{BoxFuture, IdleRemoteScreen, NoBrowser, NoMemberStores, TeamApi};
 use codebot_host::service::{HostConfig, HostOptions, HostPorts, HostService};
+use codebot_host_admin::access::{AgentAccessStore, Change, Levels, SetFailure};
 use codebot_team::auth::TeamRole;
 use codebot_team::store::{SharedTeamStore, TeamStore};
 use futures_util::{SinkExt, StreamExt};
@@ -47,6 +49,9 @@ struct Agents {
     levels: Mutex<HashMap<String, &'static str>>,
     /// The team store, which the app's agent access reads under its lock (the server id) as here.
     store: Option<SharedTeamStore>,
+    roles: Option<AgentAccessStore>,
+    /// Who changed the roles.
+    changed_by: Mutex<Vec<Value>>,
 }
 
 #[async_trait]
@@ -66,6 +71,16 @@ impl TeamAgents for Agents {
             return "manage".into();
         }
         self.levels.lock().unwrap().get(member_id).copied().unwrap_or("none").into()
+    }
+    fn keeps_roles(&self) -> bool {
+        self.roles.is_some()
+    }
+    fn roles(&self) -> Option<Levels> {
+        self.roles.as_ref().map(|roles| roles.levels("server"))
+    }
+    async fn set_roles(&self, change: Change, shown: Vec<String>, existing: Vec<String>, actor: Value) -> Result<(), SetFailure> {
+        self.changed_by.lock().unwrap().push(actor);
+        self.roles.as_ref().ok_or(SetFailure::Stale)?.set("server", &change, &shown, &existing).map(drop)
     }
 }
 
@@ -371,7 +386,7 @@ async fn setup() -> Setup {
     let mut store = TeamStore::open(&team_file);
     store.initialize().expect("initialize");
     let store = SharedTeamStore::new(store);
-    let agents = Agents { store: Some(store.clone()), ..Agents::default() };
+    let agents = Agents { store: Some(store.clone()), roles: Some(AgentAccessStore::new(folder.path())), ..Agents::default() };
     agents.levels.lock().unwrap().extend([(ids["chatter"].clone(), "chat"), (ids["viewer"].clone(), "view")]);
     let control = Arc::new(TeamBrowserControl::default());
     let screen = Arc::new(IdleRemoteScreen::new("darwin", false, false, None));
@@ -717,6 +732,47 @@ async fn a_connected_member_gets_the_agents_again_when_the_access_changes() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_person_reads_the_own_levels_and_only_the_owner_and_the_admins_change_the_roles() {
+    let setup = setup().await;
+    let people = &setup;
+    let read = |who: &'static str| async move {
+        let (status, body) = people.send(who, "POST", "/v1/agent-access", Some(json!({}))).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        serde_json::from_str::<Value>(&body).expect("JSON")
+    };
+    for (who, level) in [("owner", "manage"), ("admin", "manage"), ("chatter", "chat"), ("viewer", "view")] {
+        assert_eq!(read(who).await["mine"], json!({ OPEN: "manage", CLOSED: level }), "{who}");
+    }
+    assert_eq!(read("outsider").await, json!({ "revision": 0, "mine": { OPEN: "manage" } }), "a member reads no roles");
+    let role = json!({ "id": "r", "name": "Team", "agents": { CLOSED: "view" }, "memberIds": [setup.ids["outsider"]] });
+    let change = json!({ "revision": 0, "everyone": { OPEN: "chat" }, "roles": [role] });
+    let set = |revision: i64| {
+        let mut change = change.clone();
+        change["revision"] = json!(revision);
+        setup.statuses("POST", "/v1/agent-access/set", Some(change))
+    };
+    assert_eq!(set(0).await, [200, 409, 403, 403, 403], "the admin sends an old revision");
+    let shown = read("admin").await;
+    assert_eq!((&shown["revision"], &shown["roles"][0], &shown["everyone"]), (&json!(1), &role, &change["everyone"]));
+    assert_eq!(setup.agents.changed_by.lock().unwrap()[0], json!({ "id": setup.ids["owner"], "name": "owner" }));
+    let wrong = setup.send("owner", "POST", "/v1/agent-access/set", Some(json!({ "revision": 1, "everyone": { OPEN: "all" }, "roles": [] }))).await;
+    assert_eq!(wrong.0, 400, "{}", wrong.1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_that_knows_the_roles_hears_their_change() {
+    let setup = setup().await;
+    let (new, old) = (Peer::open(&setup, "viewer").await, Peer::open(&setup, "viewer").await);
+    new.say(json!({ "type": "agent-event-scope", "includeConversations": false, "capabilities": ["agent-access-v1"] }));
+    tokio::time::sleep(SETTLE).await;
+    TeamApi::agent_access_changed(&*setup.api);
+    tokio::time::sleep(SETTLE).await;
+    let heard = |peer: &Peer| peer.frames.lock().unwrap().iter().filter(|frame| frame["type"] == "agent-access-changed").cloned().collect::<Vec<_>>();
+    assert_eq!(heard(&new), [json!({ "type": "agent-access-changed", "revision": 0 })]);
+    assert!(heard(&old).is_empty());
+}
+
 impl Setup {
     async fn take_control(&self, who: &str, tab: &str) {
         let (status, body) = self.send(who, "POST", "/v1/browser/user-control/take", Some(json!({ "tabId": tab }))).await;
@@ -833,6 +889,11 @@ async fn a_member_gets_no_storage_totals_and_no_usage_limits_of_the_owner() {
         let (status, body) = setup.send(who, "POST", "/v1/storage/usage", Some(json!({ "scope": "host" }))).await;
         assert_eq!(status, 200, "{who}: {body}");
         assert_eq!((body.contains("7777"), body.contains("6666")), (admin, admin), "{who}: {body}");
+        let (status, body) = setup.send(who, "POST", "/v1/storage/usage", Some(json!({ "scope": "agent", "agentId": OPEN }))).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        assert_eq!((body.contains("7777"), body.contains("6666")), (admin, true), "{who}: {body}");
+        let (status, body) = setup.send(who, "POST", "/v1/storage/usage", Some(json!({ "scope": "agent", "agentId": CLOSED }))).await;
+        assert_eq!((status, body.contains("6666")), if who == "outsider" { (404, false) } else { (200, true) }, "{who}: {body}");
         let (status, body) = setup.send(who, "GET", "/v1/agents/usage", None).await;
         assert_eq!(status, 200, "{who}: {body}");
         let limits = serde_json::from_str::<Value>(&body).unwrap()["limits"].as_array().unwrap().len();
@@ -866,4 +927,104 @@ async fn the_host_does_not_wait_for_itself_when_an_agent_asks_for_the_level_of_a
     });
     let levels = levels.recv_timeout(Duration::from_secs(10)).expect("the host answers");
     assert_eq!(levels, ["manage", "chat", "view", "none"].map(|level| [level.to_string(), level.to_string()]));
+}
+
+/// The voice calls of the app: `(what, agent or call, who)`.
+#[derive(Default)]
+struct Voice {
+    calls: Mutex<Vec<(&'static str, String, String)>>,
+    refuse: Mutex<Option<String>>,
+}
+
+impl Voice {
+    fn note(&self, what: &'static str, of: &str, who: &str) -> usize {
+        let mut calls = self.calls.lock().unwrap();
+        calls.push((what, of.to_owned(), who.to_owned()));
+        calls.iter().filter(|(kind, _, _)| *kind == what).count()
+    }
+
+    fn stopped(&self) -> Vec<String> {
+        self.calls.lock().unwrap().iter().filter(|(what, _, _)| *what == "stop").map(|(_, call, _)| call.clone()).collect()
+    }
+}
+
+impl TeamLiveVoice for Voice {
+    fn ready(&self) -> bool {
+        true
+    }
+    fn start(&self, input: Value, voice: Option<String>, owner: Value) -> BoxFuture<'static, Result<Value, String>> {
+        assert_eq!((voice.as_deref(), &input["sdp"], &owner["sender"]["id"]), (Some("cove"), &json!("offer"), &owner["memberId"]));
+        let refused = self.refuse.lock().unwrap().clone();
+        let count = self.note("start", input["agentId"].as_str().unwrap(), owner["memberId"].as_str().unwrap());
+        Box::pin(async move { refused.map_or_else(|| Ok(json!({ "sessionId": format!("call-{count}"), "sdp": "answer" })), Err) })
+    }
+    fn stop(&self, call: String, member_id: String) -> BoxFuture<'static, ()> {
+        self.note("stop", &call, &member_id);
+        Box::pin(async {})
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_talks_by_voice_to_an_agent_until_the_connection_or_the_access_ends() {
+    let setup = setup().await;
+    let voice = Arc::new(Voice::default());
+    setup.api.routes().live_voice().set_app(voice.clone());
+    let start = |who: &'static str, agent: &'static str| {
+        setup.send(who, "POST", "/v1/live-voice/start", Some(json!({ "agentId": agent, "sdp": "offer", "voice": "cove" })))
+    };
+    let error = |key: &str| json!({ "error": codebot_host::texts::text(key) });
+    let json_of = |(status, body): (u16, String)| (status, serde_json::from_str::<Value>(&body).expect("JSON"));
+    let unheard = json_of(start("chatter", CLOSED).await);
+    assert_eq!(unheard, (409, error("error.voice.live.disconnected")), "nobody hears the end of the call");
+    let takes_calls = json!({
+        "type": "agent-event-scope", "includeConversations": false, "capabilities": ["open-providers-v1", "live-voice-v1"]
+    });
+    let (peer, other) = (Peer::open(&setup, "chatter").await, Peer::open(&setup, "owner").await);
+    let (viewer, outsider) = (Peer::open(&setup, "viewer").await, Peer::open(&setup, "outsider").await);
+    for connected in [&peer, &other, &viewer, &outsider] {
+        connected.say(takes_calls.clone());
+    }
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(start("viewer", CLOSED).await.0, 403);
+    assert_eq!(start("outsider", CLOSED).await.0, 404);
+    assert!(voice.calls.lock().unwrap().is_empty(), "a refused request reaches no agent");
+
+    let started = json!({ "sessionId": "call-1", "sdp": "answer" });
+    assert_eq!(json_of(start("chatter", CLOSED).await), (200, started));
+    let said = json!({ "type": "transcript", "sessionId": "call-1", "role": "user", "text": "Hello", "final": true });
+    setup.api.live_voice_event(&said, Some(&setup.ids["chatter"]));
+    setup.api.live_voice_event(&json!({ "type": "ended", "sessionId": "own", "error": null }), None);
+    tokio::time::sleep(SETTLE).await;
+    let heard = |peer: &Peer| {
+        let frames = peer.frames.lock().unwrap();
+        frames.iter().filter(|frame| frame["type"] == "live-voice").cloned().collect::<Vec<_>>()
+    };
+    let sent = json!({ "type": "live-voice", "kind": "transcript", "sessionId": "call-1", "role": "user", "text": "Hello", "final": true });
+    assert_eq!((heard(&peer), heard(&other)), (vec![sent], vec![]), "only the person who calls gets the text");
+
+    TeamApi::agent_access_changed(&*setup.api);
+    tokio::time::sleep(SETTLE).await;
+    assert!(voice.stopped().is_empty(), "the person still has the agent");
+    setup.agents.levels.lock().unwrap().insert(setup.ids["chatter"].clone(), "view");
+    TeamApi::agent_access_changed(&*setup.api);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(voice.stopped(), ["call-1"]);
+
+    assert_eq!(start("chatter", OPEN).await.0, 200);
+    assert_eq!(start("owner", OPEN).await.0, 200);
+    setup.api.live_voice_event(&json!({ "type": "ended", "sessionId": "call-3", "error": "Gone." }), Some(&setup.ids["owner"]));
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(heard(&other), [json!({ "type": "live-voice", "kind": "ended", "sessionId": "call-3", "error": "Gone." })]);
+    drop((peer, other));
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(voice.stopped(), ["call-1", "call-2"], "a call that ended is not stopped again");
+
+    let reason = codebot_host::texts::text_with("error.voice.live.startFailed", &[("reason", "no plan".into())]);
+    for (failure, answer) in [
+        (reason.clone(), (409, json!({ "error": reason }))),
+        ("ENOENT: /w/codex".to_owned(), (500, error("error.team.requestFailed"))),
+    ] {
+        *voice.refuse.lock().unwrap() = Some(failure);
+        assert_eq!(json_of(start("viewer", OPEN).await), answer);
+    }
 }

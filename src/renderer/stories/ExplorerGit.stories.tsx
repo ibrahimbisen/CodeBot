@@ -40,3 +40,25 @@ export const Narrow: Story = {
     </div>
   ),
 };
+
+export const FoldersNotLoaded: Story = {
+  render: (args) => {
+    const port = createMockExplorer();
+    let frame: HTMLDivElement | undefined;
+    const roots: typeof port.roots = (...input) =>
+      frame?.dataset.server === "online"
+        ? port.roots(...input)
+        : Promise.reject(new Error("The selected server is offline."));
+    return (
+      <div
+        ref={(element) => {
+          frame = element;
+        }}
+        data-server="offline"
+        style={{ position: "relative", height: "820px", "--browser-panel-width": "380px" }}
+      >
+        <ExplorerPane {...args} port={{ ...port, roots }} />
+      </div>
+    );
+  },
+};

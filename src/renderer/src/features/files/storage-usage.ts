@@ -11,7 +11,7 @@ import { classifyFailure } from "@codebot/telemetry";
 import type { AgentProfile } from "@codebot/ui/data";
 import type { StoredFileAction, StoredFileRow } from "@codebot/ui/features/files/files-view";
 import { currentText } from "@codebot/ui/text";
-import { type Accessor, createEffect, createSignal, createStore, untrack } from "solid-js";
+import { type Accessor, createEffect, createMemo, createSignal, createStore, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { toAgentProfile } from "../../app-message-projection";
 import { serverRoleCanAdminister, serverSupportsCapability } from "../servers/server-capabilities";
@@ -145,7 +145,7 @@ export function createStorageUsage(target: () => StorageTarget | null, calls: ()
   }
 
   createEffect(
-    () => targetKey(target()),
+    createMemo(() => targetKey(target())),
     (key) => {
       const cached = key ? usageCache.get(key) : undefined;
       setState((draft) => {

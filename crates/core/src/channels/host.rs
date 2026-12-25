@@ -53,10 +53,11 @@ pub(super) struct AppHost(pub(super) Arc<HostApp>);
 /// status as `host:event` to every app window (`forwardHostStatus`), and stopped at the shutdown.
 /// The services of the Team API route groups (owner SRV3).
 pub mod team_api_routes;
+mod member_calls;
 mod team_routes;
 mod workspace_file;
 #[cfg(test)]
-mod capability_guard;
+pub(crate) mod capability_guard;
 #[cfg(test)]
 mod route_guard;
 
@@ -154,6 +155,22 @@ pub fn install_team_host_update(
     Arc::new(move |state, version| {
         if let Some(api) = api.upgrade() {
             api.announce_host_restart(state, version);
+        }
+    })
+}
+
+/// Tells the Team API whether the agent service stands still ([`LoopbackTeamApi::set_agents_silent`]).
+///
+/// [`LoopbackTeamApi::set_agents_silent`]: codebot_host::api_server::LoopbackTeamApi::set_agents_silent
+pub type AgentsSilentTeller = Arc<dyn Fn(bool) + Send + Sync>;
+
+/// The function for the watch of the shell. It is made while the agent service answers, because the watch must not wait
+/// for a lock of the core later.
+pub fn agents_silent_teller(context: &Context) -> AgentsSilentTeller {
+    let api = Arc::downgrade(app_host(context).team_api());
+    Arc::new(move |silent| {
+        if let Some(api) = api.upgrade() {
+            api.set_agents_silent(silent);
         }
     })
 }

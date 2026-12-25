@@ -996,6 +996,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "terminal:open", kind: Request, scope: None },
     Endpoint { channel: "terminal:reset", kind: Request, scope: None },
     Endpoint { channel: "terminal:resize", kind: Request, scope: None },
+    Endpoint { channel: "terminal:shown", kind: Request, scope: None },
     Endpoint { channel: "terminal:write", kind: Request, scope: None },
     Endpoint { channel: "update:cancel-idle-restart", kind: Request, scope: None },
     Endpoint { channel: "update:cancel-scheduled-restart", kind: Request, scope: None },

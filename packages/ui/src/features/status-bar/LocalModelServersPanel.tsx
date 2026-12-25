@@ -1,12 +1,10 @@
 import type {
   LocalModelServerCandidate,
-  LocalModelServerKind,
   LocalModelServerStatus,
   LocalModelServerTestInput,
   LocalModelServerTestResult,
 } from "@codebot/contracts/ipc";
 import { isGpuStatusUrl, localModelServerDisplayUrl, sameCustomProviderOrigin } from "@codebot/contracts/ipc";
-import type { AppTextKey } from "@codebot/i18n";
 import {
   Button,
   ConfirmDialog,
@@ -26,13 +24,7 @@ import {
 import { createSignal, createStore, For, Show } from "solid-js";
 import { useText } from "../../text";
 import { endpointUrlError } from "../custom-providers/custom-provider-form";
-
-const KIND_KEYS = {
-  ollama: "statusBar.machine.kind.ollama",
-  lmstudio: "statusBar.machine.kind.lmstudio",
-  vllm: "statusBar.machine.kind.vllm",
-  openai: "statusBar.machine.kind.openai",
-} as const satisfies Record<LocalModelServerKind, AppTextKey>;
+import { MACHINE_KIND_KEYS, MachineStatusDetails, machineFacts } from "./MachineStatus";
 
 export interface LocalModelServerDraft {
   id: string | null;
@@ -136,6 +128,9 @@ export function LocalModelServersPanel(props: LocalModelServersPanelProps) {
     }
   }
 
+  const isSaved = (candidate: LocalModelServerCandidate) =>
+    props.machines.some((machine) => machine.baseUrl === candidate.baseUrl);
+
   async function confirmRemove(): Promise<void> {
     const target = removing();
     if (!target) return;
@@ -151,7 +146,7 @@ export function LocalModelServersPanel(props: LocalModelServersPanelProps) {
   return (
     <div class="local-servers">
       <SettingsSection
-        title={t("localServer.settings.title")}
+        title={t("localServer.settings.machines")}
         description={t("localServer.settings.description")}
         actions={
           <>
@@ -190,13 +185,18 @@ export function LocalModelServersPanel(props: LocalModelServersPanelProps) {
               {(machine) => (
                 <li class="local-servers-row" data-state={machine.state}>
                   <span class="local-servers-dot" aria-hidden="true" />
-                  <span class="local-servers-text">
+                  <div class="local-servers-text">
                     <span class="local-servers-name">{machine.name}</span>
                     <span class="local-servers-url">{localModelServerDisplayUrl(machine.baseUrl)}</span>
                     <span class="local-servers-facts">
                       <MachineFacts machine={machine} />
                     </span>
-                  </span>
+                    <Show when={machine.state === "online" || machine.state === "offline"}>
+                      <div class="local-servers-status">
+                        <MachineStatusDetails status={machine} />
+                      </div>
+                    </Show>
+                  </div>
                   <IconButton
                     label={t("localServer.settings.edit", { name: machine.name })}
                     variant="ghost"
@@ -273,20 +273,29 @@ export function LocalModelServersPanel(props: LocalModelServersPanelProps) {
                         : t("localServer.settings.models", { count: candidate.models.length })}
                     </span>
                   </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    aria-label={t("localServer.scan.add", { name: candidate.name })}
-                    onClick={() =>
-                      setEditing({
-                        draft: { ...EMPTY_DRAFT, name: candidate.name, baseUrl: candidate.baseUrl },
-                        hasKey: false,
-                      })
+                  <Show
+                    when={!isSaved(candidate)}
+                    fallback={
+                      <Text tone="muted" variant="caption">
+                        {t("localServer.scan.added")}
+                      </Text>
                     }
                   >
-                    {t("common.add")}
-                  </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-label={t("localServer.scan.add", { name: candidate.name })}
+                      onClick={() =>
+                        setEditing({
+                          draft: { ...EMPTY_DRAFT, name: candidate.name, baseUrl: candidate.baseUrl },
+                          hasKey: false,
+                        })
+                      }
+                    >
+                      {t("common.add")}
+                    </Button>
+                  </Show>
                 </li>
               )}
             </For>
@@ -335,10 +344,9 @@ function MachineFacts(props: { machine: LocalModelServerStatus }) {
             ? t("localServer.settings.statusOff")
             : t("statusBar.machine.unknown"),
     );
-    if (machine.kind) list.push(t(KIND_KEYS[machine.kind]));
     if (machine.availableModels !== null)
       list.push(t("localServer.settings.models", { count: machine.availableModels }));
-    return list.join(" · ");
+    return [...list, ...machineFacts(machine, t)].join(" · ");
   };
   return <>{parts()}</>;
 }
@@ -450,7 +458,7 @@ function LocalModelServerDialog(props: DialogProps) {
     if (!result.online) return t("localServer.test.offline", { error: sourceText(result.error ?? "") });
     const models = t("localServer.settings.models", { count: result.models.length });
     return result.kind
-      ? t("localServer.test.onlineKind", { kind: t(KIND_KEYS[result.kind]), models })
+      ? t("localServer.test.onlineKind", { kind: t(MACHINE_KIND_KEYS[result.kind]), models })
       : t("localServer.test.online", { models });
   };
 

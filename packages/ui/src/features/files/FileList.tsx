@@ -22,14 +22,14 @@ import {
   SelectValue,
   Skeleton,
   Trash2,
-  TriangleAlert,
 } from "@codebot/ui";
+import { LoadFailed } from "@codebot/ui/components/LoadFailed";
 import type { AgentProfile } from "@codebot/ui/data";
 import { useText } from "@codebot/ui/text";
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createMemo, createSignal, createStore, For, Show } from "solid-js";
 import { fileBadge } from "../conversation/AttachmentCards";
-import { attachmentReferenceBadge, attachmentReferenceTone } from "../conversation/AttachmentReference";
+import { attachmentReferenceTone } from "../conversation/AttachmentReference";
 import {
   FILE_SORTS,
   FILE_TYPE_FILTERS,
@@ -309,17 +309,7 @@ export function FileListStatus(props: {
       <Show
         when={!props.error}
         fallback={
-          <div class="file-list-message" role="alert">
-            <TriangleAlert class="file-list-message-icon" data-tone="danger" aria-hidden="true" />
-            <p class="file-list-message-title">{t("files.list.loadFailed")}</p>
-            <p class="file-list-message-description">{props.error}</p>
-            <Show when={props.onRetry}>
-              <Button type="button" size="sm" variant="secondary" onClick={() => props.onRetry?.()}>
-                <RefreshCw class="files-button-icon" aria-hidden="true" />
-                {t("common.tryAgain")}
-              </Button>
-            </Show>
-          </div>
+          <LoadFailed title={t("files.list.loadFailed")} description={props.error ?? ""} onRetry={props.onRetry} />
         }
       >
         <Show
@@ -498,7 +488,7 @@ function FileVisual(props: { file: StoredFileRow; pictureUrl: ((file: StoredFile
           data-status={props.file.status}
           aria-hidden="true"
         >
-          {attachmentReferenceBadge(props.file.name) ?? fileBadge(props.file)}
+          {fileBadge(props.file)}
         </span>
       }
     >

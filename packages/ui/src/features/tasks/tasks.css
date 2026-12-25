@@ -426,6 +426,31 @@ html.panel-resizing .tasks-page-side {
   }
 }
 
+@container (max-width: 640px) {
+  .tasks-page {
+    position: relative;
+  }
+
+  .tasks-page:has(> .tasks-page-side:not([data-closing])) > .tasks-page-scroll {
+    visibility: hidden;
+  }
+
+  .tasks-page > .tasks-page-side {
+    position: absolute;
+    z-index: 4;
+    inset: 0;
+    background: var(--codebot-bg-canvas);
+  }
+
+  .tasks-page > .tasks-page-side .tasks-page-side-content {
+    width: 100%;
+  }
+
+  .tasks-page > .tasks-page-side > .panel-resizer {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tasks-page-took,
   .tasks-page-agent-face[data-entering],

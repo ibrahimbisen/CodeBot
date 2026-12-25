@@ -77,7 +77,7 @@ import {
 } from "./quoted-text";
 import type { SkillSuggestionSaveResult } from "./SkillSuggestionChatCard";
 import { createActivityStore } from "./stores/activity-store";
-import { createBrowserStore } from "./stores/browser-store";
+import { createBrowserStore, isPageOfAgentComputer } from "./stores/browser-store";
 import { createComposerActions } from "./stores/composer-actions";
 import { conversationOwnerId, createComposerStore, currentConversationTarget } from "./stores/composer-store";
 import { createMcpServersStore } from "./stores/mcp-servers-store";
@@ -611,6 +611,8 @@ export function createConversationViewScope(props: ConversationProps) {
     browserControlForTab,
     browserControllerForTab,
     openBrowserAddress,
+    openBrowserPanelTab,
+    browserPanelRefusal,
     closeBrowserTab,
     activateBrowserTab,
     showBrowserTabOf,
@@ -632,7 +634,7 @@ export function createConversationViewScope(props: ConversationProps) {
   } = browser;
   function showBrowserPanel() {
     setActiveRightPanel("browser");
-    if (browserTabs().length === 0) void openBrowserAddress();
+    if (browserTabs().length === 0) openBrowserPanelTab();
   }
   const sidePanelPaneActions: { [Pane in SidePanelPane]?: { open?: () => void; release?: () => void } } = {
     browser: { open: showBrowserPanel },
@@ -1448,6 +1450,7 @@ export function createConversationViewScope(props: ConversationProps) {
   let scrollElement: HTMLDivElement | undefined;
   let virtualRoot: HTMLDivElement | undefined;
   let agentActivitySlot: HTMLDivElement | undefined;
+  let liveArea: HTMLDivElement | undefined;
   let requiredInteractionElement: HTMLElement | undefined;
   let scrollResizeObserver: ResizeObserver | undefined;
   let unreadMessagesDivider: HTMLDivElement | undefined;
@@ -1835,8 +1838,7 @@ export function createConversationViewScope(props: ConversationProps) {
     });
     if (scrollElement) scrollResizeObserver.observe(scrollElement);
     if (virtualRoot) scrollResizeObserver.observe(virtualRoot);
-    if (agentActivitySlot) scrollResizeObserver.observe(agentActivitySlot);
-    if (requiredInteractionElement) scrollResizeObserver.observe(requiredInteractionElement);
+    if (liveArea) scrollResizeObserver.observe(liveArea);
     requestAnimationFrame(() => {
       if (!scrollElement) return;
       updateVirtualScrollMargin();
@@ -2524,21 +2526,20 @@ export function createConversationViewScope(props: ConversationProps) {
     }
   });
 
+  function opensInBrowserOfAgent(url: string): boolean {
+    if (props.browserEnabled === false || !builtInBrowserPage(url)) return false;
+    return props.server?.kind === "remote" ? isPageOfAgentComputer(url) : props.openLinksInBrowser === true;
+  }
+
   async function openExternalMessageUrl(url: string, options: { ownBrowser?: boolean } = {}) {
     const intent = options.ownBrowser ? undefined : takeLinkIntent();
     const target = currentTarget();
     const runtime = conversationRuntime(props);
     try {
-      if (
-        !options.ownBrowser &&
-        props.openLinksInBrowser &&
-        props.server?.kind !== "remote" &&
-        props.browserEnabled !== false &&
-        builtInBrowserPage(url) &&
-        (await openBrowserAddress(url, true, intent === undefined))
-      ) {
-        if (intent === undefined) setActiveRightPanel("browser");
-        return;
+      if (!options.ownBrowser && opensInBrowserOfAgent(url)) {
+        const tab = await openBrowserAddress(url, true, intent === undefined);
+        if (tab && intent === undefined) setActiveRightPanel("browser");
+        if (tab || props.server?.kind === "remote") return;
       }
       if (intent === "background-only") return;
       if (target && runtime.agent.openMessageLink) {
@@ -2708,12 +2709,13 @@ export function createConversationViewScope(props: ConversationProps) {
   };
   const setAgentActivitySlotElement = (element: HTMLDivElement) => {
     agentActivitySlot = element;
+  };
+  const setLiveAreaElement = (element: HTMLDivElement) => {
+    liveArea = element;
     scrollResizeObserver?.observe(element);
   };
   const setRequiredInteractionElement = (element: HTMLElement | undefined) => {
-    if (requiredInteractionElement) scrollResizeObserver?.unobserve(requiredInteractionElement);
     requiredInteractionElement = element;
-    if (element) scrollResizeObserver?.observe(element);
   };
   const setBrowserSurfaceElement = (element: HTMLDivElement | undefined) => {
     setBrowserSurface(element);
@@ -2797,6 +2799,7 @@ export function createConversationViewScope(props: ConversationProps) {
     askSideQuestionNow,
     conversationPanelElement,
     setAgentActivitySlotElement,
+    setLiveAreaElement,
     setBrowserSurfaceElement,
     setBrowserPaneSurfaceElement,
     releaseBrowserPaneSurface,
@@ -2946,6 +2949,8 @@ export function createConversationViewScope(props: ConversationProps) {
     newMessageCount,
     openAttachmentPicker,
     openBrowserAddress,
+    openBrowserPanelTab,
+    browserPanelRefusal,
     openExternalMessageUrl,
     messageLinkRelay,
     openMessageLinkRelay,

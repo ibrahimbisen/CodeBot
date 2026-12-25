@@ -82,13 +82,12 @@ fn register(registry: &mut Registry, context: &Context) {
 
 fn build(context: &Context) -> Arc<LocalServers> {
     let user_data = context.user_data.clone();
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
     let executable = std::env::current_exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     LocalServers::new(LocalServersOptions {
         registry_path: user_data.join(local_servers::registry::LOCAL_SERVERS_FILE),
         user_data_root: user_data.join("local-servers"),
-        agent_root: home.unwrap_or_default().join("CodeBot").join("Servers"),
+        agent_root: super::agent::codebot_folder(context).join("Servers"),
         runtime_root: codebot_provider_admin::admin::runtime_root(&user_data),
         executable,
         args: sandbox_arguments(&argv),
@@ -100,6 +99,7 @@ fn build(context: &Context) -> Arc<LocalServers> {
         spawn: Arc::new(process::ProcessSpawn),
         log: Arc::new(Log),
         system: Arc::new(process::OsSystem { trash: Arc::new(trash) }),
+        pages: Arc::new(|| Box::pin(codebot_team_webrtc::relay::app_address())),
     })
 }
 

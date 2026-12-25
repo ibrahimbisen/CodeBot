@@ -30,8 +30,7 @@
 //! `{ serverId, agentId, threadId, channelId? }` (`notifications:opened-event`).
 //!
 //! Not here: the OS cannot close a notification or tell when it was clicked ([`Ports::close`] does what it can), so
-//! the release of a clicked notification is not seen; the bookkeeping is bounded (50) as in TypeScript. The routine's
-//! answer is read from the agent's conversation, not from the task snapshot (`routineTurnAnswer`).
+//! the release of a clicked notification is not seen; the bookkeeping is bounded (50) as in TypeScript.
 mod channel_replies;
 pub mod content;
 pub mod people_messages;
@@ -141,6 +140,10 @@ pub trait Local {
     async fn latest_messages(&self, _agent_id: &str) -> Option<Vec<Value>> {
         None
     }
+    /// The messages of a thread of the agent (`readAgentTask`): a routine that runs in its own thread answers there.
+    async fn task_messages(&self, _agent_id: &str, _task_id: &str) -> Option<Vec<Value>> {
+        None
+    }
 }
 
 struct HostLocal(Arc<AgentHost>);
@@ -172,6 +175,11 @@ impl Local for HostLocal {
         let latest = json!({ "type": "latest" });
         let page = crate::reads::read_page_for(&self.0, agent_id, &reader, &latest, i64::from(ANSWER_LOOKUP_LIMIT), &json!({})).ok()?;
         page.get("messages")?.as_array().cloned()
+    }
+
+    async fn task_messages(&self, agent_id: &str, task_id: &str) -> Option<Vec<Value>> {
+        let task = crate::threads::service::read_task(&self.0, agent_id, task_id).ok()?;
+        task.get("messages")?.as_array().cloned()
     }
 }
 
@@ -464,9 +472,10 @@ impl Pipeline {
         let answer = match (preview && finished, str_of(event, "agentId")) {
             (true, Some(agent)) => {
                 let turn = str_of(event, "turnId").unwrap_or_default();
-                let messages = match local.filter(|_| server_id == LOCAL_SERVER_ID) {
-                    Some(local) => local.latest_messages(agent).await,
-                    None => None,
+                let messages = match (local.filter(|_| server_id == LOCAL_SERVER_ID), routine_task) {
+                    (Some(local), Some(task)) => local.task_messages(agent, task).await,
+                    (Some(local), None) => local.latest_messages(agent).await,
+                    (None, _) => None,
                 };
                 match messages {
                     Some(messages) => answer_of(&messages, turn),

@@ -123,7 +123,7 @@ export const applyPreferences = Effect.fn("InstanceTransfer.applyPreferences")(f
     : [];
   if (names.length > 0) warnings.push(sourceText("error.import.transferAgentEnv", { name, names: names.join(", ") }));
   if (typeof value.folderCount === "number" && Number.isSafeInteger(value.folderCount) && value.folderCount > 0)
-    warnings.push(sourceText("error.import.transferFolders", { name, number: value.folderCount }));
+    warnings.push(sourceText("error.import.transferFolders", { name, count: value.folderCount }));
 });
 
 export function reason(error: unknown): string {

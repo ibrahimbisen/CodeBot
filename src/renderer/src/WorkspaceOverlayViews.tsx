@@ -6,7 +6,7 @@ import type { MarketplaceAppsBlock } from "@codebot/ui/features/marketplace/mark
 import type { ComponentProps } from "@solidjs/web";
 import { createMemo, Loading, omit, Show } from "solid-js";
 import type { AgentTemplateInstallCalls } from "./features/agent-templates/agent-templates-port";
-import { ChannelCreateDialog } from "./features/channels/ChannelCreateDialog";
+import { ChannelCreateDialog, type ChannelCreatePeople } from "./features/channels/ChannelCreateDialog";
 import { ChannelInvitesDialog } from "./features/channels/ChannelInviteRows";
 import { useChannels } from "./features/channels/channels-context";
 import type { ConnectorRegistry } from "./features/connectors/connector-registry";
@@ -27,6 +27,7 @@ import {
 import type { MarketplaceCalls } from "./features/settings/marketplace-calls";
 import type { MarketplaceAgentRow } from "./features/settings/marketplace-controller";
 import { MARKETPLACE_PLUGINS } from "./features/settings/marketplace-plugin-catalog";
+import { WindowPageLoading } from "./features/window/WindowPageLoading";
 import {
   AgentTemplateInstall,
   GlobalSearch,
@@ -114,7 +115,7 @@ export function MarketplaceOverlay(props: {
 
   return (
     <Show when={props.open}>
-      <Loading>
+      <Loading fallback={<WindowPageLoading />}>
         <MarketplaceModal
           open={true}
           calls={props.calls}
@@ -247,12 +248,12 @@ export function GlobalSearchOverlay(props: ComponentProps<typeof GlobalSearch>) 
   );
 }
 
-export function ChannelCreateOverlay() {
+export function ChannelCreateOverlay(props: { usePeople?: (() => ChannelCreatePeople) | undefined }) {
   const channels = useChannels();
   return (
     <>
       <Show when={channels.state.editing === "create"}>
-        <ChannelCreateDialog />
+        <ChannelCreateDialog usePeople={props.usePeople} />
       </Show>
       <ChannelInvitesDialog />
     </>

@@ -85,7 +85,7 @@
 .chat-search {
   position: absolute;
   z-index: 13;
-  top: 19px;
+  top: calc(var(--left-header-height, 38px) + var(--codebot-space-2));
   inset-inline-end: 16px;
   display: flex;
   width: min(308px, calc(100% - 32px));

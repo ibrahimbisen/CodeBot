@@ -495,6 +495,10 @@ fn turn_runs_nowhere(
     {
         return Ok(false);
     }
+    let shown = host.conversation().with(host, |runtime| runtime.targets_with_turn(&[turn_id.to_string()]))?;
+    if shown.is_empty() {
+        return Ok(false);
+    }
     if !is_empty_list(&port(host, "mailbox.findDeliveriesByTurn", vec![json!(agent_id), json!(turn_id)])?) {
         return Ok(false);
     }
@@ -657,6 +661,7 @@ fn register_hooks(host: &Arc<AgentHost>) {
         let start = request.arg(1);
         let picked_at = start.get("pickedAt").and_then(Value::as_f64).unwrap_or(0.0) as i64;
         let provider_start_ms = start.get("providerStartMs").and_then(Value::as_f64).map(|ms| ms as i64);
+        crate::plan_mode::turn_starts(host, &ids);
         host.turns().deliveries_starting(host, &ids, picked_at, provider_start_ms);
         Ok(Value::Null)
     }));

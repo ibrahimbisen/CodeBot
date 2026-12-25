@@ -58,7 +58,7 @@ impl AppShell for TestShell {
     }
 }
 
-const PAGES: [(&str, &str); 18] = [
+const PAGES: [(&str, &str); 19] = [
     ("GET /files", "<title>Files</title><a id=save download=report.txt href=/report>Save</a>"),
     ("GET /report", "Numbers of the week"),
     (
@@ -104,6 +104,7 @@ const PAGES: [(&str, &str); 18] = [
          <button id=go>Go</button></form>",
     ),
     ("GET /crash", "<title>Crash</title><p>Alive</p>"),
+    ("GET /loop", "<title>Loop</title><button id=loop onclick=\"while (true) {}\">Loop</button>"),
 ];
 
 struct Site {
@@ -750,6 +751,88 @@ async fn the_agent_hears_where_a_download_is() {
     assert!(std::fs::read_to_string(path).unwrap().contains("Numbers of the week"));
     let (_, items) = agent.call("list_tabs", json!({})).await;
     assert_eq!(items.len(), 1, "a note comes once: {items:?}");
+    agent.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_page_that_does_not_answer_is_named_and_can_be_left() {
+    let Some(agent) = Agent::start("agent-silent").await else { return };
+    let (tab, _) = agent.open("/files").await;
+    let silent = |text: &str| assert!(text.contains("does not answer because a script on it keeps running"), "{text}");
+    let get_stuck = async || {
+        agent.ok("navigate", json!({ "tabId": tab, "url": agent.site.url("/loop") })).await;
+        let started = Instant::now();
+        let clicked = agent.refused("click", json!({ "tabId": tab, "target": css("#loop"), "timeoutMs": 1_000 })).await;
+        assert!(started.elapsed() < Duration::from_secs(6), "the click keeps its limit: {:?}", started.elapsed());
+        assert!(clicked.starts_with("Browser click timed out after its input reached the page."), "{clicked}");
+        silent(&clicked);
+    };
+
+    get_stuck().await;
+    let started = Instant::now();
+    let value = agent.refused("evaluate", json!({ "tabId": tab, "expression": "1 + 1", "timeoutMs": 1_000 })).await;
+    let waited = agent.refused("wait_for", json!({ "tabId": tab, "text": "Nothing", "timeoutMs": 1_000 })).await;
+    assert!(started.elapsed() < Duration::from_secs(12), "{:?}", started.elapsed());
+    assert!(value.starts_with("Browser evaluate timed out.") && waited.starts_with("Browser wait condition timed out."), "{value} {waited}");
+    silent(&value);
+    silent(&waited);
+
+    let started = Instant::now();
+    let page = agent.ok("navigate", json!({ "tabId": tab, "direction": "reload" })).await;
+    assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
+    assert_eq!(page["title"], "Loop", "{page}");
+    assert!(page["diagnostics"].as_array().is_none_or(|entries| entries.iter().all(|entry| !entry.to_string().contains("crashed"))), "no crash is told: {page}");
+    assert_eq!(agent.value(&tab, "document.title").await, "Loop");
+
+    get_stuck().await;
+    let back = agent.ok("navigate", json!({ "tabId": tab, "direction": "back" })).await;
+    assert_eq!(back["title"], "Files", "the history of the tab stays: {back}");
+
+    get_stuck().await;
+    let other = agent.ok("navigate", json!({ "tabId": tab, "url": agent.site.url("/links") })).await;
+    assert_eq!(other["title"], "Links", "{other}");
+
+    get_stuck().await;
+    let started = Instant::now();
+    let (reloaded, waiting) = tokio::join!(
+        async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            agent.app.reload(&tab).await
+        },
+        agent.call("click", json!({ "tabId": tab, "target": css("#loop"), "timeoutMs": 20_000 })),
+    );
+    assert!(reloaded.is_ok() && started.elapsed() < Duration::from_secs(10), "the person's reload does not wait for the action of the agent: {reloaded:?} {:?}", started.elapsed());
+    assert!(!waiting.0, "{waiting:?}");
+    assert_eq!(agent.listed(&tab)["title"], "Loop");
+
+    get_stuck().await;
+    let (first, second) = tokio::join!(agent.app.reload(&tab), agent.app.reload(&tab));
+    assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
+    let page = agent.ok("snapshot", json!({ "tabId": tab })).await;
+    assert_eq!(page["title"], "Loop", "{page}");
+    assert!(!page.to_string().contains("crashed"), "the page after a double reload lives: {page}");
+    agent.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_action_that_waited_leaves_the_tab_to_the_person_who_took_it() {
+    let Some(agent) = Agent::start("agent-waited").await else { return };
+    let (tab, _) = agent.open("/form").await;
+    let (first, second, ()) = tokio::join!(
+        agent.call("wait_for", json!({ "tabId": tab, "text": "Nothing", "timeoutMs": 2_000 })),
+        async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            agent.call("evaluate", json!({ "tabId": tab, "expression": "document.title = 'By the agent'" })).await
+        },
+        async {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            agent.app.take_control(&tab, ControlHolder::Local).await.unwrap();
+        },
+    );
+    agent.app.release_control(&tab).await;
+    assert_eq!(agent.value(&tab, "document.title").await, "Form", "{second:?}");
+    assert!(!first.0 && !second.0, "{first:?} {second:?}");
+    assert!(second.1[0]["text"].as_str().unwrap().starts_with("A person controls the browser tab"), "{second:?}");
     agent.end().await;
 }
 

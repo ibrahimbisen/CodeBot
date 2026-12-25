@@ -4035,7 +4035,7 @@
           "op": "bindProviderSession",
           "args": ["${a2}", "codex", "external-2"],
           "error": {
-            "message": "Agent agent-<uuid:3> does not have an CodeBot thread.",
+            "message": "Agent agent-<uuid:3> does not have a CodeBot thread.",
             "reference": null
           },
           "events": [],

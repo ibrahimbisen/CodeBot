@@ -24,7 +24,7 @@ pub const SHARED_SKILL_BYTES: usize = 10 * 1024 * 1024;
 pub const TRANSFER_CHANNELS: usize = 1000;
 const INSTANCE_TRANSFER_CHANNEL_FILES: usize = 50_000;
 /// `TRANSFER_WORKFLOWS` (`instance-transfer-workflows.ts`).
-const TRANSFER_WORKFLOWS: usize = 200;
+pub const TRANSFER_WORKFLOWS: usize = 200;
 
 /// `INPUT_LIMITS` used here.
 mod limits {

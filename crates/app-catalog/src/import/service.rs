@@ -1,10 +1,10 @@
 //! `AgentImportService` (`src/main/agent-import-service.ts`) for this app: an agent export (zip) is staged for its
 //! preview, then the chosen agents and channels are made from it (skills, files, routines, memories, avatar); an
-//! agent or channel that fails is undone and named in the result. The uploads of a joined host (`stageUpload`,
-//! `openUpload`, `writeUpload`, `stageParts`) are the host side of the team protocol and are not here.
+//! agent or channel that fails is undone and named in the result. The exports that other computers send are in
+//! `uploads.rs`.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use base64::Engine;
 use codebot_app_services::{AppServices, AvatarImage, ServiceError};
@@ -13,9 +13,11 @@ use sha2::{Digest, Sha256};
 
 use super::archive::{self, Archive, Entry, Limits, MANIFEST_MAX_BYTES, error_text};
 use super::manifest::{self, Agent, Channel, MANIFEST, limits};
+use super::uploads::{self, CHOICE_WITHIN, Sent, Slot, Slots};
 use crate::agent_text::{source_text, text};
 use crate::error::{ChannelError, Outcome};
 use crate::js::{js_len, js_slice_to, js_trim};
+use crate::node_file::io_error;
 
 const SKILL_STAGING: &str = ".codebot/import-skills";
 const IMPORTED_FILES: &str = "imported";
@@ -37,7 +39,7 @@ pub fn import_limits() -> Limits {
 }
 
 /// `StagedImport`.
-struct Staged {
+pub(super) struct Staged {
     path: PathBuf,
     fingerprint: String,
     limits: Limits,
@@ -45,6 +47,17 @@ struct Staged {
     channels: Vec<Channel>,
     wrapper: String,
     avatars: HashMap<String, AvatarImage>,
+    /// The file of another computer: it goes away with the import.
+    _sent: Option<Sent>,
+}
+
+/// `AgentImportCaller`: the person of another computer who imports.
+pub struct Caller {
+    pub id: String,
+    pub name: String,
+    pub timezone: Option<String>,
+    /// The import may change the skills that this computer has.
+    pub revise_skills: bool,
 }
 
 /// `ImportSkill` and the result of `renameSkill`.
@@ -92,12 +105,12 @@ fn wrapper_folder(names: &[&str]) -> String {
 }
 
 /// `gigabytes(bytes, round)`: one decimal.
-fn gigabytes(bytes: u64, round: fn(f64) -> f64) -> String {
+pub(super) fn gigabytes(bytes: u64, round: fn(f64) -> f64) -> String {
     format!("{:.1}", round(bytes as f64 / 1024f64.powi(3) * 10.0) / 10.0)
 }
 
 /// `diskSpace(path).freeBytes`.
-fn free_bytes(path: &Path) -> Option<u64> {
+pub fn free_bytes(path: &Path) -> Option<u64> {
     codebot_os::machine::read_disk(path).map(|disk| disk.free_bytes)
 }
 
@@ -306,31 +319,57 @@ fn revision_of(value: &Value) -> u64 {
     value.get("version").and_then(Value::as_u64).unwrap_or_default()
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Outcome<T> + Send + 'static) -> Outcome<T> {
+pub(super) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Outcome<T> + Send + 'static) -> Outcome<T> {
     tokio::task::spawn_blocking(work).await.map_err(|error| ChannelError::plain(error.to_string()))?
 }
 
-/// `AgentImportService` of this app (the owner `local`).
+/// `AgentImportService`: the owner of an export is `local` for this app, else the id of a member.
 pub struct AgentImportService {
     services: AppServices,
     user_data: PathBuf,
-    staged: Mutex<Vec<(String, String, Staged)>>,
+    slots: Slots,
 }
 
 impl AgentImportService {
     pub fn new(services: AppServices, user_data: PathBuf) -> Self {
-        Self { services, user_data, staged: Mutex::new(Vec::new()) }
+        Self { services, user_data, slots: Slots::default() }
     }
 
-    fn release(&self, owner: &str) {
-        self.staged.lock().unwrap_or_else(PoisonError::into_inner).retain(|(_, slot_owner, _)| slot_owner != owner);
-    }
-
-    /// `stage(path, owner)`: the preview of an export; an earlier staged export of the owner is let go.
+    /// `stage(path)`: the preview of an export; an earlier staged export of this app is let go.
     pub async fn stage(&self, path: &Path) -> Outcome<Value> {
-        let owner = LOCAL_IMPORT_OWNER;
-        self.release(owner);
-        let limits = import_limits();
+        self.slots.release(LOCAL_IMPORT_OWNER);
+        self.stage_file(path, LOCAL_IMPORT_OWNER, import_limits(), None).await
+    }
+
+    /// `stageUpload(read, owner)`: the preview of an export that another computer sends as a whole.
+    pub async fn stage_whole(&self, zip: Vec<u8>, owner: &str) -> Outcome<Value> {
+        let sent = self.slots.file(&self.user_data, owner).await?;
+        let path = sent.path.clone();
+        let target = path.clone();
+        blocking(move || std::fs::write(&target, zip).map_err(|error| io_error(&error, "write", Some(&target), None)))
+            .await?;
+        self.stage_file(&path, owner, uploads::whole_limits(), Some(sent)).await
+    }
+
+    /// `openUpload(size, owner)`: the id of an export that comes in parts.
+    pub async fn open_upload(&self, size: u64, owner: &str) -> Outcome<String> {
+        self.slots.open(&self.user_data, size, owner).await
+    }
+
+    /// `writeUpload(uploadId, offset, read, owner)`: the bytes that are here after this part.
+    pub async fn write_upload(&self, id: &str, offset: u64, part: Vec<u8>, owner: &str) -> Outcome<u64> {
+        self.slots.write(id, offset, part, owner).await
+    }
+
+    /// `stageParts(uploadId, owner)`: the preview of an export that came in parts.
+    pub async fn stage_parts(&self, id: &str, owner: &str) -> Outcome<Value> {
+        let sent = self.slots.complete(id, owner)?;
+        let path = sent.path.clone();
+        self.stage_file(&path, owner, import_limits(), Some(sent)).await
+    }
+
+    /// `#stageFile(path, owner, temporary, limits)`.
+    async fn stage_file(&self, path: &Path, owner: &str, limits: Limits, sent: Option<Sent>) -> Outcome<Value> {
         let (archive_path, archive_limits) = (path.to_owned(), limits.clone());
         let archive = blocking(move || archive::read_archive(&archive_path, &archive_limits)).await?;
         let names: Vec<&str> = archive.entries().iter().map(|entry| entry.name.as_str()).collect();
@@ -348,7 +387,7 @@ impl AgentImportService {
         let memory_limit = agents_service.memory_limit().await.map_err(service_error)? as usize;
         let (manifest, mut warnings) = manifest::decode(&manifest_bytes, memory_limit, crate::js::now_ms())?;
         if archive.skipped > 0 {
-            warnings.push(source_text("error.import.foldersSkipped", &[("number", &archive.skipped.to_string())]));
+            warnings.push(source_text("error.import.foldersSkipped", &[("count", &archive.skipped.to_string())]));
         }
         let mut avatar_paths: Vec<String> = Vec::new();
         for agent in &manifest.agents {
@@ -395,7 +434,6 @@ impl AgentImportService {
         }
         avatar_bytes.clear();
         let token = uuid::Uuid::new_v4().to_string();
-        self.release(owner);
         let agents: Vec<Value> = manifest
             .agents
             .iter()
@@ -443,6 +481,7 @@ impl AgentImportService {
             "channels": channels,
             "warnings": bounded(&warnings),
         });
+        let until = sent.as_ref().map(|_| Instant::now() + CHOICE_WITHIN);
         let staged = Staged {
             path: archive.path.clone(),
             fingerprint: archive.fingerprint.clone(),
@@ -451,34 +490,50 @@ impl AgentImportService {
             channels: manifest.channels,
             wrapper,
             avatars,
+            _sent: sent,
         };
-        self.staged.lock().unwrap_or_else(PoisonError::into_inner).push((token, owner.to_owned(), staged));
+        self.slots.keep(Slot { token, owner: owner.to_owned(), staged, until });
         Ok(preview)
     }
 
     /// `discard(token)`.
     pub fn discard(&self, token: &str) {
-        self.staged
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(known, owner, _)| !(known == token && owner == LOCAL_IMPORT_OWNER));
+        self.discard_of(token, LOCAL_IMPORT_OWNER);
+    }
+
+    /// `discard(token, owner)`.
+    pub fn discard_of(&self, token: &str, owner: &str) {
+        self.slots.discard(token, owner);
     }
 
     /// `apply(input)`: the chosen agents and channels of a staged export.
     pub async fn apply(&self, token: &str, keys: &[String], channel_keys: &[String]) -> Outcome<Value> {
-        let staged = {
-            let mut slots = self.staged.lock().unwrap_or_else(PoisonError::into_inner);
-            let at = slots.iter().position(|(known, owner, _)| known == token && owner == LOCAL_IMPORT_OWNER);
-            match at {
-                Some(at) => slots.remove(at).2,
-                None => return Err(ChannelError::plain(text("error.import.exportClosed"))),
-            }
-        };
+        let staged = self.slots.take(token, LOCAL_IMPORT_OWNER)?;
         let actor = self.services.host().channel_actor().await.map_err(service_error)?;
+        self.import_staged(staged, keys, channel_keys, actor, None, true).await
+    }
+
+    /// `apply(input, caller)`: the same for a person of another computer.
+    pub async fn apply_of(&self, token: &str, keys: &[String], channel_keys: &[String], caller: Caller) -> Outcome<Value> {
+        let staged = self.slots.take(token, &caller.id)?;
+        let actor = json!({ "id": caller.id, "name": caller.name });
+        self.import_staged(staged, keys, channel_keys, actor, caller.timezone, caller.revise_skills).await
+    }
+
+    async fn import_staged(
+        &self,
+        staged: Staged,
+        keys: &[String],
+        channel_keys: &[String],
+        actor: Value,
+        timezone: Option<String>,
+        revise_skills: bool,
+    ) -> Outcome<Value> {
+        let timezone = timezone.filter(|zone| codebot_catalog::agents::valid_timezone(zone));
         let mut context = Context {
             actor,
-            timezone: server_timezone(&self.user_data),
-            revise_skills: true,
+            timezone: timezone.unwrap_or_else(|| server_timezone(&self.user_data)),
+            revise_skills,
             skills: HashMap::new(),
             renamed: HashMap::new(),
         };

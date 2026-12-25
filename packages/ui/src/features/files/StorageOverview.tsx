@@ -16,8 +16,9 @@ import { SettingsBackIcon } from "@codebot/ui/components/SettingsPanel";
 import type { AgentProfile } from "@codebot/ui/data";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
 import { AgentAvatar } from "../agents/AgentAvatar";
+import type { SettingsCrumb } from "../settings/SettingsDialogShell";
 import { FileList } from "./FileList";
 import {
   type AgentStorageRow,
@@ -30,8 +31,8 @@ import {
   type StoredFileRow,
   sharePercent,
   sharePercentLabel,
+  shownStorageTotal,
   storageGroupTotals,
-  storageTotal,
 } from "./files-view";
 import { StorageUsageBar } from "./StorageUsageBar";
 
@@ -62,6 +63,7 @@ export interface StorageOverviewProps {
   onPreviewFile: (file: StoredFileRow) => void;
   onFileAction: (file: StoredFileRow, action: StoredFileAction) => void | Promise<void>;
   machine?: JSX.Element;
+  onDetailChange?: ((detail: SettingsCrumb | null) => void) | undefined;
 }
 
 const LARGEST_CHATS = 5;
@@ -70,7 +72,13 @@ export function StorageOverview(props: StorageOverviewProps) {
   const { t, format } = useText();
   const headingId = `storage-${createUniqueId()}`;
   const [showFiles, setShowFiles] = createSignal(false);
-  const total = createMemo(() => storageTotal(props.breakdown));
+  createEffect(showFiles, (shown) => {
+    if (!shown) return;
+    props.onDetailChange?.({ title: t("files.storage.allFiles"), back: () => setShowFiles(false) });
+    return () => props.onDetailChange?.(null);
+  });
+  const onlyAgents = () => !props.canManage && props.breakdown.length === 0;
+  const total = createMemo(() => shownStorageTotal(props.breakdown, props.agentUsage));
   const groups = createMemo(() => storageGroupTotals(props.breakdown, t));
   const removable = createMemo((): CleanupEntry[] => [
     ...props.breakdown.flatMap((entry) =>
@@ -135,7 +143,7 @@ export function StorageOverview(props: StorageOverviewProps) {
           <div class="storage-summary-heading">
             <div>
               <h3 id={`${headingId}-summary`} class="storage-summary-label">
-                {t("files.storage.codeBotOn", { host: props.hostName })}
+                {t(onlyAgents() ? "files.storage.agentsOn" : "files.storage.codeBotOn", { host: props.hostName })}
               </h3>
               <Show
                 when={props.state !== "scanning" || total() > 0}

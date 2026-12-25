@@ -1,15 +1,20 @@
-//! The checks that ask the Claude CLI before any thread exists: `account/read` (`#readAccountEffect`,
-//! `#readAuthStatusEffect`, `#billsOwnApiKey`) and `model/list` (`#listModelsEffect`, `#probeOptionsEffect`).
+//! The checks before any thread exists: `account/read` (`#readAccountEffect`, `#readAuthStatusEffect`,
+//! `#billsOwnApiKey`) and `model/list` (`#listModelsEffect`, `#probeOptionsEffect`).
 //!
-//! The stored sign-in fast path (`readClaudeStoredSignIn`, the macOS Keychain) is ported in `stored_sign_in.rs`
-//! behind a trait seam. TS has no caller of it, so `account/read` asks the CLI (`claude auth status --json`).
+//! `account/read` reads the stored sign-in of Claude ([`super::stored_sign_in`]) and asks the CLI
+//! (`claude auth status --json`) only when there is none.
 
 use super::options::{self, CODEBOT_CLAUDE_CLIENT, env_get, env_set};
-use super::{ClaudeAgentClient, ClaudeFailure, other};
+use super::private_files::PrivateFile;
+use super::stored_sign_in::{Machine, SystemCredentialStore, os_user, read_claude_stored_sign_in};
+use super::{ClaudeAgentClient, ClaudeFailure, Inner, now_ms, other};
 use crate::launch::{Launch, cli_spawn_target};
 use crate::lock::Platform;
 use crate::spawn_plan::{self, J};
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(20);
@@ -145,6 +150,53 @@ fn text_of(status: &Map<String, Value>, key: &str) -> Option<String> {
     status.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
+fn logged_in(status: &Map<String, Value>) -> bool {
+    status.get("loggedIn") == Some(&Value::Bool(true))
+}
+
+/// `lastAuthStatuses`: the sign-in that was read last in each configuration folder, without the API key of the app.
+static LAST_SIGN_INS: LazyLock<Mutex<HashMap<PathBuf, Map<String, Value>>>> = LazyLock::new(Mutex::default);
+
+fn last_sign_ins() -> MutexGuard<'static, HashMap<PathBuf, Map<String, Value>>> {
+    LAST_SIGN_INS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Inner {
+    fn keep_sign_in(&self, status: &Map<String, Value>) {
+        last_sign_ins().insert(self.config_directory(), status.clone());
+    }
+
+    fn last_sign_in(&self) -> Option<Map<String, Value>> {
+        last_sign_ins().get(&self.config_directory()).cloned()
+    }
+
+    /// `#onClaudeAccount`: the chats run on a Claude account, not on an API key or a cloud provider.
+    pub(super) fn on_claude_account(&self) -> bool {
+        self.last_sign_in().is_some_and(|last| logged_in(&last) && text_of(&last, "authMethod").as_deref() == Some("claude.ai"))
+    }
+
+    /// `#decideApiKey`: a chat that starts before this client read its account goes by the last known sign-in.
+    pub(super) fn decide_api_key(&self) {
+        if self.lock().account_read || self.host.fallback_api_key().is_none_or(|key| key.is_empty()) {
+            return;
+        }
+        if let Some(last) = self.last_sign_in() {
+            self.lock().on_api_key = !logged_in(&last);
+        }
+    }
+}
+
+/// `readClaudeStoredSignIn(environment)`; the read of the Keychain waits for another program.
+async fn stored_sign_in(environment: &[(String, String)], home: PathBuf) -> Option<Map<String, Value>> {
+    let env: HashMap<String, String> = environment.iter().cloned().collect();
+    let read = move || {
+        let user = os_user();
+        let machine = Machine { env: &env, home: &home, os_user: user.as_deref(), platform: platform(), now_ms: now_ms() as f64 };
+        read_claude_stored_sign_in(&machine, &SystemCredentialStore)
+    };
+    tokio::task::spawn_blocking(read).await.ok().flatten()
+}
+
 impl ClaudeAgentClient {
     /// `#readAuthStatusEffect(withApiKey, timeoutMs)`.
     async fn read_auth_status(&self, with_api_key: bool, timeout: Duration) -> Result<Map<String, Value>, ClaudeFailure> {
@@ -152,6 +204,10 @@ impl ClaudeAgentClient {
         let mut env = inner.claude_environment();
         for (key, value) in inner.environment(with_api_key) {
             env_set(&mut env, &key, &value);
+        }
+        if !with_api_key && let Some(stored) = stored_sign_in(&env, inner.host.os_home()).await {
+            inner.keep_sign_in(&stored);
+            return Ok(stored);
         }
         let argv = ["auth".to_string(), "status".to_string(), "--json".to_string()];
         let target = cli_spawn_target(&inner.cli.executable, &argv, platform(), None);
@@ -184,13 +240,17 @@ impl ClaudeAgentClient {
         if let Some(status) = status
             && (failure.is_none() || status.get("loggedIn") == Some(&Value::Bool(false)))
         {
+            if !with_api_key {
+                inner.keep_sign_in(&status);
+            }
             return Ok(status);
         }
         if let Some(failure) = failure {
             return Err(other(failure));
         }
         tracing::warn!(output_length = stdout.len(), "Claude exited signed in with an unreadable sign-in status.");
-        Ok(json!({ "loggedIn": true }).as_object().cloned().unwrap_or_default())
+        let last = if with_api_key { None } else { inner.last_sign_in().filter(logged_in) };
+        Ok(last.unwrap_or_else(|| Map::from_iter([("loggedIn".to_string(), Value::Bool(true))])))
     }
 
     /// `#billsOwnApiKey(status)`.
@@ -231,7 +291,6 @@ impl ClaudeAgentClient {
     pub(super) async fn read_account(&self, timeout: Option<Duration>) -> Result<Value, ClaudeFailure> {
         let wait = timeout.unwrap_or_default().max(AUTH_STATUS_TIMEOUT);
         let mut status = self.read_auth_status(false, wait).await?;
-        let logged_in = |status: &Map<String, Value>| status.get("loggedIn") == Some(&Value::Bool(true));
         let on_api_key = !logged_in(&status) && self.inner.host.fallback_api_key().is_some_and(|key| !key.is_empty());
         if on_api_key {
             status = self.read_auth_status(true, wait).await?;
@@ -241,6 +300,7 @@ impl ClaudeAgentClient {
         {
             let mut state = self.inner.lock();
             state.on_api_key = on_api_key;
+            state.account_read = true;
             state.cli_api_key = cli_api_key;
         }
         if !logged_in(&status) {
@@ -264,18 +324,33 @@ impl ClaudeAgentClient {
         }))
     }
 
-    /// `#probeOptionsEffect`: the options of a query that only asks questions (no thread, nothing saved).
+    /// `#probeOptionsEffect`: the options of a query that only asks questions (no thread, nothing saved), with the file that
+    /// has the sign-in settings of the user. The file must stay as long as the query runs.
+    fn signed_in_probe_options(&self) -> (J, Vec<(String, String)>, Option<PrivateFile>) {
+        let inner = &self.inner;
+        let (mut options, env) = self.probe_options();
+        if inner.host.user_setup() {
+            return (options, env, None);
+        }
+        let file = options::read_settings_file(&inner.config_directory().join("settings.json"));
+        let environment = inner.host.agent_environment();
+        let sign_in = options::without_replaced_gateway(options::sign_in_settings(&file), environment.as_deref());
+        if sign_in.is_empty() {
+            return (options, env, None);
+        }
+        let without = "Claude checks its models and usage without the sign-in settings.";
+        let file = inner.private_file("claude-settings", "probe", &Value::Object(sign_in).to_string(), without);
+        if let Some(file) = &file {
+            options.set("settings", J::Str(file.path()));
+        }
+        (options, env, file)
+    }
+
+    /// The options of a query that only asks questions, without a sign-in from the settings of the user.
     pub(super) fn probe_options(&self) -> (J, Vec<(String, String)>) {
         let inner = &self.inner;
-        let host = &inner.host;
-        let user_setup = host.user_setup();
+        let user_setup = inner.host.user_setup();
         let on_api_key = inner.lock().on_api_key;
-        let sign_in = if user_setup {
-            Map::new()
-        } else {
-            let file = options::read_settings_file(&inner.config_directory().join("settings.json"));
-            options::without_replaced_gateway(options::sign_in_settings(&file), host.agent_environment().as_deref())
-        };
         let mut env = inner.claude_environment();
         for (key, value) in inner.environment(on_api_key) {
             env_set(&mut env, &key, &value);
@@ -291,9 +366,6 @@ impl ClaudeAgentClient {
         let mut entries: Vec<(&str, J)> = vec![("cwd", J::Str(cwd))];
         entries.push(("pathToClaudeCodeExecutable", J::Str(inner.cli.executable.clone())));
         entries.push(("settingSources", J::Arr(sources.into_iter().map(|s| J::Str(s.into())).collect())));
-        if !sign_in.is_empty() {
-            entries.push(("settings", J::parse(&Value::Object(sign_in).to_string()).unwrap_or(J::Null)));
-        }
         entries.push(("mcpServers", J::Obj(Vec::new())));
         entries.push(("strictMcpConfig", J::Bool(true)));
         entries.push(("persistSession", J::Bool(false)));
@@ -305,7 +377,7 @@ impl ClaudeAgentClient {
     /// initialize answer of a query that sends no prompt, in an empty temporary folder with no setting sources
     /// (`claudeCommandProbeOptions`), so the list has no project or user commands.
     pub(super) async fn probe_commands(&self, timeout: Option<Duration>) -> Result<Value, ClaudeFailure> {
-        let (options, env) = self.probe_options();
+        let (options, env, _settings) = self.signed_in_probe_options();
         let folder = std::env::temp_dir().join(format!("codebot-slash-probe-{}", super::new_uuid()));
         std::fs::create_dir_all(&folder).map_err(|error| other(error.to_string()))?;
         let options = match options {
@@ -344,19 +416,19 @@ impl ClaudeAgentClient {
 
     /// `model/list`: the models of the answer to the initialize control of a query that sends no prompt.
     pub(super) async fn list_models(&self, timeout: Option<Duration>) -> Result<Value, ClaudeFailure> {
-        let (options, env) = self.probe_options();
+        let (options, env, _settings) = self.signed_in_probe_options();
         let spawn = spawn_plan::plan(&options, &env).map_err(other)?;
         if !self.running() {
             return Err(other("Claude Agent SDK is not running."));
         }
         let (query, _outputs) = super::query::Query::start(spawn, Launch::Direct);
+        let _close = CloseOnDrop(query.clone());
         let answer = match timeout {
             Some(wait) => tokio::time::timeout(wait, query.initialization())
                 .await
                 .map_err(|_| ClaudeFailure::Timeout { method: "model/list".into() })?,
             None => query.initialization().await,
         };
-        query.close();
         let answer = answer.map_err(other)?;
         let discovered = answer.get("models").and_then(Value::as_array).cloned().unwrap_or_default();
         let mut seen: Vec<(String, Value)> = Vec::new();
@@ -420,7 +492,7 @@ impl ClaudeAgentClient {
     /// `account/rateLimits/read` (`#readUsageEffect`): the plan windows that the CLI reads for a query that sends no
     /// prompt (the `get_usage` control of the SDK; the CLI asks claude.ai with its own sign-in).
     pub(super) async fn read_usage(&self, model: Option<&str>, timeout: Option<Duration>) -> Result<Value, ClaudeFailure> {
-        let (options, env) = self.probe_options();
+        let (options, env, _settings) = self.signed_in_probe_options();
         let spawn = spawn_plan::plan(&options, &env).map_err(other)?;
         if !self.running() {
             return Err(other("Claude Agent SDK is not running."));

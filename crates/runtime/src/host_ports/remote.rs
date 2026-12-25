@@ -14,7 +14,7 @@
 use super::native::NativePorts;
 use super::timers::TurnTimers;
 use super::{HostCall, HostLink};
-use crate::turn_lifecycle::{PortError, PortResult, TurnPorts};
+use crate::turn_lifecycle::{PortError, PortResult, StreamedMessage, TextPiece, TurnPorts};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::runtime::Handle;
@@ -36,6 +36,8 @@ pub const DEFERRED_TURN_PORTS: &[&str] = &[
 pub const PUT_SNAPSHOT: &str = "conversation.$putSnapshot";
 /// The host-call name of `TurnPorts::current_snapshot`: the cached snapshot object as it is now (no ensure, no load).
 pub const CURRENT_SNAPSHOT: &str = "conversation.$currentSnapshot";
+/// The host-call name of `TurnPorts::append_text`: the answer is the message that took the piece, or null.
+pub const APPEND_TEXT: &str = "conversation.$appendText";
 /// The port that starts a finish check. The turn loop only needs to know that the check started (it ignores the
 /// answer); the check itself runs in the app for up to 30 s. So the call is not sent while the loop runs: the engine
 /// reply names the check (`checks`), the app starts it, and reports its end with `runtime:turns.finishCheckDone`.
@@ -197,6 +199,23 @@ impl TurnPorts for HostTurnPorts {
             Ok(_) => None,
             Err(PortError(message)) => {
                 self.quiet_failures.push(format!("{CURRENT_SNAPSHOT}: {message}"));
+                None
+            }
+        }
+    }
+
+    fn append_text(&mut self, agent_id: &str, thread_id: &str, piece: &TextPiece<'_>) -> Option<StreamedMessage> {
+        let part = json!({
+            "messageId": piece.message_id, "text": piece.text, "reasoning": piece.reasoning, "newPart": piece.new_part,
+        });
+        match self.host(APPEND_TEXT, vec![json!(agent_id), json!(thread_id), part]) {
+            Ok(message) if message.is_object() => Some(StreamedMessage {
+                commentary: message["commentary"] == json!(true),
+                created_at: message["createdAt"].clone(),
+            }),
+            Ok(_) => None,
+            Err(PortError(message)) => {
+                self.quiet_failures.push(format!("{APPEND_TEXT}: {message}"));
                 None
             }
         }

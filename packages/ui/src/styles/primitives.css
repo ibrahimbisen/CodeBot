@@ -24,15 +24,15 @@
 }
 
 :where(.ui-text, .ui-heading)[data-tone="danger"] {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 :where(.ui-text, .ui-heading)[data-tone="success"] {
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 :where(.ui-text, .ui-heading)[data-tone="warning"] {
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 :where(.ui-text)[data-variant="caption"] {
@@ -186,7 +186,7 @@
 
 :where(.ui-button-variant-destructive) {
   background: var(--codebot-danger-soft);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 :where(.ui-button-variant-destructive-ghost) {
@@ -220,12 +220,12 @@
 
   :where(.ui-button-variant-destructive):hover:not(:disabled):not([data-disabled]) {
     background: var(--codebot-danger-soft-hover);
-    color: var(--codebot-danger);
+    color: var(--codebot-danger-text);
   }
 
   :where(.ui-button-variant-destructive-ghost):hover:not(:disabled):not([data-disabled]) {
     background: var(--codebot-danger-soft);
-    color: var(--codebot-danger);
+    color: var(--codebot-danger-text);
   }
 
   :where(.ui-button-variant-link):hover:not(:disabled):not([data-disabled]) {
@@ -384,7 +384,7 @@
 
 :where(.z-badge-variant-default) {
   background: var(--codebot-accent);
-  color: var(--codebot-text-primary);
+  color: var(--codebot-text-on-accent);
 }
 
 :where(.z-badge-variant-secondary) {
@@ -417,18 +417,18 @@
 
 :where(.z-badge-variant-success-light) {
   background: var(--codebot-success-soft);
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 :where(.z-badge-variant-warning-light) {
   background: var(--codebot-warning-soft);
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 :where(.z-badge-variant-destructive),
 :where(.z-badge-variant-destructive-light) {
   background: var(--codebot-danger-soft);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 :where(.z-badge-variant-new) {
@@ -452,19 +452,19 @@
 :where(.z-badge-variant-success-outline) {
   border-color: var(--codebot-border-strong);
   background: transparent;
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 :where(.z-badge-variant-warning-outline) {
   border-color: var(--codebot-border-strong);
   background: transparent;
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 :where(.z-badge-variant-destructive-outline) {
   border-color: var(--codebot-border-strong);
   background: transparent;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 :where(.z-badge-variant-info-outline) {
@@ -509,7 +509,7 @@
   height: 100%;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--codebot-border-strong);
+  border: 1px solid var(--codebot-text-dim);
   border-radius: var(--codebot-radius-xs);
   background: var(--codebot-bg-control);
   color: transparent;
@@ -518,7 +518,7 @@
 .ui-checkbox-input:checked + .ui-checkbox-visual {
   border-color: var(--codebot-accent);
   background: var(--codebot-accent);
-  color: var(--codebot-text-primary);
+  color: var(--codebot-text-on-accent);
 }
 
 .ui-checkbox-input:focus-visible + .ui-checkbox-visual {
@@ -941,7 +941,7 @@ html.ui-textarea-resizing {
 
 .ui-field-required,
 .ui-field-error {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .ui-field-required {
@@ -1469,7 +1469,7 @@ html.ui-textarea-resizing {
 
 .ui-questionnaire-error {
   margin: 0;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
   line-height: var(--codebot-leading-sm);
 }
@@ -1484,6 +1484,7 @@ html.ui-textarea-resizing {
 
 .ui-settings-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--codebot-space-2);
 }
 
@@ -1562,22 +1563,26 @@ html.ui-textarea-resizing {
   color: var(--codebot-text-muted);
 }
 
+.ui-alert:where(:has(> :is(.ui-alert-content, .ui-alert-description):first-child)) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .ui-alert[data-tone="success"] {
   border-color: var(--codebot-success-soft);
   background: var(--codebot-success-wash);
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 .ui-alert[data-tone="warning"] {
   border-color: var(--codebot-warning-soft);
   background: var(--codebot-warning-soft);
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 .ui-alert[data-tone="danger"] {
   border-color: var(--codebot-danger-soft);
   background: var(--codebot-danger-soft);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .ui-alert-icon {
@@ -2853,7 +2858,7 @@ button.ui-bubble-content {
 }
 
 .ui-bubble-variant-destructive {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .ui-bubble-variant-destructive > .ui-bubble-content {

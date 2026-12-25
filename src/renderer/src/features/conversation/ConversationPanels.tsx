@@ -39,7 +39,7 @@ import {
   saveSidePanelWidth,
 } from "../../components/side-panel-width";
 import { deviceQuoteShortcut } from "../../send-shortcut-preference";
-import { useAdvancedFeatures } from "../advanced/advanced-features-context";
+import { useFeatureSwitches } from "../advanced/feature-switches-context";
 import { type AgentTemplatePublishCalls, agentTemplatesPort } from "../agent-templates/agent-templates-port";
 import { createPublishAgent } from "../agent-templates/PublishAgent";
 import { desktopBrowserProfileCalls } from "../browser/browser-profiles-port";
@@ -187,7 +187,7 @@ function VoiceConversation(paneProps: VoicePillPresence & { kind: VoiceConversat
 
 export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLButtonElement) => void) | undefined }) {
   const controller = useConversationController();
-  const advanced = useAdvancedFeatures();
+  const advanced = useFeatureSwitches();
   const bubbleStyle = useChatBubbleStyle();
   const {
     agentReady,
@@ -207,7 +207,8 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     revealSidebarFile,
     conversationPanelElement,
     filePreviewOpen,
-    openBrowserAddress,
+    openBrowserPanelTab,
+    browserPanelRefusal,
     openExternalMessageUrl,
     openRoutineRunMessage,
     openSharedFile,
@@ -869,7 +870,8 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
         setActiveRightPanel("browser-expanded");
       }}
       onCloseTab={(tabId) => void closeBrowserTab(tabId)}
-      onNewTab={() => void openBrowserAddress(BROWSER_NEW_TAB_URL, true)}
+      onNewTab={() => openBrowserPanelTab(BROWSER_NEW_TAB_URL, true)}
+      refusal={browserPanelRefusal()}
       pageShown={pageTabsShown() && browserTabs().length > 0 && !browserWindowShown()}
     >
       <BrowserFullViewAdapter
@@ -1096,7 +1098,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
             windows={paneWindows()}
             onNewBrowserTab={() => {
               openSidePanelPane("browser");
-              void openBrowserAddress(BROWSER_NEW_TAB_URL, true);
+              openBrowserPanelTab(BROWSER_NEW_TAB_URL, true);
             }}
           />
         </BrowserPageCover>

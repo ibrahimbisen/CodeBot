@@ -5,7 +5,9 @@ import {
   chatOpen,
   mainChatClosed,
   mainChatReadable,
+  memberAgentLevel,
   memberBelowManage,
+  publishMemberLevels,
   publishProjectScope,
   scopedAgent,
   viewOnlyAgent,
@@ -124,6 +126,26 @@ describe("the scope of an agent for a member", () => {
     expect(mainChatClosed("a2")).toBe(false);
     expect(mainChatReadable("a2")).toBe(true);
     expect(agentProjectScope("a1")).toMatchObject({ chatCount: 3, ownerName: "Anna", projectName: "Project p1" });
+  });
+
+  it("knows an agent that the server opens only for reading", () => {
+    const levels = new Map([
+      ["reader", "view"],
+      ["chat", "chat"],
+      ["all", "manage"],
+    ] as const);
+    const end = publishMemberLevels((id) => [...levels].find(([agentId]) => agentId === id)?.[1]);
+    expect(["reader", "chat", "all", "unknown", null].map((id) => viewOnlyAgent(id))).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(memberAgentLevel("all")).toBe("manage");
+    end();
+    expect(viewOnlyAgent("reader")).toBe(false);
+    expect(memberAgentLevel("all")).toBeUndefined();
   });
 
   it("stops the publication of an older source only", () => {

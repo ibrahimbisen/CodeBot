@@ -814,6 +814,7 @@ import type {
 import type {
   OpenTerminalInput,
   ResizeTerminalInput,
+  ShownTerminalInput,
   TerminalData,
   TerminalExit,
   TerminalSession,
@@ -2455,6 +2456,7 @@ export const IPC_ENDPOINTS = {
   terminal: {
     open: request<OpenTerminalInput, TerminalSession>()("terminal:open"),
     write: request<WriteTerminalInput, void>()("terminal:write"),
+    shown: request<ShownTerminalInput, void>()("terminal:shown"),
     resize: request<ResizeTerminalInput, void>()("terminal:resize"),
     kill: request<TerminalSessionRef, void>()("terminal:kill"),
     reset: request<undefined, void>()("terminal:reset"),

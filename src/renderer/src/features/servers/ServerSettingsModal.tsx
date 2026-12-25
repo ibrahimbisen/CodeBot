@@ -56,7 +56,7 @@ import {
   type SettingsPagePlacement,
 } from "@codebot/ui/features/settings/SettingsDialogShell";
 import { useText } from "@codebot/ui/text";
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { type ServerBrowserProfilesOptions, ServerBrowserProfilesPanel } from "../browser/ServerBrowserProfilesPanel";
 import type { CrmHost } from "../crm/crm-port";
@@ -95,11 +95,12 @@ import type { ServerMemoryLimitOptions } from "./ServerMemoryLimitSetting";
 import type { ServerMemoryReviewOptions } from "./ServerMemoryReviewSetting";
 import { createServerMemorySection } from "./ServerMemorySection";
 import { createServerOwnerTransferSection, type OwnerTransferCalls } from "./ServerOwnerTransferSection";
+import type { ServerPeerMessagesOptions } from "./ServerPeerMessagesSetting";
 import { type ServerPersonalityOptions, ServerPersonalitySetting } from "./ServerPersonalitySetting";
 import type { ServerProjectScaffoldOptions } from "./ServerProjectScaffoldSetting";
 import { createServerRolesSection, type ServerAgentAccessOptions } from "./ServerRolesSection";
 import { type ServerRoutineFeedOptions, ServerRoutineFeedPanel } from "./ServerRoutineFeedPanel";
-import { ServerSharingPanel } from "./ServerSharingPanel";
+import { type ServerSharingOptions, ServerSharingPanel } from "./ServerSharingPanel";
 import type { ServerSignalHomeOptions } from "./ServerSignalHomeSetting";
 import type { ServerSkillLearningOptions } from "./ServerSkillLearningSetting";
 import type { ServerTimezoneOptions } from "./ServerTimezoneSetting";
@@ -150,6 +151,9 @@ export interface ServerSettingsModalProps {
   hostTimezone?: ServerTimezoneOptions | undefined;
   hostVoiceModel?: ServerVoiceModelOptions | undefined;
   hostSignalHome?: ServerSignalHomeOptions | undefined;
+  peerMessages?: ServerPeerMessagesOptions | undefined;
+  computerChoiceShown?: boolean | undefined;
+  sharing?: ServerSharingOptions | undefined;
   hostTurnLimits?: ServerTurnLimitsOptions | undefined;
   hostPersonality?: ServerPersonalityOptions | undefined;
   hostMemoryLimit?: ServerMemoryLimitOptions | undefined;
@@ -304,8 +308,10 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
   const [providerDetail, setProviderDetail] = createSignal<ProviderSettingsDetail | null>(null);
   const [importDetail, setImportDetail] = createSignal<ServerImportDetail | null>(null);
   const [vaultDetail, setVaultDetail] = createSignal<SettingsCrumb | null>(null);
+  const [storageDetail, setStorageDetail] = createSignal<SettingsCrumb | null>(null);
   const crumbDetail = () => {
     if (section() === "vault") return vaultDetail();
+    if (section() === "storage") return storageDetail();
     if (section() === "import") return importDetail();
     if (section() === "roles") return roles.crumb();
     if (section() === "agents") return agents.crumb();
@@ -313,13 +319,13 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
   };
   const [busy, setBusy] = createSignal<string | null>(null);
   const [modalElement, setModalElement] = createSignal<HTMLElement | undefined>();
+  const [toastElement, setToastElement] = createSignal<HTMLElement | undefined>();
   const [toastHeight, setToastHeight] = createSignal(0);
   let syncedServerId = "";
 
   const local = () => props.server.kind === "local";
   const hostName = () => (local() ? undefined : props.server.name);
-  // Screen capture of this computer and the remote desktop viewer are macOS-only (src-tauri `remote_screen`).
-  const remoteDesktopSection = () => props.remoteDesktopSupported !== false && props.platform === "darwin";
+  const remoteDesktopSection = () => props.remoteDesktopSupported !== false && props.platform !== "linux";
   const configured = () => (local() ? Boolean(props.hostStatus?.configured) : true);
   const actionsAvailable = () => local() || props.server.state === "online";
   const hermesFolderPlace = (): HermesFolderPlace | undefined => {
@@ -541,15 +547,14 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
       element?.style.setProperty("--settings-modal-floating-space", `${height}px`);
     },
   );
-  function measureToast(element: HTMLElement): void {
-    const observer = new ResizeObserver(() => setToastHeight(element.offsetHeight));
+  createEffect(toastElement, (element) => {
+    if (!element) return;
+    const measure = () => setToastHeight(element.offsetHeight);
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
-    setToastHeight(element.offsetHeight);
-    onCleanup(() => {
-      observer.disconnect();
-      setToastHeight(0);
-    });
-  }
+    measure();
+    return () => observer.disconnect();
+  });
   const saveBarDocked = () => section() === "general" && general.identityDirty();
 
   createEffect(
@@ -678,7 +683,7 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
         floatingContent={
           <Show when={(props.loadError || linkProblem()) && (section() === "general" || section() === "members")}>
             <Alert
-              ref={measureToast}
+              ref={setToastElement}
               class="server-settings-error-toast"
               data-with-save-bar={saveBarDocked() ? "" : undefined}
               tone="danger"
@@ -836,7 +841,9 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
         <Show when={sharingAvailable()}>
           <Tabs.Content value="sharing" class="settings-modal-tab-panel server-settings-panel" data-tab="sharing">
             <ServerSharingPanel
+              options={props.sharing}
               serverId={props.server.id}
+              serverName={props.server.name}
               admin={sharingAdmin()}
               disabled={Boolean(busy())}
               menuMount={modalElement()}
@@ -872,7 +879,12 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
         <Show when={props.storage}>
           {(storage) => (
             <Tabs.Content value="storage" class="settings-modal-tab-panel server-settings-panel" data-tab="storage">
-              <ServerStoragePanel serverId={props.server.id} members={props.members} {...storage()} />
+              <ServerStoragePanel
+                serverId={props.server.id}
+                members={props.members}
+                onDetailChange={setStorageDetail}
+                {...storage()}
+              />
             </Tabs.Content>
           )}
         </Show>

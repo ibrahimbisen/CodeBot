@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use codebot_host_admin::access::{Change, Levels, SetFailure};
 use codebot_host_admin::project_shares::Scope;
 use codebot_team::auth::{TeamRole, can_administer_server};
 use codebot_team::error::HttpError;
@@ -40,6 +41,18 @@ pub trait TeamAgents: Send + Sync {
     fn has_access(&self) -> bool;
     /// `agentAccessLevel(access.levels(serverId), member, agentId)`.
     fn level(&self, member_id: &str, role: &str, agent_id: &str) -> String;
+    /// The app keeps the roles of the agents, so `agent-access-v1` is served.
+    fn keeps_roles(&self) -> bool {
+        false
+    }
+    /// `agentAccess.levels(serverId)`; `None` without a server id.
+    fn roles(&self) -> Option<Levels> {
+        None
+    }
+    /// `agentAccess.set(serverId, change, shown, existing, memberAuditName(member))`.
+    async fn set_roles(&self, _: Change, _shown: Vec<String>, _existing: Vec<String>, _actor: Value) -> Result<(), SetFailure> {
+        Err(SetFailure::Stale)
+    }
     /// `agentAccess.claimAgents(serverId, agentIds, memberId)`: a failure is logged, as in TS.
     fn claim(&self, _member_id: &str, _agent_ids: &[String]) {}
     /// Which chats of the agent the member reads (`effectiveAccess`). Only the answer `Scoped` changes what the host
@@ -105,7 +118,7 @@ pub struct AgentView {
     port: Option<Arc<dyn TeamAgents>>,
 }
 
-fn role_name(role: TeamRole) -> &'static str {
+pub(super) fn role_name(role: TeamRole) -> &'static str {
     match role {
         TeamRole::Owner => "owner",
         TeamRole::Admin => "admin",

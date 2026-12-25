@@ -1,4 +1,4 @@
-import type { StorageBreakdown, StorageCategory, StoredFileRow } from "@codebot/contracts/ipc";
+import type { AgentStorageRow, StorageBreakdown, StorageCategory, StoredFileRow } from "@codebot/contracts/ipc";
 import type { AppFormat, AppTextKey, AppTranslate } from "@codebot/i18n";
 import type { FileSort, FileTypeFilter } from "@codebot/team-client/stored-files";
 
@@ -70,6 +70,13 @@ export function storageGroupTotals(breakdown: readonly StorageBreakdown[], t: Ap
 
 export function storageTotal(breakdown: readonly StorageBreakdown[]): number {
   return breakdown.reduce((sum, entry) => sum + entry.bytes, 0);
+}
+
+export function shownStorageTotal(
+  breakdown: readonly StorageBreakdown[],
+  agents: readonly Pick<AgentStorageRow, "bytes">[],
+): number {
+  return breakdown.length > 0 ? storageTotal(breakdown) : agents.reduce((sum, row) => sum + row.bytes, 0);
 }
 
 export function storageBytes(breakdown: readonly StorageBreakdown[], category: StorageCategory): number {

@@ -183,7 +183,7 @@ export class HermesImportService {
             .createAgentProfile({
               name: profile.name,
               description: instructions?.description ?? "",
-              avatarSeed: `hermes-${profile.key}-${randomUUID()}`,
+              avatarSeed: `hermes-${profile.key.replaceAll("_", "-")}-${randomUUID()}`,
               avatarHue: null,
             })
             .pipe(Effect.mapError((error) => archiveFailure(error.cause))),
@@ -310,7 +310,7 @@ export class HermesImportService {
       warnings.push(
         sourceText("error.import.memoriesSkipped", {
           name: profile.name,
-          skipped: fresh.length - fitting.length,
+          count: fresh.length - fitting.length,
           limit: INPUT_LIMITS.agentMemoryText,
         }),
       );

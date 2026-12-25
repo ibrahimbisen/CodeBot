@@ -159,7 +159,7 @@ impl ClientFactory for Factory {
             lock(&self.scripts).push(Arc::clone(&script));
             script
         } else {
-            DriverFactory.create(provider, cli, request_timeout, context)?
+            DriverFactory::default().create(provider, cli, request_timeout, context)?
         };
         lock(&self.made).push((provider.to_string(), Arc::clone(&client)));
         Ok(client)

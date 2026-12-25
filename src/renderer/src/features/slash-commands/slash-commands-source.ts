@@ -4,7 +4,7 @@ import {
   type SlashCommandScreen,
   type SlashCommandsChanged,
 } from "@codebot/contracts/ipc";
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal } from "solid-js";
 import { openSlashScreen } from "./slash-screen-state";
 
 export interface SlashCommandTarget {
@@ -18,12 +18,17 @@ function slashCommandsAffect(change: SlashCommandsChanged, target: SlashCommandT
   return change.agentId === target.agentId && change.taskId === (target.taskId ?? null);
 }
 
-function createSlashCommands(target: () => SlashCommandTarget | undefined) {
+function createSlashCommands(chat: () => SlashCommandTarget | undefined) {
+  const target = createMemo(chat, {
+    equals: (left, right) =>
+      left?.agentId === right?.agentId && left?.taskId === right?.taskId && left?.serverId === right?.serverId,
+  });
   const [commands, setCommands] = createSignal<SlashCommandEntry[] | undefined>(undefined);
   let request = 0;
+  const api = window.codebot?.slashCommands;
   const load = (current: SlashCommandTarget) => {
     const own = ++request;
-    window.codebot.slashCommands
+    api
       .list(
         { agentId: current.agentId, ...(current.taskId === undefined ? {} : { taskId: current.taskId }) },
         current.serverId,
@@ -39,13 +44,13 @@ function createSlashCommands(target: () => SlashCommandTarget | undefined) {
   };
   createEffect(target, (current) => {
     request += 1;
-    if (!current) {
+    if (!current || !api) {
       setCommands(undefined);
       return undefined;
     }
     load(current);
     if (current.serverId !== LOCAL_SERVER_ID) return undefined;
-    return window.codebot.slashCommands.onChanged((change) => {
+    return api.onChanged((change) => {
       if (slashCommandsAffect(change, current)) load(current);
     });
   });

@@ -404,6 +404,14 @@ async fn without_a_backend_or_a_feed_the_status_is_unsupported() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_restart_does_not_wait_for_agents_that_do_not_answer() {
+    let asked = tokio::time::Instant::now();
+    assert!(answered_work(std::future::pending()).await.is_empty());
+    assert!(asked.elapsed() < WORK_ANSWER_LIMIT * 2);
+    assert_eq!(answered_work(async { vec!["agent-turn".to_owned()] }).await, ["agent-turn"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_first_check_runs_after_12_seconds_then_every_hour() {
     let rig = rig(manual());
     rig.updates.start(true);

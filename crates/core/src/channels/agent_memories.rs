@@ -4,7 +4,7 @@
 //!
 //! How to add a channel: `crates/tauri-shell/tools/tauri-ipc.md`, "How to add a channel".
 use super::{Context, Group};
-use crate::agent_groups::{AgentGroups, Folders, codebot_root};
+use crate::agent_groups::{AgentGroups, Folders};
 use codebot_bridge::server::{Call, Registry};
 use std::sync::Arc;
 
@@ -39,7 +39,7 @@ pub const GROUP: Group = Group {
 /// backup before an upgrade).
 pub(super) fn agent_data(context: &Context) -> Arc<AgentGroups> {
     context.shared(|context| {
-        let folders = Folders { db: Arc::clone(&context.db), shared_root: codebot_root().join("Shared") };
+        let folders = Folders { db: Arc::clone(&context.db), shared_root: super::agent::codebot_folder(context).join("Shared") };
         let groups = AgentGroups::new(folders, Some(Arc::clone(&context.preferences.agent_memory_limit)))
             .with_agent_events(Arc::clone(context.services.agent_events()))
             .with_services(context.services.clone());

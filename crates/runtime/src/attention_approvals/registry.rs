@@ -631,6 +631,12 @@ impl AttentionRegistry {
             .map(|i| str_of(&self.takeovers[i].1.request, "agentId").to_string())
     }
 
+    /// The agent and the turn of an open question card.
+    pub fn turn_for_prompt(&self, request_id: &Value) -> Option<(String, String)> {
+        let prompt = &self.prompts[self.prompt_index(request_id)?];
+        Some((prompt.agent_id.clone(), get_string(&prompt.params, "turnId")?.to_string()))
+    }
+
     pub fn thread_id_for_request(&self, request_id: &Value) -> Option<String> {
         if let Some(index) = self.prompt_index(request_id) {
             return Some(self.prompts[index].public_thread_id.clone());

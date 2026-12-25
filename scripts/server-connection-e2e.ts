@@ -15,7 +15,7 @@ import { api, Checks } from "./account-e2e-support";
 import { say, sleep } from "./chat-e2e-support";
 import { REPO, readRoutes, scanRoutes } from "./server-connection-e2e/routes";
 import { getRoutesFor, type RoleName, sweep } from "./server-connection-e2e/sweep";
-import { type AppHandle, type Person, until, World, waitForTurn } from "./server-connection-e2e/world";
+import { type AppHandle, NO_ANSWER, type Person, until, World, waitForTurn } from "./server-connection-e2e/world";
 
 const UNSERVED_FILE = join(import.meta.dirname, "server-connection-e2e", "routes.unserved.json");
 const long = process.argv.includes("--long");
@@ -121,7 +121,6 @@ const UNSERVED_SCREENS: Array<[string, string, boolean]> = [
   ["messaging", "hostGetWhatsAppLinkState", false],
   ["customAgents", "list", false],
   ["hostAdmin", "getAuditLog", false],
-  ["hostAdmin", "getAgentAccess", false],
   ["hostAdmin", "getMachineAlerts", false],
   ["hostAdmin", "getUpdateStatus", false],
   ["storage", "getMachineMetrics", false],
@@ -802,6 +801,75 @@ async function signOutAndIn(): Promise<void> {
   );
 }
 
+/** The agent service of the host stands still (it reads a pipe that nobody writes): the other computers hear it. */
+async function agentsThatStandStill(): Promise<void> {
+  const who = "Ann Admin";
+  await world.online(who);
+  const select = `async (id) => { await window.codebot.servers.select(id); return true; }`;
+  await world.client?.call(select, await remoteId());
+  const release = world.standStill(join(world.host.dir, "user-data"));
+  void world.host
+    .call(
+      `async () => window.codebot.agent.createAgent({ name: "Still", description: "Test", avatarSeed: "still", avatarHue: null, avatarColor: null, initialMessage: "hello", provider: "claude", model: "claude-haiku-5-5" }, "local")`,
+    )
+    .catch(() => undefined);
+  const silent = await world.readsAgents(who, NO_ANSWER, 60_000);
+  checks.add("the agents of the host stand still", silent.ok, silent.last);
+  const refused = await world.readsAgents(who, "Restart CodeBot", 180_000);
+  checks.add("the other computers get a refusal at once that names the restart", refused.ok, refused.last);
+  const people = await world.ask(who, "GET", "/v1/team/members");
+  checks.add("the people of the host still load", people.status === 200, people.status);
+  if (world.client) {
+    const seen = await until(
+      "the Mac client says it",
+      () => world.client?.call<string>(`async () => document.body.innerText`) ?? Promise.resolve(""),
+      (text) => text.includes("do not answer now"),
+      60_000,
+    ).catch(() => "");
+    await world.client
+      .call(`async () => window.__TAURI__.core.invoke("shell_test_snapshot", { name: "still-agents" })`)
+      .catch(() => undefined);
+    checks.add("the Mac client says that the agents do not answer", seen !== "");
+    const notes = await world.client.call<string[]>(
+      `async () => [...document.querySelectorAll("[data-sonner-toast]")].map((item) => item.innerText.trim())`,
+    );
+    checks.add("the Mac client shows each message one time", new Set(notes).size === notes.length, notes);
+  }
+  release();
+  const back = await world.readsAgents(who, "", 120_000);
+  checks.add("the agents answer again, and so does the host", back.ok, back.last);
+}
+
+/** The owner removes this computer from the account: it says so and stays off until somebody publishes it again. */
+async function removedFromTheAccount(): Promise<void> {
+  const status = () =>
+    world.host.call<{ phase: string; message: string | null }>(`async () => window.codebot.host.getStatus()`);
+  const listed = async () =>
+    JSON.stringify((await world.api("/v2/remote/hosts", world.owner.token)).body).includes(world.hostId);
+  await world.online("Ada Owner");
+  const gone = await api(world.service.origin, `/v2/remote/hosts/${world.hostId}/`, {
+    method: "DELETE",
+    token: world.owner.token,
+  });
+  checks.add("the owner removes the computer from the account", gone.status === 204, gone.status);
+  const started = Date.now();
+  const off = await until("the computer is off", status, (state) => state.phase === "idle", 120_000).catch(status);
+  checks.add(
+    "the removed computer is not published any more and says why",
+    off.phase === "idle" && (off.message ?? "").includes("was removed from your account"),
+    `${Date.now() - started} ms; ${JSON.stringify(off).slice(0, 300)}`,
+  );
+  await sleep(30_000);
+  checks.add("it does not publish itself again", !(await listed()) && (await status()).phase === "idle");
+  await world.host.call(`async () => { await window.codebot.host.start(); return true; }`);
+  const back = await until("the computer is online", status, (state) => state.phase === "online", 60_000).catch(status);
+  const answer = await world.connect("Ada Owner").then(
+    () => world.ask("Ada Owner", "GET", "/v1/agents"),
+    (error) => ({ status: 0, error: String(error) }),
+  );
+  checks.add("a new publication brings it back", (await listed()) && answer.status === 200, { back, answer });
+}
+
 async function soak(): Promise<void> {
   const who = "Ada Owner";
   await world.online(who);
@@ -841,8 +909,10 @@ try {
     ["agents", "an agent that another person asked", agentOfAnotherPerson],
     ["resilience", "the network, Signal, account service and host", resilience],
     ["afterwards", "the Mac client after the host restart", macClientAfterwards],
+    ["standstill", "agents that stand still", agentsThatStandStill],
     ["removal", "removal of a member", removal],
     ["account", "sign-out and sign-in of the Mac client", signOutAndIn],
+    ["gone", "the computer is removed from the account", removedFromTheAccount],
   ];
   if (long) scenarios.push(["soak", "soak", soak]);
   for (const [key, name, run] of scenarios)

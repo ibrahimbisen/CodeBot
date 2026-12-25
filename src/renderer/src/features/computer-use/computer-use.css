@@ -278,7 +278,7 @@
 }
 
 .computer-use-help-status.is-error {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .computer-use-drag-card {

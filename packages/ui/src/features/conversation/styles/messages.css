@@ -417,6 +417,9 @@
   --message-plain-success: var(--codebot-success);
   --message-plain-warning: var(--codebot-warning);
   --message-plain-danger: var(--codebot-danger);
+  --message-plain-success-text: var(--codebot-success-text);
+  --message-plain-warning-text: var(--codebot-warning-text);
+  --message-plain-danger-text: var(--codebot-danger-text);
 }
 
 :root .ui-bubble.message-bubble-colored.message-bubble-solid.message-bubble-solid-dark-text {
@@ -438,6 +441,9 @@
   --codebot-success: var(--message-solid-text);
   --codebot-warning: var(--message-solid-text);
   --codebot-danger: var(--message-solid-text);
+  --codebot-success-text: var(--message-solid-text);
+  --codebot-warning-text: var(--message-solid-text);
+  --codebot-danger-text: var(--message-solid-text);
   color: var(--message-solid-text);
 }
 
@@ -466,6 +472,9 @@
   --codebot-success: var(--message-plain-success);
   --codebot-warning: var(--message-plain-warning);
   --codebot-danger: var(--message-plain-danger);
+  --codebot-success-text: var(--message-plain-success-text);
+  --codebot-warning-text: var(--message-plain-warning-text);
+  --codebot-danger-text: var(--message-plain-danger-text);
   color: var(--codebot-text-primary);
 }
 
@@ -950,7 +959,9 @@
 
 .chat-action-marker-content {
   max-width: 100%;
-  gap: var(--codebot-space-1);
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 var(--codebot-space-1);
 }
 
 .chat-action-marker-summary {
@@ -1473,6 +1484,10 @@ button.chat-action-target:active,
   display: grid;
   min-width: 0;
   gap: 10px;
+}
+
+.ui-bubble-content > :is(.message-image-attachments, .image-gallery):not(:first-child) {
+  margin-top: var(--codebot-space-2);
 }
 
 .media-generation-stage {

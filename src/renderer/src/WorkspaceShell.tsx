@@ -18,9 +18,11 @@ import { useChannels } from "./features/channels/channels-context";
 import { GuestChatPane } from "./features/channels/GuestChatPane";
 import { useGuestChats } from "./features/channels/guest-chats-context";
 import { WorkspaceChannelConversation } from "./features/channels/WorkspaceChannelConversation";
+import { followComputerUpdates } from "./features/computers/computer-update";
 import { ConnectorsProvider } from "./features/connectors/connectors-context";
 import { useConversation } from "./features/conversation/conversation-context";
 import { useDirectMessages } from "./features/conversation/direct-messages-context";
+import { createMemberLevels, desktopMemberLevels } from "./features/conversation/message-delete-access";
 import { WorkspaceConversation } from "./features/conversation/WorkspaceConversation";
 import { WorkspaceDirectConversation } from "./features/conversation/WorkspaceDirectConversation";
 import { useCustomAgentUsagePolling } from "./features/custom-agents/custom-agent-usage-polling";
@@ -94,6 +96,7 @@ export function WorkspaceShell(props: {
     serversLoadFailed,
     refreshServers,
   } = useServers();
+  createMemberLevels(desktopMemberLevels(activeServer));
   const { remoteDesktopWorkspaceVisible } = useRemoteDesktop();
   const agentDockPlacement = useAgentDockPlacement();
   const windowAgentDock = () => agentDockPlacement() === "window" && activeServer() !== undefined;
@@ -282,6 +285,7 @@ export function WorkspaceShell(props: {
     if (serversLoaded() && scope.connection.synced) workspaceShownOnce = true;
   });
   if (!chatWindow) {
+    createEffect(servers, (list) => followComputerUpdates(list));
     onCleanup(showWorkspaceForHiddenReload());
     onCleanup(holdHiddenReload("workspace", () => connectionShown() || loadingCover()));
   }

@@ -154,6 +154,7 @@ export function AgentRoutinesSettings(props: AgentRoutinesSettingsProps) {
   );
   const [draft, setDraft] = createSignal<RoutineDraft | null>(null);
   const [runs, setRuns] = createSignal<RoutineRunFields[]>([]);
+  const [runsLoading, setRunsLoading] = createSignal(false);
   const [resultOptions, setResultOptions] = createSignal<RoutineResultConnectionOption[]>([]);
   const [savedDestination, setSavedDestination] = createSignal<RoutineResultDestination | null>(null);
   const [deliveries, setDeliveries] = createSignal<RoutineResultDelivery[]>([]);
@@ -203,9 +204,14 @@ export function AgentRoutinesSettings(props: AgentRoutinesSettingsProps) {
 
   async function loadRuns(routineId: string): Promise<void> {
     try {
-      setRuns(await props.port.listRuns(routineId, 10));
+      const next = await props.port.listRuns(routineId, 10);
+      if (draft()?.id !== routineId) return;
+      setRuns(next);
+      setRunsLoading(false);
     } catch (caught) {
+      if (draft()?.id !== routineId) return;
       setError(errorMessage(caught, t("routine.settings.loadRunsFailed")));
+      setRunsLoading(false);
     }
   }
 
@@ -360,6 +366,10 @@ export function AgentRoutinesSettings(props: AgentRoutinesSettingsProps) {
   }
 
   function openRoutine(routine: RoutineEditorRecord): void {
+    if (draft()?.id !== routine.id) {
+      setRuns([]);
+      setRunsLoading(true);
+    }
     draftBase = routine;
     setConfirmDelete(false);
     setError(null);
@@ -388,6 +398,7 @@ export function AgentRoutinesSettings(props: AgentRoutinesSettingsProps) {
     draftBase = null;
     setConfirmDelete(false);
     setRuns([]);
+    setRunsLoading(false);
     setError(null);
     draftRevision = 0;
     setDirty(false);
@@ -1176,6 +1187,7 @@ export function AgentRoutinesSettings(props: AgentRoutinesSettingsProps) {
 
               <RoutineRunHistory
                 runs={runs()}
+                loading={runsLoading()}
                 onOpenRun={props.onOpenRun ? requestOpenRun : undefined}
                 activity={webhookActivity()}
                 deliveries={deliveryHistory()}

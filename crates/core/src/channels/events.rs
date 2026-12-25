@@ -14,7 +14,7 @@ use serde_json::Value;
 use codebot_bridge::server::{Call, Registry};
 use codebot_host::error::HostError;
 use codebot_host::events::ports::{DbWebhookRoutes, SecretCipher, WorkflowWebhooks};
-use codebot_host::events::{EventsApp, EventsParts, account_principal};
+use codebot_host::events::{EventsApp, EventsParts, account_principal, server_principal};
 use codebot_services::Cipher;
 use codebot_services::secret_cipher::AppCipher;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -102,7 +102,10 @@ pub(super) fn app_events(context: &Context) -> Arc<EventsApp> {
             cipher: Arc::new(AppSecretCipher(Mutex::new(context.cipher(SECRET_STORAGE_UNAVAILABLE)))),
             ingress: super::messaging::webhook_ingress(context),
             workflows: Some(Arc::new(HostWorkflows(context.clone()))),
-            principal: account_principal(&context.services),
+            principal: match context.local_server_child {
+                Some(_) => server_principal(&context.services),
+                None => account_principal(&context.services),
+            },
         });
         events.bind();
         host.attach_events(Arc::clone(&events));

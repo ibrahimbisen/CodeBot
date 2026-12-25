@@ -6,11 +6,13 @@
 //!    3 s): found = used; "item not found" (exit 44) falls through; any other failure = no sign-in;
 //! 4. the file `<config dir>/.credentials.json`.
 //!
-//! The Keychain is behind [`CredentialStore`]; tests use a fake and never touch the real one. TS has no caller of
-//! this function today, so the Rust probe does not call it either (`account/read` asks the CLI).
-#![allow(dead_code)]
+//! The check of the account asks here before it starts the CLI ([`super::probe`]): `claude auth status` can refresh the
+//! sign-in and end before it saved the new one, and then the next Claude process signs the user out. The Keychain is
+//! behind [`CredentialStore`]; tests use a fake, and a process without the permission of
+//! `codebot_os::system_key_store` finds nothing in the real one.
 
 use crate::lock::Platform;
+use codebot_os::system_key_store::system_key_store_allowed;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -63,14 +65,17 @@ pub trait CredentialStore: Send + Sync {
     fn windows_credential(&self, service: &str) -> Option<String>;
 }
 
-/// The real store: the macOS Keychain through `/usr/bin/security`. The Windows Credential Manager read is not wired
-/// (a miss: the file is read next, as in TS when the read throws).
+/// The stores of this computer: the macOS Keychain through `/usr/bin/security`, the program that made the item (another
+/// program would ask the user), and the Windows Credential Manager.
 pub struct SystemCredentialStore;
 
 impl CredentialStore for SystemCredentialStore {
     fn macos_keychain(&self, service: &str, account: &str) -> KeychainRead {
         use std::process::{Command, Stdio};
         use std::time::{Duration, Instant};
+        if !system_key_store_allowed() {
+            return KeychainRead::NotFound;
+        }
         let Ok(mut child) = Command::new("/usr/bin/security")
             .args(["find-generic-password", "-a", account, "-w", "-s", service])
             .stdin(Stdio::null())
@@ -106,7 +111,28 @@ impl CredentialStore for SystemCredentialStore {
         }
     }
 
+    #[cfg(windows)]
+    fn windows_credential(&self, service: &str) -> Option<String> {
+        codebot_os::secrets::credential_manager_text(service, |target| {
+            codebot_os::windows::credential_read(target).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        })
+    }
+
+    #[cfg(not(windows))]
     fn windows_credential(&self, _service: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `userInfo().username`, for the account of the Keychain item.
+pub fn os_user() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        use nix::unistd::{Uid, User};
+        User::from_uid(Uid::effective()).ok().flatten().map(|user| user.name)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
         None
     }
 }

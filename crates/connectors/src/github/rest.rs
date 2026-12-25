@@ -26,7 +26,7 @@ const FILE_TRANSFER_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 const BODY_LIMIT: usize = 65_536;
 const FILES_SECTION_LIMIT: usize = BODY_LIMIT / 2;
 const FILE_NAME_LIMIT: usize = 100;
-const FILES_COMMIT_MESSAGE: &str = "Add files for an CodeBot workflow output [skip ci]";
+const FILES_COMMIT_MESSAGE: &str = "Add files for a CodeBot workflow output [skip ci]";
 const CDN_HOSTS: [&str; 2] = ["cdn.discordapp.com", "media.discordapp.net"];
 
 /// Why a call failed (`WorkflowGitHubApiFailure.code`); `detail` is GitHub's own message of an `invalid` answer.

@@ -10,7 +10,7 @@ use codebot_app_services::host::SharedChat;
 use codebot_runtime::attention_approvals::registry::SurfacedUiBlock;
 use codebot_runtime::conversation_runtime::ConversationRuntime;
 use codebot_runtime::tool_catalog::Gate;
-use codebot_runtime::tools::ToolError;
+use codebot_runtime::tools::{ToolError, tool_failure};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -68,6 +68,18 @@ impl HostEnv {
     }
 }
 
+/// The call of a board tool with the files that the limits of its agent allow; every other call as it is.
+fn board_call(host: &AgentHost, agent_id: Option<&str>, params: &Value) -> Result<Value, String> {
+    let mut params = params.clone();
+    let board = params.get("tool").and_then(Value::as_str).is_some_and(|tool| tool.starts_with("velm_"));
+    if let (true, Some(agent_id), Some(arguments)) = (board, agent_id, params.get_mut("arguments"))
+        && let Some(limits) = super::limits::of(host, agent_id)?
+    {
+        limits.check_board_files(arguments)?;
+    }
+    Ok(params)
+}
+
 /// A failure of the attention registry: the text of what the TS threw.
 fn thrown(message: String) -> ToolError {
     ToolError::Failed(message)
@@ -116,6 +128,10 @@ impl ToolEnv for HostEnv {
 
     fn member_tool_check(&self, agent_id: &str, params: &Value) -> Res<Value> {
         super::member_tools::check(self, agent_id, params)
+    }
+
+    fn sent_files<'a>(&'a self, agent_id: &'a str, paths: Vec<String>) -> Fut<'a, Vec<String>> {
+        Box::pin(async move { super::attachments::sent_files(&self.host, agent_id, paths).await.map_err(ToolError::Failed) })
     }
 
     fn browser_allowed(&self) -> bool {
@@ -829,6 +845,7 @@ impl ToolEnv for HostEnv {
                     super::profile::handle(self, request, params, sender, tool).await
                 }
                 Some(tool) if super::projects::is_project_tool(tool) => super::projects::handle(self, request, params, sender).await,
+                Some(tool) if super::dev_server_tools::owns(tool) => super::dev_server_tools::handle(self, request, params, sender).await,
                 Some("attach_files_to_response") => {
                     let args = params.get("arguments").cloned().unwrap_or(Value::Null);
                     let paths: Vec<String> = args
@@ -866,12 +883,8 @@ impl ToolEnv for HostEnv {
                 Some("set_commit_co_author") => super::owner_settings::set_commit_co_author(self, request, params, sender).await,
                 Some("set_browser_profile") => super::owner_settings::set_browser_profile(self, request, params, sender).await,
                 Some("html_preview") => super::html_preview::handle(self, params).await,
-                Some("list_library_folders") => {
-                    Ok(super::library::list(self, sender, params.get("arguments").unwrap_or(&Value::Null)).await)
-                }
-                Some("organize_library") => {
-                    Ok(super::library::organize(self, sender, params.get("arguments").unwrap_or(&Value::Null)).await)
-                }
+                Some("list_library_folders") => super::library::list(self, sender, params.get("arguments")).await,
+                Some("organize_library") => super::library::organize(self, sender, params.get("arguments")).await,
                 Some(tool) if super::names::WORKFLOW_TOOL_NAMES.contains(&tool) => super::workflows::handle(self, request, params, sender).await,
                 Some(super::names::WORKFLOW_ANSWER_TOOL) => super::workflows::answer(self, params, sender).await,
                 Some(tool) if super::names::CRM_TOOL_NAMES.contains(&tool) => super::crm::handle(self, params, sender).await,
@@ -917,6 +930,10 @@ impl ToolEnv for HostEnv {
             let id = format!("tool-{}", SEQ.fetch_add(1, Ordering::Relaxed) + 1);
             let thread_id = params.get("threadId").and_then(Value::as_str).unwrap_or_default();
             let agent_id = self.agent_for_thread(thread_id)?;
+            let params = match board_call(&self.host, agent_id.as_deref(), params) {
+                Ok(params) => params,
+                Err(refused) => return Ok(RustOutcome::Answer { answer: tool_failure(&refused), remembered: Vec::new() }),
+            };
             let gate = self.gate();
             let features: serde_json::Map<String, Value> =
                 gate.features.iter().map(|(name, on)| (name.clone(), Value::Bool(*on))).collect();

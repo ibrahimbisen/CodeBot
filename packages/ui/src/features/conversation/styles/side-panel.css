@@ -428,7 +428,7 @@
   display: none;
 }
 
-.side-panel-maximized > :is(.conversation-header, .conversation-scroll, .composer-wrap) {
+.side-panel-maximized > :is(.conversation-header, .conversation-scroll, .composer-wrap, .chat-search) {
   visibility: hidden;
 }
 
@@ -454,6 +454,10 @@
 
 .side-panel-docked .file-preview-header > h2 {
   visibility: hidden;
+}
+
+.side-panel-docked .file-preview-content {
+  background: transparent;
 }
 
 .side-panel-docked > .file-preview-panel.t-panel-slide {

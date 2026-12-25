@@ -3,6 +3,7 @@ import { onCleanup } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import AgentSettingsPanel from "../src/features/conversation/AgentSettingsPanel";
+import { StoryAppProviders } from "./conversation-story-support";
 import {
   STORY_AGENT,
   STORY_AGENT_STATUS,
@@ -27,25 +28,27 @@ function SharedTablesStory(props: { tables: SharedTable[] }) {
 
   return (
     <main class="agent-memories-story-stage">
-      <AgentSettingsPanel
-        onOpenUsage={fn()}
-        agent={storyAgent}
-        agents={STORY_AGENTS}
-        runtimeSettings={storyRuntimeSettings(storyAgent)}
-        agentStatus={STORY_AGENT_STATUS}
-        modelOptions={STORY_MODELS}
-        working={false}
-        maxWidth={() => 640}
-        onClose={fn()}
-        onWidthChange={fn()}
-        onUpdateAgent={async (agentId, updates) => {
-          await mock.api.agent.updateAgent({ agentId, ...updates });
-        }}
-        onUpdateRuntimeSettings={async () => true}
-        onSetAgentAvatar={async (agentId, image) => {
-          await mock.api.agent.setAvatar({ agentId, image });
-        }}
-      />
+      <StoryAppProviders>
+        <AgentSettingsPanel
+          onOpenUsage={fn()}
+          agent={storyAgent}
+          agents={STORY_AGENTS}
+          runtimeSettings={storyRuntimeSettings(storyAgent)}
+          agentStatus={STORY_AGENT_STATUS}
+          modelOptions={STORY_MODELS}
+          working={false}
+          maxWidth={() => 640}
+          onClose={fn()}
+          onWidthChange={fn()}
+          onUpdateAgent={async (agentId, updates) => {
+            await mock.api.agent.updateAgent({ agentId, ...updates });
+          }}
+          onUpdateRuntimeSettings={async () => true}
+          onSetAgentAvatar={async (agentId, image) => {
+            await mock.api.agent.setAvatar({ agentId, image });
+          }}
+        />
+      </StoryAppProviders>
     </main>
   );
 }

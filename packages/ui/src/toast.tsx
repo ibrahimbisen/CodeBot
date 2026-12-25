@@ -25,6 +25,9 @@ export type ExternalToast = SonnerExternalToast & {
 };
 const reports = new Map<string | number, NotificationMetadata>();
 const shown = new Set<string | number>();
+const SAME_MOMENT_MS = 1_000;
+const PLAIN_MESSAGE_LIMIT = 100;
+const plainMessages = new Map<string, { id: string | number; at: number }>();
 let promiseId = 0;
 function rememberReport(id: string | number, report: NotificationMetadata): void {
   reports.set(id, report);
@@ -34,23 +37,50 @@ function rememberReport(id: string | number, report: NotificationMetadata): void
     reports.delete(oldest.value);
   }
 }
+function plainMessageKey(
+  kind: "error" | "warning",
+  message: Parameters<typeof sonnerToast>[0],
+  data: SonnerExternalToast,
+  reference: string | null,
+): string | undefined {
+  const { id, action, cancel, onDismiss, onAutoClose, description } = data;
+  if (id !== undefined || action || cancel || onDismiss || onAutoClose || typeof message !== "string") return undefined;
+  if (description !== undefined && typeof description !== "string") return undefined;
+  return JSON.stringify([kind, message, description ?? null, reference]);
+}
+function openMessage(key: string): { id: string | number; at: number } | undefined {
+  const last = plainMessages.get(key);
+  return last && sonnerToast.getToasts().some((item) => item.id === last.id) ? last : undefined;
+}
+function rememberMessage(key: string, id: string | number): void {
+  plainMessages.delete(key);
+  plainMessages.set(key, { id, at: Date.now() });
+  if (plainMessages.size <= PLAIN_MESSAGE_LIMIT) return;
+  const oldest = plainMessages.keys().next();
+  if (!oldest.done) plainMessages.delete(oldest.value);
+}
 function outcomeToast(kind: "error" | "warning") {
   return (message: Parameters<typeof sonnerToast>[0], options?: ExternalToast) => {
     const { report, error, fallback, ...data } = options ?? {};
-    if (error !== undefined) data.description = withReference(error, data.description, fallback);
+    const reference = error === undefined ? null : errorReference(error);
+    if (error !== undefined && fallback !== undefined) data.description ??= currentText().errorMessage(error, fallback);
+    const key = plainMessageKey(kind, message, data, reference);
+    const open = key === undefined ? undefined : openMessage(key);
+    if (open) {
+      if (document.hidden || Date.now() - open.at < SAME_MOMENT_MS) return open.id;
+      sonnerToast.dismiss(open.id);
+    }
+    if (reference) data.description = withReference(reference, data.description);
     const id = sonnerToast[kind](message, data);
+    if (key !== undefined) rememberMessage(key, id);
     if (report) rememberReport(id, report);
     return id;
   };
 }
 function withReference(
-  error: unknown,
-  description: SonnerExternalToast["description"],
-  fallback: string | undefined,
+  reference: string,
+  text: SonnerExternalToast["description"],
 ): SonnerExternalToast["description"] {
-  const reference = errorReference(error);
-  const text = description ?? (fallback === undefined ? undefined : currentText().errorMessage(error, fallback));
-  if (!reference) return text;
   return () => (
     <>
       {typeof text === "function" ? text() : text}

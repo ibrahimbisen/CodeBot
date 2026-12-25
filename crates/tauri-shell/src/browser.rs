@@ -783,8 +783,9 @@ pub fn detached_window_bounds(saved: Option<Bounds>, main: Bounds, areas: &[Boun
 
 /// Starts the browser service of the app (the browser itself starts with the first tab).
 pub fn start(app: &AppHandle, user_data: PathBuf) {
+    let downloads = codebot_core::agent_groups::codebot_root(&user_data, crate::features::packaged()).join("Downloads");
     let mut config = AppConfig::new(user_data);
-    config.downloads_root = Some(codebot_core::agent_groups::codebot_root().join("Downloads"));
+    config.downloads_root = Some(downloads);
     let browser = Arc::new(Browser {
         shared: Arc::new(Shared {
             app: app.clone(),

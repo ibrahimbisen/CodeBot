@@ -151,7 +151,7 @@ export function WorkflowAddMenu(props: {
     <DropdownMenu.Root placement="top" gutter={8} getAnchorRect={props.getAnchorRect} modal={false}>
       <DropdownMenu.Trigger class={`${buttonVariants({ size: "sm" })} wfn-hud-button wfn-hud-add-button`}>
         <Plus aria-hidden="true" />
-        {t("workflow.canvas.add.node")}
+        <span class="wfn-hud-wide">{t("workflow.canvas.add.node")}</span>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <PickerActions

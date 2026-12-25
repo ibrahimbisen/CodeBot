@@ -23,6 +23,7 @@
 //! Answers go through the same codecs as `#json` (the side route codec, else `teamHttpCodec(protocol)`), with a
 //! trailing newline and the headers of `#handle`.
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use codebot_team::auth::{MSG_AUTHENTICATION_REQUIRED, TeamRole, bearer_token};
@@ -69,6 +70,9 @@ const WEBSOCKET_PROTOCOL: &str = "codebot-team-v1";
 const TEST_LEGACY_PROTOCOLS: [&str; 2] = ["codebot-events-snapshot", "codebot-events"];
 const EVENTS_ROUTE: &str = "/v1/events";
 const REMOTE_DESKTOP_UPGRADE_ROUTE: &str = "/v1/remote-desktop";
+/// The route groups that answer when the agent service does not, with the restart that ends its silence.
+const ROUTES_WITHOUT_AGENTS: [&str; 5] =
+    ["/v1/admin/host/", "/v1/host/", "/v1/client/", "/v1/live-activity/", "/v1/push-notifications/"];
 
 /// `DIRECT_MESSAGES_CAPABILITY` (served when the host has the chat store).
 pub const DIRECT_MESSAGES_CAPABILITY: &str = "direct-messages";
@@ -145,6 +149,8 @@ struct Inner {
     /// The services of the route groups (`options.vault`, ...).
     routes: RouteServices,
     guests: Option<Arc<GuestGate>>,
+    /// The agent service gives no answer ([`LoopbackTeamApi::set_agents_silent`]).
+    agents_silent: AtomicBool,
 }
 
 #[derive(Default)]
@@ -204,6 +210,7 @@ impl LoopbackTeamApi {
                 host_restart: Mutex::default(),
                 routes: RouteServices::default(),
                 guests,
+                agents_silent: AtomicBool::new(false),
             }),
             server: tokio::sync::Mutex::new(None),
             port: Mutex::new(None),
@@ -215,6 +222,11 @@ impl LoopbackTeamApi {
     /// An event of the agent service (`agents.on("event", (event, memberId) => ...)`): to the event sockets.
     pub fn agent_event(&self, event: &Value, member_id: Option<&str>) {
         self.inner.broadcast_agent_event(event, member_id);
+    }
+
+    /// `liveVoice.subscribe((event, memberId) => ...)`: an event of a voice call, to the member who started it.
+    pub fn live_voice_event(&self, event: &Value, member_id: Option<&str>) {
+        self.inner.send_live_voice(event, member_id);
     }
 
     pub fn attach(&self, host: &Arc<HostService>) {
@@ -249,6 +261,12 @@ impl LoopbackTeamApi {
         self.inner.announce_host_restart(state, version);
     }
 
+    /// Whether the agent service of this computer stands still. Then the routes that need it refuse at once, because a
+    /// request that never ends shows as endless loading on the other computers.
+    pub fn set_agents_silent(&self, silent: bool) {
+        self.inner.agents_silent.store(silent, Ordering::SeqCst);
+    }
+
     pub fn install_routes(&self, install: impl FnOnce(&RouteServices)) {
         let inner = Arc::downgrade(&self.inner);
         self.inner.routes.set_events(Arc::new(move |target, event| {
@@ -261,6 +279,11 @@ impl LoopbackTeamApi {
             inner.upgrade().is_some_and(|inner| {
                 inner.events.send_to_session(member_id, session_id, crate::api_routes::client_browser::CAPABILITY, &codebot_team::js::stringify(event))
             })
+        });
+        let inner = Arc::downgrade(&self.inner);
+        self.inner.routes.live_voice().set_connected(move |member_id, session_id| {
+            let capability = crate::api_routes::live_voice::CAPABILITY;
+            inner.upgrade().is_some_and(|inner| inner.events.has_session(member_id, session_id, capability))
         });
         install(&self.inner.routes);
         self.inner.refresh_front_config();
@@ -991,6 +1014,7 @@ impl Inner {
             target: request.target.clone(),
             headers: request.headers.clone(),
             body: Some(body_of(request)),
+            too_large: request.body.is_none(),
             remote_address: request.remote_address.clone(),
             presence: None,
             session: None,
@@ -1028,6 +1052,7 @@ impl Inner {
             target: request.target.clone(),
             headers: request.headers.clone(),
             body: None,
+            too_large: request.body.is_none(),
             remote_address: request.remote_address.clone(),
             presence: None,
             session: None,
@@ -1198,6 +1223,9 @@ impl Inner {
             && let Some(answer) = self.remote_screen_routes(request, &path, protocol, member, &session.session_id).await?
         {
             return Ok(answer);
+        }
+        if self.agents_silent.load(Ordering::SeqCst) && !ROUTES_WITHOUT_AGENTS.iter().any(|group| path.starts_with(group)) {
+            return Err(HttpError::new(503, text("error.host.agentsSilent")));
         }
         if let Some(answer) = self.routes.route(&self.front, request, &path, &query, member, Some(session.session_id.as_str())).await? {
             return Ok(answer.into());
@@ -1545,7 +1573,10 @@ fn encode(route: &RouteInfo, status: u16, value: &Value) -> HttpResponse {
     // A value the codec refuses is a failed request (`#json` throws inside the catch of `#handle`).
     let (status, body) = match encoded {
         Some(body) => (status, body),
-        None => (500, codebot_team::js::stringify(&json!({ "error": text("error.team.requestFailed") }))),
+        None => {
+            tracing::error!(method = %route.method, path = %route.path, "The answer of a Team API route has a wrong shape");
+            (500, codebot_team::js::stringify(&json!({ "error": text("error.team.requestFailed") })))
+        }
     };
     let mut headers = base_headers();
     headers.push(("content-type".into(), "application/json; charset=utf-8".into()));

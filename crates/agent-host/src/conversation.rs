@@ -52,7 +52,8 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
 
 /// `ConversationReader.read(agentId)`: the stored conversation of the agent's own thread; while a turn runs, merged
 /// with the live snapshot (`mergeConversationSnapshots`). The mailbox messages are synced into it, and it becomes the
-/// live snapshot (`setSnapshot`).
+/// live snapshot (`setSnapshot`). An engine may have changed the live snapshot and not saved it yet: such a snapshot is
+/// merged too, and it stays as it is.
 pub fn read(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<Value> {
     let store = host.store()?;
     let agent = store.existing(agent_id)?;
@@ -61,7 +62,15 @@ pub fn read(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<Value> {
     let persisted = store
         .database()
         .with(|db| conversation_queries::read_conversation(db.connection(), agent_id, thread_id.as_deref()))?;
-    let live = host.conversation().with(host, |runtime| runtime.snapshot(agent_id)).and_then(|live| live).map_err(AgentError::new)?;
+    let (live, unsaved) = host
+        .conversation()
+        .with(host, |runtime| {
+            let live = runtime.snapshot(agent_id)?;
+            let own = live.as_ref().is_some_and(|live| live.get("threadId").and_then(Value::as_str) == thread_id.as_deref());
+            Ok::<_, String>((live, runtime.unsaved(agent_id).filter(|_| own)))
+        })
+        .and_then(|read| read)
+        .map_err(AgentError::new)?;
     if std::env::var_os("CODEBOT_PORT_TRACE").is_some() {
         let count = |snapshot: &Value| snapshot.get("messages").and_then(Value::as_array).map_or(0, Vec::len);
         eprintln!(
@@ -71,14 +80,17 @@ pub fn read(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<Value> {
             live.as_ref().map(|live| (live["activeTurnId"].clone(), count(live), live["threadId"].clone()))
         );
     }
-    let mut snapshot = match live {
-        Some(live) if codebot_runtime::snapshot_cache::active_turn_id(&live).is_some() => {
-            merge_conversation_snapshots(&persisted, &live)
+    let mut snapshot = persisted;
+    if let Some(live) = live.filter(|live| unsaved.is_some() || codebot_runtime::snapshot_cache::active_turn_id(live).is_some()) {
+        if let (Some(removed), Some(messages)) = (&unsaved, snapshot.get_mut("messages").and_then(Value::as_array_mut)) {
+            messages.retain(|message| !message.get("id").and_then(Value::as_str).is_some_and(|id| removed.iter().any(|gone| gone == id)));
         }
-        _ => persisted,
-    };
+        snapshot = merge_conversation_snapshots(&snapshot, &live);
+    }
     crate::mailbox::sync::sync_mailbox_messages(host, &mut snapshot);
-    host.conversation().with(host, |runtime| runtime.set_snapshot(agent_id, &snapshot)).map_err(AgentError::new)?;
+    if unsaved.is_none() {
+        host.conversation().with(host, |runtime| runtime.set_snapshot(agent_id, &snapshot)).map_err(AgentError::new)?;
+    }
     Ok(snapshot)
 }
 
@@ -546,6 +558,27 @@ pub fn append_side_thread_system_message(
         .map_err(AgentError::new)
 }
 
+/// The engine that starts a turn can write that the turn runs after the turn engine ended it. These turns are over, so no
+/// chat shows them as its active turn any more, and the queue that waited for them goes on.
+pub(crate) fn leave_ended_turns(host: &Arc<AgentHost>, ended: &[String]) {
+    let left = host.conversation().with(host, |runtime| -> Result<Vec<String>, String> {
+        let mut agents = Vec::new();
+        for target in runtime.targets_with_turn(ended) {
+            let agent = runtime.edit_snapshot(&target, |live| {
+                live["activeTurnId"] = Value::Null;
+                live["agentId"].as_str().map(str::to_string)
+            });
+            agents.extend(agent.flatten());
+            runtime.emit_conversation(&target, None, None)?;
+        }
+        Ok(agents)
+    });
+    match left.and_then(|left| left) {
+        Ok(agents) => agents.iter().for_each(|agent| host.schedule_drain(agent)),
+        Err(error) => tracing::warn!(%error, "A chat still shows a turn that is over."),
+    }
+}
+
 /// The text when the host has stopped.
 const STOPPED: &str = "The agent service has stopped.";
 
@@ -609,5 +642,9 @@ impl LiveSnapshots for HostLiveSnapshots {
         })
         .ok()
         .flatten()
+    }
+
+    fn is_over(&self, turn_id: &str) -> bool {
+        self.0.upgrade().is_some_and(|host| host.turns().is_over(turn_id))
     }
 }

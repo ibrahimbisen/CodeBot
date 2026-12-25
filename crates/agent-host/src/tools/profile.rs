@@ -590,6 +590,12 @@ async fn read_agent(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
         }
     }
     out.insert("notifications".into(), agent.get("notifications").cloned().unwrap_or(Value::Null));
+    if host.member_of_agent(sender).is_none()
+        && let Some((profile, names)) = super::owner_settings::browser_profile_view(host, &agent).await
+    {
+        out.insert("browserProfile".into(), profile);
+        out.insert("browserProfileNames".into(), Value::Array(names));
+    }
     match skills {
         Ok(skills) => {
             let listed: Vec<Value> = skills
@@ -638,13 +644,14 @@ async fn read_agent(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
     Ok(tool_text(&env.redact_text(&Value::Object(out).to_string())))
 }
 
-/// `loadAvatarFile(path, workspacePath)`: `(mimeType, bytes)`.
-pub(super) fn load_avatar(path: &str, workspace: &str) -> Fail<(String, Vec<u8>)> {
+/// `loadAvatarFile(path, workspacePath)`: `(mimeType, bytes)`. `agent_id` is the agent that names the file.
+pub(super) fn load_avatar(host: &AgentHost, agent_id: &str, path: &str, workspace: &str) -> Fail<(String, Vec<u8>)> {
     let full = std::path::Path::new(workspace).join(path);
     let metadata = std::fs::metadata(&full).map_err(|_| "CodeBot could not open the avatar file. Use an existing local image path.".to_string())?;
     if !metadata.is_file() {
         return Err("The avatar path must refer to a regular file.".into());
     }
+    let full = super::limits::readable(host, agent_id, &full.display().to_string())?;
     if metadata.len() > AVATAR_STORED_BYTES as u64 {
         return Err(SIZE_ERROR.into());
     }
@@ -655,11 +662,14 @@ pub(super) fn load_avatar(path: &str, workspace: &str) -> Fail<(String, Vec<u8>)
     let Some(mime) = AVATAR_MIME_TYPES.iter().find(|mime| is_valid_avatar_image(mime, &bytes)) else {
         return Err(if bytes.starts_with(b"GIF8") { GIF_ERROR } else { "Choose a valid PNG, JPEG, or WebP avatar image." }.into());
     };
-    if *mime == "image/webp" {
+    let drawable = if *mime == "image/webp" {
         let declared = bytes.get(4..8).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-        if bytes.len() < 8 + declared {
-            return Err(DAMAGED_ERROR.into());
-        }
+        bytes.len() >= 8 + declared
+    } else {
+        image::load_from_memory(&bytes).is_ok()
+    };
+    if !drawable {
+        return Err(DAMAGED_ERROR.into());
     }
     Ok(((*mime).to_string(), bytes))
 }
@@ -726,7 +736,7 @@ async fn update_profile(env: &HostEnv, params: &Value, sender: &str) -> Res<Valu
         Some(request) => Some(requested_backup_models(&hooks, &agent_id, request, &own).map_err(err)?),
     };
     let image = match s(&args, "avatarPath") {
-        Some(path) => Some(load_avatar(path, s(&sender_agent, "workspacePath").unwrap_or_default()).map_err(err)?),
+        Some(path) => Some(load_avatar(env.host(), sender, path, s(&sender_agent, "workspacePath").unwrap_or_default()).map_err(err)?),
         None => None,
     };
     let mut input = Map::new();

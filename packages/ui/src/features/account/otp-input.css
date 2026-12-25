@@ -158,7 +158,7 @@
 .otp-input[data-status="success"] .otp-input-slot {
   border-color: var(--codebot-success);
   background: var(--codebot-success-soft);
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 .otp-input-success {
@@ -195,11 +195,11 @@
 }
 
 .otp-input[data-status="error"] .otp-input-message {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .otp-input[data-status="success"] .otp-input-message {
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 .otp-input[data-size="compact"] .otp-input-message {

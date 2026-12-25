@@ -383,11 +383,11 @@ fn displays(app: &AppHandle) -> Vec<Display> {
         .collect()
 }
 
-/// The windows of this app that can cover the agent's window: not the highlight, and not the Team WebRTC page, whose
+/// The windows of this app that can cover the agent's window: not the highlight, and not a Team WebRTC page, whose
 /// window is on the screen but transparent.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn can_cover(label: &str) -> bool {
-    !label.starts_with(LABEL_PREFIX) && label != crate::team_webrtc::LABEL
+    !label.starts_with(LABEL_PREFIX) && !crate::team_webrtc::is_page(label)
 }
 
 /// `computerUseCoveringWindowIds()`: the window numbers of this app's visible windows (not the overlays); macOS only
@@ -534,7 +534,8 @@ mod tests {
     #[test]
     fn a_window_that_the_user_cannot_see_covers_nothing() {
         assert!(can_cover(shell::MAIN_LABEL) && can_cover("chat-1"));
-        assert!(!can_cover(crate::team_webrtc::LABEL) && !can_cover("computer-use-highlight-1"));
+        assert!(!can_cover(crate::team_webrtc::LABEL) && !can_cover("team-webrtc-1"));
+        assert!(!can_cover("computer-use-highlight-1"));
     }
 
     #[test]

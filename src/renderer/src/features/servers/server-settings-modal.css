@@ -70,7 +70,7 @@
 }
 
 .server-settings-item-error {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .server-settings-readonly-name.ui-item {
@@ -105,6 +105,10 @@
   left: var(--codebot-space-6);
   z-index: 3;
   box-shadow: 0 12px 32px var(--codebot-shadow-dialog);
+}
+
+.server-settings-error-toast.ui-alert[data-tone="danger"] {
+  background: linear-gradient(var(--codebot-danger-soft), var(--codebot-danger-soft)), var(--codebot-bg-surface-raised);
 }
 
 .server-settings-error-toast[data-with-save-bar] {
@@ -498,15 +502,15 @@
   gap: var(--codebot-space-1);
 }
 
-.server-settings-routine-feed-loading {
+.server-settings-loading {
   display: grid;
   place-items: center;
   padding: var(--codebot-space-6);
-  animation: server-settings-routine-feed-loading-in var(--codebot-duration-normal) var(--codebot-ease-out)
+  animation: server-settings-loading-in var(--codebot-duration-normal) var(--codebot-ease-out)
     var(--codebot-loading-indicator-delay) both;
 }
 
-@keyframes server-settings-routine-feed-loading-in {
+@keyframes server-settings-loading-in {
   from {
     opacity: 0;
   }

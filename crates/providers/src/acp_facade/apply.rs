@@ -91,7 +91,7 @@ impl AcpFacade {
                         continue;
                     }
                     if conflict {
-                        return Err(message_error(text::with_provider(text::SETTINGS_CONFLICT, &self.inner.label)));
+                        return Err(ClientError::SettingsConflict(text::with_provider(text::SETTINGS_CONFLICT, &self.inner.label)));
                     }
                     if matches!(&error, ClientError::Rpc(RpcError::Timeout { .. })) {
                         return Err(message_error(text::with_provider(text::SETTINGS_TIMED_OUT, &self.inner.label)));
@@ -229,7 +229,7 @@ impl AcpFacade {
                 {
                     let name = models.iter().find(|m| m.id == value).map(|m| m.name.clone()).unwrap_or_else(|| value.to_string());
                     let message = text::MODEL_NOT_OFFERED.replace("{provider}", &self.inner.label).replace("{model}", &name);
-                    return Err(message_error(message));
+                    return Err(ClientError::ModelNotOffered(message));
                 }
                 continue;
             };

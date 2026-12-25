@@ -917,6 +917,8 @@ pub async fn route_storage(
     let body = request.body()?;
     if channel == "storage:get-usage" {
         hidden_body_agent(&body, view)?;
+        let one_agent = body.get("scope").and_then(Value::as_str) == Some("agent")
+            && body.get("agentId").and_then(Value::as_str).is_some_and(|id| view.listed.contains(id));
         if let Some(channel_id) = body.get("channelId").and_then(Value::as_str) {
             super::channels::require_visible_channel(request, views.agents, view, channel_id).await?;
         }
@@ -943,7 +945,9 @@ pub async fn route_storage(
         let mut shown_usage = visible_storage(usage, agent_visible.as_ref(), &shown);
         if !admin && let Some(fields) = shown_usage.as_object_mut() {
             fields.insert("freeBytes".into(), Value::Null);
-            fields.insert("breakdown".into(), json!([]));
+            if !one_agent {
+                fields.insert("breakdown".into(), json!([]));
+            }
         }
         return Ok(Some(RouteAnswer::Json(200, shown_usage)));
     }

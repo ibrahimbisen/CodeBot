@@ -262,7 +262,7 @@ impl BrowserApp {
         let tab = tab_id.as_str();
         let (read_targets, read_button, read_submission) = (&targets, submit_target.as_ref(), submission.as_str());
         let (url, documents, form, scripted) = self
-            .enqueue(tab, |host_id| async move {
+            .enqueue_tool(tab, |host_id| async move {
                 let url = self.host_call("url", json!({ "tabId": host_id })).await?["url"].as_str().unwrap_or_default().to_string();
                 let Some(page) = web_origin(&url) else { return Err(AppError::new("Secure authentication requires HTTP or HTTPS.")) };
                 self.require_isolated(tab, &page)?;

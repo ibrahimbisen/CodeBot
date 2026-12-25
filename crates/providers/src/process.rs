@@ -262,6 +262,7 @@ pub fn spawn_provider(spec: &SpawnSpec) -> std::io::Result<Spawned> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    codebot_bridge::process::leave_out_own_variables(command.as_std_mut());
     if let Some(cwd) = &spec.cwd {
         command.current_dir(cwd);
     }

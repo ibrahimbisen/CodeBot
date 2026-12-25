@@ -119,7 +119,7 @@ async function checkRoster(app: FrameLocator): Promise<string[]> {
   }
   assert.equal(await chatList(app).getByRole("region", { name: "People" }).count(), 0, names.join(" | "));
   assert.equal(await app.getByText("Oh My Pi").count(), 0);
-  assert.equal(await app.getByText("New update available").count(), 0);
+  assert.equal(await app.getByText("Update available").count(), 0);
   assert.equal(await app.getByText(/^Your time zone is now/u).count(), 0);
   return names;
 }

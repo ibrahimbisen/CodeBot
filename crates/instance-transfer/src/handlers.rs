@@ -1,7 +1,6 @@
-//! The channels of `instanceTransfer` (`src/main/ipc/instance-transfer-handlers.ts`) for this computer. The save
-//! path of an export comes only from the save dialog of the shell (`dialog.showSaveDialog`; in the shell's test mode
-//! the harness test path), never from the call. Other servers are not routed here: the shell sends only the local
-//! server's calls to these channels, and `copy` of another server answers as a server without the capability.
+//! The channels of `instanceTransfer` (`src/main/ipc/instance-transfer-handlers.ts`) for this computer and for a
+//! joined one (`remote.rs`). The save path of an export comes only from the save dialog of the shell
+//! (`dialog.showSaveDialog`; in the shell's test mode the harness test path), never from the call.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -41,6 +40,11 @@ fn invalid(error: String) -> ChannelError {
 impl InstanceTransferChannels {
     pub fn new(service: Arc<InstanceTransfer>) -> Self {
         Self { service, last_export: Mutex::new(None), running_copies: Default::default() }
+    }
+
+    /// The transfer itself, for the host of the other computers.
+    pub fn service(&self) -> &Arc<InstanceTransfer> {
+        &self.service
     }
 
     pub(crate) fn services(&self) -> &codebot_app_services::AppServices {

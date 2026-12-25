@@ -128,6 +128,7 @@ Notes on `electron-builder.yml`:
 | `typecheck:mobile` | Runs `apps/mobile` `typecheck`, which first runs `scripts/mobile-codegen.ts` when its inputs changed. | short |
 | `typecheck` | `bun run --parallel 'typecheck:*'`. Runs every project at once. Do not run it locally (see Gotchas). | heavy |
 | `desktop:typecheck` | `typecheck:node`, `typecheck:renderer`, `typecheck:contracts`, `typecheck:brand`, `typecheck:storybook`, in parallel. | |
+| `bun scripts/check-rust-linux.ts` | `cargo check` of the desktop app for Linux on a Mac, with stand-ins for the C compiler, `ar` and `pkg-config`. Needs `rustup target add x86_64-unknown-linux-gnu`. It checks types only; nothing runs. | about 3 min |
 | `lint` | `biome check --max-diagnostics=none .`. Full repository. | heavy |
 | `check:staged` | `biome check --write --staged --files-ignore-unknown=true --no-errors-on-unmatched`. | fast |
 | `check:ui` | `scripts/ui-foundation-check.ts`. Design-system rules for the renderer and `packages/ui`. | medium |

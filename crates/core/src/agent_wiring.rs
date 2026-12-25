@@ -9,7 +9,7 @@ use std::sync::Arc;
 use codebot_agent_host::AgentHost;
 use codebot_agent_host::engine_routes::thread_ports::set_option_source;
 use codebot_agent_host::engine_routes::workspace::{ProjectContextSource, set_project_context_source};
-use codebot_agent_host::providers::ProviderContext;
+use codebot_agent_host::providers::{AgentGitConfig, EnvironmentSource, ProviderContext};
 use codebot_agent_host::service_parts::mcp::set_agent_access;
 use codebot_connectors::github::tools::GitConfigForm;
 use codebot_workspace_app::ports::ProjectContexts;
@@ -88,6 +88,7 @@ pub fn connect(host: &Arc<AgentHost>, context: &Context) {
     // The agents' project tools (`codebot.list_projects`, `create_project`, ...) use the project service as the
     // `projects:*` channels do, and send the same events.
     codebot_agent_host::tools::projects::set_project_tools(host, Some(Arc::new(AppProjectTools(context.clone()))));
+    codebot_agent_host::tools::library::set_library(host, Some(crate::channels::storage::agent_library(context)));
     codebot_agent_host::tools::app::set_app_calls(host, Some(Arc::new(AppRequests(context.clone()))));
     crate::channels::workflows::connect_agent_tools(host, context);
     // `feedback: feedbackSender(centralAuth)` and `feedbackFacts` of the agent service (the feedback tools).
@@ -179,6 +180,20 @@ impl ProjectContextSource for AppProjectContexts {
     }
 }
 
+/// `context.agentEnvironment(process.env, git)`: `{ ...agentDisplayEnvironment(process.platform),
+/// ...githubConnector.agentEnvironment(process.env, git) }` (CONN, `codebot_connectors::agent_environment`), read at each
+/// call as TS does, and the certificates of this computer.
+pub(crate) fn agent_environment(context: &Context, git: AgentGitConfig) -> Vec<(String, String)> {
+    let form = match git {
+        AgentGitConfig::Parameters => GitConfigForm::Parameters,
+        AgentGitConfig::Count => GitConfigForm::Count,
+    };
+    let certificates = context.shared(|context| AgentCertificates::read(&context.user_data));
+    let mut environment = crate::channels::vault::connectors(context).agent_environment(None, form);
+    environment.extend(certificates.environment());
+    environment
+}
+
 /// The app's side of the provider runtime (`ProviderContext`): what Electron's agent service gets from
 /// `application-services.ts`. The methods this app has no value for yet keep the trait's defaults (as `EmptyContext`).
 struct AppProviderContext(Context);
@@ -248,14 +263,9 @@ impl ProviderContext for AppProviderContext {
         Arc::new(move || switch(&admin.stores().claude_chrome, true))
     }
 
-    /// `context.agentEnvironment()`: `{ ...agentDisplayEnvironment(process.platform),
-    /// ...githubConnector.agentEnvironment(process.env, "parameters") }` (CONN, `codebot_connectors::agent_environment`),
-    /// read at each call as TS does.
+    /// `context.agentEnvironment()`.
     fn agent_environment(&self) -> Vec<(String, String)> {
-        let certificates = self.0.shared(|context| AgentCertificates::read(&context.user_data));
-        let mut environment = crate::channels::vault::connectors(&self.0).agent_environment(None, GitConfigForm::Parameters);
-        environment.extend(certificates.environment());
-        environment
+        agent_environment(&self.0, AgentGitConfig::Parameters)
     }
 
     /// `providerEnvironment.resolve(provider)`: the variables of Settings > Providers, read at each provider start.
@@ -299,10 +309,10 @@ impl ProviderContext for AppProviderContext {
         admin.credentials().get(provider).ok().flatten().filter(|key| !key.is_empty())
     }
 
-    /// `() => context.agentEnvironment()`, read at each call.
-    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
+    /// `() => context.agentEnvironment(process.env, git)`, read at each call.
+    fn agent_environment_reader(&self, git: AgentGitConfig) -> EnvironmentSource {
         let context = self.0.clone();
-        Arc::new(move || AppProviderContext(context.clone()).agent_environment())
+        Arc::new(move || agent_environment(&context, git))
     }
 
     /// `() => context.apiKey(provider)`, read at each call.

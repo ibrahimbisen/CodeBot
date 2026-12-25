@@ -57,7 +57,7 @@ export const messages = defineMessages("account", {
   "account.update.retryLabel": "Retry update. {reason}",
   "account.update.restartLabel": "Restart to update. Update ready.",
   "account.update.downloadLabel": "Download update. New update available.",
-  "account.update.available": "New update available",
+  "account.update.available": "Update available",
   "account.update.ready": "Update ready",
   "account.update.notInstalled": "Install failed",
   "account.update.progress": "Update download progress",

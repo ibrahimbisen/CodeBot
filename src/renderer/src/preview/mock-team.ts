@@ -51,6 +51,7 @@ export interface MockTeamOptions {
   invites?: TeamInviteSummary[];
   sessions?: TeamSessionSummary[];
   remoteDesktopSessions?: RemoteDesktopSession[];
+  lockedScreenAccess?: LockedScreenAccessStatus;
   ownerTransfers?: Record<string, OwnerTransfer>;
 }
 
@@ -72,7 +73,9 @@ export function createMockTeam(
   let sessions = clone(options.sessions ?? STORY_SESSIONS);
   const ownerTransfers = new Map(Object.entries(clone(options.ownerTransfers ?? {})));
   let remoteControlPolicy: RemoteControlPolicy = { ...DEFAULT_REMOTE_CONTROL_POLICY };
-  let lockedScreenAccess: LockedScreenAccessStatus = { state: "off", platform: "darwin" };
+  let lockedScreenAccess: LockedScreenAccessStatus = {
+    ...(options.lockedScreenAccess ?? { state: "off", platform: "darwin" }),
+  };
   let remoteDesktopSessions = clone(options.remoteDesktopSessions ?? [STORY_REMOTE_DESKTOP_SESSION]);
   let directMessageCounter = 10;
   const serverListeners = new Set<Listener<ServerSummary[]>>();

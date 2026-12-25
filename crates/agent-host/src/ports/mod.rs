@@ -89,6 +89,8 @@ pub trait LiveSnapshots: Send + Sync {
     fn current(&self, target: &Target) -> Option<Value>;
     /// Changes the live snapshot at `target` and gives its new value.
     fn edit(&self, target: &Target, edit: &mut dyn FnMut(&mut Map<String, Value>)) -> Option<Value>;
+    /// If the turn is over. An engine can learn it later than the host, so it cannot make such a turn the active one.
+    fn is_over(&self, turn_id: &str) -> bool;
 }
 
 /// `isSnapshotJson`: an object with a `messages` list, an `agentId` text and a `revision` member.
@@ -112,7 +114,15 @@ fn snapshot_key_of(snapshot: &Value) -> String {
     )
 }
 
-/// The snapshots that the engines got last, by `snapshotKey` (the base of the next merge), oldest first.
+/// Who makes a port call: an engine, or the host itself, which reads at once while an engine may wait for an answer.
+/// The snapshots of such a read are not the ones that the engine works on, so each of the two has its own bases.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Caller {
+    Engine,
+    Host,
+}
+
+/// The snapshots that a caller got last, by `snapshotKey` (the base of the next merge), oldest first.
 #[derive(Default)]
 struct Bases {
     values: HashMap<String, Value>,
@@ -211,7 +221,7 @@ pub struct AgentPorts {
     events: RwLock<HashMap<String, EventHandler>>,
     contexts: Mutex<HashMap<&'static str, Contexts>>,
     clients: Mutex<ClientIds>,
-    bases: Mutex<HashMap<&'static str, Bases>>,
+    bases: Mutex<HashMap<(&'static str, Caller), Bases>>,
     /// `servingHostCalls`: the port calls being answered now (an answer that waits counts until it ends).
     serving: std::sync::atomic::AtomicUsize,
     /// The `turnContext` and `methods` of the clients ([`AgentPorts::set_client_describer`]).
@@ -396,25 +406,44 @@ impl AgentPorts {
 
     /// `#writeSnapshot(live, copy)`: only the engine's changes against its base go into the live snapshot (all of the
     /// copy when there is no base), and the copy becomes the base.
-    fn write_snapshot(&self, scope: &'static str, live: &dyn LiveSnapshots, target: &Target, copy: &Value) -> Option<Value> {
+    fn write_snapshot(
+        &self,
+        from: (&'static str, Caller),
+        live: &dyn LiveSnapshots,
+        target: &Target,
+        copy: &Value,
+    ) -> Option<Value> {
         let copy_fields = copy.as_object()?;
-        let base = lock(&self.bases).entry(scope).or_default().values.get(&snapshot_key_of(copy)).cloned();
-        let written = live.edit(target, &mut |current| match base.as_ref().and_then(Value::as_object) {
-            Some(base) => snapshots::merge_snapshot(current, base, copy_fields),
-            None => snapshots::replace_in_place(current, copy_fields),
+        let base = self.base_of(from, &snapshot_key_of(copy));
+        let over = copy_fields.get("activeTurnId").filter(|turn| turn.as_str().is_some_and(|turn| live.is_over(turn)));
+        let written = live.edit(target, &mut |current| {
+            match base.as_ref().and_then(Value::as_object) {
+                Some(base) => snapshots::merge_snapshot(current, base, copy_fields),
+                None => snapshots::replace_in_place(current, copy_fields),
+            }
+            if over.is_some() && current.get("activeTurnId") == over {
+                current.insert("activeTurnId".into(), Value::Null);
+            }
         });
-        lock(&self.bases).entry(scope).or_default().keep(copy);
+        lock(&self.bases).entry(from).or_default().keep(copy);
         written
     }
 
+    /// The base of the next merge of a caller, or the one of the other caller when it got no such snapshot itself.
+    fn base_of(&self, (scope, caller): (&'static str, Caller), key: &str) -> Option<Value> {
+        let other = if caller == Caller::Engine { Caller::Host } else { Caller::Engine };
+        let bases = lock(&self.bases);
+        [caller, other].into_iter().find_map(|from| bases.get(&(scope, from))?.values.get(key).cloned())
+    }
+
     /// The snapshots of an answer become the bases of the next merge (`encode`): inner ones first.
-    fn keep_bases(&self, scope: &'static str, value: &Value) {
+    fn keep_bases(&self, from: (&'static str, Caller), value: &Value) {
         match value {
-            Value::Array(items) => items.iter().for_each(|item| self.keep_bases(scope, item)),
+            Value::Array(items) => items.iter().for_each(|item| self.keep_bases(from, item)),
             Value::Object(record) => {
-                record.values().for_each(|item| self.keep_bases(scope, item));
+                record.values().for_each(|item| self.keep_bases(from, item));
                 if is_snapshot_json(value) {
-                    lock(&self.bases).entry(scope).or_default().keep(value);
+                    lock(&self.bases).entry(from).or_default().keep(value);
                 }
             }
             _ => {}
@@ -426,7 +455,7 @@ impl AgentPorts {
     /// snapshot argument is.
     fn decode(
         &self,
-        scope: &'static str,
+        from: (&'static str, Caller),
         live: Option<&dyn LiveSnapshots>,
         context: &mut RequestContext,
         copies: bool,
@@ -434,7 +463,7 @@ impl AgentPorts {
     ) -> Result<Option<Target>, String> {
         if let Value::Array(items) = arg {
             for item in items {
-                self.decode(scope, live, context, copies, item)?;
+                self.decode(from, live, context, copies, item)?;
             }
             return Ok(None);
         }
@@ -451,7 +480,7 @@ impl AgentPorts {
         let agent_id = arg.get("agentId").and_then(Value::as_str).unwrap_or_default().to_string();
         let thread_id = arg.get("threadId").and_then(Value::as_str).map(str::to_string);
         let (target, _) = live_for(live, context, &agent_id, thread_id.as_deref())?;
-        Ok(self.write_snapshot(scope, live, &target, arg).map(|written| {
+        Ok(self.write_snapshot(from, live, &target, arg).map(|written| {
             *arg = written;
             target
         }))
@@ -583,7 +612,7 @@ impl AgentPorts {
     /// [`AgentPorts::handle_async`] may wait for it.
     pub fn handle(&self, call: &HostCall) -> PortResult {
         let _serving = Serving::start(&self.serving);
-        match self.begin(call) {
+        match self.begin(call, Caller::Host) {
             Begun::Done(result) => result,
             Begun::Waiting(_) => Err(format!("The port {} waits for its answer, so it cannot be answered at once.", call.name)),
         }
@@ -592,27 +621,33 @@ impl AgentPorts {
     /// `handle(call)`: the answer, also of a port that waits (on the agent thread).
     pub async fn handle_async(&self, call: &HostCall) -> PortResult {
         let _serving = Serving::start(&self.serving);
-        match self.begin(call) {
+        match self.begin(call, Caller::Engine) {
             Begun::Done(result) => result,
             Begun::Waiting(waiting) => {
                 let result = ANSWERING.scope((), waiting.future).await;
-                self.finish(call.scope, call.ctx.as_deref(), waiting.snapshots, result)
+                self.finish((call.scope, Caller::Engine), call.ctx.as_deref(), waiting.snapshots, result)
             }
         }
     }
 
     /// The end of an answer: a client in it becomes the client of the request, and its snapshots the bases of the next
     /// merge (`encode`).
-    fn finish(&self, scope: &'static str, ctx: Option<&str>, snapshots: bool, result: PortResult) -> PortResult {
+    fn finish(
+        &self,
+        from: (&'static str, Caller),
+        ctx: Option<&str>,
+        snapshots: bool,
+        result: PortResult,
+    ) -> PortResult {
         let Ok(value) = &result else { return result };
         if let Some(client) = self.last_client(value)
             && let Some(ctx) = ctx
-            && let Some(known) = lock(&self.contexts).entry(scope).or_default().open.get_mut(ctx)
+            && let Some(known) = lock(&self.contexts).entry(from.0).or_default().open.get_mut(ctx)
         {
             known.client = Some(client);
         }
         if snapshots {
-            self.keep_bases(scope, value);
+            self.keep_bases(from, value);
         }
         result
     }
@@ -630,7 +665,7 @@ impl AgentPorts {
     }
 
     /// The first part of `handle`: the checks, the decoded arguments, and the handler's answer or its future.
-    fn begin(&self, call: &HostCall) -> Begun {
+    fn begin(&self, call: &HostCall, caller: Caller) -> Begun {
         let (handler, serial, copies, snapshots) = {
             let scopes = self.scopes.read().unwrap_or_else(PoisonError::into_inner);
             let scope = scopes.get(call.scope);
@@ -648,7 +683,7 @@ impl AgentPorts {
         let mut args = call.args.clone();
         let mut live = Vec::with_capacity(args.len());
         for arg in &mut args {
-            match self.decode(call.scope, snapshots.as_deref(), &mut context, copies, arg) {
+            match self.decode((call.scope, caller), snapshots.as_deref(), &mut context, copies, arg) {
                 Ok(target) => live.push(target),
                 Err(message) => {
                     self.store_context(call.scope, call.ctx.as_deref(), context);
@@ -674,7 +709,9 @@ impl AgentPorts {
         let context = request.context;
         self.store_context(call.scope, call.ctx.as_deref(), context);
         match answer {
-            Answer::Now(result) => Begun::Done(self.finish(call.scope, call.ctx.as_deref(), snapshots.is_some(), result)),
+            Answer::Now(result) => {
+                Begun::Done(self.finish((call.scope, caller), call.ctx.as_deref(), snapshots.is_some(), result))
+            }
             Answer::Later(future) => Begun::Waiting(Waiting { future, snapshots: snapshots.is_some() }),
         }
     }
@@ -961,6 +998,9 @@ mod tests {
             edit(value.as_object_mut()?);
             Some(value.clone())
         }
+        fn is_over(&self, turn_id: &str) -> bool {
+            turn_id == "over"
+        }
     }
 
     fn snapshot(messages: Value) -> Value {
@@ -1017,6 +1057,50 @@ mod tests {
         ports.answer("tools", "x.same", |request| Ok(request.arg(0).clone()));
         let other = snapshot(json!([]));
         assert_eq!(ports.handle(&call("tools", None, "x.same", vec![other.clone()])), Ok(other), "no live snapshots in tools");
+    }
+
+    #[tokio::test]
+    async fn a_read_of_the_host_does_not_change_what_a_waiting_engine_writes() {
+        let ports = AgentPorts::new();
+        let live = Arc::new(FakeLive::default());
+        let target = Target::Agent("a".into());
+        let mut chat = snapshot(json!([{ "id": "m1" }]));
+        live.put(target.clone(), chat.clone());
+        ports.set_live_snapshots("drain", live.clone());
+        ports.answer("drain", "conversation.ensureSnapshot", |request| {
+            Ok(request.live_snapshot("a", Some("t"))?.map(|(_, value)| value).unwrap_or(Value::Null))
+        });
+        ports.answer("drain", "conversation.setSnapshot", |_| Ok(Value::Null));
+        let read = call("drain", None, "conversation.ensureSnapshot", vec![]);
+        let mut copy = ports.handle_async(&read).await.unwrap();
+        chat["messages"] = json!([{ "id": "m1" }, { "id": "plan" }]);
+        live.put(target.clone(), chat.clone());
+        assert_eq!(ports.handle(&read), Ok(chat.clone()), "the host sees the plan");
+        copy["activeTurnId"] = json!("u2");
+        ports.handle_async(&call("drain", None, "conversation.setSnapshot", vec![copy])).await.unwrap();
+        chat["activeTurnId"] = json!("u2");
+        assert_eq!(live.current(&target), Some(chat), "the plan stays");
+    }
+
+    #[test]
+    fn an_engine_does_not_make_a_turn_that_is_over_the_active_one() {
+        let ports = AgentPorts::new();
+        let live = Arc::new(FakeLive::default());
+        let target = Target::Agent("a".into());
+        let mut chat = snapshot(json!([{ "id": "m1" }]));
+        chat["activeTurnId"] = Value::Null;
+        live.put(target.clone(), chat.clone());
+        ports.set_live_snapshots("drain", live.clone());
+        ports.answer("drain", "x.put", |request| Ok(request.arg(0).clone()));
+        for (turn, active) in [("over", Value::Null), ("u2", json!("u2")), ("over", Value::Null)] {
+            let mut copy = chat.clone();
+            copy["activeTurnId"] = json!(turn);
+            copy["messages"] = json!([{ "id": "m1", "text": turn }]);
+            chat["activeTurnId"] = active;
+            chat["messages"] = copy["messages"].clone();
+            assert_eq!(ports.handle(&call("drain", None, "x.put", vec![copy])), Ok(chat.clone()));
+            assert_eq!(live.current(&target), Some(chat.clone()));
+        }
     }
 
     #[test]

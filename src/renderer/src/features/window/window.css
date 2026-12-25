@@ -630,6 +630,10 @@
     padding: var(--codebot-space-4) var(--codebot-space-6) var(--codebot-space-6);
   }
 
+  .app-window > .app-frame-edge > .window-page .routine-planner-error {
+    margin: var(--codebot-space-4) var(--codebot-space-6);
+  }
+
   .app-window > .app-frame-edge > .window-page .routine-planner-empty {
     min-height: 0;
     overflow-y: auto;
@@ -750,6 +754,11 @@
     pointer-events: none;
   }
 
+  .app-frame-edge[data-window-page-kind="titled"] > .window-page.workflows-notice > *,
+  .app-frame-edge[data-window-page-kind="titled"] > .window-page > .workflows-notice > * {
+    pointer-events: auto;
+  }
+
   .app-frame-edge > .window-page > .window-page-portal {
     display: contents;
   }
@@ -859,6 +868,7 @@
   flex: 1 1 auto;
   overflow-y: auto;
   padding-bottom: var(--codebot-space-3);
+  scroll-padding-block: var(--codebot-space-6);
 }
 
 @property --settings-page-fade-start {
@@ -912,6 +922,26 @@
 
   to {
     --settings-page-fade-end: 0px;
+  }
+}
+
+.window-page-loading {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  animation: window-page-loading-show 1ms linear 300ms both;
+}
+
+@keyframes window-page-loading-show {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
   }
 }
 

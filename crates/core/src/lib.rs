@@ -101,8 +101,10 @@ impl ServicesConfig {
         }
     }
 
-    /// The same with the app data folder (see [`ServicesConfig::user_data`]).
+    /// The same with the app data folder (see [`ServicesConfig::user_data`]). The folders of the agents come from it
+    /// too, unless the config has a source for them: a new server starts before its database is made.
     pub fn with_user_data(mut self, folder: PathBuf) -> Self {
+        self.workspace.folders.get_or_insert_with(|| app_config::folder_source(folder.clone()));
         self.user_data = Some(folder);
         self
     }

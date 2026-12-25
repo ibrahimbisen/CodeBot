@@ -124,6 +124,7 @@ fn read_file(env: &HostEnv, sender: &str, path: &str) -> Result<Vec<u8>, String>
     if !metadata.is_file() {
         return Err(unreadable("the path is not a regular file"));
     }
+    super::limits::readable(env.host(), sender, &resolved.display().to_string())?;
     if metadata.len() == 0 {
         return Err("The image file is empty. Ask the user to attach the image again.".into());
     }

@@ -51,7 +51,8 @@ mod read_video;
 mod screen_capture;
 pub mod messaging;
 mod marketplace;
-mod library;
+pub mod library;
+mod routine_schedule;
 mod routines;
 pub(crate) mod routine_flows;
 pub mod workflows;
@@ -72,6 +73,7 @@ pub mod history_service;
 pub mod host_env;
 mod host_send;
 pub mod interrupt;
+pub mod limits;
 pub mod messages;
 pub mod names;
 pub mod projects;
@@ -213,6 +215,7 @@ pub struct Tools {
     gate: OnceLock<GateReader>,
     /// The app's own requests (the core's channel handlers) for the tools whose work is in the app ([`app::AppCalls`]).
     pub(crate) app: std::sync::RwLock<Option<std::sync::Arc<dyn app::AppCalls>>>,
+    pub(crate) library: std::sync::RwLock<Option<std::sync::Arc<dyn library::AgentLibrary>>>,
     /// The app's workflow service for the workflow tools ([`workflows::WorkflowTools`]).
     pub(crate) workflows: std::sync::RwLock<Option<std::sync::Arc<dyn workflows::WorkflowTools>>>,
     /// The app's messaging service for the messaging and Marketplace tools ([`messaging::AppMessaging`]).

@@ -39,6 +39,8 @@ pub mod model_choice;
 pub mod person_accounts;
 pub mod project_use;
 pub mod unlisted_models;
+#[cfg(test)]
+mod environment_tests;
 pub mod ports;
 pub mod runtime;
 pub mod service;
@@ -60,6 +62,18 @@ use std::time::Duration;
 
 /// A future that the runtime can hand to its spawner.
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
+
+/// The variables of a provider process, read at each start of one.
+pub type EnvironmentSource = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
+
+/// `AgentGitConfigForm`: how the agent environment carries the git settings of the GitHub connection. `Count` is for
+/// Claude: its sandbox sets `GIT_CONFIG_PARAMETERS` for each command and goes on with the list of `GIT_CONFIG_COUNT`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AgentGitConfig {
+    #[default]
+    Parameters,
+    Count,
+}
 
 /// Runs a job of the runtime (a timer, a client event, background work) where the state of the service changes: the
 /// agent thread in the app, `tokio::spawn` in tests. Jobs start in the order they are given.
@@ -314,9 +328,9 @@ pub trait ProviderContext: Send + Sync {
     fn serves_model(&self) -> Option<Arc<dyn Fn(&str) -> bool + Send + Sync>> {
         None
     }
-    /// `() => context.agentEnvironment()`: the agent environment read again at each call (a client reads it at each
-    /// request). The default keeps the value of now.
-    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
+    /// `() => context.agentEnvironment(inherited, git)`: the agent environment read again at each call (a client reads it
+    /// at each start of a process or at each request). The default keeps the value of now.
+    fn agent_environment_reader(&self, _git: AgentGitConfig) -> EnvironmentSource {
         let now = self.agent_environment();
         Arc::new(move || now.clone())
     }
@@ -467,8 +481,8 @@ impl ProviderContext for ConfinedContext {
     fn serves_model(&self) -> Option<Arc<dyn Fn(&str) -> bool + Send + Sync>> {
         self.inner.serves_model()
     }
-    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
-        self.inner.agent_environment_reader()
+    fn agent_environment_reader(&self, git: AgentGitConfig) -> EnvironmentSource {
+        self.inner.agent_environment_reader(git)
     }
     fn api_key_reader(&self, provider: &str) -> Arc<dyn Fn() -> Option<String> + Send + Sync> {
         self.inner.api_key_reader(provider)
@@ -598,7 +612,10 @@ pub trait ClientFactory: Send + Sync {
 /// The clients of the Rust provider crates: Codex (`codebot_providers::codex`) and the providers that TS sends to the
 /// Rust ACP facade ([`acp_client::facade_spec`]: Kimi). A provider with no Rust client yet (Claude, Pi, Muse, the
 /// custom agents, the other ACP flavors) fails to start with a text that says so.
-pub struct DriverFactory;
+#[derive(Default)]
+pub struct DriverFactory {
+    codex_context: client::CodexTurnContext,
+}
 
 impl ClientFactory for DriverFactory {
     fn create(
@@ -620,7 +637,7 @@ impl ClientFactory for DriverFactory {
                 config.extra_env.extend(variables);
                 config.config_overrides = overrides;
                 config.launch_args = context.launch_arguments();
-                Ok(Arc::new(client::CodexRuntimeClient::new(config)))
+                Ok(Arc::new(client::CodexRuntimeClient::new(config, self.codex_context.clone())))
             }
             "claude" if claude_client::selected() => {
                 Ok(Arc::new(claude_client::ClaudeRuntimeClient::create(cli, request_timeout, context)))

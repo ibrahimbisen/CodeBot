@@ -38,16 +38,6 @@ fn failure_text(failure: ClientFailure) -> String {
     failure.message()
 }
 
-/// The text of a failed `client.request`. A turn that the provider started itself keeps its kind
-/// (`ProviderTurnActiveError`): the delivery engine then puts the message back in the queue and starts it when that
-/// turn ends. As plain text it would be a failed delivery ("Claude is busy with a turn of its own.").
-fn request_failure_text(failure: ClientFailure) -> String {
-    match failure {
-        ClientFailure::TurnActive(message) => json!({ "kind": "ProviderTurnActiveError", "message": message }).to_string(),
-        other => failure_text(other),
-    }
-}
-
 /// The methods that start a provider session or turn in the working folder `params.cwd`.
 const WORKING_FOLDER_METHODS: [&str; 3] = ["thread/start", "thread/resume", "turn/start"];
 /// A cloud folder can answer slowly; after this time the provider starts without the check.
@@ -139,7 +129,7 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
             let params = request.arg(first + 1).clone();
             Ok((client, method, params, timeout_of(request.arg(first + 2))))
         });
-        let (client, method, params, timeout) = match read {
+        let (client, method, mut params, timeout) = match read {
             Ok(read) => read,
             Err(error) => return Answer::Now(Err(error)),
         };
@@ -147,9 +137,12 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
             Ok(runtime) => runtime,
             Err(error) => return Answer::Now(Err(error)),
         };
+        if method == "turn/start" {
+            crate::plan_mode::prepare_turn(host, runtime.provider(), &mut params);
+        }
         Answer::Later(Box::pin(async move {
             working_folder_check(&method, &params).await?;
-            runtime.request(&method, params, timeout).await.map_err(request_failure_text)
+            runtime.request(&method, params, timeout).await.map_err(|failure| failure.port_text(runtime.provider()))
         }))
     });
     // `releaseThread?(threadId, resumes)`.
@@ -171,7 +164,7 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
             Err(error) => return Answer::Now(Err(error)),
         };
         later(request, host, move |client| async move {
-            client.archive_thread(&thread).await.map(|()| Value::Null).map_err(failure_text)
+            client.archive_thread(&thread).await.map(|()| Value::Null).map_err(|failure| failure.port_text(client.provider()))
         })
     });
     answer_async("client.newestTurnId", |host, request| {
@@ -180,7 +173,8 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
             Err(error) => return Answer::Now(Err(error)),
         };
         later(request, host, move |client| async move {
-            client.newest_turn_id(&thread).await.map(|turn| turn.map_or(Value::Null, Value::String)).map_err(failure_text)
+            let newest = client.newest_turn_id(&thread).await;
+            newest.map(|turn| turn.map_or(Value::Null, Value::String)).map_err(|failure| failure.port_text(client.provider()))
         })
     });
     answer_async("client.nameThread", |host, request| {
@@ -201,6 +195,20 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
         later(request, host, move |client| async move {
             client.holds_background_work(&thread).await.map(Value::Bool).map_err(failure_text)
         })
+    });
+    // `wakeAfterLostWork?(threadId)`: the turn engine does not wait for the new process.
+    answer_async("client.wakeAfterLostWork", |host, request| {
+        let read = target(request).and_then(|(client, first)| Ok((async_client(host, &client)?, text_at(request, first, 0)?)));
+        Answer::Now(read.map(|(client, thread)| {
+            host.spawn(move |_| async move {
+                if let Err(failure) = client.wake_after_lost_work(&thread).await {
+                    let error = codebot_runtime::redaction::redact_text(&failure.message());
+                    let provider = client.provider();
+                    tracing::warn!(provider, %error, "The agent got no turn after its provider process stopped its background work.");
+                }
+            });
+            Value::Null
+        }))
     });
     // `readCapturedSteps(client, threadId, turnId?)`, with the time limit of the caller.
     answer_async("handoffToolSteps.readCapturedSteps", |host, request| {
@@ -288,11 +296,21 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_of_the_provider_keeps_its_kind_so_the_message_goes_back_to_the_queue() {
-        let text = request_failure_text(ClientFailure::TurnActive("Claude is busy with a turn of its own.".into()));
-        let value: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(value["kind"], "ProviderTurnActiveError");
-        assert_eq!(value["message"], "Claude is busy with a turn of its own.");
-        assert_eq!(request_failure_text(ClientFailure::Other("x".into())), "x");
+    fn a_failed_request_keeps_its_kind_for_the_engines() {
+        let value = |failure: ClientFailure, provider: &str| -> Value { serde_json::from_str(&failure.port_text(provider)).unwrap() };
+        let kind = |failure: ClientFailure| value(failure, "codex")["kind"].as_str().unwrap().to_string();
+        let own_turn = value(ClientFailure::TurnActive("Claude is busy with a turn of its own.".into()), "claude");
+        assert_eq!(own_turn, json!({ "kind": "ProviderTurnActiveError", "message": "Claude is busy with a turn of its own." }));
+        assert_eq!(kind(ClientFailure::SessionBusy("x".into())), "ProviderSessionBusyError");
+        assert_eq!(kind(ClientFailure::Stopped("x".into())), "ProviderStoppedError");
+        assert_eq!(kind(ClientFailure::ModelLimited("x".into())), "ProviderModelLimitedError");
+        assert_eq!(kind(ClientFailure::MissingSession("x".into())), "MissingPiSessionError");
+        assert_eq!(value(ClientFailure::MissingSession("x".into()), "claude")["kind"], "MissingClaudeSessionError");
+        let timeout = value(ClientFailure::Timeout { provider_name: "Codex".into(), method: "turn/start".into() }, "codex");
+        assert!(codebot_runtime::provider_errors::is_request_timeout(&timeout, "turn/start"));
+        assert_eq!(timeout["providerName"], "Codex");
+        let gone = value(ClientFailure::Rpc { code: -32600, message: "thread not found: thr_1".into(), data: None }, "codex");
+        assert!(codebot_runtime::provider_errors::is_missing_provider_session_error(&gone, "codex"));
+        assert_eq!(ClientFailure::Other("x".into()).port_text("codex"), "x");
     }
 }

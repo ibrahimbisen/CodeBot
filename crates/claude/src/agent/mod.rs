@@ -1,10 +1,17 @@
+mod closing;
 mod codebot_tools;
+mod host_wait;
 mod idle_release;
 pub use idle_release::IdleRelease;
 mod lock_gate;
+mod mcp_servers;
+mod plan;
+mod private_files;
 mod probe;
 mod processes;
 mod command_time;
+mod stall;
+pub use stall::StallLimits;
 mod stored_sign_in;
 mod subagent_cards;
 mod subagent_transcript;
@@ -14,13 +21,18 @@ pub mod texts;
 mod turn;
 
 use crate::cloud_config::{self, CloudFiles, StartFolders, SystemCloud};
+use crate::history_scan::{HistoryRequest, ScanOptions, scan_claude_history};
 use crate::launch::Launch;
 use crate::slash::{ClaudeSessionCommands, HostPlugins};
 use crate::spawn_plan::{self, J};
 use async_trait::async_trait;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use codebot_runtime::prompts::turn_context::TurnContext;
 use codebot_runtime::redaction::Redactor;
+use codebot_runtime::tool_catalog::claude_bridged_tool_name;
 use options::{ThreadConfig, env_get, env_set};
+use private_files::PrivateFile;
 use query::Query;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -103,6 +115,10 @@ pub trait ClaudeHost: Send + Sync {
     fn state_directory(&self) -> Option<PathBuf> {
         None
     }
+    /// The folder of the files with secrets that a process reads at its start.
+    fn private_file_directory(&self) -> PathBuf {
+        std::env::temp_dir().join("codebot-claude")
+    }
     fn agent_environment(&self) -> Option<Vec<(String, String)>> {
         None
     }
@@ -149,33 +165,6 @@ pub trait ClaudeHost: Send + Sync {
     async fn user_mcp(&self, _agent_id: Option<String>) -> Option<crate::user_mcp::UserMcpChoice> {
         None
     }
-}
-
-/// `writeClaudeMcpConfig`: the user's MCP servers of a thread in a private file (`--mcp-config`), so their secrets are
-/// not on the command line. The file of the thread is written again at each start.
-fn write_mcp_config(thread_id: &str, servers: &[(String, Value)]) -> std::io::Result<String> {
-    use std::io::Write;
-    let directory = std::env::temp_dir().join("codebot-claude-mcp");
-    std::fs::create_dir_all(&directory)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))?;
-    }
-    let safe: String = thread_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
-    let file = directory.join(format!("{safe}.json"));
-    let servers: Map<String, Value> = servers.iter().cloned().collect();
-    let body = json!({ "mcpServers": servers }).to_string();
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut out = options.open(&file)?;
-    out.write_all(body.as_bytes())?;
-    Ok(file.to_string_lossy().into_owned())
 }
 
 #[derive(Clone)]
@@ -318,10 +307,10 @@ pub(crate) struct ActiveTurn {
     pub prompt: Option<Prompt>,
     pub message_ids: HashSet<String>,
     pub untaken_steer_ids: HashSet<String>,
-    pub host_tool_calls: Vec<String>,
     pub prompt_started: bool,
     pub last_activity_at: u64,
     pub stalled: bool,
+    pub host_requests: u64,
     pub person_requests: u64,
     pub stop_requested: bool,
 }
@@ -338,6 +327,8 @@ impl ActiveTurn {
 #[derive(Debug, Clone)]
 pub(crate) struct BackgroundTask {
     pub id: String,
+    pub kind: String,
+    pub description: String,
 }
 
 pub(crate) struct Runtime {
@@ -365,6 +356,7 @@ pub(crate) struct Runtime {
     pub background_tasks: usize,
     pub background_roster: Vec<BackgroundTask>,
     pub unreported_tasks: Vec<BackgroundTask>,
+    pub plan: plan::Plan,
     pub awaits_result_turn: bool,
     pub takes_own_turns: bool,
     pub task_turns: HashMap<String, Option<String>>,
@@ -384,12 +376,14 @@ pub(crate) struct Runtime {
     pub command_time: command_time::Limits,
     pub cloud_files_note: Option<String>,
     pub cloud_files_arrived: bool,
+    pub _settings_file: Option<PrivateFile>,
 }
 
 pub(crate) struct State {
     pub running: bool,
     pub threads: HashMap<String, Runtime>,
     pub released: HashMap<String, ThreadConfig>,
+    pub lost_work: HashMap<String, closing::LostWork>,
     pub starting_turns: HashSet<String>,
     pub taken_prompts: HashMap<String, SharedPromptIds>,
     pub subagent_cards: HashMap<String, subagent_cards::SubagentCards>,
@@ -402,8 +396,9 @@ pub(crate) struct State {
     pub listed_models: HashSet<String>,
     pub weekly_limit_key: String,
     pub on_api_key: bool,
+    /// The account was read, so `on_api_key` is known.
+    pub account_read: bool,
     pub cli_api_key: bool,
-    pub signed_in_claude_account: bool,
 }
 
 pub(crate) struct Inner {
@@ -416,6 +411,7 @@ pub(crate) struct Inner {
     /// for the one before it, so one session never gets two queries.
     pub openings: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) idle_release: Mutex<idle_release::IdleRelease>,
+    pub(crate) stall_limits: Mutex<StallLimits>,
     /// The app's answers that the CLI's tool calls wait for (`item/tool/call` server requests), by request id.
     pub(crate) server_requests: codebot_tools::Pending,
 }
@@ -423,6 +419,25 @@ pub(crate) struct Inner {
 #[derive(Clone)]
 pub struct ClaudeAgentClient {
     inner: Arc<Inner>,
+}
+
+/// While it lives, a turn of the thread starts, and the idle release leaves its process alone.
+struct StartingTurn {
+    inner: Arc<Inner>,
+    thread_id: String,
+}
+
+impl StartingTurn {
+    fn new(inner: &Arc<Inner>, thread_id: &str) -> Self {
+        inner.lock().starting_turns.insert(thread_id.to_string());
+        Self { inner: inner.clone(), thread_id: thread_id.to_string() }
+    }
+}
+
+impl Drop for StartingTurn {
+    fn drop(&mut self) {
+        self.inner.lock().starting_turns.remove(&self.thread_id);
+    }
 }
 
 impl Inner {
@@ -482,6 +497,12 @@ impl Inner {
             return PathBuf::from(dir);
         }
         self.host.os_home().join(".claude")
+    }
+
+    /// A private file for a process, or `None` with the warning `without` when it cannot be written.
+    fn private_file(&self, folder: &str, name: &str, body: &str, without: &str) -> Option<PrivateFile> {
+        let written = PrivateFile::write(&self.host.private_file_directory().join(folder), name, body);
+        written.map_err(|error| tracing::warn!(%error, "{without}")).ok()
     }
 
     pub(crate) fn uses_api_key(&self, state: &State) -> bool {
@@ -572,6 +593,10 @@ pub(crate) struct ThreadPlan {
     pub ultracode: bool,
     pub host_plugins: HostPlugins,
     pub command_time: command_time::Limits,
+    /// Stays until the process ends: the CLI can read its settings again.
+    pub settings_file: Option<PrivateFile>,
+    /// Goes when the CLI has read its servers.
+    pub mcp_file: Option<PrivateFile>,
 }
 
 impl ClaudeAgentClient {
@@ -582,6 +607,7 @@ impl ClaudeAgentClient {
             running: false,
             threads: HashMap::new(),
             released: HashMap::new(),
+            lost_work: HashMap::new(),
             starting_turns: HashSet::new(),
             taken_prompts: HashMap::new(),
             subagent_cards: HashMap::new(),
@@ -594,8 +620,8 @@ impl ClaudeAgentClient {
             listed_models: HashSet::new(),
             weekly_limit_key: "seven_day".into(),
             on_api_key: false,
+            account_read: false,
             cli_api_key: false,
-            signed_in_claude_account: false,
         };
         let inner = Inner {
             host,
@@ -605,6 +631,7 @@ impl ClaudeAgentClient {
             serials: AtomicU64::new(1),
             openings: Mutex::new(HashMap::new()),
             idle_release: Mutex::default(),
+            stall_limits: Mutex::default(),
             server_requests: codebot_tools::Pending::default(),
         };
         (Self { inner: Arc::new(inner) }, rx)
@@ -616,6 +643,10 @@ impl ClaudeAgentClient {
 
     pub fn set_idle_release(&self, times: IdleRelease) {
         *self.inner.idle_release.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = times;
+    }
+
+    pub fn set_stall_limits(&self, limits: StallLimits) {
+        *self.inner.stall_limits.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = limits;
     }
 
     pub fn running(&self) -> bool {
@@ -631,6 +662,7 @@ impl ClaudeAgentClient {
             let mut state = self.inner.lock();
             state.running = false;
             state.released.clear();
+            state.lost_work.clear();
             let ids: Vec<String> = state.threads.keys().cloned().collect();
             for id in ids {
                 turn::stop_background_cards(&self.inner.emitter, &mut state, &id);
@@ -640,6 +672,51 @@ impl ClaudeAgentClient {
         for query in queries {
             query.close();
         }
+        codebot_tools::drop_all(&self.inner);
+    }
+
+    /// `releaseThread(threadId, resumes)`: ends the process of a chat; see [`closing::release_thread`].
+    pub fn release_thread(&self, thread_id: &str, resumes: bool) {
+        closing::release_thread(&self.inner, &mut self.inner.lock(), thread_id, resumes);
+    }
+
+    /// `releaseIdleThreads()`: ends the process of each chat that has no work.
+    pub fn release_idle_threads(&self) {
+        idle_release::release_idle(&self.inner);
+    }
+
+    /// `wakeAfterLostWork(threadId)`: the chat goes on in a new process, with a note about the background work that ended with
+    /// the old one.
+    pub async fn wake_after_lost_work(&self, thread_id: &str) -> Result<(), ClaudeFailure> {
+        let lost = {
+            let mut state = self.inner.lock();
+            let lost = state.lost_work.remove(thread_id);
+            let released = state.running && state.released.contains_key(thread_id) && !state.threads.contains_key(thread_id);
+            lost.filter(|_| released)
+        };
+        let Some(lost) = lost else { return Ok(()) };
+        let _starting = StartingTurn::new(&self.inner, thread_id);
+        self.wake(thread_id).await?;
+        let mut state = self.inner.lock();
+        let Some(runtime) = state.threads.get_mut(thread_id).filter(|runtime| runtime.active_turn.is_none()) else {
+            return Ok(());
+        };
+        runtime.ended_task_turns.extend(lost.origins);
+        let turn_id = new_uuid();
+        turn::begin_turn(&self.inner.emitter, runtime, &turn_id, true);
+        take_prompt(&runtime.prompt_ids, &turn_id);
+        let message = json!({
+            "type": "user",
+            "message": {"role": "user", "content": closing::lost_work_note(&lost.tasks)},
+            "parent_tool_use_id": null,
+            "uuid": turn_id,
+            "session_id": thread_id,
+        });
+        if let Some(turn) = runtime.active_turn.as_mut() {
+            turn.prompt = Some(Prompt { requested_id: None, message: message.clone(), retries: 0 });
+            turn.message_ids.insert(turn_id);
+        }
+        runtime.query.push(message).map_err(other)
     }
 
     pub fn notify(&self) {}
@@ -661,8 +738,37 @@ impl ClaudeAgentClient {
         self.inner.lock().threads.values().any(|runtime| runtime.background_tasks > 0)
     }
 
+    /// `claudeHistoryReader(historyOptions)`: the saved turns of a chat, newest first, until `consume` answers false.
+    pub async fn read_history(&self, request: &Value, consume: &mut (dyn FnMut(Value) -> bool + Send)) -> Result<(), ClaudeFailure> {
+        let environment = self.inner.host.agent_environment().unwrap_or_default();
+        let options = ScanOptions {
+            config_directory: Some(self.inner.config_directory()),
+            project_directory_name: env_get(&environment, "CLAUDE_CODE_PROJECT_DIR_NAME").map(str::to_string),
+            index_directory: Some(self.inner.host.private_file_directory()),
+            tool_name: claude_bridged_tool_name,
+        };
+        let request = HistoryRequest {
+            thread_id: options::str_param(request, "threadId").unwrap_or_default().to_string(),
+            cwd: options::str_param(request, "cwd").map(str::to_string),
+            items_full: options::str_param(request, "items") == Some("full"),
+            resume_key: options::str_param(request, "resumeKey").map(str::to_string),
+        };
+        let (sender, mut fragments) = mpsc::channel(1);
+        let scan = tokio::task::spawn_blocking(move || {
+            let mut send = |fragment| Ok(sender.blocking_send(fragment).is_ok());
+            scan_claude_history(&request, &mut send, &options, &|| sender.is_closed())
+        });
+        while let Some(fragment) = fragments.recv().await {
+            if !consume(fragment) {
+                return Ok(());
+            }
+        }
+        scan.await.map_err(|error| other(error.to_string()))?.map_err(other)
+    }
+
     pub fn holds_background_work(&self, thread_id: &str) -> bool {
-        self.inner.lock().threads.get(thread_id).is_some_and(|runtime| runtime.background_tasks > 0)
+        let state = self.inner.lock();
+        state.threads.get(thread_id).is_some_and(|runtime| runtime.background_tasks > 0 || runtime.awaits_result_turn)
     }
 
     pub fn wakes_after_background_work(&self, thread_id: &str) -> bool {
@@ -728,15 +834,15 @@ impl ClaudeAgentClient {
             }
             "turn/start" => {
                 let thread_id = options::str_param(&params, "threadId").ok_or_else(|| other("threadId is required."))?.to_string();
-                self.inner.lock().starting_turns.insert(thread_id.clone());
-                let result = match self.wake(&thread_id).await {
-                    Ok(()) => self.open_turn(&thread_id, &params).await,
-                    Err(failure) => Err(failure),
-                };
-                self.inner.lock().starting_turns.remove(&thread_id);
-                result
+                let _starting = StartingTurn::new(&self.inner, &thread_id);
+                self.inner.lock().lost_work.remove(&thread_id);
+                self.wake(&thread_id).await?;
+                self.open_turn(&thread_id, &params).await
             }
-            "turn/steer" => self.steer_turn(&params),
+            "turn/steer" => {
+                self.plan_running_turn(&params).await?;
+                self.steer_turn(&params)
+            }
             "turn/interrupt" => self.interrupt_turn(&params).await,
             "thread/resume" => {
                 let thread_id = options::str_param(&params, "threadId").ok_or_else(|| other("threadId is required."))?.to_string();
@@ -744,7 +850,11 @@ impl ClaudeAgentClient {
                     return Err(ClaudeFailure::MissingSession(thread_id));
                 }
                 let config = options::read_thread_config(&params, self.inner.host.chrome()).map_err(other)?;
-                self.inner.lock().turn_context.set(&thread_id, &params, true);
+                {
+                    let mut state = self.inner.lock();
+                    state.turn_context.set(&thread_id, &params, true);
+                    state.subagent_cards.entry(thread_id.clone()).or_default().restore(params.get("subagentCards"));
+                }
                 self.resume_thread(&thread_id, config).await?;
                 Ok(json!({"thread": {"id": thread_id}}))
             }
@@ -784,11 +894,14 @@ impl ClaudeAgentClient {
         let config_directory = inner.config_directory();
         let user_settings_file = options::read_settings_file(&config_directory.join("settings.json"));
         let agent_environment = host.agent_environment();
-        let sign_in = if user_setup {
-            Map::new()
-        } else {
-            options::without_replaced_gateway(options::sign_in_settings(&user_settings_file), agent_environment.as_deref())
+        let sign_in = match (user_setup, &private_folder) {
+            (true, _) => Map::new(),
+            (false, None) => options::sign_in_settings(&user_settings_file),
+            (false, Some(_)) => options::without_other_variables(options::sign_in_settings(&user_settings_file)),
         };
+        let sign_in = options::without_replaced_gateway(sign_in, agent_environment.as_deref());
+        // The private files are not in the container of a folder lock.
+        let in_container = lock.is_some_and(|plan| plan.container.is_some());
         let launch_path = match host.agent_launch_path().await {
             Some(path) => {
                 let mut folders: Vec<String> = path.split(':').map(str::to_string).collect();
@@ -887,28 +1000,30 @@ impl ClaudeAgentClient {
         if options::takes_prompt_snapshot_flag(&inner.cli.version) {
             set_arg("system-prompt-snapshot", J::Str("off".into()));
         }
-        // `claudeMcpServers(usableMcpServers(...))`: the user's MCP servers, in a private file when it can be written
-        // (`writeClaudeMcpConfig`), else on the command line.
+        // `claudeMcpServers(usableMcpServers(...))`: the user's MCP servers, in a private file when it can be written,
+        // else on the command line.
         // Then the enabled servers of the user's Claude Code setup whose names are not taken, in the same file.
         let mut user_servers = if handoff {
             host.user_mcp_servers(config.agent_id.clone(), config.computer_use).await
         } else {
             Vec::new()
         };
+        mcp_servers::clear_needs_auth_marks(&config_directory, &user_servers);
         if handoff && private_folder.is_none() {
             let taken: Vec<String> = sdk_servers.iter().chain(user_servers.iter()).map(|(name, _)| name.clone()).collect();
             let setup_servers = inner.claude_setup_mcp_servers(config, &taken).await;
             user_servers.extend(setup_servers);
         }
+        let mut mcp_file = None;
+        if !user_servers.is_empty() && !in_container {
+            let servers: Map<String, Value> = user_servers.iter().cloned().collect();
+            let body = json!({ "mcpServers": servers }).to_string();
+            mcp_file = inner.private_file("claude-mcp", thread_id, &body, "Claude gets its MCP servers on the command line.");
+        }
         let mut inline_servers: Vec<(String, J)> = Vec::new();
-        if !user_servers.is_empty() {
-            match write_mcp_config(thread_id, &user_servers) {
-                Ok(file) => set_arg("mcp-config", J::Str(file)),
-                Err(error) => {
-                    tracing::warn!(%error, "Claude gets its MCP servers on the command line.");
-                    inline_servers = user_servers.iter().map(|(name, server)| (name.clone(), j(server.clone()))).collect();
-                }
-            }
+        match &mcp_file {
+            Some(file) => set_arg("mcp-config", J::Str(file.path())),
+            None => inline_servers = user_servers.into_iter().map(|(name, server)| (name, j(server))).collect(),
         }
         if config.chrome {
             set_arg("chrome", J::Null);
@@ -967,9 +1082,6 @@ impl ClaudeAgentClient {
         entries.push(("forwardNestedSubagentToolCalls", J::Bool(true)));
         entries.push(("persistSession", J::Bool(config.persist_session)));
         entries.push(("additionalDirectories", J::Arr(options::sdk_directories(config, &sources).iter().map(|d| J::Str(d.clone())).collect())));
-        if !flag_settings.is_empty() {
-            entries.push(("settings", j(Value::Object(flag_settings))));
-        }
         // Workspace only: Claude's OS sandbox for its commands, with writes only in the agent's folders and the
         // temporary folders (`claudeWorkspaceSandbox`), or the sandbox of the folder lock (`claudeLockSandbox`, none
         // when the commands ask the user), the PreToolUse hooks of the workspace or of the lock, and only managed hooks
@@ -981,7 +1093,28 @@ impl ClaudeAgentClient {
             }
             None => None,
         };
-        if let Some(sandbox) = sandbox {
+        let mut settings_file = None;
+        if !sign_in.is_empty() {
+            let settings = options::with_sign_in(&sign_in, &flag_settings);
+            if in_container {
+                flag_settings = settings;
+            } else {
+                let mut body = Value::Object(settings).to_string();
+                if let Some(sandbox) = &sandbox
+                    && let Ok(merged) = spawn_plan::settings_with_sandbox(Some(&J::Str(body.clone())), &j(sandbox.clone()))
+                {
+                    body = merged;
+                }
+                let without = "Claude starts without the sign-in settings of its settings file.";
+                settings_file = inner.private_file("claude-settings", thread_id, &body, without);
+            }
+        }
+        match &settings_file {
+            Some(file) => entries.push(("settings", J::Str(file.path()))),
+            None if !flag_settings.is_empty() => entries.push(("settings", j(Value::Object(flag_settings)))),
+            None => {}
+        }
+        if let Some(sandbox) = sandbox.filter(|_| settings_file.is_none()) {
             entries.push(("sandbox", j(sandbox)));
         }
         let mut pre_tool: Vec<Value> = Vec::new();
@@ -1055,6 +1188,8 @@ impl ClaudeAgentClient {
             ultracode,
             host_plugins: HostPlugins { project: false, user: false },
             command_time,
+            settings_file,
+            mcp_file,
         }
     }
 
@@ -1069,30 +1204,21 @@ impl ClaudeAgentClient {
     async fn resume_thread(&self, thread_id: &str, config: ThreadConfig) -> Result<(), ClaudeFailure> {
         let gate = self.opening(thread_id);
         let _opening = gate.lock().await;
-        let closed = {
+        {
             let mut state = self.inner.lock();
-            // No query of the thread runs: the session opens below, so the state guard is not held across an await.
-            match state.threads.get(thread_id) {
-                None => None,
-                Some(current) => {
-                    if current.config.same(&config, true) {
-                        return Ok(());
-                    }
-                    if current.active_turn.is_some() {
-                        return Err(other(source_text("error.provider.claudeTurnActive", &[])));
-                    }
-                    if current.config.same(&config, false) {
-                        return Ok(());
-                    }
-                    tracing::info!(thread_id, reason = "configuration-change", "Restarting a Claude query.");
-                    // The old process ends with its background subagents: they must not stay "running".
-                    turn::stop_background_cards(&self.inner.emitter, &mut state, thread_id);
-                    state.threads.remove(thread_id)
+            if let Some(current) = state.threads.get(thread_id) {
+                if current.config.same(&config, true) {
+                    return Ok(());
                 }
+                if current.active_turn.is_some() {
+                    return Err(other(source_text("error.provider.claudeTurnActive", &[])));
+                }
+                if current.config.same(&config, false) {
+                    return Ok(());
+                }
+                tracing::info!(thread_id, reason = "configuration-change", "Restarting a Claude query.");
+                closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false);
             }
-        };
-        if let Some(runtime) = closed {
-            runtime.query.close();
         }
         self.start_thread(thread_id, config, true).await
     }
@@ -1142,6 +1268,7 @@ impl ClaudeAgentClient {
     }
 
     async fn start_thread(&self, thread_id: &str, config: ThreadConfig, resume: bool) -> Result<(), ClaudeFailure> {
+        self.inner.decide_api_key();
         let lock = self.lock_plan(&config).await?;
         let container = lock.as_ref().is_some_and(|plan| plan.container.is_some());
         let skipped = self.download_setup_files(thread_id, &config, container).await?;
@@ -1155,6 +1282,13 @@ impl ClaudeAgentClient {
             None => Launch::Direct,
         };
         let (query, outputs) = Query::start_prepared(spawn, launch, !skipped.is_empty());
+        if let Some(file) = plan.mcp_file {
+            let query = query.clone();
+            tokio::spawn(async move {
+                let _ = query.initialization().await;
+                drop(file);
+            });
+        }
         if !resume {
             // A new session counts as started only when Claude answers `initialize`. A failed start must not
             // leave a session id that the app saves and resumes later ("No conversation found").
@@ -1195,6 +1329,7 @@ impl ClaudeAgentClient {
                 background_tasks: 0,
                 background_roster: Vec::new(),
                 unreported_tasks: Vec::new(),
+                plan: plan::Plan::default(),
                 awaits_result_turn: false,
                 takes_own_turns: false,
                 task_turns: HashMap::new(),
@@ -1213,6 +1348,7 @@ impl ClaudeAgentClient {
                 command_time: plan.command_time,
                 cloud_files_note: (!skipped.is_empty()).then(|| cloud_config::skipped_text(&skipped, Some(Path::new(&config.cwd)))),
                 cloud_files_arrived: false,
+                _settings_file: plan.settings_file,
                 config,
             };
             state.released.remove(thread_id);
@@ -1222,6 +1358,7 @@ impl ClaudeAgentClient {
         let id = thread_id.to_string();
         tokio::spawn(turn::consume(inner, id.clone(), serial, outputs));
         tokio::spawn(idle_release::watch(self.inner.clone(), id.clone(), serial));
+        tokio::spawn(stall::watch(self.inner.clone(), id.clone(), serial));
         if !skipped.is_empty() {
             tokio::spawn(idle_release::watch_cloud_files(self.inner.clone(), id.clone(), serial, skipped));
         }
@@ -1238,27 +1375,76 @@ impl ClaudeAgentClient {
         Ok(())
     }
 
-    async fn open_turn(&self, thread_id: &str, params: &Value) -> Result<Value, ClaudeFailure> {
-        let inner = &self.inner;
-        let (query, model_change, effort_change, fast_change, permission_change) = {
-            let mut state = inner.lock();
-            let sdk_model = options::str_param(params, "model").map(|model| Inner::sdk_model(&state, model));
-            let selected_effort = {
-                let runtime = state.threads.get(thread_id).ok_or_else(|| other(format!("Unknown Claude thread: {thread_id}")))?;
-                options::str_param(params, "effort").map(str::to_string).or_else(|| runtime.config.effort.clone())
-            };
-            let runtime = state.threads.get(thread_id).ok_or_else(|| other(format!("Unknown Claude thread: {thread_id}")))?;
+    /// TS `#withWorkflowTools`: only the start of a process gives it the tools of Ultracode, so a chat that changes to this
+    /// effort opens its session again.
+    async fn open_for_ultracode(&self, thread_id: &str, effort: Option<&str>) -> Result<(), ClaudeFailure> {
+        let restart = |state: &State| {
+            let runtime = state.threads.get(thread_id)?;
+            let mut config = runtime.config.clone();
+            config.effort = effort.map(str::to_string).or(config.effort);
+            let idle = runtime.active_turn.is_none() && runtime.background_tasks == 0 && !runtime.awaits_result_turn;
+            let restarts = idle && !runtime.workflow_tools && config.persist_session && Inner::uses_ultracode(state, &config);
+            let prompted = || runtime.prompt_ids.lock().is_ok_and(|ids| !ids.set.is_empty());
+            restarts.then(|| (config, runtime.resumed_usage || runtime.answered || prompted()))
+        };
+        if restart(&self.inner.lock()).is_none() {
+            return Ok(());
+        }
+        let gate = self.opening(thread_id);
+        let _opening = gate.lock().await;
+        let restart = {
+            let mut state = self.inner.lock();
+            let restart = restart(&state);
+            if restart.is_some() {
+                tracing::info!(thread_id, reason = "ultracode", "Restarting a Claude query.");
+                closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, true);
+            }
+            restart
+        };
+        match restart {
+            Some((config, resume)) => self.start_thread(thread_id, config, resume).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Gives the model of a new turn to the process of the chat; true when it was another one.
+    async fn change_model(&self, thread_id: &str, requested: Option<&str>) -> Result<bool, ClaudeFailure> {
+        let (query, change) = {
+            let mut state = self.inner.lock();
+            let change = requested.map(|model| (model, Inner::sdk_model(&state, model)));
+            let runtime = state.threads.get_mut(thread_id).ok_or_else(|| unknown_thread(thread_id))?;
             if let Some(turn) = &runtime.active_turn {
                 return Err(turn_active_error(turn));
             }
-            let requested_model = options::str_param(params, "model").filter(|model| !model.is_empty());
-            let model_changed = requested_model.is_some_and(|model| Some(model) != runtime.config.model.as_deref());
-            let model_after = if model_changed { requested_model.map(str::to_string) } else { runtime.config.model.clone() };
-            let applied = Inner::resolve_effort(&state, model_after.as_deref(), selected_effort.as_deref());
-            let mut probe = runtime.config.clone();
-            probe.model = model_after.clone();
-            probe.effort = selected_effort.clone();
-            let ultracode = runtime.workflow_tools && Inner::uses_ultracode(&state, &probe);
+            runtime.context_request += 1;
+            (runtime.query.clone(), change.filter(|(model, _)| Some(*model) != runtime.config.model.as_deref()))
+        };
+        let Some((model, sdk_model)) = change else { return Ok(false) };
+        query.control(json!({"subtype": "set_model", "model": sdk_model}), Duration::from_secs(60)).await.map_err(|failure| {
+            match turn::limit_refusal(&failure) {
+                Some(refusal) => ClaudeFailure::ModelLimited(refusal),
+                None => other(failure),
+            }
+        })?;
+        if let Some(runtime) = self.inner.lock().threads.get_mut(thread_id) {
+            runtime.config.model = Some(model.to_string());
+        }
+        Ok(true)
+    }
+
+    async fn open_turn(&self, thread_id: &str, params: &Value) -> Result<Value, ClaudeFailure> {
+        let inner = &self.inner;
+        let requested_model = options::str_param(params, "model").filter(|model| !model.is_empty());
+        let requested_effort = options::str_param(params, "effort");
+        let model_changed = self.change_model(thread_id, requested_model).await?;
+        self.open_for_ultracode(thread_id, requested_effort).await?;
+        let (query, effort_change, fast_change, permission_change, one_shot) = {
+            let state = inner.lock();
+            let runtime = state.threads.get(thread_id).ok_or_else(|| unknown_thread(thread_id))?;
+            let mut config = runtime.config.clone();
+            config.effort = requested_effort.map(str::to_string).or(config.effort);
+            let applied = Inner::resolve_effort(&state, config.model.as_deref(), config.effort.as_deref());
+            let ultracode = runtime.workflow_tools && Inner::uses_ultracode(&state, &config);
             let effort_changed = match &applied {
                 Some(applied) => model_changed || Some(applied) != runtime.applied_effort.as_ref(),
                 None => runtime.applied_effort.is_some(),
@@ -1282,25 +1468,8 @@ impl ClaudeAgentClient {
                 .filter(|mode| matches!(*mode, "plan" | "default"))
                 .filter(|mode| *mode != runtime.permission_mode)
                 .map(str::to_string);
-            let query = runtime.query.clone();
-            let model_change = if model_changed { requested_model.map(|m| (m.to_string(), sdk_model.unwrap_or_default())) } else { None };
-            if let Some(runtime) = state.threads.get_mut(thread_id) {
-                runtime.context_request += 1;
-            }
-            (query, model_change, effort_change, fast_change, permission_change)
+            (runtime.query.clone(), effort_change, fast_change, permission_change, config.profile_generation)
         };
-        if let Some((model, sdk_model)) = model_change {
-            query
-                .control(json!({"subtype": "set_model", "model": sdk_model}), Duration::from_secs(60))
-                .await
-                .map_err(|failure| match turn::limit_refusal(&failure) {
-                    Some(refusal) => ClaudeFailure::ModelLimited(refusal),
-                    None => other(failure),
-                })?;
-            if let Some(runtime) = inner.lock().threads.get_mut(thread_id) {
-                runtime.config.model = Some(model);
-            }
-        }
         if let Some((settings, applied, ultracode)) = effort_change {
             query.control(json!({"subtype": "apply_flag_settings", "settings": settings}), Duration::from_secs(60)).await.map_err(other)?;
             if let Some(runtime) = inner.lock().threads.get_mut(thread_id) {
@@ -1308,7 +1477,7 @@ impl ClaudeAgentClient {
                 runtime.applied_ultracode = ultracode;
             }
         }
-        if let Some(effort) = options::str_param(params, "effort").filter(|e| !e.is_empty())
+        if let Some(effort) = requested_effort.filter(|effort| !effort.is_empty())
             && let Some(runtime) = inner.lock().threads.get_mut(thread_id)
         {
             runtime.config.effort = Some(effort.to_string());
@@ -1325,9 +1494,10 @@ impl ClaudeAgentClient {
                 runtime.permission_mode = mode;
             }
         }
+        let pictures = if one_shot { read_input_images(params).await? } else { Vec::new() };
         let mut state = inner.lock();
         let state = &mut *state;
-        let runtime = state.threads.get_mut(thread_id).ok_or_else(|| other(format!("Unknown Claude thread: {thread_id}")))?;
+        let runtime = state.threads.get_mut(thread_id).ok_or_else(|| unknown_thread(thread_id))?;
         let client_id = options::str_param(params, "clientUserMessageId");
         let requested_turn_id = options::str_param(params, "clientTurnId").or(client_id).map(str::to_string);
         let turn_id = prompt_uuid(&runtime.prompt_ids, requested_turn_id.as_deref());
@@ -1341,12 +1511,11 @@ impl ClaudeAgentClient {
         }
         let context = state.turn_context.take(thread_id, text.starts_with('/'), &state.redactor);
         take_prompt(&runtime.prompt_ids, &turn_id);
-        let content = if context.is_empty() {
+        let content = if context.is_empty() && pictures.is_empty() {
             json!(text)
         } else {
-            let mut blocks: Vec<Value> = context.iter().map(|block| json!({"type": "text", "text": block})).collect();
-            blocks.push(json!({"type": "text", "text": text}));
-            Value::Array(blocks)
+            let texts = context.iter().map(String::as_str).chain([text.as_str()]);
+            texts.map(|text| json!({"type": "text", "text": text})).chain(pictures).collect()
         };
         let message = json!({
             "type": "user",
@@ -1365,7 +1534,7 @@ impl ClaudeAgentClient {
 
     fn open_compaction(&self, thread_id: &str) -> Result<(), ClaudeFailure> {
         let mut state = self.inner.lock();
-        let runtime = state.threads.get_mut(thread_id).ok_or_else(|| other(format!("Unknown Claude thread: {thread_id}")))?;
+        let runtime = state.threads.get_mut(thread_id).ok_or_else(|| unknown_thread(thread_id))?;
         if let Some(turn) = &runtime.active_turn {
             return Err(turn_active_error(turn));
         }
@@ -1387,6 +1556,25 @@ impl ClaudeAgentClient {
                 "session_id": thread_id,
             }))
             .map_err(other)
+    }
+
+    /// A message in plan mode joins the running turn: Claude plans from here on, as after a change of the mode in its
+    /// own terminal.
+    async fn plan_running_turn(&self, params: &Value) -> Result<(), ClaudeFailure> {
+        if options::str_param(params, "permissionMode") != Some("plan") {
+            return Ok(());
+        }
+        let thread_id = options::str_param(params, "threadId").ok_or_else(|| other("threadId is required."))?;
+        let query = {
+            let state = self.inner.lock();
+            state.threads.get(thread_id).filter(|r| r.active_turn.is_some() && r.permission_mode != "plan").map(|r| r.query.clone())
+        };
+        let Some(query) = query else { return Ok(()) };
+        query.control(json!({"subtype": "set_permission_mode", "mode": "plan"}), Duration::from_secs(60)).await.map_err(other)?;
+        if let Some(runtime) = self.inner.lock().threads.get_mut(thread_id) {
+            runtime.permission_mode = "plan".into();
+        }
+        Ok(())
     }
 
     fn steer_turn(&self, params: &Value) -> Result<Value, ClaudeFailure> {
@@ -1443,17 +1631,11 @@ impl ClaudeAgentClient {
     /// runs on until the app quits.
     fn close_agent(&self, agent_id: &str) {
         let of_agent = |config: &ThreadConfig| config.agent_id.as_deref() == Some(agent_id);
-        let closed: Vec<Runtime> = {
-            let mut state = self.inner.lock();
-            state.released.retain(|_, config| !of_agent(config));
-            let ids: Vec<String> = state.threads.iter().filter(|(_, rt)| of_agent(&rt.config)).map(|(id, _)| id.clone()).collect();
-            for id in &ids {
-                turn::stop_background_cards(&self.inner.emitter, &mut state, id);
-            }
-            ids.iter().filter_map(|id| state.threads.remove(id)).collect()
-        };
-        for runtime in closed {
-            runtime.query.close();
+        let mut state = self.inner.lock();
+        let open = state.threads.iter().map(|(id, runtime)| (id, &runtime.config));
+        let ids: Vec<String> = open.chain(&state.released).filter(|(_, config)| of_agent(config)).map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            closing::release_thread(&self.inner, &mut state, &id, false);
         }
     }
 
@@ -1482,12 +1664,16 @@ impl ClaudeAgentClient {
 
     async fn subagent_transcript(&self, params: &Value) -> Result<Value, ClaudeFailure> {
         let task_id = options::str_param(params, "taskId").ok_or_else(|| other("taskId is required."))?.to_string();
-        let (thread_id, _, cwd) = self.thread_of_task(&task_id).ok_or_else(|| other("This subagent is not known any more."))?;
+        let known = self.thread_of_task(&task_id);
         let config = self.inner.config_directory();
         tokio::task::spawn_blocking(move || {
-            let session = crate::history_scan::find_transcript(&thread_id, cwd.as_deref(), Some(&config), None)
+            let session = known.and_then(|(thread_id, _, cwd)| {
+                crate::history_scan::find_transcript(&thread_id, cwd.as_deref(), Some(&config), None)
+            });
+            let file = session
+                .and_then(|session| subagent_transcript::path_of(&session, &task_id))
+                .or_else(|| subagent_transcript::find(&config, &task_id))
                 .ok_or_else(|| "The saved chat of this subagent was not found.".to_string())?;
-            let file = subagent_transcript::path_of(&session, &task_id).ok_or_else(|| "Invalid subagent.".to_string())?;
             subagent_transcript::read(&file).map_err(|error| format!("The transcript of this subagent is not saved ({error})."))
         })
         .await
@@ -1504,7 +1690,7 @@ impl ClaudeAgentClient {
             if state.released.contains_key(&thread_id) && !state.threads.contains_key(&thread_id) {
                 return Ok(not_running);
             }
-            let runtime = state.threads.get_mut(&thread_id).ok_or_else(|| other(format!("Unknown Claude thread: {thread_id}")))?;
+            let runtime = state.threads.get_mut(&thread_id).ok_or_else(|| unknown_thread(&thread_id))?;
             let stopped = match runtime.active_turn.as_mut() {
                 Some(turn) if Some(&turn.id) == turn_id.as_ref() => {
                     turn.stop_requested = true;
@@ -1536,6 +1722,29 @@ impl ClaudeAgentClient {
 
 pub(crate) fn turn_active_error(turn: &ActiveTurn) -> ClaudeFailure {
     if turn.unprompted { ClaudeFailure::TurnActive } else { other("The Claude thread already has an active turn.") }
+}
+
+fn unknown_thread(thread_id: &str) -> ClaudeFailure {
+    other(format!("Unknown Claude thread: {thread_id}"))
+}
+
+const PICTURE_TYPES: [(&str, &str); 5] =
+    [("png", "image/png"), ("jpg", "image/jpeg"), ("jpeg", "image/jpeg"), ("gif", "image/gif"), ("webp", "image/webp")];
+
+/// `readInputImages(params)`: a one-shot turn has no tool that reads a picture, so its message has them.
+async fn read_input_images(params: &Value) -> Result<Vec<Value>, ClaudeFailure> {
+    let items = params.get("input").and_then(Value::as_array).into_iter().flatten();
+    let paths = items.filter(|item| item["type"] == "localImage").filter_map(|item| item["path"].as_str());
+    let mut pictures = Vec::new();
+    for path in paths {
+        let extension = Path::new(path).extension().unwrap_or_default().to_string_lossy().to_lowercase();
+        let Some((_, media_type)) = PICTURE_TYPES.iter().find(|(known, _)| *known == extension) else {
+            return Err(other(source_text("error.workflow.modelImageType", &[])));
+        };
+        let data = STANDARD.encode(tokio::fs::read(path).await.map_err(|error| other(error.to_string()))?);
+        pictures.push(json!({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}}));
+    }
+    Ok(pictures)
 }
 
 pub(crate) fn read_input_text(params: &Value) -> String {

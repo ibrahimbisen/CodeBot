@@ -43,6 +43,7 @@ interface Point {
 }
 
 const THEME_SWEEP_MS = 1_200 + 600;
+const WHEEL_SWITCH = "Always zoom with the scroll wheel";
 
 /** The ⌘Q probe of the quit check: each same-origin frame notes the key, its target and whether it was taken. */
 /** Records, in every same-origin frame, whether a ⌘ key reached the page and whether a handler took it. */
@@ -843,7 +844,7 @@ async function checks(
       `[...document.querySelectorAll(".settings-modal-tab-panel[data-tab='velm'] .ui-switch-label")].map((node) => node.textContent.trim())`,
     );
     await page.snapshot("01-settings-velm");
-    if (!names.includes("Align objects") || !names.includes("Fetch link previews")) {
+    if (!["Align objects", "Fetch link previews", WHEEL_SWITCH].every((name) => names.includes(name))) {
       throw new Error(`rows ${JSON.stringify(names)}`);
     }
     return { startingShown: starting, rows: names };
@@ -855,25 +856,39 @@ async function checks(
     const response = await fetch(`${api}/api/v1/preferences`, { headers: { authorization: `Bearer ${info.token}` } });
     return preferencesOf(await response.text());
   };
-  const snapSwitch = () =>
+  const velmSwitch = (name: string) =>
     page.json<{ checked: boolean; enabled: boolean } | null>(`(() => {
-      const node = window.__qa.all("switch", "Snap to grid")[0];
+      const node = window.__qa.all("switch", ${JSON.stringify(name)})[0];
       return node ? { checked: node.checked ?? node.getAttribute("aria-checked") === "true", enabled: !node.disabled } : null;
     })()`);
-  const snapLabel = `(() => [...document.querySelectorAll(".settings-modal-tab-panel[data-tab='velm'] label")].find((node) => node.textContent.includes("Snap to grid")))()`;
+  const changeAndBack = async (name: string, preference: "snapToGrid" | "wheelZooms") => {
+    const before = await prefs();
+    const was = (await velmSwitch(name))?.checked;
+    if (was !== before[preference]) throw new Error(`switch ${was} but velmd ${before[preference]}`);
+    const label = `(() => [...document.querySelectorAll(".settings-modal-tab-panel[data-tab='velm'] label")].find((node) => node.textContent.includes(${JSON.stringify(name)})))()`;
+    const labelPoint = await page.json<Point>(`window.__qa.center(${label})`);
+    await page.clickAt(labelPoint);
+    await waitFor("velmd has the new value", prefs, (value) => value[preference] === !was);
+    await waitFor(
+      "switch settled",
+      () => velmSwitch(name),
+      (value) => value?.checked === !was && value.enabled,
+    );
+    await page.clickAt(labelPoint);
+    await waitFor("velmd back", prefs, (value) => value[preference] === was);
+    await waitFor(
+      "switch back",
+      () => velmSwitch(name),
+      (value) => value?.checked === was && value.enabled,
+    );
+    return { before, after: await prefs() };
+  };
 
   await check("7a: a switch in OBC changes velmd's preference through Velm, and back", async () => {
-    const before = await prefs();
-    const was = (await snapSwitch())?.checked;
-    if (was !== before.snapToGrid) throw new Error(`switch ${was} but velmd ${before.snapToGrid}`);
-    const labelPoint = await page.json<Point>(`window.__qa.center(${snapLabel})`);
-    await page.clickAt(labelPoint);
-    await waitFor("velmd has the new value", prefs, (value) => value.snapToGrid === !was);
-    await waitFor("switch settled", snapSwitch, (value) => value?.checked === !was && value.enabled);
-    await page.clickAt(labelPoint);
-    await waitFor("velmd back", prefs, (value) => value.snapToGrid === was);
-    await waitFor("switch back", snapSwitch, (value) => value?.checked === was && value.enabled);
-    return { before, after: await prefs() };
+    return {
+      snap: await changeAndBack("Snap to grid", "snapToGrid"),
+      wheel: await changeAndBack(WHEEL_SWITCH, "wheelZooms"),
+    };
   });
 
   const board = await importSmallBoard(api, info.token);

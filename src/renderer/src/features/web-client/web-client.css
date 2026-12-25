@@ -232,6 +232,13 @@
     .side-panel-docked:not(.side-panel-maximized)
     > .conversation-header {
     width: 100%;
+    padding-inline-end: calc(
+      var(--codebot-space-2) +
+      var(--codebot-space-1) +
+      var(--codebot-control-sm) +
+      var(--codebot-space-4) +
+      1px
+    );
   }
 
   .web-app-frame[data-web-mobile-pane="conversation"]
@@ -323,6 +330,7 @@
 
 .web-connect-logo {
   --app-logo-background: var(--codebot-surface-light);
+  --app-logo-eye: var(--codebot-text-on-light);
   width: 64px;
   height: 64px;
   flex: 0 0 auto;

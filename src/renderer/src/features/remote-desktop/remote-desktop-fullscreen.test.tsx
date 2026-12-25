@@ -90,14 +90,14 @@ describe("remote desktop full screen", () => {
 
   it("keeps the same viewer page through enter and leave", () => {
     mount();
-    const viewer = screen.getByTitle("Sunshine remote desktop");
+    const viewer = screen.getByTitle("Remote desktop");
     const source = viewer.getAttribute("src");
     enter();
     expect(inFullscreen()).toBe(true);
     screen.getByRole("button", { name: "Exit full screen", hidden: true }).click();
     flush();
     expect(inFullscreen()).toBe(false);
-    expect(screen.getByTitle("Sunshine remote desktop")).toBe(viewer);
+    expect(screen.getByTitle("Remote desktop")).toBe(viewer);
     expect(viewer.getAttribute("src")).toBe(source);
   });
 

@@ -1,6 +1,8 @@
 //! Its own thread that asks the core a small question that goes through the core runtime and the agent thread. No
-//! answer for a minute: the thread samples are written to the log folder and the connections of other computers close.
+//! answer for a minute: the thread samples are written to the log folder, the connections of other computers close, and
+//! after they connect again, each question about agents gets a refusal at once until the core answers.
 //! Every five minutes it writes the health record ([`super::health`]).
+//! The process of a server on this computer has a watch of its own ([`start_in_server`]).
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -10,6 +12,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
 use super::{health, low_memory};
+use crate::core::Core;
 
 const CHECK_EVERY: Duration = Duration::from_secs(15);
 const STEP: Duration = Duration::from_secs(5);
@@ -36,12 +39,29 @@ fn wait(answer: &Receiver<usize>, step: Duration, steps: u32) -> Answer {
 }
 
 pub fn start(app: &AppHandle) {
-    let Some(core) = app.try_state::<Arc<crate::core::Core>>().map(|core| Arc::clone(core.inner())) else { return };
-    let (services, runtime) = (core.app_services(), core.runtime_handle());
-    let logs = crate::user_data_dir(app).join("logs").join("main");
+    let Some(core) = app.try_state::<Arc<Core>>().map(|core| Arc::clone(core.inner())) else { return };
     let app = app.clone();
+    let logs = crate::user_data_dir(&app).join("logs").join("main");
+    watch(&core, logs, true, move || crate::team_webrtc::page_gone(&app, crate::team_webrtc::LABEL));
+}
+
+/// The low memory notice comes from the desktop app only.
+pub fn start_in_server(core: &Core, user_data: &Path) {
+    let logs = user_data.join("logs").join("main");
+    watch(core, logs, false, || codebot_team_webrtc::relay::server_pages().stop_page());
+}
+
+fn watch(core: &Core, logs: PathBuf, notices: bool, close_links: impl Fn() + Send + 'static) {
+    let (services, runtime) = (core.app_services(), core.runtime_handle());
+    let agents_silent = core.context().map(codebot_core::channels::host::agents_silent_teller);
     let started = std::thread::Builder::new().name("codebot-core-watch".into()).spawn(move || {
         let mut notice = low_memory::Notice::default();
+        let tell = |silent: bool| {
+            if let Some(agents_silent) = &agents_silent {
+                agents_silent(silent);
+            }
+            close_links();
+        };
         for check in 0_u64.. {
             std::thread::sleep(CHECK_EVERY);
             let asked = Instant::now();
@@ -53,7 +73,7 @@ pub fn start(app: &AppHandle) {
             match wait(&answer, STEP, STEPS) {
                 Answer::Came(working) => {
                     let answered = asked.elapsed().as_millis() as u64;
-                    let free = (check % CHECKS_PER_MEMORY_READ == 0)
+                    let free = (notices && check % CHECKS_PER_MEMORY_READ == 0)
                         .then(|| runtime.block_on(codebot_os::machine::read_memory()))
                         .flatten()
                         .and_then(|memory| low_memory::free_percent(memory.available_bytes, memory.total_bytes));
@@ -83,11 +103,12 @@ pub fn start(app: &AppHandle) {
             }
             tracing::error!("The core gave no answer for 60 seconds.");
             sample(&logs);
-            crate::team_webrtc::page_gone(&app);
+            tell(true);
             if answer.recv().is_err() {
                 return;
             }
             tracing::warn!("The core answers again.");
+            tell(false);
         }
     });
     if let Err(error) = started {

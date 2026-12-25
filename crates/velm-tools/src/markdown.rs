@@ -5,51 +5,82 @@
 //! of `\ * _ ~ [ ] ( ) # - + . < >` for the character itself. Text colour has no Markdown form: it is read as plain
 //! text and kept only by tools that do not rewrite the text.
 //!
-//! ⚠ **Lines are written as what Velm draws.** `StyledText` can carry headings and lists (`BlockStyle`), but Velm's
-//! painter draws none of them on either front end (`vellum-project/src/runs.rs`: "the engine models none of it"), and
-//! its Miro import flattens lists for the same reason. A list stored that way would lose its bullets on the board. So
-//! `# Title` is written as a bold line, `- item` (`*`, `+`; two spaces per level of indent) as `• item`, `- [ ] item`
-//! and `- [x] item` as `☐ item` and `☑ item`, and `1. item` stays as typed. Reading gives back what is on the board;
-//! block styles that are there anyway (from another client) are read as their Markdown.
-//!
 //! [`to_markdown`] writes what [`parse`] reads back to the same text (tested as a round trip).
 
-use vellum_doc::{ListKind, SpanStyle, StyledText, TextSpan};
+use vellum_doc::{BlockStyle, ListKind, SpanStyle, StyledText, TextSpan};
 
 const ESCAPABLE: &[char] = &['\\', '*', '_', '~', '[', ']', '(', ')', '#', '-', '+', '.', '<', '>'];
+
+const DEEPEST: usize = 8;
 
 /// What a line opens with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Marker {
-    Heading,
+    Heading(usize),
     Bullet,
+    Number(usize),
     Check(bool),
     None,
+}
+
+#[derive(Debug, Default)]
+struct Counts(Vec<Option<usize>>);
+
+impl Counts {
+    fn next(&mut self, level: usize) -> usize {
+        self.0.truncate(level + 1);
+        self.0.resize(level + 1, None);
+        self.0[level].map_or(1, |count| count + 1)
+    }
+
+    fn set(&mut self, level: usize, count: Option<usize>) {
+        self.next(level);
+        self.0[level] = count;
+    }
+}
+
+pub fn heading(markdown: &str) -> Option<usize> {
+    let mut levels = markdown.lines().map(str::trim_end).filter(|line| !line.is_empty()).map(|line| match marker_of(line).0 {
+        Marker::Heading(level) => Some(level),
+        _ => None,
+    });
+    let first = levels.next()??;
+    levels.all(|level| level.is_some()).then_some(first)
 }
 
 /// Markdown to styled text.
 pub fn parse(markdown: &str) -> StyledText {
     let normalised = markdown.replace("\r\n", "\n").replace('\r', "\n");
     let mut spans: Vec<TextSpan> = Vec::new();
+    let mut blocks: Vec<BlockStyle> = Vec::new();
+    let mut counts = Counts::default();
     for (index, line) in normalised.split('\n').enumerate() {
         if index > 0 {
             spans.push(TextSpan::plain("\n"));
         }
         let (marker, indent, rest) = marker_of(line);
-        match marker {
-            Marker::Heading => inline(rest, &SpanStyle { bold: true, ..SpanStyle::default() }, &mut spans),
-            Marker::Bullet => {
-                spans.push(TextSpan::plain(format!("{indent}• ")));
-                inline(rest, &SpanStyle::default(), &mut spans);
+        let level = (indent.len() / 2).min(DEEPEST);
+        let item = |kind| BlockStyle { indent: level as u8, ..BlockStyle::list(kind) };
+        let block = match marker {
+            Marker::Bullet => Some(item(ListKind::Bulleted)),
+            Marker::Check(checked) => Some(BlockStyle { checked, ..item(ListKind::Checklist) }),
+            Marker::Number(number) if number == 1 || number == counts.next(level) => Some(item(ListKind::Numbered)),
+            _ => None,
+        };
+        match block {
+            Some(BlockStyle { list: Some(ListKind::Numbered), .. }) => {
+                let count = counts.next(level);
+                counts.set(level, Some(count));
             }
-            Marker::Check(checked) => {
-                spans.push(TextSpan::plain(format!("{indent}{} ", if checked { '☑' } else { '☐' })));
-                inline(rest, &SpanStyle::default(), &mut spans);
-            }
-            Marker::None => inline(line, &SpanStyle::default(), &mut spans),
+            Some(_) => counts.set(level, None),
+            None => counts = Counts::default(),
         }
+        let base = SpanStyle { bold: matches!(marker, Marker::Heading(_)), ..SpanStyle::default() };
+        let words = if block.is_some() || base.bold { rest } else { line };
+        inline(words, &base, &mut spans);
+        blocks.push(block.unwrap_or_default());
     }
-    StyledText::from_spans(spans)
+    StyledText::from_spans(spans).with_blocks(blocks)
 }
 
 /// The marker a line opens with, its indent, and the rest of the line.
@@ -58,7 +89,7 @@ fn marker_of(line: &str) -> (Marker, &str, &str) {
     let (indent, body) = line.split_at(spaces);
     let hashes = body.len() - body.trim_start_matches('#').len();
     if spaces == 0 && (1..=6).contains(&hashes) && body[hashes..].starts_with(' ') {
-        return (Marker::Heading, indent, &body[hashes + 1..]);
+        return (Marker::Heading(hashes), indent, &body[hashes + 1..]);
     }
     for marker in ["- ", "* ", "+ "] {
         if let Some(after) = body.strip_prefix(marker) {
@@ -69,6 +100,13 @@ fn marker_of(line: &str) -> (Marker, &str, &str) {
             }
             return (Marker::Bullet, indent, after);
         }
+    }
+    if let Some((digits, after)) = body.split_once(". ")
+        && digits.len() <= 3
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(number) = digits.parse()
+    {
+        return (Marker::Number(number), indent, after);
     }
     (Marker::None, indent, line)
 }
@@ -216,11 +254,19 @@ pub fn to_markdown(text: &StyledText) -> String {
         }
     }
     let mut out = String::new();
+    let mut counts = Counts::default();
     for (index, runs) in lines.iter().enumerate() {
         if index > 0 {
             out.push('\n');
         }
         let block = text.block(index);
+        let level = usize::from(block.indent).min(DEEPEST);
+        let count = counts.next(level);
+        match block.list {
+            Some(ListKind::Numbered) => counts.set(level, Some(count)),
+            Some(_) => counts.set(level, None),
+            None => counts = Counts::default(),
+        }
         let indent = "  ".repeat(usize::from(block.indent));
         match (block.heading, block.list) {
             (Some(level), _) => {
@@ -228,7 +274,7 @@ pub fn to_markdown(text: &StyledText) -> String {
                 out.push(' ');
             }
             (None, Some(ListKind::Bulleted)) => out.push_str(&format!("{indent}- ")),
-            (None, Some(ListKind::Numbered)) => out.push_str(&format!("{indent}1. ")),
+            (None, Some(ListKind::Numbered)) => out.push_str(&format!("{indent}{count}. ")),
             (None, Some(ListKind::Checklist)) => {
                 out.push_str(&format!("{indent}- [{}] ", if block.checked { "x" } else { " " }));
             }
@@ -264,13 +310,13 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// A line that [`parse`] would turn into a heading, bullet or checkbox gets its marker character escaped.
 fn escape_line_start(line: &str) -> String {
     let (marker, indent, _) = marker_of(line);
-    if marker == Marker::None {
-        return line.to_owned();
+    match marker {
+        Marker::None => line.to_owned(),
+        Marker::Number(_) => line.replacen('.', "\\.", 1),
+        _ => format!("{indent}\\{}", &line[indent.len()..]),
     }
-    format!("{indent}\\{}", &line[indent.len()..])
 }
 
 fn wrap(text: &str, style: &SpanStyle) -> String {
@@ -333,11 +379,18 @@ mod tests {
 
     #[test]
     fn lines_are_written_as_velm_draws_them() {
-        let text = parse("# Title\n- one\n  - two\n1. first\n- [x] done\n- [ ] todo\nplain");
-        assert_eq!(text.to_plain(), "Title\n• one\n  • two\n1. first\n☑ done\n☐ todo\nplain");
-        assert!(!text.has_block_structure(), "Velm draws no block styles, so none are written");
+        let written = "# Title\n- one\n  - two\n1. first\n2. second\n- [x] done\n- [ ] todo\nplain\n3. not a list";
+        let text = parse(written);
+        assert_eq!(text.to_plain(), "Title\none\ntwo\nfirst\nsecond\ndone\ntodo\nplain\n3. not a list");
+        let kinds: Vec<_> = (0..9).map(|line| text.block(line).list).collect();
+        let (bullet, number, check) = (Some(ListKind::Bulleted), Some(ListKind::Numbered), Some(ListKind::Checklist));
+        assert_eq!(kinds, [None, bullet, bullet, number, number, check, check, None, None]);
+        assert_eq!((text.block(2).indent, text.block(5).checked, text.block(6).checked), (1, true, false));
         assert!(text.spans()[0].style.bold, "a heading is a bold line");
-        assert_eq!(to_markdown(&text), "**Title**\n• one\n  • two\n1. first\n☑ done\n☐ todo\nplain");
+        assert_eq!((heading(written), heading("## Plan\n")), (None, Some(2)));
+        let read = to_markdown(&text);
+        assert_eq!(read, written.replace("# Title", "**Title**").replace("3. not", "3\\. not"));
+        assert_eq!(parse(&read), text);
     }
 
     #[test]
@@ -351,7 +404,8 @@ mod tests {
         ]);
         let markdown = to_markdown(&text);
         assert_eq!(markdown, "## Heading\n- item\n  - sub\n1. num\n- [x] check");
-        assert_eq!(parse(&markdown).to_plain(), "Heading\n• item\n  • sub\n1. num\n☑ check");
+        assert_eq!(parse(&markdown).to_plain(), "Heading\nitem\nsub\nnum\ncheck");
+        assert_eq!(parse(&markdown).blocks()[1..], text.blocks()[1..]);
     }
 
     #[test]

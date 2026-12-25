@@ -44,6 +44,21 @@ folders. Project agents do not get the shared folder. They can read `<shared>/Tr
 A refusal is an error before the turn starts (`ProviderRuntime.ensureAgentClient`, and the Claude client for
 its own probe). The messages are in `error.lock.*`. The agent is never started without the lock.
 
+## Tools of CodeBot itself
+
+A tool of CodeBot (`codebot.*`, `codebot_browser.*`) runs in the process of the app, where no provider sandbox works.
+`crates/agent-host/src/tools/limits.rs` keeps the limits of the agent there, also for "Workspace only":
+
+- `dev_server_start` and `dev_server_restart` run the command in the sandbox of the agent (Seatbelt, bubblewrap). When
+  the computer has no sandbox, the user approves each command, and Strict refuses it. An agent that asks first gets a
+  card too. The sandbox stays with the server, also after a restart. The scripts that the user starts have no sandbox.
+- A tool that takes the path of a file (`read_image`, `attach_files_to_response`, `upload_files`, avatars and channel
+  pictures, board tools) opens it only inside the folders that the agent may read.
+- The files of `send_message` and `send_to_channel` are checked in the same way. The other chat gets copies that are made
+  from the checked files.
+- An agent with limits needs a card of the user before it creates a project, adds or removes an agent, or changes the
+  main folder or the access level, also when the user wrote the message.
+
 ## Level change (10.6)
 
 The lock is part of the Claude thread configuration, of the turn context key (`ThreadLifecycle`), of the

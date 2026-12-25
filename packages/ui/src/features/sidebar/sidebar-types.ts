@@ -172,6 +172,7 @@ export interface SidebarProps {
   onOpenSearch: () => void;
   onOpenMarketplace: () => void;
   agentsConnecting?: boolean | undefined;
+  agentsUnknown?: boolean | undefined;
   emptyAction?:
     | {
         label: string;

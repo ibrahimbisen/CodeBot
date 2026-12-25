@@ -3,6 +3,8 @@
 - CodeBot does not stop any more when a person on another computer asks one of your agents, and that agent looks for
   other agents, writes to one of them or changes a group chat. Before, every other computer then waited without an end,
   your own app could stop too, and the computer still looked online. Only a restart helped.
+- A second server on your computer works from your other computers, from your phone and for the people you invite.
+  Before, they always saw it as offline.
 - The models of a custom agent show. Before, their list never came, and CodeBot could stop.
 - The server menu shows a new, changed or removed computer without a restart. After sleep, a network change, a lost
   connection or a time without the account service, CodeBot reads your list of computers again, and it also does this
@@ -38,6 +40,8 @@
   it. Before, the picture could stay black.
 - Settings shows at once who controls your computer now.
 - Remote control says clearly when your role does not permit it. Before, it said that the owner declined.
+- When the person at the other computer stops your remote control, CodeBot says so. Before, it said "Remote control
+  failed. Reconnect and try again.".
 - Remote control connects again after your own computer was asleep. Before, it gave up.
 - The Vault of a joined computer shows changes at once. Before, you had to open the page again.
 - When you come back to CodeBot, it asks the computers that were offline again at once. Before, such a computer could
@@ -88,3 +92,87 @@
   internal names like "agent-turn".
 - "Provider settings" in the settings of an agent stay up to date while they are open, for example after a change on
   another computer. Before, they showed the old value until you opened them again.
+- A link to a page of another computer, for example http://localhost:3000 from an agent on a joined computer, opens in
+  the browser of that agent. Before, it opened a dead page on your own computer.
+- When the agents of a computer do not answer any more, your other computers say so at once, and you can restart or
+  update that computer from them. Before, a message to it waited for up to 10 minutes, and the restart and the update
+  waited without an end.
+- When the connection breaks for a moment while another computer installs an update, the update window now waits for
+  that computer. Before, it said that the update had failed.
+- The page My computers and the update window now say why another computer did not install an update, and give the
+  button back. Before, the page showed "Restarting…" without an end or a code such as "download_failed".
+- The page My computers shows the normal state of a computer that restarted while you were on another page. Before, it
+  still showed "Restarting…".
+- "New server on another computer" now says that a Linux server runs an older version of CodeBot that gets no newer
+  versions for now. Before, you only saw this after the installation.
+- When the computer wakes from sleep, messages from Slack, Telegram, Discord and WhatsApp reach your agents at once.
+  Before, the app first had to notice that the old connections were dead, which could take a minute or more.
+- When you turn a part of a server on or off, for example Channels or the browser of the agents, the other computers
+  show the change when you go back to their window. Before, they showed it only after a restart.
+- An error message that comes again now takes the place of the open one. Before, each try to reach a server whose
+  agents did not answer added the same message again, and the corner of the window filled with them.
+- Other computers can now reach a computer whose clock is ahead by some minutes. Before, that computer looked online,
+  but it refused every connection until its clock was right.
+- When you drop a folder on the chat of an agent on another computer, the app now says that only files can be attached.
+  Before, it only said "Upload failed" and offered to try again.
+- A button of a notice no longer covers the text of the notice, for example "Keep this rule" on the page Sharing.
+  Before, a part of the sentence was hidden behind the button.
+- Windows: the page Remote desktop is back in the server settings. There you choose who can control the computer, stop
+  a remote session, and allow access when the computer is locked. Before, the app told you to go to this page, but it
+  was missing on Windows.
+- The page Remote desktop in the server settings now names CodeBot. Before, it told you to give the macOS permissions
+  to "Sunshine.app", which this app does not have.
+- The live test on that page only checks that your mouse and keyboard reach the other computer. Before, each click and
+  key of the test also went into the app that was open there.
+- The page My computers no longer asks for an update of a computer that cannot share its screen, for example a Linux
+  computer. It now says so.
+- "Ask on this computer" for remote desktop now says that the owner is not asked.
+- On a Mac, "Sign in on this computer" also opens a site without a secure connection (http://). Before, the window
+  closed at once and CodeBot said that it could not load the page.
+- A second server on your computer now keeps its agents, the files of its chats and its data tables in its own folder.
+  Before, it used the folder of the first server. Files that you sent in earlier chats still open.
+- The Files panel works on a second server that you just made. Before, it gave an error until you restarted CodeBot.
+- A second server uses the AI programs that CodeBot already downloaded. Before, it downloaded them again.
+- On a second server you can add more accounts for the AI providers, and events that come to a web address work.
+  Before, both gave an error.
+- The page Audit log of a server on a Linux computer works again. Before, it only showed an error.
+- "Update" on the page My computers says when the other computer finds no newer version. Before, nothing happened.
+- "Changes & Git" says why it cannot load the folders of an agent, for example when the other computer is offline, and
+  "Retry" tries again. Before, it showed the loading sign without an end.
+- The browser panel now says itself why it cannot open a page, for example when the agent of a joined computer belongs
+  to another person. Before, an error came up in the chat each time you opened the panel.
+- Owners and admins can set the page Permissions of a joined computer: who can see, use or manage each agent. A member
+  who can manage an agent there can also delete its messages. Before, both were missing on another computer.
+- Programs that your agents or the terminal start no longer get the settings of CodeBot itself. Before, a development
+  version of CodeBot that an agent started could open the data of the installed app.
+- When another computer refuses something, for example a sign-in or a change of a setting, CodeBot shows its reason.
+  Before, it often only said "Request failed.".
+- "Everyone's leftover" on the page Usage works for each member of a joined computer, with their own reminder and jobs.
+  Before, it was missing there.
+- Owners and admins can now use these parts of a joined computer: the page Customers, custom agents, the ACP registry,
+  and "Send answers to" of a routine. Before, all of them were missing there or gave an error.
+- Owners and admins can connect GitHub, Slack, Discord, Telegram, WhatsApp and the password managers of a joined
+  computer from their own computer. Before, all connections were missing there.
+- Codex live voice works with the agents of a joined computer. Before, CodeBot used the transcribed voice chat there.
+- "If the account is at its limit" and "If CodeBot was closed at the scheduled time" of a routine with a web address are
+  saved on a joined computer, and its runs show. Before, both were missing there.
+- You can save a workflow of a joined computer as a file, and start one with a chat message. Before, both were missing.
+- A member can ask a joined computer to update CodeBot when its agents are idle, if its owner permits it. Before, the
+  setting "Allow updates from server members" had no effect.
+- An installation from the agent registry shows its progress until it ends, and "Cancel" stops it. Before, both went
+  away after one second.
+- You can bring agents from another app, and from Hermes, to a joined computer. Before, the page "Import" was missing
+  there.
+- You can move agents between your computers: the page "Transfer" of the server settings has "Copy to another server"
+  again, and a joined computer has this page too. Before, both were missing.
+- A request to a second server on your computer goes on to its end when it takes longer than CodeBot waits for the
+  answer. Before, the server stopped in the middle of the work.
+- "Agents of my other servers can message agents here" works for a joined computer, and a chat with an agent of a joined
+  computer offers the agents of your other computers when you type @. Before, the setting only said "Remote server not
+  found.".
+- The AI programs that a second server on your computer downloaded for itself no longer take space on the disk.
+- A turn of an agent that is over right after its start ends one time only. Before, CodeBot could end it a second time
+  as stopped, so a goal stopped and the next message waited.
+- CodeBot connects also in a network that does not carry IPv6 completely: messages from Slack, Discord and WhatsApp,
+  live voice, joined computers and the sites that an agent opens through your computer. Before, CodeBot waited for the
+  IPv6 address of the server and gave up.

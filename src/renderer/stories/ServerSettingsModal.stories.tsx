@@ -133,6 +133,46 @@ function PublicationSetupStory(props: { settings: ServerSettingsModalProps }) {
   );
 }
 
+const readyHost = { ...STORY_HOST_STATUS, remoteDesktopReady: true, remoteDesktopActiveSessions: 1 };
+
+function serverWith(capabilities: string[], hostAppVersion: string): ServerSettingsModalProps["server"] {
+  const protocol = { minimum: 1, maximum: 12 };
+  return {
+    ...remoteServer,
+    platform: "darwin",
+    compatibility: {
+      localAppVersion: "0.81.35",
+      hostAppVersion,
+      localProtocol: protocol,
+      hostProtocol: protocol,
+      negotiatedProtocol: 12,
+      capabilities,
+    },
+  };
+}
+
+export const RemoteDesktopOnMac: Story = { args: { hostStatus: readyHost, initialSection: "desktop" } };
+
+export const RemoteDesktopOnWindows: Story = {
+  args: { hostStatus: readyHost, initialSection: "desktop", platform: "win32" },
+};
+
+export const RemoteDesktopOfServer: Story = {
+  args: {
+    server: serverWith(["remote-desktop", "remote-desktop-setup"], "0.81.35"),
+    hostStatus: null,
+    initialSection: "desktop",
+  },
+};
+
+export const RemoteDesktopOfOlderServer: Story = {
+  args: { server: serverWith([], "0.80.10"), hostStatus: null, initialSection: "desktop" },
+};
+
+export const RemoteDesktopNotOffered: Story = {
+  args: { server: serverWith([], "0.81.35"), hostStatus: null, initialSection: "desktop" },
+};
+
 export const LocalOnline: Story = {
   args: {
     hostStatus: {

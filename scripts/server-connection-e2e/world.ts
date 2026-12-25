@@ -3,7 +3,7 @@
 // person and role). Nothing here touches a real account, a real host or the installed app.
 import { type ChildProcess, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, rmSync, writeSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -21,6 +21,9 @@ import { type SignalProcess, startSignal, stopSignal } from "../signal-e2e-suppo
 
 export const PASSWORD = "server-connection-password-1";
 export { say, sleep, until };
+
+/** What {@link World.readAgents} gives when no answer came. */
+export const NO_ANSWER = "no answer in 8 seconds";
 
 const secret = () => randomBytes(48).toString("hex");
 
@@ -44,8 +47,8 @@ export async function waitForTurn(needed: number, limitMs = turnLimitMs()): Prom
       say(`waiting: ${hiddenCopies()} hidden copies of the app run`);
       told = Date.now() + 60_000;
     }
-    // A short wait: another test series leaves only a few seconds between two of its tests.
-    await sleep(1_000);
+    // A short wait: another test series leaves only a moment between two of its tests.
+    await sleep(200);
   }
 }
 
@@ -170,7 +173,7 @@ export class World {
         if (Date.now() > end) throw new Error("Other hidden copies of the app run and did not stop.");
         if (Date.now() >= told) say(`waiting to start ${name}: ${hiddenCopies()} hidden copies of the app run`);
         told = Date.now() + 60_000;
-        await sleep(1_000);
+        await sleep(200);
       }
       const handle = await this.startApp(name, shell, environment);
       if (hiddenCopies() <= 2) return handle;
@@ -281,6 +284,18 @@ export class World {
     );
     this.hostId = /"hostId":"([^"]+)"/u.exec(listed)?.[1] ?? "";
     this.hostKey = (/"devicePublicKey":"([^"]+)"/u.exec(listed)?.[1] ?? "").replaceAll("\\n", "\n");
+  }
+
+  /** A second server on the computer of an app. It is a process of its own, so it takes the other test place. */
+  async secondServer(app: AppHandle, name: string): Promise<string> {
+    await waitForTurn(1);
+    const { id } = await app.call<{ id: string }>(`async (name) => window.codebot.localServers.create(name)`, name);
+    await until(
+      `${name} is online`,
+      () => app.call<Array<{ id: string; state: string }>>(`async () => window.codebot.servers.list()`),
+      (servers) => servers.some((server) => server.id === id && server.state === "online"),
+    );
+    return id;
   }
 
   /** A person of the account who joins the host with a role. */
@@ -404,6 +419,47 @@ export class World {
       ([who, m, p, b]) => window.sc.request(String(who), String(m), String(p), JSON.parse(String(b))),
       [name, method, path, JSON.stringify(body)] as const,
     );
+  }
+
+  /** Reads the agents as a person: "" when the list came, else the reason. */
+  readAgents(name: string): Promise<string> {
+    return Promise.race([
+      this.connect(name)
+        .then((link) => (link.ok ? this.ask(name, "GET", "/v1/agents") : link))
+        .then((answer) => (answer.ok ? "" : (answer.error ?? "refused"))),
+      sleep(8_000).then(() => NO_ANSWER),
+    ]);
+  }
+
+  /** Reads the agents until the answer has `wanted` ("": the list), and gives the last answer. */
+  async readsAgents(name: string, wanted: string, ms: number): Promise<{ ok: boolean; last: string }> {
+    let last = "";
+    const read = async () => {
+      last = await this.readAgents(name);
+      return last;
+    };
+    const right = (found: string) => (wanted ? found.includes(wanted) : found === "");
+    const ok = await until(`${name} reads the agents`, read, right, ms).then(
+      () => true,
+      () => false,
+    );
+    return { ok, last };
+  }
+
+  /**
+   * The next new agent of the server with this data folder makes all its agents stand still (a file that never answers).
+   * The function that comes back ends it.
+   */
+  standStill(userData: string): () => void {
+    const pipe = join(userData, "codebot-memory-review-v1.json");
+    rmSync(pipe, { force: true });
+    execFileSync("mkfifo", [pipe]);
+    return () => {
+      const writer = openSync(pipe, "r+");
+      rmSync(pipe);
+      writeSync(writer, "{}");
+      closeSync(writer);
+    };
   }
 
   states(name: string): Promise<string[]> {

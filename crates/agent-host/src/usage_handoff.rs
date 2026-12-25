@@ -332,6 +332,9 @@ fn handoff_message(host: &Arc<AgentHost>, agent_id: &str, agent: &Value, waiting
         parts.push(format!("The user attached {attachments} file(s) there. They stay on that computer."));
     }
     let texts: Vec<&str> = waiting.iter().map(|waiting| waiting.text.as_str()).collect();
+    if waiting.iter().any(|waiting| crate::plan_mode::is_marked(host, &waiting.delivery_id)) {
+        parts.push(crate::plan_mode::NOTE.to_string());
+    }
     parts.push(format!("The waiting message:\n{}", texts.join("\n\n")));
     head(&parts.join("\n\n"), MESSAGE_CHARS)
 }

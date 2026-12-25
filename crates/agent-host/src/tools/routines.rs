@@ -9,6 +9,7 @@ use crate::routine_crud;
 use codebot_runtime::js_text::{js_trim, utf16_len};
 use codebot_runtime::routine_tools::{data, list_instruction, webhook_result};
 use codebot_runtime::tools::{tool_failure, tool_result};
+use codebot_workflows::schedule::{IntervalUnit, MINIMUM_INTERVAL_MINUTES, Schedule, TimeSelection, normalize_schedule};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -97,29 +98,34 @@ fn run_place(args: &Map<String, Value>) -> T<Map<String, Value>> {
     Ok(out)
 }
 
-const SCHEDULE_KINDS: [&str; 9] = ["hourly", "daily", "weekdays", "weekly", "monthly", "interval", "advanced", "custom", "once"];
-
-/// `routineToolSchedule(value)`: the shape; the store checks the rest of the schedule.
+/// `routineToolSchedule(value)`. An interval without a start is right here: the store starts it now.
 pub(super) fn tool_schedule(value: Option<&Value>) -> T<Value> {
-    let Some(schedule) = value.filter(|value| value.as_object().is_some_and(|object| object.get("kind").and_then(Value::as_str).is_some_and(|kind| SCHEDULE_KINDS.contains(&kind))))
-    else {
-        return input(crate::texts::text("error.backend.routineScheduleInvalid"));
+    let read = |value: &Value| Schedule::from_value(&normalize_schedule(value, crate::routine_crud::now_ms()));
+    let Some((value, schedule)) = value.and_then(|value| Some((value, read(value)?))) else {
+        return input(match super::routine_schedule::problem(value) {
+            Some(detail) => crate::texts::text_with(
+                "error.agent.routineScheduleArgumentsInvalid",
+                &[("detail", crate::texts::Param::Text(&detail))],
+            ),
+            None => crate::texts::text("error.backend.routineScheduleInvalid"),
+        });
     };
-    if schedule.get("kind").and_then(Value::as_str) == Some("interval") {
-        let amount = schedule.get("amount").and_then(Value::as_f64).unwrap_or(0.0);
-        let minutes = match schedule.get("unit").and_then(Value::as_str) {
-            Some("hours") => amount * 60.0,
-            Some("days") => amount * 1440.0,
-            _ => amount,
+    let too_short = |amount: i64, unit: IntervalUnit| {
+        let minutes = match unit {
+            IntervalUnit::Minutes => amount,
+            IntervalUnit::Hours => amount * 60,
+            IntervalUnit::Days => amount * 1440,
         };
-        let minimum = codebot_workflows::schedule::MINIMUM_INTERVAL_MINUTES as f64;
-        if minutes < minimum {
-            return input(format!(
-                "Routine intervals must be at least {minimum} minutes. Use {minimum} minutes or more, or a daily, weekly, or cron schedule."
-            ));
-        }
-    }
-    Ok(schedule.clone())
+        minutes < MINIMUM_INTERVAL_MINUTES
+    };
+    let instead = match schedule {
+        Schedule::Interval { amount, unit, .. } if too_short(amount, unit) => "a daily, weekly, or cron schedule",
+        Schedule::Advanced { time: TimeSelection::Every { amount, unit }, .. } if too_short(amount, unit) => "a fixed time",
+        _ => return Ok(value.clone()),
+    };
+    input(format!(
+        "Routine intervals must be at least {MINIMUM_INTERVAL_MINUTES} minutes. Use {MINIMUM_INTERVAL_MINUTES} minutes or more, or {instead}."
+    ))
 }
 
 fn active_arg(args: &Map<String, Value>, default: Value) -> T<Value> {

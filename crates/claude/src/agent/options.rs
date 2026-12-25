@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub const CLAUDE_ULTRACODE_EFFORT: &str = "xhigh";
@@ -429,6 +429,42 @@ pub fn without_replaced_gateway(mut settings: Map<String, Value>, environment: O
     settings
 }
 
+const SIGN_IN_VARIABLE_PREFIXES: [&str; 5] = ["ANTHROPIC_", "CLAUDE_CODE_", "AWS_", "AZURE_", "VERTEX_"];
+const SIGN_IN_VARIABLES: [&str; 9] = [
+    "CLOUD_ML_REGION",
+    "GCLOUD_PROJECT",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_PROJECT",
+    "NODE_EXTRA_CA_CERTS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+];
+
+/// The sign-in settings for the agent of another person: the other variables of the owner's settings are not for them.
+pub fn without_other_variables(mut settings: Map<String, Value>) -> Map<String, Value> {
+    let signs_in = |name: &str| {
+        SIGN_IN_VARIABLE_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+            || SIGN_IN_VARIABLES.iter().any(|known| known.eq_ignore_ascii_case(name))
+    };
+    if let Some(env) = settings.get_mut("env").and_then(Value::as_object_mut) {
+        env.retain(|name, _| signs_in(name));
+    }
+    settings
+}
+
+/// The settings of a process that signs in with the user's settings; the app's own `settings` win.
+pub fn with_sign_in(sign_in: &Map<String, Value>, settings: &Map<String, Value>) -> Map<String, Value> {
+    let env_of = |map: &Map<String, Value>| map.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut env = env_of(sign_in);
+    env.extend(env_of(settings));
+    let mut all = sign_in.clone();
+    all.extend(settings.clone());
+    all.insert("env".into(), Value::Object(env));
+    all
+}
+
 pub fn launch_flags(arguments: &[String]) -> Option<Vec<(String, Option<String>)>> {
     let mut flags: Vec<(String, Option<String>)> = Vec::new();
     let mut set = |name: String, value: Option<String>| match flags.iter_mut().find(|(key, _)| *key == name) {
@@ -530,20 +566,34 @@ fn write_path(input: &Value) -> Option<String> {
     path.and_then(Value::as_str).filter(|path| !path.is_empty()).map(str::to_string)
 }
 
-/// `resolveExisting(path)`: the real path of the deepest folder that exists, with the rest appended.
-fn resolve_existing(path: &Path) -> std::path::PathBuf {
-    if let Ok(real) = std::fs::canonicalize(path) {
-        return real;
+const MAX_LINKS: usize = 40;
+
+/// `resolveExisting(path, links)`: the real path, also through links in a part that does not exist yet. `None` when
+/// nobody can know it.
+pub(crate) fn resolve_existing(path: &Path, links: usize) -> Option<PathBuf> {
+    let missing = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    match std::fs::canonicalize(path) {
+        Ok(real) => return Some(real),
+        Err(error) if !missing(&error) => return None,
+        Err(_) => {}
     }
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) if parent != path => resolve_existing(parent).join(name),
-        _ => path.to_path_buf(),
+    match std::fs::symlink_metadata(path) {
+        Err(error) if !missing(&error) => None,
+        Err(_) => match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) if parent != path => Some(resolve_existing(parent, links)?.join(name)),
+            _ => Some(path.to_path_buf()),
+        },
+        Ok(meta) if meta.file_type().is_symlink() && links < MAX_LINKS => {
+            let target = std::fs::read_link(path).ok()?;
+            resolve_existing(&absolute(&path.parent()?.to_string_lossy(), &target.to_string_lossy()), links + 1)
+        }
+        Ok(_) => None,
     }
 }
 
-fn absolute(cwd: &str, path: &str) -> std::path::PathBuf {
-    let path = Path::new(path);
-    if path.is_absolute() { path.to_path_buf() } else { Path::new(cwd).join(path) }
+/// `resolve(cwd, path)`.
+pub(crate) fn absolute(cwd: &str, path: &str) -> PathBuf {
+    PathBuf::from(crate::lock::resolve(&Path::new(cwd).join(path).to_string_lossy()))
 }
 
 fn is_claude_settings_file(path: &Path) -> bool {
@@ -552,14 +602,20 @@ fn is_claude_settings_file(path: &Path) -> bool {
     in_claude && (name == "settings.json" || name == "settings.local.json")
 }
 
+/// Whether `target` is in one of `folders`; `None` when a path cannot be resolved.
+fn inside_one(target: &Path, cwd: &str, folders: &[String]) -> Option<bool> {
+    let target = resolve_existing(target, 0)?;
+    let folders: Option<Vec<PathBuf>> = folders.iter().map(|folder| resolve_existing(&absolute(cwd, folder), 0)).collect();
+    Some(folders?.iter().any(|folder| target.starts_with(folder)))
+}
+
 /// `claudeWriteInExcluded(toolName, toolInput, cwd, excluded)`: the path of a write in an excluded folder.
 pub fn write_in_excluded(tool: &str, input: &Value, cwd: &str, excluded: &[String]) -> Option<String> {
     if excluded.is_empty() || !WRITE_TOOLS.contains(&tool) {
         return None;
     }
     let path = write_path(input)?;
-    let target = resolve_existing(&absolute(cwd, &path));
-    excluded.iter().any(|folder| target.starts_with(resolve_existing(&absolute(cwd, folder)))).then_some(path)
+    inside_one(&absolute(cwd, &path), cwd, excluded).unwrap_or(true).then_some(path)
 }
 
 /// `claudeWriteOutsideRoots(toolName, toolInput, cwd, roots)`: the path of a write outside the writable folders (or in
@@ -569,12 +625,11 @@ pub fn write_outside_roots(tool: &str, input: &Value, cwd: &str, roots: &[String
         return None;
     }
     let Some(path) = write_path(input) else { return Some("an unknown path".to_string()) };
-    let target = resolve_existing(&absolute(cwd, &path));
-    if is_claude_settings_file(&target) {
+    let target = absolute(cwd, &path);
+    if resolve_existing(&target, 0).is_none_or(|target| is_claude_settings_file(&target)) {
         return Some(path);
     }
-    let inside = writable_roots(roots).iter().any(|root| target.starts_with(resolve_existing(&absolute(cwd, root))));
-    if inside { None } else { Some(path) }
+    if inside_one(&target, cwd, &writable_roots(roots)).unwrap_or(false) { None } else { Some(path) }
 }
 
 #[cfg(test)]
@@ -606,5 +661,58 @@ mod project_files_tests {
         for name in ["ENABLE_PROMPT_CACHING_1H", "FORCE_PROMPT_CACHING_5M", "CLAUDE_CODE_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"] {
             assert!(short_prompt_cache_environment(&env(&[(name, "")])).is_empty(), "{name}");
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod write_tests {
+    use super::*;
+    use serde_json::json;
+
+    const ROOT: &str = "/codebot-no-such-folder/workspace";
+
+    fn write(path: &str) -> Value {
+        json!({ "file_path": path, "content": "" })
+    }
+
+    #[test]
+    fn a_path_that_goes_up_through_a_missing_folder_is_outside() {
+        let roots = [ROOT.to_string()];
+        let outside = |path: &str| write_outside_roots("Write", &write(path), ROOT, &roots).is_some();
+        assert!(!outside(&format!("{ROOT}/a/b.txt")) && !outside("a/b.txt") && !outside("a/../b.txt"));
+        for path in [format!("{ROOT}/a/../../../etc/new"), "a/../../new".to_string(), "../new".to_string(), "/etc/new".to_string()] {
+            assert!(outside(&path), "{path}");
+        }
+        let excluded = [format!("{ROOT}/private")];
+        for path in ["private/a", "a/../private/b"] {
+            assert!(write_in_excluded("Write", &write(path), ROOT, &excluded).is_some(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_link_to_a_file_that_does_not_exist_yet_counts_as_its_target() {
+        let place = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(place.path()).unwrap();
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        for name in ["workspace", "private"] {
+            std::fs::create_dir(root.join(name)).unwrap();
+        }
+        let cwd = text(&root.join("workspace"));
+        let link = |name: &str, target: &Path| {
+            let path = root.join("workspace").join(name);
+            std::os::unix::fs::symlink(target, &path).unwrap();
+            text(&path)
+        };
+        let outside = link("outside", Path::new("/codebot-no-such-folder/new"));
+        let private = link("into-private", Path::new("../private/new"));
+        let round = link("round", Path::new("round"));
+        let roots = [cwd.clone()];
+        assert!(write_outside_roots("Write", &write(&outside), &cwd, &roots).is_some());
+        assert!(write_outside_roots("Write", &write(&round), &cwd, &roots).is_some());
+        assert!(write_outside_roots("Write", &write(&text(&root.join("workspace/new"))), &cwd, &roots).is_none());
+        let excluded = [text(&root.join("private"))];
+        assert!(write_in_excluded("Write", &write(&private), &cwd, &excluded).is_some());
+        assert!(write_in_excluded("Write", &write(&round), &cwd, &excluded).is_some());
+        assert!(write_in_excluded("Write", &write("new"), &cwd, &excluded).is_none());
     }
 }

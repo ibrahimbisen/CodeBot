@@ -1759,9 +1759,12 @@ set on desktop and web. The role menu of each member row on the Members page set
 (Member or Admin, through the same confirmation as before) and the custom roles. The tab shows for the
 local server and for a joined server whose host advertises the capability to an owner or admin.
 
+The chat of a `view` agent shows a note in place of the message field, on desktop and web
+(`viewOnlyAgent` in `project-scope.ts`; `createMemberLevels` reads the levels). The Threads page offers
+such an agent for no new thread.
+
 Known limits:
 
-- The composer does not show that a `view` agent is read only; the host refuses the send.
 - `GET /v1/attachments/:id` does not check the agent of the attachment.
 - Channel messages of an agent that a member cannot see stay in the channel. A send to a channel does
   not check the levels of the agents in it; only a save that adds an agent checks `chat`.
@@ -2193,6 +2196,11 @@ the server as a joined server with `thisComputer: true`. `kind` stays `"remote"`
   item when `CLAUDE_CONFIG_DIR` is set. A server without the folder, made by an earlier build, keeps
   the shared homes (`~/.claude`, `~/.codex` and `~/.grok`): a new home would remove its sign-in and the
   Claude session files that its agents resume from. An earlier build ignores the folder.
+- **Folder and programs.** `LocalServerChild` (`crates/app-services/src/parent.rs`) gives the child its agent root and
+  the folder of the provider programs that the desktop app downloaded. Up to 0.81.35 the Rust child did not use them: its
+  agents and the files of its chats were in `~/CodeBot`, the folder of the first server. The child still reads and
+  removes the files there (`AttachmentFiles::with_earlier`), and copies the data tables of its agents to its own folder
+  one time (`codebot-own-tables-v1` in its user data). The folder of an agent that exists already stays where it is.
 - **Delete.** The desktop stops the child, removes the entry, and moves both folders to the trash
   with `shell.trashItem`. It never deletes them.
 - **Rename.** The `host-admin` identity route, as on any joined server that the user owns. The child has
@@ -2207,6 +2215,17 @@ the server as a joined server with `thisComputer: true`. `kind` stays `"remote"`
   stays on loopback for the desktop app. A device ticket names the child's owner member, so the
   owner's phone acts as the owner. A sign-out or another account sends `unpublish`. A sign-in, and
   each start, registers again. A start on this computer does not wait for the account service.
+- **Connections.** The child has no window, so it cannot open the hidden page that owns the peer
+  connections. The desktop app lends it one (`crates/team-webrtc/src/relay.rs`): the `publish` line
+  also has `pages`, the loopback port and the secret of the page relay. A child that connects with
+  the secret gets a hidden page of its own in the desktop app (`team-webrtc-1`, `team-webrtc-2`), and
+  its bridge sends the page messages over that connection. The secret is 32 random bytes, new at each
+  start of the app. It goes only over the control pipe and is registered for redaction. The page
+  closes when the connection ends, so also when the child stops. After a failed `publish` the child
+  tries again (5 s, 15 s, 1 min, then every 5 min) until it works, the account refuses it, or a
+  newer command comes. The child has its own watch of the agent thread, as the desktop app
+  (`features/core_watch.rs`): when the thread does not answer for 60 s, the connections close and
+  each question about agents gets a refusal at once.
 - **Members and invitations.** The child has no account session, so the desktop app sends the member
   and invitation calls of a registered server to the account service with its own session
   (`RemoteTeamDirectory`, `isRegisteredThisComputer`), as for a WebRTC server. Before the

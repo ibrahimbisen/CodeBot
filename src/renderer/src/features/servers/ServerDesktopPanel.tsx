@@ -17,7 +17,7 @@ import { useText } from "@codebot/ui/text";
 import { Show } from "solid-js";
 import { RemoteControlPolicySection } from "./RemoteControlPolicySection";
 import { RemoteDesktopSetup } from "./RemoteDesktopSetup";
-import { serverSupportsCapability } from "./server-capabilities";
+import { hostIsOlder, serverSupportsCapability } from "./server-capabilities";
 
 const ISSUE_TITLES = {
   client_update_required: "server.desktop.clientUpdateRequired",
@@ -43,42 +43,47 @@ export function ServerDesktopPanel(props: {
 }) {
   const { t, sourceText } = useText();
 
-  function remoteDesktopConnection() {
-    const status = () => {
-      const server = props.server;
-      if (server.issue) {
-        return {
-          title: t(ISSUE_TITLES[server.issue.code]),
-          message: sourceText(server.issue.message),
-          available: false,
-        };
-      }
-      if (server.state !== "online") {
-        return {
-          title: t("server.desktop.hostOffline"),
-          message: t("server.desktop.hostOfflineDescription"),
-          available: false,
-        };
-      }
-      if (!serverSupportsCapability(server, "remote-desktop")) {
-        return {
-          title: t("server.desktop.hostUpdateRequired"),
-          message: t("server.desktop.hostUpdateDescription"),
-          available: false,
-        };
-      }
-      return server.remoteDesktopAvailable
+  const local = () => props.server.kind === "local";
+  const status = () => {
+    const server = props.server;
+    if (server.issue) {
+      return {
+        title: t(ISSUE_TITLES[server.issue.code]),
+        message: sourceText(server.issue.message),
+      };
+    }
+    if (server.state !== "online") {
+      return {
+        title: t("server.desktop.hostOffline"),
+        message: t("server.desktop.hostOfflineDescription"),
+      };
+    }
+    if (!serverSupportsCapability(server, "remote-desktop")) {
+      return hostIsOlder(server)
         ? {
-            title: t("server.desktop.serviceAvailable"),
-            message: t("server.desktop.serviceAvailablePolicyDescription"),
-            available: true,
+            title: t("server.desktop.hostUpdateRequired"),
+            message: t("server.desktop.hostUpdateDescription"),
           }
         : {
-            title: t("server.desktop.serviceNotReady"),
-            message: t("server.desktop.serviceNotReadyDescription"),
-            available: false,
+            title: t("server.desktop.notOffered"),
+            message: t("remoteDesktop.computers.block.notOffered"),
           };
-    };
+    }
+    return server.remoteDesktopAvailable
+      ? {
+          title: t("server.desktop.serviceAvailable"),
+          message: t("server.desktop.serviceAvailablePolicyDescription"),
+          offered: true,
+          available: true,
+        }
+      : {
+          title: t("server.desktop.serviceNotReady"),
+          message: t("server.desktop.serviceNotReadyDescription"),
+          offered: true,
+        };
+  };
+
+  function remoteDesktopConnection() {
     return (
       <Item size="spacious">
         <ItemMedia class="server-settings-desktop-icon">
@@ -94,20 +99,24 @@ export function ServerDesktopPanel(props: {
             {status().title}
           </Badge>
         </ItemContent>
-        <ItemActions class="server-settings-desktop-hint">
-          <Text as="span" variant="caption" tone="muted">
-            {t("server.desktop.startHint")}
-          </Text>
-        </ItemActions>
+        <Show when={status().offered}>
+          <ItemActions class="server-settings-desktop-hint">
+            <Text as="span" variant="caption" tone="muted">
+              {t("server.desktop.startHint")}
+            </Text>
+          </ItemActions>
+        </Show>
       </Item>
     );
   }
 
   return (
     <SettingsSection title={t("server.desktop.accessTitle")}>
-      <RemoteDesktopSetup server={props.server} platform={props.platform} />
+      <Show when={local() || status().offered}>
+        <RemoteDesktopSetup server={props.server} platform={props.platform} />
+      </Show>
       <ItemGroup class="settings-modal-card server-settings-desktop-card">
-        <Show when={props.server.kind === "local"} fallback={remoteDesktopConnection()}>
+        <Show when={local()} fallback={remoteDesktopConnection()}>
           <Item size="spacious">
             <ItemMedia class="server-settings-desktop-icon">
               <Monitor />
@@ -135,7 +144,7 @@ export function ServerDesktopPanel(props: {
           </Item>
         </Show>
       </ItemGroup>
-      <Show when={props.server.kind === "local"}>
+      <Show when={local()}>
         <RemoteControlPolicySection
           activeSessions={props.hostStatus?.remoteDesktopActiveSessions ?? 0}
           menuMount={props.menuMount}

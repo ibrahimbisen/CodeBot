@@ -202,6 +202,28 @@ function toolStep(id) {
   );
 }
 
+let backgroundTasks = [];
+
+// `stop_task` as Claude Code answers it: the end of this task, then the tasks that still run.
+function stopTask(id) {
+  const task = backgroundTasks.find((entry) => entry.task_id === id);
+  if (!task) return;
+  backgroundTasks = backgroundTasks.filter((entry) => entry !== task);
+  write(
+    frame({
+      type: "system",
+      subtype: "task_notification",
+      task_id: id,
+      tool_use_id: task.tool_use_id,
+      status: "stopped",
+      output_file: "",
+      summary: `${task.description} was stopped`,
+    }),
+  );
+  write(frame({ type: "system", subtype: "background_tasks_changed", tasks: backgroundTasks }));
+  log({ stoppedTask: id });
+}
+
 function backgroundStep(turnNumber) {
   const agentCall = `toolu_e2e_agent_${turnNumber}`;
   const bashCall = `toolu_e2e_bash_${turnNumber}`;
@@ -260,9 +282,8 @@ function backgroundStep(turnNumber) {
       tool_use_result: { isAsync: true, status: "async_launched", agentId: agentTask.task_id },
     }),
   );
-  write(
-    frame({ type: "system", subtype: "background_tasks_changed", tasks: [agentTask, bashTask], session_id: sessionId }),
-  );
+  backgroundTasks = [...backgroundTasks, agentTask, bashTask];
+  write(frame({ type: "system", subtype: "background_tasks_changed", tasks: backgroundTasks }));
 }
 
 function promptText(message) {
@@ -441,6 +462,7 @@ async function soakTurn(message) {
     toolStep(`toolu_soak_${turns}_${step}`);
   }
   backgroundStep(turns + 1);
+  backgroundTasks = [];
   write(frame({ type: "system", subtype: "background_tasks_changed", tasks: [], session_id: sessionId }));
   const report = soakReport(turns + 1);
   streamText(apiMessage([{ type: "text", text: report }], "end_turn"), report);
@@ -596,6 +618,23 @@ function turn(message) {
         subtype: "can_use_tool",
         tool_name: "AskUserQuestion",
         input: { questions: [question] },
+        tool_use_id: `toolu_${requestId}`,
+      },
+    });
+    log({ asked: requestId });
+    return;
+  }
+  if (asked.includes("[claude plan]")) {
+    sendInit();
+    const requestId = `e2e-plan-${turns + 1}`;
+    askedQuestions.set(requestId, message);
+    write({
+      type: "control_request",
+      request_id: requestId,
+      request: {
+        subtype: "can_use_tool",
+        tool_name: "ExitPlanMode",
+        input: { plan: "1. Read the data.\n2. Move the data." },
         tool_use_id: `toolu_${requestId}`,
       },
     });
@@ -840,12 +879,13 @@ process.stdin.on("data", (chunk) => {
     if (message.type === "control_request") {
       if (message.request?.subtype === "initialize") preToolHooks = message.request.hooks?.PreToolUse ?? [];
       const subtype = message.request ? message.request.subtype : null;
-      log({ control: subtype });
+      log({ control: subtype, ...(message.request?.mode ? { mode: message.request.mode } : {}) });
       write({
         type: "control_response",
         response: { subtype: "success", request_id: message.request_id, response: controlAnswer(message.request) },
       });
       if (subtype === "interrupt") interruptTurn();
+      if (subtype === "stop_task") stopTask(message.request.task_id);
     } else if (message.type === "control_response") {
       const id = message.response ? message.response.request_id : null;
       const hooked = hookAnswers.get(id);
@@ -856,7 +896,7 @@ process.stdin.on("data", (chunk) => {
       const waiting = id ? askedQuestions.get(id) : undefined;
       if (waiting) {
         askedQuestions.delete(id);
-        log({ answered: id });
+        log({ answered: id, behavior: message.response.response?.behavior });
         answerTurn(waiting);
       }
     } else if (message.type === "user") turn(message);

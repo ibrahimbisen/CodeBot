@@ -192,6 +192,24 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[test]
+    fn a_start_without_a_database_finds_the_folders_of_the_agents_made_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = crate::ServicesConfig::with_shared_folders(Vec::new());
+        config.workspace.folders = None;
+        let config = config.with_user_data(dir.path().to_path_buf());
+        let source = config.workspace.folders.expect("the folders come from the app data");
+        assert!(source("a1", false).is_none());
+        let conn = Connection::open(dir.path().join("codebot.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE cb_projects (main_folder TEXT, additional_folders_json TEXT, agent_ids_json TEXT, agent_workspaces_json TEXT, archived_at TEXT, created_at TEXT, project_id TEXT);
+             CREATE TABLE projection_agents (agent_id TEXT, agent_json TEXT);
+             INSERT INTO projection_agents VALUES ('a1', '{\"workspacePath\":\"/w1\"}');",
+        )
+        .unwrap();
+        assert_eq!(source("a1", false).unwrap(), ["/w1"]);
+    }
+
     /// `effectiveAgentFolders`: the channel folders come last, the first copy of a folder wins, and an archived
     /// channel gives nothing.
     #[test]

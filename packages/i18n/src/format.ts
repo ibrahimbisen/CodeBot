@@ -16,6 +16,8 @@ export interface AppFormat {
   diskSize: (bytes: number) => string;
 }
 
+const WHOLE_SIZE_FROM = 99.95;
+
 function fileSizeExponent(bytes: number, base = 1024): number {
   let exponent = 0;
   while (exponent < 4 && bytes >= base ** (exponent + 1)) exponent += 1;
@@ -82,8 +84,8 @@ export function createFormat(locale: TranslatedLocale, intlLocale: string | null
     numberFormat(tag, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false }).format(value);
   const fileSizeAmount = (bytes: number, exponent: number, base = 1024) => {
     if (exponent === 0) return String(bytes);
-    if (exponent === 1) return String(Math.round(bytes / base));
-    return oneDecimal(bytes / base ** exponent);
+    const amount = bytes / base ** exponent;
+    return exponent === 1 || amount >= WHOLE_SIZE_FROM ? String(Math.round(amount)) : oneDecimal(amount);
   };
   const sizeText = (bytes: number, base: number) => {
     const exponent = fileSizeExponent(bytes, base);
