@@ -180,3 +180,14 @@
   came up to 10 minutes late, and some never came.
 - In a group chat with other people, you see the questions, the approvals and the progress of the agents on your own
   computer. Before, CodeBot did not know that you are the owner, and showed them only to the other people.
+- The live view of a browser tab of an agent on another computer shows its page also when the same tab is open on that
+  computer. Before, it stayed at "Connecting to the page…". The other computer needs this version too.
+- A live view of a browser tab that stopped, or that got no picture, starts again by itself, and it has the button "Try
+  again". Before, you had to close the browser panel and open it again.
+- After a start of CodeBot or a break of the connection, the live view of a tab on another computer waits until the
+  computer is connected. Before, it could say that this computer does not support a live browser view.
+- When a computer is too old to show its browser, CodeBot names the computer, and "Update host" opens its page Updates.
+  Before, the browser area stayed empty.
+- The small floating browser window no longer starts its picture again at each change of the page title.
+- "Add people" and "New group chat" on your own computer show the members of your server with their names and pictures.
+  Before, the members were missing there, and in a group chat they had the name "Team member".

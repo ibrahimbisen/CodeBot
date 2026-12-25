@@ -43,6 +43,7 @@ pub const PORTS: &[&str] = &[
     "store.database.usage.readTurnTotals",
     "store.database.usage.recordSkillLoad",
     "store.database.usage.turnModel",
+    "store.database.useThreadRewind",
 ];
 
 type DbAnswer = fn(&CodeBotDb, &PortRequest<'_>) -> Result<Value, DbFailure>;
@@ -86,6 +87,7 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
         ("store.database.usage.readTurnTotals", read_turn_totals),
         ("store.database.usage.recordSkillLoad", record_skill_load_port),
         ("store.database.usage.turnModel", turn_model),
+        ("store.database.useThreadRewind", use_thread_rewind),
     ];
     for (name, answer) in answers {
         let weak = Arc::downgrade(host);
@@ -182,6 +184,11 @@ fn deactivate_provider_sessions_port(db: &CodeBotDb, request: &PortRequest<'_>) 
 pub fn deactivate_provider_sessions(db: &CodeBotDb, thread_id: &str) -> Result<(), DbError> {
     let command_id = format!("provider-session:deactivate:{thread_id}:{}", uuid::Uuid::new_v4());
     ProviderSessions::new(db).deactivate(thread_id, &command_id, &now_iso())
+}
+
+fn use_thread_rewind(db: &CodeBotDb, request: &PortRequest<'_>) -> Result<Value, DbFailure> {
+    codebot_db::thread_rewinds::mark_used(db.connection(), text(request, 0), &now_iso())?;
+    Ok(Value::Null)
 }
 
 fn read_active_turn_id(db: &CodeBotDb, request: &PortRequest<'_>) -> Result<Value, DbFailure> {

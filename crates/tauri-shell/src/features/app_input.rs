@@ -44,7 +44,10 @@ const MAX_SUGGESTIONS: usize = 5;
 
 /// The script of the app windows (top frame only).
 pub fn script() -> String {
-    SCRIPT.replace("__CODEBOT_MAC__", if cfg!(target_os = "macos") { "true" } else { "false" })
+    let flag = |on| if on { "true" } else { "false" };
+    SCRIPT
+        .replace("__CODEBOT_MAC__", flag(cfg!(target_os = "macos")))
+        .replace("__CODEBOT_REPORTS_INPUT__", flag(cfg!(target_os = "linux")))
 }
 
 /// `params.editFlags`.
@@ -300,7 +303,16 @@ pub fn handle(app: &AppHandle, label: &str, value: &Value) -> Result<Value, Stri
             let result = written.recv_timeout(WRITE_WAIT).map_err(|error| error.to_string())?;
             return result.map(|()| Value::Bool(true)).map_err(|error| error.to_string());
         }
-        "clipboard-files" => return Ok(Value::from(clipboard::file_paths())),
+        "clipboard-files" => {
+            let (sender, read) = std::sync::mpsc::channel();
+            app.run_on_main_thread(move || {
+                let _ = sender.send(clipboard::file_paths());
+            })
+            .map_err(|error| error.to_string())?;
+            let paths = read.recv_timeout(WRITE_WAIT).map_err(|error| error.to_string())?;
+            return Ok(Value::from(paths));
+        }
+        "input" => codebot_os::idle::note_window_input(),
         "terminal-paste" => {
             let window = app.get_webview(label).ok_or("no window")?;
             app.run_on_main_thread(move || edit(&window, EditAction::Paste)).map_err(|error| error.to_string())?;

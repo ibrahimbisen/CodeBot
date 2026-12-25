@@ -35,6 +35,7 @@ pub const SIDE_QUESTION_THREADS: &str = "side-question-threads-v1";
 pub const TURN_STEP_DETAILS: &str = "turn-step-details-v1";
 pub const BACKGROUND_PROCESSES: &str = "background-processes-v1";
 pub const AGENT_CHECKER: &str = "agent-checker-v1";
+pub const CHAT_REWIND: &str = "chat-rewind-v1";
 
 /// `AGENT_WELCOME_CAPABILITY`: `POST /v1/agents` keeps the first message of a new agent out of the chat.
 const AGENT_WELCOME: &str = "agent-welcome-v1";
@@ -54,6 +55,7 @@ pub const AGENT_CAPABILITIES: &[&str] = &[
     SIDE_QUESTION,
     SIDE_QUESTION_THREADS,
     AGENT_CHECKER,
+    CHAT_REWIND,
 ];
 
 /// `AGENT_WAITS_REQUEST_TEXT_LIMIT`.
@@ -99,6 +101,9 @@ fn unsupported(path: &str) -> Option<(&'static str, &'static str)> {
         "/v1/hidden-agents" | "/v1/hidden-agents/set" => (AGENT_HIDDEN, "error.team.agentHideUnsupported"),
         "/v1/agent-waits/list" | "/v1/agent-waits/cancel" => (AGENT_WAITS, "error.team.agentWaitsUnsupported"),
         "/v1/side-questions/ask" => (SIDE_QUESTION, "error.team.sideQuestionUnsupported"),
+        "/v1/chat-rewind/read" | "/v1/chat-rewind/run" | "/v1/chat-rewind/undo" => {
+            (CHAT_REWIND, "error.team.chatRewindUnsupported")
+        }
         "/v1/agent-checkers/list" | "/v1/agent-checkers/start" | "/v1/agent-checkers/control" => {
             (AGENT_CHECKER, "error.team.checkerUnsupported")
         }
@@ -143,6 +148,22 @@ fn delete_refusal(failure: ServiceFailure) -> HttpError {
         ServiceFailure::Failed(message) | ServiceFailure::Input(message) | ServiceFailure::Conflict(message) => message,
     };
     let refusals = [("error.backend.messageDeleteForbidden", 403), ("error.backend.messageDeleteNotFound", 404), ("error.backend.messageDeleteBusy", 409)];
+    match refusals.iter().find(|(key, _)| *message == text(key)) {
+        Some((_, status)) => HttpError::new(*status, message.clone()),
+        None => http(failure),
+    }
+}
+
+fn rewind_refusal(failure: ServiceFailure) -> HttpError {
+    let message = match &failure {
+        ServiceFailure::Failed(message) | ServiceFailure::Input(message) | ServiceFailure::Conflict(message) => message,
+    };
+    let refusals = [
+        ("error.backend.chatRewindForbidden", 403),
+        ("error.backend.chatRewindNotFound", 404),
+        ("error.backend.chatRewindBusy", 409),
+        ("error.backend.chatRewindUndoEnded", 409),
+    ];
     match refusals.iter().find(|(key, _)| *message == text(key)) {
         Some((_, status)) => HttpError::new(*status, message.clone()),
         None => http(failure),
@@ -209,6 +230,20 @@ pub async fn route_chat_extras(
             }
             agents.call_as("agent:delete-conversation-message", input, &caller).await.map_err(delete_refusal)?;
             done()
+        }
+        "/v1/chat-rewind/read" | "/v1/chat-rewind/run" | "/v1/chat-rewind/undo" => {
+            let agent_id = agent_of(&body, view, "chat")?;
+            let mut input = json!({ "agentId": agent_id, "rewindAny": view.require_level(&agent_id, "manage").is_ok() });
+            let (channel, field) = match path {
+                "/v1/chat-rewind/read" => ("agent:read-chat-rewind", "messageId"),
+                "/v1/chat-rewind/run" => ("agent:rewind-chat", "messageId"),
+                _ => ("agent:undo-chat-rewind", "rewindId"),
+            };
+            if path != "/v1/chat-rewind/read" || body.contains_key(field) {
+                input[field] = json!(string_field(&body, field, false, 128)?);
+            }
+            let answer = agents.call_as(channel, input, &caller).await.map_err(rewind_refusal)?;
+            if path == "/v1/chat-rewind/undo" { done() } else { Ok(Some(RouteAnswer::Json(200, answer))) }
         }
         "/v1/channels/context/clear" | "/v1/channels/context/compact" | "/v1/channels/history/delete"
         | "/v1/channels/messages/delete" => {

@@ -1081,6 +1081,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     for (const listener of taskChangeListeners) listener(agentId);
   }
 
+  const rewoundChats = new Map<string, { rewindId: string; removed: ConversationSnapshot["messages"] }>();
   const messagePins = new Map<string, { messageId: string; pinnedAt: string; pinnedBy: MessagePinner }[]>(
     Object.entries(clone(options.pinnedMessages ?? {})).map(([key, entries]) => [
       key,
@@ -3276,6 +3277,37 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
           snapshot.messages = snapshot.messages.filter((message) => message.id !== input.messageId);
         });
         emitAgentEvent({ type: "message-pins-changed", agentId: input.agentId });
+      },
+      readChatRewind: async (input) => {
+        const undo = rewoundChats.get(input.agentId);
+        const messages = getSnapshot(input.agentId).messages;
+        const start = messages.findIndex((message) => message.id === input.messageId);
+        return {
+          offer:
+            start === -1
+              ? null
+              : { laterMessages: messages.length - start - 1, stoppingHelpers: 0, working: false, pausesWork: false },
+          undo: undo ? { rewindId: undo.rewindId, messageCount: undo.removed.length } : null,
+        };
+      },
+      rewindChat: async (input) => {
+        const messages = getSnapshot(input.agentId).messages;
+        const start = messages.findIndex((message) => message.id === input.messageId);
+        if (start === -1) throw new Error(sourceText("error.backend.chatRewindNotFound"));
+        const undo = { rewindId: crypto.randomUUID(), removed: messages.slice(start) };
+        rewoundChats.set(input.agentId, undo);
+        updateSnapshot(input.agentId, (snapshot) => {
+          snapshot.messages = snapshot.messages.slice(0, start);
+        });
+        return { rewindId: undo.rewindId, messageCount: undo.removed.length };
+      },
+      undoChatRewind: async (input) => {
+        const undo = rewoundChats.get(input.agentId);
+        if (undo?.rewindId !== input.rewindId) throw new Error(sourceText("error.backend.chatRewindUndoEnded"));
+        rewoundChats.delete(input.agentId);
+        updateSnapshot(input.agentId, (snapshot) => {
+          snapshot.messages = [...snapshot.messages, ...undo.removed];
+        });
       },
       withdrawFeedback: async (input) => {
         const card = getSnapshot(input.agentId).messages.find((message) => message.id === input.messageId);

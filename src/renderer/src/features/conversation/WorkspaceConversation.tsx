@@ -13,6 +13,7 @@ import {
   type UpdateAgentInput,
 } from "@codebot/contracts/ipc";
 import { BROWSER_PROFILES_CAPABILITY } from "@codebot/contracts/team-protocol/browser-profiles-v1";
+import { CHAT_REWIND_CAPABILITY } from "@codebot/contracts/team-protocol/chat-rewind-v1";
 import { CONVERSATION_UNREAD_FROM_CAPABILITY } from "@codebot/contracts/team-protocol/conversation-unread-from-v1";
 import { MESSAGE_DELETE_CAPABILITY } from "@codebot/contracts/team-protocol/message-delete-v1";
 import { MESSAGE_PINS_CAPABILITY } from "@codebot/contracts/team-protocol/message-pins-v1";
@@ -58,7 +59,6 @@ import { useConnectors } from "../connectors/connectors-context";
 import { useCustomAgents } from "../custom-agents/custom-agents-context";
 import { useCustomProviders } from "../custom-providers/custom-providers-context";
 import { newChatStarted } from "../dev-servers/new-chats";
-import { explorerPort } from "../explorer/explorer-port";
 import { useProjects } from "../projects/projects-context";
 import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
 import {
@@ -83,6 +83,7 @@ import { createComposerReturnFocus } from "./composer-return-focus";
 import { useConversation } from "./conversation-context";
 import { useConversationController } from "./conversation-controller-context";
 import { messagePromptRequestKey, promptRequestKey } from "./conversation-keys";
+import { conversationPort } from "./conversation-port";
 import { createConversationRewind } from "./conversation-rewind";
 import type { ConversationFolderProject, ConversationThreads } from "./conversation-types";
 import { deletesAnyMessageOf, readerCanDeleteMessage } from "./message-delete-access";
@@ -177,6 +178,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     waitedUsageLimits,
     setWaitedUsageLimits,
     failedModels,
+    failedTurns,
     queues,
   } = useTurns();
 
@@ -411,6 +413,10 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     const server = activeServer();
     if (server) openServerSettings(server.id, trigger, "browser-profiles");
   };
+  const openServerUpdates = () => {
+    const server = activeServer();
+    if (server) openServerSettings(server.id, null, "updates");
+  };
   const localProviderDownloads = createMemo(
     () => activeServer()?.kind === "local" && providerRuntimeDownloadsAvailable(),
   );
@@ -443,16 +449,24 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   const conversationRewind = createConversationRewind({
     agentId: () => activeAgent()?.id,
     serverId: () => activeServer()?.id ?? LOCAL_SERVER_ID,
-    messages: () => conversations[activeAgent()?.id ?? ""]?.messages ?? [],
-    port: explorerPort,
-    deleteMessage: (agentId, messageId) => deleteAgentMessage(agentId, messageId),
+    supported: () => {
+      const agentId = activeAgent()?.id;
+      return (
+        agentId !== undefined &&
+        activeServerSupportsCapability(CHAT_REWIND_CAPABILITY) &&
+        !scopedAgent(agentId) &&
+        !viewOnlyAgent(agentId)
+      );
+    },
+    messages: activeMessages,
+    waitingIds: createMemo(
+      () => new Set(activeQueue()?.deliveries.flatMap((item) => (item.status === "queued" ? [item.id] : [])) ?? []),
+    ),
+    activeTurnId: () => activeTurns()[activeAgent()?.id ?? ""],
+    failedTurnId: () => failedTurns()[activeAgent()?.id ?? ""],
+    port: () => conversationPort().agent,
+    reload: loadLatestAgentMessages,
   });
-  const rewindAction = () =>
-    messageDeleteSupported() &&
-    !scopedAgent(activeAgent()?.id) &&
-    (activeServer()?.id ?? LOCAL_SERVER_ID) === LOCAL_SERVER_ID
-      ? conversationRewind
-      : undefined;
   const messagePinsAction = () => (activeServerSupportsCapability(MESSAGE_PINS_CAPABILITY) ? messagePins : undefined);
   const searchThreadsAction = () =>
     activeServerSupportsCapability(THREAD_MESSAGE_SEARCH_CAPABILITY) ? searchActiveAgentThreads : undefined;
@@ -635,6 +649,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
             onSignInWithCodeProvider={composerCodeSignIn() ? signInWithCode : undefined}
             onManageProviders={manageProviders() ? openProviderSettings : undefined}
             onManageBrowserProfiles={manageBrowserProfiles() ? openBrowserProfileSettings : undefined}
+            onOpenServerUpdates={openServerUpdates}
             onOpenNotificationSettings={openNotificationLevels}
             agent={conversationAgent()}
             agents={withPeerAgents(agentList(), activeMessages(), activeAgent(), peerAgents.agents())}
@@ -755,7 +770,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
             }
             onDeleteMessage={deleteMessageAction()}
             canDeleteMessage={canDeleteAgentMessage}
-            rewind={rewindAction()}
+            rewind={conversationRewind}
             messagePins={messagePinsAction()}
             sendToChannel={sendToChannel()}
             onLoadOlder={() => void loadOlderAgentMessages()}

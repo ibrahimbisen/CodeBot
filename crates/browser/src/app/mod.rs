@@ -2052,10 +2052,11 @@ impl BrowserApp {
     pub async fn start_live_view(&self, tab_id: &str, owner: &str) -> AppResult<()> {
         if lock(&self.state).tab(tab_id).is_none() {
             self.pane.stop(Some(owner)).await;
-            return Err(AppError::text("error.backend.browserViewUnsupported", &[]));
+            self.emit_changed();
+            return Err(AppError::text("error.backend.browserTabNotFound", &[]));
         }
         self.wake(tab_id).await;
-        let Some(host_id) = self.page_of(tab_id).await else { return Err(AppError::new("This tab is not shown by the Rust browser.")) };
+        let Some(host_id) = self.page_of(tab_id).await else { return Err(AppError::text("error.backend.browserViewFailed", &[])) };
         self.pane.start(tab_id, &host_id, owner, self.open_dialog_text(tab_id)).await
     }
 

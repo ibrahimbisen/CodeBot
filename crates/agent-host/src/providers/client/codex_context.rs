@@ -70,7 +70,7 @@ impl TurnBlocks {
 
     /// `#trackTurnContext`.
     pub(super) fn answered(&self, method: &str, params: &Value, result: &Value) {
-        if method == "thread/start" {
+        if matches!(method, "thread/start" | "thread/fork") {
             if let Some(thread_id) = result.get("thread").and_then(|thread| text(thread, "id")) {
                 lock(&self.context.0).set(thread_id, params, false);
             }

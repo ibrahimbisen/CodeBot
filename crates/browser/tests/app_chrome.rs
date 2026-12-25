@@ -6,6 +6,7 @@ mod common;
 use base64::Engine;
 use codebot_browser::app::agent::AgentToolCall;
 use codebot_browser::app::inputs;
+use codebot_browser::app::remote::{RemoteView, RemoteViewEvent, RemoteViewOptions};
 use codebot_browser::app::text::source_text;
 use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ControlHolder, FilePick, WindowMetrics};
 use codebot_browser::screencast::Frame;
@@ -324,8 +325,10 @@ async fn control_questions_and_refusals() {
 
     let cancel = app.answer_http_sign_in(inputs::parse_http_sign_in_answer(&json!({"tabId": id, "cancel": true})).unwrap()).await.unwrap_err();
     assert_eq!(cancel.message, source_text("error.backend.browserHttpSignInInactive", &[]));
-    let unsupported = app.start_live_view("nope", "main").await.unwrap_err();
-    assert_eq!(unsupported.message, source_text("error.backend.browserViewUnsupported", &[]));
+    let told = shell.with(|r| r.states.len());
+    let gone = app.start_live_view("nope", "main").await.unwrap_err();
+    assert_eq!(gone.message, source_text("error.backend.browserTabNotFound", &[]));
+    assert!(shell.with(|r| r.states.len()) > told, "the windows get the tabs of now");
     assert_eq!(app.control_state(), json!({"sessions": []}));
     app.shutdown().await;
     let _ = std::fs::remove_dir_all(&root);
@@ -367,6 +370,47 @@ async fn an_answer_reaches_the_page_while_its_dialog_hides_the_panel() {
         app.set_visible(panel(true)).await;
         assert!(until(5_000, || shell.with(|r| r.frames.len()) > seen).await, "the panel shows the page again");
     }
+    app.shutdown().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+async fn picture(view: &mut RemoteView) -> bool {
+    matches!(tokio::time::timeout(Duration::from_millis(900), view.events.recv()).await, Ok(Some(RemoteViewEvent::Frame(_))))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_viewer_of_a_page_that_does_not_change_gets_its_picture() {
+    if chrome().is_none() {
+        eprintln!("SKIP: no Chrome install found");
+        return;
+    }
+    let (port, _server) = serve().await;
+    let root = temp_dir("app-still-page");
+    let shell = Arc::new(TestShell::default());
+    let app = BrowserApp::start(config(&root), shell.clone()).await;
+    let id = agent_page(&app, &format!("http://127.0.0.1:{port}/01-form.html")).await;
+    let panel = json!({"visible": true, "bounds": {"x": 10, "y": 20, "width": 800, "height": 600}, "target": "main"});
+    app.set_visible(inputs::parse_visibility(&panel).unwrap()).await;
+    app.start_live_view(&id, "main").await.unwrap();
+    assert!(until(10_000, || shell.with(|r| !r.frames.is_empty())).await, "the panel of this computer shows the page");
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+
+    let view = |id: String| {
+        let app = app.clone();
+        async move { app.start_remote_view(&id, RemoteViewOptions::default()).await.unwrap() }
+    };
+    let mut laptop = view(id.clone()).await;
+    assert!(picture(&mut laptop).await, "a person on another computer sees the page that the panel shows too");
+    app.stop_live_view("main").await;
+    let mut phone = view(id.clone()).await;
+    assert!(picture(&mut phone).await, "a second person sees it too");
+    app.stop_remote_view(laptop.id).await;
+    app.stop_remote_view(phone.id).await;
+
+    let (recorded, answer) = tool(&app, "turn-1", "recording_start", json!({"tabId": id})).await;
+    assert!(recorded, "{answer}");
+    let mut watcher = view(id.clone()).await;
+    assert!(picture(&mut watcher).await, "a person sees the page while an agent records it");
     app.shutdown().await;
     let _ = std::fs::remove_dir_all(&root);
 }

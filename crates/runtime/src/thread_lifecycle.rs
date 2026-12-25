@@ -18,6 +18,7 @@ pub mod mcp;
 pub mod params;
 pub mod ports;
 pub mod provider;
+mod rewind;
 mod sessions;
 mod start;
 
@@ -110,6 +111,7 @@ pub struct RefreshHold {
 pub struct ThreadLifecycle {
     config: Config,
     pending_handoffs: HashMap<String, String>,
+    pending_rewinds: HashMap<String, Value>,
     given_turn_context: HashMap<String, String>,
     given_rules: HashMap<String, String>,
     pending_runtime_refreshes: HashSet<String>,

@@ -356,14 +356,16 @@ impl Host {
     }
 
     /// Start the tab's screencast once; the pane and the recorder both read from it. `pane`: the pane wants frames from
-    /// the first one on (set before the cast starts, so its first frame is not lost).
+    /// the first one on (set before the cast starts, so its first frame is not lost). A cast that runs already starts
+    /// again for the pane: a page that does not change sends no other frame.
     async fn ensure_feed(&self, t: &Tab, p: &Value, pane_on: bool) -> Res<()> {
         let id = t.target_id().to_string();
-        if let Some(f) = self.feeds.lock().await.get(&id) {
-            if pane_on {
-                f.pane.store(true, Ordering::Relaxed);
-            }
-            return Ok(());
+        let running = self.feeds.lock().await.get(&id).map(|f| {
+            f.pane.fetch_or(pane_on, Ordering::Relaxed);
+            f.cast.recast()
+        });
+        if let Some(cast) = running {
+            return if pane_on { cast.run().await } else { Ok(()) };
         }
         let (tx, _) = broadcast::channel(8);
         let pane = Arc::new(AtomicBool::new(pane_on));
@@ -391,6 +393,15 @@ impl Host {
         .await?;
         self.feeds.lock().await.insert(id, Feed { tx, cast, pane });
         Ok(())
+    }
+
+    /// Every reader of the tab's running cast gets a frame now, also when the page does not change.
+    async fn refresh_feed(&self, id: &str) -> Res<()> {
+        let running = self.feeds.lock().await.get(id).map(|f| f.cast.recast());
+        match running {
+            Some(cast) => cast.run().await,
+            None => Ok(()),
+        }
     }
 
     /// The pane (`recording == false`) or the recorder (`true`) no longer needs frames; stop the cast when neither does.
@@ -1229,6 +1240,10 @@ impl Host {
                 self.release_feed(&id, false).await;
                 Ok(json!({"ok": true}))
             } }).await,
+            "screencastRefresh" => arm(move || async move { {
+                self.refresh_feed(need(&p, "tabId")?).await?;
+                Ok(json!({"ok": true}))
+            } }).await,
             "recordingStart" => arm(move || async move { {
                 let t = self.tab(&p).await?;
                 let id = t.target_id().to_string();
@@ -1237,6 +1252,7 @@ impl Host {
                     return err("This browser tab already has a recording.");
                 }
                 let frame_size = recorder::recording_frame_size(p["viewportMode"].as_str().unwrap_or("fill"), p["width"].as_f64().unwrap_or(0.0), p["height"].as_f64().unwrap_or(0.0), p["scale"].as_f64().unwrap_or(1.0));
+                let shared = self.feeds.lock().await.contains_key(&id);
                 self.ensure_feed(&t, &p, false).await?;
                 let frames = self.feeds.lock().await.get(&id).map(|f| f.tx.subscribe()).ok_or("The tab has no frames.")?;
                 let started = rec.start(&self.browser().await?, &id, frames, frame_size).await;
@@ -1244,6 +1260,9 @@ impl Host {
                     self.release_feed(&id, true).await;
                 }
                 started?;
+                if shared {
+                    self.refresh_feed(&id).await?;
+                }
                 Ok(json!({"ok": true}))
             } }).await,
             "recordingStop" => arm(move || async move { {

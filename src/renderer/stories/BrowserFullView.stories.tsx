@@ -113,6 +113,28 @@ export const MacWindowControls: Story = { args: { macWindowControls: true } };
 
 export const Loading: Story = { args: { activeTab: tabs[2] } };
 
+export const LiveViewStopped: Story = {
+  args: {
+    liveViewTabId: tab.id,
+    liveViewRuntime: {
+      startLiveView: fn(() => Promise.reject(new Error("The live view of this page ended."))),
+      stopLiveView: fn(async () => undefined),
+      sendLiveViewInput: fn(async () => undefined),
+      dropLiveViewFiles: fn(async () => undefined),
+      onLiveViewEvent: fn(() => () => undefined),
+    },
+  },
+};
+
+export const ComputerNeedsUpdate: Story = {
+  args: {
+    liveViewRefusal: {
+      text: "The CodeBot app on Office PC is too old to show its browser here. Update CodeBot on Office PC.",
+      action: { label: "Update host", onClick: fn() },
+    },
+  },
+};
+
 function StoryDock(props: { island: BrowserDockIsland; working: boolean }) {
   const [answered, setAnswered] = createSignal(false);
   const answer = async () => {

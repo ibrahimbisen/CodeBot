@@ -19,7 +19,7 @@ interface Page {
   settle: () => Promise<void>;
 }
 
-function page(mac: boolean, body = ""): Page {
+function page(mac: boolean, body = "", reportsInput = false): Page {
   expect(SOURCE).toContain(TRUST);
   expect(SOURCE).toContain(TOP);
   const frame = document.createElement("iframe");
@@ -45,6 +45,7 @@ function page(mac: boolean, body = ""): Page {
     },
   });
   const script = SOURCE.replace("__CODEBOT_MAC__", String(mac))
+    .replace("__CODEBOT_REPORTS_INPUT__", String(reportsInput))
     .replace(TRUST, "const trusted = (event) => event.__trusted === true;")
     .replace(TOP, "");
   window.eval(script);
@@ -73,9 +74,18 @@ function page(mac: boolean, body = ""): Page {
 }
 
 describe("the app input script", () => {
+  it("tells the shell of the user's input, at most once in a while", () => {
+    const app = page(false, "", true);
+    app.key("keydown", { key: "a" });
+    app.key("keydown", { key: "b" });
+    expect(app.sent.filter((value) => value.kind === "input")).toHaveLength(1);
+  });
+
   it("runs once and only in the top frame", () => {
     const app = page(true);
-    app.window.eval(SOURCE.replace("__CODEBOT_MAC__", "true").replace(TOP, ""));
+    app.window.eval(
+      SOURCE.replace("__CODEBOT_MAC__", "true").replace("__CODEBOT_REPORTS_INPUT__", "true").replace(TOP, ""),
+    );
     const event = app.key("keydown", { key: "F12" });
     expect(event.defaultPrevented).toBe(true);
     expect(app.sent).toEqual([{ kind: "devtools" }]);

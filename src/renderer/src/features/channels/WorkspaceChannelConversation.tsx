@@ -75,7 +75,11 @@ export function DesktopChannelConversation(props: {
   const readerMemberId = guest ? () => guest.view().memberId : ownPresence.readerMemberId;
   const connectionReady = guest ? guest.scope.ready : scope.loaded;
   const advanced = useAdvancedFeatures();
-  const { serverSettingsOpen } = useServerSettings();
+  const { serverSettingsOpen, openServerSettings } = useServerSettings();
+  const openServerUpdates = () => {
+    const server = activeServer();
+    if (server) openServerSettings(server.id, null, "updates");
+  };
   const {
     appSettingsOpen,
     skillsMarketplaceOpen,
@@ -242,6 +246,7 @@ export function DesktopChannelConversation(props: {
       browserVisibilitySuspended={browserVisibilitySuspended()}
       workspaceCovered={windowPage.conversationCovered()}
       browserControlState={browserControlState()}
+      onOpenServerUpdates={guest ? undefined : openServerUpdates}
       server={activeServer()}
       responseStyle={responseStyle()}
       presence={teamPresence()}

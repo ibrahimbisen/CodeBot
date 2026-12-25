@@ -13,10 +13,13 @@ export const messages = defineMessages("error.backend", {
     "The host cannot take the test event now. Make sure it is signed in, then try again.",
   "error.backend.webhookTestFailed": "The test event did not reach the routine. Try again.",
   "error.backend.browserViewRemoteOnly": "A live browser view is only for a remote host.",
-  "error.backend.browserViewUnsupported": "This remote host does not support a live browser view.",
+  "error.backend.browserViewUnsupported":
+    "CodeBot on the other computer is too old to show its browser here. Update CodeBot on that computer.",
   "error.backend.browserViewLimit": "Too many browser views are open on this host.",
   "error.backend.browserViewEnded": "The live view of this page ended.",
   "error.backend.browserViewFailed": "The live view of this page failed.",
+  "error.backend.browserViewHidden":
+    "This page can show a password or a card number that CodeBot entered. The live view comes back when the page changes.",
   "error.backend.windowTemporarilyUnavailable": "The CodeBot window is temporarily unavailable.",
   "error.backend.windowUnavailable": "The CodeBot window is unavailable.",
   "error.backend.sunshineApiHttp": "Sunshine API failed with HTTP {status}.",
@@ -263,6 +266,11 @@ export const messages = defineMessages("error.backend", {
     "Only a run of one of your routines wakes a wait, and you have no routine. Create one with codebot.create_routine, then open the wait.",
   "error.backend.markUnreadRemoteUnsupported":
     "Marking a message unread is only available for agents on this computer.",
+  "error.backend.chatRewindNotFound": "You cannot go back to this message.",
+  "error.backend.chatRewindForbidden":
+    "Later messages are from other people. You can go back only past your own messages.",
+  "error.backend.chatRewindBusy": "The agent is still busy with this chat. Try again in a moment.",
+  "error.backend.chatRewindUndoEnded": "You cannot undo this any more, because the chat has a new message.",
   "error.backend.messageDeleteUnsupported": "Deleting messages is not supported by this server.",
   "error.backend.messageDeleteNotFound": "This message is not in the chat.",
   "error.backend.messageDeleteBusy": "This message is part of a running turn. Delete it when the turn ends.",

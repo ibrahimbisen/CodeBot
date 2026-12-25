@@ -110,6 +110,26 @@ fn id_values(graph: &Value, kind: IdKind) -> Vec<String> {
     values
 }
 
+/// The home folder has the name of the person's account: each path below it starts with `~` in the file. The folder of a
+/// cloud sync app (`Library/CloudStorage/<app-address>`) names the account there, so such a File output has no path.
+pub fn hide_home(graph: &mut Value, home: &str) {
+    let home = home.trim_end_matches(['/', '\\']);
+    if home.is_empty() {
+        return;
+    }
+    for node in graph.get_mut("nodes").and_then(Value::as_array_mut).into_iter().flatten() {
+        let file_output = node["kind"] == "output" && node["fields"]["target"] == "file";
+        for (name, value) in node.get_mut("fields").and_then(Value::as_object_mut).into_iter().flatten() {
+            let Some(text) = value.as_str() else { continue };
+            let mut shown = text.replace(&format!("{home}/"), "~/").replace(&format!("{home}\\"), "~\\");
+            if file_output && name == "path" && shown.replace('\\', "/").to_lowercase().contains("library/cloudstorage/") {
+                shown.clear();
+            }
+            *value = Value::String(shown);
+        }
+    }
+}
+
 /// `workflowFileNeeds`.
 pub fn needs(graph: &Value) -> Needs {
     Needs {
@@ -265,11 +285,22 @@ fn failed(problem: Value) -> Value {
     json!({ "text": null, "assets": [], "problem": problem })
 }
 
-/// `secretFields`: the title, then every non-empty text field of every step (in `Object.entries` order).
+/// `secretFields`: the title, the names of the agents, channels and files that go in the file, then every non-empty text field of every step (in `Object.entries` order).
 fn secret_fields(source: &Source<'_>, graph: &Value) -> Vec<Value> {
     let mut found = Vec::new();
     if (source.has_secret)(&source.title) {
         found.push(json!({ "node": "", "step": "", "field": "title" }));
+    }
+    let wanted = needs(&source.graph);
+    let agents = wanted.agents.iter().filter_map(|id| source.agents.get(id));
+    let names = agents
+        .flat_map(|(name, title)| [Some(name), title.as_ref()].into_iter().flatten())
+        .chain(wanted.channels.iter().filter_map(|id| source.channels.get(id)))
+        .chain(wanted.files.iter().filter_map(|id| source.assets.get(id)).map(|asset| &asset.name));
+    for name in names {
+        if (source.has_secret)(name) {
+            found.push(json!({ "node": "", "step": "", "field": STEP_NAME_FIELD }));
+        }
     }
     for node in nodes(graph) {
         let Some(fields) = node.get("fields").and_then(Value::as_object) else { continue };
@@ -472,7 +503,10 @@ impl Workflows {
     /// `WorkflowFileExporter.source(detail)`.
     pub async fn export_source(self: &Arc<Self>, detail: &Value) -> Outcome<Value> {
         let side = self.export_side()?;
-        let graph = detail["graph"].clone();
+        let mut graph = detail["graph"].clone();
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            hide_home(&mut graph, &home.to_string_lossy());
+        }
         let needs = needs(&graph);
         let agents = self
             .services
@@ -673,6 +707,30 @@ mod tests {
         assert_eq!(
             encode(&source(graph(), &secret))["problem"],
             json!({ "kind": "secret", "fields": [{ "node": "", "step": "", "field": "title" }] })
+        );
+    }
+
+    #[test]
+    fn the_file_holds_no_account_name_and_no_secret_name() {
+        let mut shared = json!({ "nodes": [
+            { "id": "o", "kind": "output", "fields": { "target": "file", "path": "/Users/ada/Reports/a.txt",
+                "connectionId": "conn-secret-account", "message": "Read /Users/ada/notes.md" } },
+            { "id": "c", "kind": "output", "fields": { "target": "file",
+                "path": "~/Library/CloudStorage/GoogleDrive-ada@example.test/a.txt" } },
+            { "id": "i", "kind": "image", "fields": { "account": "ada-account-id" } },
+        ], "edges": [] });
+        hide_home(&mut shared, "/Users/ada/");
+        let none = |_: &str| false;
+        let export = encode(&source(shared, &none));
+        let text = export["text"].as_str().unwrap_or_else(|| panic!("{export}"));
+        for hidden in ["/Users/ada", "ada@example", "ada-account-id", "conn-secret-account"] {
+            assert!(!text.contains(hidden), "{hidden}: {text}");
+        }
+        assert!(text.contains("~/Reports/a.txt") && text.contains("~/notes.md"), "{text}");
+        let secret = |value: &str| value == "Writer";
+        assert_eq!(
+            encode(&source(graph(), &secret))["problem"],
+            json!({ "kind": "secret", "fields": [{ "node": "", "step": "", "field": STEP_NAME_FIELD }] })
         );
     }
 

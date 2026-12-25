@@ -172,8 +172,12 @@ impl Query {
         }
     }
 
-    pub async fn interrupt(&self) -> Result<Value, String> {
-        self.control(json!({"subtype": "interrupt"}), Duration::from_secs(60)).await
+    pub async fn interrupt(&self, spares_background_work: bool) -> Result<Value, String> {
+        let mut request = json!({"subtype": "interrupt"});
+        if spares_background_work {
+            request["spare_background_tasks"] = json!(true);
+        }
+        self.control(request, Duration::from_secs(60)).await
     }
 
     pub fn close(&self) {

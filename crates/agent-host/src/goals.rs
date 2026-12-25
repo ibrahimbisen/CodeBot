@@ -103,6 +103,10 @@ impl Goal {
         Some(Self { text, status, max_turns, turns_used, stop_reason, detail })
     }
 
+    pub fn is_active(&self) -> bool {
+        self.status == GoalStatus::Active
+    }
+
     fn stop(&mut self, reason: &'static str, detail: Option<String>) {
         self.status = GoalStatus::Stopped;
         self.stop_reason = Some(reason);

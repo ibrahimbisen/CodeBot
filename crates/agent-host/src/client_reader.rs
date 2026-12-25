@@ -145,6 +145,10 @@ fn notify(host: &Arc<AgentHost>, client: &SharedClient, notification: &Notificat
     {
         return;
     }
+    if notification.method == crate::rewind::BACKGROUND_RESULT_METHOD {
+        crate::rewind::take_background_result(host, &notification.params);
+        return;
+    }
     if notification.method == "codebot/sessionSettings/updated" {
         let thread = notification.params.get("threadId").and_then(Value::as_str).filter(|thread| !thread.is_empty());
         let agent = thread.and_then(|thread| crate::conversation::agent_for_thread(host, thread));
