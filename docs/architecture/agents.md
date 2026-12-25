@@ -1041,6 +1041,30 @@ all helpers of an older Claude CLI. Files on disk, sent messages, memories and u
 The action is in the agent's own chat only: not in side threads, group chats or view-only chats.
 A person without `manage` can go back only when all removed requests are their own.
 
+## Background work and a new Claude process
+
+The background subagents and commands of a Claude agent end with the Claude process that started them. So a
+new process waits for them when it can:
+
+- New instructions and tools wait until the background work ends (`Runtime.pending_config` in
+  `crates/claude/src/agent/mod.rs`). The next message then starts the new process on the same session. The
+  chat goes on in that time, with the old instructions. A new model or effort applies at once, without a
+  new process.
+- A new program version, the end of an idle process (15 minutes) and a move in the account pool wait too,
+  also the return to the first account (`pool_move_waits`). A move at a usage limit does not wait.
+- After a change of the folder, the old process finishes its work and the results go into the chat. The next
+  message starts a session in the new folder.
+
+A usage limit with another account, a change of the account by the user, a restart of Claude and a crash end
+the work. `stopped_work.rs` keeps its names until the next message. Then the chat shows one line with the
+names, and the agent gets a note (`<codebot_lost_background_work>`) with the ID of each subagent. Claude looks
+for a subagent only in the folder of its own session, so CodeBot copies the transcripts of the subagents to
+the session that goes on. `SendMessage` to the ID then resumes the subagent. The end of an idle process adds
+nothing to this list, because nothing runs in it.
+
+`scripts/claude-background-work-e2e.ts` checks this in the app with a stand-in for Claude.
+`CODEBOT_E2E_IDLE=1` checks only the idle time, in real time (19 minutes).
+
 ## Agent communication policy
 
 The shared developer instructions keep routine teammate exchanges internal by default. Agents
