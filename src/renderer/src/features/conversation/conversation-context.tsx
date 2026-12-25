@@ -1,7 +1,6 @@
 import {
   type AgentEvent,
   type AgentRuntimeSnapshot,
-  CONVERSATION_SNAPSHOT_MESSAGE_LIMIT,
   type ConversationPage,
   type ConversationPageInfo,
   type ConversationReadState,
@@ -52,6 +51,7 @@ import {
   type ConversationWindowMode,
   mergeConversationPage,
   missingReplyOriginals,
+  snapshotStart,
   windowedSnapshotMessages,
   windowModeOfPage,
 } from "./conversation-merge";
@@ -675,14 +675,14 @@ const Conversation = createSimpleContext({
         conversation.revision = snapshot.revision;
         conversation.loaded = true;
         const previous = conversation.messages;
-        const capped =
-          snapshot.messages.length >= CONVERSATION_SNAPSHOT_MESSAGE_LIMIT || conversation.page?.hasOlder === true;
-        if (!capped && conversation.windowMode === "around") setWindowMode(conversation, "latest");
-        const previousById = new Map(previous.map((message) => [message.id, message]));
         const allMappedMessages = toAgentMessages(sourceMessages, snapshot.agentId);
+        const hasOlder = snapshot.hasOlder || conversation.page?.hasOlder;
+        const start = snapshotStart({ messages: sourceMessages, hasOlder }, allMappedMessages);
+        if (start === undefined && conversation.windowMode === "around") setWindowMode(conversation, "latest");
+        const previousById = new Map(previous.map((message) => [message.id, message]));
         const mappedMessages = retainThinkingMessages(
           previous,
-          windowedSnapshotMessages(previous, allMappedMessages, { mode: windowMode, capped }),
+          windowedSnapshotMessages(previous, allMappedMessages, { mode: windowMode, start }),
           activeTurnId,
         );
         const next = mappedMessages.map((mapped) => {
@@ -801,7 +801,7 @@ const Conversation = createSimpleContext({
         const apart = whole || (tail && !keepsWindow && !currentMessages.some((message) => mappedIds.has(message.id)));
         const kept = currentMessages.filter((message) => mappedIds.has(message.id) || !pageItemIds.has(message.id));
         conversation.messages = keepsWindow
-          ? windowedSnapshotMessages(currentMessages, pageMessages, { mode: "around", capped: true }).filter(
+          ? windowedSnapshotMessages(currentMessages, pageMessages, { mode: "around", start: 0 }).filter(
               (message) => mappedIds.has(message.id) || !pageItemIds.has(message.id),
             )
           : mergeConversationPage(kept, pageMessages, apart ? "replace" : merge);
