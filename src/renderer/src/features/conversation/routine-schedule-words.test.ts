@@ -42,3 +42,12 @@ describe("a routine with a cron rule", () => {
     expect(saved("0 9 31 * *")).toEqual({ kind: "monthly", day: 31, time: "09:00" });
   });
 });
+
+describe("a routine that runs one time", () => {
+  it("says the year only when it is another year", () => {
+    const year = new Date().getFullYear();
+    const once = (date: string) => routineScheduleText({ kind: "once", date, time: "23:06" }).replace(/\s/gu, " ");
+    expect(once(`${year}-03-03`)).toMatch(/^Once on \w{3}, Mar 3 at 11:06 PM$/u);
+    expect(once("2031-03-03")).toBe("Once on Mon, Mar 3, 2031 at 11:06 PM");
+  });
+});

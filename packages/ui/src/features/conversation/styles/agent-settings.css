@@ -122,17 +122,18 @@
   gap: 2px;
 }
 
-.agent-routine-row strong,
-.agent-routine-row small {
+.agent-routine-row strong {
   overflow: hidden;
+  color: var(--codebot-text-primary);
+  font-size: var(--codebot-text-md);
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.agent-routine-row strong {
-  color: var(--codebot-text-primary);
-  font-size: var(--codebot-text-md);
-  font-weight: 500;
+.agent-routine-row small {
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .agent-routine-row small,

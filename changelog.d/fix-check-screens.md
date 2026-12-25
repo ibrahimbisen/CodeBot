@@ -237,7 +237,7 @@
 - An agent can use a login right after you saved it in the Vault for the agent. Before, it could ask for the password
   again.
 - A routine from another app shows its time in words, for example "Every day at 2:00 AM". Before, it showed a rule for
-  computers, for example "Cron 0 2 * * *".
+  computers, for example "Cron 0 2 * * *". A routine that runs one time in another year shows the year.
 
 ### Changed
 
