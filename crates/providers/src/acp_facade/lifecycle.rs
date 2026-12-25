@@ -218,6 +218,9 @@ impl AcpFacade {
             let Some(mapper) = guard.mapper.as_ref().filter(|m| guard.turn_serial == serial && !m.is_completing() && !m.is_stopped()) else {
                 return true;
             };
+            if mapper.awaits_commands() {
+                return false;
+            }
             let silent = guard.last_activity.elapsed();
             if self.silence_limit(guard.waiting, mapper.open_tool_count(), guard.bridge_calls, limit).is_none_or(|limit| silent < limit) {
                 return false;

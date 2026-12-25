@@ -8,6 +8,7 @@
 // sessions use the servers of the session that opened last; the session ids and the log lines then name the process.
 // FAKE_RESUME=1: it resumes sessions. FAKE_REFUSED=<server>: like Gemini with an MCP server that has a tool which Google
 // refuses, every prompt fails in a process that ever got that server; the log says with which servers a session opened.
+// "please build": like Gemini, the prompt ends while a command still runs, and the agent tells its end by itself.
 const fs = require("node:fs");
 const readline = require("node:readline");
 
@@ -24,6 +25,7 @@ const authMethod = process.env.FAKE_AUTH;
 let authenticated = !authMethod;
 const oneServer = process.env.FAKE_ONE_SERVER === "1";
 let sessions = 0;
+const builds = new Set();
 /** The MCP servers of each session (`mcpServers` of `session/new`, `session/load`, `session/resume`). */
 const servers = new Map();
 const refused = process.env.FAKE_REFUSED;
@@ -35,6 +37,20 @@ const keepServers = (sessionId, list) => {
   hasRefused ||= names.includes(refused);
   fs.appendFileSync(log, `${process.pid} opened with ${names.join(",")}\n`);
 };
+
+const update = (sessionId, value) => write({ method: "session/update", params: { sessionId, update: value } });
+
+function build(sessionId) {
+  builds.add(sessionId);
+  const input = { CommandLine: "npm run build" };
+  const call = { toolCallId: "build", title: "npm run build", kind: "execute", status: "in_progress", rawInput: input };
+  update(sessionId, { sessionUpdate: "tool_call", ...call });
+  setTimeout(() => {
+    update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "build", status: "completed" });
+    update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "The build finished." } });
+    update(sessionId, { sessionUpdate: "usage_update", used: 100, size: 1000 });
+  }, 600);
+}
 
 /** `tools/call` of `tool` on the session's "codebot" server (streamable HTTP, one POST): the text of its answer. */
 async function callTool(sessionId) {
@@ -90,6 +106,10 @@ async function answer(request) {
       return { models: listed() };
     case "session/prompt": {
       if (JSON.stringify(params.prompt).includes("please crash")) process.exit(3);
+      if (JSON.stringify(params.prompt).includes("please build")) {
+        build(params.sessionId);
+        return { stopReason: "end_turn" };
+      }
       const failure = `\n⚠ agent executor error: building toolbox: tool "mcp_${refused}_find" advertises an invalid parameter schema: type`;
       const text = hasRefused ? failure : tool ? `Tool said: ${await callTool(params.sessionId)}` : "Done.";
       write({
@@ -102,7 +122,7 @@ async function answer(request) {
       return { stopReason: "end_turn" };
     }
     case "session/list":
-      return { sessions: [] };
+      return { sessions: [...builds].map((sessionId) => ({ sessionId, updatedAt: "2026-12-24T20:00:00Z" })) };
     default:
       return {};
   }

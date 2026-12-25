@@ -14,7 +14,7 @@ impl AcpFacade {
         self.prompt_answer_or_lost(session, held, serial, reply, resend).await
     }
 
-    fn send_again(&self, held: &Arc<Mutex<Thread>>, serial: u64, resend: &Resend) -> Result<Reply, ClientError> {
+    pub(super) fn send_again(&self, held: &Arc<Mutex<Thread>>, serial: u64, resend: &Resend) -> Result<Reply, ClientError> {
         let mut guard = held.lock().unwrap();
         guard.last_activity = Instant::now();
         if self.watches_for_lost_prompts()
