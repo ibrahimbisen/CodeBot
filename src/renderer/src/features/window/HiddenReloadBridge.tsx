@@ -15,7 +15,7 @@ import { spokenRepliesPending } from "../speech/speech-replies";
 import { hiddenReloadBlockers, hiddenReloadPort, holdHiddenReload } from "./hidden-reload";
 import { useWindowPage } from "./window-page-context";
 
-const ISLAND_MODES_THE_PAGE_RESTORES = new Set(["idle", "message"]);
+const ISLAND_MODES_THE_PAGE_RESTORES = new Set(["idle", "message", "working"]);
 
 function draftKeepsMoreThanText(draft: ComposerDraft): boolean {
   return draft.attachments.length > 0 || draft.replyToMessageId !== null;
@@ -53,16 +53,22 @@ export function HiddenReloadBridge() {
     const otherIds = servers()
       .map((server) => server.id)
       .filter((serverId) => serverId !== activeId);
-    if (otherIds.length > 0 && dynamicIslandCoordinator.presentation(otherIds).mode !== "idle") return true;
+    if (otherIds.length > 0) {
+      const mode = dynamicIslandCoordinator.presentation(otherIds).mode;
+      if (mode !== "idle" && mode !== "working") return true;
+    }
     return !ISLAND_MODES_THE_PAGE_RESTORES.has(dynamicIslandCoordinator.presentation([activeId]).mode);
   };
+  const agentsWork = () =>
+    Object.values(activeTurns()).some((turnId) => turnId !== null) ||
+    dynamicIslandCoordinator.presentation(servers().map((server) => server.id)).mode === "working";
   const checks: [HiddenReloadBlocker, () => boolean][] = [
     ["page", pageHeld],
     ["draft", draftHeld],
     ["edit", () => conversation.editingAgentId() !== null || conversation.threadQueueEdit() !== null],
     ["upload", () => conversation.attachmentUploads.active()],
     ["sending", () => conversation.pendingSends.unsettled()],
-    ["working", () => Object.values(activeTurns()).some((turnId) => turnId !== null)],
+    ["working", agentsWork],
     ["voice", () => conversation.voicePhase() !== "idle" || speechBusy() || spokenRepliesPending()],
     [
       "side-panel",

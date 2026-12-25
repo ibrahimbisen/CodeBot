@@ -1,4 +1,5 @@
 use super::invites::{field, write_file};
+use base64::Engine as _;
 use super::visiting::{self, ANSWER_LIMIT, CAPABILITY, NAME_LIMIT, QUESTION_LIMIT, ROUTE, clean_name, clean_text};
 use crate::error::{AgentError, AgentResult};
 use crate::host::{AgentHost, LOCAL_SERVER_ID};
@@ -257,7 +258,7 @@ pub async fn act(host: &Arc<AgentHost>, server_id: &str, channel_id: &str, wish:
             if status == "ready" {
                 call(host, server_id, channel_id, visiting::Action::List).await?
             } else {
-                call(host, server_id, channel_id, visiting::Action::Work { agent_id, status, look: None }).await?
+                call(host, server_id, channel_id, visiting::Action::Work { agent_id, status, look: None, picture: None }).await?
             }
         }
     };
@@ -294,6 +295,24 @@ fn local_agent(host: &AgentHost, agent_id: &str) -> Option<Map<String, Value>> {
     host.store().ok()?.get(agent_id)
 }
 
+/// The own picture of an agent of this computer, to send to the computer of a chat.
+async fn own_picture(host: &Arc<AgentHost>, local_agent_id: &str) -> Option<visiting::SentPicture> {
+    let file = crate::lifecycle::service::resolve_avatar(host, local_agent_id).await?;
+    let bytes = tokio::fs::read(file.get("path")?.as_str()?).await.ok()?;
+    Some(visiting::SentPicture {
+        version: file.get("version")?.as_str()?.to_string(),
+        mime_type: file.get("mimeType")?.as_str()?.to_string(),
+        data: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
+}
+
+/// The version of the picture that the computer of the chat shows for an agent; `None` when it has none.
+fn listed_picture(answer: &Value, agent_id: &str) -> Option<String> {
+    let url = answer["agents"].as_array()?.iter().find(|agent| agent["agentId"] == agent_id)?["avatarUrl"].as_str()?;
+    let version = url.split_once("?v=").or_else(|| url.split_once("&v="))?.1;
+    Some(version.split('&').next().unwrap_or_default().to_string())
+}
+
 async fn bring(host: &Arc<AgentHost>, server_id: &str, channel_id: &str, local_agent_id: &str, brief: String, daily_limit: u32) -> AgentResult<Value> {
     if server_id == LOCAL_SERVER_ID {
         return Err(AgentError::text("error.chat.visitingOwnChat"));
@@ -310,7 +329,8 @@ async fn bring(host: &Arc<AgentHost>, server_id: &str, channel_id: &str, local_a
         return Err(AgentError::text("error.chat.visitingTwice"));
     }
     let name = clean_name(field(&agent, "name"), NAME_LIMIT);
-    let answer = call(host, server_id, channel_id, visiting::Action::Add { name: name.clone(), look: visiting::Look::read(&agent) }).await?;
+    let picture = own_picture(host, local_agent_id).await;
+    let answer = call(host, server_id, channel_id, visiting::Action::Add { name: name.clone(), look: visiting::Look::read(&agent), picture }).await?;
     let agent_id = field(&answer, "agentId").to_string();
     if !visiting::is_visiting(&agent_id) || agent_id.len() > 128 {
         return Err(AgentError::text("error.chat.remoteFailed"));
@@ -415,6 +435,9 @@ fn record_of(host: &AgentHost, agent_id: &str) -> Option<Record> {
 }
 
 async fn visit(host: &Arc<AgentHost>, agent_id: &str) {
+    // What the computer of the chat last showed, and what was last sent: a picture goes out once per change.
+    let mut shown: Option<Option<String>> = None;
+    let mut sent: Option<Option<String>> = None;
     loop {
         let Some(record) = record_of(host, agent_id) else { return };
         if record.removed || local_agent(host, &record.local_agent_id).is_none() {
@@ -423,8 +446,17 @@ async fn visit(host: &Arc<AgentHost>, agent_id: &str) {
         }
         let status = record.status(&today());
         let look = local_agent(host, &record.local_agent_id).and_then(|agent| visiting::Look::read(&Value::Object(agent)));
-        let action = visiting::Action::Work { agent_id: agent_id.to_string(), status: status.to_string(), look };
-        let answer = match request(host, &record.server_id, &record.channel_id, &action).await {
+        let action = visiting::Action::Work { agent_id: agent_id.to_string(), status: status.to_string(), look: look.clone(), picture: None };
+        let mut first = action.clone();
+        if let Some(listed) = &shown {
+            let own = own_picture(host, &record.local_agent_id).await;
+            let version = own.as_ref().map(|picture| picture.version.clone());
+            if *listed != version && sent.as_ref() != Some(&version) {
+                sent = Some(version);
+                first = visiting::Action::Work { agent_id: agent_id.to_string(), status: status.to_string(), look, picture: Some(own) };
+            }
+        }
+        let answer = match request(host, &record.server_id, &record.channel_id, &first).await {
             Ok(answer) => answer,
             Err(error) => {
                 refused(host, agent_id, &error);
@@ -432,6 +464,10 @@ async fn visit(host: &Arc<AgentHost>, agent_id: &str) {
             }
         };
         lock(&host.channels().visiting_home.missed).remove(agent_id);
+        // An older computer does not take pictures and does not say that it does.
+        if answer["pictures"] == true {
+            shown = Some(listed_picture(&answer, agent_id));
+        }
         let listed = answer["agents"].as_array().is_some_and(|agents| agents.iter().any(|agent| agent["agentId"] == agent_id));
         if !listed {
             forget(host, agent_id);

@@ -244,6 +244,11 @@ async function main(): Promise<void> {
   const nova = await guest.agent("Nova", `Test ${CANARY}`);
   const kim = await guest.agent("Kim", "Test", "kimi").catch((error: unknown) => String(error));
   say(`An agent of another AI: ${JSON.stringify(kim)}`);
+  // Nova has an own photo: the other people must see it, not a drawn shape.
+  await guest.call(
+    `async (agentId) => { const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0)); await window.codebot.agent.setAvatar({ agentId, image: { mimeType: "image/png", bytes } }, "local"); return true; }`,
+    nova.id,
+  );
   const made = await host.call<{ invites: Array<{ inviteUrl?: string }> }>(
     `async (input) => window.codebot.agent.channelGuests(input, "local")`,
     { channelId: "trip", action: "invite", email: ANN, showEarlier: false },
@@ -345,6 +350,18 @@ async function main(): Promise<void> {
     30_000,
   ).catch(() => "");
   checks.add("the owner sees Nova with the name of its owner", hostList !== "", (await host.body()).slice(-500));
+  const loaded = async (app: App, serverId: string) => {
+    const url = (await app.visiting({ channelId: "trip", action: "list" }, serverId)).agents[0]?.look?.avatarUrl ?? "";
+    const width = await app.call<number>(
+      `async (url) => new Promise((done) => { const image = new Image(); image.onload = () => done(image.naturalWidth); image.onerror = () => done(0); image.src = url; })`,
+      url,
+    );
+    return { url, width };
+  };
+  const atHost = await loaded(host, "local");
+  checks.add("the computer of the chat shows the photo of Nova", atHost.width === 2, atHost);
+  const atGuest = await loaded(guest, door);
+  checks.add("a guest of the chat gets the photo of Nova", atGuest.width === 2, atGuest);
   checks.add("the owner sees the switch", (await host.body()).includes("May bring their own agents"));
 
   const before = { ann: guest.claude().length, ada: host.claude().length };

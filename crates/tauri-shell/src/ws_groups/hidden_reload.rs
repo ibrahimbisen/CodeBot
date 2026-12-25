@@ -7,14 +7,10 @@
 //! both are due), adopts the main window when it appears (a new watch per window, as Electron makes one per window),
 //! forgets the request on focus (`focus`) and ends the watch when the window is destroyed (`closed`).
 //!
-//! The facts of other modules are the stand-ins below until their owners add them (integration-health.md, WS
-//! 2026-12-10 03:15): SHELL-FEAT `can_reload_main`, `main_page_busy`, `main_page_navigated_at` and
-//! `reload_main_in_new_process`. Until then `can_reload_main` is false, so the watch never asks the page and never
-//! reloads it; the answer channel works (an answer without an open request is ignored, as in Electron).
-//!
 //! Known differences: Tauri has no `show`/`restore` window events (the check sees a shown window itself, and the
 //! answer checks the window again before a reload), no `isCurrentlyAudible` (no `audio` blocker) and no Computer Use
 //! highlight yet (no `computer-use` blocker).
+use crate::features::renderer_recovery::{can_reload_main, main_page_busy, main_page_navigated_at, reload_main_in_new_process};
 use codebot_core::channels::hidden_reload::watch::{self as logic, Answer, Host, Level, Policy, Watch};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,30 +24,9 @@ const MAIN: &str = crate::shell::MAIN_LABEL;
 /// How often the driver looks for a main window when it has none.
 const ADOPT_POLL: Duration = Duration::from_secs(1);
 
-/// SHELL-FEAT's `can_reload_main` (Electron's `canReload`), requested 2026-12-10 03:15. Until it lands: never.
-fn can_reload_main(_app: &AppHandle) -> bool {
-    false
-}
-
-/// SHELL-FEAT's `main_page_busy` (`contents.isLoading() || contents.isCrashed()`), requested 2026-12-10 03:15.
-fn main_page_busy(_app: &AppHandle) -> bool {
-    false
-}
-
-/// SHELL-FEAT's `main_page_navigated_at` (the main page's last `did-navigate`), requested 2026-12-10 03:15.
-fn main_page_navigated_at(_app: &AppHandle) -> Option<Instant> {
-    None
-}
-
-/// SHELL-FEAT's `reload_main_in_new_process` (`reloadInNewRenderer`), requested 2026-12-10 03:15. Not reached until
-/// `can_reload_main` is real.
-async fn reload_main_in_new_process(_app: &AppHandle) -> Result<(), String> {
-    Err("The main window cannot reload in a new process yet.".to_owned())
-}
-
 /// The policy now (`hiddenReloadPolicy()`): the environment, and the packaged flag of the build.
 fn policy() -> Option<Policy> {
-    logic::read_policy(|name| std::env::var(name).ok(), !tauri::is_dev())
+    logic::read_policy(|name| std::env::var(name).ok(), !tauri::is_dev() && !crate::shell::test_mode())
 }
 
 struct Watched {

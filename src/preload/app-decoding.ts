@@ -246,6 +246,12 @@ export const decodeHiddenReloadRequest: (value: unknown) => HiddenReloadRequest 
   "hidden reload request",
 );
 
+export function decodeProcessMemory(value: unknown): { private: number } {
+  const memory = decodeRecord(value, "process memory");
+  if (!isNumber(memory.private)) throw new Error("Invalid process memory.");
+  return { private: memory.private };
+}
+
 export function decodeBusyMessageModePreference(value: unknown): BusyMessageModePreference {
   const preference = decodeRecord(value, "busy message mode preference");
   if (!isBusyMessageMode(preference.mode)) throw new Error("Invalid busy message mode.");
