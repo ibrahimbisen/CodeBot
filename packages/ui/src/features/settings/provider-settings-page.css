@@ -34,6 +34,19 @@
   gap: var(--codebot-space-1);
 }
 
+/* In a narrow window the button goes below the account, so it does not push the usage bars together. */
+.provider-settings-account.ui-item:has(.account-use-action) {
+  flex-wrap: wrap;
+}
+
+.provider-settings-account.ui-item:has(.account-use-action) .ui-item-content {
+  flex: 1 1 300px;
+}
+
+.provider-settings-account.ui-item:has(.account-use-action) .ui-item-actions {
+  margin-inline-start: auto;
+}
+
 .provider-settings-account .provider-picker-account-rename {
   max-width: 280px;
 }

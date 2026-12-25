@@ -1287,10 +1287,14 @@ function AccountRow(
         <Show when={detail()}>{(text) => <ItemDescription>{text()}</ItemDescription>}</Show>
         <Show when={use()?.waiting.length ? use() : undefined}>
           {(state) => (
-            <ItemDescription>
-              <AccountUseStatus use={state()} />
-              {` ${t("provider.account.switchingAgents", { agents: format.list(state().waiting) })}`}
-            </ItemDescription>
+            <>
+              <ItemDescription>
+                <AccountUseStatus use={state()} />
+              </ItemDescription>
+              <ItemDescription>
+                {t("provider.account.switchingAgents", { agents: format.list(state().waiting) })}
+              </ItemDescription>
+            </>
           )}
         </Show>
         <Show when={usage()?.windows.length ? usage() : undefined}>

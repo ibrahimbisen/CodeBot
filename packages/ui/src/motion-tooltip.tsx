@@ -14,20 +14,30 @@ export interface MotionTooltipProps {
   openDelay?: number;
   closeDelay?: number;
   suppressed?: boolean;
-  /** A press closes a tooltip. With this, the click that follows opens it again. */
+  /** A press closes a tooltip. With this, the click that follows opens it again. A press with a key also goes into it. */
   openOnPress?: boolean | undefined;
   children: JSX.Element;
+}
+
+function focusFirstControl(card: HTMLElement | undefined): void {
+  window.requestAnimationFrame(() =>
+    card?.querySelector<HTMLElement>("button:not(:disabled), a[href]")?.focus({ preventScroll: false }),
+  );
 }
 
 function MotionTooltipContent(props: {
   place: () => MotionPlace | undefined;
   class: string | undefined;
+  onElement: (element: HTMLElement) => void;
   children: JSX.Element;
 }) {
   const motion = useMenuMotion(props.place);
   return (
     <Tooltip.Content
-      ref={motion}
+      ref={(element: HTMLElement) => {
+        motion(element);
+        props.onElement(element);
+      }}
       class={props.class ? `ui-motion-tooltip ${props.class}` : "ui-motion-tooltip ui-motion-tooltip-label"}
     >
       {props.class ? props.children : <span>{props.children}</span>}
@@ -44,6 +54,7 @@ export function MotionTooltip(props: MotionTooltipProps) {
     },
   );
   let trigger: HTMLElement | undefined;
+  let card: HTMLElement | undefined;
   const place = (): MotionPlace | undefined => {
     const group = trigger?.parentElement;
     return trigger && group ? { trigger, group } : undefined;
@@ -77,14 +88,22 @@ export function MotionTooltip(props: MotionTooltipProps) {
           if (props.openOnPress && (!(next instanceof Element) || next.closest(".ui-motion-tooltip"))) return;
           setOpen(false);
         }}
-        onClick={() => {
-          if (props.openOnPress) setOpen(true);
+        onClick={(event: MouseEvent) => {
+          if (!props.openOnPress) return;
+          setOpen(true);
+          if (event.detail === 0) window.requestAnimationFrame(() => focusFirstControl(card));
         }}
       >
         {props.children}
       </Tooltip.Trigger>
       <Tooltip.Portal>
-        <MotionTooltipContent place={place} class={props.class}>
+        <MotionTooltipContent
+          place={place}
+          class={props.class}
+          onElement={(element) => {
+            card = element;
+          }}
+        >
           {props.content}
         </MotionTooltipContent>
       </Tooltip.Portal>
