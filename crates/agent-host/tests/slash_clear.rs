@@ -144,7 +144,7 @@ async fn a_new_thread_that_starts_with_clear_is_refused() {
         .run(|host| async move {
             start_task(
                 &host,
-                StartTaskInput { agent_id: AGENT.into(), text: "/clear".into(), attachment_draft_ids: None, client_message_id: None },
+                StartTaskInput { agent_id: AGENT.into(), text: "/clear".into(), attachment_draft_ids: None, client_message_id: None, from_other_device: false },
                 Value::Null,
                 None,
                 false,

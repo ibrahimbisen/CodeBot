@@ -608,6 +608,10 @@ export const messages = defineMessages("settings", {
   "settings.voice.language.parakeetUnifiedEnglishOnly":
     "Parakeet Unified recognizes English only. To set a language, use Whisper, Cohere or ElevenLabs.",
   "settings.voice.language.automatic": "Automatic",
+  "settings.voice.microphone.title": "Microphone",
+  "settings.voice.microphone.description": "CodeBot records your voice with this microphone on this computer.",
+  "settings.voice.microphone.system": "System default",
+  "settings.voice.microphone.disconnected": "{name} (not connected)",
   "settings.voice.pause.title": "Pause before sending",
   "settings.voice.pause.description":
     "In a voice conversation, CodeBot sends your words when you stop speaking for this long. Choose a longer pause if you speak slowly or stop to think. Codex live voice finds the end itself.",
