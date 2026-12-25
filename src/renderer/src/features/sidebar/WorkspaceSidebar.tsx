@@ -887,6 +887,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         onOpenMarketplace={() => setSkillsMarketplaceOpen(true)}
         marketplaceSupported={advanced.enabled("marketplace")}
         agentsConnecting={agentListConnecting()}
+        agentsUnknown={!agentListSettled()}
         emptyAction={
           agentList().length === 0 && agentListSettled()
             ? {

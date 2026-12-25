@@ -88,6 +88,50 @@ pub trait TurnPorts {
         let _ = (agent_id, thread_id);
         None
     }
+    /// Adds a piece of streamed text to its message in the cached snapshot itself ([`append_text`]), so that a long
+    /// chat is not copied for each piece. `None`: the loop edits its copy, as the TS edits the cached object.
+    fn append_text(&mut self, agent_id: &str, thread_id: &str, piece: &TextPiece<'_>) -> Option<StreamedMessage> {
+        let _ = (agent_id, thread_id, piece);
+        None
+    }
+}
+
+/// A piece of the text that a provider streams.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextPiece<'a> {
+    pub message_id: &'a str,
+    pub text: &'a str,
+    /// `item/reasoning/*`: only a commentary takes it.
+    pub reasoning: bool,
+    /// `item/reasoning/summaryPartAdded`: a message without a text takes nothing.
+    pub new_part: bool,
+}
+
+/// The message that took a piece.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StreamedMessage {
+    pub commentary: bool,
+    pub created_at: Value,
+}
+
+/// Adds `piece` to its message in `snapshot`. `None`, with no change: the message is not there, or the piece does more
+/// than add its text (it makes the message a commentary, or it adds nothing).
+pub fn append_text(snapshot: &mut Value, piece: &TextPiece<'_>) -> Option<StreamedMessage> {
+    let at = util::find_message(snapshot, piece.message_id)?;
+    let message = messages_mut(snapshot).get_mut(at)?;
+    let commentary = gs(message, "itemType") == Some("commentary");
+    if piece.reasoning && !commentary || piece.new_part && util::text_of(message).is_empty() {
+        return None;
+    }
+    let created_at = message.get("createdAt").cloned().unwrap_or(Value::Null);
+    match message.get_mut("text") {
+        Some(Value::String(text)) => text.push_str(piece.text),
+        _ => set(message, "text", json!(piece.text)),
+    }
+    if gs(message, "status") != Some("streaming") {
+        set(message, "status", json!("streaming"));
+    }
+    Some(StreamedMessage { commentary, created_at })
 }
 
 /// The client that delivered an event (`AgentClient`): its identity and the plain members the loop reads.
@@ -794,8 +838,28 @@ impl TurnLifecycle {
         self.retry_notices.remove(turn_id);
         self.item_turns.set(item_id, turn_id.to_string());
         let public = self.public_thread_id(ports, &agent_id, &thread_id)?;
-        let mut snapshot = self.ensure_snapshot(ports, &agent_id, &public)?;
         let now_iso = iso(self.now);
+        let reasoning = notification.method.starts_with("item/reasoning/");
+        let new_part = notification.method == "item/reasoning/summaryPartAdded";
+        let observe = |this: &mut Self, commentary: bool| {
+            let trimmed_empty = js_trim(delta).is_empty();
+            this.mark_produced(turn_id, notification.method == "item/agentMessage/delta" && !trimmed_empty && !commentary, !trimmed_empty, false);
+            let kind = if reasoning || commentary { "reasoning" } else { "message" };
+            this.traces.observe(turn_id, item_id, kind, &TraceEvent { completed: false, ..TraceEvent::default() }, &now_iso, &this.redactor);
+        };
+        let buffer = |ports: &mut dyn TurnPorts, created_at: Value| {
+            call(
+                ports,
+                "deltas.buffer",
+                &[json!({ "agentId": agent_id, "externalThreadId": thread_id, "publicThreadId": public, "turnId": turn_id, "messageId": item_id, "text": delta, "createdAt": created_at })],
+            )
+        };
+        if let Some(message) = ports.append_text(&agent_id, &public, &TextPiece { message_id: item_id, text: delta, reasoning, new_part }) {
+            observe(self, message.commentary);
+            buffer(ports, message.created_at)?;
+            return Ok(());
+        }
+        let mut snapshot = self.ensure_snapshot(ports, &agent_id, &public)?;
         let at = match util::find_message(&snapshot, item_id) {
             Some(at) => at,
             None => {
@@ -803,18 +867,14 @@ impl TurnLifecycle {
                 messages(&snapshot).len() - 1
             }
         };
-        let is_commentary = |m: &Value| gs(m, "itemType") == Some("commentary");
-        let trimmed_empty = js_trim(delta).is_empty();
-        self.mark_produced(turn_id, notification.method == "item/agentMessage/delta" && !trimmed_empty && !is_commentary(&messages(&snapshot)[at]), !trimmed_empty, false);
-        let reasoning = notification.method.starts_with("item/reasoning/");
-        let kind = if reasoning || is_commentary(&messages(&snapshot)[at]) { "reasoning" } else { "message" };
-        self.traces.observe(turn_id, item_id, kind, &TraceEvent { completed: false, ..TraceEvent::default() }, &now_iso, &self.redactor);
+        let commentary = gs(&messages(&snapshot)[at], "itemType") == Some("commentary");
+        observe(self, commentary);
         if reasoning {
-            if !is_commentary(&messages(&snapshot)[at]) {
+            if !commentary {
                 set(&mut messages_mut(&mut snapshot)[at], "itemType", json!("commentary"));
                 self.emit_conversation(ports, &agent_id, &public, &snapshot, None, None)?;
             }
-            if notification.method == "item/reasoning/summaryPartAdded" && util::text_of(&messages(&snapshot)[at]).is_empty() {
+            if new_part && util::text_of(&messages(&snapshot)[at]).is_empty() {
                 ports.put_snapshot(&agent_id, &public, &snapshot);
                 return Ok(());
             }
@@ -827,11 +887,7 @@ impl TurnLifecycle {
             set(message, "status", json!("streaming"));
         }
         ports.put_snapshot(&agent_id, &public, &snapshot);
-        call(
-            ports,
-            "deltas.buffer",
-            &[json!({ "agentId": agent_id, "externalThreadId": thread_id, "publicThreadId": public, "turnId": turn_id, "messageId": item_id, "text": delta, "createdAt": created_at })],
-        )?;
+        buffer(ports, created_at)?;
         Ok(())
     }
 }
@@ -853,4 +909,80 @@ pub(crate) fn call_str(ports: &mut dyn TurnPorts, name: &str, args: &[Value]) ->
 
 pub(crate) fn strings_of(values: &[Value]) -> Vec<String> {
     values.iter().filter_map(Value::as_str).map(str::to_string).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host that adds streamed text to its live chat itself.
+    struct Host {
+        chat: Value,
+        copies: usize,
+        buffered: Vec<Value>,
+    }
+
+    impl TurnPorts for Host {
+        fn call(&mut self, name: &str, args: &[Value]) -> PortResult {
+            Ok(match name {
+                "conversation.agentForThread" => json!("agent"),
+                "conversation.publicThreadId" => json!("thread"),
+                "conversation.ensureSnapshot" => {
+                    self.copies += 1;
+                    self.chat.clone()
+                }
+                "deltas.buffer" => {
+                    self.buffered.push(args[0].clone());
+                    Value::Null
+                }
+                _ => Value::Null,
+            })
+        }
+
+        fn put_snapshot(&mut self, _agent_id: &str, _thread_id: &str, snapshot: &Value) {
+            self.copies += 1;
+            self.chat = snapshot.clone();
+        }
+
+        fn append_text(&mut self, _agent_id: &str, _thread_id: &str, piece: &TextPiece<'_>) -> Option<StreamedMessage> {
+            append_text(&mut self.chat, piece)
+        }
+    }
+
+    #[test]
+    fn only_the_first_piece_of_a_message_copies_the_chat() {
+        let chat = json!({ "agentId": "agent", "threadId": "thread", "activeTurnId": "turn", "messages": [] });
+        let mut host = Host { chat, copies: 0, buffered: Vec::new() };
+        let mut lifecycle = TurnLifecycle::new("/home", false, false);
+        let mut piece = |method: &str, item: &str, delta: &str| {
+            host.copies = 0;
+            let params = json!({ "threadId": "provider-thread", "turnId": "turn", "itemId": item, "delta": delta });
+            lifecycle.handle_streaming_delta(&mut host, &Notification { method: method.to_string(), params }, 1).unwrap();
+            let message = host.chat["messages"].as_array().unwrap().iter().find(|m| m["id"] == item).cloned().unwrap();
+            let buffered = host.buffered.last().cloned().unwrap_or(Value::Null);
+            assert_eq!(buffered["createdAt"], message["createdAt"]);
+            assert_eq!(message["status"], "streaming");
+            (host.copies > 0, message["itemType"].clone(), message["text"].as_str().unwrap().to_string(), buffered["text"].clone())
+        };
+        let (answer, text) = ("item/agentMessage/delta", json!("agentMessage"));
+        assert_eq!(piece(answer, "answer", "one"), (true, text.clone(), "one".into(), json!("one")));
+        assert_eq!(piece(answer, "answer", " two"), (false, text, "one two".into(), json!(" two")));
+        let (thought, part) = ("item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded");
+        assert_eq!(piece(thought, "thought", "first"), (true, json!("commentary"), "first".into(), json!("first")));
+        assert_eq!(piece(part, "thought", ""), (false, json!("commentary"), "first\n\n".into(), json!("\n\n")));
+        assert_eq!(piece(thought, "thought", "second"), (false, json!("commentary"), "first\n\nsecond".into(), json!("second")));
+    }
+
+    #[test]
+    fn a_piece_that_does_more_than_add_text_is_left_to_the_loop() {
+        let answer = json!({ "id": "answer", "text": "one", "createdAt": "t", "status": "completed" });
+        let empty = json!({ "id": "empty", "itemType": "commentary", "text": "", "createdAt": "t", "status": "streaming" });
+        let before = json!({ "messages": [answer, empty] });
+        let mut chat = before.clone();
+        let piece = TextPiece { message_id: "answer", text: "x", reasoning: false, new_part: false };
+        assert_eq!(append_text(&mut chat, &TextPiece { message_id: "unknown", ..piece }), None);
+        assert_eq!(append_text(&mut chat, &TextPiece { reasoning: true, ..piece }), None);
+        assert_eq!(append_text(&mut chat, &TextPiece { message_id: "empty", reasoning: true, new_part: true, ..piece }), None);
+        assert_eq!(chat, before);
+    }
 }

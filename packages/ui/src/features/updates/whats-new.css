@@ -30,6 +30,7 @@
 
 .whats-new-logo {
   --app-logo-background: var(--codebot-surface-light);
+  --app-logo-eye: var(--codebot-text-on-light);
   width: 56px;
   height: 56px;
   margin-block-end: var(--codebot-space-3);

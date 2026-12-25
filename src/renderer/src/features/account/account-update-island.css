@@ -84,6 +84,14 @@
   white-space: nowrap;
 }
 
+.account-update-island__copy > strong:not([aria-hidden="true"]) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+}
+
 .account-update-island .t-update-text-swap {
   display: inline-grid;
 }

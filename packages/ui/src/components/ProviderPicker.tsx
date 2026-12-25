@@ -466,12 +466,11 @@ export function ProviderPicker(props: ProviderPickerProps) {
                       <Show when={connectError() ?? statusMessage()}>
                         {(message) => (
                           <small
-                            class={[
-                              "provider-picker-status-message",
+                            class={
                               state() === "error" || runtimeStatus()?.phase === "download-error" || connectError()
                                 ? "provider-picker-check-error"
-                                : "provider-picker-email",
-                            ]}
+                                : "provider-picker-email"
+                            }
                           >
                             {sourceText(message())}
                           </small>

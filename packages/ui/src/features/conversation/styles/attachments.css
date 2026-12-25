@@ -187,7 +187,7 @@
 }
 
 .message-attachment[data-download="failed"] small {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .agent-queue-panel {

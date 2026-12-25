@@ -624,7 +624,7 @@
 }
 
 .order-form-summary-line[data-minus] > div > div > span:last-child {
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
   font-size: var(--codebot-text-lg);
   font-weight: 400;
   letter-spacing: 0;

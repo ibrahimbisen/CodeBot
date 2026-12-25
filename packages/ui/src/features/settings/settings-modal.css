@@ -681,7 +681,7 @@
 }
 
 .app-settings-modal-shell .settings-modal-error {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .account-service-address::placeholder {

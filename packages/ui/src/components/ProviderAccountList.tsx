@@ -124,7 +124,9 @@ export function ProviderAccountList(props: ProviderAccountListProps) {
                     {(message) => <small class="provider-picker-check-error">{message()}</small>}
                   </Show>
                   <Show when={connecting() && !account().message}>
-                    <small class="provider-picker-email">{t("provider.account.finishSignIn")}</small>
+                    <small class="provider-picker-email" role="status">
+                      {t("provider.account.finishSignIn")}
+                    </small>
                   </Show>
                 </span>
                 <Badge class="provider-picker-status" variant={ACCOUNT_STATE_VARIANT[state()]}>
