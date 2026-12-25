@@ -141,7 +141,11 @@ export function AccountPasswordSignIn(props: AccountPasswordSignInProps) {
         ? t("account.password.passwordShort", { count: ACCOUNT_PASSWORD_MIN_LENGTH })
         : t(PROBLEM_TEXT[result.problem]);
     setError({ field, message });
-    if (field === "password") queueMicrotask(() => passwordInput?.select());
+    if (field === "password")
+      queueMicrotask(() => {
+        passwordInput?.focus();
+        passwordInput?.select();
+      });
   }
 
   const describedBy = (field: Field) => (fieldError(field) ? `account-password-${field}-error` : undefined);

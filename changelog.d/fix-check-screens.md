@@ -231,6 +231,7 @@
 - A web page that asks for a folder gets a window for folders. Before, it got the window for files, and the page then
   received nothing.
 - The download button of "Custom provider" says that it downloads OpenCode, and the page shows how far the download is.
+- The email fields of a customer in the CRM say when a text is no email address. An old text stays until you change it.
 
 ### Changed
 
