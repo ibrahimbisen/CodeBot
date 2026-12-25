@@ -12,6 +12,8 @@ export interface ConversationSnapshot {
   activeTurnId: string | null;
   revision: number;
   messages: ConversationMessage[];
+  /** Older messages of the chat did not fit into the snapshot. */
+  hasOlder?: boolean;
 }
 
 export function isConversationSnapshot(value: unknown): value is ConversationSnapshot {
@@ -24,7 +26,8 @@ export function isConversationSnapshot(value: unknown): value is ConversationSna
     Number.isInteger(value.revision) &&
     value.revision >= 0 &&
     Array.isArray(value.messages) &&
-    value.messages.every(isConversationMessage)
+    value.messages.every(isConversationMessage) &&
+    (value.hasOlder === undefined || typeof value.hasOlder === "boolean")
   );
 }
 
