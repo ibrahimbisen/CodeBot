@@ -226,3 +226,8 @@
 - In the settings of the web app, the scenes for "Backdrop" stand next to each other. Before, they were one tall column.
 - In a narrow list of files, the name of the chat becomes shorter first, so that the agent and the date stay complete.
 - In a narrow chat, the lines about ended requests and about a chat that could not be made shorter are complete.
+
+### Removed
+
+- Settings > Keyboard no longer lists "Switch to the next project", "Split the panel" and "Close the panel". These
+  shortcuts did nothing. You can give their keys to other shortcuts now.
