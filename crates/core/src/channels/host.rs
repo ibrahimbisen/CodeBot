@@ -53,10 +53,11 @@ pub(super) struct AppHost(pub(super) Arc<HostApp>);
 /// status as `host:event` to every app window (`forwardHostStatus`), and stopped at the shutdown.
 /// The services of the Team API route groups (owner SRV3).
 pub mod team_api_routes;
+mod member_calls;
 mod team_routes;
 mod workspace_file;
 #[cfg(test)]
-mod capability_guard;
+pub(crate) mod capability_guard;
 #[cfg(test)]
 mod route_guard;
 

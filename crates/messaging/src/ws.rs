@@ -2,7 +2,6 @@
 //! the ring provider and the certificates of the system, so no native TLS library is needed).
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_tungstenite::WebSocketStream;
@@ -53,7 +52,7 @@ async fn tls(host: &str, stream: Box<dyn Io>) -> Result<Box<dyn Io>, WsConnectEr
 }
 
 async fn tcp(host: &str, port: u16) -> Result<Box<dyn Io>, WsConnectError> {
-    let tcp = TcpStream::connect((host, port))
+    let tcp = codebot_tls::tcp::connect(host, port)
         .await
         .map_err(|e| WsConnectError::Connect(e.to_string()))?;
     let _ = tcp.set_nodelay(true);

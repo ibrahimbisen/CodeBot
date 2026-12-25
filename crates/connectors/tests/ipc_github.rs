@@ -380,6 +380,27 @@ async fn github_channels_answer_like_electron() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_on_another_computer_opens_the_pages_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let http = Arc::new(FakeHttp::default());
+    script_sign_in(&http);
+    let (_connectors, effects, mut client) = start(folder.path(), Arc::clone(&http), "http://127.0.0.1:9/mcp/".into()).await;
+    let [status, connect, cancel, disconnect] = codebot_connectors::github::ipc::FOR_ANOTHER_COMPUTER;
+    let pages = |status: &Value| {
+        assert_eq!(status["installUrl"], "https://github.com/apps/codebot-test/installations/new");
+        assert_eq!(status["revokeUrl"], "https://github.com/settings/connections/applications/Iv1.test");
+        status["state"].clone()
+    };
+    for (method, state) in [(status, "disconnected"), (connect, "pending"), (cancel, "disconnected"), (connect, "pending")] {
+        assert_eq!(pages(client.call(method, scoped(json!({}))).await.ok()), state, "{method}");
+    }
+    assert_eq!(client.call(status, scoped(json!({}))).await.ok()["userCode"], "ABCD-1234");
+    wait_for_state(&mut client, "connected").await;
+    assert_eq!(pages(client.call(disconnect, scoped(json!({}))).await.ok()), "disconnected");
+    assert!(effects.links.lock().unwrap().is_empty(), "no page opens on this computer");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn github_without_an_app_is_unavailable() {
     let folder = tempfile::tempdir().unwrap();
     use_test_keys();

@@ -31,7 +31,7 @@ use std::sync::Arc;
 use vault::service::VaultService;
 use vault::store::VaultStore;
 
-pub use ipc::{RENDERER_EVENTS, RENDERER_METHODS, register};
+pub use ipc::{FOR_ANOTHER_COMPUTER, RENDERER_EVENTS, RENDERER_METHODS, register};
 
 pub const VAULT_FILE: &str = "codebot-vault-v1.json";
 pub const GITHUB_CONNECTOR_FILE: &str = "codebot-github-connector-v1.json";

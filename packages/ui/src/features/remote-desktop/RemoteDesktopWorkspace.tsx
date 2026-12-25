@@ -768,7 +768,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                     <strong>{t("remoteDesktop.openFailed")}</strong>
                     <span>
                       {errorMessage(
-                        viewerError() ?? props.connectionError ?? props.session?.message,
+                        props.connectionError ?? viewerError() ?? props.session?.message,
                         t("remoteDesktop.controlFailed"),
                       )}
                     </span>

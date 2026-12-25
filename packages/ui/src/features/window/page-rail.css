@@ -168,6 +168,12 @@
   color: var(--codebot-text-primary);
 }
 
+:root[data-codebot-color-scheme="light"] .window-rail-button[aria-current="page"],
+:root[data-codebot-color-scheme="light"]
+  .window-rail-button[aria-current="page"]:hover:not(:disabled):not([data-disabled]) {
+  background: color-mix(in srgb, var(--codebot-text-primary) 10%, var(--codebot-transparent));
+}
+
 .window-rail-button:focus-visible {
   outline: 0;
   box-shadow: var(--codebot-focus-ring);

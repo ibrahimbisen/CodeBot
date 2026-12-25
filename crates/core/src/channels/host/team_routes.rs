@@ -56,9 +56,12 @@ impl TeamWorkflows for AppWorkflows {
         true
     }
 
-    /// No `WorkflowFileExporter` in the Rust app yet: `workflows-portable-v1` is not served.
-    async fn export_source(&self, _detail: &Value) -> Option<Result<Value, WorkflowFailure>> {
-        None
+    fn has_files(&self) -> bool {
+        true
+    }
+
+    async fn export_source(&self, detail: &Value) -> Option<Result<Value, WorkflowFailure>> {
+        Some(self.0.export_source(detail).await.map_err(failed))
     }
 }
 

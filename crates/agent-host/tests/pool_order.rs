@@ -310,6 +310,11 @@ impl World {
         added.expect("the added account")
     }
 
+    async fn sign_in_again(&self, account: &str) {
+        let open: codebot_app_services::OpenExternal = Arc::new(|_| Box::pin(async { Ok(()) }));
+        service::connect_provider_account(&self.host, "codex", Some(account), open).await.expect("the sign-in starts");
+    }
+
     async fn set(&self, enabled: bool, left_out: &[&str], order: Option<&[&str]>) {
         let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
         service::set_provider_account_pool(&self.host, "codex", enabled, owned(left_out), order.map(owned))
@@ -541,6 +546,30 @@ async fn an_account_whose_sign_in_ends_during_a_turn_is_skipped() {
     world.send(agent, "two").await;
     assert_eq!(world.answered(agent, 2).await, vec![default(), default()]);
     assert_eq!(*lock(&world.provider.turns), vec![second.clone(), default(), default()]);
+}
+
+/// The provider refused the sign-in of an agent's account, so the next messages wait. A new sign-in lets them go at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_message_goes_on_after_a_new_sign_in_of_its_account() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = open(folder.path());
+    world.start().await;
+    let second = world.add().await;
+    world.set(false, &[], None).await;
+    let agent = &world.agent().await;
+    world.client.call("agent:update", json!({ "agentId": agent, "providerAccountId": second })).await;
+    lock(&world.provider.expired).insert(second.clone());
+    world.send(agent, "one").await;
+    wait("the account is signed out", || world.accounts().contains(&(second.clone(), "signed-out".into()))).await;
+    world.idle(agent).await;
+    world.send(agent, "two").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(*lock(&world.provider.turns), [second.clone()], "the next message waits");
+
+    lock(&world.provider.expired).clear();
+    world.sign_in_again(&second).await;
+    let answers = world.answered(agent, 1).await;
+    assert!(answers.iter().all(|account| *account == second), "{answers:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

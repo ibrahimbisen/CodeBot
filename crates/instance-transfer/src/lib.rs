@@ -28,3 +28,4 @@ pub mod settings_apply;
 pub mod ttl;
 pub mod remote;
 pub mod remote_chunks;
+mod uploads;

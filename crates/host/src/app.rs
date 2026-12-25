@@ -183,15 +183,18 @@ impl HostApp {
         services
             .agent_events()
             .subscribe(move |name, args| {
-                if name != "event" {
-                    return;
+                let (Some(api), Some(event)) = (listening.upgrade(), args.get(0)) else { return };
+                let member_id = args.get(1).and_then(Value::as_str);
+                match name {
+                    "event" => {
+                        if let Some(guests) = guest_events.upgrade() {
+                            guests.agent_event(event);
+                        }
+                        api.agent_event(event, member_id);
+                    }
+                    "liveVoice" => api.live_voice_event(event, member_id),
+                    _ => {}
                 }
-                let Some(api) = listening.upgrade() else { return };
-                let Some(event) = args.get(0) else { return };
-                if let Some(guests) = guest_events.upgrade() {
-                    guests.agent_event(event);
-                }
-                api.agent_event(event, args.get(1).and_then(Value::as_str));
             })
             .keep();
         if let Some(db) = options.db {

@@ -195,6 +195,29 @@ mod tests {
         assert_eq!(require_local_server("spike:ping", &json!(null)), Ok(()));
     }
 
+    /// The scoped requests that the app answers only for the computer that it runs on.
+    const ONLY_HERE: &[&str] = &[
+        "agent:read-subagent-transcript",
+        "agent:stop-subagents",
+        "explorer:checkpoint-restore",
+        "explorer:checkpoints",
+        "explorer:git-action-plan",
+        "explorer:git-action-run",
+        "servers:mcp:claude-import",
+        "servers:mcp:claude-list",
+        "servers:mcp:claude-set-enabled",
+    ];
+
+    /// A request with a branch for another server also needs a place in the `remote` list of its group. Without it, the
+    /// shell refuses the call before it reaches that branch.
+    #[test]
+    fn each_scoped_request_goes_to_a_joined_computer_or_is_known_to_stay_here() {
+        let requests = ENDPOINTS.iter().filter(|endpoint| endpoint.kind == Kind::Request && endpoint.scope.is_some());
+        let routed = |channel: &&str| codebot_core::channels::routes_remote(channel) || crate::routes::handles(channel);
+        let here: BTreeSet<&str> = requests.map(|endpoint| endpoint.channel).filter(|channel| !routed(channel)).collect();
+        assert_eq!(here, BTreeSet::from_iter(ONLY_HERE.iter().copied()));
+    }
+
     #[test]
     fn a_reference_travels_as_electron_sends_it() {
         let mut error = RpcError::internal("permission denied, open '/x'");

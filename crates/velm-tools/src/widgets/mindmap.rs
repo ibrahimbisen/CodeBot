@@ -5,10 +5,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vellum_mindmap::layout::{Axis, Direction};
-use vellum_mindmap::{Color, ConnectorShape, LayoutKind, MindMap, Node, NodeId, NodeStyle};
+use vellum_mindmap::{ConnectorShape, LayoutKind, LayoutOptions, MindMap, Node, NodeId, Size};
 
 use crate::answer::{Failure, Outcome};
 use crate::args::{Obj, index_path};
+use crate::measure::{LEADING, extent};
 
 /// `vellum_app::mindmap::MindMapModel`, byte for byte on the wire.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -31,19 +32,14 @@ pub const ADD_FIELDS: &[&str] = &["root", "layout", "connectors"];
 /// The fields of an update's `mindmap` object.
 pub const EDIT_FIELDS: &[&str] = &["layout", "connectors", "add", "update", "remove"];
 
-// The app's default look (`default_mindmap`): white nodes with a frost border, the root ringed in signal teal.
-const WHITE: Color = Color::rgb(0xFF, 0xFF, 0xFF);
-const FROST: Color = Color::rgb(0xE5, 0xEA, 0xED);
-const SIGNAL_TEAL: Color = Color::rgb(0x00, 0xA3, 0x8C);
-const INK_MUTED: Color = Color::rgb(0x5C, 0x65, 0x6B);
-
-fn branch_style() -> NodeStyle {
-    NodeStyle::default().with_fill(WHITE).with_border(FROST, 1.0).with_connector(INK_MUTED, 2.0)
-}
-
-fn root_style() -> NodeStyle {
-    branch_style().with_border(SIGNAL_TEAL, 2.0).with_font_size(18.0).bold(true)
-}
+const ROOT_WORDS: f64 = 16.0;
+const WORDS: f64 = 14.0;
+const ROOT_SIDES: (f64, f64) = (48.0, 26.0);
+const SIDES: (f64, f64) = (16.0, 10.0);
+const LEAST_WIDE: f64 = 40.0;
+const SIBLINGS: f64 = 6.0;
+const BRANCHES: f64 = 20.0;
+const LEVELS: f64 = 64.0;
 
 pub fn encode(model: &MindMapModel) -> String {
     serde_json::to_string(model).unwrap_or_default()
@@ -132,7 +128,7 @@ fn grow(map: &mut MindMap, parent: NodeId, spec: &Obj<'_>, index: Option<usize>,
         return Err(Failure::new(format!("{}: a mind map can hold at most {MAX_NODES} nodes.", spec.path())));
     }
     let text = spec.req_text("text", MAX_TEXT)?;
-    let node = Node::new(text).with_style(branch_style());
+    let node = Node::new(text);
     let id = match index {
         Some(index) => map.insert_child(parent, index.min(map.children(parent).len()), node),
         None => map.add_child(parent, node),
@@ -155,7 +151,7 @@ fn children(map: &mut MindMap, parent: NodeId, spec: &Obj<'_>, depth: usize) -> 
 
 /// A new mind map from `root: {text, children: [...]}` (default: one "Central idea" node), `layout` and `connectors`.
 pub fn build(spec: &Obj<'_>) -> Outcome<MindMapModel> {
-    let mut map = MindMap::with_root(Node::new("Central idea").with_style(root_style()));
+    let mut map = MindMap::with_root(Node::new("Central idea"));
     if let Some(root) = spec.obj("root")? {
         root.allow(&["text", "children"])?;
         let text = root.req_text("text", MAX_TEXT)?;
@@ -172,20 +168,36 @@ pub fn build(spec: &Obj<'_>) -> Outcome<MindMapModel> {
     })
 }
 
-/// A box about the map's natural size, so it draws near 1:1 (the app scales a map to fit its box).
-pub fn natural_size(model: &MindMapModel) -> (f64, f64) {
-    let map = &model.map;
-    let ids = map.subtree(map.root());
-    let leaves = ids.iter().filter(|id| map.children(**id).is_empty()).count().max(1) as f64;
-    let depth = ids.iter().filter_map(|id| map.depth(*id).ok()).max().unwrap_or(0) as f64;
-    let (w, h) = match model.kind {
-        LayoutKind::Tree { direction: Direction::Right | Direction::Left } => ((depth + 1.0) * 190.0, leaves * 46.0),
-        LayoutKind::Tree { direction: Direction::Down | Direction::Up } => (leaves * 150.0, (depth + 1.0) * 90.0),
-        LayoutKind::Balanced { axis: Axis::Horizontal } => ((2.0 * depth + 1.0) * 190.0, (leaves / 2.0).ceil() * 46.0),
-        LayoutKind::Balanced { axis: Axis::Vertical } => ((leaves / 2.0).ceil() * 150.0, (2.0 * depth + 1.0) * 90.0),
-        LayoutKind::Radial { .. } => ((2.0 * depth + 1.0) * 170.0, (2.0 * depth + 1.0) * 120.0),
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Natural {
+    pub size: (f64, f64),
+    pub root: (f64, f64),
+}
+
+pub fn natural(model: &MindMapModel) -> Natural {
+    let mut map = model.map.clone();
+    let root = map.root();
+    for id in map.visible_nodes() {
+        let Some(node) = map.get_mut(id) else { continue };
+        let (words, sides) = if id == root { (ROOT_WORDS, ROOT_SIDES) } else { (WORDS, SIDES) };
+        let (wide, high) = extent(&node.text, words, node.style.bold, None);
+        node.size = Size::new((wide + sides.0).max(LEAST_WIDE), high.max(words * LEADING) + sides.1);
+    }
+    let layout = map.layout(&LayoutOptions {
+        kind: model.kind,
+        sibling_gap: SIBLINGS,
+        subtree_gap: BRANCHES,
+        level_gap: LEVELS,
+        ..LayoutOptions::default()
+    });
+    let (Some(all), Some(first)) = (layout.bounds(), layout.rect(root)) else {
+        return Natural { size: (LEAST_WIDE, WORDS * LEADING), root: (0.0, 0.0) };
     };
-    (w.clamp(240.0, 4000.0), h.clamp(120.0, 4000.0))
+    let first = first.centre();
+    Natural {
+        size: (all.width().max(1.0).ceil(), all.height().max(1.0).ceil()),
+        root: (first.x - all.min.x, first.y - all.min.y),
+    }
 }
 
 /// Applies an update's `mindmap` object: `layout`, `connectors`, then `remove`, `add` and `update`.

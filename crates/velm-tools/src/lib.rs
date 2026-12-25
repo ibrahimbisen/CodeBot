@@ -22,6 +22,7 @@ pub mod layout;
 pub mod live;
 pub mod look;
 pub mod markdown;
+pub mod measure;
 pub mod paths;
 pub mod read;
 #[cfg(feature = "host")]

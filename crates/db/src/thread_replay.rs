@@ -184,30 +184,20 @@ impl ThreadMessageFold {
             Branch::Changes => {
                 let latest = self.ensure_latest();
                 let removed: BTreeSet<&str> = event.removed_message_ids.iter().map(String::as_str).collect();
-                let mut changed_by_id: HashMap<&str, &Value> = HashMap::new();
-                for message in &event.changed_messages {
-                    if let Some(id) = id_of(message) {
-                        changed_by_id.insert(id, message);
-                    }
+                if !removed.is_empty() {
+                    latest.messages.retain(|m| !id_of(m).is_some_and(|id| removed.contains(id)));
                 }
-                let kept: Vec<Value> = latest
-                    .messages
-                    .iter()
-                    .filter(|m| !id_of(m).is_some_and(|id| removed.contains(id)))
-                    .map(|m| match id_of(m).and_then(|id| changed_by_id.get(id)) {
-                        Some(changed) => merge_live_message(m, changed),
-                        None => m.clone(),
-                    })
-                    .collect();
-                latest.messages = kept;
-                let mut shown: BTreeSet<String> = latest.messages.iter().filter_map(|m| id_of(m).map(String::from)).collect();
+                let changed_by_id: HashMap<&str, &Value> = event.changed_messages.iter().filter_map(|m| Some((id_of(m)?, m))).collect();
+                let mut shown: BTreeSet<&str> = BTreeSet::new();
+                for message in &mut latest.messages {
+                    let Some((id, changed)) = id_of(message).and_then(|id| changed_by_id.get_key_value(id)) else { continue };
+                    shown.insert(*id);
+                    *message = merge_live_message(message, changed);
+                }
                 for message in &event.changed_messages {
-                    let id = id_of(message).unwrap_or("").to_string();
-                    if shown.contains(&id) {
-                        continue;
+                    if shown.insert(id_of(message).unwrap_or("")) {
+                        latest.messages.push(message.clone());
                     }
-                    latest.messages.push(message.clone());
-                    shown.insert(id);
                 }
                 if let Some(turn) = sets_turn {
                     latest.active_turn_id = turn.clone();
@@ -666,10 +656,10 @@ fn definite_keys(message: &Value) -> Vec<String> {
     message.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default()
 }
 
-fn count_ids<'a>(messages: impl Iterator<Item = &'a Value>) -> HashMap<String, i64> {
+fn count_ids<'a>(messages: impl Iterator<Item = &'a Value>) -> HashMap<&'a str, i64> {
     let mut counts = HashMap::new();
     for message in messages {
-        *counts.entry(id_of(message).unwrap_or("").to_string()).or_insert(0) += 1;
+        *counts.entry(id_of(message).unwrap_or("")).or_insert(0) += 1;
     }
     counts
 }
@@ -690,8 +680,9 @@ fn track_superseded(updates: &mut Superseded, latest: Option<&Snapshot>, sequenc
     for id in &removed {
         updates.last_update.remove(*id);
     }
-    let shown_times = count_ids(latest.map(|l| l.messages.iter()).into_iter().flatten());
     let changed_times = count_ids(messages.changed_messages.iter());
+    let shown = latest.map(|l| l.messages.iter()).into_iter().flatten();
+    let shown_times = count_ids(shown.filter(|m| changed_times.contains_key(id_of(m).unwrap_or(""))));
     let single = |id: &str| changed_times.get(id) == Some(&1) && shown_times.get(id) == Some(&1) && !removed.contains(id);
     let sets_turn = messages.active_turn_id.as_ref().is_some_and(|v| v.is_string() || v.is_null());
     let tracked = deletable
@@ -743,15 +734,6 @@ fn kept_changed_messages(latest: Option<&Snapshot>, record: &Value, messages: &T
     if messages.changed_messages.is_empty() {
         return None;
     }
-    let mut shown: HashMap<&str, &Value> = HashMap::new();
-    let mut repeated: BTreeSet<&str> = BTreeSet::new();
-    for message in &latest.messages {
-        let id = id_of(message).unwrap_or("");
-        if shown.contains_key(id) {
-            repeated.insert(id);
-        }
-        shown.insert(id, message);
-    }
     let mut order: Vec<&str> = Vec::new();
     let mut last_by_id: HashMap<&str, &Value> = HashMap::new();
     for message in &messages.changed_messages {
@@ -760,6 +742,14 @@ fn kept_changed_messages(latest: Option<&Snapshot>, record: &Value, messages: &T
             order.push(id);
         }
         last_by_id.insert(id, message);
+    }
+    let mut shown: HashMap<&str, &Value> = HashMap::new();
+    let mut repeated: BTreeSet<&str> = BTreeSet::new();
+    for message in &latest.messages {
+        let id = id_of(message).unwrap_or("");
+        if last_by_id.contains_key(id) && shown.insert(id, message).is_some() {
+            repeated.insert(id);
+        }
     }
     let removed: BTreeSet<&str> = messages.removed_message_ids.iter().map(String::as_str).collect();
     let mut unneeded: BTreeSet<&str> = BTreeSet::new();

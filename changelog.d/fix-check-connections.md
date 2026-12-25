@@ -40,6 +40,8 @@
   it. Before, the picture could stay black.
 - Settings shows at once who controls your computer now.
 - Remote control says clearly when your role does not permit it. Before, it said that the owner declined.
+- When the person at the other computer stops your remote control, CodeBot says so. Before, it said "Remote control
+  failed. Reconnect and try again.".
 - Remote control connects again after your own computer was asleep. Before, it gave up.
 - The Vault of a joined computer shows changes at once. Before, you had to open the page again.
 - When you come back to CodeBot, it asks the computers that were offline again at once. Before, such a computer could
@@ -141,3 +143,36 @@
   to another person. Before, an error came up in the chat each time you opened the panel.
 - Owners and admins can set the page Permissions of a joined computer: who can see, use or manage each agent. A member
   who can manage an agent there can also delete its messages. Before, both were missing on another computer.
+- Programs that your agents or the terminal start no longer get the settings of CodeBot itself. Before, a development
+  version of CodeBot that an agent started could open the data of the installed app.
+- When another computer refuses something, for example a sign-in or a change of a setting, CodeBot shows its reason.
+  Before, it often only said "Request failed.".
+- "Everyone's leftover" on the page Usage works for each member of a joined computer, with their own reminder and jobs.
+  Before, it was missing there.
+- Owners and admins can now use these parts of a joined computer: the page Customers, custom agents, the ACP registry,
+  and "Send answers to" of a routine. Before, all of them were missing there or gave an error.
+- Owners and admins can connect GitHub, Slack, Discord, Telegram, WhatsApp and the password managers of a joined
+  computer from their own computer. Before, all connections were missing there.
+- Codex live voice works with the agents of a joined computer. Before, CodeBot used the transcribed voice chat there.
+- "If the account is at its limit" and "If CodeBot was closed at the scheduled time" of a routine with a web address are
+  saved on a joined computer, and its runs show. Before, both were missing there.
+- You can save a workflow of a joined computer as a file, and start one with a chat message. Before, both were missing.
+- A member can ask a joined computer to update CodeBot when its agents are idle, if its owner permits it. Before, the
+  setting "Allow updates from server members" had no effect.
+- An installation from the agent registry shows its progress until it ends, and "Cancel" stops it. Before, both went
+  away after one second.
+- You can bring agents from another app, and from Hermes, to a joined computer. Before, the page "Import" was missing
+  there.
+- You can move agents between your computers: the page "Transfer" of the server settings has "Copy to another server"
+  again, and a joined computer has this page too. Before, both were missing.
+- A request to a second server on your computer goes on to its end when it takes longer than CodeBot waits for the
+  answer. Before, the server stopped in the middle of the work.
+- "Agents of my other servers can message agents here" works for a joined computer, and a chat with an agent of a joined
+  computer offers the agents of your other computers when you type @. Before, the setting only said "Remote server not
+  found.".
+- The AI programs that a second server on your computer downloaded for itself no longer take space on the disk.
+- A turn of an agent that is over right after its start ends one time only. Before, CodeBot could end it a second time
+  as stopped, so a goal stopped and the next message waited.
+- CodeBot connects also in a network that does not carry IPv6 completely: messages from Slack, Discord and WhatsApp,
+  live voice, joined computers and the sites that an agent opens through your computer. Before, CodeBot waited for the
+  IPv6 address of the server and gave up.

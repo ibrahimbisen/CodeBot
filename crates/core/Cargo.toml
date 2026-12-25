@@ -31,6 +31,7 @@ codebot-team = { path = "../team" }
 codebot-host = { path = "../host" }
 # The page that the app lends to the servers on this computer (`channels::local_servers`).
 codebot-team-webrtc = { path = "../team-webrtc" }
+codebot-tls = { path = "../tls" }
 # The remote servers (`channels::servers`, `remote_desktop`, `host_borrow`; owners SRV1, SRV1-B).
 codebot-servers = { path = "../servers" }
 # The Computer Use driver (`channels::computer_use`, `codebot_remote::supervisor`; owner WS-B).

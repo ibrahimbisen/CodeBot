@@ -285,6 +285,14 @@ impl<S: ConversationStore> ConversationRuntime<S> {
         self.working(agent_id).next().map(head_of)
     }
 
+    /// The live snapshots in which one of these turns is the active one.
+    pub fn targets_with_turn(&self, turns: &[String]) -> Vec<Target> {
+        let runs = |snapshot: Option<&Value>| snapshot.and_then(active_turn_id).is_some_and(|turn| turns.iter().any(|one| one == turn));
+        let agents = self.cache.agent_ids().into_iter().filter(|id| runs(self.cache.agent_snapshot(id))).map(Target::Agent);
+        let threads = self.cache.execution_ids().into_iter().filter(|id| runs(self.cache.execution_snapshot(id))).map(Target::Execution);
+        agents.chain(threads).collect()
+    }
+
     fn with_turn(&self, agent_id: &str, turn_id: &str) -> Option<&Value> {
         self.working(agent_id).find(|s| active_turn_id(s) == Some(turn_id))
     }

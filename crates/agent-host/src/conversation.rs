@@ -558,6 +558,27 @@ pub fn append_side_thread_system_message(
         .map_err(AgentError::new)
 }
 
+/// The engine that starts a turn can write that the turn runs after the turn engine ended it. These turns are over, so no
+/// chat shows them as its active turn any more, and the queue that waited for them goes on.
+pub(crate) fn leave_ended_turns(host: &Arc<AgentHost>, ended: &[String]) {
+    let left = host.conversation().with(host, |runtime| -> Result<Vec<String>, String> {
+        let mut agents = Vec::new();
+        for target in runtime.targets_with_turn(ended) {
+            let agent = runtime.edit_snapshot(&target, |live| {
+                live["activeTurnId"] = Value::Null;
+                live["agentId"].as_str().map(str::to_string)
+            });
+            agents.extend(agent.flatten());
+            runtime.emit_conversation(&target, None, None)?;
+        }
+        Ok(agents)
+    });
+    match left.and_then(|left| left) {
+        Ok(agents) => agents.iter().for_each(|agent| host.schedule_drain(agent)),
+        Err(error) => tracing::warn!(%error, "A chat still shows a turn that is over."),
+    }
+}
+
 /// The text when the host has stopped.
 const STOPPED: &str = "The agent service has stopped.";
 
@@ -621,5 +642,9 @@ impl LiveSnapshots for HostLiveSnapshots {
         })
         .ok()
         .flatten()
+    }
+
+    fn is_over(&self, turn_id: &str) -> bool {
+        self.0.upgrade().is_some_and(|host| host.turns().is_over(turn_id))
     }
 }

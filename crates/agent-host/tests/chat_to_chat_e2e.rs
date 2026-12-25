@@ -275,6 +275,10 @@ impl RuntimeClient for FakeCodex {
                 if text.contains("please confirm late") {
                     tokio::time::sleep(Duration::from_millis(300)).await;
                 }
+                if let Some((_, wait)) = text.rsplit_once("please confirm after ") {
+                    let wait = wait.split(' ').next().and_then(|wait| wait.parse().ok()).expect("milliseconds");
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                }
                 json!({ "turn": { "id": turn, "status": "inProgress" } })
             }
             "thread/compact/start" => {
@@ -1565,6 +1569,42 @@ async fn what_an_agent_sends_before_its_start_is_confirmed_stays_in_the_chat() {
     tokio::time::sleep(Duration::from_millis(900)).await;
     let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
     assert_eq!(answer(&conversation).as_deref(), Some("This was quick."), "{conversation}");
+}
+
+/// A short turn may end while the engine that started it still writes that it runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_ends_while_its_start_is_confirmed_does_not_stay_active() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, _factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut wrong = Vec::new();
+    for wait in (30..150).step_by(2) {
+        client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+        client.events.clear();
+        let text = format!("please confirm after {wait} ms");
+        client.call("agent:send-message", json!({ "agentId": "agent-1", "text": text })).await.expect("queued");
+        let ended = |event: &&Value| event["type"] == "turn-completed";
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while client.events.iter().filter(ended).count() == 0 {
+            assert!(Instant::now() < deadline, "the turn with {wait} ms does not end; {wrong:?}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+        let ends: Vec<String> =
+            client.events.iter().filter(ended).map(|event| event["status"].as_str().unwrap_or_default().to_string()).collect();
+        let last = conversation["messages"].as_array().and_then(|messages| messages.iter().rev().find(|message| message["author"] == "user"));
+        let status = last.map(|message| message["delivery"]["status"].clone()).unwrap_or_default();
+        if !conversation["activeTurnId"].is_null() || ends != ["completed"] || status != "completed" {
+            wrong.push((wait, conversation["activeTurnId"].clone(), ends, status));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 /// The provider of one agent needs long to start its turn, or never answers. The other agents work meanwhile, and the

@@ -17,6 +17,9 @@ Check for updates finds it. The app is signed, not notarized, as before.
 
 - Everything is in `~/OBC-Dev/release` (`OBC`). Keep that folder: its cargo cache makes a small release fast. Velm is
   built again only when its pinned commit or the toolchain changes.
+- The pinned Velm commit is `VELM_DEFAULT_REF` in the script. Keep it equal in `release.yml` (two jobs),
+  `platform-builds.yml` and `windows-remote-host.yml`. The commit must be on GitHub (branch `velm-embed` of
+  `ibrahimbisen/Velm`) before a build. The script takes the pin from the folder that it runs in, not from `--commit`.
 - The default compiler settings are for a fast rebuild. `--full-optimize` uses the settings of `Cargo.toml` (smaller
   program, some minutes slower). The comment "Compiler settings" in the script has the measured numbers.
 - The Mac needs the Developer ID certificate in the keychain, the updater key in `~/.tauri`, `gh` with a login, `jq`,

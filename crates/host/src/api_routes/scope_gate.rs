@@ -381,6 +381,7 @@ fn field<'a>(body: &'a Value, row: &RouteRow, name: &str) -> Option<&'a Value> {
 /// that does not parse is an error, as it is for the handler.
 fn body_of(request: &RouteRequest<'_>) -> Result<Value, HttpError> {
     match request.raw_body() {
+        None if is_json(request) => request.body().map(Value::Object),
         None => Ok(Value::Null),
         Some(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => Ok(Value::Null),
         Some(_) if !is_json(request) => Ok(Value::Null),
