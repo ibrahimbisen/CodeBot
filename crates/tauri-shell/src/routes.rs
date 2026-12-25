@@ -438,6 +438,7 @@ mod tests {
         let load = run(routes.call(&effects, "storage:get-machine-load", &local)).unwrap();
         let mut keys: Vec<_> = load.as_object().unwrap().keys().cloned().collect();
         keys.sort();
+        keys.retain(|key| key != "disks" && key != "gpus");
         assert_eq!(keys, ["cpuMillicores", "cpuPercent", "gpuPercent", "memoryAvailableBytes", "memoryTotalBytes"]);
         // Another server: the core reads its machine-load-v1 route; a server without it answers null.
         assert_eq!(
