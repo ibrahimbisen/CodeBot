@@ -15,8 +15,9 @@ pub struct SystemDesktop;
 impl Desktop for SystemDesktop {
     fn trash(&self, path: &Path) -> Result<(), String> {
         if let Some(folder) = std::env::var_os(TEST_TRASH_ENV).filter(|folder| !folder.is_empty()) {
-            let name = path.file_name().unwrap_or_default();
-            return std::fs::rename(path, Path::new(&folder).join(name)).map_err(|error| error.to_string());
+            let (folder, name) = (Path::new(&folder), path.file_name().unwrap_or_default().to_string_lossy());
+            let place = folder.join(format!("{} {name}", std::fs::read_dir(folder).map_or(0, Iterator::count)));
+            return std::fs::rename(path, place).map_err(|error| error.to_string());
         }
         #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut context = trash::TrashContext::new();

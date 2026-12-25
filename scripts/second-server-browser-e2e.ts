@@ -185,7 +185,7 @@ async function rightsOn(target: { hostId: string; hostKey: string }): Promise<st
   const answers: string[] = [];
   for (const [method, path, body] of ROUTES) {
     const answer = await world.ask(MEMBER, method, path, body === null ? null : JSON.parse(JSON.stringify(body)));
-    answers.push(`${method} ${path} ${answer.status}`);
+    answers.push(`${method} ${path} ${answer.ok ? answer.status : answer.error}`);
   }
   return answers;
 }
@@ -255,6 +255,20 @@ try {
     () => asked,
   );
   await app().call(`async () => window.codebot.browser.stopLiveView()`);
+
+  const kept = await app().call<{ first: string; second: string; key: [boolean, boolean] }>(
+    `async (server) => {
+      const { vault, hostAdmin } = window.codebot;
+      await vault.hostSave({ kind: "apiKey", id: null, name: "STUDIO_KEY", notes: "", key: "studio" }, server);
+      await hostAdmin.setBrowserTabLimit(7, server);
+      const limit = async (id) => JSON.stringify(await hostAdmin.getBrowserTabLimit(id));
+      const hasKey = async (id) => JSON.stringify(await vault.hostList(id)).includes("STUDIO_KEY");
+      return { first: await limit("local"), second: await limit(server), key: [await hasKey("local"), await hasKey(server)] };
+    }`,
+    server,
+  );
+  checks.add("each server has its own tab limit", kept.second.includes("7") && !kept.first.includes("7"), kept);
+  checks.add("each server has its own Vault", !kept.key[0] && kept.key[1], kept);
 
   await app().call(
     `async (name) => {
@@ -348,7 +362,8 @@ try {
     () => browsersOf(folder) === 0,
     () => browsersOf(folder),
   );
-  checks.add("its folder is gone", !existsSync(folder) && readdirSync(trash).length > 0, readdirSync(trash));
+  const thrown = readdirSync(trash);
+  checks.add("its folder goes to the trash", !existsSync(folder) && thrown.length > 0, thrown);
   const left = await listTabs();
   checks.add(
     "the first server still has its tabs",
