@@ -8,7 +8,7 @@
 //! `codebot_core::channels::hidden_reload::watch` (`codebot_workspace_app::hidden_reload`), with its parity tests.
 mod computer_use;
 mod hidden_reload;
-mod process_memory;
+pub(crate) mod process_memory;
 
 use serde_json::Value;
 use tauri::AppHandle;

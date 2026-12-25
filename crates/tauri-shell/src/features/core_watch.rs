@@ -3,6 +3,7 @@
 //! after they connect again, each question about agents gets a refusal at once until the core answers.
 //! Every five minutes it writes the health record ([`super::health`]).
 //! The process of a server on this computer has a watch of its own ([`start_in_server`]).
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -42,16 +43,27 @@ pub fn start(app: &AppHandle) {
     let Some(core) = app.try_state::<Arc<Core>>().map(|core| Arc::clone(core.inner())) else { return };
     let app = app.clone();
     let logs = crate::user_data_dir(&app).join("logs").join("main");
-    watch(&core, logs, true, move || crate::team_webrtc::page_gone(&app, crate::team_webrtc::LABEL));
+    let (pages_app, runtime) = (app.clone(), core.runtime_handle());
+    let pages = move || {
+        let read = async { tokio::time::timeout(STEP, crate::ws_groups::process_memory::web_processes(&pages_app)).await };
+        runtime.block_on(read).ok().flatten().map(|web| web.pages)
+    };
+    watch(&core, logs, true, pages, move || crate::team_webrtc::page_gone(&app, crate::team_webrtc::LABEL));
 }
 
 /// The low memory notice comes from the desktop app only.
 pub fn start_in_server(core: &Core, user_data: &Path) {
     let logs = user_data.join("logs").join("main");
-    watch(core, logs, false, || codebot_team_webrtc::relay::server_pages().stop_page());
+    watch(core, logs, false, || None, || codebot_team_webrtc::relay::server_pages().stop_page());
 }
 
-fn watch(core: &Core, logs: PathBuf, notices: bool, close_links: impl Fn() + Send + 'static) {
+fn watch(
+    core: &Core,
+    logs: PathBuf,
+    notices: bool,
+    pages: impl Fn() -> Option<HashSet<u32>> + Send + 'static,
+    close_links: impl Fn() + Send + 'static,
+) {
     let (services, runtime) = (core.app_services(), core.runtime_handle());
     let agents_silent = core.context().map(codebot_core::channels::host::agents_silent_teller);
     let started = std::thread::Builder::new().name("codebot-core-watch".into()).spawn(move || {
@@ -82,7 +94,7 @@ fn watch(core: &Core, logs: PathBuf, notices: bool, close_links: impl Fn() + Sen
                         .and_then(|_| low_memory::biggest(&codebot_os::memory::all_processes()));
                     if check % CHECKS_PER_RECORD == 0 || biggest.is_some() {
                         let mut line = health::sample(working, answered, codebot_claude::agent::take_longest_hook_ms());
-                        merge(&mut line, low_memory::app_memory());
+                        merge(&mut line, low_memory::app_memory(pages().as_ref()));
                         line["freeMemoryPercent"] = json!(free);
                         if let Some((program, bytes)) = &biggest {
                             line["biggestProgram"] = json!({ "name": program, "memoryMb": bytes >> 20 });

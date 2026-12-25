@@ -141,6 +141,9 @@ const CHAT_GLIDE_OPEN_DELAY_MS = 600;
 const MEDIA_SETTLE_MS = 150;
 const MEDIA_LAYOUT_EVENTS = ["load", "error", "loadedmetadata"] as const;
 const SENT_MESSAGE_PIN_MS = 400;
+const OPEN_CHAT_MESSAGE_LIMIT = 200;
+const BUSY_CHAT_MESSAGE_LIMIT = 260;
+const OLDER_FREE_GAP_MS = 5_000;
 const NEW_ROWS_LIMIT = 8;
 const ANSWER_START_GAP_PX = 16;
 const WAITING_QUESTION_CARD = '.question-prompt-bubble:not([data-state="done"])';
@@ -2130,6 +2133,22 @@ export function createConversationViewScope(props: ConversationProps) {
       if (!stickToLatest || readerLeftLatest || unreadOpening.holding) return;
       const answer = newAnswerAtEnd(rows, before.drawn, (row) => handedOverRowKeys().get(row.id) ?? row.id);
       if (answer) showAnswerStart(answer.id);
+    },
+  );
+
+  let olderFreedAt = Number.NEGATIVE_INFINITY;
+  createEffect(
+    () =>
+      props.loaded && !props.discontinuous && !sideThreadOpen() && !chatSearchOpen()
+        ? props.messages.length - (props.activeTurnId ? BUSY_CHAT_MESSAGE_LIMIT : OPEN_CHAT_MESSAGE_LIMIT)
+        : 0,
+    (excess) => {
+      if (excess <= 0 || unreadOpening.holding || clearScreen?.active()) return;
+      const firstDrawn = untrack(() => timelineMessages()[messageVirtualizer.getVirtualItems()[0]?.index ?? -1]?.id);
+      const now = performance.now();
+      if (!firstDrawn || now - olderFreedAt < OLDER_FREE_GAP_MS) return;
+      olderFreedAt = now;
+      props.onFreeOlder?.(firstDrawn);
     },
   );
   function showAnswerStart(messageId: string): void {

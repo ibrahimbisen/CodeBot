@@ -48,13 +48,22 @@ pub fn size(bytes: u64) -> String {
     if gigabytes < 10.0 { format!("{gigabytes:.1} GB") } else { format!("{gigabytes:.0} GB") }
 }
 
-pub fn app_memory() -> Value {
-    let processes = codebot_os::memory::app_processes(std::process::id(), &HashSet::new());
-    let is_window = |name: &str| name.contains("WebContent") || name.starts_with("msedgewebview2") || name.starts_with("WebKitWebProces");
-    let total = |window: bool| {
-        processes.iter().filter(|process| !window || is_window(&process.name)).map(|process| process.bytes).sum::<u64>() >> 20
+fn is_window(name: &str) -> bool {
+    name.contains("WebContent") || name.starts_with("msedgewebview2") || name.starts_with("WebKitWebProces")
+}
+
+fn window_bytes(processes: &[ProcessMemory], pages: Option<&HashSet<u32>>) -> u64 {
+    let of_window = |process: &&ProcessMemory| match pages {
+        Some(pages) => pages.contains(&process.pid),
+        None => is_window(&process.name),
     };
-    json!({ "appMb": total(false), "windowMb": total(true), "appProcesses": processes.len() })
+    processes.iter().filter(of_window).map(|process| process.bytes).sum()
+}
+
+pub fn app_memory(pages: Option<&HashSet<u32>>) -> Value {
+    let processes = codebot_os::memory::app_processes(std::process::id(), pages.unwrap_or(&HashSet::new()));
+    let all: u64 = processes.iter().map(|process| process.bytes).sum();
+    json!({ "appMb": all >> 20, "windowMb": window_bytes(&processes, pages) >> 20, "appProcesses": processes.len() })
 }
 
 pub fn show(program: &str, bytes: u64) {
@@ -84,6 +93,14 @@ mod tests {
         assert!(notice.due(free_percent(3, 100).unwrap(), start));
         assert!(!notice.due(3, start + Duration::from_secs(60)));
         assert!(notice.due(3, start + TELL_AGAIN_AFTER));
+    }
+
+    #[test]
+    fn the_window_memory_has_only_the_pages_of_this_app() {
+        let page = |pid, bytes| ProcessMemory { pid, ..process("com.apple.WebKit.WebContent", bytes) };
+        let processes = [page(5, 100), page(6, 900), process("codebot", 40)];
+        assert_eq!(window_bytes(&processes, Some(&HashSet::from([5]))), 100);
+        assert_eq!(window_bytes(&processes, None), 1_000);
     }
 
     #[test]
