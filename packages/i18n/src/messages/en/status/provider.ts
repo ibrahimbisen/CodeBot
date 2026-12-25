@@ -17,8 +17,7 @@ export const messages = defineMessages("status.provider", {
     "The model server ran out of memory for this chat. {provider} tries again: attempt {attempt}. A new chat needs less memory.",
   "status.provider.modelRetryRecovered": "The model provider answers again.",
   "status.provider.retryRecovered": "{provider} gets answers from its server again.",
-  "status.provider.claudeBackgroundWorkStopped":
-    "Claude was restarted, so this background work stopped: {names}",
+  "status.provider.claudeBackgroundWorkStopped": "Claude was restarted, so this background work stopped: {names}",
   "status.provider.claudeCloudFilesDownloading":
     "Downloading {files} from the cloud. Claude starts after the download.",
   "status.provider.claudeCloudFilesSkipped":
