@@ -79,7 +79,8 @@ A text of an agent, a web page or a file never becomes code there, also when a p
   page runs its scripts in a frame that cannot reach the window.
 - What the rule stops is one line in the log: `The page rule stopped a part of the page`, with the part of the rule and
   the kind of address (`web/src/page-rule.ts`).
-- Page scripts of the end-to-end tests ask the shell to run their steps (`shell_test_eval`, only in the test mode).
+- Page scripts of the end-to-end tests ask the shell to run their steps (`shell_test_eval`, only in the test mode). A
+  script from before the page rule gets a helper that does this for it (`old_test_script.js`).
 
 `scripts/page-rule-e2e.ts` opens the first start, the sign-in and each kind of content in a hidden app, and then tries to
 run code in every way that a page knows. The tests that open the other pages (`joined-pages-e2e.ts`, `agent-dock-e2e.ts`,
