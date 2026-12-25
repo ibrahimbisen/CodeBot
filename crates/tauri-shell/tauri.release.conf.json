@@ -40,7 +40,11 @@
         "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libayatana-appindicator3-1"]
       },
       "appimage": {
-        "bundleMediaFramework": false
+        "bundleMediaFramework": false,
+        "files": {
+          "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess.program": "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess.program",
+          "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess.program": "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess.program"
+        }
       }
     }
   }

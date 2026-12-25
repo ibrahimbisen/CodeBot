@@ -42,7 +42,7 @@ pub fn leave_out_own_variables(command: &mut Command) -> &mut Command {
     for name in OWN_VARIABLES {
         command.env_remove(name);
     }
-    command
+    crate::app_image::leave_out(command)
 }
 
 #[cfg(test)]
