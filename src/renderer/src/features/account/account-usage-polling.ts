@@ -29,16 +29,16 @@ export function useAccountUsagePolling() {
     );
   });
   let selectedServerId: string | null = null;
+  function selectTarget(targetKey: string | null) {
+    const serverId = activeServerId() ?? null;
+    if (serverId !== selectedServerId) auth.invalidateAccountUsage();
+    selectedServerId = serverId;
+    auth.selectAccountUsageTarget(targetKey);
+  }
 
   createEffect(
     () => usageTargetKey(),
-    (targetKey) =>
-      untrack(() => {
-        const serverId = activeServerId() ?? null;
-        if (serverId !== selectedServerId) auth.invalidateAccountUsage();
-        selectedServerId = serverId;
-        auth.selectAccountUsageTarget(targetKey);
-      }),
+    (targetKey) => untrack(() => selectTarget(targetKey)),
   );
   createEffect(
     () => usageReady() || providersLoading(),
@@ -52,6 +52,7 @@ export function useAccountUsagePolling() {
     target: () => (usageReady() && !(hasReading() && providersLoading()) ? usageTargetKey() : null),
     refreshAtStart: true,
     refresh: (targetKey) => {
+      selectTarget(targetKey);
       void refreshHostAccountUsage().catch(() => undefined);
       void auth.refreshAccountUsage(targetKey).catch(() => undefined);
     },
