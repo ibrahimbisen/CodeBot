@@ -547,8 +547,12 @@ impl Host {
             proxy_loopback: p["proxyLoopback"] == json!(true),
             headless: p["headless"] != json!(false),
             window: (p["width"].as_u64().unwrap_or(1280) as u32, p["height"].as_u64().unwrap_or(800) as u32),
-            // Tests only (needs CODEBOT_BROWSER_TESTS in the environment): local pages over https with a self-signed certificate.
-            extra: if p["testIgnoreCertificateErrors"] == json!(true) && std::env::var_os("CODEBOT_BROWSER_TESTS").is_some() {
+            // Tests only (a test build, with CODEBOT_BROWSER_TESTS in the environment): local pages over https with a
+            // self-signed certificate.
+            extra: if codebot_os::test_mode::BUILT_IN
+                && p["testIgnoreCertificateErrors"] == json!(true)
+                && std::env::var_os("CODEBOT_BROWSER_TESTS").is_some()
+            {
                 vec!["--ignore-certificate-errors".to_string()]
             } else {
                 vec![]

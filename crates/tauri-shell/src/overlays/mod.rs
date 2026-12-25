@@ -939,7 +939,7 @@ pub async fn call(app: &AppHandle, sender: &str, channel: &str, args: &[Value]) 
                 .map(null)
         }
         // Test mode only: runs a script in an overlay window (the screenshot run hovers the island with it).
-        "shell:overlays-test-eval" => {
+        "shell:overlays-test-eval" if crate::shell::TEST_BUILD => {
             if !crate::shell::test_mode() || !from_main {
                 return Err("The overlay test hook runs only in the shell's test mode.".into());
             }

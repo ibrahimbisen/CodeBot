@@ -33,7 +33,7 @@ pub const NAME_LIMIT: usize = 120;
 /// True in the rendering test mode (both switches on).
 pub fn render_mode() -> bool {
     static MODE: OnceLock<bool> = OnceLock::new();
-    *MODE.get_or_init(|| render_mode_from(shell::test_mode(), std::env::var(RENDER_ENV).ok().as_deref()))
+    shell::TEST_BUILD && *MODE.get_or_init(|| render_mode_from(shell::test_mode(), std::env::var(RENDER_ENV).ok().as_deref()))
 }
 
 /// The rendering test mode for these values: the test mode is on and `value` is a true value of the app's switches.

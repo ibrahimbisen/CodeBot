@@ -2248,9 +2248,9 @@ impl Backend for ShellBackend {
     }
 }
 
-/// Starts the updater when this build has it and a public key: `CODEBOT_UPDATER_PUBKEY` at run time, else the key of
-/// the build (`CODEBOT_UPDATER_PUBKEY` when it was built, else `plugins.updater.pubkey` of the config, see
-/// `tauri.updater.conf.json`). It is on in a packaged app with a key of the build (as `electron-updater` in a packaged
+/// Starts the updater when this build has it and a public key: `CODEBOT_UPDATER_PUBKEY` at run time (a test build only:
+/// a release takes only updates with the key of its build), else the key of the build (`CODEBOT_UPDATER_PUBKEY` when it
+/// was built, else `plugins.updater.pubkey` of the config, see `tauri.updater.conf.json`). It is on in a packaged app with a key of the build (as `electron-updater` in a packaged
 /// app); `CODEBOT_TAURI_UPDATER` turns it on (`1`, `true`, `on`) or off (`0`, `false`, `off`). The feed is read at
 /// each check (`features::update_feed`: the Settings URL, `CODEBOT_UPDATE_URL`, then the build's feed), plus
 /// `tauri-latest.json`.
@@ -2266,9 +2266,8 @@ pub fn shell_backend(app: &tauri::AppHandle) -> Option<ShellBackend> {
         .map(str::to_owned);
     let built_in =
         option_env!("CODEBOT_UPDATER_PUBKEY").map(str::to_owned).or(config_key).filter(|key| !key.trim().is_empty());
-    let Some(pubkey) =
-        std::env::var("CODEBOT_UPDATER_PUBKEY").ok().filter(|key| !key.trim().is_empty()).or_else(|| built_in.clone())
-    else {
+    let own_key = crate::shell::TEST_BUILD.then(|| std::env::var("CODEBOT_UPDATER_PUBKEY").ok()).flatten();
+    let Some(pubkey) = own_key.filter(|key| !key.trim().is_empty()).or_else(|| built_in.clone()) else {
         tracing::warn!("The updater is off: this build has no update public key (plugins.updater.pubkey is empty).");
         return None;
     };

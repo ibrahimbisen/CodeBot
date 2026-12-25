@@ -130,13 +130,12 @@ fn write_html_browser_copy(folder: &Path, document: &str) -> Result<PathBuf, Str
 pub struct Effects {
     app: AppHandle,
     links: Arc<Links>,
-    test_mode: bool,
     clipboard: TestClipboard,
 }
 
 impl Effects {
     pub fn new(app: &AppHandle, links: Arc<Links>) -> Arc<Self> {
-        Arc::new(Self { app: app.clone(), links, test_mode: shell::test_mode(), clipboard: TestClipboard::default() })
+        Arc::new(Self { app: app.clone(), links, clipboard: TestClipboard::default() })
     }
 }
 
@@ -183,7 +182,7 @@ impl ShellEffects for Effects {
     }
 
     async fn write_clipboard_text(&self, text: &str) -> Result<(), ServiceError> {
-        if self.test_mode {
+        if shell::test_mode() {
             *self.clipboard.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(text.to_owned());
             eprintln!("[shell-effect] {}", json!({ "effect": "clipboard" }));
             return Ok(());
@@ -200,7 +199,7 @@ impl ShellEffects for Effects {
     }
 
     async fn show_open_dialog(&self, options: Value) -> Result<Value, ServiceError> {
-        if self.test_mode {
+        if shell::test_mode() {
             let folders = dialogs::parse_open(&options).folders;
             return Ok(test_open_answer(std::env::var_os(TEST_OPEN_PATHS_ENV), folders));
         }
@@ -220,7 +219,7 @@ impl ShellEffects for Effects {
     }
 
     async fn open_path(&self, path: &Path) -> Result<String, ServiceError> {
-        if self.test_mode {
+        if shell::test_mode() {
             eprintln!("[shell-effect] {}", json!({ "effect": "open-path" }));
             return Ok(String::new());
         }
@@ -237,7 +236,7 @@ impl ShellEffects for Effects {
     }
 
     async fn show_item_in_folder(&self, path: &Path) -> Result<(), ServiceError> {
-        if self.test_mode {
+        if shell::test_mode() {
             eprintln!("[shell-effect] {}", json!({ "effect": "show-item-in-folder" }));
             return Ok(());
         }
@@ -296,14 +295,14 @@ impl ShellEffects for Effects {
 
     fn downloads_folder(&self) -> Option<PathBuf> {
         // The test mode never writes into the user's Downloads: the save folder of the test run, else none.
-        if self.test_mode {
+        if shell::test_mode() {
             return std::env::var_os(test_input::SAVE_DIR_ENV).filter(|dir| !dir.is_empty()).map(PathBuf::from);
         }
         self.app.path().download_dir().ok()
     }
 
     fn documents_folder(&self) -> Option<PathBuf> {
-        if self.test_mode {
+        if shell::test_mode() {
             return self.downloads_folder();
         }
         self.app.path().document_dir().ok()

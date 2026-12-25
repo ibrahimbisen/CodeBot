@@ -17,6 +17,8 @@ path = "src/main.rs"
 [features]
 # Compile the Linux Secret Service module on any platform (it is always on for Linux).
 linux-secrets = ["dep:secret-service", "dep:zbus"]
+# The test mode in a build with the release profile (`src/test_mode.rs`). Never in a release.
+test-mode = []
 
 [lints]
 workspace = true

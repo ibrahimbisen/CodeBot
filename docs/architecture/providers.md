@@ -1107,8 +1107,8 @@ does not keep the CLI's client secret. An expired token, an API key sign-in, or 
 reading. Only a new CLI session refreshes the token, so an idle sign-in loses it after an hour. The
 driver sets `usageLeavesSession`: an account after the first and the own sign-in keep their last
 reading when a read gives none, so the account stays in the usage popover. A sign-out, a sign-in or a
-key change clears it (`#forgetUsage`). `CODEBOT_DEV_ANTIGRAVITY_CODE_ASSIST_URL` points the read at a loopback test server
-(`scripts/antigravity-usage-e2e.ts`); any other URL is ignored, because the token goes to it.
+key change clears it (`#forgetUsage`). In a debug build, `CODEBOT_DEV_ANTIGRAVITY_CODE_ASSIST_URL` points the read at a
+loopback test server (`scripts/antigravity-usage-e2e.ts`); any other URL is ignored, because the token goes to it.
 Google can give a model a group of its own, such as Gemini 4
 Argon, so a read for a model takes the group whose "Models within this group" list names it (#3055),
 and a model that no group names has no reading. Google lists no models for the Argon group (its

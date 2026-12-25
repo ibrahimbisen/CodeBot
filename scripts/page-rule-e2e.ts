@@ -9,13 +9,12 @@
 // It also runs on Windows and Linux, on a machine that nobody uses, with CODEBOT_SHELL_TEST_SHOW=1
 // (`.github/workflows/platform-app-tests.yml`).
 
-import { spawnSync } from "node:child_process";
 import { mkdtemp } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { api, Checks, freePort, startAccountService } from "./account-e2e-support";
-import { endApp, SHELL, say, sleep, startOwner, stoppedByPageRule, until } from "./chat-e2e-support";
+import { endApp, SHELL, say, screenPicture, sleep, startOwner, stoppedByPageRule, until } from "./chat-e2e-support";
 import { PASSWORD, waitForTurn } from "./server-connection-e2e/world";
 
 const PICTURE = Buffer.from(
@@ -183,24 +182,13 @@ const call = <R>(source: string, arg: unknown = null, ms = 60_000) => app.steps.
 const stopped = () => call<string[]>(`async () => window.__stopped.splice(0)`);
 const told = () => stoppedByPageRule().length;
 
-const SCREEN = `Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-$screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
-$picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
-[System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
-$picture.Save($env:PICTURE)`;
-
 /** A picture for the reader of the test: the window on a Mac, the whole screen of a test machine elsewhere. */
 async function snapshot(name: string): Promise<void> {
   if (process.platform === "darwin") {
     await call(`async (name) => window.__TAURI__.core.invoke("shell_test_snapshot", { name })`, name);
     return;
   }
-  const file = join(appDir, "reports", `${name}.png`);
-  const taken =
-    process.platform === "win32"
-      ? spawnSync("powershell", ["-NoProfile", "-Command", SCREEN], { env: { ...process.env, PICTURE: file } })
-      : spawnSync("import", ["-window", "root", file]);
-  if (taken.status !== 0) say(`no picture ${name}: ${String(taken.error ?? taken.stderr).slice(0, 200)}`);
+  screenPicture(join(appDir, "reports", `${name}.png`));
 }
 
 async function withApp(name: string, first: boolean, run: () => Promise<void>): Promise<void> {

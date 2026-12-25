@@ -89,7 +89,7 @@ pub fn show(request: &NotificationRequest) -> Result<(), NotifyError> {
     if request.title.trim().is_empty() {
         return Err(NotifyError::EmptyTitle);
     }
-    if crate::test_sink::test_mode() {
+    if crate::test_mode::on() {
         crate::test_sink::record_notification(&request.title, &request.body, request.silent, None);
         return Ok(());
     }
@@ -129,7 +129,7 @@ pub fn show_with_click_opening(
     if request.title.trim().is_empty() {
         return Err(NotifyError::EmptyTitle);
     }
-    if crate::test_sink::test_mode() {
+    if crate::test_mode::on() {
         crate::test_sink::record_notification(&request.title, &request.body, request.silent, opens);
         drop(on_click);
         return Ok(false);
