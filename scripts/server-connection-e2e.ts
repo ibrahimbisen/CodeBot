@@ -110,25 +110,12 @@ async function setup(): Promise<{ guest: Person }> {
   return { guest };
 }
 
-/** The reads of the screens whose host routes are in `routes.unserved.json`: group, function, with an input. */
-const UNSERVED_SCREENS: Array<[string, string, boolean]> = [
-  ["githubConnector", "hostStatus", false],
-  ["githubConnector", "hostRepositories", false],
-  ["bitwardenConnector", "hostStatus", false],
-  ["onePasswordConnector", "hostStatus", false],
-  ["passwordManagers", "hostList", false],
-  ["messaging", "hostGetWhatsAppOverview", false],
-  ["messaging", "hostGetWhatsAppLinkState", false],
-  ["customAgents", "list", false],
-  ["hostAdmin", "getAuditLog", false],
-  ["hostAdmin", "getMachineAlerts", false],
-  ["hostAdmin", "getUpdateStatus", false],
-  ["storage", "getMachineMetrics", false],
-  ["routineResults", "options", false],
-  ["agent", "listTables", false],
-  ["crm", "overview", false],
-  ["crm", "settings", false],
-  ["crm", "customers", true],
+/** The reads of the screens whose host routes are in `routes.unserved.json`: group and function. */
+const UNSERVED_SCREENS: Array<[string, string]> = [
+  ["hostAdmin", "getAuditLog"],
+  ["hostAdmin", "getMachineAlerts"],
+  ["hostAdmin", "getUpdateStatus"],
+  ["storage", "getMachineMetrics"],
 ];
 
 const ROLES: Array<[string, RoleName]> = [
@@ -321,11 +308,11 @@ async function settingsOfTheClientApp(): Promise<void> {
   const screens = await client.call<Array<[string, string]>>(
     `async ({ serverId, probes }) => {
       const out = [];
-      for (const [group, name, withInput] of probes) {
+      for (const [group, name] of probes) {
         const fn = window.codebot[group]?.[name];
         if (typeof fn !== "function") { out.push([group + "." + name, "no such function"]); continue; }
         const answer = await Promise.race([
-          Promise.resolve().then(() => (withInput ? fn({}, serverId) : fn(serverId))).then(() => "ok", (error) => String(error?.message ?? error)),
+          Promise.resolve().then(() => fn(serverId)).then(() => "ok", (error) => String(error?.message ?? error)),
           new Promise((done) => setTimeout(() => done("timeout"), 20000)),
         ]);
         out.push([group + "." + name, String(answer).replace(/^Error invoking remote method '[^']+': (Error: )?/, "").slice(0, 200)]);
@@ -612,14 +599,18 @@ async function resilience(): Promise<void> {
     const started = Date.now();
     const answer = await until(
       `the host answers after ${seconds} s asleep`,
-      () => world.ask(who, "GET", "/v1/me"),
+      async () => {
+        const link = await world.connect(who);
+        return link.ok ? world.ask(who, "GET", "/v1/me") : link;
+      },
       (value) => value.status === 200,
       150_000,
     ).catch(() => null);
+    const ms = Date.now() - started;
     checks.add(
       `the host sleeps ${seconds} s and wakes: the client works again`,
-      answer !== null,
-      `${Date.now() - started} ms`,
+      answer !== null && ms < 60_000,
+      `${ms} ms`,
     );
   }
   // The host restarts.
@@ -720,6 +711,53 @@ async function agentOfAnotherPerson(): Promise<void> {
     answers.every((answer) => answer.status === 200),
     answers.map((answer) => answer.status ?? answer.error),
   );
+}
+
+/** The window of the owner hears the work and the question of an agent in a group chat with another person. */
+async function agentInAChatOfPeople(): Promise<void> {
+  const seen = await world.host.call<{
+    listed: string[] | string;
+    people: number;
+    events: string[];
+    command: string;
+    answered: boolean;
+  }>(
+    `async () => {
+      const { agent: api, host, servers } = window.codebot;
+      const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const wait = async (ready, ms) => {
+        for (const end = Date.now() + ms; Date.now() < end; await later(300)) if (await ready()) return true;
+        return false;
+      };
+      await api.createAgent({ name: "Guide", description: "Test", avatarSeed: crypto.randomUUID(), avatarHue: null, avatarColor: null, initialMessage: "hello", provider: "codex" }, "local");
+      const agentId = (await api.listAgents("local")).find((agent) => agent.name === "Guide")?.id ?? "";
+      await wait(async () => (await api.readConversation(agentId, "local")).messages.some((item) => item.text.includes("E2E reply")), 40000);
+      await api.updateAgent({ agentId, access: "workspace" }, "local");
+      const listed = await servers.listPeople("local").then((people) => people.map((person) => person.name), String);
+      const people = (await host.listMembers()).filter((member) => ["ada@example.com", "max@example.com"].includes(member.email)).map(({ id }) => ({ memberId: id }));
+      await api.channelCommand({ type: "save", operationId: crypto.randomUUID(), channelId: "tour", draft: { name: "Tour", title: "", instructions: "", members: [{ agentId }], leadAgentId: agentId, people, talk: "agents" } }, "local");
+      const events = new Set();
+      const asked = [];
+      const stop = api.onScopedEvent(({ serverId, event }) => {
+        if (serverId !== "local") return;
+        events.add(event.type);
+        if (event.type === "approval" && event.approval.agentId === agentId) asked.push(event.approval.requestId);
+      });
+      await api.channelCommand({ type: "send", operationId: crypto.randomUUID(), channelId: "tour", text: "@Guide [ask kind=command] clean the build", recipientAgentId: agentId, replyToMessageId: null, attachmentDraftIds: [] }, "local");
+      await wait(async () => asked.length > 0, 30000);
+      const requestId = asked[0] ?? "";
+      const approval = requestId === "" ? null : await api.readPendingApproval({ agentId, requestId }, "local");
+      if (requestId !== "") await api.respondToApproval({ requestId, decision: "accept" }, "local");
+      const answered = requestId !== "" && (await wait(async () => JSON.stringify((await api.readChannel({ channelId: "tour" }, "local")).messages).includes("E2E asked"), 30000));
+      stop();
+      return { listed, people: people.length, events: [...events], command: approval?.command ?? "", answered };
+    }`,
+  );
+  checks.add("a group chat can take the members of this server", seen.listed.includes("Max Member"), seen.listed);
+  checks.add("the chat has the owner and another person", seen.people === 2, seen);
+  checks.add("the owner gets the question of the agent in the chat", seen.command === "rm -rf build", seen);
+  checks.add("the owner sees the agent write in the chat", seen.events.includes("conversation-delta"), seen);
+  checks.add("the agent goes on after the answer of the owner", seen.answered, seen);
 }
 
 async function removal(): Promise<void> {
@@ -907,6 +945,7 @@ try {
     ["behaviour", "behaviour of answers and events", behaviour],
     ["many", "many clients", manyClients],
     ["agents", "an agent that another person asked", agentOfAnotherPerson],
+    ["chat", "an agent in a group chat of people", agentInAChatOfPeople],
     ["resilience", "the network, Signal, account service and host", resilience],
     ["afterwards", "the Mac client after the host restart", macClientAfterwards],
     ["standstill", "agents that stand still", agentsThatStandStill],

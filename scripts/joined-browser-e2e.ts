@@ -263,7 +263,15 @@ async function joinedComputer(client: AppHandle): Promise<void> {
     () => asked,
   );
   await client.call(`async () => window.codebot.browser.stopLiveView()`);
-  await world.host.call(`async (id) => window.codebot.browser.startLiveView(id)`, tab.id);
+  await world.host.call(
+    `async (id) => {
+      const { browser } = window.codebot;
+      await browser.activate(id);
+      await browser.setVisible({ visible: true, target: "main", bounds: { x: 0, y: 0, width: 640, height: 480 } });
+      await browser.startLiveView(id);
+    }`,
+    tab.id,
+  );
   await reached(
     "the window of the host shows the same tab",
     async () => (await seen(world.host)).views.some((view) => view.type === "frame"),
