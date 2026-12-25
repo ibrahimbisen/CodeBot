@@ -9,6 +9,7 @@ const SCROLL = ".conversation-scroll:not(.agent-thread-scroll)";
 const RELOADING = "Reloading the hidden main window to free its memory.";
 const KEEPS = "The hidden main window keeps its page for now.";
 const DRAFT = "a sentence that is not sent yet";
+const LONG = "words that make this chat long enough to scroll ".repeat(12).trim();
 const world = new World({
   noClientApp: true,
   appEnvironment: () => ({
@@ -74,7 +75,7 @@ try {
   const agentId = await create("Working chat");
   await sleep(8_000);
   for (let index = 1; index <= 12; index += 1) {
-    await send(agentId, `say ${index}`);
+    await send(agentId, `say ${index} ${LONG}`);
     await until(
       `answer ${index}`,
       () => messages(agentId),
@@ -153,13 +154,32 @@ try {
   assert.ok(end.text.replace(/[^\p{L}\p{N}]/gu, "").includes(last), "the last answer is not in the chat");
   for (let index = 1; index <= 12; index += 1)
     assert.ok(
-      done.texts.some((text) => text.startsWith("user:") && text.endsWith(`say ${index}`)),
+      done.texts.some((text) => text.startsWith("user:") && text.includes(`say ${index} `)),
       `question ${index} is lost`,
     );
+  const again = count(RELOADING);
+  await world.host.call(`async () => { window.__samePage = true; return true; }`);
+  await until(
+    "the next reload",
+    async () => count(RELOADING),
+    (found) => found > again,
+    90_000,
+  );
+  await until(
+    "the next page",
+    () => state().catch(() => null),
+    (page) => page !== null && !page.mark && page.text.length > 50,
+    60_000,
+  );
+  await sleep(3_000);
   await world.host.call(
-    `async (selector) => { window.__samePage = true; const view = document.querySelector(selector); view.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true })); view.scrollTop -= 700; return true; }`,
+    `async (selector) => { window.__samePage = true; const view = document.querySelector(selector); for (let step = 0; step < 10; step += 1) { view.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true })); view.scrollTop -= 100; await new Promise((done) => setTimeout(done, 60)); } return view.scrollHeight; }`,
     SCROLL,
   );
+  await sleep(1_000);
+  const reading = await state();
+  say(`the user reads old messages, ${reading.fromEnd} px from the end`);
+  assert.ok(reading.fromEnd > 300, "the chat did not scroll up");
   const kept = count(KEEPS);
   const later = count(RELOADING);
   await until(
