@@ -33,6 +33,8 @@ interface Sample {
   version: string;
   app: number;
   upHours: number;
+  page?: number;
+  pageHours?: number;
   pageMb: number;
   pageMallocMb: number;
   pages: number;
@@ -77,7 +79,12 @@ function sample(ownerOf: (pid: number) => number): Sample | null {
       const text = run("footprint", [String(entry.pid)]);
       const total = /Footprint: ([\d.]+) (KB|MB|GB)/u.exec(text);
       const malloc = /^\s*([\d.]+) (B|KB|MB|GB)\s.*WebKit Malloc/mu.exec(text);
-      return { mb: megabytes(total?.[1], total?.[2]), malloc: megabytes(malloc?.[1], malloc?.[2]) };
+      return {
+        pid: entry.pid,
+        hours: hoursOf(entry.time),
+        mb: megabytes(total?.[1], total?.[2]),
+        malloc: megabytes(malloc?.[1], malloc?.[2]),
+      };
     })
     .toSorted((left, right) => right.mb - left.mb);
   const health = lastHealth();
@@ -86,6 +93,8 @@ function sample(ownerOf: (pid: number) => number): Sample | null {
     version: run("defaults", ["read", `${APP}/Contents/Info`, "CFBundleShortVersionString"]).trim(),
     app: app.pid,
     upHours: Math.round(hoursOf(app.time) * 100) / 100,
+    page: pages[0]?.pid ?? 0,
+    pageHours: Math.round((pages[0]?.hours ?? 0) * 100) / 100,
     pageMb: Math.round(pages[0]?.mb ?? 0),
     pageMallocMb: Math.round(pages[0]?.malloc ?? 0),
     pages: pages.length,
@@ -102,18 +111,18 @@ function report(file: string): void {
   const starts = new Map<string, Sample[]>();
   const lines = readFileSync(file, "utf8").trimEnd().split("\n");
   for (const value of lines.map((line) => JSON.parse(line)).filter(isSample)) {
-    const key = `${value.version} (process ${value.app})`;
+    const key = `${value.version} (app ${value.app}, page ${value.page ?? "not known"})`;
     starts.set(key, [...(starts.get(key) ?? []), value]);
   }
   const rows = [...starts].map(([start, samples]) => {
     const part = Math.max(1, Math.floor(samples.length / 4));
     const pages = samples.map((entry) => entry.pageMb);
-    const up = samples.map((entry) => entry.upHours);
+    const up = samples.map((entry) => entry.pageHours ?? entry.upHours);
     const hours = middle(up.slice(-part)) - middle(up.slice(0, part));
     const growth = middle(pages.slice(-part)) - middle(pages.slice(0, part));
     return [
       start,
-      `${samples.length} samples, up ${Math.round((up.at(-1) ?? 0) * 10) / 10} h`,
+      `${samples.length} samples, page open for ${Math.round((up.at(-1) ?? 0) * 10) / 10} h`,
       `page first ${pages[0]} MB, middle ${middle(pages)} MB, highest ${Math.max(...pages)} MB, last ${pages.at(-1)} MB`,
       hours >= 1 ? `growth ${Math.round(growth / hours)} MB each hour` : "too short for a growth number",
       `health log middle ${middle(samples.map((entry) => entry.logWindowMb ?? 0))} MB`,

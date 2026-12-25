@@ -49,7 +49,7 @@ const ask = (agentId: string, text: string) =>
 
 const scrollUp = (pixels: number) =>
   world.host.call(
-    `async ({ selector, pixels }) => { const view = document.querySelector(selector); view.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true })); view.scrollTop -= pixels; await new Promise((done) => setTimeout(done, 400)); return view.scrollTop; }`,
+    `async ({ selector, pixels }) => { const view = document.querySelector(selector); view.dispatchEvent(new WheelEvent("wheel", { deltaY: -Math.sign(pixels) * 100, bubbles: true })); view.scrollTop -= pixels; await new Promise((done) => setTimeout(done, 400)); return view.scrollTop; }`,
     { selector: SCROLL, pixels },
   );
 
@@ -116,16 +116,38 @@ try {
   const above = (await place()).releases[1];
   say(`above the end: ${JSON.stringify(above)}`);
   assert.ok(above && above.shared > 0 && (above.moved ?? 99) <= 2, "the rows in view moved");
-  let first = "";
-  for (let step = 0; step < 400 && first !== "hello"; step += 1) {
-    await scrollUp(3_000);
-    first = await world.host.call<string>(
-      `async (selector) => { const view = document.querySelector(selector); return view.scrollTop < 5 && view.textContent.includes("hello") ? "hello" : (/say \\d+/.exec(view.querySelector(".virtual-chat-row")?.textContent ?? "")?.[0] ?? ""); }`,
-      SCROLL,
-    );
-  }
+  const seen = new Set<string>();
+  const walk = async (pixels: number, arrived: string) => {
+    for (let step = 0; step < 900; step += 1) {
+      await scrollUp(step === 0 ? 0 : pixels);
+      const drawn = await world.host.call<{ top: boolean; end: boolean; seen: string[] }>(
+        `async (selector) => { const view = document.querySelector(selector); const rows = [...view.querySelectorAll(".virtual-chat-row")]; return { top: view.scrollTop < 5 && view.textContent.includes("hello"), end: view.scrollHeight - view.scrollTop - view.clientHeight < 5, seen: rows.flatMap((row) => { const text = /say (\\d+)\\b/.exec(row.textContent)?.[1]; return text ? [(row.textContent.includes("[done") ? "answer " : "question ") + text] : []; }) }; }`,
+        SCROLL,
+      );
+      for (const message of drawn.seen) seen.add(message);
+      if (arrived === "hello" ? drawn.top : drawn.end && seen.has(arrived)) return true;
+    }
+    return false;
+  };
+  const first = (await walk(450, "hello")) ? "hello" : "";
+  const gaps = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, index) => [`question ${from + index}`, `answer ${from + index}`])
+      .flat()
+      .filter((message) => !seen.has(message));
+  const highest = Math.max(...[...seen].map((message) => Number(message.split(" ")[1])));
+  const missing = gaps(1, highest - 1);
+  say(`seen while scrolling up: 1 to ${highest}, missing ${missing.join(", ") || "none"}`);
   say(`first message after the scroll up: ${first}, ${(await place()).rows} rows, ${said} questions`);
   assert.equal(first, "hello", "the old messages did not load again");
+  assert.equal(missing.length, 0, "messages are missing");
+  for (let more = 0; more < 30; more += 1) {
+    said += 1;
+    await ask(agentId, `say ${said}`);
+  }
+  seen.clear();
+  assert.ok(await walk(-450, `answer ${said}`), "the newest message did not show after the scroll down");
+  say(`seen while scrolling down: missing ${gaps(1, said).join(", ") || "none"}`);
+  assert.deepEqual(gaps(1, said), [], "messages are missing on the way down");
 } catch (error) {
   failed = true;
   say(`ERROR ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
