@@ -1471,12 +1471,15 @@ export function createConversationViewScope(props: ConversationProps) {
     boundaryId: string | null | undefined;
     holding: boolean;
     settled: boolean;
+    /** The newest message, from the time when the chat was read. */
+    readId: string | undefined;
   } = {
     identity: undefined,
     pending: false,
     boundaryId: undefined,
     holding: false,
     settled: false,
+    readId: undefined,
   };
   let conversationPanel: HTMLElement | undefined;
   const [browserSurface, setBrowserSurface] = createSignal<HTMLDivElement>();
@@ -2201,13 +2204,26 @@ export function createConversationViewScope(props: ConversationProps) {
         loaded: props.loaded,
         boundaryId,
         boundaryIndex: boundaryId ? timelineIndexById().get(boundaryId) : undefined,
+        read: props.unreadCount === 0,
+        latestId: timelineMessages().at(-1)?.id,
       };
     },
-    ({ identity, loaded, boundaryId, boundaryIndex }) => {
+    ({ identity, loaded, boundaryId, boundaryIndex, read, latestId }) => {
       if (identity !== unreadOpening.identity) {
-        unreadOpening = { identity, pending: true, boundaryId: undefined, holding: false, settled: false };
+        unreadOpening = {
+          identity,
+          pending: true,
+          boundaryId: undefined,
+          holding: false,
+          settled: false,
+          readId: undefined,
+        };
       }
-      if (boundaryId !== unreadOpening.boundaryId) unreadOpening.holding = false;
+      const lineMoved = boundaryId !== unreadOpening.boundaryId;
+      const messageCame = unreadOpening.readId !== undefined && unreadOpening.readId !== latestId;
+      if (read || messageCame) unreadOpening.readId = latestId;
+      if (unreadOpening.holding && (lineMoved || messageCame) && latestWasInView()) setStickToLatest(true);
+      else if (lineMoved) unreadOpening.holding = false;
       if (!unreadOpening.pending || !loaded) return;
       unreadOpening.boundaryId ??= boundaryId;
       if (!boundaryId || boundaryId !== unreadOpening.boundaryId || readerLeftLatest) {
@@ -2626,6 +2642,10 @@ export function createConversationViewScope(props: ConversationProps) {
       maxScrollTop - element.scrollTop > 1 &&
       previousMaxScrollTop - element.scrollTop > 80
     );
+  }
+  /** The reader saw the end of the chat before its messages changed. */
+  function latestWasInView(): boolean {
+    return scrollElement !== undefined && lastMaxScrollTop - scrollElement.scrollTop <= 80;
   }
   const followReaderScroll = (element: HTMLElement) => {
     const moved = element.scrollTop - lastScrollTop;
