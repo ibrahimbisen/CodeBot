@@ -1,6 +1,8 @@
 // Input methods in the live view: a hidden textarea takes the focus, and its composition events go to the page as
 // composition input (the text still being composed, then the finished text).
 import type { BrowserLiveViewEvent, BrowserLiveViewInput } from "@codebot/contracts/ipc";
+import { sourceText } from "@codebot/i18n/source";
+import { toast } from "@codebot/ui";
 import BrowserLiveView, { type BrowserViewRuntime } from "@codebot/ui/features/browser/BrowserLiveView";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
@@ -126,6 +128,51 @@ describe("live view page dialogs and the focus", () => {
     dialog(true);
     const ok = await screen.findByRole("button", { name: "OK" });
     await waitFor(() => expect(ok).toHaveFocus());
+  });
+});
+
+describe("live view and dropped files", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    toast.dismiss();
+  });
+
+  it("says why the page did not get the files", async () => {
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 8, height: 5, close: () => undefined }));
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(Object.assign({ drawImage: vi.fn() }));
+    let emit: (event: BrowserLiveViewEvent) => void = () => undefined;
+    const acked = vi.fn();
+    const drop = vi.fn(async () => {
+      throw new Error(sourceText("error.backend.browserDropOtherComputer"));
+    });
+    const runtime: BrowserViewRuntime = {
+      startLiveView: async () => undefined,
+      stopLiveView: async () => undefined,
+      dropLiveViewFiles: drop,
+      sendLiveViewInput: async (input) => {
+        if (input.type === "ack") acked();
+      },
+      onLiveViewEvent: (listener) => {
+        emit = listener;
+        return () => undefined;
+      },
+    };
+    const view = render(() => <BrowserLiveView runtime={runtime} tabId="tab-1" active clipboard />);
+    emit({ type: "frame", tabId: "tab-1", sequence: 3, width: 80, height: 50, image: new Uint8Array([1]) });
+    await waitFor(() => expect(acked).toHaveBeenCalled());
+    const canvas = view.container.querySelector("canvas");
+    if (!canvas) throw new Error("The live view did not render.");
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 80, 50));
+    const file = new File(["text"], "notes.txt");
+    fireEvent.drop(canvas, { clientX: 40, clientY: 25, dataTransfer: { files: [file], types: ["Files"] } });
+    expect(drop).toHaveBeenCalledWith([file], expect.objectContaining({ sequence: 3 }));
+    await waitFor(() =>
+      expect(toast.getToasts().at(-1)).toMatchObject({
+        title: "The page did not get the files",
+        description: sourceText("error.backend.browserDropOtherComputer"),
+      }),
+    );
   });
 });
 

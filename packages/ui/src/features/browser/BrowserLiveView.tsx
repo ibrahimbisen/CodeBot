@@ -453,7 +453,12 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
           const files = [...(event.dataTransfer?.files ?? [])];
           const at = point(event);
           if (files.length === 0 || !at) return;
-          void runtime.dropLiveViewFiles(files, at).catch(() => undefined);
+          void runtime.dropLiveViewFiles(files, at).catch((error: unknown) =>
+            toast.error(t("browser.liveView.dropFailed"), {
+              error,
+              fallback: t("error.backend.browserDropFailed"),
+            }),
+          );
         }}
         onWheel={(event) => {
           const at = point(event);

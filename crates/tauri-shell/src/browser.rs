@@ -414,8 +414,7 @@ impl Browser {
             }
             "browser:drop-live-view-files" => {
                 let drop = inputs::decode_live_view_drop(value)?;
-                self.service().await.drop_live_view_files(drop).await;
-                Ok(Value::Null)
+                self.service().await.drop_live_view_files(drop).await.map(done)
             }
             "browser:local-sign-in-open" => {
                 let (tab, address) = inputs::parse_local_sign_in(value)?;
