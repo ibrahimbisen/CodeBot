@@ -12,7 +12,7 @@ export function MediaFilePreview(props: {
   name: string;
   class?: string;
   preload?: "none" | "metadata";
-  autoplay?: boolean;
+  autoplay?: boolean | undefined;
   onPlay?: (() => void) | undefined;
   attachmentId?: string | undefined;
   loading?: boolean | undefined;

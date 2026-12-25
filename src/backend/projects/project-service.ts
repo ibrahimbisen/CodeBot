@@ -311,9 +311,11 @@ export class ProjectService implements ProjectOperations {
       const next = normalizedProviderUse(input.providerUse);
       const forced = (use: ProjectProviderUse | null) =>
         projectProvidersOn(
-          this.list().map((summary) =>
-            summary.id === project.id ? { ...summary, providerUse: use ?? undefined } : summary,
-          ),
+          this.list().map((summary) => {
+            if (summary.id !== project.id) return summary;
+            const { providerUse: _, ...rest } = summary;
+            return use ? { ...rest, providerUse: use } : rest;
+          }),
         );
       yield* this.#options.agents.setProjectProvidersOn(forced(next)).pipe(toProjectFailed);
       yield* store.set(project.id, next).pipe(

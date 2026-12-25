@@ -2,6 +2,7 @@
 // biome-ignore-all lint/style/noNonNullAssertion: a missing value fails the test at once.
 // biome-ignore-all lint/suspicious/noExplicitAny: test doubles and recorder scripts take any argument list.
 // biome-ignore-all lint/plugin: test doubles carry generic JSON payloads.
+
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,6 +10,7 @@ import { join } from "node:path";
 import type { McpServerConfig } from "@codebot/contracts/ipc";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import type { AcpProviderOptions } from "../../backend/acp-client";
@@ -374,7 +376,7 @@ describe("rust providers adapter", () => {
             requestInit: {
               headers: Object.fromEntries(servers[0]!.headers.map((header) => [header.name, header.value])),
             },
-          }),
+          }) as Transport,
         );
         const listed = await mcp.listTools();
         expect(listed.tools.map((tool) => tool.name)).toEqual(["echo"]);
@@ -464,7 +466,7 @@ describe("rust providers adapter", () => {
             requestInit: {
               headers: Object.fromEntries(servers[0]!.headers.map((header) => [header.name, header.value])),
             },
-          }),
+          }) as Transport,
         );
         expect((await mcp.listTools()).tools.length).toBeGreaterThan(0);
         await mcp.close();
@@ -739,7 +741,7 @@ describe("rust providers adapter", () => {
       await agent.connect(
         new StreamableHTTPClientTransport(new URL(given[0].url), {
           requestInit: { headers: { Authorization: given[0].headers[0].value } },
-        }),
+        }) as Transport,
       );
       expect((await agent.listTools()).tools.map((tool) => tool.name)).toEqual(["echo"]);
       const config = { id: "echo", name: "echo" } as McpServerConfig;

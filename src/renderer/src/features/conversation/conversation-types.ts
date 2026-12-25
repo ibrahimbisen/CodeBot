@@ -114,7 +114,7 @@ export interface ConversationChannelSettingsPaneProps {
   onWidthChange: (width: number) => void;
   onClose: () => void;
   /** Opens the search box of the chat. */
-  onSearch?: () => void;
+  onSearch?: (() => void) | undefined;
 }
 
 export type ConversationFolderProject = Omit<AgentFolderProject, "onResetWorkspace"> & {

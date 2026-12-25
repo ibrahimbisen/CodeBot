@@ -568,7 +568,7 @@ export function FirstAgentSetup(props: FirstAgentSetupProps) {
                       options={[NO_PROJECT, ...choices().map((project) => project.id)]}
                       value={props.projectId ?? NO_PROJECT}
                       disallowEmptySelection={true}
-                      disabled={props.submitting}
+                      disabled={props.submitting === true}
                       placement="bottom-start"
                       onChange={(next) => {
                         if (next !== null) props.onProjectChange?.(next === NO_PROJECT ? null : next);

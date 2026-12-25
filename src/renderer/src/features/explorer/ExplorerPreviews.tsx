@@ -149,7 +149,7 @@ function JsonNode(props: { name: string | null; value: ExplorerJson; depth: numb
             aria-expanded={open() ? "true" : "false"}
             onClick={() => setOpen(!open())}
           >
-            <ChevronRight class={open() ? "explorer-json-chevron-open" : undefined} aria-hidden="true" />
+            <ChevronRight class={open() ? "explorer-json-chevron-open" : ""} aria-hidden="true" />
           </Button>
         </Show>
         <Show when={props.name !== null}>

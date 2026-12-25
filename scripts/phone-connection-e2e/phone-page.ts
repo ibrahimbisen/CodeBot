@@ -72,7 +72,7 @@ function spoiled<T>(data: T): T | string {
 const handler = Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, "onmessage");
 Object.defineProperty(RTCDataChannel.prototype, "onmessage", {
   configurable: true,
-  get: handler?.get,
+  ...(handler?.get ? { get: handler.get } : {}),
   set(this: RTCDataChannel, listen: (event: MessageEvent) => void) {
     let order = Promise.resolve();
     handler?.set?.call(this, (event: MessageEvent) => {

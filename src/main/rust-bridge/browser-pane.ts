@@ -65,7 +65,7 @@ export interface HostedViewOptions {
    * The app's file picker. A click on a file input (or a label of one) opens it instead of the page's own chooser, and the
    * chosen paths go to the input through the host's `uploadFiles`. Null: the person cancelled. Absent: clicks go to the page.
    */
-  pickFiles?(choice: FileChoice, owner: number): Promise<string[] | null>;
+  pickFiles?: ((choice: FileChoice, owner: number) => Promise<string[] | null>) | undefined;
   /** Frames sent to the renderer and not yet acknowledged (default 3). */
   maxInFlight?: number;
   /** Wait after a size change before the viewport follows (default 80 ms). */

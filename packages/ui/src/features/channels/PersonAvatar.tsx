@@ -10,7 +10,7 @@ export interface PersonProfile {
   avatarUrl?: string | null | undefined;
 }
 
-export function PersonAvatar(props: { person: PersonProfile; large?: boolean }): JSX.Element {
+export function PersonAvatar(props: { person: PersonProfile; large?: boolean | undefined }): JSX.Element {
   const name = () => props.person.name?.trim() ?? "";
   const avatarUrl = () => props.person.avatarUrl ?? null;
   return (

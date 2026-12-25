@@ -120,10 +120,10 @@ export interface ServerSummary {
   active: boolean;
   memberLimit?: number;
   keyChangedAt?: number;
-  thisComputer?: true;
+  thisComputer?: true | undefined;
   hidden?: boolean;
   usageHandoff?: boolean;
-  compatibility?: ServerCompatibility | null;
+  compatibility?: ServerCompatibility | null | undefined;
   issue?: ServerConnectionIssue | null;
   connectionSequence?: number;
   capabilitiesPending?: true;

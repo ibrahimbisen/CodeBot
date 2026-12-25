@@ -75,7 +75,7 @@ export interface WorldOptions {
   hostShell?: string;
   clientShell?: string;
   /** The team client of the page (an older release): a folder with `remote-peer.ts`. */
-  teamClientSource?: string;
+  teamClientSource?: string | undefined;
   /** Start no client app (only the host and the page). */
   noClientApp?: boolean;
   /** Start no Signal: the test needs one computer only. */

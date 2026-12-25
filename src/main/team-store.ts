@@ -90,7 +90,7 @@ interface StoredMember extends TeamMemberSummary {
   passwordHash?: string;
 }
 
-type PasswordCredentials = Pick<StoredMember, "passwordSalt" | "passwordHash">;
+type PasswordCredentials = { passwordSalt?: string | undefined; passwordHash?: string | undefined };
 
 function credentialsOf(member: StoredMember): PasswordCredentials {
   return { passwordSalt: member.passwordSalt, passwordHash: member.passwordHash };

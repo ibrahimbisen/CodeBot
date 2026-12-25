@@ -63,7 +63,7 @@ export interface RustBridgeOptions {
   readonly restartBaseDelayMs?: number;
   /** Time the sidecar gets to exit after `shutdown`, then SIGTERM, then SIGKILL. */
   readonly stopGraceMs?: number;
-  readonly logger?: RustBridgeLogger;
+  readonly logger?: RustBridgeLogger | undefined;
   readonly spawn?: SpawnSidecar;
 }
 

@@ -233,12 +233,20 @@ export function SidebarSectionHeader(headerProps: { sectionId: string; name: str
                       when={locked()}
                       fallback={<FolderOpen class="sidebar-folder-icon size-4" aria-hidden="true" />}
                     >
-                      <FolderOpenDot class="sidebar-folder-icon size-4" color={color()} aria-hidden="true" />
+                      <FolderOpenDot
+                        class="sidebar-folder-icon size-4"
+                        color={color() ?? "currentColor"}
+                        aria-hidden="true"
+                      />
                     </Show>
                   }
                 >
                   <Show when={locked()} fallback={<Folder class="sidebar-folder-icon size-4" aria-hidden="true" />}>
-                    <FolderDot class="sidebar-folder-icon size-4" color={color()} aria-hidden="true" />
+                    <FolderDot
+                      class="sidebar-folder-icon size-4"
+                      color={color() ?? "currentColor"}
+                      aria-hidden="true"
+                    />
                   </Show>
                 </Show>
               </Show>

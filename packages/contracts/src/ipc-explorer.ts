@@ -435,7 +435,7 @@ export function isExplorerGitStatus(value: unknown): value is ExplorerGitStatus 
 export interface ExplorerGitInput {
   scope: ExplorerScope;
   root: string;
-  repository?: string;
+  repository?: string | undefined;
 }
 
 function gitInputOf(value: unknown): ExplorerGitInput {

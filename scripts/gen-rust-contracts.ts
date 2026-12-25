@@ -33,7 +33,7 @@ const config = tsApi.readConfigFile(configPath, tsApi.sys.readFile);
 const parsed = tsApi.parseJsonConfigFileContent(config.config, tsApi.sys, dirname(configPath));
 const program = tsApi.createProgram({
   rootNames: [ENTRY],
-  options: { ...parsed.options, noEmit: true, incremental: false, tsBuildInfoFile: undefined },
+  options: { ...parsed.options, noEmit: true, incremental: false },
 });
 const checker = program.getTypeChecker();
 const entrySource = program.getSourceFile(ENTRY);

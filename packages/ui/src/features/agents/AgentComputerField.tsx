@@ -31,7 +31,7 @@ export function AgentComputerField(props: AgentComputerFieldProps & { disabled?:
           options={[AUTO_AGENT_COMPUTER, ...props.choices.map((choice) => choice.id)]}
           value={props.value}
           disallowEmptySelection={true}
-          disabled={props.disabled}
+          disabled={props.disabled === true}
           placement="bottom-start"
           onChange={(next) => {
             if (next !== null) props.onChange(next);
