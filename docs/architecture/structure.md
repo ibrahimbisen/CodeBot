@@ -95,6 +95,16 @@ run code in every way that a page knows. The tests that open the other pages (`j
 `joined-browser-e2e.ts`, `remote-desktop-window-e2e.ts`, `page-recovery-e2e.ts`) end with a check that the rule stopped
 nothing (`stoppedByPageRule` in `chat-e2e-support.ts`).
 
+The three systems show the pages with three different web views, so a test on the Mac says nothing about Windows and
+Linux. The workflow `platform-app-tests.yml` builds the app of a branch on machines of GitHub and runs these tests and the
+checks of the test mode there. Somebody starts it by hand; it makes no release:
+`gh workflow run platform-app-tests.yml -R ibrahimbisen/CodeBot --ref <branch>`. What is different there:
+
+- Windows has other addresses: the pages are at `http://tauri.localhost`, and an address of the app such as
+  `codebot-attachment://file/<id>` is `http://codebot-attachment.localhost/file/<id>` (`web/src/app-schemes.ts`).
+- On Linux a player does not play an address of the app, so it gets a copy of its file, at most 64 MB
+  (`web/src/player-copies.ts`). A frame with a PDF file never tells that it is loaded.
+
 ## State ownership
 
 - `codebot.db` is the source of truth for CodeBot agents, conversations, queues, reactions,
