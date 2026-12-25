@@ -118,7 +118,7 @@ async fn connect(url: &str, api_key: &str) -> Result<tokio_tungstenite::WebSocke
         None => return Err(Opened::Failed),
     };
     let port = parsed.port().unwrap_or(if secure { 443 } else { 80 });
-    let tcp = tokio::net::TcpStream::connect((host.as_str(), port)).await.map_err(|_| Opened::Failed)?;
+    let tcp = codebot_tls::tcp::connect(&host, port).await.map_err(|_| Opened::Failed)?;
     let _ = tcp.set_nodelay(true);
     let stream: Box<dyn Io> = if secure {
         let name = rustls::pki_types::ServerName::try_from(host).map_err(|_| Opened::Failed)?;

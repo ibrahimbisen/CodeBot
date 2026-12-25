@@ -19,7 +19,7 @@ pub const CHUNK_BYTES: u64 = 8 * 1024 * 1024;
 /// `INSTANCE_TRANSFER_REMOTE_BYTES`: the most that one part may be.
 const PART_MAX: u64 = 100 * 1024 * 1024;
 /// `INSTANCE_TRANSFER_LIMITS.archiveBytes`.
-const ARCHIVE_BYTES: u64 = 2 * 1024 * 1024 * 1024 - 1;
+pub(crate) const ARCHIVE_BYTES: u64 = 2 * 1024 * 1024 * 1024 - 1;
 const PART_RETRIES: u32 = 3;
 const TIMEOUT_MS: u64 = 10 * 60_000 + 30_000;
 const PARTS: usize = 256;
@@ -124,11 +124,11 @@ fn is_refusal_text(error: &ChannelError) -> bool {
     is_refusal(&ServiceError { message: error.message.clone(), reference: error.reference.clone() })
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> Outcome<T> {
+pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> Outcome<T> {
     tokio::task::spawn_blocking(work).await.map_err(|error| plain(error.to_string()))?.map_err(|error| plain(error.to_string()))
 }
 
-fn hash_file(path: &Path) -> std::io::Result<String> {
+pub(crate) fn hash_file(path: &Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0u8; 1024 * 1024];
@@ -141,7 +141,7 @@ fn hash_file(path: &Path) -> std::io::Result<String> {
     }
 }
 
-fn read_at(path: &Path, position: u64, length: u64) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read_at(path: &Path, position: u64, length: u64) -> std::io::Result<Vec<u8>> {
     let mut file = std::fs::File::open(path)?;
     file.seek(SeekFrom::Start(position))?;
     let mut bytes = vec![0u8; length as usize];

@@ -78,6 +78,9 @@ pub struct HostRequest {
     pub headers: Vec<(String, String)>,
     /// `None` until the caller has read it.
     pub body: Option<Vec<u8>>,
+    /// The body was larger than its route reads. `body` is then a text that the JSON routes refuse for its size, and no
+    /// file.
+    pub too_large: bool,
     /// `request.socket.remoteAddress`.
     pub remote_address: String,
     /// The `TeamPresenceSnapshot` of the TS host, needed by `GET /v1/team/presence` only.

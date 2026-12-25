@@ -34,12 +34,14 @@ pub const GROUP: Group = Group {
     register,
 };
 
-/// One import service per app (`Context::shared`): the staged exports live in it, so that the team side of the host
-/// can use the same one.
-fn register(registry: &mut Registry, context: &Context) {
-    let import: Arc<AgentImport> = context.shared(|context| {
+/// One import service per app: the staged exports live in it, also those of the members of this server.
+pub fn shared(context: &Context) -> Arc<AgentImport> {
+    context.shared(|context| {
         let export_skills = export_skill_directory(context.resources.as_deref(), context.packaged);
         AgentImport::new(context.services.clone(), context.user_data.clone(), export_skills)
-    });
-    codebot_app_catalog::import::register(registry, &import);
+    })
+}
+
+fn register(registry: &mut Registry, context: &Context) {
+    codebot_app_catalog::import::register(registry, &shared(context));
 }

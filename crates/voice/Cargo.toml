@@ -21,6 +21,7 @@ workspace = true
 codebot-app-services = { path = "../app-services" }
 codebot-bridge = { path = "../bridge" }
 codebot-services = { path = "../services" }
+codebot-tls = { path = "../tls" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "net", "io-util", "process", "fs"] }

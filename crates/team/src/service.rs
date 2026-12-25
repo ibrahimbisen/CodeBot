@@ -183,6 +183,7 @@ fn request_of(params: &Value) -> Result<HostRequest, CallError> {
         target: text(params, "target")?.to_string(),
         headers: headers_of(params.get("headers"))?,
         body,
+        too_large: false,
         remote_address: optional_text(params, "remoteAddress")?.unwrap_or_default().to_string(),
         presence: params.get("presence").filter(|value| !value.is_null()).cloned(),
         session: None,

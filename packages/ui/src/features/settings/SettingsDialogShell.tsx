@@ -143,11 +143,20 @@ export function SettingsDialogShell(props: SettingsDialogShellProps) {
     queueMicrotask(updateScrollFades);
   }
 
+  function showSelectedSection(): void {
+    props.page?.nav
+      .querySelector(".settings-modal-nav-item[data-selected]")
+      ?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }
+
   createEffect(
     () => props.contentKey,
     () => {
       if (scrollElement) scrollElement.scrollTop = 0;
-      queueMicrotask(updateScrollFades);
+      queueMicrotask(() => {
+        updateScrollFades();
+        showSelectedSection();
+      });
     },
   );
 

@@ -51,10 +51,12 @@ pub fn test_open_paths(value: Option<std::ffi::OsString>) -> Vec<String> {
         .collect()
 }
 
-/// The answer of the open dialog in the test mode: the absolute paths of `value` (`std::env::split_paths`), canceled
-/// when there is none.
-pub fn test_open_answer(value: Option<std::ffi::OsString>) -> Value {
-    dialogs::open_result(test_open_paths(value))
+/// The answer of the open dialog in the test mode: the absolute paths of `value` (`std::env::split_paths`) that this
+/// dialog can choose (`folders`: it chooses folders, else files), canceled when there is none.
+pub fn test_open_answer(value: Option<std::ffi::OsString>, folders: bool) -> Value {
+    let mut paths = test_open_paths(value);
+    paths.retain(|path| if folders { !Path::new(path).is_file() } else { !Path::new(path).is_dir() });
+    dialogs::open_result(paths)
 }
 
 /// `HTML_BROWSER_COPY_FOLDER`.
@@ -199,7 +201,8 @@ impl ShellEffects for Effects {
 
     async fn show_open_dialog(&self, options: Value) -> Result<Value, ServiceError> {
         if self.test_mode {
-            return Ok(test_open_answer(std::env::var_os(TEST_OPEN_PATHS_ENV)));
+            let folders = dialogs::parse_open(&options).folders;
+            return Ok(test_open_answer(std::env::var_os(TEST_OPEN_PATHS_ENV), folders));
         }
         let request = dialogs::parse_open(&options);
         let paths = dialogs::open(&self.app, &request).await.map_err(failed)?;
@@ -331,14 +334,17 @@ mod tests {
         let joined =
             std::env::join_paths([root.join("a.csv"), PathBuf::from("relative.csv"), root.join("b c.csv")]).unwrap();
         assert_eq!(
-            test_open_answer(Some(joined)),
+            test_open_answer(Some(joined), false),
             json!({
                 "canceled": false,
                 "filePaths": [root.join("a.csv").to_string_lossy(), root.join("b c.csv").to_string_lossy()],
             })
         );
-        assert_eq!(test_open_answer(None), json!({ "canceled": true, "filePaths": [] }));
-        assert_eq!(test_open_answer(Some("relative".into())), json!({ "canceled": true, "filePaths": [] }));
+        assert_eq!(test_open_answer(None, false), json!({ "canceled": true, "filePaths": [] }));
+        assert_eq!(test_open_answer(Some("relative".into()), false), json!({ "canceled": true, "filePaths": [] }));
+        let folder = std::env::temp_dir();
+        assert_eq!(test_open_answer(Some(folder.clone().into()), false)["canceled"], true, "a dialog for files");
+        assert_eq!(test_open_answer(Some(folder.into()), true)["canceled"], false, "a dialog for folders");
     }
 
     #[test]

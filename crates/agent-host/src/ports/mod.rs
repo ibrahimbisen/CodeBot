@@ -89,6 +89,8 @@ pub trait LiveSnapshots: Send + Sync {
     fn current(&self, target: &Target) -> Option<Value>;
     /// Changes the live snapshot at `target` and gives its new value.
     fn edit(&self, target: &Target, edit: &mut dyn FnMut(&mut Map<String, Value>)) -> Option<Value>;
+    /// If the turn is over. An engine can learn it later than the host, so it cannot make such a turn the active one.
+    fn is_over(&self, turn_id: &str) -> bool;
 }
 
 /// `isSnapshotJson`: an object with a `messages` list, an `agentId` text and a `revision` member.
@@ -413,9 +415,15 @@ impl AgentPorts {
     ) -> Option<Value> {
         let copy_fields = copy.as_object()?;
         let base = self.base_of(from, &snapshot_key_of(copy));
-        let written = live.edit(target, &mut |current| match base.as_ref().and_then(Value::as_object) {
-            Some(base) => snapshots::merge_snapshot(current, base, copy_fields),
-            None => snapshots::replace_in_place(current, copy_fields),
+        let over = copy_fields.get("activeTurnId").filter(|turn| turn.as_str().is_some_and(|turn| live.is_over(turn)));
+        let written = live.edit(target, &mut |current| {
+            match base.as_ref().and_then(Value::as_object) {
+                Some(base) => snapshots::merge_snapshot(current, base, copy_fields),
+                None => snapshots::replace_in_place(current, copy_fields),
+            }
+            if over.is_some() && current.get("activeTurnId") == over {
+                current.insert("activeTurnId".into(), Value::Null);
+            }
         });
         lock(&self.bases).entry(from).or_default().keep(copy);
         written
@@ -990,6 +998,9 @@ mod tests {
             edit(value.as_object_mut()?);
             Some(value.clone())
         }
+        fn is_over(&self, turn_id: &str) -> bool {
+            turn_id == "over"
+        }
     }
 
     fn snapshot(messages: Value) -> Value {
@@ -1069,6 +1080,27 @@ mod tests {
         ports.handle_async(&call("drain", None, "conversation.setSnapshot", vec![copy])).await.unwrap();
         chat["activeTurnId"] = json!("u2");
         assert_eq!(live.current(&target), Some(chat), "the plan stays");
+    }
+
+    #[test]
+    fn an_engine_does_not_make_a_turn_that_is_over_the_active_one() {
+        let ports = AgentPorts::new();
+        let live = Arc::new(FakeLive::default());
+        let target = Target::Agent("a".into());
+        let mut chat = snapshot(json!([{ "id": "m1" }]));
+        chat["activeTurnId"] = Value::Null;
+        live.put(target.clone(), chat.clone());
+        ports.set_live_snapshots("drain", live.clone());
+        ports.answer("drain", "x.put", |request| Ok(request.arg(0).clone()));
+        for (turn, active) in [("over", Value::Null), ("u2", json!("u2")), ("over", Value::Null)] {
+            let mut copy = chat.clone();
+            copy["activeTurnId"] = json!(turn);
+            copy["messages"] = json!([{ "id": "m1", "text": turn }]);
+            chat["activeTurnId"] = active;
+            chat["messages"] = copy["messages"].clone();
+            assert_eq!(ports.handle(&call("drain", None, "x.put", vec![copy])), Ok(chat.clone()));
+            assert_eq!(live.current(&target), Some(chat.clone()));
+        }
     }
 
     #[test]

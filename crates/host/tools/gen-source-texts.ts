@@ -5,26 +5,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { source } from "../../../packages/i18n/src/messages/en/source";
 
-export const PREFIXES = [
-  "error.agent.",
-  "error.app.",
-  "error.auth.",
-  "error.backend.",
-  "error.chat.",
-  "error.explorer.",
-  "error.host.",
-  "error.mcp.",
-  "error.project.",
-  "error.remote.",
-  "error.skill.",
-  "error.slash.",
-  "error.storage.",
-  "error.team.",
-  "error.vault.",
-  "error.workflow.",
-  "status.host.",
-  "status.remote.",
-];
+export const PREFIXES = ["error.", "status.host.", "status.remote."];
 
 const entries = Object.entries(source)
   .filter(([key]) => PREFIXES.some((prefix) => key.startsWith(prefix)))

@@ -32,7 +32,7 @@
 //! - `team:egress.frame {channelId, seq, text | data}`: a frame for the data channel; `seq` counts from 0 per attach.
 //! - `team:egress.closed {channelId, reason: "failed"}`: the link failed; the caller closes the data channel.
 use std::collections::{BTreeMap, HashMap};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -147,7 +147,7 @@ fn public_v6(groups: [u16; 8]) -> bool {
 }
 
 /// The computer side's connector (`connectPublic` of `BrowserEgressClient`): an address as is, else a DNS lookup
-/// (`lookup` on failure); the first public address (`address` when there is none); a TCP connection within
+/// (`lookup` on failure); the public addresses (`address` when there is none); a TCP connection within
 /// [`SITE_CONNECT_TIMEOUT`] (`connect` otherwise). Sites on this computer or its private networks are never opened.
 pub fn public_connector() -> Connector {
     Arc::new(|host: String, port: u16| Box::pin(connect_public(host, port)))
@@ -155,12 +155,15 @@ pub fn public_connector() -> Connector {
 
 async fn connect_public(host: String, port: u16) -> Result<TcpStream, Refusal> {
     let bare = host.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).unwrap_or(&host);
-    let addresses: Vec<IpAddr> = match bare.parse::<IpAddr>() {
-        Ok(ip) => vec![ip],
-        Err(_) => tokio::net::lookup_host((bare, port)).await.map_err(|_| Refusal::Lookup)?.map(|a| a.ip()).collect(),
+    let addresses: Vec<SocketAddr> = match bare.parse::<IpAddr>() {
+        Ok(ip) => vec![SocketAddr::new(ip, port)],
+        Err(_) => tokio::net::lookup_host((bare, port)).await.map_err(|_| Refusal::Lookup)?.collect(),
     };
-    let address = addresses.into_iter().find(|ip| is_public_ip(*ip)).ok_or(Refusal::Address)?;
-    match tokio::time::timeout(SITE_CONNECT_TIMEOUT, TcpStream::connect((address, port))).await {
+    let addresses: Vec<SocketAddr> = addresses.into_iter().filter(|address| is_public_ip(address.ip())).collect();
+    if addresses.is_empty() {
+        return Err(Refusal::Address);
+    }
+    match tokio::time::timeout(SITE_CONNECT_TIMEOUT, codebot_tls::tcp::connect_any(addresses)).await {
         Ok(Ok(socket)) => Ok(socket),
         _ => Err(Refusal::Connect),
     }

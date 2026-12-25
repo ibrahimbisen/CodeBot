@@ -1,12 +1,9 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use codebot_team_webrtc::messages::IceServer;
 use futures_util::{SinkExt, StreamExt};
-use rustls_platform_verifier::BuilderVerifierExt;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -52,20 +49,14 @@ impl Socket {
 trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 
-#[allow(deprecated)]
 async fn connect(url: &str) -> Result<WebSocketStream<Box<dyn Stream>>, String> {
     let address = url::Url::parse(url).map_err(|_| "The Signal address is not valid.")?;
     let host = address.host_str().ok_or("The Signal address has no host.")?.trim_matches(['[', ']']).to_string();
     let port = address.port_or_known_default().ok_or("The Signal address has no port.")?;
-    let tcp = TcpStream::connect((host.as_str(), port)).await.map_err(|error| error.to_string())?;
+    let tcp = codebot_tls::tcp::connect(&host, port).await.map_err(|error| error.to_string())?;
     let stream: Box<dyn Stream> = if address.scheme() == "wss" {
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .and_then(BuilderVerifierExt::with_platform_verifier)
-            .map_err(|error| error.to_string())?
-            .with_no_client_auth();
-        let name = rustls::pki_types::ServerName::try_from(host).map_err(|error| error.to_string())?;
-        let tls = tokio_rustls::TlsConnector::from(Arc::new(config))
+        let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host).map_err(|error| error.to_string())?;
+        let tls = tokio_rustls::TlsConnector::from(codebot_tls::for_rustls())
             .connect(name, tcp)
             .await
             .map_err(|error| error.to_string())?;

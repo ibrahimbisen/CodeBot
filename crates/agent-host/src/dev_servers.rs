@@ -767,6 +767,7 @@ impl DevServers {
         if let Some(path) = path {
             command.env("PATH", path);
         }
+        process::leave_out_own_variables(command.as_std_mut());
         // Python holds back the output to a pipe, and on Windows a server's first lines stay unseen.
         #[cfg(windows)]
         command.env("PYTHONUNBUFFERED", "1");

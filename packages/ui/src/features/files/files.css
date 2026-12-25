@@ -1039,6 +1039,10 @@
   color: var(--codebot-text-primary);
 }
 
+:root[data-codebot-color-scheme="light"] .library-views [aria-pressed="true"] {
+  background: color-mix(in srgb, var(--codebot-text-primary) 10%, var(--codebot-transparent));
+}
+
 .library-search {
   width: min(320px, 40vw);
 }
