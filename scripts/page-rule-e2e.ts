@@ -5,12 +5,18 @@
 // `agent-dock-e2e.ts` (overlay windows), `joined-browser-e2e.ts` and `remote-desktop-window-e2e.ts` make the same check.
 //
 //   CODEBOT_E2E_SHELL_BIN=<the app> bun scripts/page-rule-e2e.ts
+//
+// It also runs on Windows and Linux, on a machine that nobody uses, with CODEBOT_SHELL_TEST_SHOW=1
+// (`.github/workflows/platform-app-tests.yml`).
 
+import { spawnSync } from "node:child_process";
+import { mkdtemp } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Checks } from "./account-e2e-support";
-import { SHELL, say, sleep, startOwner, stoppedByPageRule, until } from "./chat-e2e-support";
-import { PASSWORD, World, waitForTurn } from "./server-connection-e2e/world";
+import { api, Checks, freePort, startAccountService } from "./account-e2e-support";
+import { endApp, SHELL, say, sleep, startOwner, stoppedByPageRule, until } from "./chat-e2e-support";
+import { PASSWORD, waitForTurn } from "./server-connection-e2e/world";
 
 const PICTURE = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC",
@@ -168,17 +174,39 @@ await new Promise<void>((done) => site.listen(0, "127.0.0.1", done));
 const place = site.address();
 const origin = `http://127.0.0.1:${typeof place === "object" && place ? place.port : 0}`;
 
-const world = new World();
+const EMAIL = "ada@example.com";
+const runDir = await mkdtemp(join(process.env.CODEBOT_E2E_RUN_ROOT ?? tmpdir(), "page-rule-"));
+let account: Awaited<ReturnType<typeof startAccountService>> | null = null;
 let app: Awaited<ReturnType<typeof startOwner>>;
+let appDir = "";
 const call = <R>(source: string, arg: unknown = null, ms = 60_000) => app.steps.run<R>(source, arg, ms);
 const stopped = () => call<string[]>(`async () => window.__stopped.splice(0)`);
 const told = () => stoppedByPageRule().length;
-const snapshot = (name: string) =>
-  call(`async (name) => window.__TAURI__.core.invoke("shell_test_snapshot", { name })`, name);
+
+const SCREEN = `Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+$screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+$picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+[System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+$picture.Save($env:PICTURE)`;
+
+/** A picture for the reader of the test: the window on a Mac, the whole screen of a test machine elsewhere. */
+async function snapshot(name: string): Promise<void> {
+  if (process.platform === "darwin") {
+    await call(`async (name) => window.__TAURI__.core.invoke("shell_test_snapshot", { name })`, name);
+    return;
+  }
+  const file = join(appDir, "reports", `${name}.png`);
+  const taken =
+    process.platform === "win32"
+      ? spawnSync("powershell", ["-NoProfile", "-Command", SCREEN], { env: { ...process.env, PICTURE: file } })
+      : spawnSync("import", ["-window", "root", file]);
+  if (taken.status !== 0) say(`no picture ${name}: ${String(taken.error ?? taken.stderr).slice(0, 200)}`);
+}
 
 async function withApp(name: string, first: boolean, run: () => Promise<void>): Promise<void> {
   await waitForTurn(1);
-  app = await startOwner(join(world.runDir, name), world.origin, SHELL, {}, first);
+  appDir = join(runDir, name);
+  app = await startOwner(appDir, account?.origin.replace("127.0.0.1", "localhost") ?? "", SHELL, {}, first);
   const { child, steps } = app;
   try {
     if (!(await steps.waitForHello(120_000))) throw new Error("The app did not start.");
@@ -186,9 +214,9 @@ async function withApp(name: string, first: boolean, run: () => Promise<void>): 
   } finally {
     await steps.stop().catch(() => undefined);
     const ended = new Promise((done) => child.once("exit", done));
-    if (child.pid && child.exitCode === null) process.kill(-child.pid, "SIGTERM");
+    endApp(child);
     await Promise.race([ended, sleep(15_000)]);
-    if (child.pid && child.exitCode === null && child.signalCode === null) process.kill(-child.pid, "SIGKILL");
+    endApp(child, true);
   }
 }
 
@@ -221,7 +249,7 @@ async function firstStart(): Promise<void> {
       await new Promise((done) => setTimeout(done, 200));
       document.querySelector(".account-login-form").requestSubmit();
     }`,
-    { email: world.owner.email, password: PASSWORD },
+    { email: EMAIL, password: PASSWORD },
   );
   const after = await step("choose").catch((error) => String(error));
   const status = await call<string>(`async () => (await window.codebot.auth.getState()).status`);
@@ -370,7 +398,16 @@ async function attempts(): Promise<void> {
 
 let passed = false;
 try {
-  await world.start();
+  account = await startAccountService({
+    port: await freePort(),
+    provider: null,
+    clientId: "",
+    clientSecret: "",
+    dataDir: join(runDir, "account"),
+    environment: { ACCOUNT_SIGN_UP: "true" },
+  });
+  await api(account.origin, "/v1/auth/password/sign-up", { body: { email: EMAIL, password: PASSWORD, name: "Ada" } });
+  say(`run folder ${runDir}`);
   await checks.scenario("the first start", () => withApp("first", true, firstStart));
   checks.add("the rule stops nothing at the first start", told() === 0, stoppedByPageRule());
   await checks.scenario("the pages and the attempts", () =>
@@ -383,7 +420,7 @@ try {
 } catch (error) {
   say(`ERROR ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
 } finally {
-  await world.stop();
+  await account?.stop();
   site.close();
 }
 for (const check of checks.list) if (!check.passed) say(`FAILED ${check.name}: ${JSON.stringify(check.detail)}`);

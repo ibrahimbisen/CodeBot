@@ -1,7 +1,7 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { makeFolders, writeCodexLauncher, writeProviderFakes } from "../e2e/harness/environment";
+import { basename, join } from "node:path";
+import { makeFolders, type SessionFolders, writeCodexLauncher, writeProviderFakes } from "../e2e/harness/environment";
 import { REPO } from "../e2e/harness/paths";
 import { SHELL_BINARY } from "../e2e/harness/shell";
 import { StepServer } from "../e2e/harness/step-server";
@@ -45,6 +45,36 @@ export const stoppedByPageRule = () =>
     .flatMap((log) => readFileSync(log, "utf8").split("\n"))
     .filter((line) => line.includes("The page rule stopped"));
 
+const WINDOWS = process.platform === "win32";
+/** What a test app gets from the computer: names, the folder for temporary files, the screen and the system folders. */
+const KEPT_VARIABLES = [
+  ...["TMPDIR", "USER", "LOGNAME", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"],
+  ...["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERNAME", "PROGRAMDATA", "PROGRAMFILES"],
+  ...["PROGRAMFILES(X86)", "CODEBOT_SHELL_TEST_SHOW"],
+];
+
+function systemEnvironment(folders: SessionFolders): NodeJS.ProcessEnv {
+  const kept = KEPT_VARIABLES.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]]));
+  const environment: NodeJS.ProcessEnv = { ...Object.fromEntries(kept), HOME: folders.home };
+  if (!WINDOWS) return { ...environment, PATH: `${folders.bin}:/usr/bin:/bin:/usr/sbin:/sbin` };
+  const data = join(folders.home, "AppData");
+  for (const name of ["Roaming", "Local"]) mkdirSync(join(data, name), { recursive: true });
+  return {
+    ...environment,
+    PATH: `${folders.bin};${process.env.PATH ?? ""}`,
+    USERPROFILE: folders.home,
+    APPDATA: join(data, "Roaming"),
+    LOCALAPPDATA: join(data, "Local"),
+  };
+}
+
+/** Ends an app of {@link startOwner} and the processes that it started. */
+export function endApp(child: ChildProcess, force = false): void {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (WINDOWS) spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  else process.kill(-child.pid, force ? "SIGKILL" : "SIGTERM");
+}
+
 /** `firstStart`: the app starts as after its installation, so its window asks for an account and an AI provider. */
 export async function startOwner(
   root: string,
@@ -81,11 +111,7 @@ export async function startOwner(
     stdio: ["ignore", fd, fd],
     detached: true,
     env: {
-      PATH: `${folders.bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
-      HOME: folders.home,
-      TMPDIR: process.env.TMPDIR,
-      USER: process.env.USER,
-      LOGNAME: process.env.LOGNAME,
+      ...systemEnvironment(folders),
       LANG: "en_US.UTF-8",
       CODEBOT_SHELL_TEST: "1",
       CODEBOT_RUST_TEAM_WEBRTC: "1",
@@ -113,6 +139,6 @@ export async function startOwner(
     },
   });
   closeSync(fd);
-  say(`${root.split("/").at(-1)} app: pid ${child.pid}, log ${log}`);
+  say(`${basename(root)} app: pid ${child.pid}, log ${log}`);
   return { child, steps, log };
 }

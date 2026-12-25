@@ -59,6 +59,7 @@ const level = process.env.JP_LEVEL ?? "chat";
 const world: World = new World({
   ...(clientShell ? { clientShell } : {}),
   ...(hostShell ? { hostShell } : {}),
+  noSignal: ownOnly,
   appEnvironment: (name) => ({
     CODEBOT_SHELL_TEST_SAVE_DIR: join(world.runDir, name, "saved"),
     CODEBOT_CHROME_PATH: process.env.CODEBOT_CHROME_PATH ?? chromium.executablePath(),

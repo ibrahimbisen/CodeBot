@@ -10,6 +10,9 @@
 //! - its WKWebView gets `_setWindowOcclusionDetectionEnabled: NO` when it has that method (WebKit SPI): else a window
 //!   behind other windows counts as occluded and `requestAnimationFrame` stops again.
 //!
+//! Windows and Linux have no such window. There, `CODEBOT_SHELL_TEST_SHOW=1` shows the windows, for a test machine that
+//! nobody uses.
+//!
 //! The command `shell_test_snapshot {name}` writes a PNG of the calling web view to `<SPIKE_REPORT_DIR>/<name>.png`
 //! (WKWebView `takeSnapshotWithConfiguration:` after the screen updates) and answers `{file, width, height}` (pixels).
 //! Windows and Linux answer that it is not supported yet.
@@ -39,6 +42,9 @@ pub fn render_mode_from(test_mode: bool, value: Option<&str>) -> bool {
 }
 
 pub const HIDDEN_MAIN_ENV: &str = "CODEBOT_SHELL_TEST_HIDDEN_MAIN";
+/// Shows the windows of the rendering test mode (Windows and Linux only).
+#[cfg(not(target_os = "macos"))]
+pub const SHOW_ENV: &str = "CODEBOT_SHELL_TEST_SHOW";
 
 pub fn stays_hidden(label: &str) -> bool {
     label == shell::MAIN_LABEL
@@ -62,7 +68,11 @@ pub fn order_in(window: &WebviewWindow) {
         tracing::warn!(%error, "test render mode: the window was not put in the window list");
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = window;
+    if shell::test_mode_from(std::env::var(SHOW_ENV).ok().as_deref())
+        && let Err(error) = window.show()
+    {
+        tracing::warn!(%error, "test render mode: the window was not shown");
+    }
 }
 
 pub fn answer_file_windows(window: &WebviewWindow) {
