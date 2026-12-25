@@ -302,6 +302,8 @@ async fn the_log_names_the_cause_of_a_silent_turn() {
     std::fs::create_dir(folder.path().join("log")).unwrap();
     let line = "Sending user message to conversation s1\nagent executor error: Error 429, Message: Too many requests, Status: RESOURCE_EXHAUSTED";
     std::fs::write(folder.path().join("log/a.log"), line).unwrap();
+    let later = std::time::SystemTime::now() + Duration::from_secs(2);
+    std::fs::File::options().write(true).open(folder.path().join("log/a.log")).unwrap().set_modified(later).unwrap();
     let ended = turn_of(&mut world).await;
     assert_eq!((ended.status.as_str(), ended.error["causeCode"].clone()), ("failed", json!("rate_limit")), "{ended:?}");
 }
