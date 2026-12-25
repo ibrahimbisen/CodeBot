@@ -14,3 +14,11 @@ export function importRefusal(files: readonly NamedFile[]): string | null {
   const total = files.reduce((sum, { file }) => sum + file.size, 0);
   return total > ATTACHMENT_LIMITS.totalBytes ? sourceText("error.attachment.totalTooLarge") : null;
 }
+
+/** A file that was moved, deleted or changed after the person chose it cannot be read. */
+export async function attachmentBytes(file: File): Promise<Uint8Array<ArrayBuffer>> {
+  const content = await file.arrayBuffer().catch(() => {
+    throw new Error(sourceText("error.attachment.unavailable"));
+  });
+  return new Uint8Array(content);
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { importRefusal } from "./attachment-limits";
+import { attachmentBytes, importRefusal } from "./attachment-limits";
 
 const file = (name: string, megabytes: number) => ({
   name,
@@ -16,5 +16,15 @@ describe("the limits of the files that a person attaches", () => {
       "Attachments exceed the 250 MB total limit.",
     );
     expect(importRefusal(Array.from({ length: 11 }, () => file("a.bin", 0)))).toBe("Choose at most 10 files.");
+  });
+});
+
+describe("the content of a file that a person attaches", () => {
+  it("says when the file is gone", async () => {
+    expect(await attachmentBytes(new File(["ab"], "a.txt"))).toEqual(new Uint8Array([97, 98]));
+    const gone = Object.assign(new File([], "gone.txt"), {
+      arrayBuffer: () => Promise.reject(new DOMException("The object can not be found here.", "NotFoundError")),
+    });
+    await expect(attachmentBytes(gone)).rejects.toThrow("This file is no longer available.");
   });
 });
