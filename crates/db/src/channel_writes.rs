@@ -7,6 +7,7 @@
 //! when it has a string `id`, string `channelId` and object `author` and `message` (the TS check is the full
 //! `isChannelMessage`; stored rows were written through it).
 
+use crate::line_json::parse_stored;
 use crate::routines::delete_history;
 use crate::schema::{DbError, Result};
 use crate::store::{CodeBotDb, DispatchOutcome, EventInput};
@@ -230,7 +231,7 @@ fn delete_message(db: &CodeBotDb, input: &Value) -> Result<Value> {
                 .collect::<std::result::Result<Vec<_>, _>>()?
         };
         for (sequence, text) in rows {
-            let mut value: Value = serde_json::from_str(&text).map_err(|e| DbError::Message(e.to_string()))?;
+            let mut value = parse_stored(&text)?;
             let Some(items) = value.get("messages").and_then(Value::as_array).cloned() else { continue };
             let mut changed = false;
             let items: Vec<Value> = items
@@ -297,7 +298,7 @@ fn delete_history_of(db: &CodeBotDb, input: &Value) -> Result<Value> {
             let text: Option<String> = conn
                 .query_row("SELECT message_json FROM projection_channel_messages WHERE channel_id = ? AND message_id = ?", params![channel_id, id], |r| r.get(0))
                 .optional()?;
-            let Some(entry) = text.and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
+            let Some(entry) = text.and_then(|t| parse_stored(&t).ok()) else { continue };
             if is_message(&entry) {
                 conn.execute(
                     "UPDATE projection_channel_messages SET message_json = ? WHERE channel_id = ? AND message_id = ?",
@@ -320,7 +321,7 @@ fn delete_history_of(db: &CodeBotDb, input: &Value) -> Result<Value> {
                 .query_row("SELECT event_type, payload_json FROM orchestration_events WHERE sequence = ?", [sequence], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
             let Some((kind, text)) = row else { continue };
-            let Ok(mut value) = serde_json::from_str::<Value>(&text) else { continue };
+            let Ok(mut value) = parse_stored(&text) else { continue };
             if !value.is_object() {
                 continue;
             }
@@ -504,7 +505,7 @@ fn mark_read(db: &CodeBotDb, input: &Value) -> Result<Value> {
         // has one gives the decoded channel as `result`; without it the receipt keeps the stored channel.
         match input.get("result") {
             Some(result) if !result.is_null() => Ok(result.clone()),
-            _ => serde_json::from_str::<Value>(&text).map_err(|e| DbError::Message(e.to_string())),
+            _ => parse_stored(&text),
         }
     })?;
     Ok(done(outcome))

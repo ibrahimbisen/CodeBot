@@ -7,6 +7,7 @@ export const messages = defineMessages("app", {
   "app.host.thisComputer": "This computer",
   "app.agent.noMessages": "No messages yet",
   "app.action.unavailable": "Action unavailable",
+  "app.message.unreadable": "CodeBot cannot read this message. It is still saved.",
   "app.error.actionFailed": "The action could not be completed. Try again.",
   "app.errorStatus.queueLoad": "Could not load queued messages",
   "app.errorStatus.answer": "Could not send your answer",

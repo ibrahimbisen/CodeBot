@@ -5,7 +5,9 @@
 //!
 //! Stored JSON is rewritten with `serde_json` (`preserve_order`), which keeps the key order `JSON.stringify` gave.
 
+use crate::line_json::parse_stored;
 use crate::schema::Result;
+use crate::unreadable_messages::{StoredMessage, is_unreadable_line};
 use rusqlite::{Connection, OptionalExtension, named_params, params};
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -229,12 +231,6 @@ pub fn current_conversation_message(value: &Value) -> Option<Value> {
     is_conversation_message(&current).then_some(current)
 }
 
-/// `decodeConversationMessageJson`.
-pub fn decode_message_json(text: &str) -> Result<Value> {
-    let parsed: Value = serde_json::from_str(text).map_err(|e| crate::schema::DbError::Message(e.to_string()))?;
-    current_conversation_message(&parsed).ok_or_else(|| crate::schema::DbError::Message("Invalid conversation message.".into()))
-}
-
 // ---- pinned messages
 
 pub fn pinned_thread_messages(conn: &Connection, thread_ids: &[String], limit: i64) -> Result<Vec<Value>> {
@@ -242,32 +238,31 @@ pub fn pinned_thread_messages(conn: &Connection, thread_ids: &[String], limit: i
         return Ok(Vec::new());
     }
     let ids = serde_json::to_string(thread_ids).map_err(|e| crate::schema::DbError::Message(e.to_string()))?;
-    let mut statement = conn.prepare(
-        "SELECT pins.thread_id, pins.pinned_at, pins.pinned_by_kind, pins.pinned_by_id, pins.pinned_by_name,
-           messages.message_json
+    let mut statement = conn.prepare(&format!(
+        "SELECT pins.pinned_at, pins.pinned_by_kind, pins.pinned_by_id, pins.pinned_by_name, {}
          FROM projection_pinned_thread_messages AS pins
-         JOIN projection_thread_messages AS messages
-           ON messages.thread_id = pins.thread_id AND messages.message_id = pins.message_id
+         JOIN projection_thread_messages AS message
+           ON message.thread_id = pins.thread_id AND message.message_id = pins.message_id
          WHERE pins.thread_id IN (SELECT value FROM json_each(?))
          ORDER BY pins.pinned_at DESC, pins.rowid DESC
          LIMIT ?",
-    )?;
+        StoredMessage::COLUMNS
+    ))?;
     let rows = statement.query_map(params![ids, limit], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
+            row.get::<_, Option<String>>(2)?,
             row.get::<_, Option<String>>(3)?,
-            row.get::<_, Option<String>>(4)?,
-            row.get::<_, String>(5)?,
+            StoredMessage::from_columns(row, 4)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (thread_id, pinned_at, kind, id, name, message_json) = row?;
+        let (pinned_at, kind, id, name, message) = row?;
         let mut item = Map::new();
-        item.insert("threadId".into(), Value::String(thread_id));
-        item.insert("message".into(), decode_message_json(&message_json)?);
+        item.insert("threadId".into(), Value::String(message.thread_id.clone()));
+        item.insert("message".into(), message.shown());
         item.insert("pinnedAt".into(), Value::String(pinned_at));
         item.insert("pinnedBy".into(), pinner(&kind, id, name));
         out.push(Value::Object(item));
@@ -343,13 +338,14 @@ pub fn unpin_thread_history(conn: &Connection, thread_id: &str) -> Result<()> {
 }
 
 pub fn thread_messages_containing(conn: &Connection, thread_id: &str, quote: &str, limit: i64) -> Result<Vec<Value>> {
-    let mut statement = conn.prepare(
-        "SELECT message_json FROM projection_thread_messages
+    let mut statement = conn.prepare(&format!(
+        "SELECT {} FROM projection_thread_messages AS message
          WHERE thread_id = ? AND instr(lower(json_extract(message_json, '$.text')), lower(?)) > 0
          ORDER BY ordinal DESC LIMIT ?",
-    )?;
-    let rows = statement.query_map(params![thread_id, quote, limit], |row| row.get::<_, String>(0))?;
-    rows.map(|row| decode_message_json(&row?)).collect()
+        StoredMessage::COLUMNS
+    ))?;
+    let rows = statement.query_map(params![thread_id, quote, limit], StoredMessage::from_row)?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?.iter().filter_map(StoredMessage::readable).collect())
 }
 
 // ---- deleted messages
@@ -374,7 +370,8 @@ pub fn is_deleted_thread_message(conn: &Connection, thread_id: &str, message_id:
         .is_some())
 }
 
-/// `withoutDeletedMessages` over messages given as JSON values (each has an `id`).
+/// `withoutDeletedMessages` over messages given as JSON values (each has an `id`), and without the lines of unreadable
+/// messages.
 pub fn without_deleted_messages(conn: &Connection, thread_id: &str, messages: &[Value]) -> Result<Vec<Value>> {
     if messages.is_empty() {
         return Ok(Vec::new());
@@ -382,7 +379,7 @@ pub fn without_deleted_messages(conn: &Connection, thread_id: &str, messages: &[
     let deleted: BTreeSet<String> = deleted_thread_message_ids(conn, thread_id)?.into_iter().collect();
     Ok(messages
         .iter()
-        .filter(|m| deleted.is_empty() || !m.get("id").and_then(Value::as_str).is_some_and(|id| deleted.contains(id)))
+        .filter(|m| !is_unreadable_line(m) && !m.get("id").and_then(Value::as_str).is_some_and(|id| deleted.contains(id)))
         .cloned()
         .collect())
 }
@@ -440,7 +437,7 @@ fn scrub_deleted_message_events(conn: &Connection, thread_id: &str, message_id: 
     };
     let is_deleted = |value: &Value| value.as_object().and_then(|m| m.get("id")).and_then(Value::as_str) == Some(message_id);
     for (sequence, payload_json) in rows {
-        let payload: Value = serde_json::from_str(&payload_json).map_err(|e| crate::schema::DbError::Message(e.to_string()))?;
+        let payload = parse_stored(&payload_json)?;
         if let Some(scrubbed) = scrubbed_payload(&payload, &is_deleted) {
             let text = serde_json::to_string(&scrubbed).map_err(|e| crate::schema::DbError::Message(e.to_string()))?;
             conn.execute("UPDATE orchestration_events SET payload_json = ? WHERE sequence = ?", params![text, sequence])?;
@@ -475,7 +472,7 @@ fn scrub_all_messages(conn: &Connection, table: &str, filter: &str, thread_id: &
     for row_key in row_ids {
         let text: Option<String> = conn.query_row(&format!("SELECT payload_json FROM {table} WHERE rowid = ?"), [row_key], |row| row.get(0)).optional()?;
         let Some(text) = text else { continue };
-        let payload: Value = serde_json::from_str(&text).map_err(|e| crate::schema::DbError::Message(e.to_string()))?;
+        let payload = parse_stored(&text)?;
         if let Some(scrubbed) = scrubbed_payload(&payload, &is_message) {
             let out = serde_json::to_string(&scrubbed).map_err(|e| crate::schema::DbError::Message(e.to_string()))?;
             conn.execute(&format!("UPDATE {table} SET payload_json = ? WHERE rowid = ?"), params![out, row_key])?;

@@ -4,7 +4,8 @@
 
 use crate::schema::{DbError, Result};
 use crate::store::is_js_whitespace;
-use crate::thread_messages::{decode_message_json, is_conversation_attachment};
+use crate::thread_messages::is_conversation_attachment;
+use crate::unreadable_messages::StoredMessage;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde_json::{Map, Value, json};
@@ -444,25 +445,27 @@ fn thread_row(conn: &Connection, agent_id: &str, thread_id: &str) -> Result<Opti
         .optional()?)
 }
 
-fn parse(json: &str) -> Result<Value> {
-    serde_json::from_str(json).map_err(|e| err(e.to_string()))
+/// `rest` starts with the table `projection_thread_messages` under the name `message`.
+fn stored_messages(conn: &Connection, rest: &str, args: Vec<Sql>) -> Result<Vec<StoredMessage>> {
+    let mut statement = conn.prepare(&format!("SELECT {} FROM {rest}", StoredMessage::COLUMNS))?;
+    let rows = statement.query_map(params_from_iter(args), StoredMessage::from_row)?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
-fn rows_of_json(conn: &Connection, sql: &str, args: Vec<Sql>) -> Result<Vec<String>> {
-    let mut statement = conn.prepare(sql)?;
-    let rows = statement.query_map(params_from_iter(args), |r| r.get::<_, String>(0))?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
+fn shown(rows: &[StoredMessage]) -> Vec<Value> {
+    rows.iter().map(StoredMessage::shown).collect()
+}
+
+fn readable(rows: &[StoredMessage]) -> Vec<Value> {
+    rows.iter().filter_map(StoredMessage::readable).collect()
 }
 
 // ---- snapshots and turn reads
 
-fn snapshot(conn: &Connection, agent_id: &str, thread_id: &str, sql: &str, args: Vec<Sql>) -> Result<Value> {
+fn snapshot(conn: &Connection, agent_id: &str, thread_id: &str, rest: &str, args: Vec<Sql>) -> Result<Value> {
     let thread = thread_row(conn, agent_id, thread_id)?;
     let messages = match &thread {
-        Some(_) => {
-            let rows = rows_of_json(conn, sql, args)?;
-            sort_conversation_messages(rows.iter().map(|r| parse(r)).collect::<Result<_>>()?)
-        }
+        Some(_) => sort_conversation_messages(shown(&stored_messages(conn, rest, args)?)),
         None => Vec::new(),
     };
     Ok(json!({
@@ -482,8 +485,7 @@ pub fn read_conversation(conn: &Connection, agent_id: &str, thread_id: Option<&s
         conn,
         agent_id,
         thread_id,
-        "SELECT message_json FROM projection_thread_messages
-               WHERE thread_id = ? ORDER BY created_at, ordinal, message_id",
+        "projection_thread_messages AS message WHERE thread_id = ? ORDER BY created_at, ordinal, message_id",
         vec![Sql::Text(thread_id.into())],
     )
 }
@@ -493,7 +495,7 @@ pub fn read_turn_conversation(conn: &Connection, agent_id: &str, thread_id: &str
         conn,
         agent_id,
         thread_id,
-        "SELECT message_json FROM projection_thread_messages
+        "projection_thread_messages AS message
                WHERE thread_id = ? AND turn_id = ? ORDER BY created_at, ordinal, message_id",
         vec![Sql::Text(thread_id.into()), Sql::Text(turn_id.into())],
     )
@@ -515,19 +517,16 @@ pub fn read_latest_turn_id(conn: &Connection, turn_ids: &[String]) -> Result<Opt
 }
 
 pub fn read_turn_assistant_messages(conn: &Connection, agent_id: &str, turn_id: &str) -> Result<Vec<Value>> {
-    rows_of_json(
+    Ok(readable(&stored_messages(
         conn,
-        "SELECT message.message_json FROM projection_turns AS turn
+        "projection_turns AS turn
            JOIN projection_threads AS thread ON thread.thread_id = turn.thread_id
            JOIN projection_thread_messages AS message INDEXED BY thread_messages_turn
              ON message.thread_id = turn.thread_id AND message.turn_id = turn.turn_id
            WHERE turn.turn_id = ? AND thread.agent_id = ? AND message.author = 'assistant'
            ORDER BY message.created_at, message.ordinal, message.message_id",
         vec![Sql::Text(turn_id.into()), Sql::Text(agent_id.into())],
-    )?
-    .iter()
-    .map(|r| parse(r))
-    .collect()
+    )?))
 }
 
 pub fn read_active_turn_id(conn: &Connection, agent_id: &str, thread_id: Option<&str>) -> Result<Option<String>> {
@@ -573,10 +572,8 @@ pub fn read_conversation_runtime(conn: &Connection, agent_id: &str, thread_id: O
     let empty = json!({ "activeTurnId": null, "latestMessage": null });
     let Some(thread_id) = thread_id.filter(|t| !t.is_empty()) else { return Ok(empty) };
     let Some((active, _)) = thread_row(conn, agent_id, thread_id)? else { return Ok(empty) };
-    let latest: Option<String> = conn
-        .query_row(
-            "SELECT message.message_json AS latest_message_json
-                   FROM projection_thread_messages message
+    let mut statement = conn.prepare(&format!(
+        "SELECT {} FROM projection_thread_messages AS message
                    WHERE message.thread_id = ?
                      AND json_extract(message.message_json, '$.author') IN ('assistant', 'agent')
                      AND COALESCE(json_extract(message.message_json, '$.itemType'), '') != 'commentary'
@@ -588,20 +585,18 @@ pub fn read_conversation_runtime(conn: &Connection, agent_id: &str, thread_id: O
                      AND COALESCE(json_extract(message.message_json, '$.itemType'), '') != 'routine_quiet_answer'
                      AND json_extract(message.message_json, '$.senderAgentId') IS NULL
                    ORDER BY message.created_at DESC, message.ordinal DESC, message.message_id DESC
-                   LIMIT 1",
-            [thread_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let message = match latest {
-        Some(json) => decode_message_json(&json)?,
-        None => Value::Null,
-    };
-    Ok(json!({ "activeTurnId": active, "latestMessage": message }))
-}
-
-fn decoded(rows: Vec<String>) -> Result<Vec<Value>> {
-    rows.iter().map(|r| decode_message_json(r)).collect()
+                   LIMIT 1 OFFSET ?",
+        StoredMessage::COLUMNS
+    ))?;
+    let mut latest = None;
+    let mut unreadable = 0;
+    while latest.is_none()
+        && let Some(row) = statement.query_row(params![thread_id, unreadable], StoredMessage::from_row).optional()?
+    {
+        latest = row.readable();
+        unreadable += 1;
+    }
+    Ok(json!({ "activeTurnId": active, "latestMessage": latest }))
 }
 
 pub fn read_conversation_messages(conn: &Connection, agent_id: &str, thread_id: Option<&str>, ids: &[String]) -> Result<Vec<Value>> {
@@ -613,37 +608,37 @@ pub fn read_conversation_messages(conn: &Connection, agent_id: &str, thread_id: 
     let mut args = vec![Sql::Text(thread_id.into())];
     args.extend(ids.iter().map(|i| Sql::Text(i.clone())));
     args.push(Sql::Text(agent_id.into()));
-    decoded(rows_of_json(
+    Ok(shown(&stored_messages(
         conn,
         &format!(
-            "SELECT message_json FROM projection_thread_messages
+            "projection_thread_messages AS message
            WHERE thread_id = ? AND message_id IN ({marks})
-           AND EXISTS (SELECT 1 FROM projection_threads AS owner WHERE owner.thread_id = projection_thread_messages.thread_id AND owner.agent_id = ?)
+           AND EXISTS (SELECT 1 FROM projection_threads AS owner WHERE owner.thread_id = message.thread_id AND owner.agent_id = ?)
            ORDER BY created_at, ordinal, message_id"
         ),
         args,
-    )?)
+    )?))
 }
 
 pub fn read_messages_of_item_type(conn: &Connection, agent_id: &str, thread_id: &str, item_type: &str) -> Result<Vec<Value>> {
-    decoded(rows_of_json(
+    Ok(readable(&stored_messages(
         conn,
-        "SELECT message_json FROM projection_thread_messages
+        "projection_thread_messages AS message
            WHERE thread_id = ? AND item_type = ?
-           AND EXISTS (SELECT 1 FROM projection_threads AS owner WHERE owner.thread_id = projection_thread_messages.thread_id AND owner.agent_id = ?)
+           AND EXISTS (SELECT 1 FROM projection_threads AS owner WHERE owner.thread_id = message.thread_id AND owner.agent_id = ?)
            ORDER BY created_at, ordinal, message_id",
         vec![Sql::Text(thread_id.into()), Sql::Text(item_type.into()), Sql::Text(agent_id.into())],
-    )?)
+    )?))
 }
 
 pub fn read_recovery_messages(conn: &Connection, agent_id: &str, thread_id: Option<&str>, active: Option<&str>) -> Result<Vec<Value>> {
     let Some(thread_id) = thread_id.filter(|t| !t.is_empty()) else { return Ok(Vec::new()) };
     let active = active.map_or(Sql::Null, |a| Sql::Text(a.into()));
-    decoded(rows_of_json(
+    Ok(readable(&stored_messages(
         conn,
-        "SELECT message_json FROM projection_thread_messages
+        "projection_thread_messages AS message
            WHERE thread_id = ?
-             AND EXISTS (SELECT 1 FROM projection_threads AS owner WHERE owner.thread_id = projection_thread_messages.thread_id AND owner.agent_id = ?)
+             AND EXISTS (SELECT 1 FROM projection_threads AS owner WHERE owner.thread_id = message.thread_id AND owner.agent_id = ?)
              AND (
                (? IS NOT NULL AND turn_id = ? AND status = 'streaming')
                OR json_type(message_json, '$.questionPrompt.resolution') = 'null'
@@ -656,7 +651,7 @@ pub fn read_recovery_messages(conn: &Connection, agent_id: &str, thread_id: Opti
              )
            ORDER BY created_at, ordinal, message_id",
         vec![Sql::Text(thread_id.into()), Sql::Text(agent_id.into()), active.clone(), active],
-    )?)
+    )?))
 }
 
 // ---- pages
@@ -777,19 +772,17 @@ pub fn read_conversation_page(conn: &Connection, agent_id: &str, thread_id: Opti
     let Some((active, revision)) = thread_row(conn, agent_id, thread_id)? else { return Ok(empty) };
     let filter = marker_filter(exclusions);
     let keys = page_keys(conn, thread_id, anchor, limit, &filter)?;
-    let mut rows: Vec<String> = Vec::new();
+    let mut messages: Vec<Value> = Vec::new();
     if !keys.is_empty() {
         let marks = vec!["?"; keys.len()].join(", ");
         let mut args = vec![Sql::Text(thread_id.into())];
         args.extend(keys.iter().map(|k| Sql::Text(k.message_id.clone())));
-        let mut statement = conn.prepare(&format!("SELECT message_id, message_json FROM projection_thread_messages WHERE thread_id = ? AND message_id IN ({marks})"))?;
-        let found: std::collections::HashMap<String, String> =
-            statement.query_map(params_from_iter(args), |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+        let rows = stored_messages(conn, &format!("projection_thread_messages AS message WHERE thread_id = ? AND message_id IN ({marks})"), args)?;
+        let found: std::collections::HashMap<&str, &StoredMessage> = rows.iter().map(|row| (row.id.as_str(), row)).collect();
         for key in &keys {
-            rows.push(found.get(&key.message_id).cloned().ok_or_else(|| err("Invalid SQLite column message_json."))?);
+            messages.push(found.get(key.message_id.as_str()).ok_or_else(|| err("Invalid SQLite column message_json."))?.shown());
         }
     }
-    let messages = decoded(rows)?;
     let present: std::collections::BTreeSet<&str> = messages.iter().filter_map(|m| text(m, "id")).collect();
     let mut reference_ids: Vec<String> = Vec::new();
     for message in &messages {
@@ -805,14 +798,8 @@ pub fn read_conversation_page(conn: &Connection, agent_id: &str, thread_id: Opti
         let marks = vec!["?"; reference_ids.len()].join(", ");
         let mut args = vec![Sql::Text(thread_id.into())];
         args.extend(reference_ids.iter().map(|r| Sql::Text(r.clone())));
-        let mut statement = conn.prepare(&format!(
-            "SELECT message_id, message_json FROM projection_thread_messages
-             WHERE thread_id = ? AND message_id IN ({marks})
-             {filter}"
-        ))?;
-        let found: Vec<(String, String)> = statement.query_map(params_from_iter(args), |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
-        for (id, json) in found {
-            references.insert(id, decode_message_json(&json)?);
+        for row in stored_messages(conn, &format!("projection_thread_messages AS message WHERE thread_id = ? AND message_id IN ({marks}) {filter}"), args)? {
+            references.insert(row.id.clone(), row.shown());
         }
     }
     let (count, oldest) = match keys.first() {
@@ -988,8 +975,7 @@ pub fn search_conversation_messages(conn: &Connection, query: &str, agent_id: Op
                {side}
                {filter}
            )
-           SELECT counted.count, page.agent_id, message.message_json,
-             COALESCE(side.legacy_task_id, side.thread_id) AS task_id
+           SELECT counted.count, page.agent_id, COALESCE(side.legacy_task_id, side.thread_id) AS task_id, {}
            FROM (SELECT COUNT(*) AS count FROM matches) counted
            LEFT JOIN (
              SELECT * FROM matches
@@ -998,25 +984,26 @@ pub fn search_conversation_messages(conn: &Connection, query: &str, agent_id: Op
            ) page
            LEFT JOIN projection_thread_messages message ON message.rowid = page.message_rowid
            LEFT JOIN projection_agent_threads side ON side.thread_id = message.thread_id
-           ORDER BY page.created_at DESC, page.ordinal DESC, page.message_id DESC"
+           ORDER BY page.created_at DESC, page.ordinal DESC, page.message_id DESC",
+        StoredMessage::COLUMNS
     );
     let mut statement = conn.prepare(&sql)?;
-    type Row = (i64, Option<String>, Option<String>, Option<String>);
-    let rows: Vec<Row> =
-        statement.query_map(params_from_iter(args), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<std::result::Result<_, _>>()?;
-    let total = rows.first().map_or(0, |r| r.0);
+    let mut rows = statement.query(params_from_iter(args))?;
+    let (mut total, mut next) = (0, offset);
     let mut results = Vec::new();
-    for (_, agent, message_json, task) in rows {
-        let Some(message_json) = message_json else { continue };
+    while let Some(row) = rows.next()? {
+        total = row.get(0)?;
+        let Some(agent) = row.get::<_, Option<String>>(1)? else { continue };
+        next += 1;
+        let Some(message) = StoredMessage::from_columns(row, 3)?.readable() else { continue };
         let mut item = Map::new();
-        item.insert("agentId".into(), json!(agent.ok_or_else(|| err("Invalid SQLite column agent_id."))?));
-        item.insert("message".into(), decode_message_json(&message_json)?);
-        if let Some(task) = task {
+        item.insert("agentId".into(), json!(agent));
+        item.insert("message".into(), message);
+        if let Some(task) = row.get::<_, Option<String>>(2)? {
             item.insert("taskId".into(), json!(task));
         }
         results.push(Value::Object(item));
     }
-    let next = offset + results.len() as i64;
     Ok(json!({ "results": results, "total": total, "nextCursor": if next < total { json!(encode_search_cursor(next)) } else { Value::Null } }))
 }
 
@@ -1062,7 +1049,7 @@ pub fn search_conversation_files(conn: &Connection, query: &str, cursor: Option<
     let has_more = rows.len() as i64 > limit;
     let mut results = Vec::new();
     for (agent, message_id, created_at, metadata) in rows.into_iter().take(limit as usize) {
-        let attachment = parse(&metadata)?;
+        let attachment = crate::line_json::parse_stored(&metadata)?;
         if !is_conversation_attachment(&attachment) {
             continue;
         }

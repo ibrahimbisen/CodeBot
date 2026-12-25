@@ -107,3 +107,28 @@ fn two_deletes_of_one_routine_have_one_winner() {
         assert_eq!(count("SELECT COUNT(*) FROM orchestration_events WHERE event_type LIKE '%.deleted' AND aggregate_id = 'r1'"), 1, "round {round}");
     }
 }
+
+#[test]
+fn a_damaged_routine_does_not_stop_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = seed(dir.path());
+    main.call("db:routines.create", &create_input()).unwrap();
+    let mut other = create_input();
+    (other["routineId"], other["triggerId"], other["name"]) = (json!("r2"), json!("tr2"), json!("Evening"));
+    main.call("db:routines.create", &other).unwrap();
+    let damage = "UPDATE projection_routine_triggers SET schedule_json = '{}', next_run_at = '2026-01-01T00:00:00.000Z' WHERE routine_id = 'r1'";
+    main.with_db(|db| db.connection().execute(damage, []).unwrap()).unwrap();
+    let ask = |op: &str, more: Value| {
+        let mut input = json!({ "kind": "agent", "ownerId": "a1", "routineId": "r1", "now": "2026-10-02T10:00:00.000Z", "excluded": [] });
+        input.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        main.call(&format!("db:routines.{op}"), &input).unwrap()
+    };
+    for op in ["list", "listRecords"] {
+        let names: Vec<Value> = ask(op, json!({})).as_array().unwrap().iter().map(|routine| routine["name"].clone()).collect();
+        assert_eq!(names, [json!("Evening")]);
+    }
+    assert_eq!(ask("get", json!({})), Value::Null);
+    let due = ask("due", json!({}));
+    assert_eq!(due.as_array().unwrap().iter().map(|due| due["triggerId"].clone()).collect::<Vec<_>>(), [json!("tr2")], "{due}");
+    assert_eq!(ask("nextDueAt", json!({})), due[0]["nextRunAt"]);
+}

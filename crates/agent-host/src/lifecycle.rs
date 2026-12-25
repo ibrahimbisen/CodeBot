@@ -218,9 +218,9 @@ impl Lifecycle {
     }
 }
 
-/// `AgentService.sidebarChatIds()`: the channels (`channels.store.ids()`), then the agents of `listAgents()`, each once.
+/// `AgentService.sidebarChatIds()`: every channel that exists, then the agents of `listAgents()`, each once.
 pub fn sidebar_chat_ids(host: &AgentHost) -> AgentResult<Vec<String>> {
-    let channels: Vec<String> = crate::channels::store::store(host).ids()?;
+    let channels: Vec<String> = crate::channels::store::store(host).stored_ids()?;
     let mut seen: HashSet<String> = HashSet::new();
     let mut ids = Vec::new();
     let agents = list_agents(host)?;

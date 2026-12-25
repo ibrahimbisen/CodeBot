@@ -272,7 +272,7 @@ fn same_chat_settings(left: &ChatSettings, right: &ChatSettings) -> bool {
 /// `parsedColumn`: the JSON of a text column when the guard accepts it.
 fn parsed_column(row: &Value, key: &str, guard: fn(&Value) -> bool) -> Outcome<Option<Value>> {
     let Some(text) = optional_string(row, key)? else { return Ok(None) };
-    Ok(serde_json::from_str::<Value>(&text).ok().filter(guard))
+    Ok(codebot_db::line_json::parse_stored(&text).ok().filter(guard))
 }
 
 fn is_identifier_list(value: &Value) -> bool {

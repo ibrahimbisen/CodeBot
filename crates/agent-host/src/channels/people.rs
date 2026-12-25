@@ -458,13 +458,14 @@ pub fn may_read_thread(host: &AgentHost, thread_id: &str, member_id: &str) -> Ag
 pub fn hidden_files(host: &AgentHost, member_id: &str) -> AgentResult<Vec<String>> {
     let channels = store(host);
     let mut hidden = Vec::new();
-    for id in channels.ids()? {
-        let channel = channels.channel(&id)?;
-        if !is_people_chat(&channel) {
-            continue;
-        }
-        let since = access(&channel, member_id).since();
-        for entry in channels.messages(&id, None, None)? {
+    for id in channels.stored_ids()? {
+        // No one can open a channel whose record cannot be read, so its files are hidden too.
+        let since = match channels.channel(&id) {
+            Ok(channel) if !is_people_chat(&channel) => continue,
+            Ok(channel) => access(&channel, member_id).since(),
+            Err(_) => None,
+        };
+        for entry in channels.stored_messages(&id)? {
             if since.is_some_and(|since| entry["sequence"].as_i64().unwrap_or(0) >= since) {
                 continue;
             }

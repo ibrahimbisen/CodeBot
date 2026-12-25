@@ -1363,6 +1363,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tracing",
  "unicode-normalization",
  "url",
  "uuid",

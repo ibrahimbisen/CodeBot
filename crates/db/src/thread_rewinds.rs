@@ -1,7 +1,9 @@
 use crate::conversation_writer::{event, insert_activity, insert_attachments, object, text, upsert_message};
+use crate::line_json::parse_stored;
 use crate::schema::{DbError, Result};
 use crate::store::{CodeBotDb, DispatchOutcome};
-use crate::thread_messages::{self as tm, decode_message_json};
+use crate::thread_messages as tm;
+use crate::unreadable_messages::{StoredMessage, readable_message};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
@@ -18,10 +20,6 @@ fn number(outcome: DispatchOutcome<Value>) -> i64 {
     match outcome {
         DispatchOutcome::Done(value) | DispatchOutcome::Replayed(value) => value.as_i64().unwrap_or(0),
     }
-}
-
-fn parsed(text: &str) -> Result<Value> {
-    serde_json::from_str(text).map_err(|error| DbError::Message(error.to_string()))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,26 +60,24 @@ fn rewind_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Rewind, String)> {
 }
 
 fn with_detail((mut rewind, detail): (Rewind, String)) -> Result<Rewind> {
-    rewind.detail = parsed(&detail)?;
+    rewind.detail = parse_stored(&detail)?;
     Ok(rewind)
 }
 
 pub fn messages_around(conn: &Connection, thread_id: &str, target_message_id: &str) -> Result<Vec<RewindRow>> {
     let mut statement = conn.prepare(&format!(
-        "SELECT message.message_json,
-           ({ORDER_KEY}) >= (SELECT {ORDER_KEY} FROM projection_thread_messages WHERE thread_id = ?1 AND message_id = ?2) AS removed,
+        "SELECT ({ORDER_KEY}) >= (SELECT {ORDER_KEY} FROM projection_thread_messages WHERE thread_id = ?1 AND message_id = ?2) AS removed,
            (SELECT provider_session_id FROM projection_turns turn
-             WHERE turn.thread_id = ?1 AND turn.turn_id = json_extract(message.message_json, '$.turnId'))
+             WHERE turn.thread_id = ?1 AND turn.turn_id = json_extract(message.message_json, '$.turnId')), {}
          FROM projection_thread_messages message
          WHERE thread_id = ?1 AND EXISTS (SELECT 1 FROM projection_thread_messages WHERE thread_id = ?1 AND message_id = ?2)
-         ORDER BY {ORDER_KEY}"
+         ORDER BY {ORDER_KEY}",
+        StoredMessage::COLUMNS
     ))?;
-    let rows: Vec<(String, bool, Option<String>)> = statement
-        .query_map(params![thread_id, target_message_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-        .collect::<std::result::Result<_, _>>()?;
-    rows.into_iter()
-        .map(|(json, removed, provider_session_id)| Ok(RewindRow { message: decode_message_json(&json)?, removed, provider_session_id }))
-        .collect()
+    let rows = statement.query_map(params![thread_id, target_message_id], |row| {
+        Ok(RewindRow { removed: row.get(0)?, provider_session_id: row.get(1)?, message: StoredMessage::from_columns(row, 2)?.shown() })
+    })?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
 pub fn newest_open(conn: &Connection, thread_id: &str) -> Result<Option<Rewind>> {
@@ -104,7 +100,7 @@ pub fn open_rewinds(conn: &Connection) -> Result<Vec<Rewind>> {
 fn rows_as_json(conn: &Connection, sql: &str, thread_id: &str) -> Result<Vec<Value>> {
     let mut statement = conn.prepare(sql)?;
     let rows = statement.query_map([thread_id], |row| row.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
-    rows.iter().map(|row| parsed(row)).collect()
+    rows.iter().map(|row| parse_stored(row)).collect()
 }
 
 fn marks_of(conn: &Connection, thread_id: &str) -> Result<Value> {
@@ -257,15 +253,38 @@ pub fn rewind(db: &CodeBotDb, new: &NewRewind<'_>) -> Result<i64> {
     Ok(number(outcome))
 }
 
+/// A message that this version cannot read goes back as it is.
+fn restore_unreadable(conn: &Connection, rewind: &Rewind, message_id: &str, now: &str, sequence: i64) -> Result<()> {
+    let field = |name: &str| format!("CASE json_type(message_json, '$.{name}') WHEN 'text' THEN json_extract(message_json, '$.{name}') END");
+    let sql = format!(
+        "INSERT OR REPLACE INTO projection_thread_messages
+           (thread_id, message_id, turn_id, author, status, item_type, created_at, ordinal, message_json, last_event_sequence)
+         SELECT ?1, message_id, {}, COALESCE({}, 'system'), COALESCE({}, 'completed'), {}, COALESCE({}, ?2), ordinal, message_json, ?3
+         FROM projection_rewound_messages WHERE rewind_id = ?4 AND message_id = ?5",
+        field("turnId"),
+        field("author"),
+        field("status"),
+        field("itemType"),
+        field("createdAt"),
+    );
+    conn.execute(&sql, params![rewind.thread_id, now, sequence, rewind.id, message_id])?;
+    Ok(())
+}
+
 pub fn undo(db: &CodeBotDb, rewind: &Rewind, now: &str) -> Result<(i64, Vec<Value>)> {
     let conn = db.connection();
     let thread_id = rewind.thread_id.as_str();
-    let rows: Vec<(i64, Value)> = {
-        let mut statement = conn.prepare("SELECT ordinal, message_json FROM projection_rewound_messages WHERE rewind_id = ? ORDER BY ordinal, message_id")?;
-        let rows = statement.query_map([&rewind.id], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?.collect::<std::result::Result<Vec<_>, _>>()?;
-        rows.into_iter().map(|(ordinal, json)| Ok((ordinal, decode_message_json(&json)?))).collect::<Result<_>>()?
+    let rows: Vec<(i64, String, Option<Value>)> = {
+        let mut statement =
+            conn.prepare("SELECT ordinal, message_id, message_json FROM projection_rewound_messages WHERE rewind_id = ? ORDER BY ordinal, message_id")?;
+        let rows = statement.query_map([&rewind.id], |row| {
+            let id: String = row.get(1)?;
+            let message = readable_message(thread_id, &id, &row.get::<_, String>(2)?);
+            Ok((row.get(0)?, id, message))
+        })?;
+        rows.collect::<std::result::Result<_, _>>()?
     };
-    let messages: Vec<Value> = rows.iter().map(|(_, message)| message.clone()).collect();
+    let messages: Vec<Value> = rows.iter().filter_map(|(_, _, message)| message.clone()).collect();
     let change = json!({ "rewindId": rewind.id });
     let body = object(vec![
         ("detail", change.clone()),
@@ -280,11 +299,12 @@ pub fn undo(db: &CodeBotDb, rewind: &Rewind, now: &str) -> Result<(i64, Vec<Valu
         if !set_state(conn, &rewind.id, "open", "undone", now)? {
             return Err(failure("This rewind is not open."));
         }
-        for (ordinal, message) in &rows {
-            conn.execute(
-                "DELETE FROM projection_deleted_thread_messages WHERE thread_id = ? AND message_id = ?",
-                params![thread_id, text(message, "id")],
-            )?;
+        for (ordinal, id, message) in &rows {
+            conn.execute("DELETE FROM projection_deleted_thread_messages WHERE thread_id = ? AND message_id = ?", params![thread_id, id])?;
+            let Some(message) = message else {
+                restore_unreadable(conn, rewind, id, now, sequence)?;
+                continue;
+            };
             upsert_message(conn, thread_id, message, *ordinal, sequence)?;
             insert_attachments(conn, thread_id, message, sequence, true)?;
         }

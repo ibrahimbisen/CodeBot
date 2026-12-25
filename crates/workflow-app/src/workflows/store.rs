@@ -12,6 +12,7 @@ use super::text::text;
 use crate::db::{optional_string, required_number, required_string};
 use crate::fail::{Failure, Outcome, message_reference};
 use crate::js;
+use codebot_db::line_json::parse_stored;
 use codebot_db::store::CodeBotDb;
 use codebot_workflows::answers::js_number_value;
 use codebot_workflows::schedule::{Schedule, js_number, next_valid_occurrence, to_iso};
@@ -96,7 +97,7 @@ fn number_or_nan(n: f64) -> Value {
 /// `readJson(text, valid)`.
 fn read_json(text: Option<&Value>, valid: impl Fn(&Value) -> bool) -> Value {
     let Some(source) = text.and_then(Value::as_str) else { return Value::Null };
-    match serde_json::from_str::<Value>(source) {
+    match parse_stored(source) {
         Ok(value) if valid(&value) => codebot_workflows::answers::js_normalize(value),
         _ => Value::Null,
     }
@@ -246,15 +247,15 @@ fn to_version(row: &Value) -> Outcome<Value> {
 
 /// `storedGraph`.
 fn stored_graph(source: &str) -> Outcome<Value> {
-    match serde_json::from_str::<Value>(source) {
+    match parse_stored(source) {
         Ok(graph) if is_workflow_graph(&graph) => Ok(codebot_workflows::answers::js_normalize(graph)),
         Ok(_) => Err(Failure::text("The stored workflow graph is invalid.")),
-        Err(error) => Err(Failure::text(json_syntax_text(source, &error))),
+        Err(_) => Err(Failure::text(json_syntax_text(source))),
     }
 }
 
 /// The text of the `SyntaxError` of `JSON.parse` (V8). Only a damaged database row gives it.
-fn json_syntax_text(source: &str, _error: &serde_json::Error) -> String {
+fn json_syntax_text(source: &str) -> String {
     if source.trim().is_empty() {
         return "Unexpected end of JSON input".to_owned();
     }
@@ -530,8 +531,7 @@ impl<'a> Store<'a> {
         let mut due = Vec::new();
         for row in self.rows("dueTriggers", &json!({ "now": to_iso(now_ms) }))? {
             let source = optional_string(&row, "schedule_json")?.unwrap_or_else(|| "null".to_owned());
-            let schedule: Value =
-                serde_json::from_str(&source).map_err(|error| Failure::text(json_syntax_text(&source, &error)))?;
+            let schedule = parse_stored(&source).unwrap_or_default();
             if !is_routine_schedule(&schedule) {
                 continue;
             }

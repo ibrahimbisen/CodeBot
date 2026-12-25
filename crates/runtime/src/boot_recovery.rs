@@ -192,51 +192,14 @@ impl BootRecovery {
         }
         let running = call(ports, "store.database.readRunningTurnIds", &[])?;
         for agent in self.threads(ports)? {
-            let Some(thread_id) = some_text(gs(&agent, "threadId")).map(str::to_string) else { continue };
-            let agent_id = gs(&agent, "id").unwrap_or("").to_string();
-            let runtime = call(ports, "store.database.readConversationRuntime", &[json!(agent_id), json!(thread_id)])?;
-            let turn_id = some_text(gs(&runtime, "activeTurnId")).map(str::to_string);
-            let stale = ga(&running, &thread_id).iter().filter(|t| t.as_str() != turn_id.as_deref()).count();
-            let rows = call(ports, "store.database.readConversationRecoveryMessages", &[json!(agent_id), json!(thread_id), opt(turn_id.as_deref())])?;
-            let mut changed_messages: Vec<Value> = Vec::new();
-            for message in rows.as_array().map(Vec::as_slice).unwrap_or(&[]) {
-                let mut changed = message.clone();
-                let question = gr(&changed, "questionPrompt");
-                if question.is_some_and(|q| q.get("resolution").is_some_and(Value::is_null)) {
-                    if let Some(prompt) = changed.get_mut("questionPrompt") {
-                        set(prompt, "resolution", json!({ "status": "expired" }));
-                    }
-                    if gs(gr(gr(&changed, "uiBlock").unwrap_or(&Value::Null), "state").unwrap_or(&Value::Null), "status") == Some("pending")
-                        && let Some(block) = changed.get_mut("uiBlock") {
-                            set(block, "state", json!({ "status": "expired" }));
-                        }
+            let Some(thread_id) = some_text(gs(&agent, "threadId")) else { continue };
+            let agent_id = gs(&agent, "id").unwrap_or("");
+            match recover_thread(ports, agent_id, thread_id, &running, now) {
+                Err(TurnError::Port(message)) => {
+                    call(ports, "hooks.emitError", &[json!("turn_recovery_failed"), json!({ "$error": message }), json!(agent_id)])?;
                 }
-                if turn_id.is_some() && gs(&changed, "turnId") == turn_id.as_deref() && gs(&changed, "status") == Some("streaming") {
-                    set(&mut changed, "status", json!("interrupted"));
-                    mark_incomplete_media_generation(&mut changed, "interrupted");
-                }
-                let stopped = match changed.get_mut("subagents").and_then(Value::as_array_mut) {
-                    Some(subagents) => stop_running_subagents(Some(subagents), &iso(now), true, &[]),
-                    None => false,
-                };
-                let expired = gs(gr(gr(&changed, "questionPrompt").unwrap_or(&Value::Null), "resolution").unwrap_or(&Value::Null), "status") == Some("expired");
-                if stopped || expired || gs(&changed, "status") == Some("interrupted") {
-                    changed_messages.push(changed);
-                }
+                result => result?,
             }
-            if turn_id.is_none() && changed_messages.is_empty() && stale == 0 {
-                continue;
-            }
-            let revision = call(
-                ports,
-                "store.database.persistConversationChanges",
-                &[json!({ "agentId": agent_id, "threadId": thread_id, "activeTurnId": null, "changedMessages": changed_messages, "eventType": "turn.interrupted-by-restart", "detail": { "turnId": opt(turn_id.as_deref()) } })],
-            )?;
-            let mut snapshot = call(ports, "conversation.ensureSnapshot", &[json!(agent_id), json!(thread_id)])?;
-            replace_changed(&mut snapshot, &changed_messages);
-            set(&mut snapshot, "activeTurnId", Value::Null);
-            set(&mut snapshot, "revision", revision);
-            call(ports, "conversation.setSnapshot", &[json!(agent_id), snapshot])?;
         }
         Ok(())
     }
@@ -531,6 +494,54 @@ impl BootRecovery {
     }
 }
 
+/// Closes the turn of one chat that the database still shows active. An error stays in this chat: the others go on.
+fn recover_thread(ports: &mut dyn TurnPorts, agent_id: &str, thread_id: &str, running: &Value, now: i64) -> Res<()> {
+    let runtime = call(ports, "store.database.readConversationRuntime", &[json!(agent_id), json!(thread_id)])?;
+    let turn_id = some_text(gs(&runtime, "activeTurnId")).map(str::to_string);
+    let stale = ga(running, thread_id).iter().filter(|t| t.as_str() != turn_id.as_deref()).count();
+    let rows = call(ports, "store.database.readConversationRecoveryMessages", &[json!(agent_id), json!(thread_id), opt(turn_id.as_deref())])?;
+    let mut changed_messages: Vec<Value> = Vec::new();
+    for message in rows.as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        let mut changed = message.clone();
+        let question = gr(&changed, "questionPrompt");
+        if question.is_some_and(|q| q.get("resolution").is_some_and(Value::is_null)) {
+            if let Some(prompt) = changed.get_mut("questionPrompt") {
+                set(prompt, "resolution", json!({ "status": "expired" }));
+            }
+            if gs(gr(gr(&changed, "uiBlock").unwrap_or(&Value::Null), "state").unwrap_or(&Value::Null), "status") == Some("pending")
+                && let Some(block) = changed.get_mut("uiBlock") {
+                    set(block, "state", json!({ "status": "expired" }));
+                }
+        }
+        if turn_id.is_some() && gs(&changed, "turnId") == turn_id.as_deref() && gs(&changed, "status") == Some("streaming") {
+            set(&mut changed, "status", json!("interrupted"));
+            mark_incomplete_media_generation(&mut changed, "interrupted");
+        }
+        let stopped = match changed.get_mut("subagents").and_then(Value::as_array_mut) {
+            Some(subagents) => stop_running_subagents(Some(subagents), &iso(now), true, &[]),
+            None => false,
+        };
+        let expired = gs(gr(gr(&changed, "questionPrompt").unwrap_or(&Value::Null), "resolution").unwrap_or(&Value::Null), "status") == Some("expired");
+        if stopped || expired || gs(&changed, "status") == Some("interrupted") {
+            changed_messages.push(changed);
+        }
+    }
+    if turn_id.is_none() && changed_messages.is_empty() && stale == 0 {
+        return Ok(());
+    }
+    let revision = call(
+        ports,
+        "store.database.persistConversationChanges",
+        &[json!({ "agentId": agent_id, "threadId": thread_id, "activeTurnId": null, "changedMessages": changed_messages, "eventType": "turn.interrupted-by-restart", "detail": { "turnId": opt(turn_id.as_deref()) } })],
+    )?;
+    let mut snapshot = call(ports, "conversation.ensureSnapshot", &[json!(agent_id), json!(thread_id)])?;
+    replace_changed(&mut snapshot, &changed_messages);
+    set(&mut snapshot, "activeTurnId", Value::Null);
+    set(&mut snapshot, "revision", revision);
+    call(ports, "conversation.setSnapshot", &[json!(agent_id), snapshot])?;
+    Ok(())
+}
+
 /// `${delivery.recipientAgentId}\0${laneIdForDelivery(delivery.id) ?? ""}`.
 fn lane_of(ports: &mut dyn TurnPorts, delivery: &Value) -> Res<String> {
     let lane = call(ports, "mailbox.laneIdForDelivery", &[json!(gs(delivery, "id").unwrap_or(""))])?;
@@ -559,6 +570,42 @@ mod tests {
         assert_eq!(ids, ["b", "a"]);
         assert!(remove(&mut ids, "b"));
         assert!(!remove(&mut ids, "b"));
+    }
+
+    #[derive(Default)]
+    struct BrokenChat {
+        written: Vec<Value>,
+        errors: Vec<Value>,
+    }
+
+    impl TurnPorts for BrokenChat {
+        fn call(&mut self, name: &str, args: &[Value]) -> crate::turn_lifecycle::PortResult {
+            Ok(match name {
+                "store.list" => json!([{ "id": "a1", "threadId": "t1" }, { "id": "a2", "threadId": "t2" }]),
+                "store.database.readConversationRuntime" if args[0] == "a1" => return Err(PortError("broken".into())),
+                "store.database.readConversationRuntime" => json!({ "activeTurnId": "turn" }),
+                "store.database.persistConversationChanges" => {
+                    self.written.push(args[0]["threadId"].clone());
+                    json!(1)
+                }
+                "conversation.ensureSnapshot" => json!({ "messages": [] }),
+                "hooks.emitError" => {
+                    self.errors.push(json!(args));
+                    Value::Null
+                }
+                _ => Value::Null,
+            })
+        }
+
+        fn put_snapshot(&mut self, _agent_id: &str, _thread_id: &str, _snapshot: &Value) {}
+    }
+
+    #[test]
+    fn a_chat_that_cannot_be_read_does_not_stop_the_others() {
+        let mut ports = BrokenChat::default();
+        BootRecovery::new().recover_persisted_turns(&mut ports, 0).unwrap();
+        assert_eq!(ports.written, [json!("t2")]);
+        assert_eq!(ports.errors, [json!(["turn_recovery_failed", { "$error": "broken" }, "a1"])]);
     }
 
     #[test]

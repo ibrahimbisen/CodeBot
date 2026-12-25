@@ -12,6 +12,7 @@ import {
   isContextResetMarker,
   isNoAnswerNotice,
   isPlanContinuationMarker,
+  isUnreadableMessageLine,
   isVaultChangeMarker,
   marketplaceSuggestionEvent,
   mcpSignInEvent,
@@ -427,6 +428,8 @@ function chatActionMarker(
   if (isPlanContinuationMarker(message))
     return { kind: "plan-continuation", text: message.text, timestamp: message.createdAt };
   if (isNoAnswerNotice(message)) return { kind: "no-answer", text: message.text, timestamp: message.createdAt };
+  if (isUnreadableMessageLine(message))
+    return { kind: "unavailable", label: currentText().t("app.message.unreadable"), timestamp: message.createdAt };
   const signInProvider = signInFailureProvider(message);
   if (signInProvider)
     return { kind: "sign-in-failure", provider: signInProvider, text: message.text, timestamp: message.createdAt };

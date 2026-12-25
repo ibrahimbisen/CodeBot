@@ -59,12 +59,14 @@ impl CliLookup for FakeLookup {
     }
 }
 
+/// The ids of the provider stay unique over all hosts of a test, as those of a real provider.
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
 struct FakeCodex {
     provider: String,
     sender: mpsc::UnboundedSender<RuntimeEvent>,
     receiver: Mutex<Option<mpsc::UnboundedReceiver<RuntimeEvent>>>,
     running: AtomicBool,
-    counter: AtomicU64,
     prompts: Prompts,
     started: Arc<Mutex<Vec<String>>>,
 }
@@ -82,9 +84,10 @@ impl FakeCodex {
             if hang {
                 return;
             }
-            let item = |text: &str| json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": "msg_1", "text": text } });
+            let id = format!("msg_{turn}");
+            let item = |text: &str| json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": id, "text": text } });
             note("item/started", item(""));
-            note("item/agentMessage/delta", json!({ "threadId": thread, "turnId": turn, "itemId": "msg_1", "delta": "hello" }));
+            note("item/agentMessage/delta", json!({ "threadId": thread, "turnId": turn, "itemId": id, "delta": "hello" }));
             note("item/completed", item("hello"));
             note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "completed" } }));
         });
@@ -107,7 +110,7 @@ impl RuntimeClient for FakeCodex {
         Ok(())
     }
     async fn request(&self, method: &str, params: Value, _timeout: Option<Duration>) -> Result<Value, ClientFailure> {
-        let next = || self.counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let next = || NEXT_ID.fetch_add(1, Ordering::SeqCst);
         Ok(match method {
             "initialize" => json!({ "userAgent": "fake-codex/0" }),
             "account/read" => json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } }),
@@ -170,7 +173,6 @@ impl ClientFactory for FakeFactory {
             sender,
             receiver: Mutex::new(Some(receiver)),
             running: AtomicBool::new(false),
-            counter: AtomicU64::new(0),
             prompts: Arc::clone(&self.prompts),
             started: Arc::default(),
         }))

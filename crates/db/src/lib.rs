@@ -48,6 +48,7 @@ pub mod thread_misc;
 pub mod thread_replay;
 pub mod thread_rewinds;
 pub mod threads;
+pub mod unreadable_messages;
 pub mod usage;
 pub mod validators;
 pub mod webhook_routes;
