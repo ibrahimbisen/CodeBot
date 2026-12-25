@@ -226,6 +226,8 @@
 - In the settings of the web app, the scenes for "Backdrop" stand next to each other. Before, they were one tall column.
 - In a narrow list of files, the name of the chat becomes shorter first, so that the agent and the date stay complete.
 - In a narrow chat, the lines about ended requests and about a chat that could not be made shorter are complete.
+- "What's new" and the Help menu show the news up to this version. Before, the newest entry was version 0.79.0. The news
+  now come with each release.
 
 ### Removed
 
