@@ -40,12 +40,14 @@ describe("players on Linux", () => {
 
   it("play a copy, and the renderer reads the address of the app", async () => {
     const byProperty = document.createElement("audio");
+    byProperty.preload = "none";
     byProperty.src = FILE;
     const byAttribute = document.createElement("video");
     byAttribute.setAttribute("src", FILE);
     await byProperty.play();
     await byAttribute.play();
     expect(played).toEqual(["blob:copy-1", "blob:copy-2"]);
+    expect(byProperty.getAttribute("preload")).toBe("metadata");
     for (const player of [byProperty, byAttribute]) {
       expect([player.src, player.getAttribute("src")]).toEqual([FILE, FILE]);
       player.src = "https://example.com/a.mp3";

@@ -56,8 +56,10 @@ export function installPlayerCopies(page: Page = window): void {
     file.waiting = copyOf(page, address).then((url) => {
       file.copy.url = url;
       file.waiting = undefined;
-      if (files.get(player) === file) setAttribute.call(player, "src", url ?? address);
-      else free(file.copy);
+      if (files.get(player) !== file) return free(file.copy);
+      // Without the length WebKitGTK shows a player that waits as one that loads. The file is in the memory already.
+      if (url && getAttribute.call(player, "preload") === "none") setAttribute.call(player, "preload", "metadata");
+      setAttribute.call(player, "src", url ?? address);
     });
   };
   for (const name of ["src", "currentSrc"]) {
