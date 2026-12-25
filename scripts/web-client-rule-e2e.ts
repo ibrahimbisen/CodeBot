@@ -6,10 +6,13 @@
 //   bun scripts/web-client-rule-e2e.ts --site    also the built site: its real headers, the sign-in page, and the way from
 //                                                the first page to the web client (`.github/workflows/web-client-rule.yml`
 //                                                shows the build)
+//
+// WebKit gets a profile on the disk: without one it saves no file in its database, so no page can go behind the chat.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import solidPlugin from "@solidjs/vite-plugin";
@@ -34,8 +37,9 @@ const { values: options } = parseArgs({
   },
 });
 const BROWSERS: Record<string, BrowserType> = { chromium, firefox, webkit };
-const engine = BROWSERS[options.browser];
-if (!engine) throw new Error("--browser takes chromium, firefox or webkit.");
+const asked = BROWSERS[options.browser];
+if (!asked) throw new Error("--browser takes chromium, firefox or webkit.");
+const engine: BrowserType = asked;
 
 const ROOT = resolve(import.meta.dirname, "..");
 const NAME = `web-client-rule-${options.browser}`;
@@ -190,7 +194,11 @@ const browser = await engine.launch({
 });
 
 async function openPage(address: string): Promise<Page> {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: "en-US" });
+  const look = { viewport: { width: 1280, height: 860 }, locale: "en-US" };
+  const context =
+    options.browser === "webkit"
+      ? await engine.launchPersistentContext(mkdtempSync(join(tmpdir(), `${NAME}-`)), { headless: true, ...look })
+      : await browser.newContext(look);
   const page = await context.newPage();
   await page.addInitScript(WATCH);
   await page.goto(`${origin}${address}`);

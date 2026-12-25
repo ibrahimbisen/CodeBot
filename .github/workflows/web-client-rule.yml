@@ -63,5 +63,6 @@ jobs:
           path: |
             .codebot-build/web-client-rule-*/*.png
             .codebot-build/web-client-rule-*/report.json
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 5
