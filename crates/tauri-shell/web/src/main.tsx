@@ -18,6 +18,7 @@ import { handOverFirst } from "./mock-handover";
 import { overlayGroups, useOverlayGroups } from "./overlays/groups";
 import { isOverlaySurface, startOverlaySurface } from "./overlays/surface";
 import { installPageRule } from "./page-rule";
+import { installPlayerCopies } from "./player-copies";
 import { webviewLabel } from "./tauri-global";
 import { useVelmGroup, velmGroup } from "./velm-group";
 import { markWebKitEngine } from "./webkit-engine";
@@ -27,9 +28,11 @@ import { installWindowControls } from "./window-controls";
 import { installWindowDrag } from "./window-drag";
 
 // requestIdleCallback is guarded in the renderer now (completion-sound.ts), so no polyfill here.
-// First: what the page rule needs, and the Windows form of the picture and file addresses, before any element exists.
+// First: what the page rule needs, and what Windows and Linux need for the picture and file addresses, before any element
+// exists.
 installPageRule();
 installAppSchemes();
+installPlayerCopies();
 markWebKitEngine();
 installImeKeyNormalization();
 installWindowDrag();
