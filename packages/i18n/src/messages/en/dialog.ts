@@ -31,6 +31,7 @@ export const messages = defineMessages("dialog", {
   "dialog.filter.workflow": "CodeBot workflow files",
   "dialog.chooseExternalLinkApp": "Choose a browser",
   "dialog.filter.applications": "Applications",
+  "dialog.saveFile": "Save file",
   "dialog.saveVelmExport": "Save the Velm export",
   "dialog.filter.pngImage": "PNG image",
   "dialog.filter.pdfDocument": "PDF document",

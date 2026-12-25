@@ -401,7 +401,7 @@ mod tests {
         }
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[tokio::test]
     async fn the_agents_know_the_owner_of_the_server() {
         let (context, _folder) = crate::channels::host::capability_guard::test_context();
         let agents = host(&context);

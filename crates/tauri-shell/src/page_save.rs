@@ -58,6 +58,7 @@ mod tests {
     fn the_title_matches_the_english_catalog() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/i18n/src/messages/en/dialog.ts");
         let catalog = std::fs::read_to_string(path).unwrap();
-        assert!(catalog.contains(&format!("\"dialog.saveFile\": \"{TITLE}\"")), "dialog.saveFile changed");
+        let key = "dialog.saveFile";
+        assert!(catalog.contains(&format!("\"{key}\": \"{TITLE}\"")), "{key} changed");
     }
 }
