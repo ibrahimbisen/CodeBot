@@ -140,6 +140,7 @@ export function ConversationComposer() {
     previewAttachment,
     openExternalMessageUrl,
     sendMessageAgain,
+    takeBackRewindDraft,
     props,
     quoteRequest,
     openQuote,
@@ -580,7 +581,40 @@ export function ConversationComposer() {
       </>
     );
   };
+  const goBackAction = () => {
+    const rewind = props.rewind;
+    const message = channel ? null : rewind?.failedMessage();
+    if (!rewind || !message) return undefined;
+    return (
+      <Button variant="outline" size="sm" type="button" onClick={() => rewind.ask(message)}>
+        {t("composer.rewind.goBack")}
+      </Button>
+    );
+  };
   const errorBannerAction = () => {
+    const action = errorRemedyAction();
+    const goBack = goBackAction();
+    if (!action) return goBack;
+    return (
+      <>
+        {action}
+        {goBack}
+      </>
+    );
+  };
+  const [undoingRewind, setUndoingRewind] = createSignal(false);
+  const undoRewind = async () => {
+    setUndoingRewind(true);
+    try {
+      await props.rewind?.runUndo();
+      takeBackRewindDraft();
+    } catch (error) {
+      toast.error(errorMessage(error, t("error.backend.chatRewindUndoEnded")));
+    } finally {
+      setUndoingRewind(false);
+    }
+  };
+  const errorRemedyAction = () => {
     const folderAction = folderAccessAction();
     if (folderAction) return folderAction;
     const updateKey = updateOpenCodeKey();
@@ -1012,6 +1046,26 @@ export function ConversationComposer() {
                     onClick={() => void cancelQueuedMessageEdit()}
                   >
                     {t("composer.queueEdit.cancel")}
+                  </Button>
+                }
+              />
+            )}
+          </ComposerStackCard>
+          <ComposerStackCard when={channel ? null : props.rewind?.undo()}>
+            {(undo) => (
+              <ComposerNotice
+                tone="info"
+                body={t("composer.rewind.undoBody", { count: undo().messageCount })}
+                action={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    loading={undoingRewind()}
+                    loadingLabel={t("composer.rewind.undoPending")}
+                    onClick={() => void undoRewind()}
+                  >
+                    {t("composer.rewind.undo")}
                   </Button>
                 }
               />

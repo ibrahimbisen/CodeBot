@@ -88,6 +88,7 @@ pub mod project_scripts;
 pub mod providers;
 pub mod reads;
 pub mod channel_routines;
+pub mod rewind;
 pub mod routine_crud;
 pub mod routine_flows;
 pub mod routines;

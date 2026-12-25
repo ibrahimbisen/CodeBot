@@ -82,6 +82,12 @@ impl TeamAgentApi for Chat {
             "agent:hidden:list" => json!({ "agents": [{ "agentId": "a1", "hiddenAt": "2026-12-15T00:00:00.000Z" }] }),
             "agent:ask-side-question" => json!("The answer."),
             "agent:checker:list" | "agent:checker:start" | "agent:checker:control" => json!({ "checkers": [] }),
+            "agent:read-chat-rewind" => json!({ "offer": null, "undo": null }),
+            "agent:rewind-chat" => json!({ "rewindId": "r1", "messageCount": 3 }),
+            "agent:undo-chat-rewind" => {
+                let ended = codebot_host::texts::text("error.backend.chatRewindUndoEnded");
+                return Box::pin(async move { Err(ServiceFailure::Failed(ended)) });
+            }
             "agent:set-message-pinned" => json!({ "agentId": "a1", "pins": [] }),
             "agent:list-waits" => json!({ "agentId": "a1", "waits": [{ "id": "w1", "agentId": "a1", "note": "", "requestMessageId": "m1", "requestText": "x".repeat(3_000), "routineId": null, "createdAt": "2026-01-01T00:00:00Z", "wokenAt": null, "wakeDeliveryId": null }] }),
             _ => Value::Null,
@@ -254,6 +260,62 @@ async fn a_checker_of_another_computer_needs_the_right_to_message_the_agent() {
             assert_eq!(channels, ["agent:checker:start", "agent:checker:control", "agent:checker:list"]);
         } else {
             assert!(channels.is_empty(), "{channels:?}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_computer_goes_back_in_a_chat_with_the_right_to_message_the_agent() {
+    for (level, wanted) in [("view", 403), ("chat", 200), ("manage", 200)] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut store = TeamStore::open(folder.path().join("codebot-team-server-v2.json"));
+        store.initialize().expect("initialize");
+        store.configure("Test Server", OWNER, PASSWORD).expect("configure");
+        let api = LoopbackTeamApi::new(
+            SharedTeamStore::new(store),
+            Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
+            Arc::new(NoBrowser),
+            None,
+            None,
+        );
+        let chat = Arc::new(Chat::default());
+        let installed = Arc::clone(&chat);
+        api.install_routes(move |routes| {
+            routes.set_agents(Arc::new(Agents(Some(level))));
+            routes.set_chat_agents(installed);
+        });
+        let port = api.start().await.expect("start").expect("a port");
+        let login = json!({ "username": OWNER, "password": PASSWORD }).to_string();
+        let base = [("CodeBot-Protocol-Version", "10"), ("CodeBot-App-Version", "1.2.3")];
+        let (status, body) = send(port, "POST", "/v1/auth/login", &base, Some(&login)).await;
+        assert_eq!(status, 200, "{body}");
+        let token: Value = serde_json::from_str(&body).unwrap();
+        let bearer = format!("Bearer {}", token["sessionToken"].as_str().unwrap());
+        let headers = [
+            ("CodeBot-Protocol-Version", "10"),
+            ("CodeBot-App-Version", "1.2.3"),
+            ("CodeBot-Capabilities", "chat-rewind-v1"),
+            ("Authorization", bearer.as_str()),
+        ];
+        let read = json!({ "agentId": "a1", "messageId": "m1" }).to_string();
+        let undo = json!({ "agentId": "a1", "rewindId": "r1" }).to_string();
+        let ended = if wanted == 200 { 409 } else { wanted };
+        for (path, input, wanted) in
+            [("/v1/chat-rewind/read", &read, wanted), ("/v1/chat-rewind/run", &read, wanted), ("/v1/chat-rewind/undo", &undo, ended)]
+        {
+            let (status, body) = send(port, "POST", path, &headers, Some(input)).await;
+            assert_eq!(status, wanted, "{level} {path} {body}");
+        }
+        let older = [headers[0], headers[1], headers[3]];
+        let (status, _) = send(port, "POST", "/v1/chat-rewind/run", &older, Some(&read)).await;
+        assert_eq!(status, 400);
+        let calls = chat.calls.lock().unwrap().clone();
+        if wanted == 200 {
+            let channels: Vec<&str> = calls.iter().map(|(channel, _)| channel.as_str()).collect();
+            assert_eq!(channels, ["agent:read-chat-rewind", "agent:rewind-chat", "agent:undo-chat-rewind"]);
+            assert_eq!(calls[1].1, json!({ "agentId": "a1", "messageId": "m1", "rewindAny": level == "manage" }));
+        } else {
+            assert!(calls.is_empty(), "{calls:?}");
         }
     }
 }

@@ -57,6 +57,9 @@ pub const AGENT_ROUTED: &[&str] = &[
     "agent:clear-context",
     "agent:delete-history",
     "agent:delete-conversation-message",
+    "agent:read-chat-rewind",
+    "agent:rewind-chat",
+    "agent:undo-chat-rewind",
     "agent:acknowledge-failed-turn",
     "agent:delete",
     "agent:list-pinned-messages",
@@ -1236,6 +1239,35 @@ mod tests {
         let expected: Vec<(Value, Value)> =
             asked.iter().zip(&paths).map(|((_, payload), path)| (json!(path), payload.clone())).collect();
         assert_eq!(sent, expected);
+    }
+
+    #[test]
+    fn going_back_in_a_chat_reaches_the_joined_computer() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let state = json!({ "offer": { "laterMessages": 2, "stoppingHelpers": 0, "working": false, "pausesWork": false }, "undo": null });
+        let done = json!({ "rewindId": "r1", "messageCount": 3 });
+        let remote = json!({
+            "servers": [{ "id": "team", "capabilities": ["chat-rewind-v1"] }, { "id": "old", "capabilities": [] }],
+            "answers": { "/v1/chat-rewind/read": state.clone(), "/v1/chat-rewind/run": done.clone(), "/v1/chat-rewind/undo": {} },
+        });
+        let services = AppServices::not_ready();
+        services.install_servers(Arc::new(MemoryServers { remote, calls: Arc::clone(&calls) }));
+        let ask = |channel: &str, server: &str, payload: &Value| {
+            answer(&services, channel, &json!({ "serverId": server, "payload": payload })).expect("a remote branch")
+        };
+        let place = json!({ "agentId": "a1", "messageId": "m1" });
+        let undo = json!({ "agentId": "a1", "rewindId": "r1" });
+        let good = |channel: &str, payload: &Value| ask(channel, "team", payload).unwrap_or_else(|failure| panic!("{}", failure.message));
+        assert_eq!(good("agent:read-chat-rewind", &place), state);
+        assert_eq!(good("agent:rewind-chat", &place), done);
+        assert_eq!(good("agent:undo-chat-rewind", &undo), Value::Null);
+        let sent: Vec<Value> = calls.lock().unwrap().iter().map(|call| call["request"][2]["body"].clone()).collect();
+        assert_eq!(sent, [place.clone(), place.clone(), undo.clone()]);
+        let older = ask("agent:read-chat-rewind", "old", &place).unwrap_or_else(|failure| panic!("{}", failure.message));
+        assert_eq!(older, json!({ "offer": null, "undo": null }));
+        assert!(ask("agent:rewind-chat", "old", &place).is_err());
+        assert!(ask("agent:undo-chat-rewind", "old", &undo).is_err());
+        assert_eq!(calls.lock().unwrap().len(), 3);
     }
 
     #[test]

@@ -416,6 +416,7 @@ pub(crate) fn begin_turn(em: &Emitter, rt: &mut Runtime, turn_id: &str, unprompt
     rt.next_turn_id = None;
     rt.awaits_result_turn = false;
     rt.unreported_tasks.clear();
+    rt.unread_results.clear();
     rt.plan.start_turn();
     let mut params = json!({"threadId": rt.id, "turn": {"id": turn_id, "status": "inProgress"}});
     if unprompted {
@@ -1013,6 +1014,10 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
             cache_ttls.insert(rt.id.clone(), ttl);
         }
     }
+    super::rewind::keep_unread_result(rt, message);
+    if super::rewind::detached_message(inner, rt, message) {
+        return;
+    }
     if kind == "system" && subtype == Some("init") {
         let refetch = rt.slash_commands.fold_init_message(message);
         publish_slash_commands(em, rt);
@@ -1114,6 +1119,7 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
             rt.awaits_result_turn = true;
             rt.idle_since = 0;
         }
+        super::rewind::close_when_done(inner, rt);
         return;
     }
     if kind == "system"

@@ -4,7 +4,7 @@
 //! session (`#hasCurrentSessionTools`, `hasCurrentTools`, the tool manifests).
 use super::ctx::{Client, Res, arr, as_failure, effect, error_of, failure, get_record, get_string, gs, is_defect, js_json, missing_file, same_client, sync, text_of, truthy};
 use super::decode::{decode_record_response, decode_thread_response, decode_turn_response};
-use super::handoff_history::{append_routine_digest, read_handoff_history, render_routine_handoff};
+use super::handoff_history::{append_digest, routine_digest, read_handoff_history, render_routine_handoff};
 use super::params::{session_name, session_name_prefix};
 use super::{PortDatabase, ThreadLifecycle};
 use crate::provider_errors::{is_archived_thread_error, is_missing_provider_session_error};
@@ -179,7 +179,8 @@ impl ThreadLifecycle {
         let mcp_set = self.mcp_set_fingerprint(ports, &start.mcp_servers, &start.tool_runtimes)?;
         let mut params = start.params.clone();
         params.insert("ephemeral".into(), json!(false));
-        let response = decode_thread_response(&request(ports, client, "thread/start", Value::Object(params))?)?;
+        let rewinds = self.pending_rewinds.contains_key(public);
+        let started = self.start_or_fork(ports, client, public, params)?;
         let sessions = sync(ports, "store.database.listProviderSessions", &[json!(public)])?;
         let sessions = arr(&sessions);
         let start_reason = match reason {
@@ -191,7 +192,7 @@ impl ThreadLifecycle {
             },
         };
         let replaced = if start_reason == "missing-session" { None } else { sessions.iter().rev().find(|one| gs(one, "provider") == Some(client.provider.as_str())).cloned() };
-        let external = text_of(response["thread"].get("id"));
+        let external = text_of(started.thread.get("id"));
         let agent = &start.agent;
         let prepared = (|| -> Res<()> {
             if client.provider == "codex" {
@@ -201,7 +202,8 @@ impl ThreadLifecycle {
             } else if client.has("mcpToolsFixedAtStart") && truthy(Some(&sync(ports, "client.mcpToolsFixedAtStart", &[client.arg(), json!(external)])?)) {
                 self.write_tool_manifest(ports, &external, &mcp_set, &json!([]))?;
             }
-            let handoff = self.build_provider_handoff(ports, redactor, &text_of(agent.get("id")), public).map_err(as_failure)?;
+            let handoff = if started.forked { None } else { self.build_provider_handoff(ports, redactor, &text_of(agent.get("id")), public).map_err(as_failure)? };
+            let handoff = self.rewind_handoff_of(public, handoff, started.forked);
             if let Some(handoff) = handoff.filter(|h| !h.is_empty()) {
                 effect(ports, "fs.mkdir", &[json!(self.handoff_directory()), json!({ "recursive": true, "mode": 0o700 })])?;
                 effect(ports, "fs.writeFile", &[json!(self.handoff_path(&external)), json!(handoff), json!({ "mode": 0o600 })])?;
@@ -243,6 +245,9 @@ impl ThreadLifecycle {
         sync(ports, "conversation.bindThread", &[json!(external), agent_id.clone(), json!(public)])?;
         sync(ports, "conversation.markThreadLoaded", &[json!(external), client.arg()])?;
         sync(ports, "conversation.ensureSnapshot", &[agent_id, json!(public)])?;
+        if rewinds {
+            self.finish_rewind(ports, public)?;
+        }
         self.name_session(ports, client, &external, agent, None)?;
         self.retry_archives(ports, client)?;
         if let Some(replaced) = replaced {
@@ -344,9 +349,14 @@ impl ThreadLifecycle {
     fn add_routine_digest_to(&mut self, ports: &mut dyn TurnPorts, redactor: &Redactor, thread_id: &str, provider: &Value, routine_name: &str, answer: &str) -> Res<()> {
         let session = sync(ports, "store.database.activeProviderSession", &[json!(thread_id), provider.clone()])?;
         if !truthy(Some(&session)) {
+            self.keep_digest(thread_id, &routine_digest(redactor, routine_name, answer));
             return Ok(());
         }
         let id = text_of(session.get("externalSessionId"));
+        self.change_handoff(ports, id, |existing| append_digest(existing, routine_digest(redactor, routine_name, answer)))
+    }
+
+    pub(super) fn change_handoff(&mut self, ports: &mut dyn TurnPorts, id: String, change: impl FnOnce(Option<&str>) -> String) -> Res<()> {
         let mut existing = self.pending_handoffs.get(&id).cloned();
         if existing.is_none() {
             match effect(ports, "fs.readFile", &[json!(self.handoff_path(&id)), json!("utf8")]) {
@@ -355,7 +365,7 @@ impl ThreadLifecycle {
                 Err(_) => {}
             }
         }
-        let handoff = append_routine_digest(redactor, existing.as_deref(), routine_name, answer);
+        let handoff = change(existing.as_deref());
         effect(ports, "fs.mkdir", &[json!(self.handoff_directory()), json!({ "recursive": true, "mode": 0o700 })])?;
         effect(ports, "fs.writeFile", &[json!(self.handoff_path(&id)), json!(handoff), json!({ "mode": 0o600 })])?;
         self.pending_handoffs.insert(id, handoff);
