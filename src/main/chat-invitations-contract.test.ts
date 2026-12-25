@@ -21,6 +21,7 @@ import {
 } from "@codebot/contracts/team-protocol/chat-invitations-v1";
 import { TEAM_CURRENT_CAPABILITIES } from "@codebot/contracts/team-protocol/current";
 import { optionalRouteCodec } from "@codebot/contracts/team-protocol/optional-routes";
+import { VISITING_AGENTS_CAPABILITY } from "@codebot/contracts/team-protocol/visiting-agents-v1";
 import { describe, expect, it } from "vitest";
 
 const person = {
@@ -232,7 +233,9 @@ describe("the Team API route", () => {
   const codec = optionalRouteCodec(CHAT_INVITATIONS_ROUTES.channel);
 
   it("is registered right before the visiting agents and is a new capability", () => {
-    expect(TEAM_CURRENT_CAPABILITIES.at(-2)).toBe(CHAT_INVITATIONS_CAPABILITY);
+    const at = TEAM_CURRENT_CAPABILITIES.indexOf(CHAT_INVITATIONS_CAPABILITY);
+    expect(at).toBeGreaterThan(-1);
+    expect(TEAM_CURRENT_CAPABILITIES[at + 1]).toBe(VISITING_AGENTS_CAPABILITY);
   });
 
   it("keeps the fields of the request and drops the others", () => {
