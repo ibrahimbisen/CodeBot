@@ -46,6 +46,7 @@ pub mod store;
 pub mod thread_messages;
 pub mod thread_misc;
 pub mod thread_replay;
+pub mod thread_rewinds;
 pub mod threads;
 pub mod usage;
 pub mod validators;

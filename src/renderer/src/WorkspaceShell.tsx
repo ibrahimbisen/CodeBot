@@ -30,7 +30,6 @@ import { serverHasStorage } from "./features/files/storage-usage";
 import { WorkspaceServerOnboarding } from "./features/onboarding/WorkspaceServerOnboarding";
 import { ProjectsLeftBar } from "./features/projects/ProjectsLeftBar";
 import { ProjectDialogsHost, ProjectsWorkspace } from "./features/projects/ProjectsWorkspace";
-import { useProjects } from "./features/projects/projects-context";
 import { useRemoteDesktop } from "./features/remote-desktop/remote-desktop-context";
 import { createRoutineTimezonePrompt, desktopRoutineZoneTargets } from "./features/schedule/routine-timezone-prompt";
 import { createRemoteSyncMarks } from "./features/servers/remote-sync-marks";
@@ -102,7 +101,6 @@ export function WorkspaceShell(props: {
   const windowAgentDock = () => agentDockPlacement() === "window" && activeServer() !== undefined;
   const { agentSetupOpen, serverOnboardingOpen, activeAgent, agentList, agentListSettled, openAgentSetup } =
     useAgents();
-  const projects = chatWindow ? undefined : useProjects();
   const agentThreadsForShortcuts = useAgentThreads();
   const startChatForActiveAgent = () => {
     const agent = activeAgent();
@@ -378,27 +376,6 @@ export function WorkspaceShell(props: {
       newChat: () => {
         if (!activeServer() || platform.landingPreview) return false;
         return startChatForActiveAgent();
-      },
-      switchProject: () => {
-        const list = projects?.visibleProjects() ?? [];
-        if (!projects || list.length < 2) return false;
-        const index = list.findIndex((entry) => entry.id === projects.state.activeProjectId);
-        const next = list[(index + 1) % list.length];
-        if (!next) return false;
-        projects.setActiveProject(next.id);
-        return true;
-      },
-      splitPanel: () => {
-        const dock = projects?.dock();
-        if (!dock || dock.panelCount() === 0) return false;
-        dock.split("right");
-        return true;
-      },
-      closePanel: () => {
-        const dock = projects?.dock();
-        if (!dock || dock.panelCount() === 0) return false;
-        dock.closeActive();
-        return true;
       },
       toggleTerminal: toggleCurrentTerminal,
       openCommandMenu: () => {

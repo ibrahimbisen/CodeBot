@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 /// The parameters of each method, in the order of the TS signature (the `held` callback of `releaseIdleSession` is the
 /// port `caller.held`, the decoder of `requestWithArchivedThreadRecovery` follows from the method).
 const SIGNATURES: &[(&str, &[&str])] = &[
+    ("addBackgroundResult", &["agent", "threadId", "text"]),
     ("addRoutineDigest", &["agent", "routineName", "answer", "routineThreadId"]),
     ("applyPendingRuntimeRefresh", &["agent", "startingDeliveryIds"]),
     ("approvalPolicy", &["agent"]),
@@ -29,6 +30,7 @@ const SIGNATURES: &[(&str, &[&str])] = &[
     ("endThreadContext", &["threadId"]),
     ("ensureThread", &["agent", "client", "executionThreadId"]),
     ("holdRuntimeRefresh", &["agentId", "sideThread", "handle"]),
+    ("leaveThreadContext", &["threadId"]),
     ("loadSessionForCompaction", &["agentId", "client", "externalThreadId"]),
     ("logRecovery", &["agentId", "provider", "outcome"]),
     ("mainContextBusy", &["agent"]),
@@ -50,6 +52,7 @@ const SIGNATURES: &[(&str, &[&str])] = &[
     ("runtimeRefreshPending", &["agentId"]),
     ("saveWorkSteps", &["session", "captured"]),
     ("setPendingHandoff", &["threadId", "handoff"]),
+    ("setPendingRewind", &["threadId", "rewind"]),
     ("startProviderThread", &["agent", "client", "publicThreadId", "reason"]),
     ("startRoutineThread", &["owner", "client", "routineThreadId", "shortPromptCache"]),
     ("threadParams", &["agent", "client", "externalThreadId"]),
@@ -129,6 +132,16 @@ impl ThreadLifecycle {
             return Err(failure("Error", &format!("threads.{method}: the parameters must be an object."), &[]));
         }
         match method {
+            "addBackgroundResult" => {
+                let (agent, thread_id, text) = (p.record("agent")?, p.string("threadId")?, p.string("text")?);
+                self.add_background_result(ports, redactor, agent, thread_id, text).map(|()| Value::Null)
+            }
+            "leaveThreadContext" => self.leave_thread_context(ports, p.string("threadId")?).map(|tasks| json!(tasks)),
+            "setPendingRewind" => {
+                let rewind = params.get("rewind").filter(|rewind| rewind.is_object()).cloned();
+                self.set_pending_rewind(p.string("threadId")?, rewind);
+                Ok(Value::Null)
+            }
             "addRoutineDigest" => {
                 let (agent, name, answer, routine) = (p.record("agent")?, p.string("routineName")?, p.string("answer")?, p.optional_string("routineThreadId")?);
                 self.add_routine_digest(ports, redactor, agent, name, answer, routine).map(|()| Value::Null)

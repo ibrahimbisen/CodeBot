@@ -9,6 +9,7 @@ import type {
 import type { BrowserHistoryEntry } from "@codebot/ui/features/browser/browser-suggestions";
 import { createEffect, onCleanup, snapshot } from "solid-js";
 import { serverSupportsCapability } from "../servers/server-capabilities";
+import { browserLiveTabId } from "./browser-live-tab";
 import type { BrowserPort } from "./browser-port";
 import { browserSessionHistory, canReopenBrowserTab } from "./browser-tab-session";
 
@@ -43,8 +44,10 @@ function browserWindowModel(source: BrowserWindowSource): BrowserWindowModel {
   const server = source.server();
   const tabs = source.tabs();
   const activeTabId = source.activeTabId() ?? null;
-  const remoteView = server?.kind === "remote" && serverSupportsCapability(server, "browser-view");
-  const hostedView = server?.kind === "local" && tabs.find((tab) => tab.id === activeTabId)?.hosted === true;
+  const liveViewTabId = browserLiveTabId(
+    server,
+    tabs.find((tab) => tab.id === activeTabId),
+  );
   return {
     tabs,
     activeTabId,
@@ -52,8 +55,10 @@ function browserWindowModel(source: BrowserWindowSource): BrowserWindowModel {
     history: browserSessionHistory(source.serverId()).filter(fitsWindowModel),
     canReopen: canReopenBrowserTab(source.serverId()),
     canCloseTabs: true,
-    liveViewTabId: remoteView || hostedView ? activeTabId : null,
-    liveViewClipboard: hostedView || serverSupportsCapability(server, "browser-view-clipboard"),
+    liveViewTabId,
+    liveViewClipboard:
+      (server?.kind === "local" && liveViewTabId !== null) ||
+      serverSupportsCapability(server, "browser-view-clipboard"),
     shortcuts: source.macShortcuts() ? "mac" : "pc",
   };
 }

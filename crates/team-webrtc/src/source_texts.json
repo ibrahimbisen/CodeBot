@@ -294,6 +294,7 @@
  "error.team.channelTaskCancelUnsupported": "Cancelling channel tasks is not supported by this connection.",
  "error.team.channelsUnsupported": "Channel chats are not supported by this connection.",
  "error.team.chatColorsUnsupported": "Chat colors are not supported by this connection.",
+ "error.team.chatRewindUnsupported": "This server cannot go back to an earlier message yet. Update CodeBot on the server.",
  "error.team.checkerUnsupported": "This server does not have the Checker yet. Update CodeBot on the server.",
  "error.team.claudeChromeUnsupported": "This connection does not support the Claude in Chrome switch.",
  "error.team.claudeCompactWindowUnsupported": "This connection does not support the Claude compaction size.",

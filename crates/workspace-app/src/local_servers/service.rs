@@ -127,7 +127,7 @@ pub trait LogPort: Send + Sync {
     /// `registerSecretValue(value)` of `@codebot/logging`: the app's process-wide redaction (the shell:
     /// `codebot_runtime::redaction::register_secret_value(value, false)`). Called with the server secret at each start
     /// and the machine token before it is published (`local-servers.ts:644`, `:587`).
-    fn register_secret(&self, _value: &str) {}
+    fn register_secret(&self, value: &str);
 }
 
 /// The trash, the ids, the secret and the clock of the dates.

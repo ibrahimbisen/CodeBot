@@ -157,6 +157,10 @@ pub trait TeamApi: Send + Sync {
     fn refresh_identity(&self) {}
     fn refresh_appearance(&self) {}
     fn agent_access_changed(&self) {}
+    /// `pathChanged(sessionId, lost)`: the link to the person of the session broke, or it works again.
+    fn session_path_changed(&self, _session_id: &str, _lost: bool) {}
+    /// `closeSession(sessionId)`: the session ended for good.
+    fn session_closed(&self, _session_id: &str) {}
     /// `api.setLocalTyping(agentId, typing)`; true when the presence changed.
     fn set_local_typing(&self, _agent_id: Option<String>, _typing: bool) -> bool {
         false

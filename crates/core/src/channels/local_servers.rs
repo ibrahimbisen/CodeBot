@@ -251,11 +251,21 @@ impl LogPort for Log {
             None => tracing::warn!("{message}"),
         }
     }
+    fn register_secret(&self, value: &str) {
+        codebot_runtime::redaction::register_secret_value(value, false);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_secret_of_a_server_stays_out_of_the_log() {
+        let secret = "fake-server-secret-9f2LkQ7vXw31";
+        Log.register_secret(secret);
+        assert!(!codebot_runtime::redaction::redact_secrets(&format!("refused {secret}")).contains(secret));
+    }
 
     struct Refuses(&'static str);
 

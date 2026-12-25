@@ -390,6 +390,10 @@
   margin: var(--codebot-space-2) var(--codebot-space-4) 0;
 }
 
+.group-people-body .gs-note {
+  margin: var(--codebot-space-2) var(--codebot-space-4) 0;
+}
+
 .group-people-body .visiting-bring {
   margin: var(--codebot-space-3) var(--codebot-space-4) var(--codebot-space-4);
 }

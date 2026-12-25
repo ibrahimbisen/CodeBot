@@ -21,6 +21,8 @@ const ROUTINE_DIGEST_CHARACTERS: i64 = 1_500;
 const ROUTINE_DIGESTS_CHARACTERS: i64 = 6_000;
 const ROUTINE_DIGEST_MARKER: &str = "\n\n--- routine run in its own session (also in the conversation history) ---\n";
 const BRANCH_NOTE: &str = "This conversation is a branch: a copy of an earlier conversation up to one message. Workspace files were not rolled back, so they can include changes from after that message.";
+const REWIND_NOTE: &str = "The user went back to an earlier point of this chat. The messages after that point are no longer part of the conversation. Do not look for them. Changed files and sent messages were not undone, so the workspace can include later changes.";
+const REWIND_HELPERS_NOTE: &str = "Background helpers that this chat started still run. A notice that they stopped or did not finish is wrong. Do not start them again: CodeBot gives you their results.";
 const NEW_CHAT_NOTE: &str = "A new chat started. Messages from before it are not in your context. Do not bring them up yourself. When the user refers to earlier work, find it with codebot.history_search.";
 
 pub type Names = HashMap<String, String>;
@@ -346,13 +348,41 @@ fn handoff_packet(history: &str, digests: &[String]) -> String {
 
 /// `appendRoutineDigest(existing, routineName, answer)`.
 pub fn append_routine_digest(redactor: &Redactor, existing: Option<&str>, routine_name: &str, answer: &str) -> String {
-    let digest = redactor.redact_secrets(&history_excerpt(&format!("[routine: {routine_name}]\n{}", js_trim(answer)), ROUTINE_DIGEST_CHARACTERS));
+    append_digest(existing, routine_digest(redactor, routine_name, answer))
+}
+
+pub fn routine_digest(redactor: &Redactor, routine_name: &str, answer: &str) -> String {
+    digest_of(redactor, &format!("[routine: {routine_name}]\n{}", js_trim(answer)))
+}
+
+pub fn digest_of(redactor: &Redactor, text: &str) -> String {
+    redactor.redact_secrets(&history_excerpt(text, ROUTINE_DIGEST_CHARACTERS))
+}
+
+pub fn append_digest(existing: Option<&str>, digest: String) -> String {
     let Parts { history, mut digests, .. } = handoff_parts(existing);
     digests.push(digest);
     while digests.len() > 1 && len(&digests.join(ROUTINE_DIGEST_MARKER)) > ROUTINE_DIGESTS_CHARACTERS {
         digests.remove(0);
     }
     handoff_packet(&history, &digests)
+}
+
+pub fn rewind_handoff(handoff: Option<&str>, forked: bool, helpers: bool, digests: &[String]) -> Option<String> {
+    if !forked && handoff.is_none() && !helpers && digests.is_empty() {
+        return None;
+    }
+    let Parts { history, digests: earlier, .. } = handoff_parts(handoff);
+    let mut lines = vec![HANDOFF_START, "", REWIND_NOTE];
+    if helpers {
+        lines.push(REWIND_HELPERS_NOTE);
+    }
+    let excerpts = history.strip_prefix(HANDOFF_START).unwrap_or(&history).trim_start_matches('\n');
+    if !excerpts.is_empty() {
+        lines.push(excerpts);
+    }
+    let all: Vec<String> = earlier.into_iter().chain(digests.iter().cloned()).collect();
+    Some(handoff_packet(&lines.join("\n"), &all))
 }
 
 /// `unsentHandoff(current, sent)`.

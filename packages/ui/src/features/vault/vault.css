@@ -272,3 +272,22 @@
 .vault-two-step-check {
   text-align: center;
 }
+
+@media (max-width: 520px) {
+  .integrations-hub-actions .marketplace-skill-stack:has(> *) + .vault-agents-label {
+    display: none;
+  }
+
+  .integrations-hub-row:has(.vault-two-step-row-code) {
+    flex-wrap: wrap;
+    row-gap: var(--codebot-space-1);
+  }
+
+  .integrations-hub-row:has(.vault-two-step-row-code) > .ui-item-content {
+    flex-basis: 60%;
+  }
+
+  .integrations-hub-row:has(.vault-two-step-row-code) > .ui-item-actions {
+    flex: 1 0 100%;
+  }
+}

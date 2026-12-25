@@ -1,39 +1,40 @@
+import type { ChatRewindOffer } from "@codebot/contracts/ipc";
 import { ConfirmDialog } from "@codebot/ui";
 import type { AgentMessage } from "@codebot/ui/data";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal } from "solid-js";
-import type { ConversationRewind, ConversationRewindPlan } from "./conversation-rewind";
+import type { ConversationRewind } from "./conversation-rewind";
+
+export interface RewindDraft {
+  apply: () => void;
+  discard: () => void;
+}
 
 export function RewindMessageDialog(props: {
-  message: AgentMessage | null;
   rewind: ConversationRewind | undefined;
-  onClose: () => void;
+  prepareDraft: (message: AgentMessage) => Promise<RewindDraft>;
+  onDone: () => void;
 }): JSX.Element {
-  const { t, format, errorMessage } = useText();
-  const [plan, setPlan] = createSignal<ConversationRewindPlan | null>(null);
+  const { t, errorMessage } = useText();
+  const [plan, setPlan] = createSignal<ChatRewindOffer | null>(null);
   const [error, setError] = createSignal<string | undefined>();
+  const target = () => props.rewind?.target() ?? null;
   let request = 0;
-  let planned: Promise<ConversationRewindPlan> | null = null;
 
   createEffect(
-    () => props.message,
-    (message) => {
+    () => ({ message: target(), rewind: props.rewind }),
+    ({ message, rewind }) => {
       const mine = ++request;
       setPlan(null);
       setError(undefined);
-      planned = null;
-      const rewind = props.rewind;
       if (!message || !rewind) return;
-      const loading = rewind.plan(message);
-      planned = loading;
-      loading.then(
+      rewind.plan(message).then(
         (next) => {
           if (mine === request) setPlan(next);
         },
         (failure: unknown) => {
-          if (mine !== request) return;
-          setError(errorMessage(failure, t("chat.rewind.failed")));
+          if (mine === request) setError(errorMessage(failure, t("chat.rewind.failed")));
         },
       );
     },
@@ -41,40 +42,46 @@ export function RewindMessageDialog(props: {
 
   const description = () => {
     const current = plan();
-    if (!current) return t("chat.rewind.loading");
-    const checkpoint = current.checkpoint;
-    if (!checkpoint) return t("chat.rewind.chatOnly");
-    return t("chat.rewind.withFiles", {
-      time: format.date(checkpoint.createdAt, { dateStyle: "medium", timeStyle: "medium" }),
-    });
+    if (!current) return error() ? undefined : t("chat.rewind.loading");
+    return [
+      current.laterMessages > 0 ? t("chat.rewind.later", { count: current.laterMessages }) : t("chat.rewind.noLater"),
+      t("chat.rewind.notUndone"),
+      ...(current.working ? [t("chat.rewind.working")] : []),
+      ...(current.stoppingHelpers > 0 ? [t("chat.rewind.helpersStop", { count: current.stoppingHelpers })] : []),
+      ...(current.pausesWork ? [t("chat.rewind.pauses")] : []),
+      t("chat.rewind.draft"),
+    ].join(" ");
   };
 
   const close = () => {
     request += 1;
-    planned = null;
-    setError(undefined);
-    props.onClose();
+    props.rewind?.close();
   };
 
   const confirm = async () => {
-    const message = props.message;
+    const message = target();
     const rewind = props.rewind;
-    const loading = planned;
-    if (!message || !rewind || !loading) return;
+    if (!message || !rewind || !plan()) return;
     setError(undefined);
+    let draft: RewindDraft | undefined;
     try {
-      await rewind.run(message, await loading);
+      draft = await props.prepareDraft(message);
+      await rewind.run(message);
+      draft.apply();
+      props.onDone();
       close();
     } catch (failure) {
+      draft?.discard();
       setError(errorMessage(failure, t("chat.rewind.failed")));
     }
   };
 
   return (
     <ConfirmDialog
-      open={props.message !== null}
+      open={target() !== null}
       onCancel={close}
       onConfirm={confirm}
+      tone="default"
       title={t("chat.rewind.title")}
       description={description()}
       confirmLabel={t("chat.rewind.confirm")}

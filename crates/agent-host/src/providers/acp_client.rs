@@ -1755,12 +1755,18 @@ const GROK_NON_MEDIA_TOOLS: [&str; 22] = [
     "web_fetch",
 ];
 
+/// The start of a client for pictures and videos. `--permission-mode default`: Grok asks before a tool also when the
+/// person's own Grok settings approve all tools, and only a media tool gets the answer yes.
+fn grok_media_args() -> Vec<String> {
+    let denied = GROK_NON_MEDIA_TOOLS.iter().chain(&["mcp__*"]).flat_map(|tool| ["--deny", tool]);
+    let options = ["--no-auto-update", "--permission-mode", "default", "--no-subagents", "--disable-web-search"];
+    options.into_iter().chain(denied).chain(["agent", "stdio"]).map(str::to_string).collect()
+}
+
 /// `createMediaClient` of the Grok driver: a one-shot client whose only tools make pictures and videos.
 pub fn create_grok_media(cli: &cli::CliInfo, request_timeout: Duration, context: &dyn ProviderContext) -> Option<Arc<dyn RuntimeClient>> {
     facade_spec_for("grok", cli, request_timeout, context, true).map(|mut spec| {
-        let denied = GROK_NON_MEDIA_TOOLS.iter().chain(&["mcp__*"]).flat_map(|tool| ["--deny", tool]);
-        let options = ["--no-auto-update", "--no-subagents", "--disable-web-search"];
-        spec.args = options.into_iter().chain(denied).chain(["agent", "stdio"]).map(str::to_string).collect();
+        spec.args = grok_media_args();
         spec.profile_generation = true;
         spec.extras.media_generation = true;
         Arc::new(AcpFacadeRuntimeClient::new(spec)) as Arc<dyn RuntimeClient>
@@ -1781,6 +1787,16 @@ mod tests {
         assert!(turns.active.is_empty());
         turns.note_started("t", "2");
         assert_eq!(turns.active.get("t").map(String::as_str), Some("2"));
+    }
+
+    #[test]
+    fn a_grok_client_for_pictures_asks_and_has_no_other_tools() {
+        let args = grok_media_args().join(" ");
+        assert!(args.contains("--permission-mode default"), "{args}");
+        for tool in ["run_terminal_command", "read_file", "write", "web_fetch", "use_tool", "mcp__*"] {
+            assert!(args.contains(&format!("--deny {tool}")), "{tool}: {args}");
+        }
+        assert!(args.ends_with("agent stdio"), "{args}");
     }
 
     /// Before, any Grok configuration file kept all four features on.

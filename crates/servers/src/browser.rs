@@ -111,6 +111,8 @@ pub struct JoinedBrowser {
     view: Mutex<Option<Arc<View>>>,
     /// The start and the stop of a view run one after the other.
     changes: tokio::sync::Mutex<()>,
+    /// The newest start: its number and its window. A start that waits for the connection gives up for a newer one.
+    wanted: Mutex<(u64, Option<String>)>,
 }
 
 impl JoinedBrowser {
@@ -126,11 +128,17 @@ impl JoinedBrowser {
             }
         };
         servers.hub().subscribe(on_agent_event).keep();
-        Arc::new(Self { servers, windows, view: Mutex::new(None), changes: tokio::sync::Mutex::new(()) })
+        Arc::new(Self { servers, windows, view: Mutex::new(None), changes: tokio::sync::Mutex::new(()), wanted: Mutex::default() })
     }
 
     pub fn supports(&self, server_id: &str, capability: &str) -> bool {
         self.servers.supports_capability(server_id, capability)
+    }
+
+    /// Connects when the link is down and reads what the server can do: a new link knows nothing about it yet.
+    async fn know(&self, server_id: &str) -> Outcome<()> {
+        let server = self.servers.find(server_id).ok_or_else(|| Failure::text("error.remote.serverNotFound"))?;
+        self.servers.0.ensure_compatibility(&server, false).await.map(|_| ())
     }
 
     fn require(&self, server_id: &str, capability: &str, unsupported: &str) -> Outcome<()> {
@@ -147,6 +155,7 @@ impl JoinedBrowser {
 
     /// A `browser:*` request for the server. `input` is the checked input of the channel as a JSON object.
     pub async fn call(&self, server_id: &str, channel: &str, input: Value) -> Outcome<Value> {
+        self.know(server_id).await?;
         if let Some((_, route, needs)) = CHANGES.iter().find(|(name, ..)| *name == channel) {
             if let Some((capability, unsupported)) = needs {
                 self.require(server_id, capability, unsupported)?;
@@ -178,6 +187,7 @@ impl JoinedBrowser {
     /// `finishLocalSignIn`: what a sign-in on this computer brought goes to the tab, which loads its page again. Gives how
     /// much the tab took, and whether it is signed in: with `check`, whether it left the sign-in page of the site.
     pub async fn import_sign_in(&self, server_id: &str, tab_id: &str, sign_in: &SignIn, check: bool) -> Outcome<(u64, bool)> {
+        self.know(server_id).await?;
         self.require(server_id, SIGN_IN, "error.backend.browserSignInUnsupported")?;
         let mut body = json!({ "tabId": tab_id, "cookies": sign_in.cookies });
         let mut route = "/v1/browser/sign-in";
@@ -232,10 +242,28 @@ impl JoinedBrowser {
     /// Shows the tab live in the window `owner`; a view that is open ends first. A failure after the start comes as
     /// the event `stopped`.
     pub async fn start_view(self: &Arc<Self>, server_id: &str, tab_id: &str, owner: &str) -> Outcome<()> {
+        let number = {
+            let mut wanted = lock(&self.wanted);
+            *wanted = (wanted.0 + 1, Some(owner.to_string()));
+            wanted.0
+        };
+        self.know(server_id).await?;
         let _change = self.changes.lock().await;
+        if lock(&self.wanted).0 != number {
+            return Ok(());
+        }
         self.require(server_id, VIEW, "error.backend.browserViewUnsupported")?;
         self.close_view();
-        let session = self.post(server_id, VIEW_SESSIONS_ROUTE, view_session, json!({ "tabId": tab_id })).await?;
+        let session = match self.post(server_id, VIEW_SESSIONS_ROUTE, view_session, json!({ "tabId": tab_id })).await {
+            Ok(session) => session,
+            Err(failure) => {
+                if matches!(failure, Failure::Request { status: 404, .. }) {
+                    let (this, server_id) = (Arc::clone(self), server_id.to_string());
+                    tokio::spawn(async move { this.show_tabs_again(&server_id).await });
+                }
+                return Err(failure);
+            }
+        };
         let session_id = session["id"].as_str().unwrap_or_default().to_string();
         let path = format!("{}{}", session["streamPath"].as_str().unwrap_or_default(), self.view_query(server_id, owner));
         let (url, protocols) = match self.stream_address(server_id, &path).await {
@@ -262,8 +290,21 @@ impl JoinedBrowser {
         Ok(())
     }
 
+    /// The windows show a tab that the server does not have: its list of now goes to them.
+    async fn show_tabs_again(&self, server_id: &str) {
+        let Ok(mut display) = self.display_state(server_id).await else { return };
+        display["type"] = "browser-changed".into();
+        self.servers.0.forward_agent_event(server_id, display, false).await;
+    }
+
     /// Ends the view of the window `owner`, or of any window without one. No event: a window asked for it.
     pub async fn stop_view(&self, owner: Option<&str>) {
+        {
+            let mut wanted = lock(&self.wanted);
+            if owner.is_none_or(|owner| wanted.1.as_deref() == Some(owner)) {
+                *wanted = (wanted.0 + 1, None);
+            }
+        }
         let _change = self.changes.lock().await;
         let asked = lock(&self.view).as_ref().is_some_and(|view| owner.is_none_or(|owner| view.owner == owner));
         if asked {

@@ -64,6 +64,7 @@ import { CHAT_EMAIL_INVITES_CODECS } from "./chat-email-invites-v1";
 import { CHAT_GUESTS_CODECS } from "./chat-guests-v1";
 import { CHAT_HISTORY_CODECS } from "./chat-history-v1";
 import { CHAT_INVITATIONS_CODECS } from "./chat-invitations-v1";
+import { CHAT_REWIND_CODECS } from "./chat-rewind-v1";
 import { CLAUDE_CHROME_CODECS } from "./claude-chrome-v1";
 import { CLAUDE_COMPACT_WINDOW_CODECS } from "./claude-compact-window-v1";
 import { CLAUDE_USER_SETUP_CODECS } from "./claude-user-setup-v1";
@@ -402,6 +403,7 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...AGENT_THREAD_PAGES_CODECS,
   ...SIDE_QUESTION_CODECS,
   ...AGENT_CHECKER_CODECS,
+  ...CHAT_REWIND_CODECS,
   ...LIVE_VOICE_CODECS,
   ...LIVE_VOICE_ACCOUNT_CODECS,
   ...VOICE_TRANSCRIPTION_CODECS,

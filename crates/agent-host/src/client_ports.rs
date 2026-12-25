@@ -39,7 +39,7 @@ fn failure_text(failure: ClientFailure) -> String {
 }
 
 /// The methods that start a provider session or turn in the working folder `params.cwd`.
-const WORKING_FOLDER_METHODS: [&str; 3] = ["thread/start", "thread/resume", "turn/start"];
+const WORKING_FOLDER_METHODS: [&str; 4] = ["thread/start", "thread/resume", "thread/fork", "turn/start"];
 /// A cloud folder can answer slowly; after this time the provider starts without the check.
 const WORKING_FOLDER_CHECK_LIMIT: Duration = Duration::from_secs(5);
 

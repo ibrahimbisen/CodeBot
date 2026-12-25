@@ -390,6 +390,12 @@ Automatic text and selection changes stay pending until the turn completes succe
 checks ownership, revisions, user choices, and capacity again. Agent tools cannot change or delete
 a user-controlled selection. The user can release that control without changing its inclusion.
 
+The optional `chat-rewind-v1` capability (protocol 10) adds `/v1/chat-rewind/read` (`agentId`, optional
+`messageId`), `/v1/chat-rewind/run` (`agentId`, `messageId`) and `/v1/chat-rewind/undo` (`agentId`,
+`rewindId`). The member needs `chat` on the agent; without `manage`, all removed requests must be their
+own (else 403). A busy chat and an ended Undo answer 409. A client hides the action for a host without
+the capability.
+
 The optional `message-delete-v1` capability (protocol 9 only) adds three POST routes that delete one
 message and return an empty acknowledgement: `/v1/messages/delete` (`agentId`, `messageId`),
 `/v1/messages/delete-task` (`agentId`, `taskId`, `messageId`) and `/v1/channels/messages/delete`

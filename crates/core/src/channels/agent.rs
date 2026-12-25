@@ -130,6 +130,9 @@ pub const GROUP: Group = Group {
         "agent:mark-conversation-read",
         "agent:mark-conversation-unread",
         "agent:delete-conversation-message",
+        "agent:read-chat-rewind",
+        "agent:rewind-chat",
+        "agent:undo-chat-rewind",
         // admin (AGENT-STORE)
         "agent:get-sidebar-layout",
         "agent:mutate-sidebar-layout",
@@ -345,6 +348,7 @@ fn hooks(context: &Context) -> HostHooks {
             development_defaults: app_variant(context.packaged) == "dev",
             ..ProviderRuntimeOptions::default()
         },
+        owner_member_id: Box::new(super::host::owner_member_id(context)),
         codebot_folder: context.local_server_child.as_ref().map(|child| child.agent_root.clone()),
         start_on_first_call: !agent_home(context).1,
         ..HostHooks::default()
@@ -388,6 +392,19 @@ mod tests {
         if !unlisted.is_empty() {
             eprintln!("agent channels of the host that the group does not list yet: {unlisted:?}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_agents_know_the_owner_of_the_server() {
+        let (context, _folder) = crate::channels::host::capability_guard::test_context();
+        let agents = host(&context);
+        let app = crate::channels::host::app_host(&context);
+        assert_eq!(agents.owner_member_id(), None);
+
+        app.service.store().lock().configure("Studio", "owner", "correct horse battery").expect("a server");
+        let owner = app.service.store().lock().owner_member_id();
+        assert!(owner.is_some());
+        assert_eq!(agents.owner_member_id(), owner);
     }
 
     #[test]

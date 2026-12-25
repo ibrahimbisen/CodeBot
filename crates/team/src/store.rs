@@ -25,7 +25,7 @@ use std::io::Write;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -1858,12 +1858,15 @@ struct StoreLock {
     store: Mutex<TeamStore>,
     /// The mark of the thread that holds the lock, or 0.
     holder: AtomicUsize,
+    /// The member id of the owner after the last change, for a reader that must not wait for the store.
+    owner: RwLock<Option<String>>,
 }
 
 /// The store while its lock is held.
 pub struct LockedTeamStore<'a> {
     store: MutexGuard<'a, TeamStore>,
-    holder: &'a AtomicUsize,
+    lock: &'a StoreLock,
+    changed: bool,
 }
 
 impl Deref for LockedTeamStore<'_> {
@@ -1876,13 +1879,17 @@ impl Deref for LockedTeamStore<'_> {
 
 impl DerefMut for LockedTeamStore<'_> {
     fn deref_mut(&mut self) -> &mut TeamStore {
+        self.changed = true;
         &mut self.store
     }
 }
 
 impl Drop for LockedTeamStore<'_> {
     fn drop(&mut self) {
-        self.holder.store(0, Ordering::Relaxed);
+        if self.changed {
+            *self.lock.owner.write().unwrap_or_else(PoisonError::into_inner) = self.store.owner_member_id();
+        }
+        self.lock.holder.store(0, Ordering::Relaxed);
     }
 }
 
@@ -1893,7 +1900,14 @@ fn thread_mark() -> usize {
 
 impl SharedTeamStore {
     pub fn new(store: TeamStore) -> Self {
-        Self(Arc::new(StoreLock { store: Mutex::new(store), holder: AtomicUsize::new(0) }))
+        let owner = RwLock::new(store.owner_member_id());
+        Self(Arc::new(StoreLock { store: Mutex::new(store), holder: AtomicUsize::new(0), owner }))
+    }
+
+    /// `teamStore.configured ? teamStore.getOwnerMemberId() : null`. It does not wait for the lock, so also a thread that
+    /// has the lock may ask.
+    pub fn owner_member_id(&self) -> Option<String> {
+        self.0.owner.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Panics when this thread has the lock already. It would wait for itself, and each request to this host would wait
@@ -1903,7 +1917,7 @@ impl SharedTeamStore {
         assert_ne!(self.0.holder.load(Ordering::Relaxed), own, "this thread has the lock of the team store already");
         let store = self.0.store.lock().unwrap_or_else(PoisonError::into_inner);
         self.0.holder.store(own, Ordering::Relaxed);
-        LockedTeamStore { store, holder: &self.0.holder }
+        LockedTeamStore { store, lock: &self.0, changed: false }
     }
 }
 

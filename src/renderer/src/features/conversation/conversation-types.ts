@@ -200,6 +200,7 @@ export interface ConversationProps {
   workspaceCovered?: boolean | undefined;
   browserControlState: BrowserControlState;
   browserRuntime?: BrowserViewRuntime | undefined;
+  onOpenServerUpdates?: (() => void) | undefined;
   server: ServerSummary | undefined;
   responseStyle?: ResponseStyle | undefined;
   presence: TeamPresenceSnapshot;

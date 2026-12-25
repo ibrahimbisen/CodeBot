@@ -65,6 +65,11 @@ export const messages = defineMessages("browser", {
   "browser.liveView.label": "Live view of the page",
   "browser.liveView.connecting": "Connecting to the page…",
   "browser.liveView.failed": "This page could not be shown live.",
+  "browser.liveView.noPicture": "No picture of this page came yet. CodeBot tries again.",
+  "browser.liveView.updateServer":
+    "The CodeBot app on {name} is too old to show its browser here. Update CodeBot on {name}.",
+  "browser.liveView.askForUpdate":
+    "The CodeBot app on {name} is too old to show its browser here. Ask its owner to update it.",
   "browser.liveView.clipboardUnsupported": "Update the server to copy and paste in this page.",
   "browser.liveView.pasteTextOnly": "You can only paste text in this page.",
   "browser.liveView.pasteTooLong": "This text is too long to paste. Paste less than 100,000 characters.",
