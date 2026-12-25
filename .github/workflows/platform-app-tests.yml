@@ -133,5 +133,6 @@ jobs:
             ${{ env.CODEBOT_E2E_RUN_ROOT }}/**/*.log
             ${{ env.CODEBOT_E2E_RUN_ROOT }}/**/reports/**
             .codebot-build/*/report.json
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 5
