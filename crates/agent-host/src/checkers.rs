@@ -618,6 +618,20 @@ pub fn parse_control(payload: &Value) -> AgentResult<ControlInput> {
     Ok(ControlInput { agent_id, checker_id, action })
 }
 
+pub fn running(host: &AgentHost, agent_id: &str) -> bool {
+    with_list(host, |list| list.iter().any(|checker| checker.agent_id == agent_id && checker.status == CheckerStatus::Running))
+}
+
+pub fn pause_all(host: &Arc<AgentHost>, agent_id: &str, now: i64) {
+    let ids = with_list(host, |list| {
+        let own = list.iter().filter(|checker| checker.agent_id == agent_id && checker.status == CheckerStatus::Running);
+        own.map(|checker| checker.id.clone()).collect::<Vec<_>>()
+    });
+    for checker_id in ids {
+        control(host, &ControlInput { agent_id: agent_id.to_string(), checker_id, action: Action::Pause }, None, now);
+    }
+}
+
 pub fn control(host: &Arc<AgentHost>, input: &ControlInput, caller: Option<Value>, now: i64) -> Value {
     with_list(host, |list| {
         let Some(index) =

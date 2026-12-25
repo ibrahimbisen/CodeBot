@@ -324,6 +324,13 @@ import type {
   SetChannelPeopleInput,
   TeamPerson,
 } from "./ipc-chat-channels";
+import type {
+  ChatRewindState,
+  ChatRewindUndo,
+  ReadChatRewindInput,
+  RewindChatInput,
+  UndoChatRewindInput,
+} from "./ipc-chat-rewind";
 import type { ClaudeChromeSetting } from "./ipc-claude-chrome";
 import type { ClaudeCompactWindowSetting } from "./ipc-claude-compact-window";
 import type {
@@ -1862,6 +1869,9 @@ export const IPC_ENDPOINTS = {
     deleteConversationMessage: scopedRequest<DeleteConversationMessageInput, void>()(
       "agent:delete-conversation-message",
     ),
+    readChatRewind: scopedRequest<ReadChatRewindInput, ChatRewindState>()("agent:read-chat-rewind"),
+    rewindChat: scopedRequest<RewindChatInput, ChatRewindUndo>()("agent:rewind-chat"),
+    undoChatRewind: scopedRequest<UndoChatRewindInput, void>()("agent:undo-chat-rewind"),
     withdrawFeedback: scopedRequest<WithdrawFeedbackInput, WithdrawFeedbackResult>()("agent:withdraw-feedback"),
     listQueue: scopedRequest<string, QueueSnapshot>()("agent:list-queue"),
     listActiveQueues: scopedRequest<string[], AgentActiveQueues | null>()("agent:list-active-queues"),

@@ -183,6 +183,7 @@ impl ThreadLifecycle {
     pub fn dispose(&mut self) {
         let mut state = self.state();
         state.pending_handoffs.clear();
+        state.pending_rewinds.clear();
         state.pending_runtime_refreshes.clear();
         state.mcp_runtime_refreshes.clear();
         state.pending_starts.clear();
@@ -447,6 +448,7 @@ impl ThreadLifecycle {
 
     /// `endThreadContext(threadId)`.
     pub fn end_thread_context(&mut self, ports: &mut dyn TurnPorts, thread_id: &str) -> Res<()> {
+        self.state().pending_rewinds.remove(thread_id);
         self.refresh_thread_runtime(ports, &json!(thread_id), None)
     }
 

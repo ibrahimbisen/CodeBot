@@ -29,6 +29,8 @@ import {
   isAgentRuntimeSnapshot,
   isAgentSessionSettings,
   isAgentStatus,
+  isChatRewindState,
+  isChatRewindUndo,
   isClientAgentModelOption,
   isClientAgentSummary,
   isGitTextDraft,
@@ -268,6 +270,8 @@ export function decodeAgentNotificationLevelsFromMain(value: unknown): AgentNoti
   return value;
 }
 export const decodeGitTextDraft = guardedDecoder(isGitTextDraft, "git text draft");
+export const decodeChatRewindState = guardedDecoder(isChatRewindState, "chat rewind state");
+export const decodeChatRewindUndo = guardedDecoder(isChatRewindUndo, "chat rewind");
 export const decodeAgentCheckerList = guardedDecoder(isAgentCheckerList, "agent checker list");
 export const decodeAgentGoal = guardedDecoder(isAgentGoalOrNull, "agent goal");
 

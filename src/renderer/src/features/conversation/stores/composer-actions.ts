@@ -1031,37 +1031,116 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     if (!target || deps.submitting() || !deps.agentReady()) return false;
     const confirmModel = chatModelConfirm(deps.props, target, message.body);
     if (confirmModel && !((await confirmModel()) && targetShown(target))) return false;
-    const originals = message.attachments ?? [];
-    const runtime = originals.length > 0 ? conversationRuntime(deps.props) : undefined;
-    const reads = await Promise.allSettled(originals.map((item) => attachmentFile(item, runtime?.previewAttachment)));
-    const unreadable = originals.filter((_, index) => reads[index]?.status === "rejected");
-    if (unreadable.length > 0) {
-      const names = unreadable.map((item) => item.name).join(", ");
-      deps.setConversationError(target, t("composer.error.retryFilesGone", { names }));
+    const copy = await copyMessage(message, target, true);
+    if (copy.missing.length > 0) {
+      deps.setConversationError(target, t("composer.error.retryFilesGone", { names: copy.missing.join(", ") }));
       return false;
     }
+    if (copy.error !== undefined) {
+      deps.setConversationError(target, copy.error);
+      return false;
+    }
+    queueSend(
+      target,
+      { text: copy.text, attachments: copy.attachments, replyToMessageId: message.replyToMessageId ?? null },
+      copy.text,
+    );
+    return true;
+  }
+
+  interface MessageCopy {
+    text: string;
+    attachments: DraftAttachment[];
+    missing: string[];
+    error?: string;
+  }
+
+  function discardCopy(copy: MessageCopy, target: ConversationTarget): void {
+    for (const item of copy.attachments)
+      void conversationRuntime(deps.props).agent.discardDraftAttachment(item.id, target.serverId);
+  }
+
+  async function copyMessage(
+    message: Pick<AgentMessage, "body" | "attachments">,
+    target: ConversationTarget,
+    needsAll: boolean,
+  ): Promise<MessageCopy> {
+    const originals = message.attachments ?? [];
+    if (originals.length === 0) return { text: message.body, attachments: [], missing: [] };
+    const runtime = conversationRuntime(deps.props);
+    const reads = await Promise.allSettled(originals.map((item) => attachmentFile(item, runtime.previewAttachment)));
+    const readable = originals.filter((_, index) => reads[index]?.status === "fulfilled");
+    const missing = originals.filter((_, index) => reads[index]?.status === "rejected").map((item) => item.name);
+    if (needsAll && missing.length > 0) return { text: message.body, attachments: [], missing };
     let attachments: DraftAttachment[] = [];
-    if (runtime) {
-      try {
+    let error: string | undefined;
+    try {
+      if (readable.length > 0)
         attachments = await importPastedFiles(
           reads.flatMap((read) => (read.status === "fulfilled" ? [read.value] : [])),
           () => 0,
           (data) => runtime.agent.importAttachmentData(data, target.serverId),
         );
-        if (attachments.length !== originals.length) throw new Error(t("composer.error.attachFailed"));
-      } catch (error) {
-        for (const item of attachments) void runtime.agent.discardDraftAttachment(item.id, target.serverId);
-        deps.setConversationError(target, errorMessage(error, t("composer.error.attachFailed")));
-        return false;
-      }
+      if (attachments.length !== readable.length) throw new Error(t("composer.error.attachFailed"));
+    } catch (failure) {
+      discardCopy({ text: "", attachments, missing }, target);
+      attachments = [];
+      error = errorMessage(failure, t("composer.error.attachFailed"));
     }
-    const replacements = new Map(originals.map((item, index) => [item.id, attachments[index]]));
+    const replacements = new Map(readable.map((item, index) => [item.id, attachments[index]]));
     const text = rewriteAttachmentReferences(message.body, (reference) => {
       const attachment = replacements.get(reference.attachmentId);
       return attachment ? { attachmentId: attachment.id, name: attachment.name } : null;
     });
-    queueSend(target, { text, attachments, replyToMessageId: message.replyToMessageId ?? null }, text);
-    return true;
+    return error === undefined ? { text, attachments, missing } : { text, attachments, missing, error };
+  }
+
+  const rewindDrafts = new Map<string, { filled: ComposerDraft; earlier: ComposerDraft }>();
+
+  async function prepareRewindDraft(
+    message: Pick<AgentMessage, "body" | "attachments" | "replyToMessageId">,
+  ): Promise<{ apply: () => void; discard: () => void }> {
+    const target = deps.currentTarget();
+    if (!target) return { apply: () => undefined, discard: () => undefined };
+    if (deps.currentEditingDeliveryId()) await cancelQueuedMessageEdit();
+    const copy = await copyMessage(message, target, false);
+    return {
+      discard: () => discardCopy(copy, target),
+      apply: () => {
+        const key = composerDraftKey(target);
+        const earlier = copyComposerDraft(deps.drafts()[key] ?? EMPTY_DRAFT);
+        const room = Math.max(0, INPUT_LIMITS.attachments - earlier.attachments.length);
+        discardCopy({ ...copy, attachments: copy.attachments.slice(room) }, target);
+        const filled: ComposerDraft = {
+          ...earlier,
+          text: [copy.text, earlier.text].filter((text) => text.trim()).join("\n\n"),
+          attachments: [...copy.attachments.slice(0, room), ...earlier.attachments],
+          replyToMessageId: earlier.replyToMessageId ?? message.replyToMessageId ?? null,
+        };
+        rewindDrafts.set(key, { filled: copyComposerDraft(filled), earlier });
+        deps.setDrafts((drafts) => ({ ...drafts, [key]: filled }));
+        const lost = [...copy.missing, ...copy.attachments.slice(room).map((item) => item.name)];
+        if (copy.error !== undefined) deps.setConversationError(target, copy.error);
+        else if (lost.length > 0)
+          deps.setConversationError(target, t("composer.error.rewindFilesGone", { names: lost.join(", ") }));
+        deps.setComposerFocusRequest((value) => value + 1);
+      },
+    };
+  }
+
+  function takeBackRewindDraft(): void {
+    const target = deps.currentTarget();
+    if (!target) return;
+    const key = composerDraftKey(target);
+    const kept = rewindDrafts.get(key);
+    rewindDrafts.delete(key);
+    const shown = deps.drafts()[key] ?? EMPTY_DRAFT;
+    const ids = (draft: ComposerDraft) => draft.attachments.map((item) => item.id).join(" ");
+    if (!kept || shown.text !== kept.filled.text || ids(shown) !== ids(kept.filled)) return;
+    const earlierIds = new Set(kept.earlier.attachments.map((item) => item.id));
+    const added = shown.attachments.filter((item) => !earlierIds.has(item.id));
+    deps.setDrafts((drafts) => ({ ...drafts, [key]: kept.earlier }));
+    discardCopy({ text: "", attachments: added, missing: [] }, target);
   }
 
   async function sendCardReplyNow(body: string, target = deps.currentTarget()): Promise<boolean> {
@@ -1104,6 +1183,8 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     sendSelectionInstruction,
     sendCardMessage,
     sendMessageAgain,
+    prepareRewindDraft,
+    takeBackRewindDraft,
     sendCardReplyNow,
     sendCardFile,
     retryPendingSend,

@@ -88,6 +88,7 @@ pub mod project_scripts;
 pub mod providers;
 pub mod reads;
 pub mod channel_routines;
+pub mod rewind;
 pub mod routine_crud;
 pub mod routine_flows;
 pub mod routines;
@@ -322,7 +323,7 @@ mod tests {
     #[test]
     fn the_contract_scope_is_the_agent_group_and_background_processes() {
         let scope = scope();
-        assert_eq!(scope.len(), 120, "{scope:?}");
+        assert_eq!(scope.len(), 123, "{scope:?}");
         for name in ["agent:create", "agent:event", "host:get-analytics", "agent:tasks:mark-read", "background-processes:stop"] {
             assert!(scope.contains(name), "{name}");
         }

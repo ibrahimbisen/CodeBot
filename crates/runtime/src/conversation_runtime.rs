@@ -632,6 +632,13 @@ impl<S: ConversationStore> ConversationRuntime<S> {
         self.deleted_ids.delete(thread_id);
     }
 
+    pub fn reload_main_chat(&mut self, agent_id: &str, thread_id: &str) -> Res<()> {
+        self.deleted_ids.delete(thread_id);
+        self.cache.remove_agent(agent_id);
+        let mut snapshot = self.ensure_snapshot(agent_id, Some(thread_id))?;
+        self.publish_conversation(&mut snapshot, None)
+    }
+
     /// `forgetDeletedMessage(agentId, threadId, messageId, revision)`: the snapshot without the message, when one is cached.
     pub fn forget_deleted_message(&mut self, agent_id: &str, thread_id: &str, message_id: &str, revision: i64) -> Res<Option<Value>> {
         let remove = |snapshot: &mut Value| {

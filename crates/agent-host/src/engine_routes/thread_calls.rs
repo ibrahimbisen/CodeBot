@@ -161,6 +161,18 @@ pub async fn end_thread_context(host: &Arc<AgentHost>, thread_id: &str) -> Agent
     unit(request(host, "endThreadContext", json!({ "threadId": thread_id })).await)
 }
 
+pub async fn leave_thread_context(host: &Arc<AgentHost>, thread_id: &str) -> AgentResult<i64> {
+    Ok(request(host, "leaveThreadContext", json!({ "threadId": thread_id })).await?.as_i64().unwrap_or(0))
+}
+
+pub async fn set_pending_rewind(host: &Arc<AgentHost>, thread_id: &str, rewind: &Value) -> AgentResult<()> {
+    unit(request(host, "setPendingRewind", json!({ "threadId": thread_id, "rewind": rewind })).await)
+}
+
+pub async fn add_background_result(host: &Arc<AgentHost>, agent: &Value, thread_id: &str, text: &str) -> AgentResult<()> {
+    unit(request(host, "addBackgroundResult", json!({ "agent": agent, "threadId": thread_id, "text": text })).await)
+}
+
 /// `#threads.releaseDeletedSession(externalThreadId)`.
 pub async fn release_deleted_session(host: &Arc<AgentHost>, thread_id: &str) -> AgentResult<()> {
     unit(request(host, "releaseDeletedSession", json!({ "externalThreadId": thread_id })).await)

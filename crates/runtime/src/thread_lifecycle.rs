@@ -22,6 +22,7 @@ pub mod mcp;
 pub mod params;
 pub mod ports;
 pub mod provider;
+mod rewind;
 mod sessions;
 mod start;
 
@@ -125,6 +126,7 @@ fn idle_release(external_thread_id: &str) -> String {
 #[derive(Default)]
 struct State {
     pending_handoffs: HashMap<String, String>,
+    pending_rewinds: HashMap<String, Value>,
     given_turn_context: HashMap<String, String>,
     given_rules: HashMap<String, String>,
     pending_runtime_refreshes: HashSet<String>,

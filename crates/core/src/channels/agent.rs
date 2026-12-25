@@ -131,6 +131,9 @@ pub const GROUP: Group = Group {
         "agent:mark-conversation-read",
         "agent:mark-conversation-unread",
         "agent:delete-conversation-message",
+        "agent:read-chat-rewind",
+        "agent:rewind-chat",
+        "agent:undo-chat-rewind",
         // admin (AGENT-STORE)
         "agent:get-sidebar-layout",
         "agent:mutate-sidebar-layout",

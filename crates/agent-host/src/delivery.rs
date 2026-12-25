@@ -367,6 +367,21 @@ pub async fn interrupt_execution(host: &Arc<AgentHost>, agent_id: &str, turn_id:
 
 /// `#interruptTurn(agentId, turnId, executionThreadId)`.
 pub async fn interrupt_turn_in(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str, execution_thread: Option<&str>) -> AgentResult<bool> {
+    stop_turn(host, agent_id, turn_id, execution_thread, false).await
+}
+
+pub async fn stop_main_turn_only(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) -> AgentResult<bool> {
+    host.delivery().state().stopped_turns.insert(agent_id.to_string(), turn_id.to_string());
+    steer_after_failed_stop(host, agent_id, None, turn_id, stop_turn(host, agent_id, turn_id, None, true)).await
+}
+
+async fn stop_turn(
+    host: &Arc<AgentHost>,
+    agent_id: &str,
+    turn_id: &str,
+    execution_thread: Option<&str>,
+    keeps_background_work: bool,
+) -> AgentResult<bool> {
     let store = host.store()?;
     let agent = store.existing(agent_id)?;
     let turns = host.turns();
@@ -423,7 +438,11 @@ pub async fn interrupt_turn_in(host: &Arc<AgentHost>, agent_id: &str, turn_id: &
         .or_else(|| snapshot.as_ref().and_then(|snapshot| snapshot.get("threadId")).and_then(Value::as_str).map(str::to_string));
     let Some(session) = running_session(host, &agent, target_thread_id.as_deref())? else { return Ok(false) };
     host.images().interrupt(host, agent_id, &session, turn_id);
-    let response = provider_request(host, &client, "turn/interrupt", json!({ "threadId": session, "turnId": turn_id })).await?;
+    let mut params = json!({ "threadId": session, "turnId": turn_id });
+    if keeps_background_work && agent.get("provider").and_then(Value::as_str) == Some("claude") {
+        params["keepsBackgroundWork"] = json!(true);
+    }
+    let response = provider_request(host, &client, "turn/interrupt", params).await?;
     if response.get("turnActive") == Some(&Value::Bool(false)) && turn_runs_only_in_snapshot(host, agent_id, turn_id)? {
         tracing::warn!(agent_id, turn_id, "Stop found a chat turn that its provider does not run. It ends as interrupted.");
         turns.settle_orphaned_turn(host, agent_id, target_thread_id.as_deref(), turn_id, "interrupted").await;

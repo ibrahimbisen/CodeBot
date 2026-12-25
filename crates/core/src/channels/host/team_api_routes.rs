@@ -1214,6 +1214,37 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         })
                         .await
                 }
+                "agent:read-chat-rewind" | "agent:rewind-chat" | "agent:undo-chat-rewind" => {
+                    use codebot_agent_host::{reads::message_deletion::Access, rewind};
+                    let delete_any = payload["rewindAny"] == Value::Bool(true);
+                    match channel {
+                        "agent:read-chat-rewind" => {
+                            let parsed = input(rewind::parse_read(&payload))?;
+                            self.host
+                                .run(move |host| async move {
+                                    rewind::read(&host, &parsed, Access { member_id: Some(&member_id), delete_any }).await
+                                })
+                                .await
+                        }
+                        "agent:rewind-chat" => {
+                            let parsed = input(rewind::parse_rewind(&payload))?;
+                            self.host
+                                .run(move |host| async move {
+                                    rewind::rewind(&host, &parsed, Access { member_id: Some(&member_id), delete_any }).await
+                                })
+                                .await
+                        }
+                        _ => {
+                            let parsed = input(rewind::parse_undo(&payload))?;
+                            self.host
+                                .run(move |host| async move {
+                                    let access = Access { member_id: Some(&member_id), delete_any };
+                                    rewind::undo(&host, &parsed, access).await.map(|()| Value::Null)
+                                })
+                                .await
+                        }
+                    }
+                }
                 "agent:respond-to-prompt" => {
                     let parsed = input(attention::parse_prompt_response(&payload))?;
                     self.host
