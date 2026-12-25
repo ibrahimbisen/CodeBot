@@ -203,7 +203,9 @@ async fn the_vault_routes_answer_as_the_typescript_recording() {
 async fn the_host_settings_routes_answer_as_the_typescript_recording() {
     let folder = tempfile::tempdir().expect("a folder");
     std::fs::create_dir_all(folder.path().join("user-data")).expect("the user data folder");
-    let admin = Arc::new(HostAdmin::new(HostAdminConfig::new(folder.path().join("user-data"), Default::default())));
+    let mut config = HostAdminConfig::new(folder.path().join("user-data"), Default::default());
+    config.system_timezone = Some(Arc::new(|| "America/Chicago".to_owned()));
+    let admin = Arc::new(HostAdmin::new(config));
     replay(include_str!("../../host/tests/fixtures/team-api-host-settings.json"), folder.path(), &[], |routes| {
         routes.set_host_settings(Arc::new(HostSettingsRoutes { admin, voice_model: false }));
         let served = routes.served_capabilities();
