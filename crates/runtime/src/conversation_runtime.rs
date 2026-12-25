@@ -15,7 +15,8 @@
 
 use crate::conversation_order::sort_conversation_messages;
 use crate::snapshot_cache::{
-    Cached, DEFAULT_LIMITS, Limits, SnapshotCache, active_turn_id, content_signature, fitting_before, message_signature, messages_of,
+    Cached, DEFAULT_LIMITS, Limits, SnapshotCache, WithStored, active_turn_id, content_signature, is_mailbox_message, message_signature,
+    messages_of, with_stored_before,
 };
 use crate::thread_registry::{OrderedMap, ThreadRegistry};
 use crate::turn_lifecycle::{StreamedMessage, TextPiece, append_text};
@@ -109,8 +110,9 @@ pub struct ConversationRuntime<S: ConversationStore> {
     forgotten: HashSet<String>,
     signatures: OrderedMap<String>,
     deleted_ids: OrderedMap<HashSet<String>>,
-    /// The first message of each chat below the limit that gets no older messages ([`Self::with_older_messages`]).
-    no_older: OrderedMap<String>,
+    /// Each chat below the limit that gets no older messages: its first message that did not go through the mailbox and,
+    /// when older ones do not fit, the first message after them ([`Self::with_older_messages`]).
+    chat_starts: OrderedMap<(String, Option<String>)>,
     publishes: u64,
     events: Vec<Value>,
     pending: Vec<Pending>,
@@ -152,7 +154,7 @@ impl<S: ConversationStore> ConversationRuntime<S> {
             forgotten: HashSet::new(),
             signatures: OrderedMap::default(),
             deleted_ids: OrderedMap::default(),
-            no_older: OrderedMap::default(),
+            chat_starts: OrderedMap::default(),
             publishes: 0,
             events: Vec::new(),
             pending: Vec::new(),
@@ -599,25 +601,41 @@ impl<S: ConversationStore> ConversationRuntime<S> {
     }
 
     /// The snapshot with its older stored messages, when it has fewer messages than the limit and is not the whole chat:
-    /// a window takes a snapshot below the limit as the whole chat, and drops each message that is not in it.
+    /// a window takes a snapshot below the limit as the whole chat, and drops each message that is not in it. When they do
+    /// not all fit, `hasOlder` says so.
     fn with_older_messages(&mut self, snapshot: &Value) -> Res<Option<Value>> {
         let messages = messages_of(snapshot);
-        let missing = self.cache.limits.message_limit.saturating_sub(messages.len());
-        let first = messages.first().and_then(|m| s_of(m, "id"));
-        let (Some(agent), Some(thread), Some(first)) = (s_of(snapshot, "agentId"), s_of(snapshot, "threadId"), first) else { return Ok(None) };
-        if missing == 0 || self.no_older.get(thread).is_some_and(|known| known == first) {
+        let limit = self.cache.limits.message_limit;
+        let at = messages.iter().position(|m| !is_mailbox_message(m)).unwrap_or(0);
+        let start = messages.get(at).and_then(|m| s_of(m, "id"));
+        let (Some(agent), Some(thread), Some(start)) = (s_of(snapshot, "agentId"), s_of(snapshot, "threadId"), start) else { return Ok(None) };
+        if messages.len() >= limit {
             return Ok(None);
         }
-        let Some(older) = self.store.messages_before(agent, thread, first, missing)? else { return Ok(None) };
-        let older = fitting_before(snapshot, older, &self.cache.limits);
-        if older.is_empty() {
-            self.no_older.set(thread, first.to_string());
-            return Ok(None);
-        }
-        let known: HashSet<&str> = messages.iter().filter_map(|m| s_of(m, "id")).collect();
-        let older = older.into_iter().filter(|m| !s_of(m, "id").is_some_and(|id| known.contains(id)));
+        let (all, cut) = match self.chat_starts.get(thread).filter(|(known, _)| known == start) {
+            Some((_, None)) => return Ok(None),
+            Some((_, Some(first))) => {
+                let from = messages.iter().position(|m| s_of(m, "id") == Some(first)).unwrap_or(at);
+                (messages[from..].to_vec(), true)
+            }
+            None => {
+                let Some(stored) = self.store.messages_before(agent, thread, start, limit + at - messages.len())? else { return Ok(None) };
+                let WithStored { messages, added, cut } = with_stored_before(snapshot, at, stored, &self.cache.limits);
+                if added == 0 {
+                    let first = messages.first().and_then(|m| s_of(m, "id")).unwrap_or(start).to_string();
+                    self.chat_starts.set(thread, (start.to_string(), cut.then_some(first)));
+                    if !cut {
+                        return Ok(None);
+                    }
+                }
+                (messages, cut)
+            }
+        };
         let mut sent = head_of(snapshot);
-        sent["messages"] = older.chain(messages.iter().cloned()).collect();
+        sent["messages"] = Value::Array(all);
+        if cut {
+            sent["hasOlder"] = json!(true);
+        }
         Ok(Some(sent))
     }
 
@@ -656,7 +674,7 @@ impl<S: ConversationStore> ConversationRuntime<S> {
         self.cache.remove_execution(thread_id);
         self.signatures.delete(thread_id);
         self.deleted_ids.delete(thread_id);
-        self.no_older.delete(thread_id);
+        self.chat_starts.delete(thread_id);
     }
 
     pub fn reuse_execution_thread(&mut self, thread_id: &str) {
@@ -669,7 +687,7 @@ impl<S: ConversationStore> ConversationRuntime<S> {
 
     pub fn reload_main_chat(&mut self, agent_id: &str, thread_id: &str) -> Res<()> {
         self.deleted_ids.delete(thread_id);
-        self.no_older.delete(thread_id);
+        self.chat_starts.delete(thread_id);
         self.cache.remove_agent(agent_id);
         let mut snapshot = self.ensure_snapshot(agent_id, Some(thread_id))?;
         self.publish_conversation(&mut snapshot, None)
@@ -724,7 +742,7 @@ impl<S: ConversationStore> ConversationRuntime<S> {
             self.cache.remove_execution(&thread);
             self.signatures.delete(&thread);
             self.deleted_ids.delete(&thread);
-            self.no_older.delete(&thread);
+            self.chat_starts.delete(&thread);
         }
         let thread = match self.cache.agent_snapshot(agent_id) {
             Some(s) => s_of(s, "threadId"),
@@ -734,7 +752,7 @@ impl<S: ConversationStore> ConversationRuntime<S> {
         if let Some(thread) = thread {
             self.signatures.delete(&thread);
             self.deleted_ids.delete(&thread);
-            self.no_older.delete(&thread);
+            self.chat_starts.delete(&thread);
         }
         self.cache.remove_agent(agent_id);
         self.registry.forget_agent_routine_sessions(agent_id);
