@@ -157,7 +157,7 @@ impl Browser {
                 Ok(tab) => tab,
                 Err(error) => return Some(Err(error)),
             };
-            if let Some(service) = self.service.get() {
+            if let Some(service) = self.service.started() {
                 service.stop_live_view(sender).await;
             }
             let started = joined.browser().start_view(&server, &tab, sender).await;
