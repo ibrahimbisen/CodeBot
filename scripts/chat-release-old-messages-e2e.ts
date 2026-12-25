@@ -99,7 +99,14 @@ try {
   await fill(1);
   const [atEnd] = (await place()).releases;
   say(`at the end: ${JSON.stringify(atEnd)}`);
-  assert.ok(atEnd && atEnd.fromEnd <= 4, "the chat did not stay at the end");
+  assert.ok(atEnd && (atEnd.moved ?? 99) <= 2, "the rows in view moved at the end");
+  await sleep(1_500);
+  const fromEnd = await world.host.call<number>(
+    `async (selector) => { const view = document.querySelector(selector); return Math.round(view.scrollHeight - view.scrollTop - view.clientHeight); }`,
+    SCROLL,
+  );
+  say(`from the end after the release: ${fromEnd}`);
+  assert.ok(fromEnd <= 4, "the chat did not stay at the end");
   while ((await place()).rows < LIMIT - 6) {
     said += 1;
     await ask(agentId, `say ${said}`);
