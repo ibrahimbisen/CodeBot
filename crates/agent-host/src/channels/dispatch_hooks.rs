@@ -179,14 +179,10 @@ impl DispatchHooks for ServiceDispatchHooks {
 
     async fn await_drain(&self, agent_id: &str) -> AgentResult<()> {
         let Some(host) = self.host.upgrade() else { return Ok(()) };
-        let _ = agent_id;
-        match crate::engine_routes::drain::task_for(&host) {
-            Some(wait) => {
-                wait.await;
-                Ok(())
-            }
-            None => Ok(()),
+        if let Some(wait) = crate::engine_routes::drain::task_for(&host, Some(agent_id)) {
+            wait.await;
         }
+        Ok(())
     }
 
     async fn generate(&self, lead: &Value, prompt: &str, fallbacks: &[Value]) -> AgentResult<String> {

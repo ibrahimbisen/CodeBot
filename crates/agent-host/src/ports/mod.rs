@@ -22,8 +22,9 @@
 //! - Snapshots (the scopes with [`AgentPorts::set_live_snapshots`]: `turns`): an argument that is a conversation
 //!   snapshot (`isSnapshotJson`, also in a list) is written into the live snapshot of the request ([`LiveSnapshots`]:
 //!   the conversation runtime) before the port runs, as only the engine's changes against the copy it got
-//!   ([`snapshots::merge_snapshot`]); each snapshot in an answer is kept as the base of the next merge. The ports that
-//!   take a copy ([`AgentPorts::take_copies`]) get the argument as sent.
+//!   ([`snapshots::merge_snapshot`]); each snapshot in an answer is kept as the base of the next merge of that engine
+//!   request, until the request ends ([`AgentPorts::request_ended`]). The ports that take a copy
+//!   ([`AgentPorts::take_copies`]) get the argument as sent.
 //! - One difference from the TypeScript server: a live snapshot is a place in the runtime cache ([`Target`]), not an
 //!   object. When the app replaces its cached snapshot during an engine request, TypeScript keeps writing into the old,
 //!   detached object; here the writes go to the snapshot that the cache has now.
@@ -76,9 +77,6 @@ pub type ClientDescriber = Arc<dyn Fn(&SharedClient) -> Option<Value> + Send + S
 /// `ENDED_CONTEXT_LIMIT`.
 const ENDED_CONTEXT_LIMIT: usize = 4096;
 
-/// `SNAPSHOT_BASE_LIMIT`.
-const SNAPSHOT_BASE_LIMIT: usize = 512;
-
 /// The live conversation snapshots, as `HostPortServer` reaches them (`liveSnapshot` = `conversation.ensureSnapshot`).
 /// The conversation part gives it ([`AgentPorts::set_live_snapshots`]).
 pub trait LiveSnapshots: Send + Sync {
@@ -112,36 +110,12 @@ fn snapshot_key_of(snapshot: &Value) -> String {
     )
 }
 
-/// Who makes a port call: an engine, or the host itself, which reads at once while an engine may wait for an answer.
-/// The snapshots of such a read are not the ones that the engine works on, so each of the two has its own bases.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Caller {
-    Engine,
-    Host,
-}
+/// The engine request of a port call: its scope and its id. The host itself reads with no id. Several requests run at
+/// the same time (while one waits for an answer), so each has its own merge bases, and a read of the host has none.
+type Request<'a> = (&'static str, Option<&'a str>);
 
-/// The snapshots that a caller got last, by `snapshotKey` (the base of the next merge), oldest first.
-#[derive(Default)]
-struct Bases {
-    values: HashMap<String, Value>,
-    order: VecDeque<String>,
-}
-
-impl Bases {
-    /// `#keepBase`: the newest is last; past the limit the oldest goes.
-    fn keep(&mut self, snapshot: &Value) {
-        let key = snapshot_key_of(snapshot);
-        if self.values.insert(key.clone(), snapshot.clone()).is_some() {
-            self.order.retain(|known| known != &key);
-        }
-        self.order.push_back(key);
-        if self.values.len() > SNAPSHOT_BASE_LIMIT
-            && let Some(oldest) = self.order.pop_front()
-        {
-            self.values.remove(&oldest);
-        }
-    }
-}
+/// The snapshots that an engine request got last, by `snapshotKey` (the bases of its next merges).
+type Bases = HashMap<String, Value>;
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -219,37 +193,46 @@ pub struct AgentPorts {
     events: RwLock<HashMap<String, EventHandler>>,
     contexts: Mutex<HashMap<&'static str, Contexts>>,
     clients: Mutex<ClientIds>,
-    bases: Mutex<HashMap<(&'static str, Caller), Bases>>,
-    /// `servingHostCalls`: the port calls being answered now (an answer that waits counts until it ends).
-    serving: std::sync::atomic::AtomicUsize,
+    bases: Mutex<HashMap<(&'static str, String), Bases>>,
+    /// `servingHostCalls`: the port calls being answered now, by scope (an answer that waits counts until it ends).
+    serving: Mutex<HashMap<&'static str, usize>>,
     /// The `turnContext` and `methods` of the clients ([`AgentPorts::set_client_describer`]).
     describer: std::sync::OnceLock<ClientDescriber>,
 }
 
 tokio::task_local! {
-    /// Set while a port answer that waits runs (see [`answering`]).
-    static ANSWERING: ();
+    /// The scope of the port answer that waits, while it runs (see [`answering`]).
+    static ANSWERING: &'static str;
 }
 
-/// True inside a port answer that waits. Such an answer must not wait for the queue of an engine whose request it may
-/// answer (the request ends only after the answer).
-pub fn answering() -> bool {
-    ANSWERING.try_with(|()| ()).is_ok()
+/// The scope of the engine request that this port answer belongs to, inside an answer that waits. Such an answer must
+/// not wait for a request that needs the engine of its own request, when that request keeps the engine until it ends
+/// (`turns`, `boot`; a `drain` or `threads` request gives its engine back while it waits).
+pub fn answering() -> Option<&'static str> {
+    ANSWERING.try_with(|scope| *scope).ok()
 }
 
-/// Counts one port call as served until it is dropped.
-struct Serving<'a>(&'a std::sync::atomic::AtomicUsize);
+/// Runs `work` as a port answer of `scope` that waits.
+#[cfg(test)]
+pub(crate) async fn in_answer<T>(scope: &'static str, work: impl std::future::Future<Output = T>) -> T {
+    ANSWERING.scope(scope, work).await
+}
+
+/// Counts one port call of a scope as served until it is dropped.
+struct Serving<'a>(&'a Mutex<HashMap<&'static str, usize>>, &'static str);
 
 impl<'a> Serving<'a> {
-    fn start(count: &'a std::sync::atomic::AtomicUsize) -> Self {
-        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Self(count)
+    fn start(counts: &'a Mutex<HashMap<&'static str, usize>>, scope: &'static str) -> Self {
+        *lock(counts).entry(scope).or_default() += 1;
+        Self(counts, scope)
     }
 }
 
 impl Drop for Serving<'_> {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(count) = lock(self.0).get_mut(self.1) {
+            *count = count.saturating_sub(1);
+        }
     }
 }
 
@@ -384,10 +367,10 @@ impl AgentPorts {
             .insert(name.to_string(), handler);
     }
 
-    /// `servingHostCalls`: how many port calls are being answered now. A caller that would wait for an engine request
-    /// must not wait while one is (the request may be the one whose port it answers).
-    pub fn serving(&self) -> usize {
-        self.serving.load(std::sync::atomic::Ordering::SeqCst)
+    /// `servingHostCalls`: how many port calls of `scope` are being answered now. A caller that would wait for an engine
+    /// request of that scope must not wait while one is (the request may be the one whose port it answers).
+    pub fn serving(&self, scope: &str) -> usize {
+        lock(&self.serving).get(scope).copied().unwrap_or(0)
     }
 
     /// `snapshotCopies` of `scope`: these ports get a snapshot argument as the engine sent it.
@@ -402,40 +385,34 @@ impl AgentPorts {
         self.scopes.write().unwrap_or_else(PoisonError::into_inner).entry(scope).or_default().live = Some(live);
     }
 
-    /// `#writeSnapshot(live, copy)`: only the engine's changes against its base go into the live snapshot (all of the
-    /// copy when there is no base), and the copy becomes the base.
-    fn write_snapshot(
-        &self,
-        from: (&'static str, Caller),
-        live: &dyn LiveSnapshots,
-        target: &Target,
-        copy: &Value,
-    ) -> Option<Value> {
+    /// `#writeSnapshot(live, copy)`: only the engine's changes against its base go into the live snapshot, and the copy
+    /// becomes the base. A request that got no such snapshot removes nothing from the live one.
+    fn write_snapshot(&self, from: Request<'_>, live: &dyn LiveSnapshots, target: &Target, copy: &Value) -> Option<Value> {
         let copy_fields = copy.as_object()?;
-        let base = self.base_of(from, &snapshot_key_of(copy));
-        let written = live.edit(target, &mut |current| match base.as_ref().and_then(Value::as_object) {
-            Some(base) => snapshots::merge_snapshot(current, base, copy_fields),
-            None => snapshots::replace_in_place(current, copy_fields),
-        });
-        lock(&self.bases).entry(from).or_default().keep(copy);
+        let base = self.base_of(from, &snapshot_key_of(copy)).unwrap_or_else(|| json!({ "messages": [] }));
+        let base = base.as_object()?;
+        let written = live.edit(target, &mut |current| snapshots::merge_snapshot(current, base, copy_fields));
+        self.keep_base(from, copy);
         written
     }
 
-    /// The base of the next merge of a caller, or the one of the other caller when it got no such snapshot itself.
-    fn base_of(&self, (scope, caller): (&'static str, Caller), key: &str) -> Option<Value> {
-        let other = if caller == Caller::Engine { Caller::Host } else { Caller::Engine };
-        let bases = lock(&self.bases);
-        [caller, other].into_iter().find_map(|from| bases.get(&(scope, from))?.values.get(key).cloned())
+    fn base_of(&self, (scope, ctx): Request<'_>, key: &str) -> Option<Value> {
+        lock(&self.bases).get(&(scope, ctx?.to_string()))?.get(key).cloned()
+    }
+
+    fn keep_base(&self, (scope, ctx): Request<'_>, snapshot: &Value) {
+        let Some(ctx) = ctx else { return };
+        lock(&self.bases).entry((scope, ctx.to_string())).or_default().insert(snapshot_key_of(snapshot), snapshot.clone());
     }
 
     /// The snapshots of an answer become the bases of the next merge (`encode`): inner ones first.
-    fn keep_bases(&self, from: (&'static str, Caller), value: &Value) {
+    fn keep_bases(&self, from: Request<'_>, value: &Value) {
         match value {
             Value::Array(items) => items.iter().for_each(|item| self.keep_bases(from, item)),
             Value::Object(record) => {
                 record.values().for_each(|item| self.keep_bases(from, item));
                 if is_snapshot_json(value) {
-                    lock(&self.bases).entry(from).or_default().keep(value);
+                    self.keep_base(from, value);
                 }
             }
             _ => {}
@@ -447,7 +424,7 @@ impl AgentPorts {
     /// snapshot argument is.
     fn decode(
         &self,
-        from: (&'static str, Caller),
+        from: Request<'_>,
         live: Option<&dyn LiveSnapshots>,
         context: &mut RequestContext,
         copies: bool,
@@ -500,8 +477,14 @@ impl AgentPorts {
         scope_contexts.open.insert(ctx.to_string(), RequestContext { client, pinned: HashMap::new() });
     }
 
+    /// The engine request makes no more port calls: its merge bases go.
+    pub fn request_ended(&self, scope: &'static str, ctx: &str) {
+        lock(&self.bases).remove(&(scope, ctx.to_string()));
+    }
+
     /// The end of an engine request: its later port calls are refused.
     pub fn close(&self, scope: &'static str, ctx: &str) {
+        self.request_ended(scope, ctx);
         let mut contexts = lock(&self.contexts);
         let scope_contexts = contexts.entry(scope).or_default();
         scope_contexts.open.remove(ctx);
@@ -603,8 +586,8 @@ impl AgentPorts {
     /// `handle(call)` for an answer that does not wait: a port whose answer waits fails, because only
     /// [`AgentPorts::handle_async`] may wait for it.
     pub fn handle(&self, call: &HostCall) -> PortResult {
-        let _serving = Serving::start(&self.serving);
-        match self.begin(call, Caller::Host) {
+        let _serving = Serving::start(&self.serving, call.scope);
+        match self.begin(call) {
             Begun::Done(result) => result,
             Begun::Waiting(_) => Err(format!("The port {} waits for its answer, so it cannot be answered at once.", call.name)),
         }
@@ -612,28 +595,31 @@ impl AgentPorts {
 
     /// `handle(call)`: the answer, also of a port that waits (on the agent thread).
     pub async fn handle_async(&self, call: &HostCall) -> PortResult {
-        let _serving = Serving::start(&self.serving);
-        match self.begin(call, Caller::Engine) {
+        let _serving = Serving::start(&self.serving, call.scope);
+        match self.begin(call) {
             Begun::Done(result) => result,
             Begun::Waiting(waiting) => {
-                let result = ANSWERING.scope((), waiting.future).await;
-                self.finish((call.scope, Caller::Engine), call.ctx.as_deref(), waiting.snapshots, result)
+                let result = ANSWERING.scope(call.scope, waiting.future).await;
+                self.finish((call.scope, call.ctx.as_deref()), waiting.snapshots, result)
             }
+        }
+    }
+
+    /// The answer to a call that the engine does not wait for ([`NativeHost::call_forked`]): it does not count as served,
+    /// and its request may have ended.
+    pub async fn handle_forked(&self, call: &HostCall) -> PortResult {
+        match self.begin(call) {
+            Begun::Done(result) => result,
+            Begun::Waiting(waiting) => waiting.future.await,
         }
     }
 
     /// The end of an answer: a client in it becomes the client of the request, and its snapshots the bases of the next
     /// merge (`encode`).
-    fn finish(
-        &self,
-        from: (&'static str, Caller),
-        ctx: Option<&str>,
-        snapshots: bool,
-        result: PortResult,
-    ) -> PortResult {
+    fn finish(&self, from: Request<'_>, snapshots: bool, result: PortResult) -> PortResult {
         let Ok(value) = &result else { return result };
         if let Some(client) = self.last_client(value)
-            && let Some(ctx) = ctx
+            && let Some(ctx) = from.1
             && let Some(known) = lock(&self.contexts).entry(from.0).or_default().open.get_mut(ctx)
         {
             known.client = Some(client);
@@ -657,7 +643,7 @@ impl AgentPorts {
     }
 
     /// The first part of `handle`: the checks, the decoded arguments, and the handler's answer or its future.
-    fn begin(&self, call: &HostCall, caller: Caller) -> Begun {
+    fn begin(&self, call: &HostCall) -> Begun {
         let (handler, serial, copies, snapshots) = {
             let scopes = self.scopes.read().unwrap_or_else(PoisonError::into_inner);
             let scope = scopes.get(call.scope);
@@ -675,7 +661,7 @@ impl AgentPorts {
         let mut args = call.args.clone();
         let mut live = Vec::with_capacity(args.len());
         for arg in &mut args {
-            match self.decode((call.scope, caller), snapshots.as_deref(), &mut context, copies, arg) {
+            match self.decode((call.scope, call.ctx.as_deref()), snapshots.as_deref(), &mut context, copies, arg) {
                 Ok(target) => live.push(target),
                 Err(message) => {
                     self.store_context(call.scope, call.ctx.as_deref(), context);
@@ -702,7 +688,7 @@ impl AgentPorts {
         self.store_context(call.scope, call.ctx.as_deref(), context);
         match answer {
             Answer::Now(result) => {
-                Begun::Done(self.finish((call.scope, caller), call.ctx.as_deref(), snapshots.is_some(), result))
+                Begun::Done(self.finish((call.scope, call.ctx.as_deref()), snapshots.is_some(), result))
             }
             Answer::Later(future) => Begun::Waiting(Waiting { future, snapshots: snapshots.is_some() }),
         }
@@ -778,6 +764,10 @@ impl NativeHost for AgentPorts {
         let answer = self.handle(call);
         log_missing_port(call, &answer);
         answer
+    }
+
+    fn request_ended(&self, scope: &'static str, ctx: &str) {
+        AgentPorts::request_ended(self, scope, ctx);
     }
 
     fn notify(&self, event: &'static str, payload: &Value) -> bool {
@@ -1060,19 +1050,54 @@ mod tests {
             Ok(request.live_snapshot("a", Some("t"))?.map(|(_, value)| value).unwrap_or(Value::Null))
         });
         ports.answer("drain", "conversation.setSnapshot", |_| Ok(Value::Null));
-        let read = call("drain", None, "conversation.ensureSnapshot", vec![]);
-        let mut copy = ports.handle_async(&read).await.unwrap();
+        let read = |ctx| call("drain", ctx, "conversation.ensureSnapshot", vec![]);
+        let write = |ctx, copy| call("drain", ctx, "conversation.setSnapshot", vec![copy]);
+        let mut copy = ports.handle_async(&read(Some("lane-1"))).await.unwrap();
         chat["messages"] = json!([{ "id": "m1" }, { "id": "plan" }]);
         live.put(target.clone(), chat.clone());
-        assert_eq!(ports.handle(&read), Ok(chat.clone()), "the host sees the plan");
+        assert_eq!(ports.handle(&read(None)), Ok(chat.clone()), "the host sees the plan");
         copy["activeTurnId"] = json!("u2");
-        ports.handle_async(&call("drain", None, "conversation.setSnapshot", vec![copy])).await.unwrap();
+        ports.handle_async(&write(Some("lane-1"), copy)).await.unwrap();
         chat["activeTurnId"] = json!("u2");
         assert_eq!(live.current(&target), Some(chat), "the plan stays");
     }
 
     #[test]
-    fn a_request_keeps_its_pinned_snapshot_and_a_copy_with_no_base_replaces_the_live_one() {
+    fn each_engine_request_writes_only_its_own_changes_until_it_ends() {
+        let ports = AgentPorts::new();
+        let live = Arc::new(FakeLive::default());
+        let target = Target::Agent("a".into());
+        live.put(target.clone(), snapshot(json!([{ "id": "m1" }])));
+        ports.set_live_snapshots("drain", live.clone());
+        ports.answer("drain", "conversation.ensureSnapshot", |request| {
+            Ok(request.live_snapshot("a", Some("t"))?.map(|(_, value)| value).unwrap_or(Value::Null))
+        });
+        ports.answer("drain", "conversation.setSnapshot", |_| Ok(Value::Null));
+        let read = |ctx| ports.handle(&call("drain", Some(ctx), "conversation.ensureSnapshot", vec![])).unwrap();
+        let write = |ctx, copy| ports.handle(&call("drain", Some(ctx), "conversation.setSnapshot", vec![copy])).unwrap();
+        let (first, mut second) = (read("lane-1"), read("lane-2"));
+        second["messages"] = json!([{ "id": "m1" }, { "id": "m2" }]);
+        write("lane-2", second);
+        let mut both = first.clone();
+        both["messages"] = json!([{ "id": "m1" }, { "id": "m3" }]);
+        write("lane-1", both);
+        let ids = |live: &FakeLive| {
+            let chat = live.current(&target).unwrap();
+            chat["messages"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        let mut have = ids(&live);
+        have.sort();
+        assert_eq!(have, ["m1", "m2", "m3"]);
+        ports.request_ended("drain", "lane-1");
+        write("lane-1", first);
+        assert_eq!(ids(&live).len(), 3, "a request that ended removes nothing any more");
+        ports.request_ended("drain", "lane-2");
+        ports.request_ended("drain", "lane-1");
+        assert!(lock(&ports.bases).is_empty());
+    }
+
+    #[test]
+    fn a_request_keeps_its_pinned_snapshot_and_a_copy_with_no_base_adds_to_the_live_one() {
         let ports = AgentPorts::new();
         let live = Arc::new(FakeLive::default());
         live.put(Target::Agent("a".into()), snapshot(json!([{ "id": "m1" }])));

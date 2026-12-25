@@ -108,6 +108,12 @@ pub struct ConversationRuntime<S: ConversationStore> {
     scope: Option<Scope>,
 }
 
+/// A snapshot without its messages: the agent, the thread, the active turn and the revision of the chat.
+fn head_of(snapshot: &Value) -> Value {
+    let Some(record) = snapshot.as_object() else { return snapshot.clone() };
+    Value::Object(record.iter().filter(|(key, _)| *key != "messages").map(|(key, value)| (key.clone(), value.clone())).collect())
+}
+
 fn s_of<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str)
 }
@@ -257,39 +263,53 @@ impl<S: ConversationStore> ConversationRuntime<S> {
         self.edit_snapshot(&target, |snapshot| append_text(snapshot, piece))?
     }
 
-    /// `activeSnapshots()`: agent snapshots, then execution snapshots, as `(agentId, snapshot)`.
+    // ---- the working turns, which the app and the engines look up all the time: heads, without the messages ([`head_of`]) ----
+
+    /// `activeSnapshots()`: agent snapshots, then execution snapshots, as `(agentId, head)`.
     pub fn active_snapshots(&self) -> Vec<(String, Value)> {
-        let mut all: Vec<(String, Value)> = self.cache.agent_ids().into_iter().filter_map(|id| self.cache.agent_snapshot(&id).cloned().map(|s| (id, s))).collect();
-        for thread in self.cache.execution_ids() {
-            if let Some(s) = self.cache.execution_snapshot(&thread) {
-                all.push((s_of(s, "agentId").unwrap_or("").to_string(), s.clone()));
-            }
-        }
-        all
+        self.cache.snapshots().map(|(id, s)| (id.to_string(), head_of(s))).collect()
     }
 
+    /// The live snapshots of the agent in which a turn runs.
+    fn working(&self, agent_id: &str) -> impl Iterator<Item = &Value> {
+        self.cache.snapshots().filter(move |(id, s)| *id == agent_id && active_turn_id(s).is_some()).map(|(_, s)| s)
+    }
+
+    /// `workingSnapshot(agentId)`, as a head.
     pub fn working_snapshot(&self, agent_id: &str) -> Option<Value> {
-        self.active_snapshots().into_iter().find(|(id, s)| id == agent_id && active_turn_id(s).is_some() && !self.is_task_thread(s_of(s, "threadId")) && self.channel_for_thread(s_of(s, "threadId")).is_none()).map(|(_, s)| s)
+        self.working(agent_id).find(|s| !self.is_side_thread(s_of(s, "threadId"))).map(head_of)
     }
 
+    /// `anyWorkingSnapshot(agentId)`, as a head.
     pub fn any_working_snapshot(&self, agent_id: &str) -> Option<Value> {
-        self.active_snapshots().into_iter().find(|(id, s)| id == agent_id && active_turn_id(s).is_some()).map(|(_, s)| s)
+        self.working(agent_id).next().map(head_of)
     }
 
+    fn with_turn(&self, agent_id: &str, turn_id: &str) -> Option<&Value> {
+        self.working(agent_id).find(|s| active_turn_id(s) == Some(turn_id))
+    }
+
+    /// `snapshotWithTurn(agentId, turnId)`: the whole snapshot. [`Self::head_with_turn`] is enough for its thread.
     pub fn snapshot_with_turn(&self, agent_id: &str, turn_id: &str) -> Option<Value> {
-        self.active_snapshots().into_iter().find(|(id, s)| id == agent_id && active_turn_id(s) == Some(turn_id)).map(|(_, s)| s)
+        self.with_turn(agent_id, turn_id).cloned()
     }
 
-    fn executions(&self) -> Vec<Value> {
-        self.cache.execution_ids().iter().filter_map(|t| self.cache.execution_snapshot(t).cloned()).collect()
+    pub fn head_with_turn(&self, agent_id: &str, turn_id: &str) -> Option<Value> {
+        self.with_turn(agent_id, turn_id).map(head_of)
     }
 
+    fn working_executions(&self, agent_id: &str) -> impl Iterator<Item = &Value> {
+        self.cache.execution_snapshots().filter(move |s| s_of(s, "agentId") == Some(agent_id) && active_turn_id(s).is_some())
+    }
+
+    /// `workingTaskSnapshots(agentId)`, as heads.
     pub fn working_task_snapshots(&self, agent_id: &str) -> Vec<Value> {
-        self.executions().into_iter().filter(|s| s_of(s, "agentId") == Some(agent_id) && active_turn_id(s).is_some() && self.is_task_thread(s_of(s, "threadId"))).collect()
+        self.working_executions(agent_id).filter(|s| self.is_task_thread(s_of(s, "threadId"))).map(head_of).collect()
     }
 
+    /// `workingChannelSnapshots(agentId)`, as heads.
     pub fn working_channel_snapshots(&self, agent_id: &str) -> Vec<Value> {
-        self.executions().into_iter().filter(|s| s_of(s, "agentId") == Some(agent_id) && active_turn_id(s).is_some() && self.channel_for_thread(s_of(s, "threadId")).is_some()).collect()
+        self.working_executions(agent_id).filter(|s| self.channel_for_thread(s_of(s, "threadId")).is_some()).map(head_of).collect()
     }
 
     // ---- threads ----

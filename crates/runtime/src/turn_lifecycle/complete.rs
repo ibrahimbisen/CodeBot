@@ -777,8 +777,8 @@ impl TurnLifecycle {
         self.completing_turns.remove(turn_id);
         self.quiet_channel_turns.remove(turn_id);
         let archive = self.archivable_routine_sessions.remove(thread_id);
-        let closed = call(ports, "hooks.closeRoutineSession", &[json!(thread_id), json!(archive)]);
-        result.and(closed.map(|_| ()))
+        ports.call_forked("hooks.closeRoutineSession", &[json!(thread_id), json!(archive)]);
+        result
     }
 
     /// Part A of `#completeTurn`: up to the finish check. `Some` when the check has to wait.
@@ -1657,7 +1657,7 @@ impl TurnLifecycle {
             call(ports, "hooks.conversationTurnEnded", &[json!(agent_id), side_thread, json!(counts), json!(memory_committed)])?;
         }
         if c.should_compact {
-            call(ports, "compaction.request", &[json!(agent_id), json!(thread_id)])?;
+            ports.call_forked("compaction.request", &[json!(agent_id), json!(thread_id)]);
         } else {
             call(ports, "hooks.scheduleDrain", &[json!(agent_id)])?;
         }

@@ -469,6 +469,23 @@ async fn a_turn_at_a_limit_goes_on_with_the_next_account() {
     assert_eq!(snapshot["usageLimits"][0]["resetsAt"].as_f64(), Some(SOON_RESET), "the first reset: {snapshot}");
 }
 
+/// The settings and the usage of the accounts show the account that the agents use now, also when the provider reports
+/// a used-up limit after a turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_account_in_use_follows_the_newest_reading() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = open(folder.path());
+    world.start().await;
+    let second = world.add().await;
+    world.set(true, &[], Some(&["default", &second])).await;
+    wait("the first account is in use", || world.pool()["inUse"] == "default").await;
+
+    let used_up = json!({ "rateLimits": { "limitId": "codex", "secondary": { "usedPercent": 100, "windowDurationMins": 10_080, "resetsAt": LATE_RESET } } });
+    let client = world.host.providers().current_client("codex").expect("a client");
+    world.host.providers().apply_pushed_usage(&client, &used_up);
+    wait("the second account is in use", || world.pool()["inUse"] == *second).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_used_up_account_and_one_that_needs_a_sign_in_are_skipped() {
     let folder = tempfile::tempdir().expect("a folder");

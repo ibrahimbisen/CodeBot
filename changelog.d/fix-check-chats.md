@@ -242,3 +242,11 @@
 - When an agent answers another agent, the note about it stays in the chat of the agent that answers. Before,
   the note left the chat until you opened it again.
 - The text of an answer comes without delay in long chats, and CodeBot needs less processor time for it.
+- Agents start independently of each other. Before, when the AI provider of one agent was slow or gave no answer
+  at the start, no other agent could start, and Stop, "New chat" and group chats waited too.
+- While CodeBot makes the long chat of an agent with Pi, DeepSeek, OpenRouter or Inception shorter, the other
+  agents go on. Before, all agents stood still, sometimes for minutes.
+- A message that you send in the moment in which an agent starts to work joins that work. Before, it waited
+  until the agent was ready.
+- The list of your AI accounts shows at once which account the agents use now. Before, the mark could stay on an
+  account at its limit until the next task.

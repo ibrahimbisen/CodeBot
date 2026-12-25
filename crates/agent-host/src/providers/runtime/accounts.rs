@@ -224,8 +224,22 @@ pub(super) struct Accounts {
     usage_reads: Mutex<HashSet<String>>,
     clients: Mutex<HashMap<String, AccountClient>>,
     host_sign_ins: Mutex<HashMap<String, String>>,
-    starts: tokio::sync::Mutex<()>,
+    /// `#confinedStarts`: the own process of an agent starts once at a time. The other agents do not wait for it.
+    starts: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     next_run: AtomicU64,
+}
+
+impl Accounts {
+    /// The lock of the start of an agent's own process.
+    fn start_of(&self, agent_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut starts = lock(&self.starts);
+        starts.retain(|_, start| Arc::strong_count(start) > 1);
+        Arc::clone(starts.entry(agent_id.to_string()).or_default())
+    }
+
+    fn is_starting(&self, agent_id: &str) -> bool {
+        lock(&self.starts).get(agent_id).is_some_and(|start| start.try_lock().is_err())
+    }
 }
 
 struct AccountContext {
@@ -1696,6 +1710,17 @@ impl ProviderRuntime {
 
     pub(super) fn has_account_client(&self, agent_id: &str) -> bool {
         lock(&self.accounts.clients).contains_key(agent_id)
+    }
+
+    /// The agent has an own process, or one starts.
+    pub(super) fn has_or_starts_own_process(&self, agent_id: &str) -> bool {
+        self.has_account_client(agent_id) || self.accounts.is_starting(agent_id)
+    }
+
+    /// Ends the agent's own process, after its start (`#awaitConfinedStart(agentId)`).
+    pub(super) async fn end_own_process(&self, agent_id: &str) {
+        let _started = self.accounts.start_of(agent_id).lock_owned().await;
+        self.stop_agent_account_client(agent_id).await;
     }
 
     pub(super) async fn stop_agent_account_client(&self, agent_id: &str) {

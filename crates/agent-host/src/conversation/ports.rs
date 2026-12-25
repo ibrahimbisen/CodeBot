@@ -8,6 +8,8 @@
 //!   works on that snapshot uses its place in the cache ([`PortRequest::live_target`]).
 //! - A client crosses as `{ "$client", provider, readsHistory }`; the registry of the runtime keeps the client's id.
 //! - `undefined` answers are `null`; a `Map` iterator (`activeSnapshots`, `openAgentThreads`) is a list of pairs.
+//! - The lists of the working chats (`activeSnapshots`, `workingSnapshot`, `workingTaskSnapshots`,
+//!   `workingChannelSnapshots`) carry no messages: the engines ask for them at each lane and read the thread and the turn.
 //!
 //! Owner: RT-WIRE3.
 use crate::host::AgentHost;

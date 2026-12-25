@@ -95,10 +95,15 @@ pub struct Log {
     slow_start: AtomicBool,
     /// The provider tells when it compacts a session.
     tells_compactions: AtomicBool,
+    /// The provider compacts a session within the request for it, which has no answer while `slow_compact` is set.
+    compacts_in_request: AtomicBool,
+    slow_compact: AtomicBool,
     /// The steps of the plan (null: no plan) and the answer (or none) of each next turn.
     plans: Mutex<Vec<(Value, &'static str)>>,
     /// The provider was restarted: "please hang" is a normal message now.
     never_hangs: AtomicBool,
+    /// A turn with "please open slowly" gets no answer to its start while this is set.
+    slow_open: AtomicBool,
     next_call: AtomicU64,
     next_turn: AtomicU64,
     next_thread: AtomicU64,
@@ -201,6 +206,10 @@ impl FakeCodex {
             if text.contains("please end late") {
                 std::thread::sleep(Duration::from_millis(600));
             }
+            if text.contains("please fill the chat") {
+                let usage = json!({ "last": { "totalTokens": 9_000 }, "total": { "totalTokens": 9_000 }, "modelContextWindow": 10_000 });
+                note("thread/tokenUsage/updated", json!({ "threadId": thread, "turnId": turn, "tokenUsage": usage }));
+            }
             note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "completed" } }));
         });
     }
@@ -212,7 +221,10 @@ impl RuntimeClient for FakeCodex {
         &self.provider
     }
     fn capabilities(&self) -> Capabilities {
-        let context_compaction = self.log.tells_compactions.load(Ordering::SeqCst).then_some(ContextCompaction::Events);
+        let on = |flag: &AtomicBool| flag.load(Ordering::SeqCst);
+        let context_compaction = on(&self.log.tells_compactions)
+            .then_some(ContextCompaction::Events)
+            .or(on(&self.log.compacts_in_request).then_some(ContextCompaction::Request));
         Capabilities { provider: self.provider.clone(), context_compaction, ..Capabilities::default() }
     }
     fn running(&self) -> bool {
@@ -251,6 +263,10 @@ impl RuntimeClient for FakeCodex {
                 let text = input_text(&params);
                 lock(&self.log.modes).push((text.clone(), params["permissionMode"].clone()));
                 lock(&self.log.turns).push((params["threadId"].as_str().unwrap_or_default().into(), turn.clone(), text.clone()));
+                let give_up = Instant::now() + Duration::from_secs(30);
+                while text.contains("please open slowly") && self.log.slow_open.load(Ordering::SeqCst) && Instant::now() < give_up {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
                 if text.contains("please vanish") {
                     lock(&self.log.lost).push(turn.clone());
                 } else {
@@ -260,6 +276,13 @@ impl RuntimeClient for FakeCodex {
                     tokio::time::sleep(Duration::from_millis(300)).await;
                 }
                 json!({ "turn": { "id": turn, "status": "inProgress" } })
+            }
+            "thread/compact/start" => {
+                let give_up = Instant::now() + Duration::from_secs(30);
+                while self.log.slow_compact.load(Ordering::SeqCst) && Instant::now() < give_up {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                json!({})
             }
             "turn/steer" => {
                 lock(&self.log.modes).push((input_text(&params), params["permissionMode"].clone()));
@@ -552,6 +575,16 @@ async fn a_turn_saves_only_the_messages_that_changed() {
 fn live_chat(host: &Arc<AgentHost>, agent_id: &str) -> Value {
     let live = host.conversation().with(host, |runtime| runtime.loaded_snapshot(agent_id).cloned());
     live.expect("the conversation runtime").expect("the live chat")
+}
+
+/// The agent has no work, and the app has processed the end of its last turn.
+fn is_idle(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+    !host.mailbox().with(|store| store.has_unfinished_delivery(agent_id)) && live_chat(host, agent_id)["activeTurnId"].is_null()
+}
+
+/// Waits until the turn of the first message ("hello") of [`make_worker`] ended.
+async fn worker_is_idle(host: &Arc<AgentHost>, log: &Log, worker: &str) {
+    until("the first turn of the worker", || turns_with_any(log, "hello").len() == 2 && is_idle(host, worker)).await;
 }
 
 /// The app and its agents may read a chat at any time, also between two steps of a turn. No message goes by that.
@@ -1402,7 +1435,7 @@ async fn a_chat_over_the_limit_waits_until_a_place_is_free() {
     let mut client = Client::start(registry);
     idle_main(&mut client).await;
     let worker_id = make_worker(&mut client).await;
-    until("the first turn of the worker", || turns_with_any(&factory.log, "hello").len() == 2).await;
+    worker_is_idle(&host, &factory.log, &worker_id).await;
     set_option_source(&host, "turnLimit", Arc::new(|_| json!(1)));
 
     client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
@@ -1425,7 +1458,7 @@ async fn a_chat_that_waits_starts_after_the_limit_is_higher() {
     let mut client = Client::start(registry);
     idle_main(&mut client).await;
     let worker_id = make_worker(&mut client).await;
-    until("the first turn of the worker", || turns_with_any(&factory.log, "hello").len() == 2).await;
+    worker_is_idle(&host, &factory.log, &worker_id).await;
     let limit = Arc::new(AtomicU64::new(1));
     let chosen = limit.clone();
     set_option_source(&host, "turnLimit", Arc::new(move |_| json!(chosen.load(Ordering::SeqCst))));
@@ -1532,6 +1565,107 @@ async fn what_an_agent_sends_before_its_start_is_confirmed_stays_in_the_chat() {
     tokio::time::sleep(Duration::from_millis(900)).await;
     let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
     assert_eq!(answer(&conversation).as_deref(), Some("This was quick."), "{conversation}");
+}
+
+/// The provider of one agent needs long to start its turn, or never answers. The other agents work meanwhile, and the
+/// person can stop and delete them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_starts_slowly_does_not_hold_back_the_others() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let worker = make_worker(&mut client).await;
+    let idle = |agent: &str| is_idle(&host, agent);
+    worker_is_idle(&host, &factory.log, &worker).await;
+
+    factory.log.slow_open.store(true, Ordering::SeqCst);
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please open slowly" })).await.expect("queued");
+    until("the slow start", || !turns_with_any(&factory.log, "please open slowly").is_empty()).await;
+    client.call("agent:send-message", json!({ "agentId": worker, "text": "are you there" })).await.expect("queued");
+    until("the other agent works", || !turns_with_any(&factory.log, "are you there").is_empty() && idle(&worker)).await;
+    client.call("agent:send-message", json!({ "agentId": worker, "text": "please hang" })).await.expect("queued");
+    until("a turn to stop", || live_chat(&host, &worker)["activeTurnId"].is_string()).await;
+    let turn = live_chat(&host, &worker)["activeTurnId"].clone();
+    client.call("agent:interrupt", json!({ "agentId": worker, "turnId": turn })).await.expect("interrupt");
+    until("the end of the stopped turn", || idle(&worker)).await;
+    let deleted = tokio::time::timeout(Duration::from_secs(10), client.call("agent:delete", json!(worker))).await;
+    deleted.expect("the delete does not wait for the slow agent").expect("the other agent goes");
+    assert!(!idle("agent-1"));
+
+    factory.log.slow_open.store(false, Ordering::SeqCst);
+    until("the slow agent works too", || idle("agent-1")).await;
+}
+
+/// Some providers compact a session within one long request. The other agents work meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_compacts_its_chat_does_not_hold_back_the_others() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    factory.log.compacts_in_request.store(true, Ordering::SeqCst);
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let worker = make_worker(&mut client).await;
+    worker_is_idle(&host, &factory.log, &worker).await;
+
+    factory.log.slow_compact.store(true, Ordering::SeqCst);
+    let compactions = || lock(&factory.requests).iter().filter(|method| *method == "thread/compact/start").count();
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please fill the chat" })).await.expect("queued");
+    until("the compaction", || compactions() == 1).await;
+    client.call("agent:send-message", json!({ "agentId": worker, "text": "are you there" })).await.expect("queued");
+    until("the other agent works", || !turns_with_any(&factory.log, "are you there").is_empty() && is_idle(&host, &worker)).await;
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "go on" })).await.expect("queued");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(turns_with_any(&factory.log, "go on").is_empty(), "a turn starts during the compaction of its session");
+
+    factory.log.slow_compact.store(false, Ordering::SeqCst);
+    until("the chat goes on after its compaction", || !turns_with_any(&factory.log, "go on").is_empty() && is_idle(&host, "agent-1")).await;
+    assert_eq!(compactions(), 1);
+}
+
+/// A message that is sent while the turn of the message before it starts joins that turn, in the chat and in a thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_sent_while_a_turn_starts_joins_it() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let started = json!({ "agentId": "agent-1", "text": "hello thread", "clientMessageId": "t1" });
+    let task = client.call("agent:tasks:start", started).await.expect("a thread");
+    let idle = || !host.mailbox().with(|store| store.has_unfinished_delivery("agent-1"));
+    until("the first turn of the thread", idle).await;
+
+    for (number, task_id) in [None, task["id"].as_str()].into_iter().enumerate() {
+        let message = |text: &str, mode: &str| {
+            let mut message = json!({ "agentId": "agent-1", "text": text, "busyMessageMode": mode });
+            if let Some(task_id) = task_id {
+                message["taskId"] = json!(task_id);
+            }
+            message
+        };
+        let steers = || lock(&factory.log.steers).clone();
+        factory.log.slow_open.store(true, Ordering::SeqCst);
+        client.call("agent:send-message", message("please open slowly, please hang", "steer")).await.expect("queued");
+        until("the slow start", || turns_with_any(&factory.log, "please open slowly").len() == number + 1).await;
+        client.call("agent:send-message", message("read this too", "steer")).await.expect("queued");
+        client.call("agent:send-message", message("this can wait", "queue")).await.expect("queued");
+        assert_eq!(steers().len(), number);
+        factory.log.slow_open.store(false, Ordering::SeqCst);
+        until("the turn takes the message", || steers().len() == number + 1).await;
+
+        let (thread, turn, _) = turns_with_any(&factory.log, "please open slowly")[number].clone();
+        end_turn(&factory.newest_of("codex"), &thread, &turn, None, "I read both.");
+        until("the last message has its own turn", || turns_with_any(&factory.log, "this can wait").len() == number + 1 && idle()).await;
+        assert!(steers()[number].contains("read this too"), "{:?}", steers());
+        assert_eq!(steers().len(), number + 1);
+        assert!(turns_with_any(&factory.log, "read this too").is_empty(), "the message has a turn of its own");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2218,7 +2352,7 @@ async fn codex_starts_again_when_its_settings_choose_another_source_of_models() 
     let mut client = Client::start(registry);
     idle_main(&mut client).await;
     let worker = make_worker(&mut client).await;
-    until("the first turn of the worker", || turns_with_any(&factory.log, "hello").len() == 2).await;
+    worker_is_idle(&host, &factory.log, &worker).await;
     let row = || codex_row(&host.providers().status());
     assert_eq!(row()["modelSource"], source("Our gateway"), "{}", row());
 

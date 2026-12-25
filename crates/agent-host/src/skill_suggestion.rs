@@ -121,7 +121,7 @@ pub fn suggestion_saved(messages: &[Value], index: usize) -> bool {
 pub enum Decision {
     /// The answer is known.
     Saved(bool),
-    /// The skill is to be learned from the chat (not ported: answered `false`).
+    /// The skill is to be learned from the chat.
     Learn,
 }
 

@@ -285,7 +285,7 @@ impl ThreadLifecycle {
     pub(super) fn shared_with_limited(&self, ports: &mut dyn TurnPorts, agent_id: &Value) -> bool {
         let key = text_of(Some(agent_id));
         let answer = sync(ports, "options.sharedWithLimited", std::slice::from_ref(agent_id)).ok().and_then(|value| value.as_bool());
-        let mut known = self.shared_answers.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let known = &mut self.state().shared_answers;
         match answer {
             Some(answer) => {
                 known.insert(key, answer);

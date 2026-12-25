@@ -198,7 +198,7 @@ async fn remove_settled(
     agent: Option<Agent>,
     was_pending: bool,
 ) -> Result<(), RemovalFailure> {
-    settle_work(host).await?;
+    settle_work(host, agent_id).await?;
     assert_idle(host, agent_id)?;
     let current = host.store()?.get(agent_id).or(agent);
     crate::routine_crud::arm(host);
@@ -222,11 +222,11 @@ async fn remove_settled(
     Ok(())
 }
 
-/// `#settleWork(agentId)`: the drain requests sent so far end, then the model moves settle (`endpoints.runExclusive`),
-/// within 30 s.
-async fn settle_work(host: &Arc<AgentHost>) -> Result<(), RemovalFailure> {
+/// `#settleWork(agentId)`: the lanes of the agent end, then the model moves settle (`endpoints.runExclusive`), within
+/// 30 s.
+async fn settle_work(host: &Arc<AgentHost>, agent_id: &str) -> Result<(), RemovalFailure> {
     let settle = async {
-        if let Some(drained) = crate::engine_routes::drain::task_for(host) {
+        if let Some(drained) = crate::engine_routes::drain::task_for(host, Some(agent_id)) {
             drained.await;
         }
         drop(host.endpoints_exclusive().await);

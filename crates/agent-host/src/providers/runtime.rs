@@ -1154,12 +1154,12 @@ impl ProviderRuntime {
 
     /// `runsOnOwnProcess(agentId)`.
     pub fn runs_on_own_process(&self, agent_id: &str) -> bool {
-        self.has_account_client(agent_id)
+        self.has_or_starts_own_process(agent_id)
     }
 
     /// `stopAgentProcess(agentId)`: stops the agent's own (account or confined) provider process.
     pub async fn stop_agent_process(&self, agent_id: &str) -> Result<(), ProviderError> {
-        self.stop_agent_account_client(agent_id).await;
+        self.end_own_process(agent_id).await;
         Ok(())
     }
 
@@ -1268,8 +1268,8 @@ impl ProviderRuntime {
             self.require_provider_on(&provider)?;
             return self.ensure_own_client(agent, own).await;
         }
-        if self.has_account_client(&agent_id) {
-            self.stop_agent_account_client(&agent_id).await;
+        if self.has_or_starts_own_process(&agent_id) {
+            self.end_own_process(&agent_id).await;
         }
         self.require_ready_client(&provider)
     }

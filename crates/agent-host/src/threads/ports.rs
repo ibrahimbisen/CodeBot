@@ -227,20 +227,9 @@ fn execution_threads(host: &Arc<AgentHost>, _request: &mut PortRequest<'_>) -> P
     Ok(Value::Array(threads))
 }
 
-/// `#deliveryThreadId(deliveryId)`: the channel thread of the delivery's assignment, else its task thread, else its
-/// messaging lane.
+/// `#deliveryThreadId(deliveryId)`.
 fn delivery_thread_id(host: &Arc<AgentHost>, request: &mut PortRequest<'_>) -> PortResult {
-    let delivery_id = text_arg(request, 0).unwrap_or_default();
-    if let Some(assignment) = deps::channel_assignment_for_delivery(host, &delivery_id).map_err(failed)? {
-        let channel_id = assignment["channelId"].as_str().unwrap_or_default();
-        let agent_id = assignment["agentId"].as_str().unwrap_or_default();
-        let context = crate::channels::store::store(host).context(channel_id, agent_id).map_err(failed)?;
-        return Ok(json!(context.thread_id));
-    }
-    if let Some(thread_id) = tasks::thread_for_delivery(host, &delivery_id).map_err(failed)? {
-        return Ok(json!(thread_id));
-    }
-    Ok(json!(deps::lane_thread_for_delivery(host, &delivery_id).map_err(failed)?))
+    Ok(json!(deps::delivery_thread(host, &text_arg(request, 0).unwrap_or_default()).map_err(failed)?))
 }
 
 /// `this.messaging.deliverySettled(deliveryId, status)`.

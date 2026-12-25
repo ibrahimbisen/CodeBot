@@ -411,6 +411,15 @@ impl SnapshotCache {
         self.execution.iter().map(|(k, _)| k.to_string()).collect()
     }
 
+    /// The live snapshots of the agents, then those of the execution threads, each with its agent.
+    pub fn snapshots(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.agents.iter().map(|(id, e)| (id, &e.snapshot)).chain(self.execution_snapshots().map(|s| (text_of(s, "agentId").unwrap_or(""), s)))
+    }
+
+    pub fn execution_snapshots(&self) -> impl Iterator<Item = &Value> {
+        self.execution.iter().map(|(_, e)| &e.snapshot)
+    }
+
     pub fn clear_evicted(&mut self, agent_id: &str) {
         self.evicted.delete(agent_id);
     }
