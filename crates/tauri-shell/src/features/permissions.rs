@@ -115,6 +115,9 @@ mod tests {
             .into_iter()
             .filter(|key| !matches!(key.as_str(), "com.apple.security.cs.allow-jit" | "com.apple.security.cs.allow-unsigned-executable-memory"))
             .collect();
-        assert_eq!(keys(&read("entitlements.plist")), electron);
+        let contacts = "com.apple.security.personal-information.addressbook";
+        let (added, shared): (Vec<String>, Vec<String>) = keys(&read("entitlements.plist")).into_iter().partition(|key| key == contacts);
+        assert_eq!(added, [contacts]);
+        assert_eq!(shared, electron);
     }
 }
