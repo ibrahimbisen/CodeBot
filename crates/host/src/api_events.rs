@@ -9,7 +9,7 @@
 //!
 //! Not served yet (no agent service in the host): the runtime snapshot, agent events, agent colors, host restart,
 //! browser and machine alert events. A refused or invalid client event closes the socket with 1003, as in TS.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
@@ -55,6 +55,9 @@ const INVALID_PAYLOAD: &str = "Invalid team event payload";
 /// The heartbeat of `#start`: revoked tokens are closed, the others pinged.
 pub(super) const HEARTBEAT: Duration = Duration::from_secs(15);
 const ACCESS_REVOKED: &str = "Team access was revoked";
+/// A person whose link broke shows as offline after this time. The host sees a broken link after about 30 s, so a break
+/// of about one minute does not show. The Signal service keeps the event socket of the person open for 10 minutes.
+const AWAY_AFTER: Duration = Duration::from_secs(60);
 
 /// `EventClientState` (the parts the Rust host uses).
 struct Client {
@@ -75,11 +78,20 @@ struct Client {
     sender: SocketSender,
 }
 
+/// The broken link of a session.
+struct Break {
+    number: u64,
+    away: bool,
+}
+
 /// `#eventClients`.
 #[derive(Default)]
 pub(super) struct EventClients {
     clients: Mutex<Vec<Client>>,
     next_id: AtomicU64,
+    /// The sessions with an open event socket whose link is broken.
+    breaks: Mutex<HashMap<String, Break>>,
+    away_after: OnceLock<Duration>,
     /// The channel events for the members who do not see every agent, in order ([`Inner::start_channel_events`]).
     channel_events: OnceLock<UnboundedSender<(Value, Option<String>)>>,
     /// The people of each group chat that an event named last (the chat may be gone when its last event comes).
@@ -92,9 +104,55 @@ impl EventClients {
         self.clients.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The members with an open event socket (`online` in the presence).
+    /// The members with an open event socket.
     pub(super) fn online_members(&self) -> HashSet<String> {
         self.lock().iter().map(|client| client.member_id.clone()).collect()
+    }
+
+    fn breaks(&self) -> MutexGuard<'_, HashMap<String, Break>> {
+        self.breaks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The members whom a device with a link reaches (`online` in the presence).
+    pub(super) fn present_members(&self) -> HashSet<String> {
+        let away: HashSet<String> =
+            self.breaks().iter().filter(|(_, link)| link.away).map(|(session, _)| session.clone()).collect();
+        let present = |client: &&Client| client.session_id.as_ref().is_none_or(|session| !away.contains(session));
+        self.lock().iter().filter(present).map(|client| client.member_id.clone()).collect()
+    }
+
+    pub(super) fn show_breaks_after(&self, time: Duration) {
+        let _ = self.away_after.set(time);
+    }
+
+    /// The number of a new break; `None` when the session has no event socket, or its link is broken already.
+    fn link_broke(&self, session_id: &str) -> Option<u64> {
+        if !self.lock().iter().any(|client| client.session_id.as_deref() == Some(session_id)) {
+            return None;
+        }
+        let mut breaks = self.breaks();
+        if breaks.contains_key(session_id) {
+            return None;
+        }
+        let number = self.next_id.fetch_add(1, Ordering::Relaxed);
+        breaks.insert(session_id.to_string(), Break { number, away: false });
+        Some(number)
+    }
+
+    /// Whether this break still lasts; then it shows from now on.
+    fn show_break(&self, session_id: &str, number: u64) -> bool {
+        match self.breaks().get_mut(session_id).filter(|link| link.number == number) {
+            Some(link) => {
+                link.away = true;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The break of the session ends; says whether it showed.
+    fn link_works(&self, session_id: &str) -> bool {
+        self.breaks().remove(session_id).is_some_and(|link| link.away)
     }
 
     /// Each member with an open event socket, once for each answer to "can the client handle a closed chat".
@@ -427,6 +485,9 @@ impl Inner {
             agent_colors_sent: None,
             sender: sender.clone(),
         });
+        if let Some(session_id) = session_id.as_deref() {
+            self.events.link_works(session_id);
+        }
         // `#sendRuntimeSnapshot`: a client that has `agent-runtime-snapshots` from the start gets one now.
         if let (Some(session_id), Some(push)) = (session_id.as_deref(), self.routes.push()) {
             push.reconnected(session_id);
@@ -458,6 +519,7 @@ impl Inner {
         if let Some(session_id) = session_id
             && !session_elsewhere
         {
+            self.events.link_works(&session_id);
             if let Some(live) = self.routes.live_activity() {
                 live.disconnected(&session_id);
             }
@@ -931,6 +993,28 @@ impl Inner {
                 client.sender.ping();
             }
         }
+    }
+
+    /// The link of a session broke or works again: the person shows as offline when the break lasts [`AWAY_AFTER`], and
+    /// as online at once when the link works.
+    pub(super) fn link_changed(self: &Arc<Self>, session_id: &str, lost: bool) {
+        if !lost {
+            if self.events.link_works(session_id) {
+                self.publish_presence();
+            }
+            return;
+        }
+        let (Some(number), Ok(runtime)) = (self.events.link_broke(session_id), tokio::runtime::Handle::try_current()) else { return };
+        let (inner, session_id) = (Arc::downgrade(self), session_id.to_string());
+        let wait = self.events.away_after.get().copied().unwrap_or(AWAY_AFTER);
+        runtime.spawn(async move {
+            tokio::time::sleep(wait).await;
+            if let Some(inner) = inner.upgrade()
+                && inner.events.show_break(&session_id, number)
+            {
+                inner.publish_presence();
+            }
+        });
     }
 
     /// `refreshPresence()`.

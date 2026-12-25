@@ -138,6 +138,9 @@ impl Browser {
                     Value::Null
                 }));
             }
+            "browser:drop-live-view-files" if joined.browser().active() => {
+                return Some(Err(AppError::text("error.backend.browserDropOtherComputer", &[])));
+            }
             _ => {}
         }
         let input = request(channel, value);

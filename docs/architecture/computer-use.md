@@ -275,6 +275,11 @@ capability. On a server with an agent display, Sunshine runs on that display (se
 
 ### Sound
 
+The app that users have (Tauri, `crates/tauri-shell/src/remote_screen`) sends the picture only and never records sound.
+On macOS, a command that an agent runs can still ask for the **System Audio Recording** permission, and macOS then shows
+the name of CodeBot, so `crates/tauri-shell/Info.plist` keeps `NSAudioCaptureUsageDescription` with a text for commands.
+The rest of this section is the Electron build.
+
 Sunshine streams the host's sound (`stream_audio = enabled`) as an Opus track on the same WebRTC
 connection as the video. CodeBot's Moonlight Web patch keeps Moonlight's WebRTC audio track and its
 audio element player; it still removes the WebSocket transport. The viewer asks Sunshine to keep

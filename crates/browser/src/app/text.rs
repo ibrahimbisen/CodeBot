@@ -38,6 +38,8 @@ pub const SOURCE_TEXTS: &[(&str, &str)] = &[
     ("error.backend.browserViewProtected", "Browser view is protected during authentication."),
     ("error.backend.browserPreviewPageChanged", "The browser page changed during the preview. Try again."),
     ("error.backend.browserViewFailed", "The live view of this page failed."),
+    ("error.backend.browserDropFailed", "Reload the page, then drop the files again."),
+    ("error.backend.browserDropOtherComputer", "The page is on another computer. Attach the files to a message and ask the agent to put them on the page."),
     ("error.backend.browserViewHidden", "This page can show a password or a card number that CodeBot entered. The live view comes back when the page changes."),
     ("error.backend.popupSecureInput", "Popups are blocked during secure input. Finish or cancel secure input, then retry from the page."),
     ("error.backend.popupUnsupportedAddress", "This popup uses an unsupported address. Use an HTTP or HTTPS sign-in option on the page."),

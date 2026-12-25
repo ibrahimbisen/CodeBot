@@ -221,6 +221,7 @@ export function createMockTeam(
       permanent: false,
     }),
     takePendingInvite: async () => null,
+    listProblem: async () => null,
     login: async (input) => {
       const server = servers.find((candidate) => candidate.id === input.serverId);
       if (!server) throw new Error("Server not found");

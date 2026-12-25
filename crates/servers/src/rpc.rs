@@ -20,6 +20,7 @@ pub const OWNER_TRANSFER_CAPABILITY: &str = "owner-transfer-v1";
 /// The request channels this module answers.
 pub const REQUESTS: &[&str] = &[
     "servers:list",
+    "servers:list-problem",
     "servers:select",
     "servers:reorder",
     "servers:set-muted",
@@ -146,6 +147,7 @@ async fn answer(manager: &RemoteServerManager, method: &str, params: &Value) -> 
     let local = || manager.active_server_id() == LOCAL_SERVER_ID;
     match method {
         "servers:list" => Ok(summaries(manager, manager.list()).await),
+        "servers:list-problem" => Ok(manager.list_problem()),
         "servers:select" => {
             let server_id = inputs::string_payload(params, "serverId", inputs::IDENTIFIER)?;
             let servers = manager.select(&server_id).await?;
@@ -372,7 +374,7 @@ mod tests {
 
     #[test]
     fn the_channel_lists_match() {
-        assert_eq!(REQUESTS.len(), 32);
+        assert_eq!(REQUESTS.len(), 33);
         assert!(REMOTE.iter().all(|channel| REQUESTS.contains(channel)));
         assert!(!REQUESTS.contains(&"servers:take-pending-invite"));
     }

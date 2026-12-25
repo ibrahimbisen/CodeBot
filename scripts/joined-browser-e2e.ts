@@ -279,6 +279,11 @@ async function joinedComputer(client: AppHandle): Promise<void> {
     () => asked.includes("/typed?hello"),
     () => asked,
   );
+  const dropped = await client.call<string>(
+    `async () => window.codebot.browser.dropLiveViewFiles([], { x: 0.5, y: 0.5 })
+      .then(() => "no reason", (error) => error.message)`,
+  );
+  checks.add("files dropped on the live view give a reason", dropped.includes("on another computer"), dropped);
   await client.call(`async () => window.codebot.browser.stopLiveView()`);
   await world.host.call(
     `async (id) => {

@@ -90,8 +90,9 @@ mod tests {
     }
 
     /// The system's permission prompts (microphone, screen, Automation, calendars, location) show the texts of the
-    /// Electron app (`mac.extendInfo` of electron-builder.yml); the Tauri app has the same entitlements less the two
-    /// that V8's JIT needs (WebKit's JIT runs in WebKit's own process).
+    /// Electron app (`mac.extendInfo` of electron-builder.yml), but not the one about sound: the Tauri app sends no
+    /// sound. The Tauri app has the same entitlements less the two that V8's JIT needs (WebKit's JIT runs in WebKit's
+    /// own process), and one for the contacts (`contacts.rs`).
     #[test]
     fn the_permission_prompts_and_entitlements_match_electron() {
         let read = |path: &str| std::fs::read_to_string(format!("{}/{path}", env!("CARGO_MANIFEST_DIR"))).unwrap();
@@ -104,7 +105,8 @@ mod tests {
             if key == "CFBundleDisplayName" {
                 continue;
             }
-            assert!(plist.contains(&format!("<key>{key}</key>\n    <string>{text}</string>")), "{key}");
+            let same = plist.contains(&format!("<key>{key}</key>\n    <string>{text}</string>"));
+            assert!(same != (key == "NSAudioCaptureUsageDescription") && plist.contains(&format!("<key>{key}</key>")), "{key}");
             checked += 1;
         }
         assert_eq!(checked, 17);
@@ -115,6 +117,9 @@ mod tests {
             .into_iter()
             .filter(|key| !matches!(key.as_str(), "com.apple.security.cs.allow-jit" | "com.apple.security.cs.allow-unsigned-executable-memory"))
             .collect();
-        assert_eq!(keys(&read("entitlements.plist")), electron);
+        let contacts = "com.apple.security.personal-information.addressbook";
+        let (added, shared): (Vec<String>, Vec<String>) = keys(&read("entitlements.plist")).into_iter().partition(|key| key == contacts);
+        assert_eq!(added, [contacts]);
+        assert_eq!(shared, electron);
     }
 }

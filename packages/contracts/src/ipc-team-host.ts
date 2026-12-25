@@ -92,6 +92,16 @@ export interface ServerAttention {
   working: boolean;
 }
 
+/** What the app found when it read its server list at the start. */
+export interface ServerListProblem {
+  kind: (typeof SERVER_LIST_PROBLEMS)[number];
+  /** The damaged file under its new name, or the list that the app cannot read. */
+  file: string | null;
+}
+
+/** The list was damaged and its good copy is in use, or there was no copy; a newer app wrote it; the read failed. */
+export const SERVER_LIST_PROBLEMS = ["restored", "lost", "newer", "unreadable"] as const;
+
 export interface ServerSummary {
   attention?: ServerAttention;
   notificationsMuted: boolean;

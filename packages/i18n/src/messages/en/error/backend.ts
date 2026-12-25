@@ -18,6 +18,9 @@ export const messages = defineMessages("error.backend", {
   "error.backend.browserViewLimit": "Too many browser views are open on this host.",
   "error.backend.browserViewEnded": "The live view of this page ended.",
   "error.backend.browserViewFailed": "The live view of this page failed.",
+  "error.backend.browserDropFailed": "Reload the page, then drop the files again.",
+  "error.backend.browserDropOtherComputer":
+    "The page is on another computer. Attach the files to a message and ask the agent to put them on the page.",
   "error.backend.browserViewHidden":
     "This page can show a password or a card number that CodeBot entered. The live view comes back when the page changes.",
   "error.backend.windowTemporarilyUnavailable": "The CodeBot window is temporarily unavailable.",

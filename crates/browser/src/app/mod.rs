@@ -2076,10 +2076,11 @@ impl BrowserApp {
     }
 
     /// `dropLiveViewFiles`.
-    pub async fn drop_live_view_files(&self, drop: LiveViewDrop) {
+    pub async fn drop_live_view_files(&self, drop: LiveViewDrop) -> AppResult<()> {
         if self.pane.active() {
-            self.pane.drop_files(drop).await;
+            self.pane.drop_files(drop).await?;
         }
+        Ok(())
     }
 
     // ---------- host events ----------

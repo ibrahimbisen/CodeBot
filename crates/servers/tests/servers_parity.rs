@@ -243,6 +243,41 @@ async fn a_group_chat_of_this_computer_can_take_its_members() {
     assert_eq!(people, json!([{ "memberId": "m1", "name": "Ada" }, bob]));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_window_hears_that_the_server_list_was_damaged() {
+    let list = |version: u32| {
+        json!({ "version": version, "activeServerId": "local", "servers": [{
+            "id": "studio", "name": "Studio", "apiUrl": "https://studio.example.test", "fingerprint": "f", "username": "ada",
+            "encryptedToken": "dG9rZW4=", "role": "member"
+        }] })
+        .to_string()
+    };
+    let start = |text: Option<String>, good_copy: Option<String>| async move {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("codebot-remote-servers-v1.json");
+        if let Some(text) = text {
+            std::fs::write(&file, text).unwrap();
+        }
+        if let Some(text) = good_copy {
+            std::fs::write(folder.path().join("codebot-remote-servers-v1.json.last-good"), text).unwrap();
+        }
+        let manager = RemoteServerManager::new(ManagerConfig::new(file, Arc::new(SealedCipher), AppServices::default()));
+        let started = manager.initialize().await.is_ok();
+        let problem = rpc::handle(&manager, "servers:list-problem", &Value::Null).await.unwrap();
+        let shown: Vec<String> = manager.list().iter().map(|server| server["id"].as_str().unwrap().to_string()).collect();
+        let kept = problem["file"].as_str().map(|path| path.replace(folder.path().to_str().unwrap(), ""));
+        (started, problem["kind"].clone(), shown, kept.unwrap_or_default().split(".corrupt-").next().unwrap().to_string())
+    };
+    let (both, own) = (vec!["local".to_string(), "studio".to_string()], vec!["local".to_string()]);
+    let name = "/codebot-remote-servers-v1.json".to_string();
+    assert_eq!(start(Some(list(3)), None).await, (true, Value::Null, both.clone(), String::new()));
+    assert_eq!(start(None, None).await, (true, Value::Null, own.clone(), String::new()));
+    assert_eq!(start(Some("{".into()), Some(list(3))).await, (true, json!("restored"), both.clone(), name.clone()));
+    assert_eq!(start(None, Some(list(3))).await, (true, json!("restored"), both, String::new()));
+    assert_eq!(start(Some("{".into()), None).await, (true, json!("lost"), own.clone(), name.clone()));
+    assert_eq!(start(Some(list(4)), Some(list(3))).await, (false, json!("newer"), own, name));
+}
+
 fn outcome(result: Result<Value, codebot_bridge::protocol::RpcError>, api: &str) -> Value {
     match result {
         Ok(value) => json!({ "result": replace_api(&value, api) }),

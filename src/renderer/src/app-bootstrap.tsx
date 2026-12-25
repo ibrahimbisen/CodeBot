@@ -4,6 +4,7 @@ import { appPort } from "./app-port";
 import { useAuth } from "./features/account/account-context";
 import { checkFolderAccessAtStart } from "./features/agents/folder-access-banner";
 import { useSetup } from "./features/onboarding/onboarding-context";
+import { checkServerListAtStart } from "./features/servers/server-list-banner";
 import { useServers } from "./features/servers/servers-context";
 import { useSettings } from "./features/settings/settings-context";
 
@@ -49,6 +50,7 @@ export function AppBootstrap() {
       receiveAgentTemplate(id);
     });
     void checkFolderAccessAtStart().catch(() => undefined);
+    void checkServerListAtStart().catch(() => undefined);
     void appPort()
       .servers.takePendingInvite()
       .then((inviteUrl) => inviteUrl && receiveInvite(inviteUrl))

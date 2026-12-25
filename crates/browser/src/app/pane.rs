@@ -561,12 +561,12 @@ impl Pane {
     }
 
     /// Files dropped on the pane: the page gets a real drag of them at that point.
-    pub async fn drop_files(&self, drop: LiveViewDrop) {
+    pub async fn drop_files(&self, drop: LiveViewDrop) -> AppResult<()> {
         let target = {
             let s = lock(&self.state);
-            let Some(view) = s.view.as_ref().filter(|v| v.running) else { return };
+            let Some(view) = s.view.as_ref().filter(|v| v.running) else { return Ok(()) };
             let named = drop.sequence.and_then(|seq| view.frames.get(&seq).copied());
-            let Some((w, h)) = named.or(view.last_frame) else { return };
+            let Some((w, h)) = named.or(view.last_frame) else { return Ok(()) };
             (view.host_tab_id.clone(), view.tab_id.clone(), w, h)
         };
         let (host_tab_id, tab_id, w, h) = target;
@@ -574,7 +574,9 @@ impl Pane {
         let at = json!({"tabId": host_tab_id, "x": drop.x * f64::from(w), "y": drop.y * f64::from(h), "paths": drop.paths});
         if let Err(e) = self.call("dropFiles", at).await {
             self.hooks.error("dropFiles", &e.message);
+            return Err(AppError::text("error.backend.browserDropFailed", &[]));
         }
+        Ok(())
     }
 
     fn watch_frames(&self, id: u64, attempt: u32) {

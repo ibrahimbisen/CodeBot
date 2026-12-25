@@ -80,7 +80,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("error.remote.unsafeData", "The host returned data that this app could not safely use."),
     ("error.remote.viewerProxyUnavailable", "The local remote viewer proxy is unavailable."),
     ("error.remote.webRtcUnavailable", "The WebRTC transport is unavailable."),
-    ("error.storage.unreadableFile", "CodeBot cannot read {path}. The file is damaged."),
     ("error.team.agentNotificationLevelsUnsupported", "This server cannot keep your own notification level for each agent. Update CodeBot on the computer that runs it."),
     ("error.team.agentSettingsUnsupported", "Agent settings are not supported by this connection."),
     ("error.team.avatarType", "Choose a PNG, JPEG, or WebP image."),

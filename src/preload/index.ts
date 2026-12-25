@@ -486,6 +486,7 @@ import {
   decodeScopedDirectTyping,
   decodeScopedTeamPresence,
   decodeServer,
+  decodeServerListProblem,
   decodeServers,
   decodeTeamInvites,
   decodeTeamMember,
@@ -900,6 +901,7 @@ const agentFoldersGroup = bridgeGroup(IPC_ENDPOINTS.agentFolders, {
 
 const serversGroup = bridgeGroup(IPC_ENDPOINTS.servers, {
   list: decodeServers,
+  listProblem: decodeServerListProblem,
   select: decodeServers,
   reorder: decodeServers,
   setMuted: decodeServers,
