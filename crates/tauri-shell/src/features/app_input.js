@@ -8,6 +8,24 @@
     if (!internals) return;
     Promise.resolve(internals.invoke("ipc_invoke", { channel: "shell:app-input", args: [value] })).catch(() => undefined);
   };
+  // Linux: a Wayland desktop without GNOME tells no idle time, so the shell counts the input in its own windows.
+  if (__CODEBOT_REPORTS_INPUT__) {
+    let reportedAt = 0;
+    let pointer = "";
+    const report = (event) => {
+      if (!trusted(event)) return;
+      // A page that scrolls under a still pointer also gets moves.
+      if (event.type === "pointermove") {
+        const at = `${event.screenX},${event.screenY}`;
+        if (at === pointer) return;
+        pointer = at;
+      }
+      if (Date.now() - reportedAt < 5000) return;
+      reportedAt = Date.now();
+      send({ kind: "input" });
+    };
+    for (const type of ["keydown", "pointerdown", "pointermove", "wheel"]) window.addEventListener(type, report, true);
+  }
   const inputOf = (event) => ({
     type: event.type === "keydown" ? "keyDown" : "keyUp",
     key: event.key ?? "",

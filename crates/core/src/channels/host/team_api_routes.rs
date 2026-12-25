@@ -430,7 +430,7 @@ impl PushPorts for AppPushPorts {
                 return false;
             }
             let Some(pipeline) = self.pipeline.get().cloned() else { return false };
-            let idle = tokio::task::spawn_blocking(codebot_os::idle::idle_seconds).await;
+            let idle = tokio::task::spawn_blocking(codebot_os::idle::presence_seconds).await;
             match idle {
                 Ok(Ok(seconds)) if seconds.saturating_mul(1_000) < DESKTOP_USE_MS => {}
                 _ => return false,
@@ -455,7 +455,7 @@ impl PushPorts for AppPushPorts {
                 return false;
             }
             let Some(pipeline) = self.pipeline.get().cloned() else { return false };
-            let idle = tokio::task::spawn_blocking(codebot_os::idle::idle_seconds).await;
+            let idle = tokio::task::spawn_blocking(codebot_os::idle::presence_seconds).await;
             match idle {
                 Ok(Ok(seconds)) if seconds.saturating_mul(1_000) < DESKTOP_USE_MS => {}
                 _ => return false,
