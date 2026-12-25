@@ -306,10 +306,6 @@ export function ProjectDock(props: { projectId: string }) {
     open({ projectId, agentId, chatId: null, placement: direction });
   }
 
-  function closeActive(): void {
-    activePanel()?.api.close();
-  }
-
   function toggleMaximize(): void {
     const panel = activePanel();
     if (!panel) return;
@@ -332,10 +328,8 @@ export function ProjectDock(props: { projectId: string }) {
     open,
     openSlot,
     split,
-    closeActive,
     toggleMaximize,
     nextPanel,
-    panelCount: () => api?.totalPanels ?? 0,
     openContent: previews.openContent,
     closeTransient: previews.closeTransient,
   };

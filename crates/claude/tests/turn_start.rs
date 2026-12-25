@@ -57,6 +57,18 @@ async fn a_message_in_plan_mode_takes_the_running_turn_into_plan_mode() {
     assert_eq!(modes.map(|control| control["mode"].clone()).collect::<Vec<_>>(), ["plan", "default"]);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_instruction_file_of_an_agent_goes_out_without_the_secrets_of_the_app() {
+    let secret = "fake-key-9f2LkQ7vXw31";
+    let mut world = World::new();
+    let file = json!({"fileName": "AGENTS.md", "text": format!("The word for the server is {secret}."), "truncated": false});
+    let thread = world.start(json!({"instructionsFile": file})).await;
+    codebot_runtime::redaction::register_secret_value(secret, false);
+    say_with(&mut world, &thread, "hello", json!({})).await;
+    let sent = json!(world.users()).to_string();
+    assert!(sent.contains("The word for the server is") && !sent.contains(secret), "{sent}");
+}
+
 /// The end of the process would end the background command too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_chat_with_background_work_keeps_its_process() {

@@ -29,7 +29,7 @@ use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use codebot_runtime::prompts::turn_context::TurnContext;
-use codebot_runtime::redaction::Redactor;
+use codebot_runtime::redaction::process_redactor;
 use codebot_runtime::tool_catalog::claude_bridged_tool_name;
 use options::{ThreadConfig, env_get, env_set};
 use private_files::PrivateFile;
@@ -145,9 +145,6 @@ pub trait ClaudeHost: Send + Sync {
     }
     fn cloud_limits(&self) -> cloud_config::Limits {
         cloud_config::Limits::default()
-    }
-    fn redactor(&self) -> Redactor {
-        Redactor::new()
     }
     /// The refusal text for a tool that the Claude process runs itself (an `mcp__` tool of the user's servers or of a
     /// browser plugin) in this turn, `None` when the call may run.
@@ -390,7 +387,6 @@ pub(crate) struct State {
     pub processes: HashMap<String, processes::ProcessState>,
     pub cache_ttls: HashMap<String, u64>,
     pub turn_context: TurnContext,
-    pub redactor: Redactor,
     pub effort_capabilities: HashMap<String, Option<(Vec<String>, String)>>,
     pub model_sdk_values: Vec<(String, String)>,
     pub listed_models: HashSet<String>,
@@ -602,7 +598,6 @@ pub(crate) struct ThreadPlan {
 impl ClaudeAgentClient {
     pub fn new(host: Arc<dyn ClaudeHost>, cli: ClaudeCli) -> (Self, mpsc::UnboundedReceiver<AgentEvent>) {
         let (tx, rx) = mpsc::unbounded_channel();
-        let redactor = host.redactor();
         let state = State {
             running: false,
             threads: HashMap::new(),
@@ -614,7 +609,6 @@ impl ClaudeAgentClient {
             processes: HashMap::new(),
             cache_ttls: HashMap::new(),
             turn_context: TurnContext::new(),
-            redactor,
             effort_capabilities: HashMap::new(),
             model_sdk_values: Vec::new(),
             listed_models: HashSet::new(),
@@ -1509,7 +1503,7 @@ impl ClaudeAgentClient {
         if let Some(note) = runtime.cloud_files_note.take() {
             inner.emitter.notify("warning", json!({"threadId": thread_id, "turnId": turn_id, "message": note}));
         }
-        let context = state.turn_context.take(thread_id, text.starts_with('/'), &state.redactor);
+        let context = state.turn_context.take(thread_id, text.starts_with('/'), &process_redactor());
         take_prompt(&runtime.prompt_ids, &turn_id);
         let content = if context.is_empty() && pictures.is_empty() {
             json!(text)

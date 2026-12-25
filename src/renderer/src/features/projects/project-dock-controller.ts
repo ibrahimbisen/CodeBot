@@ -20,10 +20,8 @@ export interface ProjectDockController {
   open(request: OpenChatRequest): void;
   openSlot(request: OpenSlotRequest): void;
   split(direction: DockSplitDirection): void;
-  closeActive(): void;
   toggleMaximize(): void;
   nextPanel(step: 1 | -1): void;
-  panelCount(): number;
   openContent(request: OpenContentRequest): void;
   closeTransient(reason: CloseReason, scope?: { chatKey?: string | null }): void;
 }

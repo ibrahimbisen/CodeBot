@@ -804,6 +804,14 @@ impl TeamApi for LoopbackTeamApi {
         self.inner.routes.access_changed();
     }
 
+    fn session_path_changed(&self, session_id: &str, lost: bool) {
+        self.inner.session_path_changed(session_id, lost);
+    }
+
+    fn session_closed(&self, session_id: &str) {
+        self.inner.forget_phone(session_id);
+    }
+
     fn set_local_typing(&self, agent_id: Option<String>, typing: bool) -> bool {
         let mut live = self.inner.live();
         let next = if typing && live.running { agent_id } else { None };
@@ -1095,6 +1103,26 @@ impl Inner {
         }
     }
 
+    /// The phone of a session whose link broke gets its notifications as pushes, until the link works again. The Signal
+    /// service keeps the place of the phone for 10 minutes, so the end of its event socket comes too late for that.
+    fn session_path_changed(&self, session_id: &str, lost: bool) {
+        if let Some(live) = self.routes.live_activity() {
+            if lost { live.disconnected(session_id) } else { live.reconnected(session_id) }
+        }
+        if let Some(push) = self.routes.push() {
+            if lost { push.disconnected(session_id) } else { push.reconnected(session_id) }
+        }
+    }
+
+    fn forget_phone(&self, session_id: &str) {
+        if let Some(live) = self.routes.live_activity() {
+            live.remove(session_id);
+        }
+        if let Some(push) = self.routes.push() {
+            push.remove(session_id);
+        }
+    }
+
     /// `applyRustEffects`.
     async fn apply(&self, effects: Vec<Effect>) {
         for effect in effects {
@@ -1105,12 +1133,7 @@ impl Inner {
                 }
                 Effect::RevokeRemoteScreenMember { member_id } => self.screen.revoke_member(member_id).await,
                 Effect::RevokeRemoteScreenSession { session_id } => {
-                    if let Some(live) = self.routes.live_activity() {
-                        live.remove(&session_id);
-                    }
-                    if let Some(push) = self.routes.push() {
-                        push.remove(&session_id);
-                    }
+                    self.forget_phone(&session_id);
                     self.screen.revoke_team_session(session_id).await
                 }
                 Effect::ReleaseBrowserControlMember { member_id } => {

@@ -7,7 +7,7 @@ use crate::{
     tab::Tab,
 };
 use base64::Engine;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     sync::{
         Arc,
@@ -52,9 +52,37 @@ impl AsRef<[u8]> for Frame {
     }
 }
 
-pub struct Screencast {
-    tab: Tab,
+/// How long the page may take to end its cast or to take an acknowledgement.
+const ANSWER_LIMIT: Duration = Duration::from_secs(2);
+
+/// A running cast that can start again: Chrome sends a frame only when the page changes, and one at the start. A reader
+/// that comes later gets its first frame with this.
+#[derive(Clone)]
+pub struct Recast {
+    cdp: Cdp,
+    session: String,
+    options: Value,
     token: CancellationToken,
+}
+
+impl Recast {
+    async fn start(&self) -> Res<()> {
+        self.cdp.send("Page.startScreencast", self.options.clone(), Some(&self.session)).await.map(|_| ())
+    }
+
+    async fn stop(&self) {
+        let _ = self.cdp.send_timeout("Page.stopScreencast", json!({}), Some(&self.session), ANSWER_LIMIT).await;
+    }
+
+    /// Stops and starts the cast; its readers stay.
+    pub async fn run(&self) -> Res<()> {
+        self.stop().await;
+        if self.token.is_cancelled() { Ok(()) } else { self.start().await }
+    }
+}
+
+pub struct Screencast {
+    cast: Recast,
     task: Option<JoinHandle<()>>,
     pub frames_received: Arc<AtomicU64>,
 }
@@ -75,11 +103,18 @@ impl Screencast {
             f.sequence = seq.fetch_add(1, Ordering::Relaxed) + 1;
             on_frame(f);
         });
-        let (t2, c2, s2, r2) = (
+        let cast = Recast {
+            cdp: cdp.clone(),
+            session: session.clone(),
+            options: json!({"format": "jpeg", "quality": o.quality, "maxWidth": o.max_width, "maxHeight": o.max_height, "everyNthFrame": 1}),
+            token: token.clone(),
+        };
+        let (t2, c2, s2, r2, again) = (
             token.clone(),
             cdp.clone(),
             session.clone(),
             received.clone(),
+            cast.clone(),
         );
         let task = tokio::spawn(async move {
             loop {
@@ -87,7 +122,11 @@ impl Screencast {
                     _ = t2.cancelled() => break,
                     e = rx.recv() => match e {
                         Ok(e) => e,
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        // A lost frame has no acknowledgement, and Chrome waits for it.
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            let _ = again.run().await;
+                            continue;
+                        }
                         Err(_) => break,
                     },
                 };
@@ -100,7 +139,7 @@ impl Screencast {
                         "Page.screencastFrameAck",
                         json!({"sessionId": e.params["sessionId"]}),
                         Some(&s2),
-                        Duration::from_secs(2),
+                        ANSWER_LIMIT,
                     )
                     .await;
                 let Some(data) = e.params["data"].as_str().filter(|d| !d.is_empty()) else {
@@ -120,34 +159,25 @@ impl Screencast {
             }
             pacer.stop();
         });
-        let r = cdp
-            .send("Page.startScreencast", json!({"format": "jpeg", "quality": o.quality, "maxWidth": o.max_width, "maxHeight": o.max_height, "everyNthFrame": 1}), Some(&session))
-            .await;
-        if let Err(e) = r {
+        if let Err(e) = cast.start().await {
             token.cancel();
             let _ = task.await;
             return Err(e);
         }
         Ok(Screencast {
-            tab: tab.clone(),
-            token,
+            cast,
             task: Some(task),
             frames_received: received,
         })
     }
 
+    pub fn recast(&self) -> Recast {
+        self.cast.clone()
+    }
+
     pub async fn stop(mut self) {
-        let _ = self
-            .tab
-            .cdp()
-            .send_timeout(
-                "Page.stopScreencast",
-                json!({}),
-                Some(self.tab.session()),
-                Duration::from_secs(2),
-            )
-            .await;
-        self.token.cancel();
+        self.cast.stop().await;
+        self.cast.token.cancel();
         if let Some(t) = self.task.take() {
             let _ = t.await;
         }
@@ -156,7 +186,7 @@ impl Screencast {
 
 impl Drop for Screencast {
     fn drop(&mut self) {
-        self.token.cancel();
+        self.cast.token.cancel();
         if let Some(t) = self.task.take() {
             t.abort();
         }

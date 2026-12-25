@@ -58,7 +58,6 @@ const leftBar = (page: Page) => page.getByRole("navigation", { name: "Project li
 const projectButton = (page: Page, name: string) =>
   leftBar(page).getByRole("button", { name: `Open the project ${name}`, exact: true });
 const panels = (page: Page) => page.locator(".project-chat-panel");
-const panelCount = (page: Page) => panels(page).count();
 
 async function closeBlockingDialogs(page: Page): Promise<void> {
   for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -92,13 +91,6 @@ async function createProject(page: Page, name: string, folder: string): Promise<
   await dialog.getByText("Normal", { exact: true }).click();
   await dialog.getByRole("button", { name: "Create project" }).click();
   await projectButton(page, name).waitFor({ state: "visible", timeout: WAIT_MS });
-}
-
-async function activeProjectName(page: Page): Promise<string> {
-  return page.evaluate(() => {
-    const row = document.querySelector<HTMLElement>("nav[aria-label='Project list'] .project-row[data-active]");
-    return row?.textContent?.trim() ?? "";
-  });
 }
 
 async function storedShortcuts(page: Page): Promise<string> {
@@ -136,16 +128,10 @@ async function main(): Promise<void> {
       return names.join(", ");
     });
 
-    await step("keyboard settings list the five new commands", async () => {
+    await step("keyboard settings list the new commands", async () => {
       await openKeyboardSettings(page);
       const dialog = page.getByRole("tabpanel", { name: "Keyboard" });
-      for (const title of [
-        "New chat",
-        "Switch to the next project",
-        "Split the panel",
-        "Close the panel",
-        "Open the command menu",
-      ]) {
+      for (const title of ["New chat", "Open the command menu"]) {
         const button = dialog.getByRole("button", { name: `Change the shortcut for ${title}`, exact: true });
         await button.scrollIntoViewIfNeeded();
         assert.ok(await button.isVisible(), `row missing: ${title}`);
@@ -153,7 +139,7 @@ async function main(): Promise<void> {
       await page.waitForTimeout(500);
       screens.push(await shot(page, "keyboard-settings-defaults"));
       await closeSettings(page);
-      return "5 rows";
+      return "2 rows";
     });
 
     await step("default shortcut new chat replaces the active draft with an empty chat", async () => {
@@ -176,42 +162,6 @@ async function main(): Promise<void> {
       return undefined;
     });
 
-    await step("default shortcut split panel adds a panel", async () => {
-      const before = await panelCount(page);
-      await page.keyboard.press(`${MOD}+Shift+D`);
-      await until(
-        page,
-        "split panel",
-        () => panelCount(page),
-        (count) => count === before + 1,
-      );
-      return `${before} -> ${before + 1}`;
-    });
-
-    await step("default shortcut close panel removes the active panel", async () => {
-      const before = await panelCount(page);
-      await page.keyboard.press(`${MOD}+Shift+X`);
-      await until(
-        page,
-        "close panel",
-        () => panelCount(page),
-        (count) => count === before - 1,
-      );
-      return `${before} -> ${before - 1}`;
-    });
-
-    await step("default shortcut switch project selects the next project", async () => {
-      const before = await activeProjectName(page);
-      await page.keyboard.press(`${MOD}+Shift+J`);
-      const after = await until(
-        page,
-        "project switch",
-        () => activeProjectName(page),
-        (name) => name !== before,
-      );
-      return `${before} -> ${after}`;
-    });
-
     await step("default shortcut command menu opens the menu", async () => {
       await page.keyboard.press(`${MOD}+Shift+P`);
       await page.getByRole("dialog").waitFor({ state: "visible", timeout: WAIT_MS });
@@ -226,17 +176,21 @@ async function main(): Promise<void> {
       const editor = panels(page).first().getByRole("textbox").first();
       await editor.click();
       await page.keyboard.type("abc");
-      await page.keyboard.press(`${MOD}+Shift+J`);
+      await page.keyboard.press(`${MOD}+Shift+P`);
+      await closeBlockingDialogs(page);
       const text = await editor.innerText().catch(() => "");
-      assert.ok(!/j/iu.test(text), `a shortcut typed into the chat box: ${text}`);
+      assert.ok(!/p/iu.test(text), `a shortcut typed into the chat box: ${text}`);
       return undefined;
     });
 
-    await step("changing split panel to a new key stores it", async () => {
+    await step("changing the command menu to a new key stores it", async () => {
       await closeSettings(page);
       await openKeyboardSettings(page);
       const dialog = page.getByRole("tabpanel", { name: "Keyboard" });
-      const button = dialog.getByRole("button", { name: "Change the shortcut for Split the panel", exact: true });
+      const button = dialog.getByRole("button", {
+        name: "Change the shortcut for Open the command menu",
+        exact: true,
+      });
       await button.scrollIntoViewIfNeeded();
       await button.click();
       await page.keyboard.press(`${MOD}+Shift+Y`);
@@ -246,7 +200,7 @@ async function main(): Promise<void> {
         () => storedShortcuts(page),
         (value) => value.includes("KeyY"),
       );
-      assert.ok(stored.includes("splitPanel"), `unexpected storage ${stored}`);
+      assert.ok(stored.includes("openCommandMenu"), `unexpected storage ${stored}`);
       await button.scrollIntoViewIfNeeded();
       await page.waitForTimeout(500);
       screens.push(await shot(page, "keyboard-settings-changed"));
@@ -254,20 +208,14 @@ async function main(): Promise<void> {
       return stored;
     });
 
-    await step("the new split key works and the old one does not", async () => {
-      await panels(page).first().waitFor({ state: "visible", timeout: WAIT_MS });
-      const before = await panelCount(page);
-      await page.keyboard.press(`${MOD}+Shift+D`);
+    await step("the new command menu key works and the old one does not", async () => {
+      await page.keyboard.press(`${MOD}+Shift+P`);
       await page.waitForTimeout(1200);
-      assert.equal(await panelCount(page), before, "the old shortcut still splits the panel");
+      assert.equal(await page.getByRole("dialog").count(), 0, "the old shortcut still opens the command menu");
       await page.keyboard.press(`${MOD}+Shift+Y`);
-      await until(
-        page,
-        "split with new key",
-        () => panelCount(page),
-        (count) => count === before + 1,
-      );
-      return `${before} -> ${before + 1}`;
+      await page.getByRole("dialog").waitFor({ state: "visible", timeout: WAIT_MS });
+      await closeBlockingDialogs(page);
+      return undefined;
     });
 
     await step("the new key survives a reload", async () => {
