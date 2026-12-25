@@ -129,6 +129,8 @@ export function createStableConversationState(
     ...(restoredEdit ? { [composerDraftKey(restoredEdit)]: restoredEdit.draft } : {}),
   });
   const [channelDrafts, setChannelDrafts] = createSignal<Record<string, ComposerDraft>>(storedDrafts?.channels ?? {});
+  const [directDrafts, setDirectDrafts] = createSignal<Record<string, string>>(storedDrafts?.direct ?? {});
+  const [directSending, setDirectSending] = createSignal<ReadonlySet<string>>(new Set());
   const restoredThreadEdit = persistDrafts ? readStoredThreadQueueEdit() : null;
   const [threadDrafts, setThreadDrafts] = createSignal<Record<string, ComposerDraft>>({
     ...storedDrafts?.threads,
@@ -252,6 +254,7 @@ export function createStableConversationState(
       drafts,
       channelDrafts,
       threadDrafts,
+      directDrafts,
       editingAgentId,
       editingServerId,
       editingDraftBackup,
@@ -376,6 +379,10 @@ export function createStableConversationState(
     setDrafts,
     channelDrafts,
     setChannelDrafts,
+    directDrafts,
+    setDirectDrafts,
+    directSending,
+    setDirectSending,
     threadDrafts,
     setThreadDrafts,
     threadQueueEdit,
