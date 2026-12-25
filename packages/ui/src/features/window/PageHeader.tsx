@@ -1,4 +1,4 @@
-import { ArrowLeft, Button, ChevronRight, IconButton } from "@codebot/ui";
+import { ArrowLeft, Button, ChevronRight, escapeBelongsToLayer, IconButton } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { For, onSettled, Show, untrack } from "solid-js";
@@ -118,8 +118,8 @@ function CloseOnEscape(props: { within: () => HTMLElement | undefined; onClose: 
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       const within = props.within();
       if (!within?.isConnected || within.closest("[inert]")) return;
+      if (escapeBelongsToLayer(event)) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) return;
       if (target?.closest("input, textarea, select, [contenteditable]")) return;
       event.preventDefault();
       props.onClose();

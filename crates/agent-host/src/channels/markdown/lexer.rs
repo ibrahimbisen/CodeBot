@@ -994,6 +994,15 @@ impl Lexer {
     }
 
     fn link(&mut self, src: &str) -> Option<Token> {
+        if let Some(spaced) = super::spaced::spaced_file_link(src)
+            && let Some(token) = self.written_link(&spaced.written)
+        {
+            return Some(Token { raw: spaced.raw.to_string(), ..token });
+        }
+        self.written_link(src)
+    }
+
+    fn written_link(&mut self, src: &str) -> Option<Token> {
         if !self.state.link_paren_possible {
             return None;
         }

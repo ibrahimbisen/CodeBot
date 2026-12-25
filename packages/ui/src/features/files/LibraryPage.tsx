@@ -15,6 +15,7 @@ import {
   Button,
   buttonVariants,
   DropdownMenu,
+  escapeBelongsToLayer,
   File,
   Folder,
   FolderInput,
@@ -880,6 +881,7 @@ export function LibraryPage(props: LibraryPageProps) {
     if (!on) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || pendingDelete() !== null) return;
+      if (escapeBelongsToLayer(event)) return;
       if (step().kind === "confirm") setStep({ kind: "actions" });
       else stopSelecting();
     };

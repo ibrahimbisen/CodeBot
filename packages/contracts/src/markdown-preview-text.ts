@@ -2,10 +2,12 @@ import { Marked, type Token, type Tokens } from "marked";
 import { attachmentReferenceAt } from "./attachment-references";
 import { blockChatMath, chatMathBlockStart, chatMathStart, inlineChatMath } from "./chat-math";
 import { chatTagReferences, expandChatTagReferences } from "./chat-tag-references";
+import { spacedFileLinkToken } from "./spaced-file-link";
 
 const markdown = new Marked({
   gfm: true,
   breaks: true,
+  tokenizer: { link: spacedFileLinkToken },
   extensions: [
     {
       name: "blockMath",

@@ -236,7 +236,7 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
       }
       help={
         <RailHelpMenu
-          version={whatsNew.state.version}
+          version={whatsNew.state.current}
           onOpenWhatsNew={whatsNew.reopen}
           onOpenLink={(destination) => void appPort().openExternal(destination)}
           onOpenUrl={appPort().openUrl}
