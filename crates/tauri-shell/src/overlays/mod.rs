@@ -950,6 +950,7 @@ pub async fn call(app: &AppHandle, sender: &str, channel: &str, args: &[Value]) 
             if !overlay {
                 return Err("The overlay test hook runs only in overlay windows.".into());
             }
+            let script = crate::test_compat::page_script(true, &script).into_owned();
             overlays.ask(move |_, host| host.eval(&label, &script)).await.map(null)
         }
         _ => Err(format!("channel not implemented in the Rust shell: {channel}")),

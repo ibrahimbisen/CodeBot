@@ -8,7 +8,7 @@
 //! - `shell_test_appearance`: the app's appearance (dark, light or the system's), for the walk's dark screens.
 //! - `shell_test_eval`: a script of the test in the calling web view. The page itself makes no code from text
 //!   (`page_rule.rs`), so the page scripts of the tests ask the shell. As `SPIKE_EVAL_FILE`, it needs only
-//!   `CODEBOT_SHELL_TEST=1`.
+//!   `CODEBOT_SHELL_TEST=1`. A page script from before that rule makes code from text: [`page_script`] helps it.
 //! - [`pick_answer`]: the answer of `shell_pick_color` in the test mode (`CODEBOT_SHELL_TEST_PICK_COLOR`).
 use std::path::PathBuf;
 use std::time::Duration;
@@ -146,6 +146,18 @@ pub fn shell_test_eval(webview: tauri::Webview, script: String) -> Result<(), St
         return Err(format!("shell_test_eval needs {}=1.", shell::TEST_MODE_ENV));
     }
     webview.eval(script).map_err(|error| error.to_string())
+}
+
+/// Makes `new Function("return (…);")` and `eval` of an old page script ask the shell.
+const OLD_TEST_SCRIPT: &str = include_str!("old_test_script.js");
+
+/// The text to run for a page script of the tests: a script that does not know `shell_test_eval` is from before the
+/// rule of the pages, and gets [`OLD_TEST_SCRIPT`] first. Only in the test mode (`test`).
+pub fn page_script(test: bool, code: &str) -> std::borrow::Cow<'_, str> {
+    if !test || code.contains("shell_test_eval") {
+        return code.into();
+    }
+    format!("{OLD_TEST_SCRIPT}\n{code}").into()
 }
 
 /// `shell_test_appearance {dark}`: the app's appearance; true dark, false light, null the system's. Answers the
@@ -635,6 +647,17 @@ mod tests {
         assert!(drag_data(None, Some(String::new())).is_err());
         assert!(drag_data(None, Some("é".repeat(TEXT_LIMIT))).is_ok());
         assert!(drag_data(None, Some("é".repeat(TEXT_LIMIT + 1))).is_err());
+    }
+
+    #[test]
+    fn a_page_script_from_before_the_rule_of_the_pages_gets_the_helper() {
+        let old = "(async () => { new Function(`return (${step.source});`)(); })();";
+        let text = page_script(true, old);
+        assert!(text.starts_with(OLD_TEST_SCRIPT) && text.ends_with(old));
+        assert_eq!(page_script(false, old), old);
+        for known in [include_str!("../../../e2e/fixtures/shell-steps.js"), include_str!("../../../e2e/velm/tauri-page.js")] {
+            assert_eq!(page_script(true, known), known);
+        }
     }
 
     #[test]
