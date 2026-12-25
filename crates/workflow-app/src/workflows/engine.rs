@@ -6,7 +6,6 @@
 //! The work of a step goes to the shared agent service (hand-offs, deliveries, models, media, channel notes), to the
 //! late-bound GitHub side ([`WorkflowGitHub`]) and to the late-bound messaging side ([`WorkflowMessaging`]). Their
 //! not-ready answers fail the step with the TypeScript texts. Differences from TypeScript:
-//! - the step errors given to the plan are not redacted (`redactText`; no redaction registry in this crate);
 //! - a plan the engine declines (a store failure inside the plan) is logged and the pass ends (no TypeScript pass);
 //! - a worker stopped by a panic is not settled (Effect's defect branch); an aborted output post is marked uncertain.
 mod chat_triggers;
@@ -129,6 +128,9 @@ impl GitHubFailure {
 
 // ------------------------------------------------------------------------------------------------ engine state
 
+/// `redactText`: a text without the secrets that the app knows.
+pub type Redact = Box<dyn Fn(&str) -> String + Send + Sync>;
+
 /// What the engine keeps beside the stores: the working step tasks (`working`), the model and media limits, the
 /// sweep's coalescing flags, the notice hub and the late-bound messaging side.
 pub(super) struct Engine {
@@ -141,6 +143,7 @@ pub(super) struct Engine {
     again: AtomicBool,
     notices: Arc<Events>,
     messaging: RwLock<Arc<dyn WorkflowMessaging>>,
+    redact: OnceLock<Redact>,
     runtime: OnceLock<tokio::runtime::Handle>,
     subscription: Mutex<Option<Subscription>>,
     /// The times (ms) of the last Message trigger starts of each workflow, for the chain limit.
@@ -160,6 +163,15 @@ impl Engine {
         }
         times.push(now);
         false
+    }
+
+    /// `withRedactedError(step)`: the step as the plan reads it.
+    fn plan_step(&self, step: &Step) -> Value {
+        let mut value = step.plan_value();
+        if let Some((error, redact)) = step.error.as_deref().zip(self.redact.get()) {
+            value["error"] = json!(redact(js::trim(error)));
+        }
+        value
     }
 
     /// The workflows that a message came through: the workflow of its origin, then those of the run that made it.
@@ -194,6 +206,7 @@ impl Default for Engine {
             again: AtomicBool::new(false),
             notices: Arc::default(),
             messaging: RwLock::new(Arc::new(NoMessaging)),
+            redact: OnceLock::new(),
             runtime: OnceLock::new(),
             subscription: Mutex::new(None),
             message_starts: Mutex::default(),
@@ -435,6 +448,11 @@ impl Workflows {
     /// Binds the messaging side (`connectionOn`, `post`, `discordSend`, `telegramSend`, `slackSend`).
     pub fn set_messaging(&self, messaging: Arc<dyn WorkflowMessaging>) {
         *self.engine.messaging.write().unwrap_or_else(PoisonError::into_inner) = messaging;
+    }
+
+    /// Binds `redactText`: the error of a step goes into the message of the next step.
+    pub fn set_redaction(&self, redact: Redact) {
+        let _ = self.engine.redact.set(redact);
     }
 
     /// The workflow notices (`notify(notice)`: `("notice", [WorkflowNotice])`), for the desktop notifications.
@@ -804,7 +822,7 @@ impl Workflows {
     fn plan_round(&self, db: &CodeBotDb, run_id: &str) -> Outcome<Option<Planned>> {
         let runs = Self::runs(db);
         let Some(run) = runs.run(run_id)? else { return Ok(None) };
-        let steps: Vec<Value> = runs.steps(&run.id)?.iter().map(Step::plan_value).collect();
+        let steps: Vec<Value> = runs.steps(&run.id)?.iter().map(|step| self.engine.plan_step(step)).collect();
         let title = self.title_of(db, &run.workflow_id);
         let planned = plan::plan(&run.plan_value(), &steps, &title, &self.zone(), js::now_ms());
         if let Some(reason) = planned.declined {
@@ -2457,6 +2475,15 @@ mod tests {
         assert!(engine.message_chain_too_long("w", 100));
         assert!(!engine.message_chain_too_long("other", 3));
         assert!(!engine.message_chain_too_long("w", GITHUB_CHAIN_WINDOW_MS + 10));
+    }
+
+    #[test]
+    fn the_next_step_reads_an_error_without_secrets() {
+        let engine = Engine::default();
+        let _ = engine.redact.set(Box::new(|text| text.replace("s3cret", "[REDACTED]")));
+        let failed = Step { error: Some(" The key s3cret is wrong. ".into()), ..step("a", 1.0, "failed") };
+        assert_eq!(engine.plan_step(&failed)["error"], "The key [REDACTED] is wrong.");
+        assert_eq!(engine.plan_step(&step("a", 1.0, "done"))["error"], Value::Null);
     }
 
     #[test]
