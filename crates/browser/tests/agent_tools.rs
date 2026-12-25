@@ -3,7 +3,7 @@
 mod common;
 use codebot_browser::app::agent::AgentToolCall;
 use codebot_browser::app::forms::{CardSecret, CardVault};
-use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ControlHolder, ThreadChat, WindowMetrics, inputs};
+use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ControlHolder, FilePick, ThreadChat, WindowMetrics, inputs};
 use codebot_browser::screencast::Frame;
 use common::{chrome, chrome_root, temp_dir};
 use serde_json::{Value, json};
@@ -28,7 +28,7 @@ impl AppShell for TestShell {
 
     fn live_frame(&self, _owner: &str, _tab_id: &str, _sequence: u64, _frame: Arc<Frame>) {}
 
-    fn pick_files(&self, _owner: &str, _multiple: bool) -> BoxFuture<Option<Vec<String>>> {
+    fn pick_files(&self, _owner: &str, _pick: FilePick) -> BoxFuture<Option<Vec<String>>> {
         Box::pin(async { None })
     }
 

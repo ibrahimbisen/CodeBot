@@ -382,8 +382,8 @@ impl SettingsPorts for HostPorts {
         }
     }
 
-    async fn wait_drain(&self, _agent_id: &str) {
-        if let Some(wait) = crate::engine_routes::drain::task_for(&self.0) {
+    async fn wait_drain(&self, agent_id: &str) {
+        if let Some(wait) = crate::engine_routes::drain::task_for(&self.0, Some(agent_id)) {
             wait.await;
         }
     }

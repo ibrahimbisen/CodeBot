@@ -613,6 +613,10 @@ async fn interrupt_runs(host: &Arc<AgentHost>, agent_id: &str, runs: &[Value]) -
         let id = run.get("handleId").and_then(Value::as_str).filter(|id| !id.is_empty())?;
         host.mailbox().with(|mailbox| mailbox.get_delivery(id)).ok().flatten()?.get("delivery").cloned()
     };
+    let starting = runs.iter().filter_map(delivery_of).any(|run| text(&run, "status") == "starting" && text(&run, "turnId").is_empty());
+    if starting && let Some(drained) = crate::engine_routes::drain::task_for(host, Some(agent_id)) {
+        drained.await;
+    }
     let mut cancellable = Vec::new();
     let mut turns: Vec<String> = Vec::new();
     for run in runs {

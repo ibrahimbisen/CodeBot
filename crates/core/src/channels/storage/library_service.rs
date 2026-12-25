@@ -237,9 +237,24 @@ impl Service {
         Ok(changed)
     }
 
+    /// A change of the store without an action of a person or an agent, told as every other one.
+    fn told(&self, change: impl FnOnce(&Store) -> Result<Snapshot, Failure>) -> Result<Snapshot, Failure> {
+        let before = self.store.snapshot()?;
+        let changed = change(&self.store)?;
+        if changed != before {
+            self.notify_changed();
+        }
+        Ok(changed)
+    }
+
     /// `removeAgent(agentId)`.
     pub fn remove_agent(&self, agent_id: &str) -> Result<Snapshot, Failure> {
-        self.store.remove_agent(agent_id)
+        self.told(|store| store.remove_agent(agent_id))
+    }
+
+    /// `reconcileAgents` and `reconcileFiles` at the start of the app ([`Store::settle`]).
+    pub fn settle(&self, agent_ids: &HashSet<String>, file_ids: &HashSet<String>) -> Result<Snapshot, Failure> {
+        self.told(|store| store.settle(agent_ids, file_ids))
     }
 
     /// `removeFiles(fileIds)`: an error is ignored.
@@ -250,7 +265,121 @@ impl Service {
                 unscanned.remove(id);
             }
         }
-        let _ = self.store.remove_files(&ids.iter().cloned().collect());
+        let _ = self.told(|store| store.remove_files(&ids.iter().cloned().collect()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::usage;
+    use super::*;
+    use async_trait::async_trait;
+    use codebot_app_services::AgentService;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct Agents(AtomicUsize);
+
+    #[async_trait]
+    impl AgentService for Agents {
+        fn emit_event(&self, event: Value, _member_id: Option<&str>) -> bool {
+            assert_eq!(event["type"], "library-folders-changed");
+            self.0.fetch_add(1, Ordering::Relaxed);
+            true
+        }
+    }
+
+    fn library(folder: &Path) -> (Service, Arc<Agents>) {
+        let agents = Arc::new(Agents::default());
+        let services = AppServices::not_ready();
+        services.install_agents(Arc::<Agents>::clone(&agents));
+        let roots = usage::Roots {
+            database: folder.join("codebot.db"),
+            downloads: folder.join("downloads"),
+            caches: Vec::new(),
+            logs: Vec::new(),
+            runtimes: None,
+            data: folder.to_path_buf(),
+        };
+        let db = Arc::new(|_: &str, _: Value| Ok(json!([])));
+        let usage = Arc::new(Usage::new(usage::Sources { roots, db, services: services.clone() }, HashSet::new));
+        (Service::new(Arc::new(Store::new(folder)), usage, services), agents)
+    }
+
+    fn ids(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    /// Every file under `folder` with its content.
+    fn files(folder: &Path) -> BTreeMap<String, String> {
+        let mut found = BTreeMap::new();
+        let mut open = vec![folder.to_path_buf()];
+        while let Some(next) = open.pop() {
+            for entry in std::fs::read_dir(next).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    open.push(path);
+                } else {
+                    found.insert(path.strip_prefix(folder).unwrap().display().to_string(), std::fs::read_to_string(&path).unwrap());
+                }
+            }
+        }
+        found
+    }
+
+    fn write_library(folder: &Path) {
+        let library = json!({
+            "version": 1,
+            "revision": 4,
+            "folders": [
+                { "id": "f-reports", "agentId": "ada", "name": "Reports" },
+                { "id": "f-2026", "agentId": "ada", "name": "2026", "parentId": "f-reports" },
+                { "id": "f-gone", "agentId": "gone", "name": "Old" },
+            ],
+            "placement": { "kept": "f-2026", "deleted": "f-reports", "of-gone": "f-gone" },
+        });
+        std::fs::write(folder.join(super::super::library::FILE), format!("{library}\n")).unwrap();
+    }
+
+    #[test]
+    fn the_start_takes_only_lost_entries_out_of_the_library_and_touches_no_file() {
+        let folder = tempfile::tempdir().unwrap();
+        for path in ["Agents/ada/report.md", "Agents/gone/plan.md", "Transfers/m1/kept.txt", "Transfers/m2/deleted.txt", "Transfers/m3/of-gone.txt"] {
+            let path = folder.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, format!("the text of {}", path.display())).unwrap();
+        }
+        write_library(folder.path());
+        let mut before = files(folder.path());
+        let (service, agents) = library(folder.path());
+
+        let settled = service.settle(&ids(&["ada", "ben"]), &ids(&["kept", "of-gone", "new"])).unwrap();
+        let folders: Vec<&str> = settled.folders.iter().map(|folder| folder.id.as_str()).collect();
+        assert_eq!(folders, ["f-reports", "f-2026"]);
+        assert_eq!(settled.placement, BTreeMap::from([("kept".to_owned(), "f-2026".to_owned())]));
+        assert_eq!((settled.revision, agents.0.load(Ordering::Relaxed)), (5, 1));
+        let mut after = files(folder.path());
+        let saved: Value = serde_json::from_str(&after.remove(super::super::library::FILE).unwrap()).unwrap();
+        assert_eq!(saved["placement"], json!({ "kept": "f-2026" }));
+        before.remove(super::super::library::FILE);
+        assert_eq!(after, before, "only the list of the Library changed");
+
+        assert_eq!(service.settle(&ids(&["ada"]), &ids(&["kept"])).unwrap(), settled);
+        assert_eq!(agents.0.load(Ordering::Relaxed), 1, "nothing changed, so nobody hears of it");
+    }
+
+    #[test]
+    fn a_start_that_could_not_read_the_agents_or_the_files_keeps_the_library() {
+        let folder = tempfile::tempdir().unwrap();
+        write_library(folder.path());
+        let (service, agents) = library(folder.path());
+        let before = service.snapshot().unwrap();
+        assert_eq!(service.settle(&ids(&[]), &ids(&[])).unwrap(), before);
+        assert_eq!(agents.0.load(Ordering::Relaxed), 0);
+        assert_eq!(service.settle(&ids(&["ada", "gone"]), &ids(&[])).unwrap(), before);
     }
 }
 

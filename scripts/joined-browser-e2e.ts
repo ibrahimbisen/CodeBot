@@ -263,10 +263,17 @@ async function joinedComputer(client: AppHandle): Promise<void> {
     () => asked,
   );
   await client.call(`async () => window.codebot.browser.stopLiveView()`);
-  await client.call(`async (id) => window.codebot.browser.startLiveView(id)`, tab.id);
-  const views = (await seen(client)).views.length;
+  await world.host.call(`async (id) => window.codebot.browser.startLiveView(id)`, tab.id);
   await reached(
-    "a second live view of the tab shows frames",
+    "the window of the host shows the same tab",
+    async () => (await seen(world.host)).views.some((view) => view.type === "frame"),
+    () => seen(world.host),
+  );
+  await sleep(1_000);
+  const views = (await seen(client)).views.length;
+  await client.call(`async (id) => window.codebot.browser.startLiveView(id)`, tab.id);
+  await reached(
+    "a second live view of the tab shows a picture while the host shows the tab too",
     async () => (await seen(client)).views.slice(views).some((view) => view.type === "frame"),
     async () => (await seen(client)).views.slice(-5),
   );
@@ -295,6 +302,7 @@ try {
     const client = await world.startClientApp();
     await world.signInApp(client, world.owner, false);
     await listen(client);
+    await listen(world.host);
     await checks.scenario("a joined computer", () => joinedComputer(client));
   }
   passed = await checks.writeReport("joined-browser");

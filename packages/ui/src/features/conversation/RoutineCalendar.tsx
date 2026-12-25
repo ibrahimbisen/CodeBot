@@ -39,7 +39,7 @@ import {
   type RoutineCalendarSlot,
 } from "./RoutineCalendarCreateCard";
 import { RoutineCalendarEmpty } from "./RoutineCalendarEmpty";
-import { routineScheduleSummary } from "./routine-schedule-ui";
+import { routineScheduleText } from "./routine-schedule-saved";
 
 export type RoutineCalendarStatus = "active" | "paused" | "failed" | "completed";
 export type RoutineCalendarView = "month" | "week" | "day";
@@ -661,7 +661,7 @@ function RoutineCalendarEntry(props: RoutineCalendarEntryProps) {
           <span class="routine-planner-entry-meta">
             {t("routine.calendar.entryMeta", {
               when: props.when,
-              schedule: routineScheduleSummary(props.entry.routine.schedule, false, text),
+              schedule: routineScheduleText(props.entry.routine.schedule, text),
               status: props.statusText(props.entry.run.status),
             })}
           </span>

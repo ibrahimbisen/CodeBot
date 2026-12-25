@@ -145,8 +145,8 @@ impl ProviderRuntime {
 
     /// `ensureAgentClient(agent)` for an agent with an own process (`#startConfined`).
     pub(in crate::providers::runtime) async fn ensure_own_client(&self, agent: &Value, own: OwnProcess) -> Result<SharedClient, ProviderError> {
-        let _starting = self.accounts.starts.lock().await;
         let agent_id = agent_id_of(agent);
+        let _starting = self.accounts.start_of(&agent_id).lock_owned().await;
         let provider = provider_for_agent(agent);
         let key = self.own_client_key(&provider, &own);
         let current = lock(&self.accounts.clients).get(&agent_id).map(|current| (current.key.clone(), Arc::clone(&current.client)));

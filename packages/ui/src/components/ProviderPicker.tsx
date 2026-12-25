@@ -37,6 +37,7 @@ import { ProviderAccountList } from "./ProviderAccountList";
 import { hasKeyAccounts, type ProviderAccountActions, type ProviderPickerAccount } from "./provider-accounts";
 import {
   createProviderRow,
+  customEngineActionText,
   customEngineDownloadAction,
   PROVIDER_ACTION_LABEL,
   PROVIDER_ACTION_TEXT,
@@ -44,6 +45,7 @@ import {
   providerAction,
   providerStatusLabel,
   providerStatusVariant,
+  providerVisualState,
   runtimeStoreAction,
   servesCustomProvider,
   showProviderInUse,
@@ -170,6 +172,7 @@ export function ProviderPicker(props: ProviderPickerProps) {
       state[provider] = { pending: false, error: null };
     });
   }
+  const engineLook = (engine: ProviderPickerOption) => providerVisualState(engine.state, false, engine.runtimeStatus);
   const customRow = (engine: () => ProviderPickerOption) => (
     <div
       class={[
@@ -207,12 +210,12 @@ export function ProviderPicker(props: ProviderPickerProps) {
               {endpointCountLabel()}
             </Badge>
           </Show>
-          <Show when={!customReady()}>
+          <Show when={!customReady() && engine().runtimeStatus?.phase !== "not-downloaded"}>
             <Badge
-              class={`provider-picker-status provider-picker-status-${engine().state}`}
-              variant={providerStatusVariant(engine().state)}
+              class={`provider-picker-status provider-picker-status-${engineLook(engine())}`}
+              variant={providerStatusVariant(engineLook(engine()))}
             >
-              {providerStatusLabel(t, format, engine().state)}
+              {providerStatusLabel(t, format, engine().state, false, engine().runtimeStatus)}
             </Badge>
           </Show>
         </span>
@@ -268,7 +271,7 @@ export function ProviderPicker(props: ProviderPickerProps) {
                 }
               }}
             >
-              {t(PROVIDER_ACTION_TEXT[action()])}
+              {customEngineActionText(t, action(), engine().name)}
             </Button>
           )}
         </Show>

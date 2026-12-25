@@ -97,6 +97,7 @@ import {
 } from "../../components/provider-accounts";
 import {
   createProviderRow,
+  customEngineActionText,
   customEngineDownloadAction,
   PROVIDER_ACTION_LABEL,
   PROVIDER_ACTION_TEXT,
@@ -2604,6 +2605,16 @@ function CustomEndpointsPage(props: ProviderSettingsPageProps) {
     if (ready() || turnOnOffered() || (!props.onDownloadProvider && !props.onCancelProviderDownload)) return undefined;
     return customEngineDownloadAction(engine());
   };
+  const subtitle = () => {
+    const option = engine();
+    if (ready() || !option) return t("provider.custom.description");
+    if (option.off) return t("provider.settings.turnOnFirst", { name: option.name });
+    const runtime = option.runtimeStatus;
+    if (runtime?.phase === "not-downloaded") return t("provider.settings.downloadFirst", { name: option.name });
+    if (runtime?.phase === "downloading" && !runtime.message)
+      return t("provider.picker.downloading", { percent: format.percent(Math.round(runtime.progress ?? 0) / 100) });
+    return providerStatusLabel(t, format, option.state, false, runtime);
+  };
   const runsOn = (endpoint: CustomProviderSummary) =>
     t("customProvider.list.runsOn", {
       name: agentProviderName(endpoint.harness ?? DEFAULT_CUSTOM_PROVIDER_HARNESS),
@@ -2620,13 +2631,7 @@ function CustomEndpointsPage(props: ProviderSettingsPageProps) {
             ? t("provider.endpointCount", { count: endpoints().length })
             : t("provider.status.notConnected")
         }
-        subtitle={
-          ready() || !engine()
-            ? t("provider.custom.description")
-            : engineOff()
-              ? t("provider.settings.turnOnFirst", { name: engine()?.name ?? "" })
-              : providerStatusLabel(t, format, engine()?.state ?? "checking")
-        }
+        subtitle={subtitle()}
       />
       <SettingsSection
         title={t("provider.settings.endpoints")}
@@ -2676,7 +2681,7 @@ function CustomEndpointsPage(props: ProviderSettingsPageProps) {
                     : props.onDownloadProvider?.("opencode"))
                 }
               >
-                {t(PROVIDER_ACTION_TEXT[action()])}
+                {customEngineActionText(t, action(), engine()?.name ?? "")}
               </Button>
             )}
           </Show>

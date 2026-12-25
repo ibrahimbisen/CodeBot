@@ -52,12 +52,27 @@ pub trait HostSink: Send + Sync {
 /// The app's side of the ports in the same process (the agent host of the Tauri app, `codebot-agent-host`): it
 /// answers each [`HostCall`] on the calling thread, with no event, no reply and no time limit.
 ///
-/// Both methods run on a blocking thread (an engine request holds its engine while it waits, as it does for the
-/// TypeScript host). So they must not make an engine request of the same [`HostLink`] and wait for it: that would wait
-/// for the engine that waits for them. Work that needs the engines again is queued and runs after the answer.
+/// The calls run on a blocking thread. While [`NativeHost::call`] works, the engine request holds its engine (as it does
+/// for the TypeScript host). So it must not make an engine request of the same [`HostLink`] and wait for it: that would
+/// wait for the engine that waits for it. Work that needs the engines again is queued and runs after the answer. The
+/// drain scheduler and the thread lifecycle use [`NativeHost::call_waiting`] and give their engine back meanwhile.
 pub trait NativeHost: Send + Sync {
     /// The answer to one port call: the result value, or the text of the error (what the TypeScript port would throw).
     fn call(&self, call: &HostCall) -> Result<Value, String>;
+    /// [`NativeHost::call`] that tells its caller when the answer is not there at once: `on_wait` runs before the wait.
+    fn call_waiting(&self, call: &HostCall, on_wait: &mut dyn FnMut()) -> Result<Value, String> {
+        let _ = on_wait;
+        self.call(call)
+    }
+    /// Starts `call` and goes on without its answer ([`crate::turn_lifecycle::TurnPorts::call_forked`]). The app has begun
+    /// with it when this returns, so the order of the calls stays.
+    fn call_forked(&self, call: &HostCall) {
+        let _ = self.call(call);
+    }
+    /// The engine request `ctx` of `scope` makes no more calls.
+    fn request_ended(&self, scope: &'static str, ctx: &str) {
+        let _ = (scope, ctx);
+    }
     /// An engine event that needs no answer (`runtime:turns.timer`, ...), in the order the engines send them. `false`
     /// when the host is gone.
     fn notify(&self, event: &'static str, payload: &Value) -> bool;
@@ -228,6 +243,34 @@ impl HostLink {
             return native.call(&call).map_err(HostError::Failed);
         }
         handle.block_on(self.call(call))
+    }
+
+    /// [`HostLink::call_blocking`] with [`NativeHost::call_waiting`] (a host over the connection never runs `on_wait`).
+    pub fn call_waiting(
+        &self,
+        handle: &tokio::runtime::Handle,
+        call: HostCall,
+        on_wait: &mut dyn FnMut(),
+    ) -> Result<Value, HostError> {
+        match self.native() {
+            Some(native) => native.call_waiting(&call, on_wait).map_err(HostError::Failed),
+            None => self.call_blocking(handle, call),
+        }
+    }
+
+    /// [`HostLink::call_blocking`] with [`NativeHost::call_forked`] (the answer of a host over the connection is awaited).
+    pub fn call_forked(&self, handle: &tokio::runtime::Handle, call: HostCall) {
+        match self.native() {
+            Some(native) => native.call_forked(&call),
+            None => drop(self.call_blocking(handle, call)),
+        }
+    }
+
+    /// Tells a native host that an engine request makes no more calls.
+    pub fn request_ended(&self, scope: &'static str, ctx: &str) {
+        if let Some(native) = self.native() {
+            native.request_ended(scope, ctx);
+        }
     }
 
     /// The answer to call `id` (from `runtime:host.reply`). `false` when nobody waits for it (late or unknown).

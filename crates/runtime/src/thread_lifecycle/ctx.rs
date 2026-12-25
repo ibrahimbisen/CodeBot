@@ -12,9 +12,10 @@ use sha2::{Digest, Sha256};
 
 pub type Res<T> = Result<T, TurnError>;
 
-/// A dependency that answers an Effect, or the file system through `threadIo`: its failure is an Effect failure.
+/// A dependency that answers an Effect, or the file system through `threadIo`: its failure is an Effect failure. Other
+/// operations of the lifecycle may run while it waits, as at a `yield*`: read the state again after it.
 pub fn effect(ports: &mut dyn TurnPorts, name: &str, args: &[Value]) -> Res<Value> {
-    ports.call(name, args).map_err(|PortError(text)| TurnError::Port(text))
+    ports.call_waiting(name, args, &mut || {}).map_err(|PortError(text)| TurnError::Port(text))
 }
 
 /// A synchronous dependency called in the body of an `Effect.fn` (or of a plain method): a throw is a defect.

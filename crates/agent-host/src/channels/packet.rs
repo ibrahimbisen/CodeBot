@@ -11,9 +11,9 @@ use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-const CONTEXT_CHARACTERS: usize = 120_000;
+pub(super) const CONTEXT_CHARACTERS: usize = 120_000;
 /// `TRANSCRIPT_SHARE`: one part of this many of the budget.
-const TRANSCRIPT_PARTS: usize = 4;
+pub(super) const TRANSCRIPT_PARTS: usize = 4;
 const REPEATED_ASSIGNMENT_CHARACTERS: usize = 2_000;
 const HANDOFF_INSTRUCTION_CHARACTERS: usize = 24_000;
 const HANDOFF_HEAD_CHARACTERS: usize = 18_000;
@@ -72,7 +72,7 @@ fn s<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
-fn sequence(entry: &Value) -> i64 {
+pub(super) fn sequence(entry: &Value) -> i64 {
     entry["sequence"].as_i64().unwrap_or(0)
 }
 
@@ -81,7 +81,7 @@ fn cut(text: &str, from: usize, to: usize) -> String {
     String::from_utf16_lossy(&units)
 }
 
-fn render_one(entry: &Value) -> String {
+pub(super) fn render_one(entry: &Value) -> String {
     let entry = &super::visiting::marked(entry);
     let body = &entry["message"];
     let mut row = Map::new();
@@ -96,11 +96,11 @@ fn render_one(entry: &Value) -> String {
     Value::Object(row).to_string()
 }
 
-fn render(entries: &[Value]) -> String {
+pub(super) fn render(entries: &[Value]) -> String {
     entries.iter().map(render_one).collect::<Vec<_>>().join("\n")
 }
 
-fn newest(entries: Vec<Value>, limit: usize) -> (Vec<Value>, Vec<Value>) {
+pub(super) fn newest(entries: Vec<Value>, limit: usize) -> (Vec<Value>, Vec<Value>) {
     let mut size = 0;
     let mut start = entries.len();
     for entry in entries.iter().rev() {
@@ -136,7 +136,7 @@ pub fn answers_turn(entry: &Value) -> bool {
             && !js_trim(s(body, "text")).is_empty())
 }
 
-fn conversation(entries: Vec<Value>, after: i64) -> Vec<Value> {
+pub(super) fn conversation(entries: Vec<Value>, after: i64) -> Vec<Value> {
     let entries: Vec<Value> = entries.into_iter().filter(|entry| sequence(entry) > after).collect();
     let answered: HashSet<String> =
         entries.iter().filter(|entry| answers_turn(entry)).filter_map(|entry| entry["message"]["turnId"].as_str().map(str::to_string)).collect();

@@ -53,6 +53,7 @@ export const messages = defineMessages("crm", {
   "crm.field.currency": "Currency",
   "crm.field.add": "Add",
   "crm.field.edit": "Edit {field}: {value}",
+  "crm.field.emailInvalid": "Enter a valid email address.",
   "crm.planField.name": "Name",
   "crm.planField.amount": "Price",
   "crm.planField.every": "Billing period",

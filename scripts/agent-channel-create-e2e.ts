@@ -363,7 +363,7 @@ try {
   pass(
     "A field that create_channel does not take is refused with the fields that it takes",
     !misplacedHue.success &&
-      misplacedHue.text.includes("Remove the fields that create_channel does not take. It takes: name,") &&
+      misplacedHue.text.includes('Unrecognized key: "hue". Remove it. create_channel takes only: name,') &&
       misplacedHue.text.includes("icon") &&
       !misplacedHue.text.includes("profile") &&
       channelCount() === 0,

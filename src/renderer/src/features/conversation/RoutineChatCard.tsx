@@ -37,7 +37,10 @@ export function RoutineChatCard(props: RoutineChatCardProps) {
   createEffect(
     () => (save().status === "saving" ? undefined : routine().trigger.schedule),
     (schedule) => {
-      if (schedule && !pending) setDraft(routineScheduleToDraft(schedule));
+      if (!schedule || pending) return;
+      setDraft((shown) =>
+        sameSchedule(routineScheduleFromDraft(shown), schedule) ? shown : routineScheduleToDraft(schedule),
+      );
     },
   );
   let saveRequest = 0;

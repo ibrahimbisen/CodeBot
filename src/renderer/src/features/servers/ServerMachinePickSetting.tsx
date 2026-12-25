@@ -38,20 +38,18 @@ export function ServerMachinePickSetting(props: {
   menuMount: HTMLElement | undefined;
 }) {
   const { t } = useText();
-  const [metrics, setMetrics] = createSignal<MachineLoadReading | null>(null);
+  const [metrics, setMetrics] = createSignal<MachineLoadReading | null | undefined>(undefined);
 
   createEffect(
-    () => ({ serverId: props.serverId, online: props.online }),
-    ({ serverId, online }) => {
-      setMetrics(null);
-      if (!online) return;
+    () => (props.online ? props.serverId : null),
+    (serverId) => {
+      setMetrics(serverId === null ? null : undefined);
+      if (serverId === null) return;
       let current = true;
-      window.codebot.storage.getMachineLoad(serverId).then(
-        (next) => {
-          if (current) setMetrics(next);
-        },
-        () => undefined,
-      );
+      const show = (next: MachineLoadReading | null) => {
+        if (current) setMetrics(next);
+      };
+      window.codebot.storage.getMachineLoad(serverId).then(show, () => show(null));
       return () => {
         current = false;
       };
@@ -60,6 +58,7 @@ export function ServerMachinePickSetting(props: {
 
   const loadText = () => {
     const current = metrics();
+    if (current === undefined) return t("server.settings.machinePickReading");
     const cpu = current?.cpuPercent ?? null;
     const memory = current ? memoryUsedPercent(current) : null;
     if (!current || cpu === null || memory === null) return t("server.settings.machinePickNoLoad");

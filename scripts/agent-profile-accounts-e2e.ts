@@ -508,15 +508,15 @@ try {
   });
   const entryFields = "Each backupModels.order entry takes only: provider, model, providerAccountId.";
   pass(
-    "A field that update_profile does not take is refused with the fields that its object takes",
+    "A field that update_profile does not take is refused by its name, with the fields that its object takes",
     refused(
       extraBackupField,
-      `Remove unsupported profile fields. backupModels takes only: automatic, order. ${entryFields}`,
+      `Unrecognized key in backupModels: "models". Remove it. backupModels takes only: automatic, order. ${entryFields}`,
     ) &&
-      refused(extraEntryField, `Remove unsupported profile fields. ${entryFields}`) &&
-      refused(extraToolField, "Remove unsupported profile fields. update_profile takes only: agentId, name,") &&
-      [extraBackupField, extraEntryField, extraToolField].every(
-        (call) => !call.text.includes("effortLevel") && !call.text.includes("fallbackModels"),
+      refused(extraEntryField, `Unrecognized key in backupModels.order.0: "effortLevel". Remove it. ${entryFields}`) &&
+      refused(
+        extraToolField,
+        'Unrecognized key: "fallbackModels". Remove it. update_profile takes only: agentId, name,',
       ),
     [extraBackupField, extraEntryField, extraToolField].map((call) => call.text).join("\n"),
   );

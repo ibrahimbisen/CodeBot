@@ -216,12 +216,11 @@ try {
     }
     assert.match(String(refusals.repeated.value.error), /each agent id once/);
     const unknownField = String(refusals.unknownField.value.error);
-    assert.match(unknownField, /^Remove unsupported profile fields\. update_agents takes only: /);
+    assert.match(unknownField, /^Unrecognized key: "providerAccountId"\. Remove it\. update_agents takes only: /);
     assert.ok(
       ["agentIds", "model", "notifications"].every((field) => unknownField.includes(field)),
       "The refusal lists the fields that update_agents takes.",
     );
-    assert.ok(!unknownField.includes("providerAccountId"), "The refusal does not name the field that the call sent.");
     return Object.fromEntries(Object.entries(refusals).map(([name, refusal]) => [name, refusal.value.error]));
   });
 

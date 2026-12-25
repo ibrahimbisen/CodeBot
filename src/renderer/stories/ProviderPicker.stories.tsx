@@ -164,6 +164,30 @@ export const CustomProviderNotInstalled: Story = {
   args: { options: withOpenCode("not-installed"), onAddCustomProvider: fn(), onInstallProvider: fn() },
 };
 
+export const CustomProviderNeedsDownload: Story = {
+  args: {
+    options: withOpenCode("not-installed").map((option) =>
+      option.id === "opencode"
+        ? { ...option, runtimeStatus: { phase: "not-downloaded", progress: null, message: null, version: null } }
+        : option,
+    ),
+    onAddCustomProvider: fn(),
+    onDownloadProvider: fn(),
+  },
+};
+
+export const CustomProviderDownloading: Story = {
+  args: {
+    ...CustomProviderNeedsDownload.args,
+    options: withOpenCode("not-installed").map((option) =>
+      option.id === "opencode"
+        ? { ...option, runtimeStatus: { phase: "downloading", progress: 42, message: null, version: null } }
+        : option,
+    ),
+    onCancelProviderDownload: fn(),
+  },
+};
+
 export const CustomProviderEndpoints: Story = {
   args: {
     value: "opencode",

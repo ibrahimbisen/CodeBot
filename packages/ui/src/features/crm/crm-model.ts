@@ -250,6 +250,12 @@ export function matches(query: string, ...values: (string | null | undefined)[])
   return needle === "" || values.some((value) => value?.toLowerCase().includes(needle));
 }
 
+const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/u;
+
+export function isEmailText(text: string): boolean {
+  return text.split(/[,;]/u).every((part) => EMAIL.test(part.trim()));
+}
+
 export function parseNumber(text: string): number | null {
   const plain = text.replace(/[\s\u00a0\u202f'_]/gu, "");
   const at = Math.max(plain.lastIndexOf(","), plain.lastIndexOf("."));

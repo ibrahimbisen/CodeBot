@@ -73,6 +73,27 @@ async fn a_page_that_says_nothing_is_stopped_after_two_checks() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_page_that_says_nothing_after_a_sleep_is_stopped_at_once() {
+    let (bridge, _page) = open().await;
+    assert!(within("the end of the wait", bridge.renew_signals()).await.is_err());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!bridge.is_open(), "this computer stays offline for the others until the checks see the silent page");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_that_is_only_slow_after_a_sleep_stays() {
+    let (bridge, page) = open().await;
+    let poster = page.poster();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        poster.post(json!({ "type": "data", "peerId": "peer-1", "channel": "events", "data": "{}" }), None);
+    });
+    assert!(within("the end of the wait", bridge.renew_signals()).await.is_err());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(bridge.is_open(), "a slow page was stopped, with every connection on it");
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_answer_of_the_host_is_an_event() {
     let (bridge, page) = open().await;
     let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();

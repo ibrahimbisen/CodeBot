@@ -234,7 +234,7 @@ impl MailboxSyncPorts for HostSyncPorts<'_> {
     }
 
     fn has_snapshot_with_turn(&mut self, agent_id: &str, turn_id: &str) -> bool {
-        self.conversation(|runtime| runtime.snapshot_with_turn(agent_id, turn_id).is_some()).unwrap_or(false)
+        self.conversation(|runtime| runtime.head_with_turn(agent_id, turn_id).is_some()).unwrap_or(false)
     }
 
     fn reconcile_delivery(&mut self, delivery: &Value) -> bool {

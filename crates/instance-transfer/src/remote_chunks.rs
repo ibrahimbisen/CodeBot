@@ -75,8 +75,9 @@ fn decode_export_state(value: &Value) -> Result<Value, String> {
     if ok { Ok(value.clone()) } else { Err(protocol_error()) }
 }
 
-fn decode_preview(value: &Value) -> Result<Value, String> {
-    if value["token"].is_string() && value["agents"].is_array() { Ok(value.clone()) } else { Err("Invalid transfer preview.".to_owned()) }
+pub(crate) fn decode_preview(value: &Value) -> Result<Value, String> {
+    let ok = value["token"].is_string() && value["agents"].is_array();
+    if ok { Ok(crate::remote::without_pictures(value.clone())) } else { Err("Invalid transfer preview.".to_owned()) }
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

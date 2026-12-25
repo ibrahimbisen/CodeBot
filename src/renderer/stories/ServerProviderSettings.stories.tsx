@@ -344,6 +344,7 @@ function ServerProvidersStory(props: {
   poolOrder?: PoolOrderStory;
   accountCode?: boolean;
   hermes?: ProviderRuntimeStatus | null;
+  openCode?: ProviderRuntimeStatus;
   hostCodexKey?: "missing" | "saved";
   hostCustomProviders?: "edit" | "remove-only";
   devinModels?: boolean;
@@ -502,6 +503,7 @@ function ServerProvidersStory(props: {
             : undefined,
       get providerRuntimeStatuses() {
         if (hermes !== undefined) return hermes ? { ...providerRuntimeStatuses, hermes } : providerRuntimeStatuses;
+        if (props.openCode) return { ...providerRuntimeStatuses, opencode: props.openCode };
         return props.providerUpdate
           ? runtimes.providerRuntimeStatuses()
           : props.providerDownloads
@@ -514,12 +516,12 @@ function ServerProvidersStory(props: {
       onUpdateProvider: props.providerUpdate ? runtimes.downloadProviderRuntime : undefined,
       onDownloadProvider: props.providerUpdate
         ? runtimes.downloadProviderRuntime
-        : props.providerDownloads || hermes !== undefined
+        : props.providerDownloads || hermes !== undefined || props.openCode
           ? fn()
           : undefined,
       onCancelProviderDownload: props.providerUpdate
         ? runtimes.cancelProviderRuntimeDownload
-        : props.providerDownloads || hermes !== undefined
+        : props.providerDownloads || hermes !== undefined || props.openCode
           ? fn()
           : undefined,
       get usage() {
@@ -702,6 +704,18 @@ export const NothingDetected: Story = {
 
 export const CustomProviderList: Story = {
   render: () => <ServerProvidersStory openCodeInstalled customProviderList />,
+};
+
+export const CustomProviderNeedsDownload: Story = {
+  render: () => (
+    <ServerProvidersStory openCode={{ phase: "not-downloaded", progress: null, message: null, version: null }} />
+  ),
+};
+
+export const CustomProviderDownloading: Story = {
+  render: () => (
+    <ServerProvidersStory openCode={{ phase: "downloading", progress: 42, message: null, version: null }} />
+  ),
 };
 
 export const CodeSignIn: Story = {

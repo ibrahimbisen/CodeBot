@@ -242,6 +242,30 @@ fn streamed_text_goes_into_the_live_chat_and_the_next_emit_saves_it() {
 }
 
 #[test]
+fn the_working_chats_are_listed_without_their_messages() {
+    let mut rt = runtime();
+    rt.ensure_snapshot("ag", Some("th-1")).unwrap();
+    assert_eq!(rt.any_working_snapshot("ag"), None);
+    rt.register_task_thread("ag", "task").unwrap();
+    rt.register_channel_thread("ag", "channel-thread", "channel").unwrap();
+    for (target, turn) in [(Target::Agent("ag".into()), "main-turn"), (Target::Execution("task".into()), "task-turn"), (Target::Execution("channel-thread".into()), "channel-turn")] {
+        rt.edit_snapshot(&target, |s| s["activeTurnId"] = json!(turn));
+    }
+    let heads = rt.active_snapshots();
+    assert!(heads.iter().all(|(agent, head)| agent == "ag" && head.get("messages").is_none() && head.get("revision").is_some()), "{heads:?}");
+    let place = |head: &Value| (head["threadId"].as_str().unwrap().to_string(), head["activeTurnId"].as_str().unwrap().to_string());
+    let of = |thread: &str, turn: &str| (thread.to_string(), turn.to_string());
+    assert_eq!(heads.iter().map(|(_, head)| place(head)).collect::<Vec<_>>(), [of("th-1", "main-turn"), of("task", "task-turn"), of("channel-thread", "channel-turn")]);
+    assert_eq!(rt.working_snapshot("ag").as_ref().map(place), Some(of("th-1", "main-turn")));
+    assert_eq!(rt.working_task_snapshots("ag").iter().map(place).collect::<Vec<_>>(), [of("task", "task-turn")]);
+    assert_eq!(rt.working_channel_snapshots("ag").iter().map(place).collect::<Vec<_>>(), [of("channel-thread", "channel-turn")]);
+    assert_eq!(rt.head_with_turn("ag", "task-turn").as_ref().map(place), Some(of("task", "task-turn")));
+    assert_eq!((rt.working_snapshot("other"), rt.head_with_turn("ag", "old-turn")), (None, None));
+    let whole = rt.snapshot_with_turn("ag", "main-turn").unwrap();
+    assert_eq!(ids(&whole["messages"]), ["a"]);
+}
+
+#[test]
 fn a_chat_with_unsaved_changes_is_not_read_again_from_the_store() {
     let mut rt = runtime();
     rt.ensure_snapshot("ag", Some("th-1")).unwrap();

@@ -6,7 +6,7 @@ mod common;
 use codebot_browser::app::inputs;
 use codebot_browser::app::sessions::{TabSessionOptions, sessions_root};
 use codebot_browser::app::text::source_text;
-use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, WindowMetrics};
+use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, FilePick, WindowMetrics};
 use codebot_browser::profiles::{TabSession, agent_browser_session_key};
 use codebot_browser::screencast::Frame;
 use common::*;
@@ -23,7 +23,7 @@ impl AppShell for Quiet {
     fn display_state(&self, _state: Value) {}
     fn live_view(&self, _owner: &str, _event: Value) {}
     fn live_frame(&self, _owner: &str, _tab_id: &str, _sequence: u64, _frame: Arc<Frame>) {}
-    fn pick_files(&self, _owner: &str, _multiple: bool) -> BoxFuture<Option<Vec<String>>> {
+    fn pick_files(&self, _owner: &str, _pick: FilePick) -> BoxFuture<Option<Vec<String>>> {
         Box::pin(async { None })
     }
     fn ask_browser_download(&self) -> BoxFuture<bool> {

@@ -303,6 +303,7 @@ mod tests {
             error_code: None,
             scheduled_restart: None,
             idle_restart: None,
+            required_version: None,
         }
     }
 

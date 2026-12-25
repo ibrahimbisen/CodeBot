@@ -20,6 +20,7 @@ export const messages = defineMessages("dialog", {
   "dialog.chooseAgentExport": "Choose an agent export",
   "dialog.chooseHermesFolder": "Choose the Hermes folder",
   "dialog.filter.agentExports": "Agent exports",
+  "dialog.chooseUploadFolder": "Choose a folder. The page gets all files in it.",
   "dialog.chooseVaultCsv": "Choose a password export",
   "dialog.filter.csv": "CSV files",
   "dialog.saveExportSkill": "Save the export skill",

@@ -26,7 +26,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::acp::{AcpClient, AcpEvent, Reply, await_reply};
-use crate::acp_callbacks::{PermissionContext, approval_request, permission_outcome};
+use crate::acp_callbacks::{PermissionContext, approval_accepted, approval_request, permission_outcome};
 use crate::acp_config::{
     AcpModel, EFFORT_CATEGORIES, Reasoning, model_with_efforts,
     models_from_session_setup, reasoning_from_config, sweep_plan,
@@ -49,7 +49,9 @@ use crate::rpc::RpcError;
 mod apply;
 mod asks;
 mod background;
+mod left_out;
 mod lifecycle;
+mod lost_prompt;
 mod restore;
 mod stale;
 
@@ -69,6 +71,8 @@ const SWEEP_REQUEST: Duration = Duration::from_millis(1_000);
 const SWEEP_CLEANUP: Duration = Duration::from_millis(1_000);
 const PROBE_START_RETRY: Duration = Duration::from_millis(1_000);
 const STEER_FIRST_UPDATE_WAIT: Duration = Duration::from_secs(10);
+/// `ACP_SESSION_PROCESS_START_TIMEOUT_MS`.
+const SESSION_PROCESS_START: Duration = Duration::from_secs(180);
 /// `String(error)` of the error the ACP SDK fails open requests with when its connection closes.
 /// `STOPPED_SESSION_PROMPTS_LIMIT`.
 const STOPPED_SESSION_PROMPTS_LIMIT: usize = 200;
@@ -99,8 +103,8 @@ pub struct FacadeOptions {
     pub steer_extension: bool,
     /// Time allowed for model discovery (`requestTimeoutMs`).
     pub discovery_timeout: Duration,
-    /// Longest wait for the first sign of work before a steer is refused.
-    pub steer_first_update: Duration,
+    /// `firstUpdateMs`: the longest wait for the first sign of work of a prompt.
+    pub first_update: Duration,
     /// Name shown for the provider.
     pub label: String,
     /// The provider id in `account/read` (`account.type`).
@@ -159,6 +163,8 @@ pub struct FacadeOptions {
     pub signed_out_when_only_method: Option<String>,
     /// The models that another process of this agent listed: the start then opens no probe session (`#startSessionProcess`).
     pub known_models: Option<Vec<AcpModel>>,
+    /// `sessionProcesses`: the process serves one chat, so it can start again for that chat.
+    pub one_chat: bool,
     /// `OPENCODE_REMOTE_ACP_FLAVOR`: the agent is the in-process client of an OpenCode server
     /// ([`crate::opencode_remote`]); its own failures come first in `turnFailure`.
     pub opencode_remote: bool,
@@ -172,7 +178,7 @@ impl Default for FacadeOptions {
             mcp_servers: Vec::new(),
             steer_extension: true,
             discovery_timeout: Duration::from_secs(30),
-            steer_first_update: Duration::from_secs(3 * 60),
+            first_update: Duration::from_secs(3 * 60),
             label: String::new(),
             provider: "acp".into(),
             allow_no_models: true,
@@ -204,6 +210,7 @@ impl Default for FacadeOptions {
             encodes_model_ids: false,
             signed_out_when_only_method: None,
             known_models: None,
+            one_chat: false,
             opencode_remote: false,
         }
     }
@@ -223,6 +230,8 @@ pub struct OpenParams {
     pub dynamic_tools: Vec<Value>,
     /// MCP servers in ACP form for this thread, instead of [`FacadeOptions::mcp_servers`].
     pub mcp_servers: Option<Vec<Value>>,
+    /// `leftOutMcpServers`: the servers that stopped a turn, with that turn.
+    pub left_out: Vec<(Value, String)>,
     /// The app's own MCP bridge servers (`{type:"http", name, url, headers}`), sent after the other servers.
     pub bridge_servers: Vec<Value>,
     /// `developerInstructions`: sent in front of a prompt (see `acp_context`).
@@ -874,6 +883,16 @@ impl AcpFacade {
         if self.initialization().is_some() {
             return Ok(());
         }
+        self.start_protocol(limit).await
+    }
+
+    /// `#startSessionProcess` for the chat that this process serves: the agent starts again.
+    async fn restart_agent(&self) -> Result<(), ClientError> {
+        self.inner.client.restart().await?;
+        self.start_protocol(Some(SESSION_PROCESS_START)).await
+    }
+
+    async fn start_protocol(&self, limit: Option<Duration>) -> Result<(), ClientError> {
         let meta = if self.flag("childSessionUpdates") == json!(true) {
             Some(json!({ crate::acp_subagents::OPENCODE_CHILD_SESSION_UPDATES: true }))
         } else {
@@ -1937,16 +1956,8 @@ impl AcpFacade {
                 facts.remote = self.inner.options.opencode_remote;
                 mapper.set_opencode_facts(facts, self.inner.options.opencode.clone());
             }
-            if let Some(gemini) = &self.inner.options.gemini {
-                let names = |servers: &[Value]| -> Vec<String> {
-                    servers.iter().filter_map(|server| server.get("name").and_then(Value::as_str).map(str::to_string)).collect()
-                };
-                mapper.set_gemini_facts(TurnFacts {
-                    app_data: Some(gemini.app_data.clone()),
-                    uses_key: gemini.uses_key,
-                    servers: names(guard.open.mcp_servers.as_deref().unwrap_or(&self.inner.options.mcp_servers)),
-                    bridge: names(&guard.open.bridge_servers),
-                });
+            if let Some(facts) = self.gemini_facts(&guard.open) {
+                mapper.set_gemini_facts(facts);
             }
             let start = mapper.start();
             guard.started_at = self.next_started_at();
@@ -2001,12 +2012,12 @@ impl AcpFacade {
     }
 
     async fn finish_turn(&self, session: String, turn: String, thread: Arc<Mutex<Thread>>, serial: u64, reply: Reply, resend: stale::Resend) {
-        let mut result = self.prompt_answer(reply).await;
+        let mut result = self.prompt_answer_or_lost(&session, &thread, serial, reply, &resend).await;
         if self.discards_lost_turn(&result, &session, &thread, serial).await {
-            result = self.prompt_again(&thread, &resend.prompt).await;
+            result = self.prompt_again(&session, &thread, serial, &resend).await;
         }
         if self.reopens_stale_session(&result, &session, &turn) {
-            result = self.send_after_stale_session(&session, &turn, &thread, &resend).await;
+            result = self.send_after_stale_session(&session, &turn, &thread, serial, &resend).await;
         }
         if self.server_ended(&result).await {
             result = Err(RpcError::Closed("closed".into()).into());
@@ -2016,7 +2027,11 @@ impl AcpFacade {
         if !self.is_live(&session, &thread) {
             return;
         }
-        let Some(retried) = self.retry_unstarted(&session, &thread, serial, result, &resend.prompt).await else { return };
+        while let Some(again) = self.answer_without_failed_server(&session, &thread, serial, &result, &resend).await {
+            result = again;
+            self.settle().await;
+        }
+        let Some(retried) = self.retry_unstarted(&session, &thread, serial, result, &resend).await else { return };
         let mut result = retried;
         // Messages sent into the running turn (steering by prompt): the turn ends with the last answer.
         while let Ok(response) = &result {
@@ -2173,7 +2188,7 @@ impl AcpFacade {
         };
         let answered = check(&thread)?.unwrap_or(false);
         if !extension && !answered {
-            let limit = self.inner.options.steer_first_update.min(STEER_FIRST_UPDATE_WAIT);
+            let limit = self.inner.options.first_update.min(STEER_FIRST_UPDATE_WAIT);
             let started = Instant::now();
             while started.elapsed() < limit && !thread.lock().unwrap().mapper.as_ref().is_some_and(|m| m.answered()) {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2294,6 +2309,7 @@ impl AcpFacade {
                 bridge_servers: list("codebotBridgeServers").unwrap_or_default(),
                 developer_instructions: text_of("developerInstructions"),
                 computer_use_off: params.get("computerUse").and_then(Value::as_bool) == Some(false),
+                left_out: Vec::new(),
             })
         };
         let input = || params.get("input").and_then(Value::as_array).cloned().unwrap_or_default();

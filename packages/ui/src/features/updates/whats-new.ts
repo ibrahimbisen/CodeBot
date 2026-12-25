@@ -25,7 +25,7 @@ export interface WhatsNewSummary {
 const GROUP_ORDER: readonly WhatsNewGroupType[] = ["added", "changed", "fixed"];
 
 export function summarizeWhatsNew(releases: readonly WhatsNewRelease[]): WhatsNewSummary {
-  const notices = releases.flatMap((release) => release.notices);
+  const notices = [...new Set(releases.flatMap((release) => release.notices))];
   const groups = GROUP_ORDER.map((type) => ({
     type,
     items: releases

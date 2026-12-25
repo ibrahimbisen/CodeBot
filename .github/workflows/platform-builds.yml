@@ -239,6 +239,13 @@ jobs:
           node -e 'const f="package.json",fs=require("fs"),p=JSON.parse(fs.readFileSync(f,"utf8"));p.version=process.argv[1];fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")' "$VERSION"
           test "$(jq -r .version package.json)" = "$VERSION"
 
+      - name: Add the news of the release to the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun ci-scripts/scripts/release/whats-new.ts write --version "$VERSION" --repository "$GITHUB_REPOSITORY" \
+            || echo "::warning::This build shows no news of $VERSION."
+
       - name: Prepare the voice runtime
         run: |
           bun scripts/prepare-voice.ts --runtime-only

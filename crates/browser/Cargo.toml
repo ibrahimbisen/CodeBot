@@ -30,7 +30,7 @@ codebot-os = { path = "../os" }
 codebot-tls = { path = "../tls" }
 base64 = "0.23.1"
 futures-util = "0.3.34"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
 rand = "0.9"
 # `scrub.rs`: the TS `\p{L}` / `\p{N}` classes (general categories); already in Cargo.lock.
 regex = "1"

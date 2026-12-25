@@ -495,8 +495,14 @@ fn run_local_server_child(child: codebot_local_server::Child, package: &tauri::P
         Arc::new(|_, _| {}),
     );
     features::core_watch::start_in_server(&core, child.user_data());
+    let browser = browser::server::start(&core, child.user_data().to_path_buf(), &child.local_server());
     let code = child.serve(&core.runtime_handle(), core.app_services());
+    // At the same time: the app waits only some seconds for the end of this process.
+    let stopping = browser.map(|browser| std::thread::spawn(move || browser.stop()));
     core.shutdown();
+    if let Some(stopping) = stopping {
+        let _ = stopping.join();
+    }
     code
 }
 

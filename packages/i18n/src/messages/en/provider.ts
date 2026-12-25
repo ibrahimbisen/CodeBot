@@ -486,6 +486,7 @@ export const messages = defineMessages("provider", {
   "provider.settings.startsWith": "New agents start with {name}.",
   "provider.settings.connectFirst": "Connect {name} first.",
   "provider.settings.turnOnFirst": "Turn {name} on first.",
+  "provider.settings.downloadFirst": "Download {name} first.",
   "provider.settings.makeDefault": "Make default",
   "provider.settings.useTitle": "Use {name}",
   "provider.settings.deleteTitle": "Delete {name}",

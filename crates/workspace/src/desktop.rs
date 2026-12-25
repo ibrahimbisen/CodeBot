@@ -6,11 +6,19 @@ pub trait Desktop: Send + Sync {
     fn reveal(&self, path: &Path) -> Result<(), String>;
 }
 
+/// The folder that takes the place of the trash in a test of the app.
+pub const TEST_TRASH_ENV: &str = "CODEBOT_SHELL_TEST_TRASH_DIR";
+
 /// Uses the OS trash and the platform file manager.
 pub struct SystemDesktop;
 
 impl Desktop for SystemDesktop {
     fn trash(&self, path: &Path) -> Result<(), String> {
+        if let Some(folder) = std::env::var_os(TEST_TRASH_ENV).filter(|folder| !folder.is_empty()) {
+            let (folder, name) = (Path::new(&folder), path.file_name().unwrap_or_default().to_string_lossy());
+            let place = folder.join(format!("{} {name}", std::fs::read_dir(folder).map_or(0, Iterator::count)));
+            return std::fs::rename(path, place).map_err(|error| error.to_string());
+        }
         #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut context = trash::TrashContext::new();
         #[cfg(target_os = "macos")]
