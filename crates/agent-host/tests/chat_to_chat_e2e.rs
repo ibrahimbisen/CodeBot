@@ -7,7 +7,7 @@ use codebot_agent_host::attention::vault::AgentVault;
 use codebot_agent_host::delivery::{parse_send_message, send_message};
 use codebot_agent_host::dev_servers::dev_servers;
 use codebot_agent_host::engine_routes::thread_ports::set_option_source;
-use codebot_agent_host::lifecycle::removal::AgentPlaces;
+use codebot_agent_host::lifecycle::removal::{AgentPlaces, delete_released_folders};
 use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
 use codebot_agent_host::ports::Answer;
@@ -547,6 +547,50 @@ async fn a_turn_saves_only_the_messages_that_changed() {
         .expect("the events of the chat");
     assert!(sizes.len() >= 6 && sizes.iter().all(|size| *size <= 4), "the messages in each save: {sizes:?}");
     assert!(host.engine_routes().history().compacts_thread_events());
+}
+
+fn live_chat(host: &Arc<AgentHost>, agent_id: &str) -> Value {
+    let live = host.conversation().with(host, |runtime| runtime.loaded_snapshot(agent_id).cloned());
+    live.expect("the conversation runtime").expect("the live chat")
+}
+
+/// The app and its agents may read a chat at any time, also between two steps of a turn. No message goes by that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_that_is_read_all_the_time_keeps_every_message_and_answer() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, _factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let reads = Arc::new(AtomicBool::new(true));
+    let reader = {
+        let (host, reads) = (Arc::clone(&host), Arc::clone(&reads));
+        tokio::spawn(async move {
+            while reads.load(Ordering::SeqCst) {
+                let read = host.run(|host| async move { codebot_agent_host::conversation::read(&host, "agent-1").map(|_| ()) });
+                read.await.expect("the agent thread").expect("the chat");
+            }
+        })
+    };
+    let mut wanted = page_texts(&mut client).await;
+    for number in 1..=10 {
+        let text = format!("question {number}");
+        client.call("agent:send-message", json!({ "agentId": "agent-1", "text": text })).await.expect("queued");
+        until("the turn", || !host.mailbox().with(|store| store.has_unfinished_delivery("agent-1"))).await;
+        wanted.extend([text, "hello".to_string()]);
+    }
+    reads.store(false, Ordering::SeqCst);
+    reader.await.expect("the reader");
+
+    assert_eq!(page_texts(&mut client).await, wanted, "the stored chat");
+    let live = live_chat(&host, "agent-1");
+    let live_texts: Vec<&str> = live["messages"].as_array().into_iter().flatten().filter_map(|message| message["text"].as_str()).collect();
+    assert_eq!(live_texts, wanted, "the live chat");
+    assert!(live["activeTurnId"].is_null(), "{live}");
+    let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+    assert!(conversation["activeTurnId"].is_null(), "{conversation}");
+    assert!(conversation["messages"].as_array().into_iter().flatten().all(|message| message["status"] == "completed"), "{conversation}");
 }
 
 /// The thread asks the main chat for a reply; the main chat answers once; the thread gets the reply and stays quiet.
@@ -1246,6 +1290,26 @@ async fn a_deleted_agent_leaves_no_browser_data_and_its_workflows_show_it() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delete_that_waited_for_the_folder_of_the_agent_runs_when_the_folder_is_free() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let worker = make_worker(&mut client).await;
+    until("the worker is idle", || {
+        turns_with_any(&factory.log, "hello").len() == 2 && !host.mailbox().with(|store| store.has_unfinished_delivery(&worker))
+    })
+    .await;
+    host.lifecycle().set_held_folder(&worker, true);
+    host.run(|host| async move { delete_released_folders(&host).await }).await.expect("the check");
+    let store = host.store().expect("the store");
+    assert!(!store.has(&worker) && store.has("agent-1"), "only the agent whose folder is free goes");
+    assert!(host.lifecycle().held_folders().is_empty(), "the delete still waits");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_event_that_the_user_sends_into_a_running_turn_brings_its_waits() {
     let folder = tempfile::tempdir().expect("a temp folder");
     let (host, factory) = open(folder.path());
@@ -1395,6 +1459,29 @@ async fn chat_until(client: &mut Client, text: &str, last: &str) -> Vec<String> 
         assert!(Instant::now() < deadline, "the chat does not end on \"{last}\": {shown:?}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// An agent that answers another agent sees its answer as a marker in its own chat, also after the end of its turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_open_chat_keeps_the_marker_of_an_answer_to_another_agent() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let worker = make_worker(&mut client).await;
+    let idle = |agent: &str| !host.mailbox().with(|store| store.has_unfinished_delivery(agent));
+    until("the first turn of the worker", || turns_with_any(&factory.log, "hello").len() == 2 && idle(&worker)).await;
+
+    let text = thread_call(json!({ "recipientAgentIds": [worker], "text": "how many cups", "expectsReply": true }));
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": text })).await.expect("queued");
+    let asked = || live_chat(&host, &worker)["messages"].as_array().into_iter().flatten().any(|message| message["text"] == "how many cups");
+    until("the worker answers", || asked() && idle(&worker) && live_chat(&host, &worker)["activeTurnId"].is_null()).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let live = live_chat(&host, &worker);
+    let markers = live["messages"].as_array().into_iter().flatten().filter(|message| message["id"].as_str().is_some_and(|id| id.starts_with("outbox-")));
+    assert_eq!(markers.count(), 1, "{live}");
 }
 
 const NOTE: &str = "CodeBot note, not a message from the user";

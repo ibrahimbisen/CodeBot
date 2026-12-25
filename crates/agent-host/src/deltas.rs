@@ -222,8 +222,13 @@ impl Deltas {
 fn keep_revision(host: &Arc<AgentHost>, event: &DeltaEvent) {
     let revision = json!(event.revision);
     let updated = host.conversation().with(host, |runtime| -> Result<(), String> {
-        runtime.ensure_snapshot(&event.agent_id, Some(&event.thread_id))?;
-        let target = crate::conversation::live_target(runtime, &event.agent_id, Some(&event.thread_id));
+        let target = match runtime.loaded_target(&event.agent_id, &event.thread_id) {
+            Some(target) => target,
+            None => {
+                runtime.ensure_snapshot(&event.agent_id, Some(&event.thread_id))?;
+                crate::conversation::live_target(runtime, &event.agent_id, Some(&event.thread_id))
+            }
+        };
         runtime.edit_snapshot(&target, |cached| cached["revision"] = revision.clone());
         Ok(())
     });
