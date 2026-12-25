@@ -241,6 +241,8 @@
 - A link to a file in a folder with a space in its name, such as `My Work`, opens the file. Before, the chat showed
   the raw text of the link.
 - A file link with a line number shows the type of the file.
+- A suggestion of an agent in the CRM shows the values that it changes, for example the old and the new email address.
+  Before, it only named the field.
 
 ### Changed
 
