@@ -120,6 +120,7 @@ fn start_program(program: &str, args: &[String], watch_exit: bool, env: &[(&str,
     // No console flag: `detach` starts it without a console.
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    codebot_bridge::app_image::leave_out(&mut command);
     for (name, value) in env {
         command.env(name, value);
     }

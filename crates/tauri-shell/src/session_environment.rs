@@ -92,6 +92,12 @@ pub fn remove() {
             unsafe { std::env::remove_var(&name) };
         }
     }
+    for (name, left) in codebot_bridge::app_image::changes_for_the_app() {
+        match left {
+            Some(left) => unsafe { std::env::set_var(name, left) },
+            None => unsafe { std::env::remove_var(name) },
+        }
+    }
 }
 
 #[cfg(test)]

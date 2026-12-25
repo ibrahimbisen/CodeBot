@@ -72,6 +72,17 @@ release, each with its entry (`windows-x86_64`, `linux-x86_64`) in `tauri-latest
   one before. Start it by hand in the Actions tab (`tag`, `platforms`, `force`) to build again.
 - The release event only dispatches the workflow on `main`, so all builds share the Rust and Bun caches of `main`.
 - Not code-signed. The release text gets one line: SmartScreen may warn, More info > Run anyway.
+- `scripts/release/prepare-appimage.sh` runs before the Linux build. The AppImage sets variables such as
+  `LD_LIBRARY_PATH` and `PYTHONHOME`. The app removes them at its start (`crates/bridge/src/app_image.rs`), so agents,
+  terminals and other programs get the variables of the computer. Only the two WebKit programs need the libraries: in the
+  AppImage a start script (`build/linux/webkit-program.sh`) gives them to `WebKitWebProcess.program` and
+  `WebKitNetworkProcess.program`. The same script selects the GStreamer plugins that go into the AppImage. All have LGPL
+  or BSD licenses. FFmpeg is not in the list, so H.264 and AAC do not play in the AppImage.
+- A restart in the app gives the variables of the old AppImage to the new one, and the old AppImage stays mounted. So
+  the app removes the folders of all mounted AppImages.
+- To test a Linux package, build it without `--release` (the test mode must be in it), then run
+  `CODEBOT_E2E_SHELL_BIN=<AppImage or /usr/bin/codebot-tauri-shell> bun scripts/linux-package-e2e.ts`. With
+  `CODEBOT_E2E_UPDATE_FROM=<older AppImage>`, the test starts the older AppImage and replaces it before the restart.
 
 ## What the GitHub workflow does
 

@@ -10,6 +10,7 @@
 //! - `handlers`: built-in `ping`, `echo` and debug endpoints.
 //! - `process`: child programs without a console window on Windows (Node's `windowsHide`).
 //! - `stub` and `conformance`: fixture replay (see `tests/conformance`).
+pub mod app_image;
 pub mod conformance;
 pub mod framing;
 pub mod handlers;

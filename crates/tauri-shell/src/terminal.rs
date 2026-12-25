@@ -247,6 +247,12 @@ fn open(app: &AppHandle, label: &str, input: &Value) -> Result<Value, String> {
     for name in codebot_bridge::process::OWN_VARIABLES {
         command.env_remove(name);
     }
+    for (name, left) in codebot_bridge::app_image::changes_for_programs() {
+        match left {
+            Some(left) => command.env(name, left),
+            None => command.env_remove(name),
+        }
+    }
     let shell = shell_name(&command);
     let reader = pair
         .master

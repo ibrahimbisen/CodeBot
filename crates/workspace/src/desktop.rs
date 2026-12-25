@@ -50,6 +50,7 @@ impl Desktop for SystemDesktop {
         } else {
             command = Command::new("xdg-open");
             command.arg(path.parent().unwrap_or(path));
+            codebot_bridge::app_image::leave_out(&mut command);
         }
         command.spawn().map(|_| ()).map_err(|error| error.to_string())
     }

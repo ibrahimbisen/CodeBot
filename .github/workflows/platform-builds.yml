@@ -269,6 +269,15 @@ jobs:
         run: |
           if [ -f scripts/stage-lock-screen-service.sh ]; then bash scripts/stage-lock-screen-service.sh; fi
 
+      - name: Prepare the web programs and the media plugins of the AppImage
+        if: matrix.platform == 'linux'
+        run: |
+          prepare=scripts/release/prepare-appimage.sh
+          if [ -f "$prepare" ]; then
+            bash "$prepare" "$RUNNER_TEMP/media-plugins"
+            echo "GSTREAMER_PLUGINS_DIR=$RUNNER_TEMP/media-plugins" >> "$GITHUB_ENV"
+          fi
+
       - name: Build the app
         working-directory: crates/tauri-shell
         env:
