@@ -1107,6 +1107,7 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
             let sender = caller.sender.clone();
             let owner = caller.owner();
             let from_chrome = caller.from_chrome;
+            let from_other_device = caller.other_device;
             let privileged = caller.privileged();
             fn input<T>(result: codebot_agent_host::error::AgentResult<T>) -> Result<T, ServiceFailure> {
                 result.map_err(|error| ServiceFailure::Input(error.message))
@@ -1118,7 +1119,7 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         .as_object_mut()
                         .and_then(|fields| fields.remove("timezone"))
                         .and_then(|value| value.as_str().map(str::to_string));
-                    let parsed = input(delivery::parse_send_message(&payload))?;
+                    let parsed = delivery::SendMessageInput { from_other_device, ..input(delivery::parse_send_message(&payload))? };
                     self.host
                         .run(move |host| async move {
                             codebot_agent_host::startup::ready(&host).await;
@@ -1285,7 +1286,7 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                 }
                 "agent:tasks:start" => {
                     use codebot_agent_host::threads::{inputs, service};
-                    let parsed = input(inputs::start(&payload))?;
+                    let parsed = service::StartTaskInput { from_other_device, ..input(inputs::start(&payload))? };
                     self.host
                         .run(move |host| async move {
                             service::start_task(&host, parsed, sender.unwrap_or(Value::Null), None, from_chrome).await

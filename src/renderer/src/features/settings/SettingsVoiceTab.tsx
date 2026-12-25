@@ -56,6 +56,7 @@ import { createMemo, createSignal, Show } from "solid-js";
 import { setVoiceTalkKey, useVoiceTalkKey } from "../conversation/voice-talk-key";
 import type { CodexLiveAccess } from "../speech/codex-live-access";
 import { type LiveVoiceAccountChoice, LiveVoiceAccountRow } from "./LiveVoiceAccountRow";
+import { MicrophoneRow } from "./MicrophoneRow";
 import type { SettingsVoiceStore } from "./settings-voice-store";
 import {
   MODEL_DESCRIPTION,
@@ -390,6 +391,7 @@ export function SettingsVoiceTab(props: SettingsVoiceTabProps) {
         title={t("settings.voice.dictation.section")}
       >
         <ItemGroup class="settings-modal-card">
+          <MicrophoneRow mount={props.selectMount} />
           <VoiceModelRow<VoiceModelId>
             choices={dictationChoices()}
             value={settings()?.modelId ?? null}

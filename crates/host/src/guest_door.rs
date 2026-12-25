@@ -957,7 +957,7 @@ mod tests {
     async fn a_guest_gets_the_names_of_the_agents_of_the_chat_only_when_the_owner_allows_it() {
         let gate = GuestGate::new("c", Arc::new(OneList), Arc::new(Closed));
         let channel = json!({ "id": "c", "name": "Trip", "members": [{ "agentId": "planner" }] });
-        let guest = Caller { id: "g".into(), name: None, sender: None, role: TeamRole::Member, from_chrome: false };
+        let guest = Caller { id: "g".into(), name: None, sender: None, role: TeamRole::Member, from_chrome: false, other_device: false };
         let off = gate.view(&channel, &guest, 2, false).await;
         assert_eq!((&off["agents"], &off["looks"]), (&json!([]), &json!([])), "nothing of an agent that the guest cannot see");
         let look = json!({ "id": "planner", "avatarSeed": "plan:1", "avatarHue": 30, "avatarColor": "#aa3300", "avatarUrl": "codebot-avatar://agent/planner?v=1" });

@@ -44,6 +44,7 @@ const MESSAGE_TEXT_LIMIT: usize = 100_000;
 const USER_SEND_RETRY_WINDOW_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 /// `FROM_CHROME_LIMIT`.
 const FROM_CHROME_LIMIT: usize = 200;
+const OTHER_DEVICE_LIMIT: usize = 200;
 
 /// `SendMessageInput`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -68,6 +69,7 @@ pub struct SendMessageInput {
     /// The sender's own busy message choice (`"queue"` or `"steer"`). A remote viewer sends its app setting, so a chat
     /// on another computer acts as on this one. The agent's own setting still comes first; `None` uses the app setting.
     pub busy_message_mode: Option<String>,
+    pub from_other_device: bool,
 }
 
 impl SendMessageInput {
@@ -96,6 +98,7 @@ impl SendMessageInput {
                 .and_then(Value::as_str)
                 .filter(|mode| BUSY_MESSAGE_MODES.contains(mode))
                 .map(str::to_string),
+            from_other_device: false,
         }
     }
 }
@@ -118,6 +121,7 @@ struct State {
     failed_stops: HashMap<String, String>,
     /// `#fromChrome`: the deliveries sent from the app's browser bar (oldest first, at most [`FROM_CHROME_LIMIT`]).
     from_chrome: VecDeque<String>,
+    from_other_device: VecDeque<String>,
     /// `#deliveryTimezones`: the time zone of the person who sent a delivery from another computer.
     timezones: codebot_runtime::routine_scheduler::DeliveryTimezones,
 }
@@ -135,6 +139,18 @@ impl Delivery {
     /// `#fromChrome.has(deliveryId)`.
     pub fn from_chrome(&self, delivery_id: &str) -> bool {
         self.state().from_chrome.iter().any(|id| id == delivery_id)
+    }
+
+    pub fn from_other_device(&self, delivery_id: &str) -> bool {
+        self.state().from_other_device.iter().any(|id| id == delivery_id)
+    }
+
+    fn note_from_other_device(&self, delivery_id: &str) {
+        let mut state = self.state();
+        state.from_other_device.push_back(delivery_id.to_string());
+        while state.from_other_device.len() > OTHER_DEVICE_LIMIT {
+            state.from_other_device.pop_front();
+        }
     }
 
     /// `#noteFromChrome(deliveryIds)`: a JavaScript `Set` that drops its oldest ids past [`FROM_CHROME_LIMIT`].
@@ -251,6 +267,7 @@ pub fn parse_send_message(value: &Value) -> AgentResult<SendMessageInput> {
             Some(Value::String(mode)) if BUSY_MESSAGE_MODES.contains(&mode.as_str()) => Some(mode.clone()),
             Some(_) => return Err(AgentError::invalid("Invalid busy message mode.")),
         },
+        from_other_device: false,
     })
 }
 
@@ -731,6 +748,9 @@ async fn send_user_message(
     if let Some(timezone) = timezone {
         host.delivery().state().timezones.note(&delivery_id, timezone);
     }
+    if input.from_other_device {
+        host.delivery().note_from_other_device(&delivery_id);
+    }
     let target_thread_id = match &task {
         Some(task) => Some(task.thread_id.clone()),
         None => agent.get("threadId").and_then(Value::as_str).map(str::to_string),
@@ -1087,6 +1107,7 @@ mod tests {
                 provider_starts_later: false,
                 late_answer: false,
                 busy_message_mode: None,
+                from_other_device: false,
             }
         );
         let replied = parse_send_message(&json!({ "agentId": "a", "text": "hi", "replyToMessageId": " m1 " })).unwrap();

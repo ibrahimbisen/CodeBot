@@ -4,9 +4,11 @@ import { currentText } from "@codebot/ui/text";
 import { createStore, onCleanup } from "solid-js";
 import { SPEECH_LEVEL_COUNT } from "../../speech/speech-playback";
 import { holdHiddenReload } from "../../window/hidden-reload";
+import { type MicrophoneWatch, openMicrophone, watchMicrophone } from "../microphone";
 import { voiceCaptureError } from "../voice-status";
 
 const LEVEL_INTERVAL_MS = 80;
+const SILENCE_WARNING_MS = 10_000;
 const LEVEL_FLOOR_DB = -60;
 const LEVEL_RANGE_DB = 50;
 const EVENTS_CHANNEL = "oai-events";
@@ -58,6 +60,7 @@ export function createCodexLiveConversation(deps: { agentId: string; serverId: s
   let peer: RTCPeerConnection | undefined;
   let channel: RTCDataChannel | undefined;
   let microphone: MediaStream | undefined;
+  let watch: MicrophoneWatch | undefined;
   let context: AudioContext | undefined;
   let microphoneMeter: AnalyserNode | undefined;
   let replyMeter: AnalyserNode | undefined;
@@ -174,10 +177,7 @@ export function createCodexLiveConversation(deps: { agentId: string; serverId: s
     holding = false;
     reply.muted = false;
     try {
-      microphone = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        video: false,
-      });
+      microphone = await openMicrophone({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
     } catch (error) {
       if (!disposed) fail(voiceCaptureError(error));
       return;
@@ -190,6 +190,7 @@ export function createCodexLiveConversation(deps: { agentId: string; serverId: s
     try {
       context = new AudioContext();
       microphoneMeter = meter(microphone);
+      watch = watchMicrophone(microphone, { warnAfterMs: SILENCE_WARNING_MS, warn: () => !muted });
       peer = new RTCPeerConnection();
       for (const track of microphone.getAudioTracks()) peer.addTrack(track, microphone);
       peer.addEventListener("track", (event) => {
@@ -238,6 +239,8 @@ export function createCodexLiveConversation(deps: { agentId: string; serverId: s
     channel = undefined;
     peer?.close();
     peer = undefined;
+    watch?.stop();
+    watch = undefined;
     for (const track of microphone?.getTracks() ?? []) track.stop();
     microphone = undefined;
     microphoneMeter = undefined;

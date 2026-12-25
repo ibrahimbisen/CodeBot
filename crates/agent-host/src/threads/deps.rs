@@ -296,8 +296,9 @@ pub async fn send_message(
     sender: Value,
     timezone: Option<String>,
     from_chrome: bool,
+    from_other_device: bool,
 ) -> AgentResult<Value> {
-    let input = crate::delivery::SendMessageInput::from_value(&input);
+    let input = crate::delivery::SendMessageInput { from_other_device, ..crate::delivery::SendMessageInput::from_value(&input) };
     let sender = (!sender.is_null()).then_some(sender);
     crate::delivery::send_message(host, input, sender, timezone, from_chrome).await
 }
