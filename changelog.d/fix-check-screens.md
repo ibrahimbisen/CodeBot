@@ -230,6 +230,7 @@
   now come with each release.
 - A web page that asks for a folder gets a window for folders. Before, it got the window for files, and the page then
   received nothing.
+- The download button of "Custom provider" says that it downloads OpenCode, and the page shows how far the download is.
 
 ### Changed
 

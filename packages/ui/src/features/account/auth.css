@@ -648,6 +648,7 @@
 }
 
 .provider-picker-list {
+  container: provider-list / inline-size;
   overflow: hidden;
   border: 1px solid var(--codebot-border-strong);
   border-radius: var(--codebot-radius-md);
@@ -678,6 +679,22 @@
 .provider-picker-option + .provider-picker-option,
 .provider-picker-option-custom {
   border-top: 1px solid var(--codebot-border);
+}
+
+@container provider-list (width < 380px) {
+  .provider-picker-option-custom {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+
+  .provider-picker-option-custom .provider-picker-actions {
+    padding-block-end: 8px;
+    padding-inline-start: 56px;
+  }
+
+  .provider-picker-option-custom .provider-picker-actions > :first-child {
+    margin-inline-start: 10px;
+  }
 }
 
 .provider-picker-option:hover:not(.provider-picker-option-unavailable),
