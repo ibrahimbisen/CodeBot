@@ -62,7 +62,7 @@ function looksLikePaths(text: string): boolean {
 function mayHoldFiles(data: DataTransfer, text: string, platform: string): boolean {
   const listed = data.types.includes("Files") || data.types.includes("text/uri-list");
   if (platform === "darwin") return text === "" && data.types.includes("Files");
-  return listed || (platform === "linux" && looksLikePaths(text));
+  return text === "" || listed || (platform === "linux" && looksLikePaths(text));
 }
 
 function strings(value: unknown): string[] {
