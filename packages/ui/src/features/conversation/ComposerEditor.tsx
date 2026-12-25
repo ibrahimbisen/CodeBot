@@ -256,10 +256,12 @@ export function ComposerEditor(props: ComposerEditorProps) {
     const others = props.agents.filter((agent) => agent.id !== props.agentId && !agent.peer);
     return rankAgentMentions(others, mention()?.query ?? "");
   });
-  const matchingPeople = createMemo(() => {
-    const query = mention()?.query.trim().toLocaleLowerCase() ?? "";
-    return (props.people ?? []).filter((person) => !query || person.name.toLocaleLowerCase().includes(query));
-  });
+  const matchingPeople = createMemo(() =>
+    rankAgentMentions(
+      (props.people ?? []).map((person) => ({ person, name: person.name, title: "", description: "" })),
+      mention()?.query ?? "",
+    ).map((entry) => entry.person),
+  );
   const matchesEveryone = createMemo(() => {
     const query = mention()?.query.trim().toLocaleLowerCase() ?? "";
     if (!props.everyoneMention) return false;

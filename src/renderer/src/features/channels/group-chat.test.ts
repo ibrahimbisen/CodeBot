@@ -73,6 +73,15 @@ describe("mentions", () => {
     expect(mentionedMemberIds("@Alice Chenny", [alice])).toEqual([]);
     expect(mentionedMemberIds("@alice  chen and @Maya Singh", [alice, maya])).toEqual(["m-alice", "m-maya"]);
   });
+
+  it("calls only the person with the longer name when one name starts the other", () => {
+    const people = [
+      { memberId: "m-ann", name: "Ann" },
+      { memberId: "m-ann-lee", name: "Ann Lee" },
+    ];
+    expect(mentionedMemberIds("@Ann Lee, look", people)).toEqual(["m-ann-lee"]);
+    expect(mentionedMemberIds("@Ann Lee and @Ann", people)).toEqual(["m-ann", "m-ann-lee"]);
+  });
 });
 
 describe("typing", () => {
