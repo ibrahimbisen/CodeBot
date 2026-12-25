@@ -48,7 +48,7 @@ pub const PAGE_BLOCKERS: [&str; 15] = [
 const IDENTIFIER_LIMIT: usize = 128;
 
 const WORKING_BLOCKERS: [&str; 2] = ["working", "agents-working"];
-const HIGH_MEMORY_MB: f64 = 3_000.0;
+const WORKING_LIMIT_FACTOR: f64 = 10.0 / 3.0;
 
 const SECOND_MS: f64 = 1_000.0;
 const MINUTE_MS: f64 = 60.0 * SECOND_MS;
@@ -423,7 +423,7 @@ impl Watch {
         }
         let mut found = reply.blockers.clone();
         found.extend(Self::blockers(host));
-        if memory_mb >= HIGH_MEMORY_MB {
+        if memory_mb >= limit_mb * WORKING_LIMIT_FACTOR {
             found.retain(|blocker| !WORKING_BLOCKERS.contains(&blocker.as_str()));
         }
         let mut fields = Map::new();
