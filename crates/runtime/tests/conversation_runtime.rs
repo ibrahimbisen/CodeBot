@@ -2,6 +2,7 @@
 //! not yet replayed against a recording, see status/p4-runtime.md).
 use codebot_runtime::conversation_runtime::*;
 use codebot_runtime::snapshot_cache::DEFAULT_LIMITS;
+use codebot_runtime::turn_lifecycle::TextPiece;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -177,6 +178,80 @@ fn transaction_commit_and_rollback() {
     rt.end_transaction(tx, false).unwrap();
     assert_eq!(rt.store.tx_log, ["begin", "commit", "begin", "rollback"]);
     assert!(rt.take_events().is_empty());
+}
+
+fn ids(messages: &Value) -> Vec<&str> {
+    messages.as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn what_another_part_stores_between_a_change_and_its_emit_does_not_hide_the_change() {
+    let t = Target::Agent("ag".into());
+    let transaction = |rt: &mut ConversationRuntime<Store>| {
+        let mut tx = rt.begin_transaction("ag", None).unwrap();
+        tx.snapshot["messages"].as_array_mut().unwrap().push(msg("line", "a line of the app"));
+        rt.end_transaction(tx, true).unwrap();
+    };
+    let same_snapshot = |rt: &mut ConversationRuntime<Store>| {
+        let live = rt.loaded_snapshot("ag").cloned().unwrap();
+        rt.set_snapshot("ag", &live);
+    };
+    let deleted = |rt: &mut ConversationRuntime<Store>| {
+        rt.forget_deleted_message("ag", "th-1", "other", 9).unwrap();
+    };
+    let others: [&dyn Fn(&mut ConversationRuntime<Store>); 3] = [&transaction, &same_snapshot, &deleted];
+    for other in others {
+        let mut rt = runtime();
+        rt.store.pages.insert("th-1".into(), vec![msg("a", "one"), msg("plan", "an old plan")]);
+        rt.ensure_snapshot("ag", Some("th-1")).unwrap();
+        rt.edit_snapshot(&t, |s| {
+            s["activeTurnId"] = json!("turn-1");
+            let messages = s["messages"].as_array_mut().unwrap();
+            messages.retain(|m| m["id"] != "plan");
+            messages.push(msg("b", "the answer"));
+        });
+        assert_eq!(rt.unsaved("ag"), Some(vec!["plan".to_string()]));
+        other(&mut rt);
+        assert_eq!(rt.unsaved("ag"), Some(vec!["plan".to_string()]));
+        rt.emit_conversation(&t, None, None).unwrap();
+        let saved = rt.store.persisted.last().expect("the change is saved");
+        assert_eq!(ids(&saved["changedMessages"]), ["b"]);
+        assert_eq!(saved["removedMessageIds"], json!(["plan"]));
+        assert_eq!(saved["activeTurnId"], "turn-1");
+        assert_eq!(rt.unsaved("ag"), None);
+    }
+}
+
+#[test]
+fn streamed_text_goes_into_the_live_chat_and_the_next_emit_saves_it() {
+    let mut rt = runtime();
+    let piece = |id, text| TextPiece { message_id: id, text, reasoning: false, new_part: false };
+    assert_eq!(rt.append_text("ag", "th-1", &piece("a", " two")), None, "the chat is not loaded");
+    rt.ensure_snapshot("ag", Some("th-1")).unwrap();
+    assert_eq!(rt.append_text("ag", "another thread", &piece("a", " two")), None);
+    let message = rt.append_text("ag", "th-1", &piece("a", " two")).unwrap();
+    assert_eq!((message.commentary, message.created_at), (false, json!("2026-01-01T00:00:00.000Z")));
+    rt.register_task_thread("ag", "task").unwrap();
+    rt.edit_snapshot(&Target::Execution("task".into()), |s| s["messages"].as_array_mut().unwrap().push(msg("b", "in a task")));
+    assert!(rt.append_text("ag", "task", &piece("b", " thread")).is_some());
+    assert_eq!(rt.loaded_execution_snapshot("task").unwrap()["messages"][0]["text"], "in a task thread");
+    assert_eq!(rt.unsaved("ag"), Some(vec![]));
+    rt.emit_conversation(&Target::Agent("ag".into()), None, None).unwrap();
+    let saved = &rt.store.persisted.last().unwrap()["changedMessages"];
+    assert_eq!((&saved[0]["text"], &saved[0]["status"]), (&json!("one two"), &json!("streaming")));
+}
+
+#[test]
+fn a_chat_with_unsaved_changes_is_not_read_again_from_the_store() {
+    let mut rt = runtime();
+    rt.ensure_snapshot("ag", Some("th-1")).unwrap();
+    rt.edit_snapshot(&Target::Agent("ag".into()), |s| s["messages"].as_array_mut().unwrap().push(msg("b", "the answer")));
+    let again = rt.ensure_snapshot("ag", Some("the thread of the provider")).unwrap();
+    assert_eq!(ids(&again["messages"]), ["a", "b"]);
+    assert_eq!(rt.store.reads, 1);
+    rt.emit_conversation(&Target::Agent("ag".into()), None, None).unwrap();
+    rt.ensure_snapshot("ag", Some("the thread of the provider")).unwrap();
+    assert_eq!(rt.store.reads, 2);
 }
 
 #[test]
