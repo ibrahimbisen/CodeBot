@@ -11,6 +11,7 @@ pub(crate) mod ext;
 mod lexer;
 pub(crate) mod re;
 mod rules;
+mod spaced;
 
 pub use lexer::{Token, lex, skeleton};
 use codebot_runtime::js_text::{is_js_space, js_trim};

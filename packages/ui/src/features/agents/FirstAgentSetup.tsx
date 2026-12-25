@@ -16,6 +16,7 @@ import type {
 import type { AppTextKey, AppTranslate } from "@codebot/i18n";
 import {
   Button,
+  escapeBelongsToLayer,
   Field,
   Input,
   Select,
@@ -271,7 +272,7 @@ export function FirstAgentSetup(props: FirstAgentSetupProps) {
     updateSuggestionFades();
     const observer = new ResizeObserver(updateSuggestionFades);
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || escapeBelongsToLayer(event)) return;
       if (props.mode !== "additional" || props.submitting || !props.onCancel) return;
       event.preventDefault();
       props.onCancel();

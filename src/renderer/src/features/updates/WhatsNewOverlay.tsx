@@ -10,7 +10,7 @@ export function WhatsNewOverlay(props: { ready: boolean }) {
   const { t, errorMessage } = useText();
   const whatsNew = useWhatsNew();
   createEffect(
-    () => props.ready && whatsNew.state.version !== "",
+    () => props.ready && whatsNew.state.current !== "",
     (ready) => {
       if (ready) untrack(whatsNew.start);
     },
