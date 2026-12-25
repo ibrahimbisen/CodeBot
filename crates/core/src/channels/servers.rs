@@ -34,6 +34,7 @@ pub const GROUP: Group = Group {
     name: "servers",
     requests: &[
         "servers:list",
+        "servers:list-problem",
         "servers:select",
         "servers:reorder",
         "servers:set-muted",

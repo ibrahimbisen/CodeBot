@@ -804,6 +804,7 @@ import type {
   ScopedDirectTypingEvent,
   ScopedTeamPresenceSnapshot,
   SendDirectMessageInput,
+  ServerListProblem,
   ServerSummary,
   SetLockedScreenAccessInput,
   SetServerHiddenInput,
@@ -2164,6 +2165,7 @@ export const IPC_ENDPOINTS = {
   },
   servers: {
     list: request<undefined, ServerSummary[]>()("servers:list"),
+    listProblem: request<undefined, ServerListProblem | null>()("servers:list-problem"),
     select: request<string, ServerSummary[]>()("servers:select"),
     reorder: request<ReorderServersInput, ServerSummary[]>()("servers:reorder"),
     setMuted: request<SetServerMutedInput, ServerSummary[]>()("servers:set-muted"),

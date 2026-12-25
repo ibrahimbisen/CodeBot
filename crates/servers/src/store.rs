@@ -8,13 +8,16 @@
 //!
 //! [`StoreState`] is the state; the manager keeps it behind a lock and writes the file through [`StoreFile`] (one
 //! write at a time, `#writes` in TypeScript).
+//!
+//! Next to the file is its good copy (`<file>.last-good`). [`load`] uses it when the file is damaged, and keeps the
+//! damaged file as `<file>.corrupt-<ms>`.
 use crate::error::{Failure, Outcome, reference_from};
 use crate::js;
-use crate::texts;
 use crate::LOCAL_SERVER_ID;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// `TokenCipher` (`safeStorageCipher(...)` in Electron): seals the session token of a server.
 pub trait TokenCipher: Send + Sync {
@@ -388,7 +391,7 @@ pub fn serialize_stored_servers(state: &StoreState) -> Value {
         js::set_key(&mut notifications, server_id, entry.to_value());
     }
     let mut written = json!({
-        "version": 3,
+        "version": FILE_VERSION as u64,
         "activeServerId": state.unreadable_active_server_id.as_deref().unwrap_or(&state.active_server_id),
         "servers": servers,
         "hiddenHostIds": state.hidden_host_ids,
@@ -565,29 +568,84 @@ pub fn file_text(state: &StoreState) -> String {
 pub enum Loaded {
     /// No file (`ENOENT`): the empty list.
     Missing,
-    /// An empty file was set aside as `<file>.corrupt-<ms>`: the empty list.
-    SetAside,
     State(StoreState),
+    /// The file was damaged, or it was gone and its good copy was there. `kept` is the damaged file under its new name
+    /// (`<file>.corrupt-<ms>`), `last_good` the list of the good copy: it is in the file again.
+    Damaged { kept: Option<PathBuf>, last_good: Option<StoreState> },
 }
 
-/// `RemoteStore.load`: read and decode the file. A failure is the error that stops Electron's start
-/// (`error.remote.serverListUnreadable`, `error.storage.unreadableFile`, or a read error).
-pub fn load(path: &Path) -> Outcome<Loaded> {
-    let text = match std::fs::read(path) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Loaded::Missing),
-        Err(error) => return Err(io_failure(&error)),
-    };
-    if text.replace('\0', "").trim_matches(codebot_team::js::is_js_space).is_empty() {
-        let aside = format!("{}.corrupt-{}", path.display(), js::now_ms() as u64);
-        let _ = std::fs::rename(path, aside);
-        return Ok(Loaded::SetAside);
+/// A list that stays as it is: no write replaces it (Electron did not start then).
+#[derive(Debug, PartialEq)]
+pub struct Unread {
+    /// A newer version of the app wrote the list. `false`: the read failed.
+    pub newer: bool,
+    pub failure: Failure,
+}
+
+/// The newest version that this app writes.
+const FILE_VERSION: f64 = 3.0;
+/// The end of the name of the good copy (`<file>.last-good`): the last list that was read or written without a fault.
+const LAST_GOOD: &str = "last-good";
+
+fn beside(path: &Path, end: &str) -> PathBuf {
+    let mut name = path.file_name().map(std::ffi::OsStr::to_os_string).unwrap_or_default();
+    name.push(format!(".{end}"));
+    path.with_file_name(name)
+}
+
+fn parse_file(bytes: &[u8]) -> Option<Value> {
+    let text = String::from_utf8_lossy(bytes);
+    js::parse(text.strip_prefix('\u{feff}').unwrap_or(&text))
+}
+
+fn read_last_good(path: &Path) -> Option<StoreState> {
+    let bytes = std::fs::read(beside(path, LAST_GOOD)).ok()?;
+    parse_file(&bytes).as_ref().and_then(read_stored_servers)
+}
+
+fn keep_last_good(path: &Path, content: &[u8]) {
+    let copy = beside(path, LAST_GOOD);
+    if std::fs::read(&copy).is_ok_and(|kept| kept == content) {
+        return;
     }
-    let body = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let value = js::parse(body).ok_or_else(|| {
-        Failure::plain(texts::format_text("error.storage.unreadableFile", &[("path", &path.display().to_string())]))
-    })?;
-    read_stored_servers(&value).map(Loaded::State).ok_or_else(|| Failure::text("error.remote.serverListUnreadable"))
+    if let Err(error) = codebot_services::fsutil::write_bytes_atomically(&copy, content, false) {
+        tracing::warn!(%error, "the copy of the server list could not be written");
+    }
+}
+
+fn restore(path: &Path, last_good: Option<&StoreState>) {
+    let Some(state) = last_good else { return };
+    if let Err(error) = codebot_services::fsutil::write_atomically(path, &file_text(state), false) {
+        tracing::warn!(%error, "the server list could not be written again");
+    }
+}
+
+/// `RemoteStore.load`: read and decode the file. A damaged file gets another name, and the good copy takes its place.
+pub fn load(path: &Path) -> Result<Loaded, Unread> {
+    let failed = |error: std::io::Error| Unread { newer: false, failure: io_failure(&error) };
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let last_good = read_last_good(path).filter(|state| !state.servers.is_empty() || !state.unreadable_servers.is_empty());
+            restore(path, last_good.as_ref());
+            return Ok(if last_good.is_some() { Loaded::Damaged { kept: None, last_good } } else { Loaded::Missing });
+        }
+        Err(error) => return Err(failed(error)),
+    };
+    let value = parse_file(&bytes);
+    if let Some(state) = value.as_ref().and_then(read_stored_servers) {
+        keep_last_good(path, &bytes);
+        return Ok(Loaded::State(state));
+    }
+    let version = value.as_ref().and_then(|value| value.get("version")).and_then(Value::as_f64);
+    if version.is_some_and(|version| version > FILE_VERSION) {
+        return Err(Unread { newer: true, failure: Failure::text("error.remote.serverListUnreadable") });
+    }
+    let kept = beside(path, &format!("corrupt-{}", js::now_ms() as u64));
+    std::fs::rename(path, &kept).map_err(failed)?;
+    let last_good = read_last_good(path);
+    restore(path, last_good.as_ref());
+    Ok(Loaded::Damaged { kept: Some(kept), last_good })
 }
 
 /// The error of a failed file operation: Node's `Error` with its `code` (`EACCES: permission denied`).
@@ -641,14 +699,23 @@ fn errno_description(code: &str) -> &'static str {
 pub struct StoreFile {
     path: PathBuf,
     writes: tokio::sync::Mutex<()>,
-    /// Set when the file could not be read at start. Electron does not start then; this app keeps the file as it is
-    /// and every write fails with that error, so a damaged or newer list is never overwritten.
+    /// Set when the file could not be read at start: this app keeps the file as it is and every write fails with that
+    /// error, so a newer list is never overwritten.
     blocked: std::sync::Mutex<Option<Failure>>,
+    written: AtomicU64,
+    /// The number of the write that the good copy has.
+    copied: Arc<std::sync::Mutex<u64>>,
 }
 
 impl StoreFile {
     pub fn new(path: PathBuf) -> Arc<Self> {
-        Arc::new(Self { path, writes: tokio::sync::Mutex::new(()), blocked: std::sync::Mutex::new(None) })
+        Arc::new(Self {
+            path,
+            writes: tokio::sync::Mutex::new(()),
+            blocked: std::sync::Mutex::new(None),
+            written: AtomicU64::new(0),
+            copied: Arc::new(std::sync::Mutex::new(0)),
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -670,10 +737,26 @@ impl StoreFile {
             return Err(failure);
         }
         let path = self.path.clone();
+        let copy = text.clone();
         tokio::task::spawn_blocking(move || codebot_services::fsutil::write_atomically(&path, &text, false))
             .await
             .map_err(|error| Failure::plain(error.to_string()))?
-            .map_err(|error| io_failure(&error))
+            .map_err(|error| io_failure(&error))?;
+        self.copy_later(copy);
+        Ok(())
+    }
+
+    /// The good copy follows the file. No caller waits for it, and an older text never replaces a newer one.
+    fn copy_later(&self, text: String) {
+        let number = self.written.fetch_add(1, Ordering::SeqCst) + 1;
+        let (path, copied) = (self.path.clone(), Arc::clone(&self.copied));
+        tokio::task::spawn_blocking(move || {
+            let mut copied = copied.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if *copied < number {
+                *copied = number;
+                keep_last_good(&path, text.as_bytes());
+            }
+        });
     }
 }
 
@@ -703,6 +786,97 @@ mod tests {
     fn an_unknown_version_is_not_read() {
         assert!(read_stored_servers(&json!({"version": 4, "activeServerId": "local", "servers": []})).is_none());
         assert!(read_stored_servers(&json!({"version": 1, "activeServerId": "local", "servers": []})).is_some());
+    }
+
+    fn list(ids: &[&str]) -> Value {
+        json!({"version": 3, "activeServerId": "local", "servers": ids.iter().map(|id| server(id)).collect::<Vec<_>>(),
+            "hiddenHostIds": [], "mutedServerIds": [], "serverNotifications": {}, "browserEgressServerIds": []})
+    }
+
+    fn ids(state: &StoreState) -> Vec<&str> {
+        state.servers.iter().map(StoredServer::id).collect()
+    }
+
+    fn names(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_damaged_list_is_kept_and_the_good_copy_takes_its_place() {
+        for damage in ["", "\0\0\0\0", "{\"version\":3,\"servers\":[{\"id\"", "[]", "{\"version\":3,\"activeServerId\":\"local\"}"] {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("servers.json");
+            std::fs::write(&path, list(&["a", "b"]).to_string()).unwrap();
+            assert!(matches!(load(&path), Ok(Loaded::State(state)) if ids(&state) == ["a", "b"]));
+            std::fs::write(&path, damage).unwrap();
+            let Ok(Loaded::Damaged { kept: Some(kept), last_good: Some(state) }) = load(&path) else { panic!("{damage:?}") };
+            assert_eq!(ids(&state), ["a", "b"]);
+            assert_eq!(std::fs::read_to_string(&kept).unwrap(), damage);
+            assert!(kept.file_name().unwrap().to_str().unwrap().starts_with("servers.json.corrupt-"));
+            assert!(matches!(load(&path), Ok(Loaded::State(state)) if ids(&state) == ["a", "b"]), "the next start is normal");
+        }
+    }
+
+    #[test]
+    fn a_damaged_list_without_a_good_copy_is_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("servers.json");
+        assert_eq!(load(&path), Ok(Loaded::Missing));
+        std::fs::write(&path, "{\"version\":3,").unwrap();
+        let Ok(Loaded::Damaged { kept: Some(kept), last_good: None }) = load(&path) else { panic!("the list was read") };
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{\"version\":3,");
+        assert!(!path.exists());
+        assert_eq!(load(&path), Ok(Loaded::Missing));
+    }
+
+    #[test]
+    fn a_list_that_is_gone_comes_back_from_its_good_copy() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("servers.json");
+        std::fs::write(&path, list(&["a"]).to_string()).unwrap();
+        load(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(load(&path), Ok(Loaded::Damaged { kept: None, last_good: Some(state) }) if ids(&state) == ["a"]));
+        std::fs::write(&path, list(&[]).to_string()).unwrap();
+        load(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(load(&path), Ok(Loaded::Missing), "a good copy without servers tells nothing");
+    }
+
+    #[test]
+    fn a_list_of_a_newer_version_stays_as_it_is() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("servers.json");
+        std::fs::write(&path, list(&["a"]).to_string()).unwrap();
+        load(&path).unwrap();
+        let newer = json!({"version": 4, "servers": {"a": {}}}).to_string();
+        std::fs::write(&path, &newer).unwrap();
+        assert!(matches!(load(&path), Err(Unread { newer: true, .. })));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+        assert_eq!(names(folder.path()), ["servers.json", "servers.json.last-good"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_good_copy_follows_each_write() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("servers.json");
+        let file = StoreFile::new(path.clone());
+        for ids in [vec!["a"], vec!["a", "b"], vec!["b"]] {
+            let _permit = file.permit().await;
+            file.write(format!("{}\n", list(&ids))).await.unwrap();
+        }
+        let copied = || std::fs::read(beside(&path, LAST_GOOD)).is_ok_and(|copy| copy == std::fs::read(&path).unwrap());
+        for _ in 0..200 {
+            if copied() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(copied());
+        assert_eq!(ids(&read_last_good(&path).unwrap()), ["b"]);
     }
 
     #[test]

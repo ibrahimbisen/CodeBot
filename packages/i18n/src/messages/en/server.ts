@@ -174,6 +174,17 @@ export const messages = defineMessages("server", {
   "server.rail.hiddenServers": "Hidden servers",
   "server.rail.hideFailed": "Could not hide {name}",
   "server.rail.showFailed": "Could not show {name}",
+  "server.listProblem.damagedTitle": "Your server list was damaged",
+  "server.listProblem.goneTitle": "Your server list was gone",
+  "server.listProblem.unreadableTitle": "CodeBot cannot read your server list",
+  "server.listProblem.restored": "CodeBot uses the last good copy of the list. If a server is missing, join it again.",
+  "server.listProblem.lost":
+    "There is no good copy of the list. The servers of your account come back when you are signed in. Join other servers again.",
+  "server.listProblem.kept": "The damaged file is kept: {file}",
+  "server.listProblem.newer":
+    "A newer version of CodeBot wrote the list. Update CodeBot to see your servers. The file does not change.",
+  "server.listProblem.unreadable":
+    "Your servers do not show until CodeBot can read this file: {file}. Restart CodeBot to try again. The file does not change.",
   "server.select.failedTitle": "Could not select the server",
   "server.select.failedDescription": "Could not switch servers. Try again.",
   "server.select.openNotificationFailed": "Could not switch to that computer. Open it from the server list.",
