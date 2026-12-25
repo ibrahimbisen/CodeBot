@@ -198,3 +198,5 @@
 - A computer that stood still for some minutes is online again less than half a minute after it goes on. Before, it
   could stay offline for almost two minutes more.
 - The settings of another computer no longer say for a moment that the computer does not send its load.
+- When a page does not open in the browser of an agent on another computer, CodeBot says why.
+  Before, it said only "Request failed."

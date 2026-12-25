@@ -6,7 +6,7 @@ use std::sync::Arc;
 use codebot_browser::app::{BrowserApp, ControlHolder};
 use codebot_browser::app::inputs::{self, NavigateInput, OpenInput};
 use codebot_browser::app::remote::{RemoteViewEvent, RemoteViewOptions};
-use codebot_browser::app::text::AppError;
+use codebot_browser::app::text::{AppError, source_text};
 use codebot_host::api_routes::ServiceFailure;
 use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewEvent, ViewOptions};
 use codebot_host::ports::BoxFuture;
@@ -17,8 +17,17 @@ use super::service::Service;
 
 pub(super) struct TeamPort(pub(super) Arc<Service>);
 
+/// Why the browser refused, for the person on the other computer. That a page does not open or that a tab is gone is no
+/// fault of the host, so these reasons go out as they are.
 fn failed(error: AppError) -> ServiceFailure {
-    ServiceFailure::Failed(codebot_runtime::redaction::redact_text(&error.message))
+    let message = codebot_runtime::redaction::redact_text(&error.message);
+    if message.starts_with("Unknown browser tab: ") || message.starts_with("Browser tab was closed: ") {
+        return ServiceFailure::Input(source_text("error.backend.browserTabNotFound", &[]));
+    }
+    if message.starts_with("Navigation failed: net::") {
+        return ServiceFailure::Input(message);
+    }
+    ServiceFailure::Failed(message)
 }
 
 fn member(holder: TabHolder) -> ControlHolder {
@@ -258,5 +267,24 @@ impl TeamBrowser for TeamPort {
 
     fn view_dialog(&self, view_id: u64, dialog_id: String, accept: bool) -> BoxFuture<'_, Result<(), ServiceFailure>> {
         self.run(move |service| async move { service.remote_view_dialog(view_id, &dialog_id, accept).await })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_person_on_another_computer_reads_why_a_page_or_a_tab_does_not_open() {
+        let shown = |text: &str| match failed(AppError::new(text)) {
+            ServiceFailure::Input(text) => text,
+            _ => String::new(),
+        };
+        let unknown_site = "Navigation failed: net::ERR_NAME_NOT_RESOLVED";
+        assert_eq!(shown(unknown_site), unknown_site);
+        for gone in ["Unknown browser tab: t1", "Browser tab was closed: t1"] {
+            assert_eq!(shown(gone), "Browser tab not found.");
+        }
+        assert_eq!(shown("EACCES: permission denied, open '/a/b.json'"), "");
     }
 }
