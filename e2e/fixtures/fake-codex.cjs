@@ -8,6 +8,21 @@ if (process.argv.includes("--version")) {
   process.exit(0);
 }
 
+if (process.argv[2] === "login" || process.argv[2] === "logout") process.exit(0);
+
+function accountFile() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME || "", "e2e-account.json"), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function accountReading(account) {
+  if (account.usedPercent === undefined) return null;
+  return { usedPercent: account.usedPercent, windowDurationMins: 10_080, resetsAt: account.resetsAt ?? 4_102_444_800 };
+}
+
 const LOG = process.env.CODEBOT_E2E_CODEX_LOG;
 const MODEL = "gpt-5.5";
 const prefix = `p${process.pid}-`;
@@ -305,13 +320,18 @@ function answer(message) {
     case "initialize":
       sideProcess = params.clientInfo?.name === "codebot-profile";
       return write({ id: message.id, result: {} });
-    case "account/read":
-      return write({ id: message.id, result: { account: { type: "chatgpt", email: "codex@example.com" } } });
-    case "account/rateLimits/read":
+    case "account/read": {
+      const account = accountFile();
+      const signedIn = { type: "chatgpt", email: account.email ?? "codex@example.com" };
+      return write({ id: message.id, result: { account: account.signedOut ? null : signedIn } });
+    }
+    case "account/rateLimits/read": {
+      const secondary = accountReading(accountFile());
       return write({
         id: message.id,
-        result: { rateLimits: { limitId: "codex", primary: null, secondary: null }, rateLimitsByLimitId: null },
+        result: { rateLimits: { limitId: "codex", primary: null, secondary }, rateLimitsByLimitId: null },
       });
+    }
     case "model/list":
       return write({
         id: message.id,
@@ -363,6 +383,18 @@ function answer(message) {
       const texts = (params.input || []).map((item) => item.text || "");
       const context = texts.filter((text) => TURN_CONTEXT.test(text));
       const prompt = texts.filter((text) => !TURN_CONTEXT.test(text)).join("\n");
+      const account = accountFile();
+      log({ turnAccount: account.email ?? "codex@example.com", turnId });
+      if (account.limited) {
+        const error = { message: "You have hit your usage limit.", codexErrorInfo: "usageLimitExceeded" };
+        write({
+          method: "codebot/usageLimit",
+          params: { threadId: params.threadId, turnId, resetsAt: account.limited },
+        });
+        write({ method: "error", params: { threadId: params.threadId, turnId, error, willRetry: false } });
+        const turn = { id: turnId, status: "failed", error };
+        return write({ method: "turn/completed", params: { threadId: params.threadId, turn } });
+      }
       return startTurn(params.threadId, turnId, prompt, context);
     }
     case "thread/compact/start": {
