@@ -10,8 +10,7 @@ use codebot_instance_transfer::handlers::InstanceTransferChannels;
 use codebot_instance_transfer::service::{InstanceTransfer, InstanceTransferOptions};
 use std::sync::Arc;
 
-// The channels of `codebot_instance_transfer::handlers::METHODS`, written out for the coverage tool. The scoped
-// channels stay local: another server is answered as a server without the capability.
+// The channels of `codebot_instance_transfer::handlers::METHODS`, written out for the coverage tool.
 pub const GROUP: Group = Group {
     name: "instanceTransfer",
     requests: &[
@@ -23,7 +22,14 @@ pub const GROUP: Group = Group {
         "instance-transfer:discard",
         "instance-transfer:copy",
     ],
-    remote: &[],
+    remote: &[
+        "instance-transfer:summary",
+        "instance-transfer:export",
+        "instance-transfer:choose",
+        "instance-transfer:apply",
+        "instance-transfer:discard",
+        "instance-transfer:copy",
+    ],
     events: &["instance-transfer:upload-progress"],
     register,
 };

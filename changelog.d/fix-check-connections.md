@@ -167,3 +167,6 @@
   again, and a joined computer has this page too. Before, both were missing.
 - A request to a second server on your computer goes on to its end when it takes longer than CodeBot waits for the
   answer. Before, the server stopped in the middle of the work.
+- "Agents of my other servers can message agents here" works for a joined computer, and a chat with an agent of a joined
+  computer offers the agents of your other computers when you type @. Before, the setting only said "Remote server not
+  found.".
