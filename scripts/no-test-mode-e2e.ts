@@ -142,7 +142,9 @@ window.__TAURI__.core.invoke("spike_report", { kind: "from-the-script", data: "{
   const files = readdirSync(reports).filter((name) => name.endsWith(".json"));
   checks.add(`a report file ${wanted}`, testBuild ? files.includes("from-the-script.json") : files.length === 0, files);
   checks.add(`a trace of the calls ${wanted}`, text.includes("[ipc] ") === testBuild, text.split("\n").length);
-  if (process.platform !== "darwin") checks.add(`a port to the pages ${wanted}`, open === testBuild, open);
+  // WebView2 takes no variables in a program of an administrator, as on GitHub, so there the port says nothing.
+  if (testBuild && process.platform === "win32") say(`a port to the pages: ${open}`);
+  else if (process.platform !== "darwin") checks.add(`a port to the pages ${wanted}`, open === testBuild, open);
   endApp(child);
   await sleep(5_000);
   endApp(child, true);

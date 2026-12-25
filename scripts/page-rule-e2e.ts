@@ -367,6 +367,7 @@ async function attempts(): Promise<void> {
           element.onmessage = (event) => window.__ran.push(event.data.ran);
         };
         const frameOf = (fill) => { const element = document.createElement("iframe"); fill(element); document.body.append(element); setTimeout(() => element.remove(), 900); };
+        await new Promise((done) => setTimeout(done));
         try { await (${source}); } catch {}
         await new Promise((done) => setTimeout(done, 1000));
         return { ran: window.__ran.splice(0), stopped: window.__stopped.splice(0) };
