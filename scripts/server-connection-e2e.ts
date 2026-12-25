@@ -713,8 +713,41 @@ async function agentOfAnotherPerson(): Promise<void> {
   );
 }
 
+/** The window of the owner is open while a person takes an invitation: the dialog of a new chat offers this person. */
+async function newPersonInTheDialog(): Promise<void> {
+  await world.addMember("Zoe New", "zoe@example.com", "member");
+  const offered = await world.host.call<{ text: string; members: boolean }>(
+    `async () => {
+      const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const press = async (label) => {
+        for (let tries = 0; tries < 40; tries += 1, await later(250)) {
+          const all = [...document.querySelectorAll("button, [role=menuitem]")];
+          const found = all.find((item) => (item.getAttribute("aria-label") ?? item.textContent).trim().startsWith(label));
+          if (!found) continue;
+          for (const type of ["pointerdown", "pointerup"])
+            found.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerType: "mouse" }));
+          found.click();
+          return;
+        }
+        throw new Error("no button " + label);
+      };
+      const dialog = () => document.querySelector("[role=dialog]")?.innerText ?? "";
+      const names = ["Ann Admin", "Max Member", "Zoe New"];
+      const members = (text) => names.every((name) => text.split(name).length === 2) && !text.includes("zoe@example.com ·");
+      await press("New agent, group chat or folder");
+      await press("New group chat");
+      for (let tries = 0; tries < 20 && !members(dialog()); tries += 1) await later(250);
+      const text = dialog();
+      await press("Close");
+      return { text, members: members(text) };
+    }`,
+  );
+  checks.add("a person who joined now is a member in the dialog of a new group chat", offered.members, offered.text);
+}
+
 /** The window of the owner hears the work and the question of an agent in a group chat with another person. */
 async function agentInAChatOfPeople(): Promise<void> {
+  await newPersonInTheDialog();
   const seen = await world.host.call<{
     listed: string[] | string;
     people: number;

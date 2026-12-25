@@ -210,11 +210,17 @@ impl HostService for FakeHostService {
     }
 }
 
-struct HostWithMembers;
+#[derive(Default)]
+struct HostWithMembers(std::sync::atomic::AtomicBool);
 
 #[async_trait]
 impl HostService for HostWithMembers {
+    async fn refresh_members(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     async fn team_members(&self) -> Vec<Value> {
+        assert!(self.0.load(std::sync::atomic::Ordering::Relaxed), "a person who took an invitation now is not in the list");
         vec![
             json!({ "id": "m1", "username": "ada@example.test", "email": "ada@example.test", "name": "Ada", "avatarUrl": null, "role": "owner", "disabled": false }),
             json!({ "id": "m2", "username": "bob@example.test", "email": "bob@example.test", "name": " ", "avatarUrl": "https://a.test/b.png", "role": "member", "disabled": false }),
@@ -228,7 +234,7 @@ async fn a_group_chat_of_this_computer_can_take_its_members() {
     let folder = tempfile::tempdir().unwrap();
     let services = AppServices::default();
     services.install_account(Arc::new(FakeAccount));
-    services.install_host(Arc::new(HostWithMembers));
+    services.install_host(Arc::new(HostWithMembers::default()));
     let file = folder.path().join("codebot-remote-servers-v1.json");
     let manager = RemoteServerManager::new(ManagerConfig::new(file, Arc::new(SealedCipher), services));
     manager.initialize().await.unwrap();

@@ -189,9 +189,10 @@
 - When a computer is too old to show its browser, CodeBot names the computer, and "Update host" opens its page Updates.
   Before, the browser area stayed empty.
 - The small floating browser window no longer starts its picture again at each change of the page title.
-- "Add people" and "New group chat" on your own computer show the members of your server with their names and pictures,
-  also a person who accepted your invitation a moment ago. Before, the members were missing there, and in a group chat
-  they had the name "Team member".
+- "Add people" and "New group chat" on your own computer show the members of your server with their names and pictures.
+  Before, the members were missing there, and in a group chat they had the name "Team member".
+- A person who accepted your invitation is a member in "Add people" and "New group chat" at once, and is there one time.
+  Before, CodeBot showed new members two times, or offered to invite them again, until its next start.
 - Agents on a second server on your computer now have a browser, with its own profiles and sign-ins. Before, each page
   that they wanted to open failed, and the side panel of that server had no browser.
 - A computer that stood still for some minutes is online again less than half a minute after it goes on. Before, it

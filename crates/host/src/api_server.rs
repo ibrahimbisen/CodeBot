@@ -1044,13 +1044,11 @@ impl Inner {
         guests.answer(&request, &|_| self.presence()).await.map(Into::into)
     }
 
-    async fn sync_members_for_admin(&self, request: &HttpRequest) {
-        let token = bearer_token(first_header_value(&request.headers, "authorization").as_deref());
-        let member = token.as_deref().and_then(|token| self.store.lock().authenticate(token));
-        let Some(host) = self.host().filter(|_| member.is_some_and(|member| codebot_team::auth::can_administer_server(Some(member.role)))) else { return };
-        if let Err(error) = host.list_members().await {
-            tracing::warn!(error = %error.message, "The members were not read from the account.");
-        }
+    /// The host, when an owner or an admin asks: only they change who is a member.
+    fn host_for_admin(&self, request: &HttpRequest) -> Option<Arc<HostService>> {
+        let token = bearer_token(first_header_value(&request.headers, "authorization").as_deref())?;
+        let member = self.store.lock().authenticate(&token)?;
+        self.host().filter(|_| codebot_team::auth::can_administer_server(Some(member.role)))
     }
 
     /// The front, then the routes the front leaves to the host.
@@ -1078,8 +1076,21 @@ impl Inner {
                 None => Some(snapshot),
             };
         }
-        if request.method == "GET" && split_target(&request.target).is_some_and(|(path, _)| path == "/v1/team/members") {
-            self.sync_members_for_admin(request).await;
+        let path = split_target(&request.target).map(|(path, _)| path);
+        match (request.method.as_str(), path.as_deref()) {
+            ("GET", Some("/v1/team/members")) => {
+                if let Some(host) = self.host_for_admin(request)
+                    && let Err(error) = host.list_members().await
+                {
+                    tracing::warn!(error = %error.message, "The members were not read from the account.");
+                }
+            }
+            ("POST", Some("/v1/team/people")) => {
+                if let Some(host) = self.host_for_admin(request) {
+                    host.refresh_members().await;
+                }
+            }
+            _ => {}
         }
         let mut outcome = self.front.handle(&front_request);
         if outcome == Outcome::NeedBody {
