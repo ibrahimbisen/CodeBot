@@ -1,4 +1,5 @@
 mod closing;
+mod stopped_work;
 mod codebot_tools;
 mod host_wait;
 mod idle_release;
@@ -332,6 +333,8 @@ pub(crate) struct BackgroundTask {
 }
 
 pub(crate) struct Runtime {
+    /// Settings that the chat gets when its background work ended.
+    pub pending_config: Option<ThreadConfig>,
     pub id: String,
     pub serial: u64,
     pub first_party_api: bool,
@@ -662,8 +665,12 @@ impl ClaudeAgentClient {
             state.running = false;
             state.released.clear();
             state.lost_work.clear();
+            let config_directory = self.inner.config_directory();
             let ids: Vec<String> = state.threads.keys().cloned().collect();
             for id in ids {
+                if let Some(runtime) = state.threads.get(&id) {
+                    stopped_work::record(&config_directory, runtime);
+                }
                 turn::stop_background_cards(&self.inner.emitter, &mut state, &id);
             }
             state.threads.drain().map(|(_, runtime)| runtime.query).collect()
@@ -704,9 +711,14 @@ impl ClaudeAgentClient {
         let turn_id = new_uuid();
         turn::begin_turn(&self.inner.emitter, runtime, &turn_id, true);
         take_prompt(&runtime.prompt_ids, &turn_id);
+        let mut tasks = stopped_work::take(&runtime.config, &self.inner.config_directory(), thread_id);
+        if tasks.is_empty() {
+            tasks = lost.tasks.into_iter().map(|task| stopped_work::LostTask { task, old_transcript: None }).collect();
+        }
+        closing::tell_user(&self.inner.emitter, thread_id, runtime.config.agent_id.as_deref(), &turn_id, &tasks);
         let message = json!({
             "type": "user",
-            "message": {"role": "user", "content": closing::lost_work_note(&lost.tasks)},
+            "message": {"role": "user", "content": closing::lost_work_note(&tasks)},
             "parent_tool_use_id": null,
             "uuid": turn_id,
             "session_id": thread_id,
@@ -854,6 +866,7 @@ impl ClaudeAgentClient {
                 let _starting = StartingTurn::new(&self.inner, &thread_id);
                 self.inner.lock().lost_work.remove(&thread_id);
                 self.wake(&thread_id).await?;
+                self.apply_pending_config(&thread_id).await?;
                 self.open_turn(&thread_id, &params).await
             }
             "turn/steer" => {
@@ -1234,7 +1247,14 @@ impl ClaudeAgentClient {
             let mut state = self.inner.lock();
             if let Some(current) = state.threads.get_mut(thread_id) {
                 current.detached = None;
+                current.pending_config = None;
                 if current.config.same(&config, true) {
+                    return Ok(());
+                }
+                // New instructions or tools wait for background work, which a new process would end.
+                let works = current.background_tasks > 0 || current.awaits_result_turn;
+                if works && !current.config.same(&config, false) && current.config.can_wait(&config) {
+                    current.pending_config = Some(config);
                     return Ok(());
                 }
                 if current.active_turn.is_some() {
@@ -1247,6 +1267,26 @@ impl ClaudeAgentClient {
                 closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false);
             }
         }
+        self.start_thread(thread_id, config, Opening::Resume).await
+    }
+
+    /// Settings that waited for background work: the chat opens with them before its next turn.
+    async fn apply_pending_config(&self, thread_id: &str) -> Result<(), ClaudeFailure> {
+        let gate = self.opening(thread_id);
+        let _opening = gate.lock().await;
+        let config = {
+            let mut state = self.inner.lock();
+            let Some(runtime) = state.threads.get_mut(thread_id) else { return Ok(()) };
+            if runtime.active_turn.is_some() || runtime.background_tasks > 0 || runtime.awaits_result_turn {
+                return Ok(());
+            }
+            let Some(mut config) = runtime.pending_config.take() else { return Ok(()) };
+            config.model = runtime.config.model.clone();
+            config.effort = runtime.config.effort.clone();
+            tracing::info!(thread_id, reason = "configuration-change", "Restarting a Claude query.");
+            closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false);
+            config
+        };
         self.start_thread(thread_id, config, Opening::Resume).await
     }
 
@@ -1365,6 +1405,7 @@ impl ClaudeAgentClient {
                 task_turns: HashMap::new(),
                 ended_task_turns: Vec::new(),
                 subagent_limit: None,
+                pending_config: None,
                 last_output_at: now_ms(),
                 answered: false,
                 prompt_ids,
@@ -1539,7 +1580,14 @@ impl ClaudeAgentClient {
         if let Some(note) = runtime.cloud_files_note.take() {
             inner.emitter.notify("warning", json!({"threadId": thread_id, "turnId": turn_id, "message": note}));
         }
-        let context = state.turn_context.take(thread_id, text.starts_with('/'), &process_redactor());
+        let mut context = state.turn_context.take(thread_id, text.starts_with('/'), &process_redactor());
+        if !text.starts_with('/') {
+            let lost = stopped_work::take(&runtime.config, &inner.config_directory(), thread_id);
+            if !lost.is_empty() {
+                closing::tell_user(&inner.emitter, thread_id, runtime.config.agent_id.as_deref(), &turn_id, &lost);
+                context.push(closing::lost_work_note(&lost));
+            }
+        }
         take_prompt(&runtime.prompt_ids, &turn_id);
         let content = if context.is_empty() && pictures.is_empty() {
             json!(text)
@@ -1667,6 +1715,7 @@ impl ClaudeAgentClient {
         for id in ids {
             closing::release_thread(&self.inner, &mut state, &id, false);
         }
+        stopped_work::forget_agent(agent_id);
     }
 
     /// `stop_task` of the CLI for each task: only that subagent (and what it runs) stops. The turn and the other

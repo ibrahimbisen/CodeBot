@@ -1,5 +1,6 @@
 pub const SOURCE_TEXTS: &[(&str, &str)] = &[
     ("error.provider.claudeCloudFiles", "Claude needs {files} from the cloud before it can start, and the download did not finish. Check your internet connection, then try again. Your message is saved in this chat. Files: {names}"),
+    ("status.provider.claudeBackgroundWorkStopped", "Claude was restarted, so this background work stopped: {names}"),
     ("status.provider.claudeCloudFilesDownloading", "Downloading {files} from the cloud. Claude starts after the download."),
     ("status.provider.claudeCloudFilesSkipped", "Claude started without {files} from the cloud, because the download did not finish. The download continues for a later message. Files: {names}"),
     ("error.provider.acpNoAnswer", "{provider} ended the turn with no answer. Send the message again, or start a new chat."),

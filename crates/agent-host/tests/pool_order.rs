@@ -54,6 +54,10 @@ struct Provider {
     /// The account of each turn that was started, in order.
     turns: Mutex<Vec<String>>,
     next: AtomicU64,
+    /// The sessions run background work.
+    background: AtomicBool,
+    /// The sessions that the app closed.
+    released: Mutex<Vec<String>>,
 }
 
 struct FakeCodex {
@@ -144,6 +148,13 @@ impl RuntimeClient for FakeCodex {
             }
             _ => json!({}),
         })
+    }
+    async fn holds_background_work(&self, _thread_id: &str) -> Result<bool, ClientFailure> {
+        Ok(self.provider.background.load(Ordering::SeqCst))
+    }
+    async fn release_thread(&self, thread_id: &str, _resumes: bool) -> Result<(), ClientFailure> {
+        lock(&self.provider.released).push(thread_id.to_string());
+        Ok(())
     }
     fn notify(&self, _method: &str, _params: Option<Value>) {}
     fn respond(&self, _id: &Value, _result: Value) {}
@@ -483,6 +494,21 @@ async fn a_turn_at_a_limit_goes_on_with_the_next_account() {
     assert!(waiting.is_some(), "the message stays queued");
     let snapshot = world.client.call("agent:get-runtime-snapshot", Value::Null).await;
     assert_eq!(snapshot["usageLimits"][0]["resetsAt"].as_f64(), Some(SOON_RESET), "the first reset: {snapshot}");
+}
+
+/// The new account gets a new session, which cannot hear from work of the old one: the old one ends, not left running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_of_account_ends_the_session_that_runs_background_work() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = open(folder.path());
+    world.start().await;
+    let second = world.add().await;
+    world.set(false, &[], None).await;
+    let agent = &world.agent().await;
+    world.provider.background.store(true, Ordering::SeqCst);
+
+    world.client.call("agent:update", json!({ "agentId": agent, "provider": "codex", "model": "gpt-5.5", "providerAccountId": second })).await;
+    wait("the old session ends", || !lock(&world.provider.released).is_empty()).await;
 }
 
 /// The own sign-in is an OpenAI key: each request costs money. In 0.81.36 the first account with a plan turned the pool

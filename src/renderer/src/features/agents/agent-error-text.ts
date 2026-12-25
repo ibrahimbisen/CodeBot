@@ -13,7 +13,11 @@ const RETRY_NOTICE_KEYS: ReadonlySet<string> = new Set([
   "status.provider.claudeCloudFilesDownloading",
 ]);
 
-const QUIET_NOTE_KEYS: ReadonlySet<string> = new Set([...RETRY_NOTICE_KEYS, "status.provider.claudeCloudFilesSkipped"]);
+const QUIET_NOTE_KEYS: ReadonlySet<string> = new Set([
+  ...RETRY_NOTICE_KEYS,
+  "status.provider.claudeCloudFilesSkipped",
+  "status.provider.claudeBackgroundWorkStopped",
+]);
 
 const CLOUD_FILE_KEYS: ReadonlySet<string> = new Set([
   "error.provider.claudeCloudFiles",

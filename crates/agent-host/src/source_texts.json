@@ -2617,6 +2617,7 @@
  "status.messaging.whatsappWelcomeDedicated": "👋 *CodeBot is connected*\n\nThe people you allow in CodeBot can now write to this number. A new person gets a code: approve it in CodeBot under Requests.\n\nSend *stop* to stop a request.",
  "status.messaging.whatsappWelcomeOwn": "👋 *CodeBot is connected*\n\nWrite here to ask your agents. The WhatsApp Orchestrator answers, or gives the work to the right agent.\n\nSend *stop* to stop a request.",
  "status.messaging.working": "Working on it…",
+ "status.provider.claudeBackgroundWorkStopped": "Claude was restarted, so this background work stopped: {names}",
  "status.provider.claudeCloudFilesDownloading": "Downloading {files} from the cloud. Claude starts after the download.",
  "status.provider.claudeCloudFilesSkipped": "Claude started without {files} from the cloud, because the download did not finish. The download continues for a later message. Files: {names}",
  "status.provider.claudeFastModeModelNotAllowed": "Claude answered at the standard speed. This model cannot use fast mode on your account.",

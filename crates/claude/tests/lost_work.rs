@@ -167,3 +167,77 @@ async fn chats_without_work_end_their_process_when_memory_is_low() {
     world.say(&idle, "again").await;
     assert_eq!(world.notified("turn/completed").await["turn"]["status"], "completed");
 }
+
+fn subagent(id: &str) -> Value {
+    json!({"task_id": id, "task_type": "local_agent", "description": "Read the logs"})
+}
+
+fn content(user: &Value) -> String {
+    user["message"]["content"].to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_instructions_wait_for_background_work() {
+    let mut world = World::new();
+    let agent = json!({"codebotAgentId": "agent-waits", "developerInstructions": "one"});
+    let thread = world.start(agent).await;
+    world.play(&thread, json!([tasks(json!([subagent("a1")])), {"end": true}, {"wait": 2_000}, tasks(json!([])), {"reply": "The subagent is done."}])).await;
+    world.notified("turn/completed").await;
+    let pid = world.log()[0]["pid"].clone();
+
+    let changed = json!({"codebotAgentId": "agent-waits", "developerInstructions": "two"});
+    world.resume(&thread, changed).await.expect("resume");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(alive(&pid), "the process with the subagent goes on");
+    assert_eq!(world.launches().len(), 1);
+
+    tokio::time::sleep(Duration::from_millis(2_000)).await;
+    world.say(&thread, "hello").await;
+    world.until("started with the new instructions", || world.launches().len() == 2 && world.users().len() == 2).await;
+    assert!(!content(world.users().last().unwrap()).contains("codebot_lost_background_work"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_folder_does_not_wait_and_the_agent_hears_what_stopped() {
+    let mut world = World::new();
+    let thread = world.start(json!({"codebotAgentId": "agent-folders"})).await;
+    world.play(&thread, json!([tasks(json!([subagent("a2")])), {"end": true}])).await;
+    world.notified("turn/completed").await;
+
+    let other = world.folder.path().to_string_lossy().into_owned();
+    world.resume(&thread, json!({"codebotAgentId": "agent-folders", "cwd": other})).await.expect("resume");
+    world.say(&thread, "hello").await;
+    let warning = world.notified("warning").await;
+    assert!(warning["message"].as_str().unwrap().contains("Read the logs"), "{warning}");
+    world.notified("turn/completed").await;
+    assert!(content(world.users().last().unwrap()).contains("SendMessage to 'a2'"));
+}
+
+/// A change of the account ends the client and its processes; the chat goes on in a new session of another one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_session_of_a_new_client_can_resume_the_old_subagents() {
+    let mut world = World::new();
+    let thread = world.start(json!({"codebotAgentId": "agent-account"})).await;
+    world.play(&thread, json!([tasks(json!([subagent("a3")])), {"end": true}])).await;
+    world.notified("turn/completed").await;
+    let project = world.config_directory().join("projects/-work");
+    let old = project.join(&thread).join("subagents");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("agent-a3.jsonl"), "{}\n").unwrap();
+    std::fs::write(old.join("agent-a3.meta.json"), "{}").unwrap();
+
+    world.client.stop().await;
+    world.restart();
+    let next = world.start(json!({"codebotAgentId": "agent-account"})).await;
+    world.say(&next, "hello").await;
+    world.notified("turn/completed").await;
+
+    let note = content(world.users().last().unwrap());
+    assert!(note.contains("SendMessage to 'a3'"), "{note}");
+    let carried = project.join(&next).join("subagents");
+    assert!(carried.join("agent-a3.jsonl").is_file() && carried.join("agent-a3.meta.json").is_file(), "{carried:?}");
+
+    world.say(&next, "again").await;
+    world.notified("turn/completed").await;
+    assert!(!content(world.users().last().unwrap()).contains("codebot_lost_background_work"), "told once");
+}

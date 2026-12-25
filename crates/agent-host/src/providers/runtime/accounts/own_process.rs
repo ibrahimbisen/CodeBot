@@ -33,6 +33,13 @@ fn folder_inside(root: &str, path: &str) -> bool {
     path.strip_prefix(trimmed).is_some_and(|rest| rest.starts_with(['/', '\\']))
 }
 
+/// Whether two keys of an own process (`executable|version|activations|confinement|account|revision`) differ only in the
+/// program.
+fn same_account_and_folders(left: &str, right: &str) -> bool {
+    let rest = |key: &str| key.splitn(4, '|').nth(3).map(str::to_string);
+    rest(left) == rest(right)
+}
+
 impl ProviderRuntime {
     fn agent_host(&self) -> Option<Arc<AgentHost>> {
         self.host.read().unwrap_or_else(PoisonError::into_inner).upgrade()
@@ -151,7 +158,9 @@ impl ProviderRuntime {
         let key = self.own_client_key(&provider, &own);
         let current = lock(&self.accounts.clients).get(&agent_id).map(|current| (current.key.clone(), Arc::clone(&current.client)));
         if let Some((current_key, client)) = current {
-            if current_key == key && !self.must_replace(&client).await {
+            // A new program version waits for background work; another account or other folders cannot.
+            let waits = client.client.runs_background_work() && same_account_and_folders(&current_key, &key);
+            if (current_key == key || waits) && !self.must_replace(&client).await {
                 return Ok(self.account_client_of(&agent_id).map(|client| client.shared()).unwrap_or_else(|| client.shared()));
             }
             self.stop_agent_account_client(&agent_id).await;
@@ -200,5 +209,18 @@ impl ProviderRuntime {
             "Started an agent's own provider process."
         );
         Ok(client.shared())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_account_and_folders;
+
+    #[test]
+    fn only_the_program_of_an_own_process_can_wait() {
+        let key = "/bin/claude|2.1.357|1|lock|work|r1";
+        assert!(same_account_and_folders(key, "/bin/claude|2.1.358|2|lock|work|r1"));
+        assert!(!same_account_and_folders(key, "/bin/claude|2.1.357|1|lock|other|r1"));
+        assert!(!same_account_and_folders(key, "/bin/claude|2.1.357|1|wider|work|r1"));
     }
 }

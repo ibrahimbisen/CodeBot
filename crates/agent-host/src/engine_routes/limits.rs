@@ -293,7 +293,13 @@ async fn pool_move_waits(host: &Arc<AgentHost>, agent_id: &str) -> bool {
     if !host.usage_limits().may_drain(agent_id) || !usage_limit_ready(host, &agent_model_choice(&agent)) {
         return false;
     }
-    main_runs_background_work(host, &agent).await
+    let providers = host.providers();
+    let own_process_works = text(&agent, "provider") == Some("claude")
+        && providers.runs_on_own_process(agent_id)
+        && providers.client_for_agent(&agent).is_some_and(|client| {
+            client.lock().unwrap_or_else(std::sync::PoisonError::into_inner).runs_background_work()
+        });
+    own_process_works || main_runs_background_work(host, &agent).await
 }
 
 /// `#followUsageLimit(agentId)`: moves the agent to the model of its usage-limit move; true when it moved.
@@ -302,7 +308,8 @@ pub async fn follow_usage_limit(host: &Arc<AgentHost>, agent_id: &str) -> bool {
         let limit_move =
             if host.lifecycle().deleting().contains(agent_id) { None } else { usage_limit_move(host, agent_id) };
         let Some(limit_move) = limit_move else { return Ok(false) };
-        if limit_move.kind == Some("pool") && pool_move_waits(host, agent_id).await {
+        // A return to the model from before a limit can wait too.
+        if matches!(limit_move.kind, Some("pool" | "return")) && pool_move_waits(host, agent_id).await {
             tracing::info!(agent_id, "A pool move waits: the agent's Claude session still runs background work.");
             return Ok(false);
         }

@@ -1134,6 +1134,19 @@ impl ProviderRuntime {
         self.client_for(&provider_for_agent(agent))
     }
 
+    /// Ends the process of a session that the agent leaves, when it still runs background work. `agent` is the record
+    /// from before the change.
+    pub async fn end_background_work(&self, agent: &Value, external_thread_id: &str) {
+        let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+        let shared = || self.state().client(&provider_for_agent(agent));
+        let Some(client) = self.account_client_of(agent_id).or_else(shared) else { return };
+        if client.client.holds_background_work(external_thread_id).await.unwrap_or(false)
+            && let Err(failure) = client.client.release_thread(external_thread_id, false).await
+        {
+            tracing::warn!(agent_id, error = %redact_text(&failure.message()), "A session with background work did not close.");
+        }
+    }
+
     /// `historyClientForAgent(agent)`.
     pub fn history_client_for_agent(&self, agent: &Value) -> Option<SharedClient> {
         let Some(account) = self.agent_account(agent) else {
@@ -4277,7 +4290,8 @@ impl ProviderRuntime {
                     || state.replacing_cli.contains(&provider);
                 (starting, state.restarts_keeping_turns.get(&provider).copied(), state.client(&provider))
             };
-            let background = waits_since.is_some_and(|since| since.elapsed() < PROVIDER_BACKGROUND_WORK_WAIT)
+            // Claude's background work has no time limit, so no wait ends it.
+            let background = waits_since.is_some_and(|since| provider == "claude" || since.elapsed() < PROVIDER_BACKGROUND_WORK_WAIT)
                 && client.is_some_and(|client| client.client.runs_background_work());
             if busy || background || starting || runtime.signs_in(&provider) || !runtime.is_ready() {
                 if busy && waits_since.is_none() {

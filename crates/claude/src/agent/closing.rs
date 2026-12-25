@@ -1,6 +1,7 @@
 //! The end of a chat's process: TS `#closeRuntime`, `#endFailedQuery`, `#requeueUnreadSteers`, `releaseThread` and the
 //! background work that an unexpected end takes with it (`lostBackgroundWork`).
 use super::texts::source_text;
+use super::stopped_work::{self, LostTask};
 use super::{BackgroundTask, Emitter, Inner, Runtime, State, codebot_tools, turn};
 use codebot_runtime::redaction::redact_text;
 use serde_json::json;
@@ -22,9 +23,7 @@ fn lost_work(rt: &Runtime) -> Option<LostWork> {
     if rt.active_turn.is_some() || !rt.config.persist_session || rt.config.profile_generation {
         return None;
     }
-    let listed = |id: &str| rt.background_roster.iter().any(|task| task.id == id);
-    let unreported = rt.unreported_tasks.iter().filter(|task| !listed(&task.id));
-    let tasks: Vec<BackgroundTask> = rt.background_roster.iter().chain(unreported).cloned().collect();
+    let tasks = stopped_work::running(rt);
     if tasks.is_empty() {
         return None;
     }
@@ -33,27 +32,44 @@ fn lost_work(rt: &Runtime) -> Option<LostWork> {
     Some(LostWork { serial: rt.serial, tasks, origins })
 }
 
-fn lost_task_line(task: &BackgroundTask) -> String {
+fn lost_task_line(lost: &LostTask) -> String {
+    let task = &lost.task;
     let id = &task.id;
     let label = if task.description.is_empty() { id } else { &task.description };
     match task.kind.as_str() {
-        "local_agent" => format!("- Subagent \"{label}\": resume it with SendMessage to '{id}'."),
+        "local_agent" => match &lost.old_transcript {
+            None => format!("- Subagent \"{label}\": resume it with SendMessage to '{id}'."),
+            Some(file) => format!(
+                "- Subagent \"{label}\" ({id}): it cannot be resumed here. Its record is in {}; give that file to a new subagent.",
+                file.display()
+            ),
+        },
         "local_bash" => format!("- Background command \"{label}\" (task {id})."),
         _ => format!("- Background task \"{label}\" (task {id})."),
     }
 }
 
 /// TS `lostBackgroundWorkNote(tasks)`.
-pub(crate) fn lost_work_note(tasks: &[BackgroundTask]) -> String {
+pub(crate) fn lost_work_note(tasks: &[LostTask]) -> String {
     let mut lines = vec![
         "<codebot_lost_background_work>".to_string(),
-        "CodeBot note, not a message from the user. Your Claude Code process exited unexpectedly while this chat was idle. This background work stopped, or it ended but its result did not reach you, and it does not report back on its own:".to_string(),
+        "CodeBot note, not a message from the user. The Claude Code process that ran your background work ended (it stopped by itself, or CodeBot started another one, for example for another account or new settings). This background work stopped, or it ended but its result did not reach you, and it does not report back on its own:".to_string(),
     ];
     lines.extend(tasks.iter().map(lost_task_line));
-    lines.push("Tell the user in one short line what stopped. Then resume or restart only the work that the user's request still needs, and wait for its result. A step possibly finished before the stop: check its result before you do it again. This note does not approve a risky action.".to_string());
+    lines.push("CodeBot shows the user a line that names this work. Resume or restart only the work that the user's request still needs, and wait for its result. A step possibly finished before the stop: check its result before you do it again. This note does not approve a risky action.".to_string());
     lines.push("Write each line for the user in the language of the user's chat messages, not in the language of CodeBot notes or other agents.".to_string());
     lines.push("</codebot_lost_background_work>".to_string());
     lines.join("\n")
+}
+
+/// The line in the chat about work that stopped.
+pub(crate) fn tell_user(em: &Emitter, thread_id: &str, agent_id: Option<&str>, turn_id: &str, tasks: &[LostTask]) {
+    let names: Vec<&str> = tasks
+        .iter()
+        .map(|lost| if lost.task.description.is_empty() { lost.task.id.as_str() } else { lost.task.description.as_str() })
+        .collect();
+    let message = source_text("status.provider.claudeBackgroundWorkStopped", &[("names", names.join(", "))]);
+    em.notify("warning", json!({"threadId": thread_id, "agentId": agent_id, "turnId": turn_id, "message": message}));
 }
 
 /// `#claimsLostWork(runtime)`: the lost work of an older process of the chat goes.
@@ -93,6 +109,7 @@ fn end_turn(inner: &Inner, state: &mut State, thread_id: &str, end: End) {
 /// Ends the process of a chat, and tells the app what ends with it. With `keep` the next message opens the session again.
 pub(crate) fn close_runtime(inner: &Inner, state: &mut State, thread_id: &str, end: End, keep: bool) {
     let Some(rt) = state.threads.get_mut(thread_id) else { return };
+    stopped_work::record(&inner.config_directory(), rt);
     rt.query.close();
     let serial = rt.serial;
     let stopped = rt.active_turn.as_ref().is_some_and(|turn| turn.stop_requested);
@@ -114,7 +131,7 @@ pub(crate) fn close_runtime(inner: &Inner, state: &mut State, thread_id: &str, e
         requeue_unread_steers(&inner.emitter, &mut rt);
     }
     if keep && state.running && rt.config.persist_session {
-        state.released.insert(thread_id.to_string(), rt.config);
+        state.released.insert(thread_id.to_string(), rt.pending_config.unwrap_or(rt.config));
     }
 }
 
@@ -157,10 +174,9 @@ mod tests {
 
     #[test]
     fn the_note_names_each_task_that_stopped() {
-        let task = |id: &str, kind: &str, description: &str| BackgroundTask {
-            id: id.into(),
-            kind: kind.into(),
-            description: description.into(),
+        let task = |id: &str, kind: &str, description: &str| LostTask {
+            task: BackgroundTask { id: id.into(), kind: kind.into(), description: description.into() },
+            old_transcript: None,
         };
         let note = lost_work_note(&[
             task("a1", "local_agent", "Read the logs"),

@@ -858,6 +858,13 @@ pub async fn apply_agent_update(
         && provider_changed
     {
         for thread_id in handed_over_threads(previous)? {
+            // The new session cannot hear from work of the old one: it ends here, and the agent is told.
+            let listed = store.database().with(|db| codebot_db::thread_misc::ProviderSessions::new(db).list(&thread_id))?;
+            for session in listed.iter().filter(|session| session.get("state").and_then(Value::as_str) == Some("active")) {
+                if let Some(external) = session.get("externalSessionId").and_then(Value::as_str) {
+                    runtime.end_background_work(&Value::Object(previous.clone()), external).await;
+                }
+            }
             store.database().with(|db| crate::ports::database::deactivate_provider_sessions(db, &thread_id))?;
         }
         for (session, steps) in &captures {

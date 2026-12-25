@@ -128,6 +128,21 @@ impl ThreadConfig {
         };
         strip(self) == strip(other)
     }
+
+    /// Whether `other` differs only in what the running process can get later. A change of the folders or of the access
+    /// cannot wait.
+    pub fn can_wait(&self, other: &ThreadConfig) -> bool {
+        let strip = |config: &ThreadConfig| {
+            let mut config = config.clone();
+            config.model = None;
+            config.effort = None;
+            config.developer_instructions = String::new();
+            config.dynamic_tools = Vec::new();
+            config.short_prompt_cache = false;
+            config
+        };
+        strip(self) == strip(other)
+    }
 }
 
 impl ThreadConfig {
