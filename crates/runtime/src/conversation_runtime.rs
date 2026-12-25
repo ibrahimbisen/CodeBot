@@ -265,7 +265,7 @@ impl<S: ConversationStore> ConversationRuntime<S> {
             return (s_of(execution, "agentId") == Some(agent_id)).then(|| Target::Execution(public.to_string()));
         }
         let own = self.cache.agent_snapshot(agent_id)?;
-        (s_of(own, "threadId") == Some(thread_id)).then(|| Target::Agent(agent_id.to_string()))
+        [Some(thread_id), Some(public)].contains(&s_of(own, "threadId")).then(|| Target::Agent(agent_id.to_string()))
     }
 
     /// Adds a piece of streamed text to its message in the live snapshot itself ([`append_text`]). `None`, with no
@@ -419,7 +419,7 @@ impl<S: ConversationStore> ConversationRuntime<S> {
             return Ok(self.execution_snapshot(public)?.unwrap_or(execution));
         }
         if let Some(cached) = self.cache.agent_snapshot(agent_id)
-            && (thread_id.is_none() || s_of(cached, "threadId") == thread_id)
+            && (thread_id.is_none() || [thread_id, public_id.as_deref()].contains(&s_of(cached, "threadId")))
         {
             return Ok(cached.clone());
         }

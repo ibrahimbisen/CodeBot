@@ -197,6 +197,26 @@ impl MailboxSyncPorts for Fake {
     }
 }
 
+#[test]
+fn an_old_message_that_the_chat_still_shows_as_running_gets_its_present_state() {
+    let answers = [
+        ("isExecutionThread", json!(false)),
+        ("conversationMessages", json!([])),
+        ("deleted", json!([])),
+        ("getDelivery", json!({ "delivery": { "id": "old", "status": "completed", "position": null, "text": "hello" } })),
+        ("reactionsFor", json!({})),
+    ];
+    let returns = answers.map(|(call, answer)| (call.to_string(), VecDeque::from([answer])));
+    let mut fake = Fake { returns: HashMap::from(returns), log: vec![], world: vec![] };
+    let message = |id: &str, status: &str| {
+        json!({ "id": id, "author": "user", "text": "hello", "createdAt": "2026-01-01T00:00:00.000Z", "delivery": { "id": id, "status": status, "position": null } })
+    };
+    let mut snapshot = json!({ "agentId": "ag", "threadId": "th-1", "messages": [message("old", "running"), message("other", "completed")] });
+    MailboxSync::new().sync_mailbox_messages(&mut fake, &Redactor::new(), &mut snapshot, None);
+    let marks: Vec<&Value> = snapshot["messages"].as_array().unwrap().iter().map(|m| &m["delivery"]).collect();
+    assert_eq!(marks, [&json!({ "id": "old", "status": "completed", "position": null }), &json!({ "id": "other", "status": "completed", "position": null })]);
+}
+
 fn world_value(world: &[(String, Value)]) -> Value {
     Value::Array(world.iter().map(|(id, s)| json!([id, s])).collect())
 }

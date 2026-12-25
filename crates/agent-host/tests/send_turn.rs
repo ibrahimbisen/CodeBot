@@ -449,12 +449,13 @@ async fn a_chat_with_more_than_a_hundred_messages_never_goes_out_as_a_short_chat
         .database()
         .with(|db| codebot_agent_host::ports::database::persist_conversation_changes(db, changes.as_object().expect("an object")))
         .expect("the long turn is saved");
+    let thread = chat["threadId"].as_str().expect("the thread");
+    host.conversation().with(&host, |runtime| runtime.reload_main_chat("agent-1", thread)).expect("the chat").expect("the long turn is in the live chat");
 
     client.events.clear();
     answered(&mut client, "second").await;
     answered(&mut client, "third").await;
-    // The live chat learns of the long turn, which is only in the database, with the start of the next turn.
-    let sent: Vec<Vec<String>> = sent_chats(&client.events).into_iter().skip_while(|ids| !ids.iter().any(|id| id == "old-099")).collect();
+    let sent = sent_chats(&client.events);
     assert!(sent.len() > 4, "{} events", sent.len());
     let short: Vec<usize> = sent.iter().map(Vec::len).filter(|length| *length < 100).collect();
     assert!(short.is_empty(), "short chats went out: {short:?} of {:?}", sent.iter().map(Vec::len).collect::<Vec<_>>());
@@ -473,6 +474,61 @@ async fn a_chat_with_more_than_a_hundred_messages_never_goes_out_as_a_short_chat
         assert!(ids.len() >= 100, "a short chat went out after the deletion: {}", ids.len());
         assert!(!ids.iter().any(|id| gone == json!(id)), "the deleted message is still there");
     }
+}
+
+/// The first message of a new agent is in no page of its chat, so only the live chat can get the mark of its end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_message_of_a_new_agent_is_not_running_after_its_answer() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, _factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    let input = json!({
+        "name": "Worker", "description": "Counts files", "avatarSeed": "0b8f0c1e-6f0d-4c57-9d0a-3f1c5b1d7a10", "avatarHue": null,
+        "initialMessage": "hello", "provider": "codex", "model": "gpt-5.5", "reasoningEffort": "low"
+    });
+    let agent = client.call("agent:create", input).await.expect("the agent")["id"].as_str().expect("the id").to_string();
+    let stored = || {
+        let store = host.store().expect("the store");
+        let record = store.get(&agent).expect("the agent is there");
+        let thread = record.get("threadId").and_then(Value::as_str).expect("the thread").to_string();
+        let read = |db: &codebot_db::store::CodeBotDb| {
+            codebot_db::conversation_queries::read_conversation(db.connection(), &agent, Some(&thread))
+        };
+        store.database().with(read).expect("the stored chat")
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let chat = loop {
+        let chat = stored();
+        if answer(&chat).as_deref() == Some("hello") && chat["activeTurnId"].is_null() {
+            break chat;
+        }
+        assert!(Instant::now() < deadline, "no answer in time: {chat}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let first = chat["messages"].as_array().and_then(|messages| messages.iter().find(|message| message["itemType"] == "agent_welcome"));
+    assert_eq!(first.expect("the first message")["delivery"]["status"], "completed", "{chat}");
+}
+
+/// A moved chat comes after its agent, which can have an open chat by then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_history_of_a_moved_agent_is_in_its_open_chat() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, _factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    answered(&mut client, "first").await;
+    let old = json!({ "id": "old", "author": "user", "source": "app", "text": "from the other computer", "status": "completed", "createdAt": "2026-01-01T00:00:00.000Z" });
+    let input = json!({ "agentId": "agent-1", "thread": { "main": true, "messages": [old] }, "files": {}, "agentIds": {}, "routineIds": {}, "runIds": {} });
+    host.run(move |host| async move { codebot_agent_host::transfer_parts::import_transfer_history(&host, &input, "reader").await })
+        .await
+        .expect("the host runs")
+        .expect("the history comes in");
+    let chat = host.conversation().with(&host, |runtime| runtime.loaded_snapshot("agent-1").cloned()).expect("the chats").expect("the open chat");
+    let texts: Vec<&str> = chat["messages"].as_array().expect("the messages").iter().filter_map(|message| message["text"].as_str()).collect();
+    assert_eq!(texts, ["from the other computer", "first", "hello"]);
 }
 
 /// `AgentService.initialize` runs to its end on a new profile (BOOT saw "No such method:
