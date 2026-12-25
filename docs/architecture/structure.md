@@ -81,6 +81,14 @@ A text of an agent, a web page or a file never becomes code there, also when a p
   the kind of address (`web/src/page-rule.ts`).
 - Page scripts of the end-to-end tests ask the shell to run their steps (`shell_test_eval`, only in the test mode). A
   script from before the page rule gets a helper that does this for it (`old_test_script.js`).
+- A release has no test mode (`crates/os/src/test_mode.rs`). Only a debug build, or a build with the feature `test-mode`,
+  has the switches and the commands of the tests. A release that is started with `CODEBOT_SHELL_TEST=1` ends at once with
+  a message, so a test never goes on with real windows and real keys. A new part of the test mode asks
+  `shell::test_mode()` or `shell::TEST_BUILD`; a new test command needs the condition in `main.rs`.
+  `scripts/release/check-no-test-mode.sh` looks for these parts in the program of each release and stops the release when
+  it finds one.
+- A release also drops the variables that open the web view to another program, such as a port for a debugger
+  (`session_environment.rs`).
 
 `scripts/page-rule-e2e.ts` opens the first start, the sign-in and each kind of content in a hidden app, and then tries to
 run code in every way that a page knows. The tests that open the other pages (`joined-pages-e2e.ts`, `agent-dock-e2e.ts`,

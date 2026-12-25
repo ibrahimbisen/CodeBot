@@ -242,12 +242,11 @@ impl Launcher for SystemLauncher {
 pub struct Links {
     app: AppHandle,
     platform: Platform,
-    test_mode: bool,
 }
 
 impl Links {
     pub fn new(app: &AppHandle) -> Arc<Self> {
-        Arc::new(Self { app: app.clone(), platform: Platform::current(), test_mode: shell::test_mode() })
+        Arc::new(Self { app: app.clone(), platform: Platform::current() })
     }
 
     /// The link preference now (`ExternalLinkPreferenceStore.get()`), the default when the core has none.
@@ -260,7 +259,7 @@ impl Links {
     /// `openLink(url)`. Blocking (it may wait for the program): call it off the main thread.
     pub fn open(&self, url: &str) -> Result<(), String> {
         let preference = self.preference();
-        if self.test_mode {
+        if shell::test_mode() {
             let target = if chosen_app(&preference).is_some() && web_page(url).is_some() { "app" } else { "default" };
             let scheme = url::Url::parse(url).map(|url| url.scheme().to_owned()).unwrap_or_default();
             eprintln!("[shell-effect] {}", json!({ "effect": "open-link", "target": target, "scheme": scheme }));
@@ -278,7 +277,7 @@ impl Links {
 
     /// `shell.openExternal(url)`: the system's default handler, without the preference.
     pub fn open_external(&self, url: &str) -> Result<(), String> {
-        if self.test_mode {
+        if shell::test_mode() {
             let scheme = url::Url::parse(url).map(|url| url.scheme().to_owned()).unwrap_or_default();
             eprintln!("[shell-effect] {}", json!({ "effect": "open-external", "scheme": scheme }));
             return Ok(());

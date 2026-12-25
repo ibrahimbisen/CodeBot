@@ -16,7 +16,7 @@
 mod keyboard;
 mod pointer;
 mod stream;
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "test-mode"))]
 mod test_screen;
 mod video;
 
@@ -45,7 +45,7 @@ const JPEG_QUALITY: &str = "55";
 /// Gives the Team API host the screen and the input of this Mac (not in the shell's test mode).
 pub fn start(app: &AppHandle) {
     if crate::shell::test_mode() {
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "test-mode"))]
         test_screen::start(app);
         return;
     }

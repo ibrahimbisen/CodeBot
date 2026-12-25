@@ -6,7 +6,6 @@ use std::sync::Arc;
 pub const APP_NAME: &str = "OpenBot Code";
 pub const KEY_FILE: &str = "secret-storage.key";
 pub const TEST_PASSWORD_ENV: &str = "CODEBOT_SAFE_STORAGE_TEST_PASSWORD";
-pub const SHELL_TEST_ENV: &str = "CODEBOT_SHELL_TEST";
 
 pub trait SecretCipher: Send + Sync {
     fn can_persist(&self) -> bool;
@@ -26,12 +25,8 @@ impl<T: Cipher + Sync> SecretCipher for T {
     }
 }
 
-pub fn test_mode_from(value: Option<&str>) -> bool {
-    value.is_some_and(|value| ["1", "true", "on", "yes"].contains(&value.trim().to_ascii_lowercase().as_str()))
-}
-
 pub fn choose_test_keys_in_test_mode() {
-    if test_mode_from(std::env::var(SHELL_TEST_ENV).ok().as_deref()) {
+    if codebot_os::test_mode::on() {
         let password = std::env::var(TEST_PASSWORD_ENV).ok().filter(|password| !password.is_empty()).unwrap_or_else(|| "codebot-shell-test".to_owned());
         set_key_source(KeySource::Test(Some(password)));
     }

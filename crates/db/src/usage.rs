@@ -8,6 +8,7 @@
 //! (`record_usage_message`) but its only caller runs inside a TS conversation transaction, so it moves with the
 //! threads area (a Rust call from inside a TS write transaction would wait for the lock it holds).
 
+use crate::line_json::parse_stored;
 use crate::schema::{DbError, Result, now_iso};
 use crate::pricing::{UsageTokens as PriceTokens, estimate_usage_cost};
 use crate::store::{CodeBotDb, EventInput};
@@ -70,7 +71,7 @@ fn token(value: Option<&Value>) -> Result<Option<i64>> {
 
 /// `decodeUsageTokens` on the stored `tokens_json`.
 pub fn decode_usage_tokens(text: &str) -> Result<UsageTokens> {
-    let value: Value = serde_json::from_str(text).map_err(|_| invalid("usage tokens"))?;
+    let value = parse_stored(text).map_err(|_| invalid("usage tokens"))?;
     let Some(map) = value.as_object() else { return Err(invalid("usage tokens")) };
     Ok(UsageTokens {
         uncached_input: token(map.get("uncachedInput"))?,
@@ -259,7 +260,7 @@ impl AgentUsage<'_> {
                     None => previous.clone(),
                 };
                 let previous_cost: Option<f64> = cost_checkpoint
-                    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                    .and_then(|text| parse_stored(&text).ok())
                     .and_then(|v| v.get("reportedCost").and_then(Value::as_f64));
                 let reported_cost = match s.reported_cost {
                     None => previous_cost,

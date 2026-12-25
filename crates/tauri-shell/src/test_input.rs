@@ -86,7 +86,10 @@ pub fn view_point(x: f64, y: f64, height: f64, flipped: bool) -> (f64, f64) {
 }
 
 pub fn save_answer(file_name: Option<&str>) -> Option<Option<PathBuf>> {
-    shell::test_mode().then(|| save_answer_in(std::env::var_os(SAVE_DIR_ENV).map(PathBuf::from), file_name))
+    if !shell::test_mode() {
+        return None;
+    }
+    Some(save_answer_in(std::env::var_os(SAVE_DIR_ENV).map(PathBuf::from), file_name))
 }
 
 pub fn save_answer_in(dir: Option<PathBuf>, file_name: Option<&str>) -> Option<PathBuf> {

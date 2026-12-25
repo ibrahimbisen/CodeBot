@@ -6,6 +6,7 @@
 //!
 //! `hard_delete_agent` is the port of `hardDeleteAgent` (with `revokeRoutineWebhooks` for the agent routine tables).
 
+use crate::line_json::parse_stored;
 use crate::schema::{DbError, Result, now_iso};
 use crate::store::{CodeBotDb, EventInput};
 use rusqlite::{OptionalExtension, params};
@@ -18,6 +19,18 @@ use std::collections::{HashMap, HashSet};
 pub struct UnclaimedThread {
     pub thread_id: String,
     pub agent_id: String,
+}
+
+/// One row of the roster. The columns still tell the main things of the agent when the JSON is damaged. The title of the
+/// main chat is the name of the agent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredAgentRow {
+    pub agent_id: String,
+    pub thread_id: Option<String>,
+    pub model: String,
+    pub updated_at: Option<String>,
+    pub name: Option<String>,
+    pub json: String,
 }
 
 /// One agent from the wire: the exact JSON text plus the fields the projection needs.
@@ -35,7 +48,7 @@ fn text_field(value: &Value, key: &str) -> Option<String> {
 }
 
 fn parse_agent(json: &str) -> Result<AgentRow> {
-    let value: Value = serde_json::from_str(json).map_err(|e| DbError::Message(format!("Invalid agent JSON: {e}")))?;
+    let value = parse_stored(json).map_err(|e| DbError::Message(format!("Invalid agent JSON: {e}")))?;
     let Some(id) = text_field(&value, "id") else {
         return Err(DbError::Message("Invalid agent JSON: id is required.".into()));
     };
@@ -60,9 +73,27 @@ impl<'a> AgentRoster<'a> {
 
     /// `listAgents`, as the stored JSON texts in roster order.
     pub fn list_agents(&self) -> Result<Vec<String>> {
-        let mut statement =
-            self.db.connection().prepare("SELECT agent_json FROM projection_agents ORDER BY sort_order, agent_id")?;
-        Ok(statement.query_map([], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?)
+        Ok(self.agent_rows()?.into_iter().map(|row| row.json).collect())
+    }
+
+    /// The rows of the roster, in roster order.
+    pub fn agent_rows(&self) -> Result<Vec<StoredAgentRow>> {
+        let mut statement = self.db.connection().prepare(
+            "SELECT agent.agent_id, agent.thread_id, agent.model, agent.updated_at, thread.title, agent.agent_json
+             FROM projection_agents AS agent LEFT JOIN projection_threads AS thread ON thread.thread_id = agent.thread_id
+             ORDER BY agent.sort_order, agent.agent_id",
+        )?;
+        let rows = statement.query_map([], |r| {
+            Ok(StoredAgentRow {
+                agent_id: r.get(0)?,
+                thread_id: r.get(1)?,
+                model: r.get(2)?,
+                updated_at: r.get(3)?,
+                name: r.get(4)?,
+                json: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     pub fn get_agent(&self, agent_id: &str) -> Result<Option<String>> {

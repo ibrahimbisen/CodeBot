@@ -11,6 +11,7 @@
 //! A Rust caller (the messaging crate) can call `messaging::call(db, "q", &json!({"op": "...", "args": [...]}))`.
 
 use crate::area_sql::{Mode, delete_aggregate_history, delete_thread_attachments, flag, int, opt, query, run_catalogue, s};
+use crate::line_json::parse_stored;
 use crate::schema::{DbError, Result, now_iso, with_transaction};
 use crate::store::{CodeBotDb, EventInput};
 use rusqlite::{params, types::Value as Sql};
@@ -301,7 +302,7 @@ fn history_recent(db: &CodeBotDb, input: &Value) -> Result<Value> {
 
 /// `decodeFiles`: the same filter and field order as TypeScript; an entry with a wrong type is dropped.
 fn decode_files(json: &str) -> Vec<Value> {
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(json) else { return Vec::new() };
+    let Ok(Value::Array(items)) = parse_stored(json) else { return Vec::new() };
     items
         .into_iter()
         .filter_map(|item| {

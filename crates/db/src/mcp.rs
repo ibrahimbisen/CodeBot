@@ -5,6 +5,7 @@
 //! `rows`, `row`, `save` (limit, name taken, position, upsert; one transaction), `remove`, `setEnabled`,
 //! `migrateCatalog` (the pin and bridge tables are passed in by TS so the constants live in one place).
 
+use crate::line_json::parse_stored;
 use crate::schema::{DbError, Result};
 use crate::store::CodeBotDb;
 use rusqlite::{OptionalExtension, params, types::ValueRef};
@@ -109,7 +110,7 @@ fn next_position(conn: &rusqlite::Connection) -> Result<i64> {
 
 fn string_list(text: Option<&str>, expected: &[String]) -> bool {
     let Some(text) = text else { return false };
-    match serde_json::from_str::<Value>(text) {
+    match parse_stored(text) {
         Ok(Value::Array(items)) => items.len() == expected.len() && items.iter().zip(expected).all(|(a, b)| a.as_str() == Some(b.as_str())),
         _ => false,
     }

@@ -159,12 +159,14 @@ static DROP_BEGUN: AtomicBool = AtomicBool::new(false);
 
 /// True once: for the quit of a test run that asked for the drop and has a store to remove.
 pub fn begin_drop<R: Runtime>(app: &AppHandle<R>) -> bool {
-    drop_asked_from(std::env::var(DROP_ENV).ok().as_deref())
+    crate::shell::test_mode()
+        && drop_asked_from(std::env::var(DROP_ENV).ok().as_deref())
         && matches!(store(app), Some(Store::Profile(_) | Store::Folder(_)))
         && !DROP_BEGUN.swap(true, Ordering::SeqCst)
 }
 
 /// Closes every window and waits until they are gone (a store in use cannot be removed), then removes the store.
+#[cfg_attr(not(any(debug_assertions, feature = "test-mode")), allow(dead_code))]
 pub async fn drop_store(app: &AppHandle) {
     let Some(store) = store(app) else { return };
     let started = Instant::now();

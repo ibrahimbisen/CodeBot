@@ -2,6 +2,7 @@
 //! `packages/contracts/src/ipc-conversation-events.ts` (`isHostedSiteConversationEventUrl`, ...). Link checks use
 //! the `url` crate (WHATWG, like `new URL`), so non-ASCII and `xn--` hosts behave the same as in Node.
 
+use crate::line_json::parse_stored;
 use crate::schema::{DbError, Result};
 use crate::store::{CodeBotDb, EventInput};
 use rusqlite::Connection;
@@ -93,7 +94,7 @@ fn marker(action: &str, status: &str, operation_id: &str, text: &str) -> Option<
     if !is_identifier(Some(&json!(operation_id))) {
         return None;
     }
-    let details: Value = serde_json::from_str(text).ok()?;
+    let details = parse_stored(text).ok()?;
     if !details_ok(&details) {
         return None;
     }
@@ -218,7 +219,7 @@ pub fn record_active(db: &CodeBotDb, event: &Value) -> Result<()> {
 fn payloads(conn: &Connection, sql: &str) -> Result<Vec<Value>> {
     let mut statement = conn.prepare(sql)?;
     let rows: Vec<String> = statement.query_map([], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
-    rows.iter().map(|t| serde_json::from_str(t).map_err(|e| err(e.to_string()))).collect()
+    rows.iter().map(|t| parse_stored(t)).collect()
 }
 
 pub fn pending_events(conn: &Connection) -> Result<Value> {

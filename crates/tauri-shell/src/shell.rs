@@ -23,19 +23,25 @@ pub const PAGE_WINDOW_PREFIX: &str = codebot_core::channels::live_pages::api::su
 pub const IPC_EVENT: &str = "codebot://ipc";
 
 /// The switch of the shell's test mode.
-pub const TEST_MODE_ENV: &str = "CODEBOT_SHELL_TEST";
+pub use codebot_os::test_mode::SWITCH as TEST_MODE_ENV;
+/// True in a build that has the test mode and the hooks of the measurements (`SPIKE_*`): never in a release.
+pub use codebot_os::test_mode::BUILT_IN as TEST_BUILD;
+/// The values that turn a switch on: `1`, `true`, `on`, `yes`.
+pub use codebot_os::test_mode::is_on as test_mode_from;
 
-/// Test mode of the end-to-end harness (`CODEBOT_SHELL_TEST=1`, off by default). The shell can then run on a Mac that
+/// Test mode of the end-to-end harness (`CODEBOT_SHELL_TEST=1`, off by default). A release has none: it does not start
+/// with the switch (`main`), and its program has no part of the mode. The shell can then run on a Mac that
 /// is in use and not take the focus: every window is made hidden and unfocused, [`present`] does not show or focus a
 /// window, no tray icon is made, on macOS the app has no Dock icon and its start does not take the focus from the
 /// active app (`main.rs`: `ActivationPolicy::Accessory` and `activate_ignoring_other_apps(false)`, both given to the
 /// event loop before it runs), and the `SPIKE_EVAL_FILE` script runs when the main page has finished loading, again
 /// after every later load (not after a fixed 8 s). The script must wait for the app state that it needs itself. With
 /// `CODEBOT_SHELL_TEST_RENDER=1` too, the windows render while nobody sees them, and the harness can take snapshots
-/// (`test_render`).
+/// (`test_render`). Always inlined: a release then drops what stands behind the question.
+#[inline(always)]
 pub fn test_mode() -> bool {
     static MODE: OnceLock<bool> = OnceLock::new();
-    *MODE.get_or_init(|| test_mode_from(std::env::var(TEST_MODE_ENV).ok().as_deref()))
+    TEST_BUILD && *MODE.get_or_init(codebot_os::test_mode::on)
 }
 
 pub const BLANK_PAGE: &str = "about:blank";
@@ -47,7 +53,11 @@ pub const DEV_SYSTEM_KEYCHAIN_ENV: &str = "CODEBOT_DEV_SYSTEM_KEYCHAIN";
 /// Storage" of the installed app): in the test mode, and in a development build unless `CODEBOT_DEV_SYSTEM_KEYCHAIN=1`.
 /// So a test or development run never shows a Keychain prompt and never reads or makes a real item. A packaged app
 /// outside the test mode always uses the system key store.
+#[inline(always)]
 pub fn uses_test_keys() -> bool {
+    if !TEST_BUILD && crate::features::packaged() {
+        return false;
+    }
     static KEYS: OnceLock<bool> = OnceLock::new();
     *KEYS.get_or_init(|| {
         uses_test_keys_from(
@@ -61,11 +71,6 @@ pub fn uses_test_keys() -> bool {
 /// [`uses_test_keys`] for given values.
 pub fn uses_test_keys_from(test_mode: bool, packaged: bool, dev_system_keychain: Option<&str>) -> bool {
     test_mode || (!packaged && dev_system_keychain != Some("1"))
-}
-
-/// The values that turn the test mode on: the true values of the app's other switches (`1`, `true`, `on`, `yes`).
-pub fn test_mode_from(value: Option<&str>) -> bool {
-    value.is_some_and(|value| ["1", "true", "on", "yes"].contains(&value.trim().to_ascii_lowercase().as_str()))
 }
 
 /// The `SPIKE_EVAL_FILE` script of the test mode: given out at every finished load of an app page (not `about:`),
@@ -108,9 +113,45 @@ pub fn run_eval_file(window: &WebviewWindow, path: &std::path::Path) {
     }
 }
 
-/// The renderer entry mode (`SPIKE_MODE`): chat windows load the same mode as the main window.
+/// The renderer entry mode (`SPIKE_MODE`): chat windows load the same mode as the main window. A release has the real
+/// app only.
 pub fn render_mode() -> String {
+    if !TEST_BUILD {
+        return "app".into();
+    }
     std::env::var("SPIKE_MODE").unwrap_or_else(|_| "mock".into())
+}
+
+/// Test mode: the main window runs the `SPIKE_EVAL_FILE` script when its page has finished loading.
+fn with_test_script<'a>(
+    builder: WebviewWindowBuilder<'a, tauri::Wry, AppHandle>,
+) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    if !TEST_BUILD {
+        return builder;
+    }
+    let Some(path) = eval_script(test_mode(), std::env::var_os("SPIKE_EVAL_FILE")) else { return builder };
+    let pending = EvalOnLoad::new(Some(path));
+    builder.on_page_load(move |window, payload| {
+        if let Some(path) = pending.take_for(payload.event(), payload.url()) {
+            run_eval_file(&window, &path);
+        }
+    })
+}
+
+/// A test build outside the test mode (measurements and screenshots of the shown app): the main window runs the
+/// `SPIKE_EVAL_FILE` script 8 s after the start.
+pub fn start_test_script(app: &AppHandle) {
+    if !TEST_BUILD || test_mode() {
+        return;
+    }
+    let Some(path) = std::env::var_os("SPIKE_EVAL_FILE") else { return };
+    let target = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(8));
+        if let Some(window) = target.get_webview_window(MAIN_LABEL) {
+            run_eval_file(&window, std::path::Path::new(&path));
+        }
+    });
 }
 
 pub(crate) fn builder<'a>(app: &'a AppHandle, label: &str, query: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
@@ -146,19 +187,7 @@ pub fn open_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     }
     // Its place and size: the saved bounds back on their display, else 1200x820 on the pointer's display (`features`).
     let builder = crate::features::main_window_builder(app, builder(app, MAIN_LABEL, "").title("CodeBot"));
-    // Test mode: the `SPIKE_EVAL_FILE` script runs when the main page has finished loading.
-    let script = eval_script(test_mode(), std::env::var_os("SPIKE_EVAL_FILE"));
-    let builder = match script {
-        Some(path) => {
-            let pending = EvalOnLoad::new(Some(path));
-            builder.on_page_load(move |window, payload| {
-                if let Some(path) = pending.take_for(payload.event(), payload.url()) {
-                    run_eval_file(&window, &path);
-                }
-            })
-        }
-        None => builder,
-    };
+    let builder = with_test_script(builder);
     // The renderer data of the Electron app, once after the first-run migration (`migration`, off unless
     // CODEBOT_TAURI_MIGRATE=1).
     let builder = match crate::migration::renderer_seed(&crate::user_data_dir(app)) {
@@ -593,17 +622,6 @@ mod tests {
     }
 
     #[test]
-    fn the_test_mode_is_off_unless_switched_on() {
-        assert!(!test_mode_from(None));
-        for off in ["", "0", "false", "no", "off", "2"] {
-            assert!(!test_mode_from(Some(off)), "{off:?}");
-        }
-        for on in ["1", "true", "TRUE", " yes ", "on"] {
-            assert!(test_mode_from(Some(on)), "{on:?}");
-        }
-    }
-
-    #[test]
     fn the_test_script_runs_on_each_finished_load_of_the_app_page() {
         let page = tauri::Url::parse("tauri://localhost/index.html?mode=mock").unwrap();
         let blank = tauri::Url::parse("about:blank").unwrap();
@@ -665,8 +683,6 @@ mod eval_tests {
         assert_eq!(eval_script(false, file.clone()), None);
         assert_eq!(eval_script(true, file), Some(PathBuf::from("/tmp/steps.js")));
         assert_eq!(eval_script(true, None), None);
-        assert!(!test_mode_from(None));
-        assert!(!test_mode_from(Some("0")));
     }
 
     #[test]

@@ -292,6 +292,12 @@ jobs:
         if: matrix.platform == 'windows'
         run: bash scripts/release/check-windows-subsystem.sh target/release/codebot-tauri-shell.exe
 
+      # An older release tag does not have this check.
+      - name: Check that the app has no test mode
+        run: |
+          check=scripts/release/check-no-test-mode.sh
+          if [ -f "$check" ]; then bash "$check" "target/release/codebot-tauri-shell$EXE"; fi
+
       - name: Package the update files
         env:
           CODEBOT_UPDATER_PUBKEY: ${{ vars.CODEBOT_UPDATER_PUBKEY }}

@@ -3,6 +3,7 @@
 //! (`now`) and, for a rebuild, enough activity ids (`activityIds`, one per thread event).
 
 use crate::conversation_writer::{CONVERSATION_UPDATED, GENERATED_UPDATE_COMMAND, activity_turn_id, delete_receipts_of, merge_imported_message, merge_live_message};
+use crate::line_json::parse_stored;
 use crate::schema::{DbError, Result, with_transaction};
 use crate::store::CodeBotDb;
 use crate::thread_messages::{current_conversation_message, refresh_thread_order, without_deleted_messages};
@@ -301,10 +302,6 @@ fn thread_events(conn: &Connection, thread_id: &str) -> Result<Vec<EventRow>> {
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
-fn parse(text: &str) -> Result<Value> {
-    serde_json::from_str(text).map_err(|e| err(e.to_string()))
-}
-
 /// `rebuildThreadProjection(threadId)`; `input` = `{threadId, now, activityIds}`.
 pub fn rebuild_thread_projection(db: &CodeBotDb, input: &Value) -> Result<Value> {
     let conn = db.connection();
@@ -323,7 +320,7 @@ pub fn rebuild_thread_projection(db: &CodeBotDb, input: &Value) -> Result<Value>
     let mut turn_sessions: HashMap<String, Option<String>> = HashMap::new();
     let mut payloads: Vec<Value> = Vec::with_capacity(events.len());
     for event in &events {
-        let payload = parse(&event.payload_json)?;
+        let payload = parse_stored(&event.payload_json)?;
         let record = payload.as_object().map(|_| &payload);
         match event.event_type.as_str() {
             "provider-session.bound" => {
@@ -835,7 +832,7 @@ fn compact_batch(conn: &Connection, progress: &mut Progress, now: &str, keep_cur
             let sequence = row_data.sequence;
             bytes += payload_json.encode_utf16().count();
             batch.events += 1;
-            let parsed = parse(&payload_json)?;
+            let parsed = parse_stored(&payload_json)?;
             let record = parsed.is_object().then_some(&parsed);
             let messages = thread_event_messages(record);
             let branch = progress.fold.branch_of(&messages);

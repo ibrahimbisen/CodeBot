@@ -54,14 +54,16 @@ pub fn apply() {
         // SAFETY: `main` calls this while the process has one thread.
         unsafe { std::env::set_var(name, "1") };
     }
-    if let Some(mode) = page_mode(packaged, test_mode, std::env::var_os(PAGE_MODE_ENV).is_some()) {
+    if crate::shell::TEST_BUILD
+        && let Some(mode) = page_mode(packaged, test_mode, std::env::var_os(PAGE_MODE_ENV).is_some())
+    {
         // SAFETY: as above.
         unsafe { std::env::set_var(PAGE_MODE_ENV, mode) };
     }
 }
 
-/// The page entry mode (`shell::render_mode`). Its development default is the mock playground; a release opens the
-/// real app.
+/// The page entry mode (`shell::render_mode`). Its development default is the mock playground; a packaged test build
+/// opens the real app, and a release knows no other page.
 const PAGE_MODE_ENV: &str = "SPIKE_MODE";
 
 fn page_mode(packaged: bool, test_mode: bool, set: bool) -> Option<&'static str> {

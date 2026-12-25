@@ -924,7 +924,7 @@ impl Mailbox {
             self.with(|store| {
                 store.replace_state(normalized);
                 if !skipped.is_empty() {
-                    eprintln!("[mailbox-store] Stored mailbox rows that CodeBot cannot read were left out. {skipped:?}");
+                    tracing::warn!(?skipped, "Stored mailbox rows cannot be read. They stay as they are, and the rest is used without them.");
                     return Ok(());
                 }
                 if js_json_text(&store.state.to_value()) != js_json_text(&stored) {
@@ -975,7 +975,9 @@ impl Mailbox {
         let mut kept = retained;
         kept.extend(skipped_drafts);
         let files = self.files.clone();
-        io.run(move || files.reset_drafts(&kept)).await?;
+        if let Err(error) = io.run(move || files.reset_drafts(&kept)).await {
+            tracing::warn!(error = %error.message, "The files of an old draft could not be removed.");
+        }
         self.drain_file_deletion_outbox(io).await?;
         self.with(|store| store.initialized = true);
         Ok(())

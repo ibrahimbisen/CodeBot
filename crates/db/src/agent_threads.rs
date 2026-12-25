@@ -16,6 +16,7 @@
 
 use crate::schema::{DbError, Result};
 use crate::store::{CodeBotDb, DispatchOutcome, EventInput};
+use crate::unreadable_messages::StoredMessage;
 use rusqlite::types::ValueRef;
 use rusqlite::{Row, params, params_from_iter, types::Value as Sql};
 use serde_json::{Value, json};
@@ -349,23 +350,18 @@ impl<'a> AgentThreadStore<'a> {
         if !chosen {
             return Ok(None);
         }
-        let mut statement = conn.prepare(
-            "SELECT message.message_json FROM projection_thread_messages AS message
+        let mut statement = conn.prepare(&format!(
+            "SELECT {} FROM projection_thread_messages AS message
            JOIN projection_thread_messages AS chosen ON chosen.thread_id = message.thread_id AND chosen.message_id = ?
            WHERE message.thread_id = ?
              AND (message.group_start, message.group_first, message.group_id)
                <= (chosen.group_start, chosen.group_first, chosen.group_id)
            ORDER BY message.ordinal, message.message_id",
-        )?;
-        let mut rows = statement.query(params![message_id, thread_id])?;
-        let mut out = Vec::new();
-        while let Some(row) = rows.next()? {
-            out.push(crate::thread_messages::decode_message_json(&required(
-                row,
-                "message_json",
-            )?)?);
-        }
-        Ok(Some(out))
+            StoredMessage::COLUMNS
+        ))?;
+        let rows = statement.query_map(params![message_id, thread_id], StoredMessage::from_row)?;
+        let rows: Vec<StoredMessage> = rows.collect::<std::result::Result<_, _>>()?;
+        Ok(Some(rows.iter().filter_map(StoredMessage::readable).collect()))
     }
 
     /// `branch`: input `agentId, requestId, threadId, title, sourceThreadId, sourceMessageId, messages`; `now` is the clock.

@@ -1,4 +1,6 @@
-//! The variables of another agent session (`removeClaudeCodeSessionEnvironment`, `removeOrcaPaneEnvironment`).
+//! The variables that the app does not take from the program that starts it: the ones of another agent session
+//! (`removeClaudeCodeSessionEnvironment`, `removeOrcaPaneEnvironment`), and in a release the ones that open the pages
+//! of the app to another program ([`PAGE_CONTROL`]).
 //!
 //! An agent or a terminal that starts the app (also with `open -a`) gives it all its variables, and a restart of the
 //! app keeps them. Each agent process would get them: an agent with Claude then runs as a part of the other session,
@@ -50,6 +52,23 @@ const ORCA_PANE: [&str; 15] = [
     "ORCA_STRUCTURED_SESSION",
 ];
 
+/// The web views read these: a port for a debugger or an inspector, arguments of the browser process, another browser
+/// program. With them another program runs its own code in the pages of the app, past the rule of the pages
+/// (`page_rule.rs`). A test build keeps them.
+const PAGE_CONTROL: [&str; 7] = [
+    "WEBKIT_INSPECTOR_HTTP_SERVER",
+    "WEBKIT_INSPECTOR_SERVER",
+    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+    "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+    "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER",
+    "WEBVIEW2_USER_DATA_FOLDER",
+    "WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER",
+];
+
+fn controls_pages(name: &str) -> bool {
+    PAGE_CONTROL.iter().any(|variable| variable.eq_ignore_ascii_case(name))
+}
+
 fn of_other_session(name: &str, value: &str) -> bool {
     if CLAUDE_CODE_HOST_AUTH.contains(&name) {
         return false;
@@ -65,7 +84,10 @@ fn of_other_session(name: &str, value: &str) -> bool {
 #[allow(unsafe_code)]
 pub fn remove() {
     for (name, value) in std::env::vars_os() {
-        if name.to_str().is_some_and(|name| of_other_session(name, &value.to_string_lossy())) {
+        let goes = |name: &str| {
+            of_other_session(name, &value.to_string_lossy()) || (!crate::shell::TEST_BUILD && controls_pages(name))
+        };
+        if name.to_str().is_some_and(goes) {
             // SAFETY: `main` calls this while the process has one thread.
             unsafe { std::env::remove_var(&name) };
         }
@@ -74,7 +96,17 @@ pub fn remove() {
 
 #[cfg(test)]
 mod tests {
-    use super::of_other_session;
+    use super::{controls_pages, of_other_session};
+
+    #[test]
+    fn the_variables_that_control_the_pages_are_known() {
+        for name in ["WEBKIT_INSPECTOR_SERVER", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "WebView2_Browser_Executable_Folder"] {
+            assert!(controls_pages(name), "{name}");
+        }
+        for name in ["WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_DMABUF_RENDERER", "PATH"] {
+            assert!(!controls_pages(name), "{name}");
+        }
+    }
 
     #[test]
     fn only_the_variables_of_the_other_session_go() {

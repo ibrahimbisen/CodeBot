@@ -2,10 +2,10 @@
 //! the sidebar. The unread and task counts are read each time (the TS caches only save reads).
 use super::contract::{
     CHANNEL_PREVIEW_LIMIT, CHANNEL_ROUTING_EVENT_ITEM_TYPE_PREFIX, MCP_SIGN_IN_ITEM_TYPE_PREFIX, SETTING_LINK_ITEM_TYPE_PREFIX,
-    decode_channel, is_channel_message,
+    decode_channel,
 };
 use super::markdown::preview_text_safe;
-use super::store::ChannelStore;
+use super::store::{ChannelStore, shown_message, stored_channel};
 use crate::error::{AgentError, AgentResult};
 use codebot_runtime::js_text::{utf16_head, utf16_len};
 use serde_json::{Map, Value, json};
@@ -56,9 +56,8 @@ impl ChannelStore<'_> {
         }
         let mut summaries = Vec::new();
         for row in rows {
-            let raw = row["channel_json"].as_str().ok_or_else(|| failure("Expected string column channel_json."))?;
-            let parsed: Value = serde_json::from_str(raw).map_err(|error| failure(error.to_string()))?;
-            let channel = decode_channel(&parsed).map_err(failure)?;
+            // The log names it when the channels are read one by one (`ids`).
+            let Ok(channel) = stored_channel(&row) else { continue };
             let channel = match self.adopt_owner_alias(&channel)? {
                 Some(adopted) => decode_channel(&adopted).map_err(failure)?,
                 None => channel,
@@ -71,23 +70,12 @@ impl ChannelStore<'_> {
                 super::people::Access::Everyone => 0,
                 super::people::Access::Since(since) => since,
             };
-            let latest_text = if since > 0 {
-                self.get_row("chLatestFrom", vec![channel["id"].clone(), json!(since)])?
-                .and_then(|row| row["latest_json"].as_str().map(str::to_string))
-            } else {
-                row["latest_json"].as_str().map(str::to_string)
-            };
-            let latest = match latest_text.as_deref().filter(|text| !text.is_empty()) {
-                Some(text) => {
-                    let value: Value = serde_json::from_str(text).map_err(|error| failure(error.to_string()))?;
-                    if !is_channel_message(&value) {
-                        return Err(failure("Invalid stored channel message."));
-                    }
-                    Some(value)
-                }
+            let id = channel["id"].as_str().unwrap_or_default().to_string();
+            let latest = if since > 0 { self.get_row("chLatestFrom", vec![json!(id), json!(since)])? } else { Some(row) };
+            let latest = match latest.filter(|row| row["latest_json"].as_str().is_some_and(|text| !text.is_empty())) {
+                Some(row) => shown_message(&id, &row, "latest_json")?,
                 None => None,
             };
-            let id = channel["id"].as_str().unwrap_or_default().to_string();
             let counts = self.get_row("chTaskCounts", vec![json!(id)])?;
             let number = |value: Option<&Value>| value.and_then(Value::as_f64).unwrap_or(0.0);
             let mut unread_args = vec![

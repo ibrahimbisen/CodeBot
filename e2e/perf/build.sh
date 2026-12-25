@@ -2,7 +2,8 @@
 # Builds what the RAM measurement needs. Run it through ~/Developer/heavy-lock.sh (one lock wait).
 # 1. Electron production bundle (electron-vite build, no packaging) into out-perf-app/.
 # 2. Tauri shell web bundle into .codebot-build/perf/tauri-web-dist (the tracked web/dist stays untouched).
-# 3. One release cargo build: the Tauri shell (custom-protocol, as `cargo tauri build` does) and the sidecars of app B.
+# 3. One release cargo build: the Tauri shell (custom-protocol, as `cargo tauri build` does, and test-mode, because a
+#    release has no test mode) and the sidecars of app B.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 PERF=$REPO/.codebot-build/perf
@@ -27,7 +28,7 @@ fi
 step "cargo build --release (tauri shell)"
 start=$(date +%s)
 TAURI_CONFIG="{\"build\":{\"frontendDist\":\"$PERF/tauri-web-dist\"}}" \
-  cargo build --release --offline -p codebot-tauri-shell --features tauri/custom-protocol
+  cargo build --release --offline -p codebot-tauri-shell --features tauri/custom-protocol,test-mode
 step "cargo build --release (sidecars of app B)"
 cargo build --release --offline -p codebot-core --bin codebot-core -p codebot-db --bin codebot-db-host --bin codebot-main-db \
   -p codebot-providers --bin provider-host -p codebot-browser --bin codebot-browser-host

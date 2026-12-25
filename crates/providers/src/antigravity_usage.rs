@@ -93,7 +93,7 @@ impl AntigravityAccount {
     }
 
     fn call(&self, token: &str, endpoint: &str, method: &str, body: &Value, timeout: Duration) -> Option<Value> {
-        let test = local_test_url(std::env::var(TEST_CODE_ASSIST_URL).ok());
+        let test = cfg!(debug_assertions).then(|| local_test_url(std::env::var(TEST_CODE_ASSIST_URL).ok())).flatten();
         let url = format!("{}:{method}", test.as_deref().unwrap_or(endpoint));
         let reply = self.http.post(&url, token, &user_agent(), body, timeout).ok()?;
         if !(200..300).contains(&reply.status) {

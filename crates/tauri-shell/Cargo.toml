@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [features]
 updater = ["dep:tauri-plugin-updater"]
+# The test mode in a build with the release profile, for measurements (`codebot_os::test_mode`). Never in a release.
+test-mode = ["codebot-os/test-mode"]
 
 [lints]
 workspace = true

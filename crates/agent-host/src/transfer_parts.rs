@@ -172,7 +172,7 @@ fn thread_messages(host: &AgentHost, thread_id: &str) -> AgentResult<Vec<Value>>
         .into_iter()
         .flatten()
         .filter_map(|row| row.get("message_json").and_then(Value::as_str))
-        .filter_map(|text| serde_json::from_str(text).ok())
+        .filter_map(|text| crate::files::js_json_parse(text).ok())
         .collect())
 }
 

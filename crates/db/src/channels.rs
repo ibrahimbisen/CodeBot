@@ -45,6 +45,12 @@ fn statement(op: &str, filter: &str, argc: usize) -> Option<(Mode, String)> {
              thread.member_b_id,
              thread.updated_at,
              message.message_json,
+             message.message_id,
+             message.sender_member_id,
+             message.recipient_member_id,
+             message.text,
+             message.created_at,
+             message.last_event_sequence,
              (
                SELECT COUNT(*)
                FROM projection_direct_messages unread
@@ -60,12 +66,12 @@ fn statement(op: &str, filter: &str, argc: usize) -> Option<(Mode, String)> {
            WHERE thread.member_a_id = ? OR thread.member_b_id = ?
            ORDER BY thread.updated_at DESC, thread.last_event_sequence DESC".into()),
         "dmThread" => (Mode::Get, "SELECT last_event_sequence FROM projection_direct_threads WHERE thread_id = ? AND (member_a_id = ? OR member_b_id = ?)".into()),
-        "dmMessages" => (Mode::All, "SELECT message_json FROM projection_direct_messages WHERE thread_id = ? ORDER BY last_event_sequence, message_id".into()),
-        "dmPageLatest" => (Mode::All, "SELECT message_json, last_event_sequence FROM projection_direct_messages WHERE thread_id = ? ORDER BY last_event_sequence DESC, message_id DESC LIMIT ?".into()),
-        "dmPageBefore" => (Mode::All, "SELECT message_json, last_event_sequence FROM projection_direct_messages WHERE thread_id = ? AND last_event_sequence < ? ORDER BY last_event_sequence DESC, message_id DESC LIMIT ?".into()),
+        "dmMessages" => (Mode::All, "SELECT * FROM projection_direct_messages WHERE thread_id = ? ORDER BY last_event_sequence, message_id".into()),
+        "dmPageLatest" => (Mode::All, "SELECT * FROM projection_direct_messages WHERE thread_id = ? ORDER BY last_event_sequence DESC, message_id DESC LIMIT ?".into()),
+        "dmPageBefore" => (Mode::All, "SELECT * FROM projection_direct_messages WHERE thread_id = ? AND last_event_sequence < ? ORDER BY last_event_sequence DESC, message_id DESC LIMIT ?".into()),
         "dmAnchor" => (Mode::Get, "SELECT last_event_sequence FROM projection_direct_messages WHERE thread_id = ? AND message_id = ?".into()),
-        "dmPageOlder" => (Mode::All, "SELECT message_json, last_event_sequence FROM projection_direct_messages WHERE thread_id = ? AND last_event_sequence <= ? ORDER BY last_event_sequence DESC, message_id DESC LIMIT ?".into()),
-        "dmPageNewer" => (Mode::All, "SELECT message_json, last_event_sequence FROM projection_direct_messages WHERE thread_id = ? AND last_event_sequence > ? ORDER BY last_event_sequence, message_id LIMIT ?".into()),
+        "dmPageOlder" => (Mode::All, "SELECT * FROM projection_direct_messages WHERE thread_id = ? AND last_event_sequence <= ? ORDER BY last_event_sequence DESC, message_id DESC LIMIT ?".into()),
+        "dmPageNewer" => (Mode::All, "SELECT * FROM projection_direct_messages WHERE thread_id = ? AND last_event_sequence > ? ORDER BY last_event_sequence, message_id LIMIT ?".into()),
         "dmOlder" => (Mode::Get, "SELECT COUNT(*) AS older_count,
                    (SELECT created_at FROM projection_direct_messages WHERE thread_id = ?
                     ORDER BY last_event_sequence LIMIT 1) AS oldest_at

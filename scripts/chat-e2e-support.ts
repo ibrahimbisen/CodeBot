@@ -53,7 +53,23 @@ const KEPT_VARIABLES = [
   ...["PROGRAMFILES(X86)", "CODEBOT_SHELL_TEST_SHOW"],
 ];
 
-function systemEnvironment(folders: SessionFolders): NodeJS.ProcessEnv {
+const SCREEN = `Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+$screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+$picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+[System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+$picture.Save($env:PICTURE)`;
+
+/** A picture of the whole screen of a test machine, for the reader of the test. */
+export function screenPicture(file: string): void {
+  const taken = WINDOWS
+    ? spawnSync("powershell", ["-NoProfile", "-Command", SCREEN], { env: { ...process.env, PICTURE: file } })
+    : process.platform === "darwin"
+      ? spawnSync("screencapture", ["-x", file])
+      : spawnSync("import", ["-window", "root", file]);
+  if (taken.status !== 0) say(`no picture ${basename(file)}: ${String(taken.error ?? taken.stderr).slice(0, 200)}`);
+}
+
+export function systemEnvironment(folders: SessionFolders): NodeJS.ProcessEnv {
   const kept = KEPT_VARIABLES.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]]));
   const environment: NodeJS.ProcessEnv = { ...Object.fromEntries(kept), HOME: folders.home };
   if (!WINDOWS) return { ...environment, PATH: `${folders.bin}:/usr/bin:/bin:/usr/sbin:/sbin` };

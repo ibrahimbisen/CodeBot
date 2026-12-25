@@ -550,6 +550,7 @@ else
   grep -qsF "\\\"version\\\":\\\"$version\\\"" "$APP_TARGET"/aarch64-apple-darwin/release/.fingerprint/codebot-tauri-shell-*/run-build-script-*.json \
     && ok "the program was compiled as version $version" || bad "the program was compiled as another version (stale build cache)"
   grep -aq "The updater is on." "$exe" && ok "updater compiled in (\"The updater is on.\")" || bad "updater not compiled in"
+  test_mode="$(bash "$APP_SRC/scripts/release/check-no-test-mode.sh" "$exe" 2>&1)" && ok "no part of the test mode in the program" || bad "$test_mode"
   # The voice libraries must carry the app's team signature, and the app's own voice host must load them: the speech
   # detector of the bundled runtime then hears no speech in one second of silence (a load failure answers true).
   voice_rt="$APP/Contents/Resources/voice/runtime"
