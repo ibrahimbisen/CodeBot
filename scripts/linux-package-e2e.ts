@@ -29,8 +29,30 @@ const PROBE = `#!/bin/bash
 mv "$1.part" "$1"
 `;
 
+const MEDIA = [
+  { name: "tone.mp3", kind: "audio", type: "audio/mpeg" },
+  { name: "tone.ogg", kind: "audio", type: "audio/ogg" },
+  { name: "silence.flac", kind: "audio", type: "audio/flac" },
+  { name: "clip.webm", kind: "video", type: "video/webm" },
+];
+const PLAY = `async ({ kind, type, bytes }) => {
+  const data = Uint8Array.from(atob(bytes), (sign) => sign.charCodeAt(0));
+  const player = document.createElement(kind);
+  let problem = "";
+  player.onerror = () => { problem = player.error?.message || "error " + player.error?.code; };
+  player.muted = true;
+  player.src = URL.createObjectURL(new Blob([data], { type }));
+  document.body.append(player);
+  const start = performance.now();
+  player.play().catch((error) => { problem ||= error.name; });
+  while (!problem && !(player.currentTime > 0.2) && performance.now() - start < 20_000) await new Promise((done) => setTimeout(done, 20));
+  const found = { problem, time: player.currentTime, length: player.duration, width: player.videoWidth ?? 0, ms: Math.round(performance.now() - start) };
+  player.remove();
+  return found;
+}`;
+
 const checks = new Checks();
-const runDir = await mkdtemp(join(process.env.CODEBOT_E2E_RUN_ROOT ?? tmpdir(), "appimage-programs-"));
+const runDir = await mkdtemp(join(process.env.CODEBOT_E2E_RUN_ROOT ?? tmpdir(), "linux-package-"));
 const root = join(runDir, "owner");
 const launches = join(root, "launches");
 const probe = join(root, "probe.sh");
@@ -96,13 +118,21 @@ try {
     checkProgram("an agent", agentFile);
   });
 
+  for (const { name, kind, type } of MEDIA) {
+    const bytes = readFileSync(join(import.meta.dirname, "fixtures", "media", name)).toString("base64");
+    const found = await call<{ time: number; length: number; width: number; ms: number }>(PLAY, { kind, type, bytes });
+    say(`${name}: ${JSON.stringify(found)}`);
+    const plays = found.time > 0.2 && found.length > 0.9 && (kind === "audio" || found.width === 32);
+    checks.add(`the app plays ${name}`, plays, found);
+  }
+
   const reached = readdirSync(launches).flatMap((name) =>
     [...variables(join(launches, name))].filter(
       ([key, value]) => NOT_FOR_ANY_PROGRAM.includes(key) && inAppImage(value),
     ),
   );
   checks.add("no started program gets the libraries and the Python of the AppImage", reached.length === 0, reached);
-  passed = await checks.writeReport("appimage-programs");
+  passed = await checks.writeReport("linux-package");
 } catch (error) {
   say(`ERROR ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
 } finally {
