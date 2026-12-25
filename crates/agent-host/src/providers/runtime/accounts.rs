@@ -801,7 +801,7 @@ impl ProviderRuntime {
         let in_use = match &used {
             Some(used) if !used.waiting.is_empty() => Some(used.account.clone()),
             _ if pooled && !shared.as_ref().is_some_and(|account| self.account_needs_cost_consent(provider, account)) => {
-                self.pool_in_use(provider)
+                self.pool_in_use(provider).or_else(|| self.first_of_pool(provider, store.as_ref()))
             }
             _ if agents.is_empty() => Some(used.as_ref().map_or_else(|| DEFAULT_ACCOUNT.to_string(), |used| used.account.clone())),
             _ => shared,
@@ -822,6 +822,17 @@ impl ProviderRuntime {
             "moved": used.as_ref().map_or(0, |used| used.moved),
             "fixed": used.as_ref().map_or(0, |used| used.fixed),
         }))
+    }
+
+    fn first_of_pool(&self, provider: &str, store: &AccountStore) -> Option<String> {
+        let pool = store.pool(provider)?;
+        let left_out = self.not_in_pool(provider, &pool);
+        store
+            .pool_order(provider)
+            .order
+            .into_iter()
+            .chain(self.computer_accounts(provider))
+            .find(|id| !left_out.contains(id))
     }
 
     /// The accounts that the pool may use one after another: the computer's own sign-in (`default`), then the added

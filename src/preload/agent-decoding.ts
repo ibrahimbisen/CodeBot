@@ -38,6 +38,7 @@ import {
   isProviderAccountId,
   isProviderAccountPool,
   isProviderAccountStatus,
+  isProviderAccountUse,
   isRoutine,
   isRoutineCalendar,
   isRoutineFeed,
@@ -167,13 +168,23 @@ export function decodeHostProviderAccountsFromMain(value: unknown): HostProvider
       throw invalid();
     return { agentId: row.agentId, accountId: row.accountId };
   });
-  if (value.pools === undefined) return { providers, agents };
+  const uses =
+    value.uses === undefined
+      ? {}
+      : {
+          uses: (Array.isArray(value.uses) ? value.uses : [null]).map((row: unknown) => {
+            if (!isDynamicRecord(row) || !isAgentProvider(row.provider) || !isProviderAccountUse(row.use))
+              throw invalid();
+            return { provider: row.provider, use: row.use };
+          }),
+        };
+  if (value.pools === undefined) return { providers, agents, ...uses };
   if (!Array.isArray(value.pools)) throw invalid();
   const pools = value.pools.map((row: unknown) => {
     if (!isDynamicRecord(row) || !isAgentProvider(row.provider) || !isProviderAccountPool(row.pool)) throw invalid();
     return { provider: row.provider, pool: row.pool };
   });
-  return { providers, pools, agents };
+  return { providers, pools, agents, ...uses };
 }
 
 export function decodeAgentModels(value: unknown): ClientAgentModelOption[] {
