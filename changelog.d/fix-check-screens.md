@@ -220,3 +220,9 @@
 - The menu of the settings always shows the page that is open. Before, it could be hidden at the edge.
 - A settings page no longer moves down by itself when it opens in a small window.
 - In the light look, you see which page is open in the left bar and which view is on in the Library.
+- The web app on a phone shows the names in the Vault, all choices for the notifications, the complete titles in the
+  settings and the Marketplace, and the path and the names of the folders in the Library. Before, they were cut or lay
+  over each other.
+- In the settings of the web app, the scenes for "Backdrop" stand next to each other. Before, they were one tall column.
+- In a narrow list of files, the name of the chat becomes shorter first, so that the agent and the date stay complete.
+- In a narrow chat, the lines about ended requests and about a chat that could not be made shorter are complete.

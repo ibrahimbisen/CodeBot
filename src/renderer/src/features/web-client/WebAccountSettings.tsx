@@ -291,10 +291,8 @@ export default function WebAccountSettings(props: WebAccountSettingsProps) {
                 <ItemContent>
                   <ItemTitle>{t("settings.chatBackdrop.title")}</ItemTitle>
                   <ItemDescription>{t("settings.chatBackdrop.description")}</ItemDescription>
-                </ItemContent>
-                <ItemActions>
                   <ChatBackdropSetting {...(modalElement ? { mount: modalElement } : {})} />
-                </ItemActions>
+                </ItemContent>
               </Item>
               <MotionSwitches />
             </ItemGroup>
