@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Checks } from "./account-e2e-support";
-import { say, sleep, until } from "./chat-e2e-support";
+import { endApp, say, sleep, until } from "./chat-e2e-support";
 import { type AppHandle, World, waitForTurn } from "./server-connection-e2e/world";
 
 const REPLY = "E2E claude reply:";
@@ -29,6 +29,10 @@ interface Use {
   waiting: string[];
   moved: number;
 }
+interface Step {
+  selector: string;
+  label: string;
+}
 interface Provider {
   id: string;
   accounts?: Array<{ id: string; state: string }>;
@@ -43,7 +47,7 @@ let passed = false;
 try {
   await world.start();
   await world.startHost();
-  const host = world.host;
+  let host = world.host;
   const file = (name: string) => join(host.dir, `claude.jsonl${name}`);
   const entries = <Entry>(name: string): Entry[] =>
     existsSync(file(name))
@@ -56,10 +60,10 @@ try {
   writeFileSync(file(".limits"), "{}");
 
   const read = (agent: string) => host.call<Chat>(`async (id) => window.codebot.agent.readConversation(id)`, agent);
-  const send = (agent: string, text: string) =>
+  const send = (agent: string, text: string, busyMessageMode: "queue" | "steer" = "steer") =>
     host.call(
       `async (input) => { await window.codebot.agent.sendMessage({ ...input, clientMessageId: crypto.randomUUID() }); }`,
-      { agentId: agent, text },
+      { agentId: agent, text, busyMessageMode },
     );
   async function answer(agent: string, text: string): Promise<Prompt> {
     await until(
@@ -177,12 +181,17 @@ try {
   const helper = entries<Line>("").findLast((line) => line.helper && line.title === "Count the boats")?.helper;
   if (!helper) throw new Error("No subagent started.");
 
-  await send(worker, "[claude slow] paint the fence");
-  await until(
-    "the long turn runs",
-    async () => prompts().some((prompt) => prompt.prompt.includes("paint the fence")),
-    Boolean,
-  );
+  async function startTurn(agent: string, turn: string, text: string): Promise<void> {
+    await send(agent, `[claude hold ${turn}] ${text}`);
+    await until(
+      `the turn "${text}" runs`,
+      () => read(agent),
+      (chat) => chat.activeTurnId !== null && chat.messages.some((message) => message.text.includes(text)),
+    );
+  }
+  const endTurn = (turn: string) => writeFileSync(file(`.finish-${turn}`), "");
+
+  await startTurn(worker, "fence", "paint the fence");
   const pressed = await pressInPopup(host, null, "host");
   checks.add("the button of the pop-up names the account", pressed.startsWith("Use the account "), pressed);
   const during = await until(
@@ -192,10 +201,16 @@ try {
   );
   checks.add("the idle agent changes at once", (await accountOf(idle)) === added);
   checks.add("the agent with background work waits", (await accountOf(keeper)) === "default");
-  checks.add("the status names the agents that wait", Boolean(during?.accountUse?.waiting.includes("Keeper")), during);
+  checks.add("the working agent waits", (await accountOf(worker)) === "default");
+  checks.add(
+    "the status names the agents that wait",
+    during?.accountUse?.waiting.toSorted().join() === "Keeper,Worker",
+    during,
+  );
   checks.add("three agents move", during?.accountUse?.moved === 3, during);
 
   checks.add("the idle agent: next message on the new account", onAdded(await ask(idle, "where are you")));
+  endTurn("fence");
   const painted = await answer(worker, "paint the fence");
   checks.add("the running turn stays on the old account", !onAdded(painted), painted.configDir);
   await until(
@@ -224,6 +239,118 @@ try {
   const after = await claude();
   checks.add("nothing waits any more", after?.accountUse?.waiting.length === 0, after);
   await picture(host, "host-done");
+
+  const choose = (account: string) =>
+    host.call(`async (input) => { await window.codebot.useProviderAccount(input); }`, {
+      provider: "claude",
+      accountId: account,
+    });
+  const waiting = async () => (await claude())?.accountUse?.waiting.toSorted() ?? [];
+  const settled = (what: string, account: string) =>
+    until(
+      what,
+      () => claude(),
+      (row) => row?.accountUse?.waiting.length === 0 && row.accountUse.inUse === account,
+      60_000,
+    );
+  await startTurn(worker, "door", "paint the door");
+  await send(worker, "then paint the window", "queue");
+  await choose("default");
+  checks.add("an agent with a queue waits for the end of its turn", (await waiting()).join() === "Worker");
+  endTurn("door");
+  const queued = await answer(worker, "then paint the window");
+  checks.add("a message from the queue runs on the chosen account", !onAdded(queued), queued.configDir);
+  await settled("the agent with a queue changes", "default");
+
+  await startTurn(worker, "roof", "paint the roof");
+  await choose(added);
+  checks.add("an agent in a long turn waits", (await waiting()).join() === "Worker", await waiting());
+  const running = await read(worker);
+  await host.call(`async (input) => { await window.codebot.agent.interrupt(input); }`, {
+    agentId: worker,
+    turnId: running.activeTurnId,
+  });
+  await settled("the stopped agent changes", added);
+  checks.add("a stopped agent changes", (await accountOf(worker)) === added);
+  checks.add("after the stop: next message on the chosen account", onAdded(await ask(worker, "leave the roof")));
+
+  const leaver = await agentWith("Leaver");
+  checks.add("a new agent starts on the account in use", (await accountOf(leaver)) === added);
+  await ask(leaver, "[claude helper Count the gulls] start this work");
+  await choose("default");
+  checks.add("an agent with a subagent waits", (await waiting()).join() === "Leaver", await waiting());
+  await host.call(`async (id) => { await window.codebot.agent.deleteAgent(id); }`, leaver);
+  const left = await settled("nobody waits for a deleted agent", "default");
+  checks.add("after the deletion the account stays", left?.accountUse?.inUse === "default", left);
+
+  for (const [end, account, turn, work] of [
+    ["an orderly end", added, "gate", "Count the crabs"],
+    ["a crash", "default", "shed", "Count the whales"],
+  ] as const) {
+    await startTurn(worker, turn, `paint the ${turn}`);
+    await ask(keeper, `[claude helper ${work}] start this work`);
+    await choose(account);
+    checks.add(`before ${end}: two agents wait`, (await waiting()).join() === "Keeper,Worker", await waiting());
+    const gone = new Promise((done) => host.child.once("exit", done));
+    endApp(host.child, end === "a crash");
+    await gone;
+    host = await world.startHostApp();
+    await settled(`the waiting agents change after ${end}`, account);
+    checks.add(
+      `after ${end}: all agents are on the chosen account`,
+      (await Promise.all([idle, worker, keeper].map(accountOf))).every((used) => used === account),
+    );
+    for (const [name, agent] of [
+      ["Worker", worker],
+      ["Keeper", keeper],
+    ] as const) {
+      const asked = await ask(agent, `${name} is back after ${end}`);
+      checks.add(
+        `after ${end}: the next message of ${name} runs on the chosen account`,
+        onAdded(asked) === (account === added),
+        asked.configDir,
+      );
+    }
+    checks.add(`after ${end}: nothing waits`, (await waiting()).length === 0, await claude());
+  }
+
+  await host.call(
+    `async (steps) => {
+      for (const { selector, label } of steps) {
+        const end = Date.now() + 20000;
+        for (;;) {
+          const found = [...document.querySelectorAll(selector)].find(
+            (element) => element.checkVisibility() && (element.getAttribute("aria-label") || element.innerText.trim()).startsWith(label),
+          );
+          if (found) { found.click(); break; }
+          if (Date.now() > end) throw new Error("Not on the page: " + selector + " " + label);
+          await new Promise((done) => setTimeout(done, 200));
+        }
+        await new Promise((done) => setTimeout(done, 700));
+      }
+    }`,
+    [
+      { selector: ".window-rail-end .window-rail-button", label: "Settings" },
+      { selector: ".settings-page-switch", label: "" },
+      { selector: '.settings-modal-nav-item[role="tab"]', label: "Providers" },
+      { selector: ".integrations-hub-hitarea", label: "Open Claude" },
+    ] satisfies Step[],
+  );
+  const inSettings = await until(
+    "Settings offers the account",
+    () =>
+      host.call<string[]>(
+        `async () => [...document.querySelectorAll(".provider-settings-account .account-use-button")].map((button) => button.getAttribute("aria-label"))`,
+      ),
+    (names) => names.length > 0,
+  );
+  checks.add("Settings has the button on the other account only", inSettings.length === 1, inSettings);
+  await picture(host, "settings-before");
+  await host.call(`async () => { document.querySelector(".provider-settings-account .account-use-button").click(); }`);
+  await settled("the button in Settings moves the agents", added);
+  await sleep(1_000);
+  await picture(host, "settings-after");
+  checks.add("pressed in Settings: next message on the new account", onAdded(await ask(idle, "pressed in Settings")));
 
   const client = await world.startClientApp();
   await world.signInApp(client, world.owner, false);

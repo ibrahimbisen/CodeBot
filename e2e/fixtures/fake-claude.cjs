@@ -487,6 +487,8 @@ function sendInit() {
 
 const SLOW_TURN_MS = 6_000;
 const LONG_TURN_MS = 600_000;
+const HELD_TURN = /\[claude hold ([\w-]+)\]/u;
+const CURRENT_MESSAGE = "--- current message ---";
 
 const ASSIGNMENT_AGAIN = "Current assignment, again:";
 
@@ -807,6 +809,19 @@ function turn(message) {
       },
     });
     log({ asked: requestId });
+    return;
+  }
+  const held = HELD_TURN.exec(asked.slice(asked.lastIndexOf(CURRENT_MESSAGE) + 1))?.[1];
+  if (held) {
+    sendInit();
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (!fs.existsSync(`${LOG}.finish-${held}`)) return;
+      clearInterval(timer);
+      waitingTurn = null;
+      answerTurn(message);
+    }, 100);
+    waitingTurn = { timer, started };
     return;
   }
   const long = asked.includes("[claude long]");
