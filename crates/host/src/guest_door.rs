@@ -293,11 +293,19 @@ impl GuestGate {
     async fn agent_picture(&self, request: &RouteRequest<'_>, channel: &Value, caller: &Caller, since: i64, may_ask: bool) -> Result<RouteAnswer, HttpError> {
         let none = || HttpError::new(404, text("error.team.avatarNotFound"));
         let id = path_identifier(agent_of_picture(request.path).unwrap_or_default(), "agentId")?;
-        if !self.known_agents(channel, caller, since, may_ask).await.contains(&id) {
+        // The agents that people of this chat brought are part of what a guest sees here.
+        let visiting = id.starts_with("visiting:");
+        if !visiting && !self.known_agents(channel, caller, since, may_ask).await.contains(&id) {
             return Err(none());
         }
         let wanted = request.query.iter().find(|(key, _)| key == "v").map(|(_, value)| value.as_str());
-        let file = self.chats.resolve_avatar(id).await.ok_or_else(none)?;
+        let file = if visiting {
+            let asked = json!({ "agentId": id, "channelId": self.channel_id });
+            Some(self.chats.channels("visiting-picture", asked, caller).await.map_err(http)?).filter(Value::is_object)
+        } else {
+            self.chats.resolve_avatar(id).await
+        };
+        let file = file.ok_or_else(none)?;
         if file.get("version").and_then(Value::as_str) != wanted {
             return Err(none());
         }

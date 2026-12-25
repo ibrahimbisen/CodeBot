@@ -25,6 +25,10 @@ const LOOK = {
   avatarColor: string(7),
 };
 
+const SHOWN_LOOK = { ...LOOK, avatarUrl: string(2_048) };
+/** The base64 of the largest agent picture (512 KB). */
+const PICTURE = fields({ version: identifier, mimeType: string(40), data: string(699_052) });
+
 export const VISITING_AGENTS_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   [
     VISITING_AGENTS_ROUTES.channel,
@@ -43,6 +47,7 @@ export const VISITING_AGENTS_CODECS: ReadonlyMap<string, OptionalRouteCodec> = n
           askId: identifier,
           text: string(8_000),
           ...LOOK,
+          picture: nullable(PICTURE),
         },
       ),
       fields(
@@ -60,7 +65,7 @@ export const VISITING_AGENTS_CODECS: ReadonlyMap<string, OptionalRouteCodec> = n
                 state: oneOf(...VISITING_AGENT_STATES),
                 waiting: count,
               },
-              LOOK,
+              SHOWN_LOOK,
             ),
             VISITING_AGENTS_LIMIT,
           ),
@@ -68,6 +73,7 @@ export const VISITING_AGENTS_CODECS: ReadonlyMap<string, OptionalRouteCodec> = n
         {
           former: list(fields({ agentId: identifier }, LOOK), 32),
           agentId: identifier,
+          pictures: boolean,
           ask: fields({
             askId: identifier,
             question: string(8_000),

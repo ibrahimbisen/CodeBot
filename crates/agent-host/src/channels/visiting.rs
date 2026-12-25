@@ -3,8 +3,11 @@ use super::invites::{field, write_file};
 use super::people::{self, Access};
 use super::store::store;
 use super::writes::ChannelChange;
+use crate::contracts::{AVATAR_STORED_BYTES, avatar_file_extension, is_uuid_v4, is_valid_avatar_image};
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
+use crate::store::agent::avatar_url;
+use base64::Engine;
 use crate::texts::{Param, text_with};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -44,7 +47,31 @@ struct Agent {
     owner_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     look: Option<Look>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    picture: Option<Picture>,
 }
+
+/// The own picture of a visiting agent, as the computer of the chat keeps it. The version is that of the owner's
+/// computer, so that the owner knows whether this computer has the newest one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Picture {
+    version: String,
+    mime_type: String,
+}
+
+/// The picture as the owner's computer sends it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentPicture {
+    pub version: String,
+    pub mime_type: String,
+    pub data: String,
+}
+
+const PICTURES: &str = "codebot-visiting-pictures";
+/// The base64 of the largest picture that an agent can have.
+const PICTURE_TEXT_LIMIT: usize = AVATAR_STORED_BYTES.div_ceil(3) * 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,9 +152,10 @@ pub struct VisitingState {
 pub enum Action {
     List,
     Trust { member_id: String, may_bring: bool },
-    Add { name: String, look: Option<Look> },
+    Add { name: String, look: Option<Look>, picture: Option<SentPicture> },
     Remove { agent_id: String },
-    Work { agent_id: String, status: String, look: Option<Look> },
+    /// `picture`: `None` leaves it, `Some(None)` takes it away.
+    Work { agent_id: String, status: String, look: Option<Look>, picture: Option<Option<SentPicture>> },
     Answer { agent_id: String, ask_id: String, text: Option<String> },
 }
 
@@ -136,18 +164,24 @@ impl Action {
         match self {
             Action::List => json!({ "channelId": channel_id, "action": "list" }),
             Action::Trust { member_id, may_bring } => json!({ "channelId": channel_id, "action": "trust", "memberId": member_id, "mayBring": may_bring }),
-            Action::Add { name, look } => {
+            Action::Add { name, look, picture } => {
                 let mut value = json!({ "channelId": channel_id, "action": "add", "name": name });
                 if let Some(look) = look {
                     look.put(&mut value);
                 }
+                if let Some(picture) = picture {
+                    value["picture"] = json!(picture);
+                }
                 value
             }
             Action::Remove { agent_id } => json!({ "channelId": channel_id, "action": "remove", "agentId": agent_id }),
-            Action::Work { agent_id, status, look } => {
+            Action::Work { agent_id, status, look, picture } => {
                 let mut value = json!({ "channelId": channel_id, "action": "work", "agentId": agent_id, "status": status });
                 if let Some(look) = look {
                     look.put(&mut value);
+                }
+                if let Some(picture) = picture {
+                    value["picture"] = json!(picture);
                 }
                 value
             }
@@ -167,6 +201,8 @@ pub fn parse(value: &Value) -> AgentResult<(String, Action)> {
     let object = value.as_object().ok_or_else(invalid)?;
     let id = |key: &str| object.get(key).filter(|value| super::contract::is_identifier(Some(value))).and_then(Value::as_str).map(str::to_string);
     let channel_id = id("channelId").ok_or_else(invalid)?;
+    // A picture that does not read is left out: the agent keeps its shape, and the rest of the request works.
+    let picture = || object.get("picture").and_then(|value| serde_json::from_value::<SentPicture>(value.clone()).ok());
     let action = match object.get("action").and_then(Value::as_str) {
         Some("list") => Action::List,
         Some("trust") => Action::Trust {
@@ -176,12 +212,18 @@ pub fn parse(value: &Value) -> AgentResult<(String, Action)> {
         Some("add") => Action::Add {
             name: object.get("name").and_then(Value::as_str).filter(|name| name.len() <= 800).ok_or_else(invalid)?.to_string(),
             look: Look::read(value),
+            picture: picture(),
         },
         Some("remove") => Action::Remove { agent_id: id("agentId").ok_or_else(invalid)? },
         Some("work") => Action::Work {
             agent_id: id("agentId").ok_or_else(invalid)?,
             status: object.get("status").and_then(Value::as_str).filter(|status| matches!(*status, "ready" | "limit" | "paused")).ok_or_else(invalid)?.to_string(),
             look: Look::read(value),
+            picture: match object.get("picture") {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(_) => picture().map(Some),
+            },
         },
         Some("answer") => Action::Answer {
             agent_id: id("agentId").ok_or_else(invalid)?,
@@ -324,9 +366,82 @@ fn shown_agents(host: &AgentHost, chat: &Chat) -> Vec<Value> {
             if let Some(look) = &agent.look {
                 look.put(&mut shown);
             }
+            if let Some(picture) = &agent.picture {
+                shown["avatarUrl"] = json!(avatar_url(&agent.agent_id, &picture.version, &picture.mime_type));
+            }
             shown
         })
         .collect()
+}
+
+fn picture_file(host: &AgentHost, agent_id: &str, picture: &Picture) -> PathBuf {
+    let name = agent_id.strip_prefix(ID_PREFIX).unwrap_or(agent_id);
+    host.user_data().join(PICTURES).join(format!("{name}-{}.{}", picture.version, avatar_file_extension(&picture.mime_type)))
+}
+
+/// Keeps the picture that the owner of a visiting agent sent, with the limits of every agent picture.
+fn keep_picture(host: &AgentHost, channel_id: &str, agent_id: &str, sent: Option<SentPicture>) -> AgentResult<()> {
+    let next = match sent {
+        None => None,
+        Some(sent) => {
+            if sent.data.len() > PICTURE_TEXT_LIMIT || !is_uuid_v4(&sent.version) {
+                return Ok(());
+            }
+            let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&sent.data) else { return Ok(()) };
+            if !is_valid_avatar_image(&sent.mime_type, &bytes) {
+                return Ok(());
+            }
+            Some((Picture { version: sent.version, mime_type: sent.mime_type }, bytes))
+        }
+    };
+    with_book(host, |book| {
+        let Some(agent) = book.get_mut(channel_id).and_then(|chat| chat.agents.iter_mut().find(|agent| agent.agent_id == agent_id)) else {
+            return Ok(());
+        };
+        if let Some((picture, bytes)) = &next {
+            let file = picture_file(host, agent_id, picture);
+            let folder = host.user_data().join(PICTURES);
+            std::fs::create_dir_all(folder)
+                .and_then(|()| std::fs::write(file, bytes))
+                .map_err(|error| AgentError::new(format!("The picture of an agent was not saved: {error}")))?;
+        }
+        let next = next.as_ref().map(|(picture, _)| picture.clone());
+        if let Some(old) = std::mem::replace(&mut agent.picture, next.clone())
+            && Some(&old) != next.as_ref()
+        {
+            let _ = std::fs::remove_file(picture_file(host, agent_id, &old));
+        }
+        Ok(())
+    })
+}
+
+/// The picture file of a visiting agent, only for a person of a chat that the agent is in. `channel_id` narrows it
+/// to one chat.
+pub async fn picture(host: &Arc<AgentHost>, actor: &Value, agent_id: &str, channel_id: Option<&str>) -> Option<Value> {
+    let viewer = viewer(host, actor).await;
+    let (chat_id, picture) = with_book(host, |book| {
+        Ok(book.iter().find_map(|(id, chat)| {
+            let agent = chat.agents.iter().find(|agent| agent.agent_id == agent_id)?;
+            Some((id.clone(), agent.picture.clone()?))
+        }))
+    })
+    .ok()
+    .flatten()?;
+    if channel_id.is_some_and(|wanted| wanted != chat_id) {
+        return None;
+    }
+    let channel = stored(host, &chat_id).await.ok().flatten()?;
+    if people::access(&channel, &viewer.id) == Access::Denied {
+        return None;
+    }
+    let path = picture_file(host, agent_id, &picture);
+    Some(json!({ "path": path.to_string_lossy(), "mimeType": picture.mime_type, "version": picture.version }))
+}
+
+/// [`picture`] for the person at this computer.
+pub async fn local_picture(host: &Arc<AgentHost>, agent_id: &str) -> Option<Value> {
+    let actor = crate::identity::chat_actor(host, None, false).await.ok()?;
+    picture(host, &actor, agent_id, None).await
 }
 
 fn former_looks(chat: &Chat) -> Vec<Value> {
@@ -377,6 +492,11 @@ fn drop_agents(host: &AgentHost, chat: &mut Chat, gone: impl Fn(&Agent) -> bool)
     chat.former.extend(left.filter_map(|agent| Some((agent.agent_id.clone(), agent.look.clone()?))));
     let extra = chat.former.len().saturating_sub(FORMER_LOOKS);
     chat.former.drain(..extra);
+    for agent in chat.agents.iter().filter(|agent| ids.contains(&agent.agent_id)) {
+        if let Some(picture) = &agent.picture {
+            let _ = std::fs::remove_file(picture_file(host, &agent.agent_id, picture));
+        }
+    }
     chat.agents.retain(|agent| !ids.contains(&agent.agent_id));
     chat.asks.retain(|ask| !ids.contains(&ask.agent_id));
     host.channels().visiting.live.lock().unwrap_or_else(PoisonError::into_inner).retain(|id, _| !ids.contains(id));
@@ -416,8 +536,11 @@ pub async fn act(host: &Arc<AgentHost>, actor: Value, channel_id: &str, action: 
                 Ok(())
             })?;
         }
-        Action::Add { name, look } => {
+        Action::Add { name, look, picture } => {
             let agent_id = add(host, &channel, &viewer.id, field(&actor, "name"), &name, look)?;
+            if let Some(picture) = picture {
+                keep_picture(host, channel_id, &agent_id, Some(picture))?;
+            }
             extra["agentId"] = json!(agent_id);
         }
         Action::Remove { agent_id } => with_book(host, |book| {
@@ -429,8 +552,11 @@ pub async fn act(host: &Arc<AgentHost>, actor: Value, channel_id: &str, action: 
             drop_agents(host, chat, |agent| agent.agent_id == agent_id);
             Ok(())
         })?,
-        Action::Work { agent_id, status, look } => {
+        Action::Work { agent_id, status, look, picture } => {
             if owns(host, channel_id, &agent_id, &viewer.id)? {
+                if let Some(picture) = picture {
+                    keep_picture(host, channel_id, &agent_id, picture)?;
+                }
                 if let Some(look) = look {
                     with_book(host, |book| {
                         if let Some(agent) = book.get_mut(channel_id).and_then(|chat| chat.agents.iter_mut().find(|agent| agent.agent_id == agent_id)) {
@@ -461,6 +587,7 @@ pub async fn act(host: &Arc<AgentHost>, actor: Value, channel_id: &str, action: 
             "trusted": if viewer.owner { chat.trusted.clone() } else { Vec::new() },
             "agents": shown_agents(host, chat),
             "former": former_looks(chat),
+            "pictures": true,
         }))
     })?;
     if let (Some(shown), Some(extra)) = (shown.as_object_mut(), extra.as_object()) {
@@ -502,7 +629,7 @@ fn add(host: &Arc<AgentHost>, channel: &Value, member_id: &str, member_name: &st
         if chat.agents.len() >= AGENTS_OF_CHAT || chat.agents.iter().filter(|agent| agent.owner_member_id == member_id).count() >= AGENTS_OF_PERSON {
             return Err(AgentError::text("error.chat.visitingLimit"));
         }
-        chat.agents.push(Agent { agent_id: agent_id.clone(), name: name.clone(), owner_member_id: member_id.to_string(), owner_name, look });
+        chat.agents.push(Agent { agent_id: agent_id.clone(), name: name.clone(), owner_member_id: member_id.to_string(), owner_name, look, picture: None });
         Ok(())
     })?;
     live(host, &agent_id, |live| {
