@@ -2266,7 +2266,7 @@ pub fn shell_backend(app: &tauri::AppHandle) -> Option<ShellBackend> {
         .map(str::to_owned);
     let built_in =
         option_env!("CODEBOT_UPDATER_PUBKEY").map(str::to_owned).or(config_key).filter(|key| !key.trim().is_empty());
-    let own_key = crate::shell::TEST_BUILD.then(|| std::env::var("CODEBOT_UPDATER_PUBKEY").ok()).flatten();
+    let own_key = if crate::shell::TEST_BUILD { std::env::var("CODEBOT_UPDATER_PUBKEY").ok() } else { None };
     let Some(pubkey) = own_key.filter(|key| !key.trim().is_empty()).or_else(|| built_in.clone()) else {
         tracing::warn!("The updater is off: this build has no update public key (plugins.updater.pubkey is empty).");
         return None;

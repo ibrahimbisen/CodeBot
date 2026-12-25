@@ -15,7 +15,8 @@ pub fn is_on(value: Option<&str>) -> bool {
     value.is_some_and(|value| ["1", "true", "on", "yes"].contains(&value.trim().to_ascii_lowercase().as_str()))
 }
 
-/// True in the test mode.
+/// True in the test mode. Always inlined: a release then drops what stands behind the question.
+#[inline(always)]
 pub fn on() -> bool {
     BUILT_IN && is_on(std::env::var(SWITCH).ok().as_deref())
 }

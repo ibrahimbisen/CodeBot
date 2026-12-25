@@ -166,6 +166,7 @@ pub fn begin_drop<R: Runtime>(app: &AppHandle<R>) -> bool {
 }
 
 /// Closes every window and waits until they are gone (a store in use cannot be removed), then removes the store.
+#[cfg_attr(not(any(debug_assertions, feature = "test-mode")), allow(dead_code))]
 pub async fn drop_store(app: &AppHandle) {
     let Some(store) = store(app) else { return };
     let started = Instant::now();

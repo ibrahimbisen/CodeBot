@@ -140,8 +140,8 @@ async fn dispatch(
     }
     let first = args.first().cloned().unwrap_or(Value::Null);
     match channel.as_str() {
-        "spike:ping" if shell::TEST_BUILD => return Ok(json!({ "pong": first })),
-        "spike:emit" if shell::TEST_BUILD => {
+        test if shell::TEST_BUILD && test == "spike:ping" => return Ok(json!({ "pong": first })),
+        test if shell::TEST_BUILD && test == "spike:emit" => {
             shell::emit_to_app_windows(&app, "spike:event", json!({ "hello": "from rust" }))
                 .map_err(|e| e.to_string())?;
             return Ok(Value::Null);
@@ -515,7 +515,8 @@ fn main() {
     // the system key store (the Keychain item "OpenBot Code Safe Storage"); the test mode and a development build
     // (`shell::uses_test_keys`) use the test keys of `CODEBOT_SAFE_STORAGE_TEST_PASSWORD` and never open a key store.
     if shell::uses_test_keys() {
-        codebot_core::channels::use_test_keys(std::env::var("CODEBOT_SAFE_STORAGE_TEST_PASSWORD").ok());
+        let password = if shell::TEST_BUILD { std::env::var("CODEBOT_SAFE_STORAGE_TEST_PASSWORD").ok() } else { None };
+        codebot_core::channels::use_test_keys(password);
     } else {
         codebot_core::channels::use_system_keys();
     }

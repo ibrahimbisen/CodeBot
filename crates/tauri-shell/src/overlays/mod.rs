@@ -97,7 +97,6 @@ pub const CHANNELS: &[&str] = &[
     "shell:overlays-state",
     "shell:overlays-context-menu",
     "shell:overlays-report",
-    "shell:overlays-test-eval",
     "shell:overlays-reclaim",
 ];
 
@@ -112,8 +111,11 @@ pub fn enabled_from(value: Option<&str>) -> bool {
     !value.is_some_and(|value| ["0", "false", "off", "no"].contains(&value.trim().to_ascii_lowercase().as_str()))
 }
 
+/// Runs a script in an overlay window (the screenshot run hovers the island with it). Only a test build knows it.
+const TEST_CHANNEL: &str = "shell:overlays-test-eval";
+
 pub fn handles(channel: &str) -> bool {
-    enabled() && CHANNELS.contains(&channel)
+    enabled() && (CHANNELS.contains(&channel) || (crate::shell::TEST_BUILD && channel == TEST_CHANNEL))
 }
 
 /// `dynamicIsland.available` (`app:get-info`, `app_info.rs`): the overlays are on and this system has a window kind
@@ -938,8 +940,7 @@ pub async fn call(app: &AppHandle, sender: &str, channel: &str, args: &[Value]) 
                 .await
                 .map(null)
         }
-        // Test mode only: runs a script in an overlay window (the screenshot run hovers the island with it).
-        "shell:overlays-test-eval" if crate::shell::TEST_BUILD => {
+        test if crate::shell::TEST_BUILD && test == TEST_CHANNEL => {
             if !crate::shell::test_mode() || !from_main {
                 return Err("The overlay test hook runs only in the shell's test mode.".into());
             }

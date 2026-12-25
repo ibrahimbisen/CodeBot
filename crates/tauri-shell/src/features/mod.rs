@@ -65,6 +65,7 @@ use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
 use crate::shell;
 
 /// `app.isPackaged`: a bundle of the Tauri CLI (its custom protocol), not `cargo run` or a test.
+#[inline(always)]
 pub fn packaged() -> bool {
     !tauri::is_dev()
 }

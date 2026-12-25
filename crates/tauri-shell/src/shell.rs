@@ -37,7 +37,8 @@ pub use codebot_os::test_mode::is_on as test_mode_from;
 /// event loop before it runs), and the `SPIKE_EVAL_FILE` script runs when the main page has finished loading, again
 /// after every later load (not after a fixed 8 s). The script must wait for the app state that it needs itself. With
 /// `CODEBOT_SHELL_TEST_RENDER=1` too, the windows render while nobody sees them, and the harness can take snapshots
-/// (`test_render`).
+/// (`test_render`). Always inlined: a release then drops what stands behind the question.
+#[inline(always)]
 pub fn test_mode() -> bool {
     static MODE: OnceLock<bool> = OnceLock::new();
     TEST_BUILD && *MODE.get_or_init(codebot_os::test_mode::on)
@@ -52,6 +53,7 @@ pub const DEV_SYSTEM_KEYCHAIN_ENV: &str = "CODEBOT_DEV_SYSTEM_KEYCHAIN";
 /// Storage" of the installed app): in the test mode, and in a development build unless `CODEBOT_DEV_SYSTEM_KEYCHAIN=1`.
 /// So a test or development run never shows a Keychain prompt and never reads or makes a real item. A packaged app
 /// outside the test mode always uses the system key store.
+#[inline(always)]
 pub fn uses_test_keys() -> bool {
     if !TEST_BUILD && crate::features::packaged() {
         return false;
