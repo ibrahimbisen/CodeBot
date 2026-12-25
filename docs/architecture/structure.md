@@ -96,8 +96,8 @@ run code in every way that a page knows. The tests that open the other pages (`j
 nothing (`stoppedByPageRule` in `chat-e2e-support.ts`).
 
 The three systems show the pages with three different web views, so a test on the Mac says nothing about Windows and
-Linux. The workflow `platform-app-tests.yml` builds the app of a branch on machines of GitHub and runs these tests and the
-checks of the test mode there. Somebody starts it by hand; it makes no release:
+Linux. The workflow `platform-app-tests.yml` builds the app of a branch on machines of GitHub and runs these tests and
+the checks of the test mode there. Somebody starts it by hand; it makes no release:
 `gh workflow run platform-app-tests.yml -R ibrahimbisen/CodeBot --ref <branch>`. What is different there:
 
 - Windows has other addresses: the pages are at `http://tauri.localhost`, and an address of the app such as
