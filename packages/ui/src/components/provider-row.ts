@@ -323,6 +323,12 @@ export const PROVIDER_ACTION_LABEL = {
   retry: "provider.aria.retry",
 } as const satisfies Record<ProviderAction, keyof AppMessages>;
 
+export function customEngineActionText(translate: AppTranslate, action: ProviderAction, name: string): string {
+  return action === "download"
+    ? translate("provider.aria.download", { name })
+    : translate(PROVIDER_ACTION_TEXT[action]);
+}
+
 export function freeModelsReady(option: ProviderPickerOption): boolean {
   if (!option.freeModels || option.state === "error" || option.state === "outdated") return false;
   return option.runtimeStatus?.phase === "ready";

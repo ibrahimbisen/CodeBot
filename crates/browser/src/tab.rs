@@ -123,6 +123,7 @@ pub enum BrowserEvent {
         session: String,
         input: String,
         multiple: bool,
+        folder: bool,
         accept: String,
     },
     Exited,
@@ -937,11 +938,11 @@ async fn report_file_chooser(cdp: Cdp, events: broadcast::Sender<BrowserEvent>, 
     let s = Some(session.as_str());
     let Ok(found) = cdp.send("DOM.resolveNode", json!({"backendNodeId": node}), s).await else { return };
     let Some(input) = found["object"]["objectId"].as_str().map(String::from) else { return };
-    let read = "function() { return { multiple: this.multiple, accept: this.accept }; }";
+    let read = "function() { return { multiple: this.multiple, folder: this.webkitdirectory === true, accept: this.accept }; }";
     let about = cdp.send("Runtime.callFunctionOn", json!({"objectId": input, "functionDeclaration": read, "returnByValue": true}), s).await.unwrap_or_default();
     let about = &about["result"]["value"];
-    let (multiple, accept) = (about["multiple"] == json!(true), about["accept"].as_str().unwrap_or("").to_string());
-    let _ = events.send(BrowserEvent::FileChooser { target_id, session, input, multiple, accept });
+    let (multiple, folder, accept) = (about["multiple"] == json!(true), about["folder"] == json!(true), about["accept"].as_str().unwrap_or("").to_string());
+    let _ = events.send(BrowserEvent::FileChooser { target_id, session, input, multiple, folder, accept });
 }
 
 async fn pump(

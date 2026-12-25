@@ -44,6 +44,7 @@ import {
   Eye,
   EyeOff,
   Field,
+  focusFirstField,
   Globe2,
   IconButton,
   Input,
@@ -906,7 +907,7 @@ function ItemMenu(props: {
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal mount={props.mount ?? document.body}>
         <DropdownMenu.Content>
-          <DropdownMenu.Item onSelect={() => props.onEdit()}>
+          <DropdownMenu.Item onSelectAfterClose={() => props.onEdit()}>
             <Pencil aria-hidden="true" />
             {t("common.edit")}
           </DropdownMenu.Item>
@@ -943,7 +944,7 @@ function ItemMenu(props: {
             )}
           </Show>
           <DropdownMenu.Separator />
-          <DropdownMenu.Item class="ui-action-menu-danger" onSelect={() => props.onDelete()}>
+          <DropdownMenu.Item class="ui-action-menu-danger" onSelectAfterClose={() => props.onDelete()}>
             <Trash2 aria-hidden="true" />
             {t("common.delete")}
           </DropdownMenu.Item>
@@ -970,7 +971,7 @@ function NewItemMenu(props: {
         <DropdownMenu.Content>
           <For each={props.kinds}>
             {(kind) => (
-              <DropdownMenu.Item onSelect={() => props.onNew(kind)}>
+              <DropdownMenu.Item onSelectAfterClose={() => props.onNew(kind)}>
                 <KindIcon kind={kind} />
                 {t(KIND_LABEL[kind])}
               </DropdownMenu.Item>
@@ -1448,7 +1449,7 @@ function ItemDialog(props: {
     <Dialog.Root open={true} onOpenChange={(open) => !open && !saving() && props.onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay class="ui-confirm-dialog-overlay">
-          <Dialog.Content as="section" class="ui-confirm-dialog vault-dialog">
+          <Dialog.Content as="section" class="ui-confirm-dialog vault-dialog" onOpenAutoFocus={focusFirstField}>
             <form
               class="vault-dialog-form"
               onSubmit={(event) => {

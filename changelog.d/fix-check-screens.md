@@ -226,6 +226,19 @@
 - In the settings of the web app, the scenes for "Backdrop" stand next to each other. Before, they were one tall column.
 - In a narrow list of files, the name of the chat becomes shorter first, so that the agent and the date stay complete.
 - In a narrow chat, the lines about ended requests and about a chat that could not be made shorter are complete.
+- "What's new" and the Help menu show the news up to this version. Before, the newest entry was version 0.79.0. The news
+  now come with each release.
+- A web page that asks for a folder gets a window for folders. Before, it got the window for files, and the page then
+  received nothing.
+- The download button of "Custom provider" says that it downloads OpenCode, and the page shows how far the download is.
+- The email fields of a customer in the CRM say when a text is no email address. An old text stays until you change it.
+- The windows for a new login, a custom provider, a voice server and other forms start in the first field. When a window
+  closes, the keyboard focus goes back to the button or menu that opened it.
+
+### Changed
+
+- A browser tab shows the icon of its site. Before, it showed the picture of the agent. The name of the agent shows when
+  you point at the tab. The tabs of another computer show the agent as before.
 
 ### Removed
 

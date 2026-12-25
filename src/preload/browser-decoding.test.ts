@@ -33,6 +33,7 @@ const tab = {
 
 const fullTab = {
   ...tab,
+  icon: "data:image/png;base64,iVBORw0KGgo=",
   environment: {
     viewport: { mode: "custom", width: 390, height: 844, deviceScaleFactor: 3, preset: "mobile" },
     colorScheme: "dark",
@@ -201,6 +202,7 @@ describe("browser decoders", () => {
       },
     ],
     ["browser tab with a text error count", decodeBrowserTab, { ...tab, diagnosticErrorCount: "2" }],
+    ["browser tab with an icon on another site", decodeBrowserTab, { ...tab, icon: "https://example.test/icon.png" }],
     ["browser tab with a text canGoBack", decodeBrowserTab, { ...tab, canGoBack: "true" }],
     ["browser tab with a numeric canGoForward", decodeBrowserTab, { ...tab, canGoForward: 1 }],
     [

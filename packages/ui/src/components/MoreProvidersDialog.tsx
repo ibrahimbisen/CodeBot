@@ -1,6 +1,6 @@
 import { ProviderLogo } from "@codebot/brand";
 import type { AgentProviderId } from "@codebot/contracts/ipc";
-import { Button, Dialog, IconButton, Input, SlidersHorizontal, X } from "@codebot/ui";
+import { Button, Dialog, focusFirstField, IconButton, Input, SlidersHorizontal, X } from "@codebot/ui";
 import { createSignal, For, Show } from "solid-js";
 import { useText } from "../text";
 
@@ -53,6 +53,7 @@ export function MoreProvidersDialog(props: MoreProvidersDialogProps) {
           <Dialog.Content
             as="section"
             class="custom-provider-dialog provider-more-dialog"
+            onOpenAutoFocus={focusFirstField}
             onCloseAutoFocus={(event) => props.onCloseAutoFocus?.(event)}
           >
             <header class="provider-more-header">

@@ -4,6 +4,8 @@ import type { WhatsNewNotes, WhatsNewRelease } from "@codebot/ui/features/update
 import { createSignal, Show } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { selectWhatsNewReleases } from "../src/features/updates/whats-new-history";
+import { loadWhatsNewReleases } from "../src/features/updates/whats-new-releases";
 
 const RELEASE_0_23: WhatsNewRelease = {
   version: "0.23.0",
@@ -138,6 +140,23 @@ export const LoadFailed: Story = { args: { notes: { status: "failed" } } };
 export const Narrow: Story = {
   args: SkippedVersions.args,
   globals: { viewport: "whatsNewNarrow" },
+};
+
+export const CurrentNews: Story = {
+  loaders: [async () => ({ releases: await loadWhatsNewReleases(AbortSignal.timeout(10_000)) })],
+  render: (props, { loaded }) => {
+    const releases: readonly WhatsNewRelease[] = loaded.releases;
+    const version = releases[0]?.version ?? "0.0.0";
+    const previous = releases[1]?.version ?? null;
+    return (
+      <WhatsNewDialog
+        {...props}
+        version={version}
+        previousVersion={previous}
+        notes={{ status: "ready", releases: selectWhatsNewReleases(releases, version, previous) }}
+      />
+    );
+  },
 };
 
 export const Playground: Story = {

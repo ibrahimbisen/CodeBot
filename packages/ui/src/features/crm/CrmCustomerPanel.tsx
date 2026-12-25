@@ -162,7 +162,7 @@ export function CrmCustomerPanel(props: { crm: CrmViewModel; customer: CrmCustom
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content>
-              <DropdownMenu.Item onSelect={() => setDeleting(true)}>
+              <DropdownMenu.Item onSelectAfterClose={() => setDeleting(true)}>
                 <Trash2 aria-hidden="true" />
                 {t("crm.customer.delete")}
               </DropdownMenu.Item>

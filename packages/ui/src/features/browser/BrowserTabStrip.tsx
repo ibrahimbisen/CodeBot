@@ -319,9 +319,15 @@ export function BrowserTabStrip(props: {
           {(tab) => {
             const title = () => tabTitle(tab());
             const profile = () => props.view.profileForTab?.(tab());
-            const titleWithProfile = () => {
+            const fullTitle = () => {
               const current = profile();
-              return current ? `${title()}\n${browserTabProfileLabel(t, current)}` : title();
+              return [
+                title(),
+                props.view.ownerForTab(tab())?.name,
+                current ? browserTabProfileLabel(t, current) : undefined,
+              ]
+                .filter(Boolean)
+                .join("\n");
             };
             const selected = () => activeId() === tab().id;
             const acting = () => props.view.controlForTab(tab())?.phase === "acting";
@@ -377,11 +383,11 @@ export function BrowserTabStrip(props: {
                             title: title(),
                             name: props.view.controllerForTab(tab())?.name ?? t("browser.tab.controllerFallback"),
                           })
-                        : titleWithProfile()
+                        : fullTitle()
                     }
                     aria-description={canClose() ? t("browser.tab.closeHint") : undefined}
                     aria-busy={tab().loading ? "true" : undefined}
-                    title={titleWithProfile()}
+                    title={fullTitle()}
                     onKeyDown={(event: KeyboardEvent) => {
                       if (event.key !== "Delete" || !canClose()) return;
                       event.preventDefault();

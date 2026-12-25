@@ -12,6 +12,7 @@ import {
   CircleCheck,
   Dialog,
   Field,
+  focusFirstField,
   Heading,
   IconButton,
   Input,
@@ -154,7 +155,12 @@ export function CustomAcpAgentDialog(props: CustomAcpAgentDialogProps) {
     <Dialog.Root open={props.open} onOpenChange={(open) => !open && props.onCancel()}>
       <Dialog.Portal>
         <Dialog.Overlay class="custom-provider-backdrop">
-          <Dialog.Content as="section" class="custom-provider-dialog" aria-busy={busy() ? "true" : undefined}>
+          <Dialog.Content
+            as="section"
+            class="custom-provider-dialog"
+            aria-busy={busy() ? "true" : undefined}
+            onOpenAutoFocus={focusFirstField}
+          >
             <Dialog.Title class="sr-only">
               {props.editing ? t("customProvider.acp.editTitle") : t("customProvider.acp.title")}
             </Dialog.Title>

@@ -8,7 +8,7 @@ use codebot_browser::app::agent::AgentToolCall;
 use codebot_browser::app::inputs;
 use codebot_browser::app::remote::{RemoteView, RemoteViewEvent, RemoteViewOptions};
 use codebot_browser::app::text::source_text;
-use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ControlHolder, WindowMetrics};
+use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ControlHolder, FilePick, WindowMetrics};
 use codebot_browser::screencast::Frame;
 use common::*;
 use serde_json::{Value, json};
@@ -21,6 +21,8 @@ struct Recorded {
     states: Vec<Value>,
     events: Vec<(String, Value)>,
     frames: Vec<(String, String, u64, u32, u32)>,
+    picks: Vec<(String, FilePick)>,
+    chosen: Option<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -47,8 +49,11 @@ impl AppShell for TestShell {
         self.recorded.lock().unwrap().frames.push((owner.to_string(), tab_id.to_string(), sequence, frame.width, frame.height));
     }
 
-    fn pick_files(&self, _owner: &str, _multiple: bool) -> BoxFuture<Option<Vec<String>>> {
-        Box::pin(async { None })
+    fn pick_files(&self, owner: &str, pick: FilePick) -> BoxFuture<Option<Vec<String>>> {
+        let mut recorded = self.recorded.lock().unwrap();
+        recorded.picks.push((owner.to_string(), pick));
+        let chosen = recorded.chosen.clone();
+        Box::pin(async { chosen })
     }
 
     fn ask_browser_download(&self) -> BoxFuture<bool> {
@@ -567,4 +572,108 @@ async fn a_page_shows_while_it_loads() {
 
     app.shutdown().await;
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_page_that_asks_for_a_folder_gets_a_folder_window() {
+    if chrome().is_none() {
+        eprintln!("SKIP: no Chrome install found");
+        return;
+    }
+    let (port, _server) = serve().await;
+    let root = temp_dir("app-folder");
+    let photos = root.join("photos");
+    std::fs::create_dir_all(photos.join("old")).unwrap();
+    std::fs::write(photos.join("new.txt"), "first").unwrap();
+    std::fs::write(photos.join("old/one.txt"), "second").unwrap();
+    let shell = Arc::new(TestShell::default());
+    shell.recorded.lock().unwrap().chosen = Some(vec![photos.display().to_string()]);
+    let app = BrowserApp::start(config(&root), shell.clone()).await;
+    let tab = app.open(inputs::parse_open(&json!({"url": format!("http://127.0.0.1:{port}/31-folder.html"), "ownerThreadId": "thread-1"})).unwrap()).await.unwrap();
+    let id = tab["id"].as_str().unwrap().to_string();
+    app.set_visible(inputs::parse_visibility(&json!({"visible": true, "bounds": {"x": 10, "y": 20, "width": 800, "height": 600}, "target": "main"})).unwrap()).await;
+    app.start_live_view(&id, "main").await.unwrap();
+
+    click(&app, &shell, &id, 60.0, 25.0).await;
+    let filled = until_tab(&app, 10_000, &id, |t| t["title"] != "31-folder").await;
+    assert_eq!(filled["title"], "photos/new.txt:5 photos/old/one.txt:6", "the page gets the files of the folder with their places");
+    assert_eq!(shell.with(|r| r.picks.clone()), [("main".to_string(), FilePick::Folder)]);
+
+    app.stop_live_view("main").await;
+    app.shutdown().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+async fn icon_site() -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = vec![0u8; 4096];
+            let read = stream.read(&mut request).await.unwrap_or(0);
+            let request = String::from_utf8_lossy(&request[..read]).to_string();
+            let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+            let picture = |side: u32, color: [u8; 4]| {
+                let mut png = std::io::Cursor::new(Vec::new());
+                image::RgbaImage::from_pixel(side, side, image::Rgba(color)).write_to(&mut png, image::ImageFormat::Png).unwrap();
+                png.into_inner()
+            };
+            let (status, body) = match path.as_str() {
+                "/linked" => ("200 OK", b"<title>Linked</title><link rel='icon' sizes='16x16' href='/small.png'><link rel='shortcut icon' sizes='192x192' href='/large.png'>".to_vec()),
+                "/plain" => ("200 OK", b"<title>Plain</title>".to_vec()),
+                "/empty" => ("200 OK", b"<title>Empty</title><link rel='icon' href='data:,'>".to_vec()),
+                "/small.png" => ("200 OK", picture(16, [10, 10, 200, 255])),
+                "/large.png" => ("200 OK", picture(192, [200, 10, 10, 255])),
+                "/favicon.ico" => ("200 OK", picture(32, [10, 200, 10, 255])),
+                _ => ("404 Not Found", b"not found".to_vec()),
+            };
+            let kind = if body.starts_with(b"<") { "text/html" } else { "image/png" };
+            let head = format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
+        }
+    });
+    port
+}
+
+fn icon_picture(tab: &Value) -> Option<(u32, [u8; 4])> {
+    let data = tab["icon"].as_str()?.strip_prefix("data:image/png;base64,")?;
+    let png = base64::engine::general_purpose::STANDARD.decode(data).ok()?;
+    let picture = image::load_from_memory(&png).ok()?.to_rgba8();
+    Some((picture.width(), picture.get_pixel(5, 5).0))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tab_has_the_icon_of_its_site() {
+    if chrome().is_none() {
+        eprintln!("SKIP: no Chrome install found");
+        return;
+    }
+    let port = icon_site().await;
+    let root = temp_dir("app-icons");
+    let app = BrowserApp::start(config(&root), Arc::new(TestShell::default())).await;
+    let address = |path: &str| format!("http://127.0.0.1:{port}/{path}");
+    let opened = app.open(inputs::parse_open(&json!({"url": address("linked"), "ownerThreadId": "thread-1"})).unwrap()).await.unwrap();
+    assert!(opened.get("icon").is_none(), "an agent gets no picture data: {opened}");
+    let id = opened["id"].as_str().unwrap().to_string();
+    let linked = until_tab(&app, 10_000, &id, |tab| tab.get("icon").is_some()).await;
+    assert_eq!(icon_picture(&linked), Some((48, [200, 10, 10, 255])), "the icon that fits best, made small: {linked}");
+
+    let plain = address("plain");
+    app.navigate(inputs::parse_navigate(&json!({"tabId": id, "url": plain})).unwrap()).await.unwrap();
+    let shown = until_tab(&app, 10_000, &id, |tab| tab["title"] == "Plain" && icon_picture(tab).is_some_and(|(side, _)| side == 32)).await;
+    assert_eq!(icon_picture(&shown), Some((32, [10, 200, 10, 255])), "a page that names no icon: {shown}");
+
+    app.navigate(inputs::parse_navigate(&json!({"tabId": id, "url": address("empty")})).unwrap()).await.unwrap();
+    let none = until_tab(&app, 10_000, &id, |tab| tab["title"] == "Empty" && tab.get("icon").is_none()).await;
+    assert!(none.get("icon").is_none(), "a page that wants no icon: {none}");
+
+    let (other, _server) = serve().await;
+    app.navigate(inputs::parse_navigate(&json!({"tabId": id, "url": address("linked")})).unwrap()).await.unwrap();
+    assert!(until_tab(&app, 10_000, &id, |tab| tab.get("icon").is_some()).await.get("icon").is_some());
+    app.navigate(inputs::parse_navigate(&json!({"tabId": id, "url": format!("http://127.0.0.1:{other}/01-form.html")})).unwrap()).await.unwrap();
+    let moved = until_tab(&app, 10_000, &id, |tab| tab["title"] == "01-form").await;
+    assert!(moved.get("icon").is_none(), "another site does not keep the icon of the site before: {moved}");
+    app.shutdown().await;
 }

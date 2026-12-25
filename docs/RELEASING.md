@@ -490,9 +490,11 @@ group, a placeholder such as `TODO`, or a heading with no real date. These steps
 
 ### Post-update notes
 
-The desktop dialog uses edited excerpts of the published `CHANGELOG.md` in
-`src/renderer/src/features/updates/whats-new-releases.json`. Before publishing a desktop release,
-add its version, date, and selected notes there. Keep earlier entries for users who skip releases.
+The desktop dialog shows the entries of `src/renderer/src/features/updates/whats-new-releases.json`.
+The Mac release takes a file with the news of the version (`mac-local.sh --notes <file>`), writes the
+entry into the build and uses the same text for the release page. See
+[Release from the Mac](codebot/releases.md#release-from-the-mac). Keep earlier entries for users who
+skip releases.
 Use short, plain sentences that explain what the user can do. Put required upgrade steps in
 `notices`. Use `added`, `changed`, and `fixed` for the other entries. Do not copy commit messages,
 developer setup, internal paths, credentials, or unpublished plans. Review this text with the
@@ -503,7 +505,8 @@ of this text.
 
 The app bundles this text and loads it when needed, so reading it does not send data or require
 network access. The full changelog button opens the existing public page. Changing the bundled
-text requires a new app release. Missing entries do not cause a network fallback.
+text requires a new app release. Missing entries do not cause a network fallback in the app; the
+release build adds them from the release pages.
 
 The installed desktop version comes from `AppInfo`, not an available update or a remote server.
 In development, `AppInfo` uses `package.json`; Electron otherwise reports its own version.

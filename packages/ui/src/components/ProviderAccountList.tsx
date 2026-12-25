@@ -227,7 +227,12 @@ export function ProviderAccountRenameField(props: {
       placeholder={props.placeholder}
       maxlength={props.maxLength ?? PROVIDER_ACCOUNT_LABEL_MAX_LENGTH}
       size="sm"
-      ref={(element) => queueMicrotask(() => element.select())}
+      ref={(element) =>
+        queueMicrotask(() => {
+          element.focus({ preventScroll: true });
+          element.select();
+        })
+      }
       onKeyDown={(event) => {
         if (event.key === "Enter") finish(event.currentTarget.value);
         if (event.key === "Escape") {
