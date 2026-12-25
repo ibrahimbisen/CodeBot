@@ -132,9 +132,9 @@ fn signed_out_message(provider: &str) -> String {
     }
 }
 
-/// `ownApiKeyNotice(account)`: Claude Code bills an API key, not the plan.
+/// `ownApiKeyNotice(account)`: Claude Code bills an API key of its own settings, not the plan.
 fn own_api_key_notice(account: &Map<String, Value>) -> Option<String> {
-    (account.get("type").and_then(Value::as_str) == Some("claude-api-key")).then(|| text("status.provider.claudeOwnApiKey"))
+    (account.get("type").and_then(Value::as_str) == Some("claude-cli-api-key")).then(|| text("status.provider.claudeOwnApiKey"))
 }
 
 /// `checkCursorApiKey(key)`: `Ok(true)` accepted, `Ok(false)` refused, `Err` no answer.
@@ -683,8 +683,10 @@ impl ProviderRuntime {
         Some(rows)
     }
 
+    /// A pool shares accounts that sign in. Where each further account is a key (Cursor), an agent stays on the account
+    /// that the person gave it, also when an older version saved a pool.
     pub(super) fn account_pool_value(&self, provider: &str) -> Option<Value> {
-        if !self.accounts_supported(provider) {
+        if !self.accounts_supported(provider) || key_support(provider).is_some() {
             return None;
         }
         let store = self.account_store()?;
@@ -729,7 +731,7 @@ impl ProviderRuntime {
     /// first, and asks which one to use first. A third one and more asks again when the pool is on. With the pool off
     /// and more than two accounts nothing changes: the person turned it off, or never turned it on.
     pub(super) fn account_added(&self, provider: &str, account: &StoredAccount) {
-        if owned_by_person(&account.id) || (provider == "claude" && account.id == CLAUDE_API_KEY_ACCOUNT_ID) {
+        if owned_by_person(&account.id) || is_key_account(account) {
             return;
         }
         let Some(store) = self.account_store() else { return };
@@ -1871,7 +1873,16 @@ fn account_client_is_idle(unused: Duration, agent_busy: bool, can_release: Optio
 
 #[cfg(test)]
 mod tests {
-    use super::{PROVIDER_IDLE_RELEASE, account_client_is_idle, account_key};
+    use super::{PROVIDER_IDLE_RELEASE, account_client_is_idle, account_key, own_api_key_notice};
+    use serde_json::json;
+
+    /// Before, the note was on the key that the person saved in CodeBot, and never on the one that they did not know of.
+    #[test]
+    fn a_key_in_the_settings_of_claude_code_is_told() {
+        let notice = |kind: &str| own_api_key_notice(json!({ "type": kind }).as_object().unwrap());
+        assert!(notice("claude-cli-api-key").is_some_and(|text| text.contains("not to your Claude plan")));
+        assert_eq!((notice("claude-api-key"), notice("claude")), (None, None));
+    }
 
     /// The CLI of an agent's own account holds the background subagents of a thread whose turn ended. The idle check
     /// stopped it after 10 minutes, because only a running turn counted.

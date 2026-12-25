@@ -3,7 +3,7 @@
 //! and scoped reads on fake CLIs and fake direct reads (no network, no real provider), the read pacing and the
 //! `agent:get-usage` answer of the service.
 use async_trait::async_trait;
-use codebot_agent_host::providers::account_store::AccountStore;
+use codebot_agent_host::providers::account_store::{AccountPool, AccountStore};
 use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
 use codebot_agent_host::providers::failover::CLAUDE_API_KEY_ACCOUNT_ID;
@@ -495,5 +495,25 @@ async fn the_pool_has_only_plan_accounts_and_counts_the_limit_of_the_model() {
     assert_eq!(used("claude-fable-5-2"), members(99));
     let scoped = usage(&world.host, claude_scope("claude-fable-5-2", Some(&added)), None).await;
     assert_eq!(scoped["limits"][0]["secondary"]["usedPercent"], 99, "{scoped}");
+    let _ = std::fs::remove_dir_all(&world.folder);
+}
+
+/// Before, a second Cursor account turned on a pool that can use only the first one: the agents left the account that
+/// the person gave them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_provider_whose_further_accounts_are_keys_has_no_pool() {
+    let folder = tempfile::tempdir().expect("folder").keep();
+    let store = AccountStore::load(&folder.join("userData"));
+    for provider in ["codex", "cursor"] {
+        store.create(provider).expect("saved").expect("an account");
+        store.set_pool(provider, Some(AccountPool::default())).expect("saved");
+    }
+    let world = open_in(folder);
+    let providers = world.host.providers();
+    providers.set_accounts_folder(&world.folder.join("userData"));
+    start(&world.host, "codex").await;
+    start(&world.host, "cursor").await;
+    assert!(providers.account_pool("codex").is_some());
+    assert_eq!(providers.account_pool("cursor"), None);
     let _ = std::fs::remove_dir_all(&world.folder);
 }
