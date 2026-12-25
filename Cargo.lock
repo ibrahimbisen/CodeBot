@@ -1819,6 +1819,7 @@ dependencies = [
  "codebot-migrate",
  "codebot-os",
  "codebot-page-preview-windows",
+ "codebot-provider-admin",
  "codebot-remote",
  "codebot-runtime",
  "codebot-screen-windows",

@@ -35,18 +35,7 @@ const GEMINI_DIR_FLAG: &str = "--gemini-dir=";
 /// loads itself, so that the app's servers do not take their names.
 pub fn own_mcp_server_names(cwd: &str, argv: &[String]) -> Vec<String> {
     let home = argv.iter().find_map(|arg| arg.strip_prefix(GEMINI_DIR_FLAG)).filter(|home| !home.is_empty());
-    let mut files: Vec<PathBuf> = home.map(|home| Path::new(home).join("config").join("mcp_config.json")).into_iter().collect();
-    files.push(Path::new(cwd).join(".agents").join("mcp_config.json"));
-    files
-        .iter()
-        .flat_map(|file| {
-            let servers = fs::read_to_string(file)
-                .ok()
-                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                .and_then(|value| value.get("mcpServers").and_then(Value::as_object).map(|servers| servers.keys().cloned().collect::<Vec<_>>()));
-            servers.unwrap_or_default()
-        })
-        .collect()
+    codebot_providers::acp_gemini::own_mcp_server_names(home.map(Path::new), cwd)
 }
 
 /// `antigravityArgv(env)`.

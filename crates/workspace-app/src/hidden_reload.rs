@@ -47,6 +47,9 @@ pub const PAGE_BLOCKERS: [&str; 15] = [
 /// `INPUT_LIMITS.identifier`: the longest request id, in UTF-16 units.
 const IDENTIFIER_LIMIT: usize = 128;
 
+const WORKING_BLOCKERS: [&str; 2] = ["working", "agents-working"];
+const HIGH_MEMORY_MB: f64 = 3_000.0;
+
 const SECOND_MS: f64 = 1_000.0;
 const MINUTE_MS: f64 = 60.0 * SECOND_MS;
 
@@ -393,7 +396,10 @@ impl Watch {
             return;
         }
         self.asked_at = now;
-        let found = Self::blockers(host);
+        let mut found = Self::blockers(host);
+        if found.iter().all(|blocker| WORKING_BLOCKERS.contains(&blocker.as_str())) {
+            found.clear();
+        }
         if !found.is_empty() {
             host.log(Level::Info, KEEPS_PAGE, json!({ "blockers": found }));
             return;
@@ -417,6 +423,9 @@ impl Watch {
         }
         let mut found = reply.blockers.clone();
         found.extend(Self::blockers(host));
+        if memory_mb >= HIGH_MEMORY_MB {
+            found.retain(|blocker| !WORKING_BLOCKERS.contains(&blocker.as_str()));
+        }
         let mut fields = Map::new();
         fields.insert("memoryMb".to_owned(), js_number_value(memory_mb));
         if !found.is_empty() {

@@ -400,6 +400,20 @@ pub fn lane_thread_for_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> Age
     Ok(row.get("thread_id").and_then(Value::as_str).map(str::to_string))
 }
 
+/// `#deliveryThreadId(deliveryId)`: the channel thread of the delivery's assignment, else its task thread, else its
+/// messaging lane.
+pub fn delivery_thread(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<Option<String>> {
+    if let Some(assignment) = channel_assignment_for_delivery(host, delivery_id)? {
+        let id = |key: &str| assignment[key].as_str().unwrap_or_default();
+        let context = crate::channels::store::store(host).context(id("channelId"), id("agentId"))?;
+        return Ok(Some(context.thread_id));
+    }
+    match super::tasks::thread_for_delivery(host, delivery_id)? {
+        Some(thread) => Ok(Some(thread)),
+        None => lane_thread_for_delivery(host, delivery_id),
+    }
+}
+
 /// `this.messaging.ownsDelivery(deliveryId)`: the delivery came from a messaging app.
 pub fn lane_owns_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<bool> {
     Ok(host.mailbox().with(|store| store.messaging_origin(delivery_id)).is_some())

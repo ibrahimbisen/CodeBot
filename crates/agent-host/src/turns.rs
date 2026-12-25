@@ -715,7 +715,7 @@ impl TurnRoute {
         name: &'static str,
         params: impl FnOnce(&str) -> Value + Send + 'static,
     ) -> Result<Value, String> {
-        if crate::ports::answering() {
+        if crate::ports::answering().is_some() {
             tracing::warn!(what = name, turn_id, "A port answer asked for a turn operation, which cannot wait for it.");
             return Err(format!("The turn {turn_id} is busy. Try again when its current step has ended."));
         }
@@ -771,8 +771,8 @@ impl TurnRoute {
     }
 
     /// `interruptTurnsOf(client, {keepRecoverable})`: the engine interrupts the turns of the client, after the earlier
-    /// events. While a port call is being answered, the caller does not wait (the request of that port may be one of
-    /// the earlier events), as in TypeScript.
+    /// events. While a port call of a turn request is being answered, the caller does not wait (the request of that port
+    /// may be one of the earlier events), as in TypeScript.
     pub async fn interrupt_turns_of(&self, host: &Arc<AgentHost>, client: SharedClient, keep_recoverable: bool) {
         let provider = lock(&client).capabilities().provider.clone();
         let encoded = host.ports().encode_client(&client, &provider, false);
@@ -793,14 +793,14 @@ impl TurnRoute {
                 })
                 .await;
         });
-        if host.ports().serving() == 0 {
+        if host.ports().serving(SCOPE) == 0 {
             let _ = work.await;
         }
     }
 
     /// `settleOrphanedTurn(agentId, threadId, turnId, terminal)`: `terminal` is `failed` or `interrupted`. The engine
     /// settles every turn (TypeScript settles a turn that the engine does not know on its own loop; here the engine is
-    /// the only loop). While a port call is being answered, the caller does not wait.
+    /// the only loop). While a port call of a turn request is being answered, the caller does not wait.
     pub async fn settle_orphaned_turn(
         &self,
         host: &Arc<AgentHost>,
@@ -825,7 +825,7 @@ impl TurnRoute {
                 })
                 .await;
         });
-        if host.ports().serving() == 0 {
+        if host.ports().serving(SCOPE) == 0 {
             let _ = work.await;
         }
     }

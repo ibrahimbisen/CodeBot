@@ -4,9 +4,7 @@
 //!
 //! `storage:get-machine-metrics` and `:get-machine-load` are the shell's (`routes.rs`). Here: the disk, the agent's
 //! folder and the provider runtimes that can go (`providerRuntimes.removableRuntimes()` of PROV-ADMIN's
-//! `ProviderRuntimeManager`). Not ported yet: the storage scanner (`StorageUsageService`: `storage:get-usage`,
-//! `:delete-file`, `:clear`), `LibraryFoldersService` (`:get-library-folders`, `:change-library-folders`) and
-//! `storage:open-file` (`openAttachmentForServer`).
+//! `ProviderRuntimeManager`). The storage scan is in [`usage`], the Library folders are in [`library_service`].
 pub(crate) mod parse;
 mod library;
 #[cfg(test)]
@@ -22,6 +20,7 @@ use codebot_bridge::protocol::RpcError;
 use codebot_bridge::server::{Call, Registry};
 use serde_json::{Map, Value, json};
 use codebot_provider_admin::manager::RemovableRuntimes;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -110,6 +109,11 @@ fn storage(context: &Context) -> Arc<Storage> {
 /// `libraryFolders.removeAgent(agentId)` of the app's Library folders.
 pub(crate) fn remove_agent_library_folders(context: &Context, agent_id: &str) -> Result<(), String> {
     storage(context).library.remove_agent(agent_id).map(drop).map_err(|failure| failure.message)
+}
+
+/// `libraryFolders.reconcileAgents(agentIds)` and `.reconcileFiles(fileIds)` at the start of the app.
+pub(crate) fn settle_library_folders(context: &Context, agents: &HashSet<String>, files: &HashSet<String>) -> Result<(), String> {
+    storage(context).library.settle(agents, files).map(drop).map_err(|failure| failure.message)
 }
 
 /// `libraryFolders.forAgents()`: the Library folders for the tools of the agents.

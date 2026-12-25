@@ -31,7 +31,7 @@ pub mod validate;
 pub mod velm;
 pub mod web;
 
-use super::zod::{self, Code, Issue, Seg};
+use super::zod::{self, Code, Issue};
 use super::{HandlerResult, ToolCall, ToolError, tool_failure};
 use crate::tool_catalog::{Gate, tool_hidden};
 use serde_json::{Map, Value};
@@ -44,7 +44,6 @@ use tokio_util::sync::CancellationToken;
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub(crate) const SENDER_UNKNOWN: &str = "The sending CodeBot agent is unknown.";
-pub(crate) const UNSUPPORTED_PROFILE_FIELDS: &str = "Remove unsupported profile fields.";
 
 fn texts() -> &'static Map<String, Value> {
     static TEXTS: OnceLock<Map<String, Value>> = OnceLock::new();
@@ -337,20 +336,18 @@ pub fn agent_tool_error_message(error: &ToolError, report_input: bool) -> String
     }
 }
 
-/// `profileToolErrorMessage(error)` with the default unsupported-fields text. `report_input` is true when the schema
-/// was parsed with `{ reportInput: true }`: zod then puts `input` into its issues, and a string that is too long gets
-/// the "must have at most N characters; received M" wording (M is the UTF-16 length, as JavaScript counts it).
+/// `profileToolErrorMessage(error)`. `report_input` is true when the schema was parsed with `{ reportInput: true }`: zod
+/// then puts `input` into its issues, and a string that is too long gets the "must have at most N characters; received
+/// M" wording (M is the UTF-16 length, as JavaScript counts it).
 pub fn profile_tool_error_message(issues: &[Issue], report_input: bool) -> String {
     if !report_input {
-        return zod::profile_tool_error_message(issues, &|_: &[Seg]| {
-            UNSUPPORTED_PROFILE_FIELDS.to_string()
-        });
+        return zod::profile_tool_error_message(issues);
     }
     let details: Vec<String> = issues
         .iter()
         .map(|issue| {
             if issue.code == Code::UnrecognizedKeys {
-                return UNSUPPORTED_PROFILE_FIELDS.to_string();
+                return issue.unsupported_fields();
             }
             let field = match issue.path_text() {
                 p if p.is_empty() => "arguments".to_string(),

@@ -50,6 +50,15 @@ impl TurnRef {
             guard.last_activity = Instant::now();
         }
     }
+
+    fn allowed(&self, call: &Value) {
+        let mut guard = self.thread.lock().unwrap();
+        if guard.turn_serial == self.serial
+            && let Some(mapper) = guard.mapper.as_mut()
+        {
+            mapper.call_allowed(call);
+        }
+    }
 }
 
 pub(super) enum PermissionStep {
@@ -66,7 +75,7 @@ impl AcpFacade {
         guard.turn_serial == serial && guard.mapper.as_ref().is_some_and(|mapper| !mapper.is_completing())
     }
 
-    fn turn_running(held: &Arc<Mutex<Thread>>, serial: u64) -> bool {
+    pub(super) fn turn_running(held: &Arc<Mutex<Thread>>, serial: u64) -> bool {
         let guard = held.lock().unwrap();
         guard.turn_serial == serial && guard.mapper.as_ref().is_some_and(|mapper| !mapper.is_completing() && !mapper.is_stopped())
     }
@@ -104,11 +113,6 @@ impl AcpFacade {
     pub(super) fn track(held: &Arc<Mutex<Thread>>, reply: Reply) -> Reply {
         let mut guard = held.lock().unwrap();
         Self::tracked(held, &mut guard, reply)
-    }
-
-    pub(super) async fn prompt_again(&self, held: &Arc<Mutex<Thread>>, prompt: &Value) -> Result<Value, ClientError> {
-        let reply = Self::track(held, self.inner.client.send_request("session/prompt", prompt.clone())?);
-        self.prompt_answer(reply).await
     }
 
     /// The answer to a prompt. A turn has no time limit: only the stall clock ends a turn that is silent.
@@ -250,7 +254,7 @@ impl AcpFacade {
         unsent && Self::turn_running(held, serial)
     }
 
-    pub(super) async fn retry_unstarted(&self, session: &str, held: &Arc<Mutex<Thread>>, serial: u64, result: Result<Value, ClientError>, prompt: &Value) -> Option<Result<Value, ClientError>> {
+    pub(super) async fn retry_unstarted(&self, session: &str, held: &Arc<Mutex<Thread>>, serial: u64, result: Result<Value, ClientError>, resend: &super::stale::Resend) -> Option<Result<Value, ClientError>> {
         let unstarted = {
             let mut guard = held.lock().unwrap();
             if guard.turn_serial != serial {
@@ -269,7 +273,7 @@ impl AcpFacade {
         };
         let Some(notes) = unstarted else { return Some(result) };
         self.emit_all(notes);
-        let again = self.prompt_again(held, prompt).await;
+        let again = self.prompt_again(session, held, serial, resend).await;
         self.settle().await;
         let failed = {
             let mut guard = held.lock().unwrap();
@@ -370,12 +374,22 @@ impl AcpFacade {
         (Some(turn_id), Some(TurnRef { thread: held.clone(), serial: thread.turn_serial }))
     }
 
-    pub(super) fn permission_answer(turn: Option<&TurnRef>, options: &Value, result: &Value) -> Value {
+    pub(super) fn permission_answer(turn: Option<&TurnRef>, asked: &Value, result: &Value) -> Value {
         let ended = turn.is_some_and(TurnRef::ended);
         if let Some(turn) = turn {
             turn.answered();
         }
-        if ended { json!({"outcome": {"outcome": "cancelled"}}) } else { permission_outcome(options, Some(result)) }
+        if ended {
+            return json!({"outcome": {"outcome": "cancelled"}});
+        }
+        let outcome = permission_outcome(asked.get("options").unwrap_or(&Value::Null), Some(result));
+        if let Some(turn) = turn
+            && approval_accepted(Some(result))
+            && outcome["outcome"]["outcome"] == "selected"
+        {
+            turn.allowed(asked.get("toolCall").unwrap_or(&Value::Null));
+        }
+        outcome
     }
 
     pub(super) async fn reopen_thread(&self, thread_id: &str, held: &Arc<Mutex<Thread>>) -> Result<String, ClientError> {

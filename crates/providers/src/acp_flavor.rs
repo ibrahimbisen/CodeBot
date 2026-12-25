@@ -189,7 +189,7 @@ pub fn flavor_flag(flavor: Flavor, name: &str) -> Value {
         "processWideModel" => flavor == Cursor,
         "setsConfigOnlyOnChange" => is_hermes(flavor),
         "promptOpenForBackgroundTasks" | "cancelLocallyThenResume" => flavor == Antigravity,
-        "sessionProcesses" => flavor == Mistral,
+        "sessionProcesses" => matches!(flavor, Mistral | Antigravity),
         "streamAnswerBeforePromptReturns" => matches!(flavor, OpenCode | Antigravity),
         "thoughtsInsideAnswer" | "childSessionUpdates" | "mcpServersPerDirectory" => flavor == OpenCode,
         "reopenKeepsPrompts" => is_hermes(flavor) || matches!(flavor, OpenCode | Grok | CustomOmp | Antigravity),

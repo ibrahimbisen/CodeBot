@@ -75,6 +75,8 @@ struct Session {
     barrier: mpsc::UnboundedSender<oneshot::Sender<()>>,
 }
 
+type Begun = (u64, mpsc::UnboundedReceiver<oneshot::Sender<()>>, Option<Session>);
+
 #[derive(Default)]
 struct State {
     session: Option<Session>,
@@ -149,6 +151,22 @@ impl AcpClient {
         if self.running() {
             return Ok(());
         }
+        self.launch(false).map(|_| ())
+    }
+
+    /// A new process in place of the running one, whose end is not announced. The caller starts the protocol again.
+    pub async fn restart(&self) -> Result<(), ClientError> {
+        if let Some(old) = self.launch(true)? {
+            old.peer.abort(RpcError::Closed("ACP process stopped.".into()));
+            if let Some(process) = old.process {
+                process.stop().await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts a process. The answer is the session before it.
+    fn launch(&self, again: bool) -> Result<Option<Session>, ClientError> {
         let config = &self.inner.config;
         let spec = SpawnSpec {
             executable: config.executable.clone(),
@@ -163,7 +181,11 @@ impl AcpClient {
             .map_err(|error| ClientError::NotRunning(format!("{} could not start: {error}", config.label)))?;
         let process = Arc::new(spawned.process);
         let (peer, incoming) = RpcPeer::jsonrpc2(&config.label, self.heard(spawned.stdout), spawned.stdin);
-        let (generation, barrier) = self.begin(peer, Some(process.clone()));
+        let Some((generation, barrier, old)) = self.begin(peer.clone(), Some(process.clone()), again) else {
+            peer.abort(RpcError::Closed("ACP process stopped.".into()));
+            tokio::spawn(async move { process.stop().await });
+            return Err(ClientError::NotRunning("ACP client is not running.".into()));
+        };
         self.pump(generation, incoming, barrier);
         let events = self.inner.events.clone();
         let client = self.clone();
@@ -178,7 +200,7 @@ impl AcpClient {
                 client.fail(generation, RpcError::ProcessExit { message: info.message, detail });
             },
         );
-        Ok(())
+        Ok(old)
     }
 
     pub fn attach<R, W>(&self, reader: R, writer: W)
@@ -187,18 +209,23 @@ impl AcpClient {
         W: AsyncWrite + Unpin + Send + 'static,
     {
         let (peer, incoming) = RpcPeer::jsonrpc2(&self.inner.config.label, self.heard(reader), writer);
-        let (generation, barrier) = self.begin(peer, None);
-        self.pump(generation, incoming, barrier);
+        if let Some((generation, barrier, _)) = self.begin(peer, None, false) {
+            self.pump(generation, incoming, barrier);
+        }
     }
 
-    fn begin(&self, peer: RpcPeer, process: Option<Arc<ProviderProcess>>) -> (u64, mpsc::UnboundedReceiver<oneshot::Sender<()>>) {
+    /// The new session, with the one before it. `again`: only while the client runs.
+    fn begin(&self, peer: RpcPeer, process: Option<Arc<ProviderProcess>>, again: bool) -> Option<Begun> {
         let mut state = self.inner.state.lock().unwrap();
+        if again && (state.stopping || state.session.is_none()) {
+            return None;
+        }
         state.stopping = false;
         state.generation += 1;
         let generation = state.generation;
         let (barrier_tx, barrier_rx) = mpsc::unbounded_channel();
-        state.session = Some(Session { generation, peer, process, barrier: barrier_tx });
-        (generation, barrier_rx)
+        let old = state.session.replace(Session { generation, peer, process, barrier: barrier_tx });
+        Some((generation, barrier_rx, old))
     }
 
     /// Resolves once every message the agent sent before now has been put on the event channel.

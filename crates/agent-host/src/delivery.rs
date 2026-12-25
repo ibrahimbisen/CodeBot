@@ -3,13 +3,6 @@
 //! `interrupt` / `#interruptTurn` / `#steerAfterFailedStop` (`src/backend/agent-service.ts`), in the TypeScript order
 //! and with its error texts.
 //!
-//! Not here yet (gaps of this module, listed in `69bec9a41:docs/rust-migration/status/agent-host.md`):
-//! - `#steersAfterTurnStart`: a message sent after the drain took the lane but before the turn started is not steered
-//!   when the turn starts; it waits for the end of that turn.
-//! - `#deliveryThreadId` of a channel delivery (AGENT-TASKS' channel store) and of a messaging delivery (MSG): an
-//!   interrupt of an orphaned turn finds the thread of a task delivery only.
-//! - `routines.noteDeliveryTimezone` (REV-BD): the renderer's send has no time zone anyway.
-//!
 //! Owner: RT-WIRE3. Each channel is added to [`METHODS`] when its handler is registered here (the Tauri shell passes
 //! only these names to the core).
 use crate::error::{AgentError, AgentResult};
@@ -116,10 +109,21 @@ struct State {
     stopped_turns: HashMap<String, String>,
     /// `#failedStops`: the turn whose stop failed, by `stopKey(agentId, taskId)`.
     failed_stops: HashMap<String, String>,
+    /// `#steersAfterTurnStart`: the messages sent while the turn of their chat starts, in the order they were sent.
+    late_steers: Vec<LateSteer>,
     /// `#fromChrome`: the deliveries sent from the app's browser bar (oldest first, at most [`FROM_CHROME_LIMIT`]).
     from_chrome: VecDeque<String>,
     /// `#deliveryTimezones`: the time zone of the person who sent a delivery from another computer.
     timezones: codebot_runtime::routine_scheduler::DeliveryTimezones,
+}
+
+/// A message that joins the turn of its chat when that turn runs.
+struct LateSteer {
+    delivery_id: String,
+    agent_id: String,
+    task_id: Option<String>,
+    thread_id: String,
+    sent_mode: Option<String>,
 }
 
 impl Delivery {
@@ -400,7 +404,7 @@ async fn stop_turn(
     if turns.turn_started_at(turn_id).is_none() && !turns.is_completing(turn_id) {
         let owner = host
             .conversation()
-            .with(host, |runtime| runtime.snapshot_with_turn(agent_id, turn_id))
+            .with(host, |runtime| runtime.head_with_turn(agent_id, turn_id))
             .map_err(AgentError::new)?;
         if owner.is_none() || turns.has_ended(turn_id) {
             let deliveries = host.mailbox().with(|mailbox| mailbox.find_deliveries_by_turn(agent_id, turn_id))?;
@@ -411,7 +415,7 @@ async fn stop_turn(
                 let thread_id = match owner_thread {
                     Some(thread) => Some(thread),
                     None => match deliveries.first().and_then(|first| first.get("delivery")?.get("id")?.as_str()) {
-                        Some(delivery_id) => tasks::thread_for_delivery(host, delivery_id)?,
+                        Some(delivery_id) => crate::threads::deps::delivery_thread(host, delivery_id)?,
                         None => None,
                     },
                 };
@@ -424,13 +428,7 @@ async fn stop_turn(
     let client = host.providers().require_ready_client_for_agent(&agent_value).map_err(AgentError::from)?;
     let snapshot = host
         .conversation()
-        .with(host, |runtime| {
-            runtime
-                .active_snapshots()
-                .into_iter()
-                .find(|(id, snapshot)| id == agent_id && codebot_runtime::snapshot_cache::active_turn_id(snapshot) == Some(turn_id))
-                .map(|(_, snapshot)| snapshot)
-        })
+        .with(host, |runtime| runtime.head_with_turn(agent_id, turn_id))
         .map_err(AgentError::new)?;
     if execution_thread.is_none() && snapshot.is_none() {
         return Ok(false);
@@ -497,7 +495,7 @@ fn turn_runs_only_in_snapshot(host: &Arc<AgentHost>, agent_id: &str, turn_id: &s
         return Ok(false);
     }
     host.conversation()
-        .with(host, |runtime| runtime.snapshot_with_turn(agent_id, turn_id).is_some())
+        .with(host, |runtime| runtime.head_with_turn(agent_id, turn_id).is_some())
         .map_err(AgentError::new)
 }
 
@@ -753,10 +751,10 @@ async fn send_user_message(
     };
     let sent_mode = input.busy_message_mode.as_deref();
     if provider == "claude" {
-        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, Some(Box::new(release))).await;
+        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, false, Some(Box::new(release))).await;
     } else {
         release();
-        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, None).await;
+        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, false, None).await;
     }
     if task.is_none() {
         crate::lifecycle::emit_agents_changed(host)?;
@@ -947,10 +945,12 @@ fn mark_steer_fallback(host: &Arc<AgentHost>, agent_id: &str, delivery_id: &str,
     }
 }
 
-/// `#steerWhenBusy(agent, task, snapshot, deliveryId, explain: true, wait: false, afterSteer)`: a message sent while a
-/// turn runs joins that turn (`#steerSentMessage`, `QueueControls.steer`) when the agent steers busy messages, its
-/// model steers and the turn is not a routine run. Else the message waits in the queue, and its row says why. The steer
-/// itself runs on the agent thread after the send answers (`Effect.forkIn`).
+/// `#steerWhenBusy(agent, task, snapshot, deliveryId, explain: true, wait, afterSteer)`: a message sent while a turn runs
+/// joins that turn (`#steerSentMessage`, `QueueControls.steer`) when the agent steers busy messages, its model steers and
+/// the turn is not a routine run. Else the message waits in the queue, and its row says why. While the turn starts, the
+/// message waits for it ([`observe`]). Without `wait` the steer itself runs on the agent thread after the send answers
+/// (`Effect.forkIn`).
+#[allow(clippy::too_many_arguments)]
 async fn steer_when_busy(
     host: &Arc<AgentHost>,
     agent: &Map<String, Value>,
@@ -958,17 +958,34 @@ async fn steer_when_busy(
     snapshot: &Value,
     delivery_id: &str,
     sent_mode: Option<&str>,
+    wait: bool,
     after_steer: AfterSteer,
 ) {
     let agent_id = crate::store::agent::id(agent).to_string();
     let task_id = task.map(|task| task.task_id.as_str());
-    let steer_turn_id = codebot_runtime::snapshot_cache::active_turn_id(snapshot)
-        .filter(|turn_id| !host.delivery().stop_holds(host, &agent_id, task_id, turn_id))
-        .map(str::to_string);
-    let Some(turn_id) = steer_turn_id else {
+    let chat = snapshot.get("threadId").and_then(Value::as_str);
+    let mut active = codebot_runtime::snapshot_cache::active_turn_id(snapshot).map(str::to_string);
+    let starting = active.is_none() && host.mailbox().with(|mailbox| mailbox.lane_active(&agent_id, task_id));
+    if active.is_none() && !starting {
+        return run_after_steer(after_steer);
+    }
+    let steers = busy_message_mode_for(host, agent, sent_mode).await == "steer";
+    if let Some(thread_id) = chat.filter(|_| starting && steers) {
+        // The turn can have started while the app answered with its setting.
+        active = running_turn(host, &agent_id, thread_id);
+        if active.is_none() {
+            host.delivery().state().late_steers.push(LateSteer {
+                delivery_id: delivery_id.to_string(),
+                agent_id: agent_id.clone(),
+                task_id: task_id.map(str::to_string),
+                thread_id: thread_id.to_string(),
+                sent_mode: sent_mode.map(str::to_string),
+            });
+        }
+    }
+    let Some(turn_id) = active.filter(|turn_id| !host.delivery().stop_holds(host, &agent_id, task_id, turn_id)) else {
         return run_after_steer(after_steer);
     };
-    let steers = busy_message_mode_for(host, agent, sent_mode).await == "steer";
     let model = crate::engine_routes::drain::model_for_turn(host, &agent_id, &turn_id)
         .ok()
         .flatten()
@@ -998,11 +1015,11 @@ async fn steer_when_busy(
     if !steers {
         return run_after_steer(after_steer);
     }
-    let thread_id = snapshot
-        .get("threadId")
-        .and_then(Value::as_str)
-        .or_else(|| agent.get("threadId").and_then(Value::as_str))
-        .map(str::to_string);
+    let thread_id = chat.or_else(|| agent.get("threadId").and_then(Value::as_str)).map(str::to_string);
+    if wait {
+        steer_sent_message(host, &agent_id, thread_id.as_deref(), delivery_id, &turn_id).await;
+        return run_after_steer(after_steer);
+    }
     let delivery_id = delivery_id.to_string();
     let pending = Arc::new(Mutex::new(after_steer));
     let later = Arc::clone(&pending);
@@ -1030,6 +1047,48 @@ async fn steer_sent_message(host: &Arc<AgentHost>, agent_id: &str, thread_id: Op
     }
     mark_steer_fallback(host, agent_id, delivery_id, "steer-failed");
     crate::mailbox::sync::emit_queue(host, agent_id);
+}
+
+/// The turn that the live chat of the thread runs.
+fn running_turn(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) -> Option<String> {
+    let (_, snapshot) = live_snapshot(host, agent_id, Some(thread_id)).ok()?;
+    codebot_runtime::snapshot_cache::active_turn_id(&snapshot).map(str::to_string)
+}
+
+/// The message waits in the queue, and nothing says that it could not join a turn.
+fn may_join(host: &Arc<AgentHost>, delivery_id: &str) -> bool {
+    let context = host.mailbox().with(|mailbox| mailbox.get_delivery(delivery_id)).ok().flatten();
+    context.is_some_and(|context| context["delivery"]["status"] == "queued" && context["delivery"]["steerFallback"].is_null())
+}
+
+/// `#steerAfterTurnStart(agentId, threadId)`: the messages sent while this turn started join it, in their order.
+pub(crate) fn observe(host: &Arc<AgentHost>, event: &Value) {
+    if event["type"] != "turn-started" {
+        return;
+    }
+    let mut late = std::mem::take(&mut host.delivery().state().late_steers);
+    late.retain(|steer| may_join(host, &steer.delivery_id));
+    let (joining, later): (Vec<_>, Vec<_>) =
+        late.into_iter().partition(|steer| event["agentId"] == *steer.agent_id && event["threadId"] == *steer.thread_id);
+    host.delivery().state().late_steers = later;
+    if !joining.is_empty() {
+        host.spawn(move |host| async move {
+            for steer in joining {
+                steer_started_turn(&host, &steer).await;
+            }
+        });
+    }
+}
+
+/// `#steerStartedTurn(agentId, threadId, deliveryId, taskId)`.
+async fn steer_started_turn(host: &Arc<AgentHost>, steer: &LateSteer) {
+    let Some(agent) = host.store().ok().and_then(|store| store.get(&steer.agent_id)) else { return };
+    let task = steer.task_id.as_deref().map(|task_id| tasks::require_open(host, &steer.agent_id, task_id)).transpose();
+    let (Ok(task), Ok((_, snapshot))) = (task, live_snapshot(host, &steer.agent_id, Some(&steer.thread_id))) else { return };
+    if may_join(host, &steer.delivery_id) {
+        let sent_mode = steer.sent_mode.as_deref();
+        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &steer.delivery_id, sent_mode, true, None).await;
+    }
 }
 
 #[cfg(test)]

@@ -18,6 +18,7 @@ use codebot_runtime::host_ports::data::DataPorts;
 use codebot_runtime::host_ports::engines::{EngineError, Engines, INTERNAL};
 use codebot_runtime::service::RuntimeService;
 use serde_json::Value;
+use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use tokio::runtime::Handle;
 
@@ -76,11 +77,27 @@ impl HostEngines {
         }
         let runtime = self.runtime.clone().ok_or_else(|| internal(NO_RUNTIME))?;
         let method = method.to_string();
-        runtime
-            .spawn(async move { engines.call(&method, params).await })
-            .await
-            .unwrap_or_else(|error| Err(internal(error.to_string())))
+        ended(runtime.spawn(async move { engines.call(&method, params).await }).await)
     }
+
+    /// `runtime:drain.<name>` for the drain queue: this waits until the request has the engine
+    /// ([`Engines::start_drain`]), and the future that it gives ends with the request.
+    pub async fn start_drain(
+        &self,
+        host: &Arc<AgentHost>,
+        name: &'static str,
+        params: Value,
+    ) -> Result<impl Future<Output = Result<Value, EngineError>> + Send + use<>, EngineError> {
+        let engines = self.get(host).map_err(|error| internal(error.message))?;
+        let runtime = self.runtime.clone().ok_or_else(|| internal(NO_RUNTIME))?;
+        let running = ended(runtime.spawn(async move { engines.start_drain(name, params).await }).await)?;
+        Ok(async move { ended(running.await) })
+    }
+}
+
+/// The result of a request that ran on the engines' runtime.
+fn ended<T>(result: Result<Result<T, EngineError>, tokio::task::JoinError>) -> Result<T, EngineError> {
+    result.unwrap_or_else(|error| Err(internal(error.to_string())))
 }
 
 /// The method prefix of the plan chains (`rust.plan.*` of TypeScript).

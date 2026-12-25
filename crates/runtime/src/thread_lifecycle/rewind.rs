@@ -18,16 +18,20 @@ fn started(answer: &Value, forked: bool) -> Res<StartedThread> {
     Ok(StartedThread { thread: decode_thread_response(answer)?["thread"].clone(), forked })
 }
 
+fn digests_of(rewind: &Value) -> Vec<String> {
+    arr(rewind.get("digests").unwrap_or(&Value::Null)).iter().filter_map(Value::as_str).map(str::to_string).collect()
+}
+
 impl ThreadLifecycle {
     pub fn set_pending_rewind(&mut self, thread_id: &str, rewind: Option<Value>) {
         match rewind {
-            Some(rewind) => self.pending_rewinds.insert(thread_id.to_string(), rewind),
-            None => self.pending_rewinds.remove(thread_id),
+            Some(rewind) => self.state().pending_rewinds.insert(thread_id.to_string(), rewind),
+            None => self.state().pending_rewinds.remove(thread_id),
         };
     }
 
     pub(super) fn start_or_fork(&mut self, ports: &mut dyn TurnPorts, client: &Client, public: &str, mut params: Map<String, Value>) -> Res<StartedThread> {
-        let source = self.pending_rewinds.get(public).filter(|rewind| gs(rewind, "provider") == Some(client.provider.as_str())).cloned();
+        let source = self.state().pending_rewinds.get(public).filter(|rewind| gs(rewind, "provider") == Some(client.provider.as_str())).cloned();
         let Some((rewind, source)) = source.and_then(|rewind| gs(&rewind, "source").map(str::to_string).map(|source| (rewind, source))) else {
             return started(&request(ports, client, "thread/start", Value::Object(params))?, false);
         };
@@ -54,15 +58,19 @@ impl ThreadLifecycle {
         }
     }
 
-    pub(super) fn rewind_handoff_of(&self, public: &str, handoff: Option<String>, forked: bool) -> Option<String> {
-        let Some(rewind) = self.pending_rewinds.get(public) else { return handoff };
-        let digests: Vec<String> = arr(rewind.get("digests").unwrap_or(&Value::Null)).iter().filter_map(Value::as_str).map(str::to_string).collect();
-        rewind_handoff(handoff.as_deref(), forked, rewind.get("helpers") == Some(&json!(true)), &digests)
+    /// The handoff, and the number of the kept results that it tells.
+    pub(super) fn rewind_handoff_of(&self, public: &str, handoff: Option<String>, forked: bool) -> (Option<String>, usize) {
+        let Some(rewind) = self.state().pending_rewinds.get(public).cloned() else { return (handoff, 0) };
+        let digests = digests_of(&rewind);
+        (rewind_handoff(handoff.as_deref(), forked, rewind.get("helpers") == Some(&json!(true)), &digests), digests.len())
     }
 
-    pub(super) fn finish_rewind(&mut self, ports: &mut dyn TurnPorts, public: &str) -> Res<()> {
-        if let Some(rewind) = self.pending_rewinds.remove(public) {
-            sync(ports, USE_REWIND_PORT, &[rewind.get("rewindId").cloned().unwrap_or(Value::Null)])?;
+    /// The results that came while the new session started go into its handoff too.
+    pub(super) fn finish_rewind(&mut self, ports: &mut dyn TurnPorts, public: &str, external: &str, told: usize) -> Res<()> {
+        let Some(rewind) = self.state().pending_rewinds.remove(public) else { return Ok(()) };
+        sync(ports, USE_REWIND_PORT, &[rewind.get("rewindId").cloned().unwrap_or(Value::Null)])?;
+        for digest in digests_of(&rewind).into_iter().skip(told) {
+            self.change_handoff(ports, external.to_string(), |existing| append_digest(existing, digest))?;
         }
         Ok(())
     }
@@ -80,9 +88,9 @@ impl ThreadLifecycle {
             } else {
                 self.release_provider_session(ports, &external, Some(&client), true)?;
             }
-            self.given_turn_context.remove(&external);
-            self.given_rules.remove(&external);
-            self.pending_handoffs.remove(&external);
+            self.state().given_turn_context.remove(&external);
+            self.state().given_rules.remove(&external);
+            self.state().pending_handoffs.remove(&external);
             if tasks == 0 {
                 sync(ports, "conversation.unbindThread", &[json!(external)])?;
             }
@@ -94,7 +102,8 @@ impl ThreadLifecycle {
     }
 
     pub(super) fn keep_digest(&mut self, public: &str, digest: &str) -> bool {
-        let Some(rewind) = self.pending_rewinds.get_mut(public) else { return false };
+        let mut state = self.state();
+        let Some(rewind) = state.pending_rewinds.get_mut(public) else { return false };
         match rewind.get_mut("digests").and_then(Value::as_array_mut) {
             Some(digests) => digests.push(json!(digest)),
             None => rewind["digests"] = json!([digest]),

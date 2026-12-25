@@ -39,6 +39,8 @@ const SOON_RESET: f64 = LATE_RESET - 86_400.0;
 struct Provider {
     /// The used percent and reset time of the weekly window that a usage read gives.
     readings: Mutex<HashMap<String, (f64, f64)>>,
+    /// How many usage reads there were.
+    reads: AtomicU64,
     /// The accounts whose next turns fail at a usage limit, with the reset time that the limit names.
     limited: Mutex<HashMap<String, f64>>,
     /// The accounts whose turns run a command before they reach their limit.
@@ -122,6 +124,7 @@ impl RuntimeClient for FakeCodex {
                 json!({ "account": { "type": "chatgpt", "email": format!("{}@example.com", self.account), "planType": "pro" } })
             }
             "account/rateLimits/read" => {
+                self.provider.reads.fetch_add(1, Ordering::SeqCst);
                 let (used, resets) = lock(&self.provider.readings).get(&self.account).copied().unwrap_or((10.0, LATE_RESET));
                 json!({ "rateLimits": { "limitId": "codex", "primary": null,
                     "secondary": { "usedPercent": used, "windowDurationMins": 10_080, "resetsAt": resets } } })
@@ -310,6 +313,11 @@ impl World {
         added.expect("the added account")
     }
 
+    async fn sign_in_again(&self, account: &str) {
+        let open: codebot_app_services::OpenExternal = Arc::new(|_| Box::pin(async { Ok(()) }));
+        service::connect_provider_account(&self.host, "codex", Some(account), open).await.expect("the sign-in starts");
+    }
+
     async fn set(&self, enabled: bool, left_out: &[&str], order: Option<&[&str]>) {
         let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
         service::set_provider_account_pool(&self.host, "codex", enabled, owned(left_out), order.map(owned))
@@ -469,6 +477,33 @@ async fn a_turn_at_a_limit_goes_on_with_the_next_account() {
     assert_eq!(snapshot["usageLimits"][0]["resetsAt"].as_f64(), Some(SOON_RESET), "the first reset: {snapshot}");
 }
 
+/// The settings and the usage of the accounts show the account that the agents use now, also when the provider reports
+/// a used-up limit after a turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_account_in_use_follows_the_newest_reading() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let world = open(folder.path());
+    world.start().await;
+    let second = world.add().await;
+    world.set(true, &[], Some(&["default", &second])).await;
+    wait("the first account is in use", || world.pool()["inUse"] == "default").await;
+    let (mut reads, mut since) = (0, Instant::now());
+    wait("the end of the pool's own reads", || {
+        let now = world.provider.reads.load(Ordering::SeqCst);
+        if now != reads {
+            (reads, since) = (now, Instant::now());
+        }
+        reads > 0 && since.elapsed() > Duration::from_millis(500)
+    })
+    .await;
+
+    lock(&world.provider.readings).insert("default".into(), (100.0, LATE_RESET));
+    let used_up = json!({ "rateLimits": { "limitId": "codex", "secondary": { "usedPercent": 100, "windowDurationMins": 10_080, "resetsAt": LATE_RESET } } });
+    let client = world.host.providers().current_client("codex").expect("a client");
+    world.host.providers().apply_pushed_usage(&client, &used_up);
+    wait("the second account is in use", || world.pool()["inUse"] == *second).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_used_up_account_and_one_that_needs_a_sign_in_are_skipped() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -524,6 +559,27 @@ async fn an_account_whose_sign_in_ends_during_a_turn_is_skipped() {
     world.send(agent, "two").await;
     assert_eq!(world.answered(agent, 2).await, vec![default(), default()]);
     assert_eq!(*lock(&world.provider.turns), vec![second.clone(), default(), default()]);
+}
+
+/// A refused sign-in keeps the agents away from the account for ten minutes. A new sign-in ends that at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_goes_back_to_an_account_after_its_new_sign_in() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut world = open(folder.path());
+    world.start().await;
+    let second = world.add().await;
+    world.set(true, &[], Some(&[&second, "default"])).await;
+    let agent = &world.agent().await;
+    lock(&world.provider.expired).insert(second.clone());
+    world.send(agent, "one").await;
+    assert_eq!(world.answered(agent, 1).await, vec!["default".to_string()]);
+
+    lock(&world.provider.expired).clear();
+    world.sign_in_again(&second).await;
+    wait("the account is signed in", || world.accounts().contains(&(second.clone(), "connected".into()))).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    world.send(agent, "two").await;
+    assert_eq!(world.answered(agent, 2).await, vec!["default".to_string(), second.clone()]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

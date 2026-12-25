@@ -357,7 +357,7 @@
             "contentItems": [
               {
                 "type": "inputText",
-                "text": "{\"error\":\"Remove unsupported profile fields. Correct the arguments and retry.\"}"
+                "text": "{\"error\":\"Unrecognized key: \\\"extra\\\". Remove it. Correct the arguments and retry.\"}"
               }
             ]
           }

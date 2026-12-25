@@ -422,9 +422,11 @@ pub(super) fn register_ports(host: &Arc<AgentHost>) {
         let Some(host) = close_host.upgrade() else { return Answer::Now(Err(AgentError::text("error.app.notReady").message)) };
         let thread_id = arg_text(request, 0);
         let archive = request.arg(1).as_bool().unwrap_or(false);
-        Answer::Later(Box::pin(async move {
-            thread_calls::close_routine_thread(&host, &thread_id, archive).await.map_err(|error| error.message)
-        }))
+        match thread_calls::close_routine_thread(&host, &thread_id, archive) {
+            Ok(Some(closing)) => Answer::Later(Box::pin(async move { closing.await.map_err(|error| error.message) })),
+            Ok(None) => Answer::Now(Ok(Value::Null)),
+            Err(error) => Answer::Now(Err(error.message)),
+        }
     });
 
     // ---- `CodexIdleSessions.release`: `#threads.releaseIdleSession(threadId, client, held)` ----

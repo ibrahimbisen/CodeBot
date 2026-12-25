@@ -6,8 +6,7 @@
 //! The timer and the due check are in the core (`codebot_core::routine_scheduler`); it sends a thin run (`id`,
 //! `agentId`, `routineId`) and this module reads the whole run from the database, as the TypeScript scheduler holds it.
 //!
-//! Not here yet (the routine tools and the flows are other parts): the wake of open waits by a run. A run that is
-//! set to run in its own thread uses [`crate::threads::tasks::routine_thread`], as in TypeScript.
+//! A run that is set to run in its own thread uses [`crate::threads::tasks::routine_thread`], as in TypeScript.
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::mailbox::sync::RoutineHooks;
