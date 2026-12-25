@@ -3,8 +3,9 @@
 // there. Then the page tries to run code in every way that the test of the desktop window knows. None may work.
 //
 //   bun scripts/web-client-rule-e2e.ts [--browser=chromium|firefox|webkit] [--browser-executable=<path>]
-//   bun scripts/web-client-rule-e2e.ts --site    also the built site (`CLOUDFLARE_ENV=preview bun run api:build`): its real
-//                                                headers, the sign-in page, and the way from the first page to the web client
+//   bun scripts/web-client-rule-e2e.ts --site    also the built site: its real headers, the sign-in page, and the way from
+//                                                the first page to the web client (`.github/workflows/web-client-rule.yml`
+//                                                shows the build)
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";

@@ -34,20 +34,25 @@ jobs:
         run: bun run typecheck:api
 
       - name: Build the site
-        run: bun run api:build:check
+        working-directory: apps/auth-api
+        env:
+          CLOUDFLARE_ENV: preview
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: bunx vite build --config vite.rule-test.config.ts
 
       - name: Install the browsers
+        id: browsers
         run: bunx playwright-core install --with-deps firefox webkit
 
       - name: Chrome
         run: bun scripts/web-client-rule-e2e.ts --site
 
       - name: Firefox
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         run: bun scripts/web-client-rule-e2e.ts --site --browser=firefox
 
       - name: WebKit, as in Safari
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         run: bun scripts/web-client-rule-e2e.ts --site --browser=webkit
 
       - name: Keep the pictures
