@@ -204,10 +204,12 @@ fn pool_move(host: &Arc<AgentHost>, agent: &Value) -> Option<Value> {
     let provider = text(&choice, "provider").unwrap_or_default();
     failover::read_pool_when_stale(host, provider);
     let current = text(&choice, "providerAccountId").unwrap_or(DEFAULT_PROVIDER_ACCOUNT_ID).to_string();
-    let pick = pool_pick(host, provider, text(&choice, "model"), Some(&current), false, agent_id);
+    let model = text(&choice, "model");
+    let pick = pool_pick(host, provider, model, Some(&current), false, agent_id);
     if let Some(pick) = &pick {
         host.providers().set_pool_in_use(provider, Some(pick));
     }
+    let pick = pick.or_else(|| failover::account_to_wait_on(host, provider, model, &current, agent_id));
     let pick = pick.filter(|pick| *pick != current)?;
     let mut moved = Map::new();
     moved.insert("provider".into(), json!(provider));

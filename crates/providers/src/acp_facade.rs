@@ -123,6 +123,8 @@ pub struct FacadeOptions {
     pub account: Option<Value>,
     /// `authenticate` with this method after `initialize` when the agent lists it (Gemini API key).
     pub authenticate: Option<String>,
+    /// The person pays for each request (an API key), and not with a plan: `account/read` says so.
+    pub pays_per_use: bool,
     /// Flavor values that differ from the flavor's own (tests with a changed TS flavor object).
     pub flavor_overrides: Vec<(String, Value)>,
     /// Emit `codebot/historyTurn` (the finished turn's items) before each `turn/completed`, so the app can
@@ -192,6 +194,7 @@ impl Default for FacadeOptions {
             sign_in_message: String::new(),
             account: None,
             authenticate: None,
+            pays_per_use: false,
             flavor_overrides: Vec::new(),
             record_history: false,
             idle_release: Duration::from_secs(5 * 60),
@@ -1093,7 +1096,11 @@ impl AcpFacade {
         }
         let account = self.inner.account.lock().unwrap().clone().unwrap_or(Value::Null);
         let field = |key: &str| account.get(key).filter(|v| !v.is_null()).cloned().unwrap_or(Value::Null);
-        json!({"account": {"type": self.inner.options.provider, "email": field("email"), "planType": field("planType")}, "requiresOpenaiAuth": false})
+        let mut account = json!({"type": self.inner.options.provider, "email": field("email"), "planType": field("planType")});
+        if self.inner.options.pays_per_use {
+            account["paysPerUse"] = json!(true);
+        }
+        json!({"account": account, "requiresOpenaiAuth": false})
     }
 
     /// The models of the last discovery.

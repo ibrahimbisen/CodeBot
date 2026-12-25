@@ -130,6 +130,8 @@ pub struct SpecExtras {
     pub cursor: Option<CursorAccount>,
     /// `savedKeyRefusedMessage`.
     pub key_refused_message: Option<String>,
+    /// The person pays for each request of this sign-in (an API key), and not with a plan.
+    pub pays_per_use: bool,
     /// `mediaGeneration`: a one-shot client that makes a picture or a video (Grok).
     pub media_generation: bool,
 }
@@ -285,6 +287,7 @@ fn facade_spec_for(
             };
             let args: Vec<String> =
                 ["--no-auto-update"].iter().chain(mode).chain(&["agent", "stdio"]).map(|arg| arg.to_string()).collect();
+            let authenticate = grok_auth_method(&agent_environment);
             Some(FacadeSpec {
                 provider: "grok".into(),
                 label: "Grok".into(),
@@ -301,7 +304,8 @@ fn facade_spec_for(
                 no_models_when_signed_out: false,
                 sign_in_message: text("error.provider.grokSignIn"),
                 kimi: None,
-                authenticate: Some(grok_auth_method(&agent_environment)),
+                extras: SpecExtras { pays_per_use: authenticate == GROK_API_KEY_METHOD, ..SpecExtras::default() },
+                authenticate: Some(authenticate),
                 profile_generation: false,
                 antigravity: None,
                 tool_gate: context.tool_gate(),
@@ -310,7 +314,6 @@ fn facade_spec_for(
                     Confine::new(confinement, move || super::confinement::grok_state_paths(&Env(&seen)))
                 }),
                 own_mcp_server_names: None,
-                extras: SpecExtras::default(),
             })
         }
         // The `antigravity` driver: `acpClient(cli, timeout, { provider: "antigravity", flavor:
@@ -338,7 +341,7 @@ fn facade_spec_for(
                 codebot_runtime::redaction::register_secret_value(key, false);
                 env.push(("GEMINI_API_KEY".into(), key.clone()));
             }
-            env.extend(variables);
+            env.extend(variables.iter().cloned());
             let token_file = app_data.join(antigravity::TOKEN_FILE);
             let email = if key.is_some() { None } else { antigravity::read_email(&token_file) };
             let unreadable = if account_state.is_empty() {
@@ -385,6 +388,7 @@ fn facade_spec_for(
                 }),
                 own_mcp_server_names: Some(antigravity::own_mcp_server_names),
                 extras: SpecExtras {
+                    pays_per_use: key.is_some() || antigravity::has_own_key(&variables),
                     key_refused_message: key.map(|_| text("error.provider.geminiKeyRefused")),
                     ..SpecExtras::default()
                 },
@@ -437,6 +441,8 @@ fn facade_spec_for(
     }
 }
 
+const GROK_API_KEY_METHOD: &str = "xai.api_key";
+
 /// `authenticate` of `grok-client.ts`: the API key when `XAI_API_KEY` is set, else the cached login token.
 fn grok_auth_method(agent_environment: &[(String, String)]) -> String {
     let key = agent_environment
@@ -446,7 +452,7 @@ fn grok_auth_method(agent_environment: &[(String, String)]) -> String {
         .map(|(_, value)| value.clone())
         .or_else(|| std::env::var("XAI_API_KEY").ok());
     if key.is_some_and(|value| !value.trim().is_empty()) {
-        "xai.api_key"
+        GROK_API_KEY_METHOD
     } else {
         "cached_token"
     }
@@ -1110,6 +1116,7 @@ impl AcpFacadeRuntimeClient {
             authenticate: spec.authenticate.clone().or_else(|| {
                 spec.antigravity.as_ref().filter(|options| options.gemini.uses_key).map(|_| antigravity::GEMINI_API_KEY_METHOD.to_string())
             }),
+            pays_per_use: spec.extras.pays_per_use,
             session_meta: spec.antigravity.as_ref().map(|_| json!({"antigravity": {"disabledTools": ["schedule", "run_workflow"]}})),
             record_history: self.history.is_some(),
             request_timeout: spec.request_timeout,

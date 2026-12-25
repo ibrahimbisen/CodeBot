@@ -171,7 +171,7 @@ export function decodeHostProviderAccountsFromMain(value: unknown): HostProvider
   if (!Array.isArray(value.pools)) throw invalid();
   const pools = value.pools.map((row: unknown) => {
     if (!isDynamicRecord(row) || !isAgentProvider(row.provider) || !isProviderAccountPool(row.pool)) throw invalid();
-    return { provider: row.provider, pool: { leftOut: row.pool.leftOut, inUse: row.pool.inUse } };
+    return { provider: row.provider, pool: row.pool };
   });
   return { providers, pools, agents };
 }

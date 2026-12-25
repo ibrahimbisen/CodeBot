@@ -47,6 +47,8 @@ export const messages = defineMessages("composer", {
   "composer.usageLimit.creditsResets":
     "You used all of your {provider} plan limit. Your agents use your credits until it resets {reset}.",
   "composer.usageLimit.creditsTitle": "Using credits",
+  "composer.usageLimit.keyNotInPool":
+    "The API key is not in the account pool, because each request costs money. You can add it in the provider settings.",
   "composer.usageLimit.resets": "You used all of your {provider} limit. It resets {reset}.",
   "composer.usageLimit.selectModel": "You used all of your {provider} limit. Select a different model to continue.",
   "composer.usageLimit.title": "Usage limit reached",

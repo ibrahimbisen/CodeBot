@@ -62,6 +62,11 @@ export function poolAccounts<Account extends Pick<ProviderAccountStatus, "id">>(
     .sort((left, right) => rank(left.id) - rank(right.id));
 }
 
+/** The accounts whose requests cost money one by one and that the person did not add to the pool. */
+export function paidOutsidePool(pool: ProviderAccountPool | undefined): string[] {
+  return (pool?.payPerUse ?? []).filter((id) => pool?.leftOut.includes(id));
+}
+
 export function providerAccountName(
   t: AppTranslate,
   accounts: readonly Pick<ProviderAccountStatus, "id" | "label" | "email">[],

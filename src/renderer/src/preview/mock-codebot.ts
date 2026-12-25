@@ -1784,9 +1784,16 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
           const ids = next ?? row.accounts?.map((account) => account.id) ?? [];
           const inUse = ids.find((id) => !leftOut.includes(id)) ?? null;
           const ask = order === undefined ? row.accountPool?.ask : false;
+          const payPerUse = row.accountPool?.payPerUse;
           return {
             ...rest,
-            accountPool: { leftOut: [...leftOut], inUse, ...(next ? { order: next } : {}), ...(ask ? { ask } : {}) },
+            accountPool: {
+              leftOut: [...leftOut],
+              inUse,
+              ...(next ? { order: next } : {}),
+              ...(ask ? { ask } : {}),
+              ...(payPerUse ? { payPerUse } : {}),
+            },
           };
         }),
       };

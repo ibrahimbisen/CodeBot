@@ -1397,7 +1397,11 @@ fn many() -> &'static Many {
         models: derived("/v1/admin/providers/accounts/models", &[(ACCOUNTS_LIST, json!(20))]),
         pool: derived(
             "/v1/admin/providers/accounts/pool",
-            &[("/response/required/pools/inner/required/leftOut/max", json!(20)), ("/response/required/pools/inner/optional/order/max", json!(20))],
+            &[
+                ("/response/required/pools/inner/required/leftOut/max", json!(20)),
+                ("/response/required/pools/inner/optional/order/max", json!(20)),
+                ("/response/required/pools/inner/optional/payPerUse/max", json!(20)),
+            ],
         ),
         usage_details: derived("/v1/admin/providers/accounts/usage", &[("/response/required", usage_details_schema())]),
         usage_reset: derived("/v1/admin/providers/usage-reset/list", &[("/response/required/accounts/max", json!(20))]),

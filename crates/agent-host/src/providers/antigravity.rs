@@ -107,11 +107,14 @@ fn legacy_refresh_token(dir: &Path) -> Option<String> {
     token.get("refresh_token")?.as_str().filter(|token| !token.is_empty()).map(str::to_string)
 }
 
-/// The saved Gemini API key that goes to the CLI (`antigravityKeyOptions.key`): none when the user set a gateway or
-/// a key of their own in the provider variables.
+/// The user set a gateway or a key of their own in the provider variables.
+pub fn has_own_key(variables: &[(String, String)]) -> bool {
+    variables.iter().any(|(name, _)| name == "AGY_LLM_GATEWAY_URL" || name == "GEMINI_API_KEY")
+}
+
+/// The saved Gemini API key that goes to the CLI (`antigravityKeyOptions.key`): none when the user set their own.
 pub fn saved_key(key: Option<String>, variables: &[(String, String)]) -> Option<String> {
-    let own = variables.iter().any(|(name, _)| name == "AGY_LLM_GATEWAY_URL" || name == "GEMINI_API_KEY");
-    if own { None } else { key.filter(|key| !key.is_empty()) }
+    if has_own_key(variables) { None } else { key.filter(|key| !key.is_empty()) }
 }
 
 #[cfg(test)]

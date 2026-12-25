@@ -287,6 +287,15 @@ export const messages = defineMessages("provider", {
   "provider.account.notInPool": "Not in pool",
   "provider.account.leaveOutOfPool": "Leave out of pool",
   "provider.account.putBackInPool": "Put back in pool",
+  "provider.account.addToPool": "Add to pool…",
+  "provider.account.addToPoolTitle": "Add {name} to the pool?",
+  "provider.account.addToPoolDescription":
+    "Each request with this account costs money. Agents use it when your other accounts are used up.",
+  "provider.account.addToPoolConfirm": "Add to pool",
+  "provider.account.payPerUse": "Each request with this account costs money.",
+  "provider.account.poolKeyRule":
+    "Agents never change to an API key that you pay for by use, unless you add it to the pool.",
+  "provider.account.poolKeyRuleFixed": "Agents never change to an API key that you pay for by use.",
   "provider.account.poolChip": "Pool",
   "provider.account.poolCount": "Pool of {accounts}",
   "provider.account.poolInUse": "{pool} · {name} in use",

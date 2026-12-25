@@ -223,6 +223,8 @@ export function ComposerUsageLimitNotice(props: {
   provider: AgentProviderId;
   resetsAt?: number | null;
   onCredits?: boolean;
+  /** An API key of the provider could go on, but the person did not add it to the account pool. */
+  keyNotInPool?: boolean;
   onShown?: () => void;
   onDismiss: () => void;
 }) {
@@ -239,9 +241,10 @@ export function ComposerUsageLimitNotice(props: {
       return reset
         ? t("composer.usageLimit.creditsResets", { provider, reset })
         : t("composer.usageLimit.credits", { provider });
-    return reset
+    const limit = reset
       ? t("composer.usageLimit.resets", { provider, reset })
       : t("composer.usageLimit.selectModel", { provider });
+    return props.keyNotInPool ? `${limit} ${t("composer.usageLimit.keyNotInPool")}` : limit;
   };
   return (
     <ComposerNotice

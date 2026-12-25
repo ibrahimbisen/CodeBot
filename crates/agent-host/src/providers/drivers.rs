@@ -221,7 +221,17 @@ pub fn decode_account_read(value: &Value) -> Result<AccountRead, String> {
     if let Some(organization) = organization {
         decoded.insert("organization".into(), organization);
     }
+    if account.get("paysPerUse") == Some(&Value::Bool(true)) {
+        decoded.insert("paysPerUse".into(), json!(true));
+    }
     Ok(AccountRead { account: Some(decoded), requires_openai_auth: requires })
+}
+
+/// Whether the person pays for each request of a sign-in (an API key, a cloud or model provider of their own), and not
+/// with a plan.
+pub fn pays_per_use(account: &Map<String, Value>) -> bool {
+    let kind = account.get("type").and_then(Value::as_str);
+    matches!(kind, Some("apiKey" | CODEX_MODEL_PROVIDER_ACCOUNT_TYPE)) || account.get("paysPerUse") == Some(&Value::Bool(true))
 }
 
 /// `decodeCodexAccountReadResult(value)`: a Codex that needs no OpenAI sign-in runs on a model provider.

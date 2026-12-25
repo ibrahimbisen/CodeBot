@@ -30,6 +30,7 @@ import {
 import { sourceText } from "@codebot/i18n/source";
 import { spentUsageWindow } from "@codebot/team-client/plan-limits";
 import { Button, CopyButton, Input, toast, X } from "@codebot/ui";
+import { paidOutsidePool } from "@codebot/ui/components/provider-accounts";
 import { AwaitingReplies } from "@codebot/ui/features/conversation/AwaitingReplies";
 import { ComposerAddMenu } from "@codebot/ui/features/conversation/ComposerAddMenu";
 import { ComposerAttachmentRow } from "@codebot/ui/features/conversation/ComposerAttachmentRow";
@@ -771,6 +772,10 @@ export function ConversationComposer() {
     const email = status?.accounts?.find((account) => account.id === agentAccountId())?.email ?? status?.email;
     return JSON.stringify([props.agent?.provider, agentAccountId(), email]);
   };
+  const keyNotInPool = () => {
+    const status = props.agentStatus.providers?.find((provider) => provider.id === props.agent?.provider);
+    return paidOutsidePool(status?.accountPool).length > 0;
+  };
   const usageNotice = () => {
     const spent = usageExhausted();
     return spent &&
@@ -1150,6 +1155,7 @@ export function ConversationComposer() {
                 provider={spent().provider}
                 resetsAt={spent().resetsAt}
                 onCredits={spent().onCredits}
+                keyNotInPool={keyNotInPool()}
                 onDismiss={() => {
                   const account = usageNoticeAccount();
                   const chat = currentChatConversationKey() ?? "";
