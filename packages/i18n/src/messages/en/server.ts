@@ -357,6 +357,7 @@ export const messages = defineMessages("server", {
   "server.settings.machinePickManual": "Manual only",
   "server.settings.machinePickLoad": "Now: CPU {cpu}% used, memory {memory}% used.",
   "server.settings.machinePickLoadGpu": "Now: CPU {cpu}% used, memory {memory}% used, GPU {gpu}% used.",
+  "server.settings.machinePickReading": "Reading the load of this computer…",
   "server.settings.machinePickNoLoad":
     "This computer does not send its load to you. Auto uses it only when no other computer sends its load.",
   "server.settings.connectionTitle": "Connection",
