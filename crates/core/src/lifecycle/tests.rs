@@ -418,6 +418,10 @@ async fn a_local_server_child_has_its_own_folder_and_the_programs_of_the_app() {
         VALUES ('mine', 'm', 0, '{\"id\":\"mine\",\"threadId\":null,\"workspacePath\":\"/w1\"}', 0)";
     db.with_db(|db| db.connection().execute(agent, [])).unwrap().unwrap();
     drop(db);
+    let (used, unused) = (data.path().join("runtimes").join("claude"), data.path().join("provider-runtimes"));
+    for folder in [&used, &unused.join("claude")] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
     let child = codebot_app_services::LocalServerChild {
         agent_root: own.clone(),
         server_name: "Test".to_owned(),
@@ -435,6 +439,13 @@ async fn a_local_server_child_has_its_own_folder_and_the_programs_of_the_app() {
     assert_eq!(names(&AgentTables::new(&shared)), ["plants"]);
     assert_eq!(names(&first), ["plants", "salaries"]);
     assert_eq!(crate::channels::provider_admin::runtime_root(&context), data.path().join("runtimes"));
+    for _ in 0..100 {
+        if !unused.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!((used.exists(), unused.exists()), (true, false), "only the copies of an older version go away");
     tokio::time::timeout(Duration::from_secs(60), services.background.clone().shutdown()).await.expect("the quit ends");
 }
 

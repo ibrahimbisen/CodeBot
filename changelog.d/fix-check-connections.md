@@ -170,3 +170,4 @@
 - "Agents of my other servers can message agents here" works for a joined computer, and a chat with an agent of a joined
   computer offers the agents of your other computers when you type @. Before, the setting only said "Remote server not
   found.".
+- The AI programs that a second server on your computer downloaded for itself no longer take space on the disk.

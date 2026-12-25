@@ -150,6 +150,7 @@ pub fn provider_admin(context: &Context) -> Arc<ProviderAdmin> {
         let stopping = Arc::clone(&admin);
         context.on_shutdown(TEARDOWN_ORDER, "the provider runtimes", move || async move { stopping.stop().await });
         super::host_admin::host_admin(context).set_secrets(Arc::new(Secrets(Arc::clone(admin.credentials()))));
+        remove_unused_programs(context);
         if context.app_version.is_some() {
             let events = context.clone();
             let folder = context.user_data.clone();
@@ -166,6 +167,14 @@ pub fn provider_admin(context: &Context) -> Arc<ProviderAdmin> {
 pub(crate) fn runtime_root(context: &Context) -> PathBuf {
     let shared = context.local_server_child.as_ref().and_then(|child| child.runtime_root.clone());
     shared.unwrap_or_else(|| codebot_provider_admin::admin::runtime_root(&context.user_data))
+}
+
+/// An older version downloaded the programs once more for each server on this computer. Nothing uses these copies.
+fn remove_unused_programs(context: &Context) {
+    let unused = codebot_provider_admin::admin::runtime_root(&context.user_data);
+    if context.local_server_child.is_some() && unused != runtime_root(context) && unused.is_dir() {
+        std::thread::spawn(move || std::fs::remove_dir_all(unused));
+    }
 }
 
 async fn cli_found(provider: &'static str, bundled: Option<PathBuf>) -> bool {
