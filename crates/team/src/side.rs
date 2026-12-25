@@ -7,10 +7,12 @@ use std::collections::HashSet;
 use regex::Regex;
 use serde_json::{json, Value};
 
+use crate::audit::{decode_audit_request, decode_audit_response};
 use crate::framing::decode_json;
 use crate::ipc::*;
 use crate::js::{is_safe_integer, utf16_len};
 use crate::marks::{with_conversation_ui_blocks};
+use crate::routes::SERVER_AUDIT_READ;
 use crate::v1_http::{self, pathname};
 use crate::wire::{self, route_codec, route_codec_from_json, RouteCodec};
 
@@ -1393,10 +1395,20 @@ fn many() -> &'static Many {
     MANY.get_or_init(|| Many {
         accounts: derived("/v1/admin/providers/accounts/list", &[(ACCOUNTS_LIST, json!(20))]),
         models: derived("/v1/admin/providers/accounts/models", &[(ACCOUNTS_LIST, json!(20))]),
-        pool: derived("/v1/admin/providers/accounts/pool", &[("/response/required/pools/inner/required/leftOut/max", json!(20))]),
+        pool: derived(
+            "/v1/admin/providers/accounts/pool",
+            &[
+                ("/response/required/pools/inner/required/leftOut/max", json!(20)),
+                ("/response/required/pools/inner/optional/order/max", json!(20)),
+                ("/response/required/pools/inner/optional/payPerUse/max", json!(20)),
+            ],
+        ),
         usage_details: derived("/v1/admin/providers/accounts/usage", &[("/response/required", usage_details_schema())]),
         usage_reset: derived("/v1/admin/providers/usage-reset/list", &[("/response/required/accounts/max", json!(20))]),
-        pool_update: derived("/v1/admin/providers/accounts/pool/update", &[("/request/required/leftOut/max", json!(20))]),
+        pool_update: derived(
+            "/v1/admin/providers/accounts/pool/update",
+            &[("/request/required/leftOut/max", json!(20)), ("/request/optional/order/max", json!(20))],
+        ),
         sign_ins: derived("/v1/admin/mcp-servers/sign-ins", &[("/response/max", json!(100))]),
         sign_out: derived("/v1/admin/mcp-servers/sign-out", &[("/response/max", json!(100))]),
         results_options: derived("/v1/admin/routine-results/options", &[("/response/required/connections/inner/required/platform/choices", json!(PLATFORMS))]),
@@ -1445,6 +1457,8 @@ pub enum SideCodec {
     Mcp,
     Storage,
     AttachmentPreview,
+    /// The audit log of the server. Its codec is written by hand and is not in `wire-schemas.json`.
+    Audit,
     Admin(&'static RouteCodec),
 }
 
@@ -1464,6 +1478,9 @@ pub fn team_side_route_codec(path: &str) -> Option<SideCodec> {
     }
     if is_attachment_preview_route(path) {
         return Some(SideCodec::AttachmentPreview);
+    }
+    if pathname(path) == SERVER_AUDIT_READ {
+        return Some(SideCodec::Audit);
     }
     route_codec(&pathname(path)).map(SideCodec::Admin)
 }
@@ -1494,6 +1511,7 @@ impl SideCodec {
                 let empty = value.is_null() || value.as_object().is_some_and(Obj::is_empty);
                 if empty { Ok(Value::Null) } else { err("Invalid attachment preview request.") }
             }
+            SideCodec::Audit => decode_audit_request(value),
             SideCodec::Admin(admin) => {
                 if options.provider_many_accounts && pathname(path) == "/v1/admin/providers/accounts/pool/update" {
                     return many().pool_update.decode_request(value);
@@ -1550,6 +1568,7 @@ impl SideCodec {
                 if options.storage_workflow_files && ok { with_storage_workflow_files(path, &projected, value) } else { Ok(projected) }
             }
             SideCodec::AttachmentPreview => error_envelope(status, value).unwrap_or_else(|| err("Invalid attachment preview response.")),
+            SideCodec::Audit => decode_audit_response(status, value),
             SideCodec::Admin(admin) => {
                 let name = pathname(path);
                 let mut codec: Option<&RouteCodec> = None;

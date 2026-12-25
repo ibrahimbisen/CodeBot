@@ -1,5 +1,6 @@
 //! How a remote screen session ends, so that a dead one never keeps one of the four slots.
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use codebot_team::auth::TeamRole;
@@ -12,9 +13,28 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use super::{CapturedFrame, FrameSink, RemoteScreenGateway, ScreenPort, StreamGuard};
 use crate::ports::BoxFuture;
 
-struct Screen;
+#[derive(Default, Clone)]
+struct Screen {
+    wakes: Arc<AtomicUsize>,
+    kept_on: Arc<AtomicUsize>,
+}
+
+struct KeptOn(Arc<AtomicUsize>);
+
+impl Drop for KeptOn {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 impl ScreenPort for Screen {
+    fn wake_display(&self) {
+        self.wakes.fetch_add(1, Ordering::SeqCst);
+    }
+    fn keep_display_on(&self) -> StreamGuard {
+        self.kept_on.fetch_add(1, Ordering::SeqCst);
+        Box::new(KeptOn(Arc::clone(&self.kept_on)))
+    }
     fn displays(&self) -> BoxFuture<'_, Vec<Value>> {
         Box::pin(async { vec![json!({ "id": "1", "label": "Main", "width": 1280, "height": 720, "primary": true })] })
     }
@@ -68,6 +88,7 @@ type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStre
 struct Host {
     gateway: Arc<RemoteScreenGateway>,
     server: LoopbackServer,
+    screen: Screen,
 }
 
 impl Host {
@@ -87,9 +108,10 @@ impl Host {
     async fn with(limits: super::Limits) -> Self {
         let mut gateway = RemoteScreenGateway::new("darwin", None);
         Arc::get_mut(&mut gateway).expect("a new gateway").limits = limits;
-        gateway.set_port(Arc::new(Screen));
+        let screen = Screen::default();
+        gateway.set_port(Arc::new(screen.clone()));
         let server = listen_loopback(Arc::new(Upgrades(Arc::clone(&gateway))), None).await.expect("a server");
-        Self { gateway, server }
+        Self { gateway, server, screen }
     }
 
     async fn open(&self, member: &str, device: &str) -> Result<String, super::ScreenError> {
@@ -106,6 +128,12 @@ impl Host {
         };
         let session = self.gateway.create_session(&member, device, Some("server".into()), "http://host").await?;
         Ok(session["id"].as_str().expect("an id").to_string())
+    }
+
+    async fn open_with(&self, member: &str, role: Option<TeamRole>) -> String {
+        let who = super::Person { id: member, name: member.into(), role };
+        let session = self.gateway.open_session(who, member, "server".into(), "http://host", None).await.expect("a slot");
+        session["id"].as_str().expect("an id").to_string()
     }
 
     async fn watch(&self, id: &str, device: &str) -> Socket {
@@ -249,4 +277,51 @@ async fn every_session_ends_when_the_computer_slept() {
     assert_eq!(closed_reason(&mut socket).await, "session_expired");
     let after = host.open("owner", "laptop").await.expect("a new session after the sleep");
     assert!(host.has(&after));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_who_loses_the_right_to_control_is_disconnected() {
+    let host = Host::new().await;
+    let owner = host.open_with("owner", Some(TeamRole::Owner)).await;
+    let admin = host.open_with("admin", Some(TeamRole::Admin)).await;
+    let member = host.open_with("member", Some(TeamRole::Member)).await;
+    let test = host.open_with("setup", None).await;
+    let mut watched = host.watch(&member, "member").await;
+    let screen: &dyn crate::ports::RemoteScreen = host.gateway.as_ref();
+    screen.access_changed("members");
+    assert!([&owner, &admin, &member, &test].into_iter().all(|id| host.has(id)));
+    screen.access_changed("admins");
+    assert_eq!(closed_reason(&mut watched).await, "session_revoked");
+    assert!(host.has(&owner) && host.has(&admin) && !host.has(&member));
+    screen.access_changed("owner");
+    assert!(host.has(&owner) && !host.has(&admin) && host.has(&test));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sleeping_display_is_turned_on_and_stays_on_while_somebody_watches() {
+    let host = Host::new().await;
+    let id = host.open("owner", "laptop").await.expect("a slot");
+    let count = |of: &Arc<AtomicUsize>| of.load(Ordering::SeqCst);
+    assert_eq!((count(&host.screen.wakes), count(&host.screen.kept_on)), (1, 0));
+    let mut socket = host.watch(&id, "laptop").await;
+    socket.send(r#"{"type":"hello"}"#.into()).await.expect("a hello");
+    host.settle(|| count(&host.screen.kept_on) == 1).await;
+    host.vanish(&id, socket).await;
+    host.settle(|| count(&host.screen.kept_on) == 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_that_the_host_stopped_does_not_come_back_by_itself() {
+    let host = Host::new().await;
+    let id = host.open("owner", "laptop").await.expect("a slot");
+    let mut socket = host.watch(&id, "laptop").await;
+    let screen: &dyn crate::ports::RemoteScreen = host.gateway.as_ref();
+    screen.stop_all().await.expect("stopped");
+    assert_eq!(closed_reason(&mut socket).await, "session_revoked");
+    let refused = host.open("owner", "laptop").await.expect_err("the viewer asks again by itself");
+    assert_eq!((refused.status, refused.code), (403, None));
+    host.open("another", "phone").await.expect("a person who did not control the computer");
+    let earlier = super::now_ms() - super::STOP_HOLD.as_millis() as u64 - 1;
+    host.gateway.stopped.noted.lock().expect("the notes").insert("owner".into(), earlier);
+    host.open("owner", "laptop").await.expect("a new try later");
 }

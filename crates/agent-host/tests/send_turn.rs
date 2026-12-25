@@ -89,14 +89,15 @@ impl FakeCodex {
                 note("turn/subagents/updated", json!({ "threadId": thread, "turnId": turn, "subagents": subagents }));
                 return;
             }
+            let answer = turn.replace("turn", "msg");
             note(
                 "item/started",
-                json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": "msg_1", "text": "" } }),
+                json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": answer, "text": "" } }),
             );
-            note("item/agentMessage/delta", json!({ "threadId": thread, "turnId": turn, "itemId": "msg_1", "delta": "hello" }));
+            note("item/agentMessage/delta", json!({ "threadId": thread, "turnId": turn, "itemId": answer, "delta": "hello" }));
             note(
                 "item/completed",
-                json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": "msg_1", "text": "hello" } }),
+                json!({ "threadId": thread, "turnId": turn, "item": { "type": "agentMessage", "id": answer, "text": "hello" } }),
             );
             note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "completed" } }));
         });
@@ -130,6 +131,7 @@ impl RuntimeClient for FakeCodex {
             "thread/start" => json!({ "thread": { "id": "thr_1" } }),
             "thread/resume" => json!({ "thread": { "id": params["threadId"] } }),
             "turn/start" => {
+                lock(&self.requests).push(format!("input {}", params["input"]));
                 let turn = format!("turn_{}", self.turns.fetch_add(1, Ordering::SeqCst) + 1);
                 let hang = params.to_string().contains("hang");
                 let subagent = params.to_string().contains("fake-subagent-run");
@@ -369,6 +371,17 @@ async fn a_message_runs_a_turn_on_the_fake_codex_and_the_answer_is_in_the_conver
         .any(|message| message.get("text").and_then(Value::as_str) == Some("hi there"))));
     assert!(lock(&factory.requests).iter().any(|method| method == "turn/start"));
     assert!(client.events.iter().any(|event| event["type"] == "conversation"), "the turn sent conversation events");
+    client.call("agent:read-conversation", json!("agent-1")).await.expect("the conversation");
+    loop {
+        let listed = client.events.iter().rev().find(|event| event["type"] == "agents-changed").expect("the turn sent the agents");
+        let agent = listed["agents"].as_array().and_then(|agents| agents.iter().find(|agent| agent["id"] == "agent-1")).expect("the agent");
+        if agent["preview"] == "hello" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the list shows the answer as the last message: {agent}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        client.call("agent:read-conversation", json!("agent-1")).await.expect("the conversation");
+    }
 
     // The same client message id: the receipt of the first message (`receiptForKey`: its deliveries as they are now,
     // so completed), no second turn.
@@ -379,6 +392,142 @@ async fn a_message_runs_a_turn_on_the_fake_codex_and_the_answer_is_in_the_conver
     tokio::time::sleep(Duration::from_millis(300)).await;
     let turns = lock(&factory.requests).iter().filter(|method| *method == "turn/start").count();
     assert_eq!(turns, 1);
+}
+
+fn message_ids(chat: &Value) -> Vec<String> {
+    chat["messages"].as_array().into_iter().flatten().map(|message| message["id"].as_str().unwrap_or_default().to_string()).collect()
+}
+
+/// The messages of the newest conversation events of the agent, as ids.
+fn sent_chats(events: &[Value]) -> Vec<Vec<String>> {
+    events.iter().filter(|event| event["type"] == "conversation").map(|event| message_ids(&event["snapshot"])).collect()
+}
+
+async fn answered(client: &mut Client, text: &str) -> Value {
+    let send = json!({ "agentId": "agent-1", "text": text, "clientMessageId": format!("client-{text}") });
+    client.call("agent:send-message", send).await.expect("the message is queued");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let chat = client.call("agent:read-conversation", json!("agent-1")).await.expect("the conversation");
+        let messages = chat["messages"].as_array().cloned().unwrap_or_default();
+        let asked = messages.iter().position(|message| message["text"] == text);
+        if chat["activeTurnId"].is_null() && asked.is_some_and(|at| messages[at..].iter().any(|message| message["author"] == "assistant")) {
+            return chat;
+        }
+        assert!(Instant::now() < deadline, "no answer in time: {}", event_summary(&json!({ "type": "conversation", "snapshot": chat })));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A window takes a chat event with fewer than 100 messages as the whole chat and drops the messages that are not in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_with_more_than_a_hundred_messages_never_goes_out_as_a_short_chat() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, _factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    let chat = answered(&mut client, "first").await;
+
+    // One long turn, which does not fit into a page together with the next message.
+    let after = chat["messages"].as_array().and_then(|messages| messages.last()).expect("the first answer")["createdAt"].clone();
+    let old = |index: usize| {
+        json!({
+            "id": format!("old-{index:03}"), "turnId": "turn-long", "author": "assistant", "text": format!("step {index}"),
+            "status": "completed", "createdAt": after
+        })
+    };
+    let changes = json!({
+        "agentId": "agent-1", "threadId": chat["threadId"], "activeTurnId": null, "eventType": "test.long-turn",
+        "changedMessages": (0..100).map(old).collect::<Vec<_>>()
+    });
+    host.store()
+        .expect("the store")
+        .database()
+        .with(|db| codebot_agent_host::ports::database::persist_conversation_changes(db, changes.as_object().expect("an object")))
+        .expect("the long turn is saved");
+    let thread = chat["threadId"].as_str().expect("the thread");
+    host.conversation().with(&host, |runtime| runtime.reload_main_chat("agent-1", thread)).expect("the chat").expect("the long turn is in the live chat");
+
+    client.events.clear();
+    answered(&mut client, "second").await;
+    answered(&mut client, "third").await;
+    // The end of the first answer, from before the long turn, can still come first.
+    let sent: Vec<Vec<String>> = sent_chats(&client.events).into_iter().skip_while(|ids| *ids == message_ids(&chat)).collect();
+    assert!(sent.len() > 4, "{} events", sent.len());
+    let short: Vec<usize> = sent.iter().map(Vec::len).filter(|length| *length < 100).collect();
+    assert!(short.is_empty(), "short chats went out: {short:?} of {:?}", sent.iter().map(Vec::len).collect::<Vec<_>>());
+
+    client.events.clear();
+    let last = answered(&mut client, "fourth").await;
+    let gone = last["messages"].as_array().and_then(|messages| messages.last()).expect("the answer")["id"].clone();
+    client.events.clear();
+    let delete = json!({ "agentId": "agent-1", "messageId": gone });
+    client.call("agent:delete-conversation-message", delete).await.expect("the message is deleted");
+    client.call("agent:read-conversation", json!("agent-1")).await.expect("the conversation");
+    // Events of the answer that were on their way before the deletion can still come first.
+    let sent: Vec<Vec<String>> = sent_chats(&client.events).into_iter().skip_while(|ids| ids.iter().any(|id| gone == json!(id))).collect();
+    assert!(!sent.is_empty(), "the deletion reaches the windows");
+    for ids in &sent {
+        assert!(ids.len() >= 100, "a short chat went out after the deletion: {}", ids.len());
+        assert!(!ids.iter().any(|id| gone == json!(id)), "the deleted message is still there");
+    }
+}
+
+/// The first message of a new agent is in no page of its chat, so only the live chat can get the mark of its end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_message_of_a_new_agent_is_not_running_after_its_answer() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, _factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    let input = json!({
+        "name": "Worker", "description": "Counts files", "avatarSeed": "0b8f0c1e-6f0d-4c57-9d0a-3f1c5b1d7a10", "avatarHue": null,
+        "initialMessage": "hello", "provider": "codex", "model": "gpt-5.5", "reasoningEffort": "low"
+    });
+    let agent = client.call("agent:create", input).await.expect("the agent")["id"].as_str().expect("the id").to_string();
+    let stored = || {
+        let store = host.store().expect("the store");
+        let record = store.get(&agent).expect("the agent is there");
+        let thread = record.get("threadId").and_then(Value::as_str).expect("the thread").to_string();
+        let read = |db: &codebot_db::store::CodeBotDb| {
+            codebot_db::conversation_queries::read_conversation(db.connection(), &agent, Some(&thread))
+        };
+        store.database().with(read).expect("the stored chat")
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let chat = loop {
+        let chat = stored();
+        if answer(&chat).as_deref() == Some("hello") && chat["activeTurnId"].is_null() {
+            break chat;
+        }
+        assert!(Instant::now() < deadline, "no answer in time: {chat}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let first = chat["messages"].as_array().and_then(|messages| messages.iter().find(|message| message["itemType"] == "agent_welcome"));
+    assert_eq!(first.expect("the first message")["delivery"]["status"], "completed", "{chat}");
+}
+
+/// A moved chat comes after its agent, which can have an open chat by then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_history_of_a_moved_agent_is_in_its_open_chat() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, _factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    answered(&mut client, "first").await;
+    let old = json!({ "id": "old", "author": "user", "source": "user", "text": "from the other computer", "status": "completed", "createdAt": "2026-01-01T00:00:00.000Z" });
+    let input = json!({ "agentId": "agent-1", "thread": { "main": true, "messages": [old] }, "files": {}, "agentIds": {}, "routineIds": {}, "runIds": {} });
+    host.run(move |host| async move { codebot_agent_host::transfer_parts::import_transfer_history(&host, &input, "reader").await })
+        .await
+        .expect("the host runs")
+        .expect("the history comes in");
+    let chat = host.conversation().with(&host, |runtime| runtime.loaded_snapshot("agent-1").cloned()).expect("the chats").expect("the open chat");
+    let texts: Vec<&str> = chat["messages"].as_array().expect("the messages").iter().filter_map(|message| message["text"].as_str()).collect();
+    assert_eq!(texts.first(), Some(&"from the other computer"), "{texts:?}");
+    assert!(texts.contains(&"first") && texts.contains(&"hello"), "{texts:?}");
 }
 
 /// `AgentService.initialize` runs to its end on a new profile (BOOT saw "No such method:
@@ -518,4 +667,46 @@ async fn a_new_thread_starts_with_its_first_message() {
     // The first message is in the new thread's queue (the drain then runs it), not lost.
     let queued = listed[0]["queuedMessages"].as_array().map_or(0, Vec::len);
     assert_eq!(queued, 1, "{tasks}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_agent_learns_that_a_message_came_from_another_device() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    let turn_inputs = || lock(&factory.requests).iter().filter(|request| request.starts_with("input ")).cloned().collect::<Vec<_>>();
+    let note = "[Sent from another device, not from this computer.]";
+
+    for (text, from_other_device) in [("typed here", false), ("typed there", true)] {
+        let count = turn_inputs().len();
+        let input = codebot_agent_host::delivery::SendMessageInput {
+            agent_id: "agent-1".into(),
+            text: text.into(),
+            from_other_device,
+            ..codebot_agent_host::delivery::SendMessageInput::default()
+        };
+        host.run(move |host| async move {
+            codebot_agent_host::delivery::send_message(&host, input, None, None, false).await
+        })
+        .await
+        .expect("the host runs")
+        .expect("the message is queued");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("the conversation");
+            let answered = conversation["messages"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|message| message["author"] == "assistant" && message["status"] == "completed"));
+            if turn_inputs().len() > count && answered && conversation["activeTurnId"].is_null() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "no turn: {conversation}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let sent = &turn_inputs()[count];
+        assert!(sent.contains(text), "{sent}");
+        assert_eq!(sent.contains(note), from_other_device, "{sent}");
+    }
 }

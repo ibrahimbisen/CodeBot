@@ -9,6 +9,7 @@ use super::{CentralAuth, DEFAULT_TIMEOUT, HOST_ID_HEADER, HOST_TOKEN_HEADER, Ini
 use crate::errors::{ApiError, AuthError};
 use crate::http::Response;
 use crate::js;
+use crate::mobile_connect::server_clock_offset_ms;
 use crate::records::{self, Decoded};
 use crate::remote_records as decode;
 use crate::remote_ticket;
@@ -480,13 +481,13 @@ impl CentralAuth {
     }
 
     /// `verifyRemoteSessionTicket(ticket)`: the claims of a remote session ticket that the account service signed
-    /// (its key set is read once, and once more when no key matches).
+    /// (its key set is read once, and once more when no key matches). A ticket lives for three minutes, so a clock of
+    /// this computer that is ahead makes each new ticket look old: then the time of the service decides.
     pub async fn verify_remote_session_ticket(&self, ticket: &str) -> Result<Value, AuthError> {
         let _owned = self.owned();
-        let claims = match self.verify_with_key_set(ticket).await {
-            Err(Failure::Jose(error)) if error.code == remote_ticket::NO_MATCHING_KEY => {
-                self.shared().remote_ticket_jwks = None;
-                self.verify_with_key_set(ticket).await
+        let claims = match self.verify_with_key_set(ticket, false).await {
+            Err(Failure::Jose(error)) if matches!(error.code, remote_ticket::NO_MATCHING_KEY | remote_ticket::EXPIRED) => {
+                self.verify_with_key_set(ticket, true).await
             }
             other => other,
         };
@@ -497,28 +498,32 @@ impl CentralAuth {
         remote_ticket::session_claims(&claims)
     }
 
-    async fn verify_with_key_set(&self, ticket: &str) -> Result<Map<String, Value>, Failure> {
-        let cached = self.shared().remote_ticket_jwks.clone();
-        let jwks = match cached {
-            Some(jwks) => jwks,
+    async fn verify_with_key_set(&self, ticket: &str, read_again: bool) -> Result<Map<String, Value>, Failure> {
+        let cached = self.shared().remote_ticket_jwks.clone().filter(|_| !read_again);
+        let (jwks, ahead_ms) = match cached {
+            Some(jwks) => (jwks, 0.0),
             None => {
-                let jwks = self.fetch_remote_ticket_jwks().await.map_err(Failure::Auth)?;
+                let (jwks, ahead_ms) = self.fetch_remote_ticket_jwks().await.map_err(Failure::Auth)?;
                 self.shared().remote_ticket_jwks = Some(jwks.clone());
-                jwks
+                (jwks, ahead_ms)
             }
         };
-        let now = (js::now_ms() / 1_000.0).floor() as i64;
+        let now = ((js::now_ms() + ahead_ms) / 1_000.0).floor() as i64;
         remote_ticket::verify(ticket, &jwks, now).map_err(Failure::Jose)
     }
 
-    /// `#fetchRemoteTicketJwks()`.
-    async fn fetch_remote_ticket_jwks(&self) -> Result<Value, AuthError> {
+    /// `#fetchRemoteTicketJwks()`: the key set, and how many milliseconds the clock of the service is ahead.
+    async fn fetch_remote_ticket_jwks(&self) -> Result<(Value, f64), AuthError> {
+        let requested_at = js::now_ms();
         let response = self.fetch("/.well-known/jwks.json", Init::method("GET"), JWKS_TIMEOUT).await?;
+        let received_at = js::now_ms();
         if !response.ok() {
             return Err(api_error_from_response(&response).into());
         }
         let value = js::parse_json_body(&response.body)?;
-        remote_ticket::decode_jwks(&value)
+        let in_a_cache = response.header("Age").and_then(|age| age.trim().parse::<u32>().ok()).unwrap_or(0);
+        let ahead_ms = server_clock_offset_ms(response.header("Date"), requested_at, received_at) + f64::from(in_a_cache) * 1_000.0;
+        Ok((remote_ticket::decode_jwks(&value)?, ahead_ms))
     }
 
     /// The machine credential headers on a request (`#hostHeaders`).

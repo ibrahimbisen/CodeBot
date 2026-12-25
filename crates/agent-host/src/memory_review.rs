@@ -90,6 +90,22 @@ fn skill_learning_mode(host: &AgentHost) -> String {
         .unwrap_or_else(|| "automatic".to_string())
 }
 
+pub fn install(host: &Arc<AgentHost>) {
+    use crate::engine_routes::thread_ports::set_option_source;
+    let weak = Arc::downgrade(host);
+    set_option_source(
+        host,
+        "memoryReview",
+        Arc::new(move |_: &[Value]| json!(weak.upgrade().is_some_and(|host| interval(&host) > 0))),
+    );
+    let weak = Arc::downgrade(host);
+    set_option_source(
+        host,
+        "skillLearning",
+        Arc::new(move |_: &[Value]| weak.upgrade().map_or(Value::Null, |host| json!(skill_learning_mode(&host)))),
+    );
+}
+
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
@@ -371,7 +387,7 @@ async fn show_skill(host: &Arc<AgentHost>, agent: &Value, model: &Value, found: 
 
 /// `generateTextWithoutTools(client, withBackgroundEffort(model), prompt, cancelled)` on a profile client.
 async fn generate(host: &Arc<AgentHost>, agent: &Value, model: &Value, prompt: &str, cancelled: &AtomicBool) -> Result<String, ReviewFailure> {
-    use crate::profile::generation::{GENERATION_TIMEOUT, GenerationFailure, generate_text_without_tools};
+    use crate::profile::generation::{GENERATION_TIMEOUT, GenerationFailure, generate_text_observed};
     let provider = text(agent, "provider").unwrap_or_default();
     let account = text(agent, "providerAccountId");
     let providers = host.providers();
@@ -379,10 +395,17 @@ async fn generate(host: &Arc<AgentHost>, agent: &Value, model: &Value, prompt: &
     let run = providers.profile_clients().begin(provider);
     let model = crate::profile::service::with_background_effort(model);
     let stop = || run.cancelled() || cancelled.load(Ordering::SeqCst);
-    generate_text_without_tools(&client, &model, prompt, &stop, GENERATION_TIMEOUT).await.map_err(|failure| match failure {
+    let observe = usage_observer(host, agent, provider, &model);
+    generate_text_observed(&client, &model, prompt, &stop, GENERATION_TIMEOUT, &observe).await.map_err(|failure| match failure {
         GenerationFailure::UsageLimit { .. } => ReviewFailure::UsageLimit,
-        other => ReviewFailure::Other(other.message().to_string()),
+        other => ReviewFailure::Other(other.said().unwrap_or(other.message()).to_string()),
     })
+}
+
+/// `usageObserver(agent, model)`: the tokens of a review count as the agent's usage.
+pub fn usage_observer(host: &Arc<AgentHost>, agent: &Value, provider: &str, model: &Value) -> impl Fn(&str, &Value) + Send + Sync + 'static {
+    let id = |value: &Value| text(value, "id").unwrap_or_default().to_string();
+    crate::usage_collect::side_session_usage_observer(host, "memory-review", &id(agent), provider, &id(model))
 }
 
 /// `memoryReview.turnEnded(agentId, sideThreadId, counts, memoryCommitted)` (the `hooks.conversationTurnEnded` port).

@@ -142,6 +142,8 @@ fn is_uuid_v4(text: &str) -> bool {
         && hex(24..36)
 }
 
+const WEBRTC_SESSION_HEADER: &str = "X-CodeBot-WebRTC-Session";
+
 /// The member of a request, as the agent service needs it.
 #[derive(Debug, Clone)]
 pub struct Caller {
@@ -153,16 +155,21 @@ pub struct Caller {
     pub role: TeamRole,
     /// The request comes from a session that shares its Chrome (`fromChrome`).
     pub from_chrome: bool,
+    pub other_device: bool,
 }
 
 impl Caller {
     pub fn of(member: &codebot_team::store::MemberSummary) -> Self {
-        Self { id: member.id.clone(), name: member.name.clone(), sender: member_sender(member), role: member.role, from_chrome: false }
+        Self { id: member.id.clone(), name: member.name.clone(), sender: member_sender(member), role: member.role, from_chrome: false, other_device: false }
     }
 
     /// The caller of a request: its member, and whether the session shares its Chrome.
     pub fn of_request(request: &super::RouteRequest<'_>) -> Self {
-        Self { from_chrome: request.from_chrome(), ..Self::of(request.member) }
+        Self {
+            from_chrome: request.from_chrome(),
+            other_device: request.header(WEBRTC_SESSION_HEADER).is_some(),
+            ..Self::of(request.member)
+        }
     }
 
     pub fn owner(&self) -> bool {
@@ -367,6 +374,7 @@ pub(crate) fn hide_account_emails(status: &mut Value) {
         if let Some(fields) = provider.as_object_mut() {
             fields.remove("accounts");
             fields.remove("accountPool");
+            fields.remove("accountUse");
         }
     }
 }
@@ -474,7 +482,7 @@ pub async fn route_agents(
             let id = request_id(body.get("requestId"))?;
             require_request_agent(agents, view, &id, caller).await?;
             let input = json!({ "requestId": id, "decision": decision });
-            call("agent:respond-to-browser-takeover", input).await?;
+            call_as("agent:respond-to-browser-takeover", input).await?;
             return Ok(Some(RouteAnswer::Empty(204)));
         }
         ("POST", "/v1/agent-approvals/read") => {
@@ -986,8 +994,11 @@ async fn agent_admin(
     let call = |channel: &'static str, payload: Value| async move { agents.call(channel, payload).await.map_err(http) };
     let answer = match (method, action) {
         ("POST", "duplicate") => {
-            request.body()?;
-            let duplicated = call("agent:duplicate", json!(agent_id)).await?;
+            let mut input = json!(agent_id);
+            if let Some(operation_id) = create_operation_id(&mut request.body()?)? {
+                input = json!({ "agentId": agent_id, "operationId": operation_id });
+            }
+            let duplicated = call("agent:duplicate", input).await?;
             if let Some(copy_id) = duplicated.pointer("/agent/id").and_then(Value::as_str) {
                 routes.claim_agents(&caller.id, &[copy_id.to_string()]);
             }
@@ -1022,7 +1033,13 @@ async fn agent_admin(
             RouteAnswer::Json(200, call("agent:set-avatar", json!({ "agentId": agent_id, "image": null })).await?)
         }
         ("GET", "avatar") => {
-            let avatar = agents.resolve_avatar(agent_id.to_string()).await;
+            // The picture of another person's agent goes only to the people of its chat.
+            let avatar = if agent_id.starts_with("visiting:") {
+                let file = agents.channels("visiting-picture", json!({ "agentId": agent_id }), caller).await.map_err(http)?;
+                Some(file).filter(Value::is_object)
+            } else {
+                agents.resolve_avatar(agent_id.to_string()).await
+            };
             let wanted = query(request, "v");
             let Some(avatar) = avatar.filter(|avatar| avatar.get("version").and_then(Value::as_str) == wanted) else {
                 return Err(HttpError::new(404, text("error.team.avatarNotFound")));

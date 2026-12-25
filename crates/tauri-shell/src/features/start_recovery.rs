@@ -14,14 +14,16 @@
 //! dialog plugin, which has at most three buttons: Try again, the download and Quit).
 //!
 //! Differences from Electron: no plush picture (its images come from an npm package that the shell does not
-//! bundle; Electron shows the window without it when they are missing). The latest version link opens the update
-//! folder (Electron reads the version from `latest*.yml` first; the Tauri releases have no such file). The
-//! diagnostics name the Tauri and web view versions in place of Electron, Chromium and Node. In the test mode the
+//! bundle; Electron shows the window without it when they are missing). The download links open the page of the
+//! release on GitHub (`releasePageUrl`), as the update panel does; for another update server the latest version link
+//! opens the update folder (Electron reads the version from `latest*.yml` first; the Tauri releases have no such
+//! file). The diagnostics name the Tauri and web view versions in place of Electron, Chromium and Node. In the test mode the
 //! window stays hidden and the dialog does not show (it would take the focus): the dialog's place quits.
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
+use codebot_db::schema::DbError;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
@@ -87,25 +89,45 @@ fn notice_text(notice: Option<Notice>) -> Option<&'static str> {
     }
 }
 
+#[derive(Clone, Debug)]
+pub enum Reason {
+    StartLoop,
+    NewerData,
+    Data(String),
+}
+
 /// What the recovery shows (`StartRecoveryOptions`).
 #[derive(Clone, Debug)]
 pub struct Request {
     pub summary: Summary,
     pub previous_release: Option<String>,
+    pub reason: Reason,
 }
 
 impl Request {
     /// The five buttons: the download is the previous version when one can open the data, else the latest.
     fn actions(&self) -> [Action; 5] {
         let download = if self.previous_release.is_some() { Action::PreviousVersion } else { Action::LatestVersion };
-        [Action::Retry, download, Action::ExportDiagnostics, Action::OpenDataFolder, Action::Quit]
+        let (first, second) = if matches!(self.reason, Reason::NewerData) { (download, Action::Retry) } else { (Action::Retry, download) };
+        [first, second, Action::ExportDiagnostics, Action::OpenDataFolder, Action::Quit]
+    }
+
+    fn title(&self) -> &'static str {
+        match self.reason {
+            Reason::StartLoop => text::RECOVERY_TITLE,
+            Reason::NewerData => text::NEWER_DATA_TITLE,
+            Reason::Data(_) => text::START_FAILED_TITLE,
+        }
     }
 
     /// `recoveryText`.
     fn text(&self) -> (String, &'static str) {
-        let body = text::recovery_body(&self.summary.app_version, self.summary.consecutive_failures);
         let hint = if self.previous_release.is_some() { text::RECOVERY_HINT } else { text::RECOVERY_HINT_LATEST };
-        (body, hint)
+        match &self.reason {
+            Reason::StartLoop => (text::recovery_body(&self.summary.app_version, self.summary.consecutive_failures), hint),
+            Reason::NewerData => (text::NEWER_DATA_BODY.replace("{version}", &self.summary.app_version), ""),
+            Reason::Data(message) => (text::START_FAILED_BODY.replace("{message}", message), hint),
+        }
     }
 }
 
@@ -144,9 +166,10 @@ pub fn recovery_page(request: &Request, notice: Option<Notice>) -> String {
     let slot = |name: &str| match name {
         "title" => text(text::RECOVERY_WINDOW_TITLE),
         "body_class" => if notice.is_some() { String::new() } else { " class=\"intro\"".to_owned() },
-        "heading" => text(text::RECOVERY_TITLE),
+        "heading" => text(request.title()),
         "body" => text(&body),
-        "hint" => text(hint),
+        "hint" if hint.is_empty() => String::new(),
+        "hint" => format!("<p class=\"muted\">{}</p>", text(hint)),
         "notice" => shown_notice.clone(),
         _ => links.clone(),
     };
@@ -191,7 +214,7 @@ p { margin: 0; }
 
 <h1>@@heading@@</h1>
 <p>@@body@@</p>
-<p class="muted">@@hint@@</p>
+@@hint@@
 @@notice@@
 <div class="actions">
 @@links@@
@@ -237,9 +260,34 @@ fn with_open<T>(work: impl FnOnce(&mut Open) -> T) -> Option<T> {
 pub fn gate(app: &AppHandle, go_on: impl FnOnce(&AppHandle) -> tauri::Result<()> + Send + 'static) -> tauri::Result<()> {
     let Some(summary) = start_attempts::in_loop() else { return go_on(app) };
     tracing::warn!("CodeBot {} is in a start loop. Showing the recovery window.", summary.app_version);
+    wait_for_choice(app, summary, Reason::StartLoop, Box::new(go_on))
+}
+
+fn reason_of(error: &DbError) -> Reason {
+    match error {
+        DbError::Newer { .. } => Reason::NewerData,
+        _ if error.is_damaged() => Reason::Data(text::DATA_DAMAGED.replace("{error}", &error.to_string())),
+        _ => Reason::Data(error.to_string()),
+    }
+}
+
+pub fn data_did_not_open(app: &AppHandle, error: &DbError, go_on: impl FnOnce(&AppHandle) -> tauri::Result<()> + Send + 'static) -> tauri::Result<()> {
+    tracing::error!(%error, "the app data did not open");
+    let reason = reason_of(error);
+    if matches!(reason, Reason::Data(_)) {
+        start_attempts::failed(start_attempts::Failure::Error);
+    }
+    let summary = start_attempts::summary().unwrap_or_else(|| Summary::of(&app.package_info().version.to_string()));
+    wait_for_choice(app, summary, reason, Box::new(go_on))
+}
+
+fn wait_for_choice(app: &AppHandle, summary: Summary, reason: Reason, go_on: GoOn) -> tauri::Result<()> {
     let data = crate::user_data_dir(app);
     let database_schema_version = start_attempts::read_database_schema_version(&data);
-    let previous_release = start_attempts::compatible_previous_release(&summary, database_schema_version, codebot_db::schema::latest_schema_version());
+    let previous_release = match reason {
+        Reason::NewerData => None,
+        _ => start_attempts::compatible_previous_release(&summary, database_schema_version, codebot_db::schema::latest_schema_version()),
+    };
     tracing::info!(
         "Recovery window: database schema {}, last good version {} (schema {}), offered release: {}.",
         database_schema_version.map_or("unknown".to_owned(), |version| version.to_string()),
@@ -247,9 +295,9 @@ pub fn gate(app: &AppHandle, go_on: impl FnOnce(&AppHandle) -> tauri::Result<()>
         summary.last_good_schema_version.map_or("unknown".to_owned(), |version| version.to_string()),
         previous_release.as_deref().unwrap_or("latest")
     );
-    let request = Request { summary, previous_release };
+    let request = Request { summary, previous_release, reason };
     *OPEN.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(Open { request: request.clone(), go_on: Some(Box::new(go_on)), settled: false, busy: false, shown: false, dialog_shown: false });
+        Some(Open { request: request.clone(), go_on: Some(go_on), settled: false, busy: false, shown: false, dialog_shown: false });
     if let Err(error) = open_window(app, &request) {
         show_dialog_instead(app, &format!("it did not open: {error}"));
         return Ok(());
@@ -284,9 +332,13 @@ pub fn present(app: &AppHandle) {
 
 fn open_window(app: &AppHandle, request: &Request) -> Result<(), String> {
     let url = url::Url::parse(&page_url(&recovery_page(request, None))).map_err(|error| error.to_string())?;
+    if let Some(window) = app.get_webview_window(LABEL) {
+        return window.navigate(url).map_err(|error| error.to_string());
+    }
     let navigation = app.clone();
     let loads = app.clone();
-    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
+    let blank = url::Url::parse(shell::BLANK_PAGE).map_err(|error| error.to_string())?;
+    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(blank))
         .title(text::RECOVERY_WINDOW_TITLE)
         .inner_size(520.0, 640.0)
         .min_inner_size(420.0, 420.0)
@@ -295,11 +347,12 @@ fn open_window(app: &AppHandle, request: &Request) -> Result<(), String> {
         .focused(!shell::test_mode())
         .on_navigation(move |url| navigate(&navigation, url))
         .on_page_load(move |_, payload| {
-            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished && payload.url().scheme() == "data" {
                 ready_to_show(&loads);
             }
         });
     let window = crate::web_data::apply(app, builder).build().map_err(|error| error.to_string())?;
+    window.navigate(url).map_err(|error| error.to_string())?;
     super::renderer_recovery::window_made(&window);
     let closed = app.clone();
     window.on_window_event(move |event| {
@@ -336,7 +389,7 @@ fn ready_to_show(app: &AppHandle) {
 /// The navigation handler (`will-navigate`, `will-redirect` and the request filter): only the page's own `data:`
 /// URL loads; a recovery link runs its action.
 fn navigate(app: &AppHandle, url: &url::Url) -> bool {
-    if url.scheme() == "data" {
+    if url.scheme() == "data" || url.as_str() == shell::BLANK_PAGE {
         return true;
     }
     let previous_release = with_open(|open| open.request.previous_release.clone()).flatten();
@@ -412,7 +465,9 @@ fn settle(app: &AppHandle, choice: Action) {
         if choice == Action::Quit {
             super::lifecycle::quit(&handle, "quit");
         }
-        if let Some(window) = handle.get_webview_window(LABEL) {
+        if !waiting()
+            && let Some(window) = handle.get_webview_window(LABEL)
+        {
             let _ = window.destroy();
         }
     });
@@ -455,12 +510,9 @@ fn run_recovery_dialog(app: &AppHandle, request: &Request) -> Action {
     let mut notice = None;
     loop {
         let (body, hint) = request.text();
-        let detail = match notice_text(notice) {
-            Some(shown) => format!("{body}\n\n{hint}\n\n{shown}"),
-            None => format!("{body}\n\n{hint}"),
-        };
+        let detail = [body.as_str(), hint, notice_text(notice).unwrap_or_default()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
         let labels: Vec<&'static str> = actions.iter().map(|action| action.label()).collect();
-        let action = match native_dialog::show(app, text::RECOVERY_WINDOW_TITLE, text::RECOVERY_TITLE, &detail, &labels) {
+        let action = match native_dialog::show(app, text::RECOVERY_WINDOW_TITLE, request.title(), &detail, &labels) {
             Ok(index) => actions.get(index).copied().unwrap_or(Action::Quit),
             Err(error) => {
                 tracing::error!("The recovery dialog failed: {error}");
@@ -514,13 +566,35 @@ async fn run_action(app: &AppHandle, action: Action) -> Option<Notice> {
 }
 
 /// `downloadUrl`: the installer of the version in the update folder, or the folder itself.
-fn download_url(data: &Path, version: Option<&str>) -> Option<String> {
+pub fn download_url(data: &Path, version: Option<&str>) -> Option<String> {
     let feed = super::update_feed::for_app(data, super::packaged()).current().url?;
     Some(installer_download_url(&feed, version, std::env::consts::OS, std::env::consts::ARCH))
 }
 
+/// `STABLE_VERSION`.
+fn stable(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3 && parts.iter().all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// `releasePageUrl(feedUrl, version)`: the page of a release on GitHub, `None` for a feed on another server.
+fn release_page_url(feed: &str, version: Option<&str>) -> Option<String> {
+    let repository = feed.strip_prefix("https://github.com/")?.strip_suffix("/releases/latest/download/")?;
+    let (owner, name) = repository.split_once('/')?;
+    let plain = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte));
+    if !plain(owner) || !plain(name) {
+        return None;
+    }
+    let page = version.filter(|version| stable(version)).map_or_else(|| "latest".to_owned(), |version| format!("tag/v{version}"));
+    Some(format!("https://github.com/{repository}/releases/{page}"))
+}
+
 /// `installerDownloadUrl` without the read of `latest*.yml` (see the module notes). `os` and `arch` are Rust's names.
+/// A feed on GitHub gives the page of the release: the folder has no page, and only the files of the newest version.
 pub fn installer_download_url(feed: &str, version: Option<&str>, os: &str, arch: &str) -> String {
+    if let Some(page) = release_page_url(feed, version) {
+        return page;
+    }
     let manifest = matches!(
         (os, arch),
         ("windows", "x86_64") | ("macos", "x86_64" | "aarch64") | ("linux", "x86_64" | "aarch64")
@@ -528,10 +602,6 @@ pub fn installer_download_url(feed: &str, version: Option<&str>, os: &str, arch:
     if !manifest {
         return feed.to_owned();
     }
-    let stable = |version: &str| {
-        let parts: Vec<&str> = version.split('.').collect();
-        parts.len() == 3 && parts.iter().all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-    };
     let Some(version) = version.filter(|version| stable(version)) else { return feed.to_owned() };
     let file = match (os, arch) {
         ("windows", _) => format!("CodeBot-{version}-x64.exe"),
@@ -810,6 +880,7 @@ mod tests {
                 previous_outcome: Outcome::Failed,
             },
             previous_release: previous_release.map(str::to_owned),
+            reason: Reason::StartLoop,
         }
     }
 
@@ -859,9 +930,50 @@ mod tests {
     }
 
     #[test]
+    fn data_that_does_not_open_has_its_own_page() {
+        let newer = Request { reason: Reason::NewerData, ..request(None, 0) };
+        let page = recovery_page(&newer, None);
+        assert!(page.contains("<h1>Install the latest CodeBot</h1>"));
+        assert!(page.contains("this version (0.80.0) cannot open it"));
+        assert!(!page.contains("<p class=\"muted\">"));
+        assert_eq!(newer.actions()[..2], [Action::LatestVersion, Action::Retry]);
+        let damaged = Request { reason: Reason::Data("The <data> is damaged.".into()), ..request(Some("0.79.0"), 1) };
+        let page = recovery_page(&damaged, None);
+        assert!(page.contains("<h1>CodeBot couldn’t start</h1>"));
+        assert!(page.contains("<p>The &lt;data&gt; is damaged.<br><br>Your local data was not reset or overwritten."));
+        assert!(page.contains(text::RECOVERY_HINT));
+        assert_eq!(damaged.actions()[..2], [Action::Retry, Action::PreviousVersion]);
+    }
+
+    #[test]
+    fn a_damaged_data_file_is_named_as_damaged() {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("codebot.db"), "no database".repeat(400)).unwrap();
+        let Err(error) = codebot_db::store::CodeBotDb::open_for_app(data.path(), "0.80.0") else { panic!("damaged data opened") };
+        assert!(error.is_damaged());
+        let Reason::Data(message) = reason_of(&error) else { panic!("damaged data counts as newer data") };
+        assert_eq!(message, "The file with your data is damaged (file is not a database).");
+        assert!(matches!(reason_of(&DbError::Newer { database: 9, supported: 8, project: false }), Reason::NewerData));
+        let Reason::Data(message) = reason_of(&DbError::Message("No space.".into())) else { panic!("no reason") };
+        assert_eq!(message, "No space.");
+    }
+
+    #[test]
     fn the_page_url_is_encoded_as_encode_uri_component() {
         assert_eq!(page_url("a b<'(x)!*~._-é"), "data:text/html;charset=utf-8,a%20b%3C'(x)!*~._-%C3%A9");
         assert!(url::Url::parse(&page_url(&recovery_page(&request(None, 3), None))).is_ok());
+    }
+
+    #[test]
+    fn a_download_from_github_opens_the_page_of_the_release() {
+        let feed = super::super::update_feed::RELEASE_FEED_URL;
+        let page = feed.strip_suffix("latest/download/").unwrap();
+        for (os, arch) in [("macos", "aarch64"), ("windows", "x86_64"), ("windows", "aarch64"), ("linux", "x86_64")] {
+            assert_eq!(installer_download_url(feed, Some("0.79.0"), os, arch), format!("{page}tag/v0.79.0"));
+            assert_eq!(installer_download_url(feed, None, os, arch), format!("{page}latest"));
+        }
+        let other = "https://github.com/a/b/c/releases/latest/download/";
+        assert_eq!(installer_download_url(other, None, "macos", "aarch64"), other);
     }
 
     #[test]

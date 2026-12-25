@@ -1,12 +1,20 @@
 import { CHANNEL_CHATS_CAPABILITY } from "@codebot/contracts/ipc";
+import {
+  ADVANCED_FEATURES_CAPABILITY,
+  ADVANCED_FEATURES_ROUTES,
+} from "@codebot/contracts/team-protocol/advanced-features-v1";
 import { MESSAGE_DELETE_CAPABILITY } from "@codebot/contracts/team-protocol/message-delete-v1";
 import { MESSAGE_PINS_CAPABILITY } from "@codebot/contracts/team-protocol/message-pins-v1";
+import type { TeamApiRequest } from "@codebot/team-client/team-api-requests";
 import type { WebRuntimeFactory } from "../features/web-client/web-client-context";
 import type { WebRuntimeEvents, WebWorkspaceRuntime } from "../features/web-client/web-runtime";
 import { createMockCodeBot, type MockCodeBotControls } from "./mock-codebot";
 
 export const createMockWebRuntime: WebRuntimeFactory = (_accountId, events) =>
-  mockWebRuntimeFor(createMockCodeBot(), events);
+  mockWebRuntimeFor(
+    createMockCodeBot({ advancedFeatures: { routines: true, channels: true, marketplace: true } }),
+    events,
+  );
 
 export function mockWebRuntimeFor(mock: MockCodeBotControls, events: WebRuntimeEvents): WebWorkspaceRuntime {
   const agent = mock.api.agent;
@@ -19,8 +27,13 @@ export function mockWebRuntimeFor(mock: MockCodeBotControls, events: WebRuntimeE
     role: "owner" as const,
   };
   let removed = false;
+  const request: TeamApiRequest = async (_method, path, decode) => {
+    if (path !== ADVANCED_FEATURES_ROUTES.settings) throw new Error(`No preview answer for ${path}.`);
+    return decode(await mock.api.hostAdmin.getAdvancedFeatures(host.hostId));
+  };
   const unsubscribe = agent.onEvent((event) => events.event(host.hostId, event));
   return {
+    admin: { request, download: request, team: mock.api.host },
     browser: mock.api.browser,
     browserTabs: () => mock.api.browser.listTabs(),
     openBrowserTab: (input) => mock.api.browser.open(input),
@@ -58,6 +71,7 @@ export function mockWebRuntimeFor(mock: MockCodeBotControls, events: WebRuntimeE
         "agent-create-model",
         "agent-duplication",
         "sidebar-layout",
+        ADVANCED_FEATURES_CAPABILITY,
         CHANNEL_CHATS_CAPABILITY,
         MESSAGE_DELETE_CAPABILITY,
         MESSAGE_PINS_CAPABILITY,

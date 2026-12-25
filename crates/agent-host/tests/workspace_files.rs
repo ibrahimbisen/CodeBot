@@ -55,6 +55,7 @@ fn strings(value: &Value, root: &str) -> Vec<String> {
     })
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[test]
 fn the_file_calls_match_electron() {
     let fixture = fixture();

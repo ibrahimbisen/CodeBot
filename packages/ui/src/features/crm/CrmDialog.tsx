@@ -15,7 +15,16 @@ import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, createStore, createUniqueId, For, Show } from "solid-js";
 import { ChoiceSelect, CrmPopupLayer, LabelledControl, OwnerSelect, usePopupMount } from "./CrmParts";
 import { CrmSourceDialog } from "./CrmSourceDialog";
-import { addDays, CRM_CURRENCIES, EVERY_KEY, FIELD_KEY, METHOD_KEY, moneyInput, parseMoney } from "./crm-model";
+import {
+  addDays,
+  CRM_CURRENCIES,
+  EVERY_KEY,
+  FIELD_KEY,
+  isEmailText,
+  METHOD_KEY,
+  moneyInput,
+  parseMoney,
+} from "./crm-model";
 import type { CrmForm, CrmViewModel } from "./crm-state";
 import { useCrmText } from "./crm-text";
 
@@ -64,6 +73,7 @@ function FormDialog(props: {
             <CrmPopupLayer value={layer}>
               <form
                 class="crm-form-body"
+                novalidate
                 onSubmit={(event) => {
                   event.preventDefault();
                   void submit();
@@ -133,6 +143,9 @@ function CustomerForm(props: { crm: CrmViewModel }) {
     contactEmail: "",
   });
   const valid = () => form.name.trim() !== "";
+  let emailInput: HTMLInputElement | undefined;
+  const [emailLeft, setEmailLeft] = createSignal(false);
+  const emailRefused = () => form.contactEmail.trim() !== "" && !isEmailText(form.contactEmail);
   return (
     <FormDialog
       crm={crm}
@@ -140,6 +153,11 @@ function CustomerForm(props: { crm: CrmViewModel }) {
       submit={t("crm.form.addCustomer")}
       valid={valid()}
       onSubmit={async () => {
+        if (emailRefused()) {
+          setEmailLeft(true);
+          emailInput?.focus();
+          return false;
+        }
         const id = await crm.created({
           kind: "customer-create",
           customer: {
@@ -250,11 +268,18 @@ function CustomerForm(props: { crm: CrmViewModel }) {
           }
         />
       </Field>
-      <Field label={t(FIELD_KEY.contactEmail)}>
+      <Field
+        label={t(FIELD_KEY.contactEmail)}
+        error={emailLeft() && emailRefused() ? t("crm.field.emailInvalid") : undefined}
+      >
         <Input
+          ref={(element: HTMLInputElement) => {
+            emailInput = element;
+          }}
           type="email"
           value={form.contactEmail}
           maxlength={CRM_LIMITS.text}
+          onBlur={() => setEmailLeft(true)}
           onValueChange={(value) =>
             setForm((draft) => {
               draft.contactEmail = value;

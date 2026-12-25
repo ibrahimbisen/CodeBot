@@ -7,6 +7,7 @@ pub mod hermes;
 pub mod hermes_reader;
 pub mod manifest;
 pub mod service;
+mod uploads;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -102,6 +103,11 @@ impl AgentImport {
             services,
             export_skills,
         }
+    }
+
+    /// The exports that other computers send to this one.
+    pub fn exports(&self) -> &AgentImportService {
+        &self.import
     }
 
     /// `chooseExport()`.

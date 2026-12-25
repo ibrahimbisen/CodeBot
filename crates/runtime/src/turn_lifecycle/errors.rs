@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 const RETRY_NOTICE_ATTEMPTS: i64 = 3;
 const CAPACITY_CAUSE: &str = "provider_unavailable";
 const TEXT_RESET_MARGIN_MS: f64 = 60_000.0;
-pub(crate) const FAILOVER_CAUSES: [&str; 11] =
+pub const FAILOVER_CAUSES: [&str; 11] =
     ["billing", "usage_limit", "provider_unavailable", "rate_limit", "authentication", "network", "timeout", "empty_answer", "model_not_found", "invalid_request", "provider_internal_error"];
 pub(crate) const CONTINUE_CAUSES: [&str; 5] = ["authentication", "provider_unavailable", "rate_limit", "network", "timeout"];
 const POOL_PASS_OVER_CAUSES: [&str; 4] = ["usage_limit", "provider_unavailable", "authentication", "model_not_found"];
@@ -44,7 +44,7 @@ impl TurnLifecycle {
 
     /// `client.request("turn/interrupt", { threadId, turnId })` in a fork whose failure is ignored.
     pub(crate) fn interrupt_quietly(&mut self, ports: &mut dyn TurnPorts, client: &SourceInfo, thread_id: &str, turn_id: &str) -> Res<()> {
-        let _ = ports.call("client.request", &[client.arg(), json!("turn/interrupt"), json!({ "threadId": thread_id, "turnId": turn_id })]);
+        ports.call_forked("client.request", &[client.arg(), json!("turn/interrupt"), json!({ "threadId": thread_id, "turnId": turn_id })]);
         Ok(())
     }
 
@@ -60,6 +60,7 @@ impl TurnLifecycle {
         if !is_error && is_non_actionable_codex_warning(&message) {
             return Ok(());
         }
+        let agent_id = agent_id.or_else(|| gs(params, "agentId").filter(|_| !is_error).map(str::to_string));
         let agent = some_text(agent_id.as_deref()).map(str::to_string);
         let thread = some_text(thread_id.as_deref()).map(str::to_string);
         if params.get("willRetry") == Some(&json!(true)) {

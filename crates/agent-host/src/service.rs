@@ -390,6 +390,10 @@ impl AgentService for AgentHost {
     }
 
     async fn resolve_avatar(&self, agent_id: &str) -> Option<Value> {
+        // The app of this computer also shows the agents that other people brought into its chats.
+        if crate::channels::visiting::is_visiting(agent_id) {
+            return crate::channels::visiting::local_picture(&self.arc()?, agent_id).await;
+        }
         crate::lifecycle::service::resolve_avatar(self, agent_id).await
     }
 
@@ -800,6 +804,11 @@ impl AgentService for AgentHost {
         .ok()?
     }
 
+    async fn messaging_threads(&self, call: &str, input: Value) -> Result<Value, ServiceError> {
+        let call = call.to_owned();
+        Ok(on_agent_thread(self, move |host| async move { crate::messaging_threads::answer(&host, &call, &input).await }).await?)
+    }
+
     async fn approval_owner_only(&self, request_id: Value) -> bool {
         on_agent_thread(self, move |host| async move {
             crate::attention::step(&host, |registry, _| registry.approval_owner_only(&request_id))
@@ -838,6 +847,35 @@ impl AgentService for AgentHost {
     async fn choose_workflow_model(&self, request: Value) -> Result<Value, ServiceError> {
         Ok(on_agent_thread(self, move |host| async move {
             crate::profile::workflow::choose_workflow_model(&host, &request).await
+        })
+        .await?)
+    }
+
+    async fn workflow_media_providers(&self) -> Value {
+        on_agent_thread(self, |host| async move { Ok(crate::service_parts::workflow_media::providers(&host)) })
+            .await
+            .unwrap_or_else(|_| serde_json::json!({ "sunra": false, "higgsfield": false, "accounts": [] }))
+    }
+
+    async fn workflow_media_credits(&self, only: Option<&str>) -> Result<Value, ServiceError> {
+        let only = only.map(str::to_owned);
+        Ok(on_agent_thread(self, move |host| async move {
+            Ok(crate::service_parts::workflow_media::credits(&host, only.as_deref()).await)
+        })
+        .await?)
+    }
+
+    async fn workflow_media_catalog(&self, only: Option<&str>) -> Result<Value, ServiceError> {
+        let only = only.map(str::to_owned);
+        Ok(on_agent_thread(self, move |host| async move {
+            Ok(crate::service_parts::workflow_media::catalog(&host, only.as_deref()).await)
+        })
+        .await?)
+    }
+
+    async fn workflow_media_price(&self, request: Value) -> Result<Value, ServiceError> {
+        Ok(on_agent_thread(self, move |host| async move {
+            Ok(crate::service_parts::workflow_media::price(&host, &request).await)
         })
         .await?)
     }
@@ -898,6 +936,16 @@ impl AgentService for AgentHost {
     async fn notify_browser_profiles_changed(&self) {
         if let Some(host) = self.arc() {
             host.emit(json!({ "type": "browser-profiles-changed" }));
+        }
+    }
+
+    async fn browser_tabs_closed(&self, open_tabs: Vec<Value>) {
+        let cancelled = on_agent_thread(self, move |host| async move {
+            crate::attention::step(&host, |registry, ports| registry.cancel_takeovers_for_missing_tabs(ports, &open_tabs))
+        })
+        .await;
+        if let Err(error) = cancelled {
+            tracing::warn!(error = %error.message, "The questions about a closed browser tab were not ended.");
         }
     }
 
@@ -1010,6 +1058,9 @@ impl AgentService for AgentHost {
             if crate::channels::has_active_work(&host).unwrap_or(false) {
                 reasons.push("channel-work".to_string());
             }
+            if host.providers().active_process_count() > 0 {
+                reasons.push("provider-process".to_string());
+            }
             Ok(reasons)
         })
         .await
@@ -1029,6 +1080,14 @@ impl AgentService for AgentHost {
         .unwrap_or_default()
     }
 
+    fn agent_chat(&self, thread_id: &str) -> Option<codebot_app_services::AgentChat> {
+        if let Some(agent_id) = self.store().ok()?.main_thread_agent_id(thread_id) {
+            return Some(codebot_app_services::AgentChat { agent_id, side_thread: None });
+        }
+        let thread = crate::threads::tasks::store(self).task_for_thread(thread_id).ok()??;
+        Some(codebot_app_services::AgentChat { agent_id: thread.agent_id, side_thread: Some((thread.task_id, thread.title)) })
+    }
+
     async fn provider_spawn_settings_changed(&self, provider: &str) -> Result<(), ServiceError> {
         let provider = provider.to_string();
         Ok(on_agent_thread(self, move |host| async move {
@@ -1038,9 +1097,13 @@ impl AgentService for AgentHost {
         .await?)
     }
 
+    async fn custom_agent_usage(&self) -> Result<Vec<Value>, ServiceError> {
+        Ok(on_agent_thread(self, |host| async move { Ok(host.providers().custom_agent_usage().await) }).await?)
+    }
+
     /// `reloadCustomAgents()`: the process of the custom agents (`acp`) reads the saved agents again.
     async fn reload_custom_agents(&self) -> Result<String, ServiceError> {
-        Ok(crate::providers::service::reload_custom_provider_config(self, "acp").await?)
+        Ok(on_agent_thread(self, |host| async move { Ok(host.providers().reload_custom_agents().await.to_string()) }).await?)
     }
 
     /// `refreshAllAgentRuntimes(timing)`: each agent starts its provider session again with the new MCP servers when
@@ -1056,36 +1119,12 @@ impl AgentService for AgentHost {
         &self,
         provider: &str,
         install: codebot_app_services::ProviderCliInstall,
-        mut cancelled: codebot_app_services::Cancelled,
+        cancelled: codebot_app_services::Cancelled,
         on_wait: Box<dyn Fn() + Send + Sync>,
     ) -> Result<(), ServiceError> {
-        let mut shown = false;
-        loop {
-            let name = provider.to_string();
-            let (stopping, busy) = on_agent_thread(self, move |host| async move {
-                Ok((host.providers().app_stopping(), host.providers().provider_busy(&name)))
-            })
-            .await?;
-            if stopping {
-                return Err(ServiceError::new(crate::texts::text("error.provider.closing")));
-            }
-            if !busy {
-                break;
-            }
-            if !shown {
-                shown = true;
-                on_wait();
-            }
-            tokio::select! {
-                () = &mut cancelled => return Err(ServiceError::new("The update was cancelled.")),
-                () = tokio::time::sleep(std::time::Duration::from_millis(500)) => {}
-            }
-        }
-        tokio::task::spawn_blocking(install).await.map_err(|error| ServiceError::new(error.to_string()))?;
-        let name = provider.to_string();
+        let provider = provider.to_string();
         Ok(on_agent_thread(self, move |host| async move {
-            host.providers().cli_installed(&name).await;
-            Ok(())
+            Ok(host.providers().update_provider_cli(&provider, install, cancelled, on_wait).await?)
         })
         .await?)
     }
@@ -1190,8 +1229,18 @@ impl AgentService for AgentHost {
         Ok(crate::providers::service::remove_provider_account(self, provider, account_id).await?)
     }
 
-    async fn set_provider_account_pool(&self, provider: &str, enabled: bool, left_out: Vec<String>) -> Result<Value, ServiceError> {
-        Ok(crate::providers::service::set_provider_account_pool(self, provider, enabled, left_out).await?)
+    async fn set_provider_account_pool(
+        &self,
+        provider: &str,
+        enabled: bool,
+        left_out: Vec<String>,
+        order: Option<Vec<String>>,
+    ) -> Result<Value, ServiceError> {
+        Ok(crate::providers::service::set_provider_account_pool(self, provider, enabled, left_out, order).await?)
+    }
+
+    async fn use_provider_account(&self, provider: &str, account_id: &str, accept_cost: bool) -> Result<Value, ServiceError> {
+        Ok(crate::providers::account_use::use_provider_account(self, provider, account_id, accept_cost).await?)
     }
 
     async fn set_live_voice_account(&self, account_id: Option<&str>) -> Result<Value, ServiceError> {
@@ -1234,6 +1283,14 @@ impl AgentService for AgentHost {
 
     async fn person_account_rows(&self) -> Result<Vec<Value>, ServiceError> {
         Ok(crate::people::person_account_rows(self))
+    }
+
+    async fn person_account_owner(&self, account_id: &str) -> Option<String> {
+        crate::providers::person_accounts::owner_of(account_id)
+    }
+
+    async fn person_account_pool_on(&self, member_id: &str, provider: &str) -> bool {
+        crate::providers::person_accounts::pool_on(member_id, provider)
     }
 
     async fn people_changed(&self) -> Result<(), ServiceError> {
@@ -1353,69 +1410,126 @@ impl AgentService for AgentHost {
     }
 
     async fn delete_channel_routine(&self, input: Value) -> Result<(), ServiceError> {
-        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::delete(&host, &input) }).await?)
+        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::delete(&host, &input, false) }).await?)
     }
 
     async fn test_channel_routine(&self, input: Value) -> Result<Value, ServiceError> {
-        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::test(&host, &input).await }).await?)
+        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::test(&host, &input, false).await }).await?)
     }
 
     async fn list_channel_routine_runs(&self, input: Value, with_skipped: bool) -> Result<Vec<Value>, ServiceError> {
         Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::list_runs(&host, &input, with_skipped) }).await?)
     }
 
-    // ----- the routine records of the host events (agent owners) -----
+    // ----- the routine records of the host events (agent and channel owners) -----
 
     async fn routine_owner_exists(&self, owner: Value) -> Result<bool, ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Ok(false) };
-        Ok(on_agent_thread(self, move |host| async move { Ok(crate::routine_crud::owner_exists(&host, &agent_id)) }).await?)
+        let Some(owner) = RoutineOwner::of(&owner) else { return Ok(false) };
+        Ok(on_agent_thread(self, move |host| async move {
+            match &owner {
+                RoutineOwner::Agent(id) => Ok(crate::routine_crud::owner_exists(&host, id)),
+                RoutineOwner::Channel(id) => crate::channel_routines::owner_exists(&host, id),
+            }
+        })
+        .await?)
     }
 
     async fn list_routine_records(&self, owner: Value) -> Result<Vec<Value>, ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Ok(Vec::new()) };
-        Ok(on_agent_thread(self, move |host| async move { crate::routine_crud::list_records(&host, &agent_id) }).await?)
+        let Some(owner) = RoutineOwner::of(&owner) else { return Ok(Vec::new()) };
+        Ok(on_agent_thread(self, move |host| async move {
+            match &owner {
+                RoutineOwner::Agent(id) => crate::routine_crud::list_records(&host, id),
+                RoutineOwner::Channel(id) => crate::channel_routines::list_records(&host, id),
+            }
+        })
+        .await?)
     }
 
     async fn get_routine_record(&self, owner: Value, routine_id: &str) -> Result<Option<Value>, ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Ok(None) };
+        let Some(owner) = RoutineOwner::of(&owner) else { return Ok(None) };
         let routine_id = routine_id.to_owned();
-        Ok(on_agent_thread(self, move |host| async move { crate::routine_crud::get_record(&host, &agent_id, &routine_id) }).await?)
+        Ok(on_agent_thread(self, move |host| async move {
+            match &owner {
+                RoutineOwner::Agent(id) => crate::routine_crud::get_record(&host, id, &routine_id),
+                RoutineOwner::Channel(id) => crate::channel_routines::get_record(&host, id, &routine_id),
+            }
+        })
+        .await?)
     }
 
     async fn list_routine_record_runs(&self, owner: Value, routine_id: &str, limit: u32) -> Result<Vec<Value>, ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Ok(Vec::new()) };
+        let Some(owner) = RoutineOwner::of(&owner) else { return Ok(Vec::new()) };
         let routine_id = routine_id.to_owned();
-        Ok(on_agent_thread(self, move |host| async move { crate::routine_crud::list_record_runs(&host, &agent_id, &routine_id, limit) }).await?)
+        Ok(on_agent_thread(self, move |host| async move {
+            match &owner {
+                RoutineOwner::Agent(id) => crate::routine_crud::list_record_runs(&host, id, &routine_id, limit),
+                RoutineOwner::Channel(id) => crate::channel_routines::list_record_runs(&host, id, &routine_id, limit),
+            }
+        })
+        .await?)
     }
 
     async fn save_routine_record(&self, owner: Value, routine_id: Option<&str>, input: Value) -> Result<Value, ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Err(ServiceError::not_ready()) };
+        let Some(owner) = RoutineOwner::of(&owner) else { return Err(ServiceError::not_ready()) };
         let routine_id = routine_id.map(str::to_owned);
-        Ok(on_agent_thread(self, move |host| async move { crate::routine_crud::save_record(&host, &agent_id, routine_id.as_deref(), &input) }).await?)
+        Ok(on_agent_thread(self, move |host| async move {
+            match &owner {
+                RoutineOwner::Agent(id) => crate::routine_crud::save_record(&host, id, routine_id.as_deref(), &input),
+                RoutineOwner::Channel(id) => crate::channel_routines::save_record(&host, id, routine_id.as_deref(), &input),
+            }
+        })
+        .await?)
     }
 
     async fn receive_routine_webhook(&self, owner: Value, routine_id: &str, event: Value) -> Result<Value, ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Ok(json!({ "kind": "unavailable" })) };
+        let Some(owner) = RoutineOwner::of(&owner) else { return Ok(json!({ "kind": "unavailable" })) };
         let routine_id = routine_id.to_owned();
-        Ok(on_agent_thread(self, move |host| async move { crate::routine_crud::receive_webhook(&host, &agent_id, &routine_id, &event).await }).await?)
+        Ok(on_agent_thread(self, move |host| async move {
+            match &owner {
+                RoutineOwner::Agent(id) => crate::routine_crud::receive_webhook(&host, id, &routine_id, &event).await,
+                RoutineOwner::Channel(id) => crate::channel_routines::receive_webhook(&host, id, &routine_id, &event).await,
+            }
+        })
+        .await?)
     }
 
     async fn routine_records_changed(&self, owner: Value) {
-        if let (Some(agent_id), Some(host)) = (agent_owner(&owner), self.arc()) {
-            crate::routines::state_changed(&host, &agent_id);
+        let Some(host) = self.arc() else { return };
+        match RoutineOwner::of(&owner) {
+            Some(RoutineOwner::Agent(id)) => crate::routines::state_changed(&host, &id),
+            Some(RoutineOwner::Channel(id)) => crate::channel_routines::changed(&host, &id),
+            None => {}
         }
     }
 
     async fn delete_routine_record(&self, owner: Value, routine_id: &str) -> Result<(), ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Err(ServiceError::not_ready()) };
-        let input = json!({ "agentId": agent_id, "routineId": routine_id });
-        Ok(on_agent_thread(self, move |host| async move { crate::routine_crud::delete(&host, &input, &Value::Null, true).await }).await?)
+        let Some(owner) = RoutineOwner::of(&owner) else { return Err(ServiceError::not_ready()) };
+        let routine_id = routine_id.to_owned();
+        Ok(on_agent_thread(self, move |host| async move {
+            match owner {
+                RoutineOwner::Agent(id) => {
+                    crate::routine_crud::delete(&host, &json!({ "agentId": id, "routineId": routine_id }), &Value::Null, true).await
+                }
+                RoutineOwner::Channel(id) => crate::channel_routines::delete(&host, &json!({ "channelId": id, "routineId": routine_id }), true),
+            }
+        })
+        .await?)
     }
 
     async fn test_routine_record(&self, owner: Value, routine_id: &str) -> Result<(), ServiceError> {
-        let Some(agent_id) = agent_owner(&owner) else { return Err(ServiceError::not_ready()) };
-        let input = json!({ "agentId": agent_id, "routineId": routine_id });
-        on_agent_thread(self, move |host| async move { crate::routine_crud::run_now(&host, &input, "", "test", None, true).await }).await?;
+        let Some(owner) = RoutineOwner::of(&owner) else { return Err(ServiceError::not_ready()) };
+        let routine_id = routine_id.to_owned();
+        on_agent_thread(self, move |host| async move {
+            match owner {
+                RoutineOwner::Agent(id) => {
+                    crate::routine_crud::run_now(&host, &json!({ "agentId": id, "routineId": routine_id }), "", "test", None, true).await
+                }
+                RoutineOwner::Channel(id) => {
+                    crate::channel_routines::test(&host, &json!({ "channelId": id, "routineId": routine_id }), true).await
+                }
+            }
+        })
+        .await?;
         Ok(())
     }
 
@@ -1427,6 +1541,12 @@ impl AgentService for AgentHost {
         if let Some(timer) = self.routine_timer() {
             timer.arm();
         }
+    }
+
+    /// `agentInitialization.succeeded` for the restart check: false while the start runs. A start that failed does not
+    /// hold back an update, because the new version can repair it.
+    fn initialization_succeeded(&self) -> bool {
+        self.initialization().try_lock().is_ok()
     }
 
     fn hold_routines(&self) {
@@ -1486,13 +1606,24 @@ where
     host.run(work).await?
 }
 
-/// The agent id of an `EventRoutineOwner` (`{ kind: "agent", id }`); `None` for a channel.
-fn agent_owner(owner: &Value) -> Option<String> {
-    (owner.get("kind").and_then(Value::as_str) == Some("agent")).then(|| owner.get("id").and_then(Value::as_str).unwrap_or_default().to_owned())
+enum RoutineOwner {
+    Agent(String),
+    Channel(String),
+}
+
+impl RoutineOwner {
+    fn of(owner: &Value) -> Option<Self> {
+        let id = owner.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
+        match owner.get("kind").and_then(Value::as_str) {
+            Some("agent") => Some(Self::Agent(id)),
+            Some("channel") => Some(Self::Channel(id)),
+            _ => None,
+        }
+    }
 }
 
 /// `latestTurnAnswer(store.database.readTurnAssistantMessages(agentId, turnId), turnId)?.text ?? null`.
-fn stored_turn_answer(host: &AgentHost, agent_id: &str, turn_id: &str) -> crate::error::AgentResult<Option<String>> {
+pub(crate) fn stored_turn_answer(host: &AgentHost, agent_id: &str, turn_id: &str) -> crate::error::AgentResult<Option<String>> {
     let messages = host
         .with_db(|db| codebot_db::conversation_queries::read_turn_assistant_messages(db.connection(), agent_id, turn_id))?
         .map_err(|error| AgentError::new(error.to_string()))?;

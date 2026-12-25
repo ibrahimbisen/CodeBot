@@ -161,8 +161,8 @@ Notes:
    access:
    - **Who can control this computer**: "Only the owner" is the default. Choose "Owner and admins" or "All
      members" only for people you trust.
-   - **Ask on this computer**: when on, a person at this computer must accept each session. Leave it off for
-     a computer that nobody sits at.
+   - **Ask on this computer**: when on, a person at this computer must accept each session of another person.
+     The owner is not asked. Leave it off for a computer that nobody sits at.
    - **Stop all remote control** ends every session at once.
 4. Give the operating system permissions (next section), then select **Check again** and **Test on this
    Mac** (or this computer) in the Remote desktop access panel.

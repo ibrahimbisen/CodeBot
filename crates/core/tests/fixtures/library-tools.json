@@ -1,0 +1,763 @@
+{
+ "stored": [
+  {
+   "attachment": {
+    "id": "att1",
+    "name": "att1.txt",
+    "size": 1,
+    "kind": "file"
+   },
+   "path": "/files/att1/att1.txt",
+   "source": "attachment",
+   "messageId": "m-att1",
+   "agentId": "a1",
+   "createdAt": "2026-02-01T00:00:00.000Z"
+  },
+  {
+   "attachment": {
+    "id": "att2",
+    "name": "att2.txt",
+    "size": 1,
+    "kind": "file"
+   },
+   "path": "/files/att2/att2.txt",
+   "source": "attachment",
+   "messageId": "m-att2",
+   "agentId": "a2",
+   "createdAt": "2026-02-01T00:00:00.000Z"
+  },
+  {
+   "attachment": {
+    "id": "gen1",
+    "name": "gen1.txt",
+    "size": 1,
+    "kind": "file"
+   },
+   "path": "/files/gen1/gen1.txt",
+   "source": "generated",
+   "messageId": null,
+   "agentId": null,
+   "createdAt": null
+  },
+  {
+   "attachment": {
+    "id": "gen2",
+    "name": "gen2.txt",
+    "size": 1,
+    "kind": "file"
+   },
+   "path": "/files/gen2/gen2.txt",
+   "source": "generated",
+   "messageId": null,
+   "agentId": "a1",
+   "createdAt": null
+  },
+  {
+   "attachment": {
+    "id": "gen3",
+    "name": "gen3.txt",
+    "size": 1,
+    "kind": "file"
+   },
+   "path": "/files/gen3/gen3.txt",
+   "source": "generated",
+   "messageId": null,
+   "agentId": null,
+   "createdAt": null
+  },
+  {
+   "attachment": {
+    "id": "gen4",
+    "name": "gen4.txt",
+    "size": 1,
+    "kind": "file"
+   },
+   "path": "/files/gen4/gen4.txt",
+   "source": "generated",
+   "messageId": null,
+   "agentId": null,
+   "createdAt": null
+  },
+  {
+   "attachment": {
+    "id": "att1",
+    "name": "att1.txt",
+    "size": 1,
+    "kind": "file"
+   },
+   "path": "/files/att1/att1.txt",
+   "source": "attachment",
+   "messageId": "m-att1",
+   "agentId": "a1",
+   "createdAt": "2026-02-01T00:00:00.000Z"
+  }
+ ],
+ "workflowFiles": [
+  {
+   "attachmentId": "gen1",
+   "workflow": {
+    "id": "wf1",
+    "name": "Flow",
+    "folder": {
+     "id": "f1",
+     "name": "Team"
+    }
+   },
+   "createdAt": "2026-02-01T00:00:00.000Z"
+  },
+  {
+   "attachmentId": "gen4",
+   "workflow": {
+    "id": "wf1",
+    "name": "Flow",
+    "folder": {
+     "id": "f1",
+     "name": "Team"
+    }
+   },
+   "createdAt": "2026-02-01T00:00:00.000Z"
+  }
+ ],
+ "steps": [
+  {
+   "agentId": "a1",
+   "tool": "list",
+   "arguments": {},
+   "ok": {
+    "folders": [],
+    "unfiled": {
+     "fileCount": 2,
+     "files": [
+      {
+       "id": "att1",
+       "name": "att1.txt",
+       "path": "/files/att1/att1.txt"
+      },
+      {
+       "id": "gen2",
+       "name": "gen2.txt",
+       "path": "/files/gen2/gen2.txt"
+      }
+     ]
+    },
+    "workflowFiles": [
+     {
+      "workflow": "Flow",
+      "workflowFolder": "Team",
+      "fileCount": 2,
+      "files": [
+       {
+        "id": "gen1",
+        "name": "gen1.txt",
+        "path": "/files/gen1/gen1.txt"
+       },
+       {
+        "id": "gen4",
+        "name": "gen4.txt",
+        "path": "/files/gen4/gen4.txt"
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "create",
+    "folder": "Reports/2026",
+    "files": [
+     "att1",
+     "att1"
+    ]
+   },
+   "ok": {
+    "folder": "Reports/2026",
+    "created": true,
+    "filesPlaced": 1
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "create",
+    "folder": " reports / 2026 "
+   },
+   "ok": {
+    "folder": "Reports/2026",
+    "created": false,
+    "filesPlaced": 0
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "list",
+   "arguments": {
+    "folder": "reports"
+   },
+   "ok": {
+    "folders": [
+     {
+      "path": "Reports",
+      "fileCount": 0,
+      "files": []
+     },
+     {
+      "path": "Reports/2026",
+      "fileCount": 1,
+      "files": [
+       {
+        "id": "att1",
+        "name": "att1.txt",
+        "path": "/files/att1/att1.txt"
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "place",
+    "files": [
+     "gen2"
+    ],
+    "to": "Reports/New"
+   },
+   "ok": {
+    "to": "Reports/New",
+    "filesPlaced": 1
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "place",
+    "files": [
+     "att2"
+    ],
+    "to": "Reports"
+   },
+   "error": "The file \"att2\" is not one of your Library files."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "place",
+    "files": [
+     "nope"
+    ],
+    "to": "Reports"
+   },
+   "error": "No Library file has the id \"nope\". list_library_folders gives the ids of your files."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "place",
+    "files": [
+     "gen3"
+    ],
+    "to": "Reports"
+   },
+   "error": "The file \"gen3\" is not one of your Library files."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "place",
+    "files": [
+     "gen1"
+    ],
+    "to": "From flows"
+   },
+   "ok": {
+    "to": "From flows",
+    "filesPlaced": 1
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "place",
+    "to": "Reports"
+   },
+   "error": "place needs files."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "place",
+    "files": [],
+    "to": "Reports"
+   },
+   "error": "place needs at least one file id in files."
+  },
+  {
+   "agentId": "a2",
+   "tool": "organize",
+   "arguments": {
+    "action": "place",
+    "files": [
+     "gen1"
+    ],
+    "to": "Mine"
+   },
+   "error": "The file \"gen1\" is in a Library folder of another agent."
+  },
+  {
+   "agentId": "a2",
+   "tool": "organize",
+   "arguments": {
+    "action": "place",
+    "files": [
+     "gen1"
+    ]
+   },
+   "error": "The file \"gen1\" is in a Library folder of another agent."
+  },
+  {
+   "agentId": "a2",
+   "tool": "organize",
+   "arguments": {
+    "action": "place",
+    "files": [
+     "att1"
+    ]
+   },
+   "error": "The file \"att1\" is not one of your Library files."
+  },
+  {
+   "agentId": "a2",
+   "tool": "list",
+   "arguments": {},
+   "ok": {
+    "folders": [],
+    "unfiled": {
+     "fileCount": 1,
+     "files": [
+      {
+       "id": "att2",
+       "name": "att2.txt",
+       "path": "/files/att2/att2.txt"
+      }
+     ]
+    },
+    "workflowFiles": [
+     {
+      "workflow": "Flow",
+      "workflowFolder": "Team",
+      "fileCount": 1,
+      "files": [
+       {
+        "id": "gen4",
+        "name": "gen4.txt",
+        "path": "/files/gen4/gen4.txt"
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "rename",
+    "folder": "Reports/New",
+    "name": "2026"
+   },
+   "error": "You already have a Library folder \"Reports/2026\"."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "rename",
+    "folder": "Reports/New",
+    "name": "a/b"
+   },
+   "error": "A Library folder name cannot have a slash."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "rename",
+    "folder": "Reports/New",
+    "name": "  "
+   },
+   "error": "A folder name must have 1 to 80 characters."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "rename",
+    "folder": "Reports/New"
+   },
+   "error": "rename needs name."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "rename",
+    "name": "Old"
+   },
+   "error": "rename needs folder."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "rename",
+    "folder": "Reports/New",
+    "name": "Old"
+   },
+   "ok": {
+    "folder": "Reports/Old",
+    "was": "Reports/New"
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "move",
+    "folder": "Reports/Old"
+   },
+   "ok": {
+    "folder": "Old",
+    "was": "Reports/Old"
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "move",
+    "folder": "Old",
+    "to": "Reports/2026"
+   },
+   "ok": {
+    "folder": "Reports/2026/Old",
+    "was": "Old"
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "move",
+    "folder": "Reports",
+    "to": "Reports/2026"
+   },
+   "error": "This folder cannot go there."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "move",
+    "folder": "Reports/2026/Old",
+    "to": "Nowhere"
+   },
+   "error": "You have no Library folder \"Nowhere\". Call list_library_folders with no folder to see your folders."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "create",
+    "folder": "a/b/c/d/e/f"
+   },
+   "error": "A Library folder path has at most 5 levels."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "create",
+    "folder": " / "
+   },
+   "error": "folder must name a Library folder, such as \"Reports/2026\"."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "create",
+    "folder": "Empty",
+    "files": []
+   },
+   "error": "create needs at least one file id in files."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "create"
+   },
+   "error": "create needs folder."
+  },
+  {
+   "agentId": "a1",
+   "tool": "attach",
+   "arguments": {
+    "folder": "Reports/2026/Sent",
+    "files": [
+     "att1"
+    ]
+   },
+   "ok": {
+    "path": "Reports/2026/Sent",
+    "created": true
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "attach",
+   "arguments": {
+    "folder": "reports/2026/sent",
+    "files": [
+     "att1"
+    ]
+   },
+   "ok": {
+    "path": "Reports/2026/Sent",
+    "created": false
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "attach",
+   "arguments": {
+    "folder": "",
+    "files": [
+     "att1"
+    ]
+   },
+   "ok": {
+    "placed": false,
+    "reason": "folder must name a Library folder, such as \"Reports/2026\"."
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "list",
+   "arguments": {},
+   "ok": {
+    "folders": [
+     {
+      "path": "Reports",
+      "fileCount": 0,
+      "files": []
+     },
+     {
+      "path": "Reports/2026",
+      "fileCount": 0,
+      "files": []
+     },
+     {
+      "path": "Reports/2026/Old",
+      "fileCount": 1,
+      "files": [
+       {
+        "id": "gen2",
+        "name": "gen2.txt",
+        "path": "/files/gen2/gen2.txt"
+       }
+      ]
+     },
+     {
+      "path": "Reports/2026/Sent",
+      "fileCount": 1,
+      "files": [
+       {
+        "id": "att1",
+        "name": "att1.txt",
+        "path": "/files/att1/att1.txt"
+       }
+      ]
+     },
+     {
+      "path": "From flows",
+      "fileCount": 1,
+      "files": [
+       {
+        "id": "gen1",
+        "name": "gen1.txt",
+        "path": "/files/gen1/gen1.txt"
+       }
+      ]
+     }
+    ],
+    "unfiled": {
+     "fileCount": 0,
+     "files": []
+    },
+    "workflowFiles": [
+     {
+      "workflow": "Flow",
+      "workflowFolder": "Team",
+      "fileCount": 1,
+      "files": [
+       {
+        "id": "gen4",
+        "name": "gen4.txt",
+        "path": "/files/gen4/gen4.txt"
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "list",
+   "arguments": {
+    "folder": "Reports/2026"
+   },
+   "ok": {
+    "folders": [
+     {
+      "path": "Reports/2026",
+      "fileCount": 0,
+      "files": []
+     },
+     {
+      "path": "Reports/2026/Old",
+      "fileCount": 1,
+      "files": [
+       {
+        "id": "gen2",
+        "name": "gen2.txt",
+        "path": "/files/gen2/gen2.txt"
+       }
+      ]
+     },
+     {
+      "path": "Reports/2026/Sent",
+      "fileCount": 1,
+      "files": [
+       {
+        "id": "att1",
+        "name": "att1.txt",
+        "path": "/files/att1/att1.txt"
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "list",
+   "arguments": {
+    "folder": "Nope"
+   },
+   "error": "You have no Library folder \"Nope\". Call list_library_folders with no folder to see your folders."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "delete",
+    "folder": "Reports"
+   },
+   "ok": {
+    "deleted": "Reports",
+    "foldersDeleted": 4,
+    "filesInNoFolder": 2
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "delete",
+    "folder": "Reports"
+   },
+   "error": "You have no Library folder \"Reports\". Call list_library_folders with no folder to see your folders."
+  },
+  {
+   "agentId": "a1",
+   "tool": "organize",
+   "arguments": {
+    "action": "place",
+    "files": [
+     "gen1"
+    ]
+   },
+   "ok": {
+    "to": null,
+    "filesPlaced": 1
+   }
+  },
+  {
+   "agentId": "a1",
+   "tool": "list",
+   "arguments": {},
+   "ok": {
+    "folders": [
+     {
+      "path": "From flows",
+      "fileCount": 0,
+      "files": []
+     }
+    ],
+    "unfiled": {
+     "fileCount": 2,
+     "files": [
+      {
+       "id": "att1",
+       "name": "att1.txt",
+       "path": "/files/att1/att1.txt"
+      },
+      {
+       "id": "gen2",
+       "name": "gen2.txt",
+       "path": "/files/gen2/gen2.txt"
+      }
+     ]
+    },
+    "workflowFiles": [
+     {
+      "workflow": "Flow",
+      "workflowFolder": "Team",
+      "fileCount": 2,
+      "files": [
+       {
+        "id": "gen1",
+        "name": "gen1.txt",
+        "path": "/files/gen1/gen1.txt"
+       },
+       {
+        "id": "gen4",
+        "name": "gen4.txt",
+        "path": "/files/gen4/gen4.txt"
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   }
+  }
+ ]
+}

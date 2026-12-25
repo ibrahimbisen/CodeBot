@@ -32,7 +32,7 @@ pub mod agents;
 pub mod api_keys;
 pub mod app;
 pub mod attachments;
-mod cards;
+pub(crate) mod cards;
 mod settings;
 mod visuals;
 mod delete_agents;
@@ -43,14 +43,16 @@ pub(crate) mod web_search;
 mod mcp_servers;
 mod skills;
 pub mod feedback;
-mod html_preview;
+pub mod html_preview;
 pub mod member_tools;
 mod read_image;
+pub(crate) use read_image::fitted_picture;
 mod read_video;
 mod screen_capture;
 pub mod messaging;
 mod marketplace;
-mod library;
+pub mod library;
+mod routine_schedule;
 mod routines;
 pub(crate) mod routine_flows;
 pub mod workflows;
@@ -71,6 +73,7 @@ pub mod history_service;
 pub mod host_env;
 mod host_send;
 pub mod interrupt;
+pub mod limits;
 pub mod messages;
 pub mod names;
 pub mod projects;
@@ -78,6 +81,7 @@ pub mod prelude;
 pub mod profile;
 pub mod request;
 pub mod schema;
+mod tables;
 pub mod send;
 pub mod share;
 pub mod state;
@@ -103,6 +107,8 @@ type Key = (String, String);
 
 /// The advanced-feature switches and the browser gate (`toolGate()` of the TS).
 pub type GateReader = Arc<dyn Fn() -> Gate + Send + Sync>;
+pub type ChosenTimezone = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+pub type MissingPermissions = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -209,6 +215,7 @@ pub struct Tools {
     gate: OnceLock<GateReader>,
     /// The app's own requests (the core's channel handlers) for the tools whose work is in the app ([`app::AppCalls`]).
     pub(crate) app: std::sync::RwLock<Option<std::sync::Arc<dyn app::AppCalls>>>,
+    pub(crate) library: std::sync::RwLock<Option<std::sync::Arc<dyn library::AgentLibrary>>>,
     /// The app's workflow service for the workflow tools ([`workflows::WorkflowTools`]).
     pub(crate) workflows: std::sync::RwLock<Option<std::sync::Arc<dyn workflows::WorkflowTools>>>,
     /// The app's messaging service for the messaging and Marketplace tools ([`messaging::AppMessaging`]).
@@ -217,6 +224,8 @@ pub struct Tools {
     pub(crate) feedback_facts: OnceLock<codebot_runtime::tools::net::feedback::FeedbackFacts>,
     /// The app's CRM for the CRM tools ([`crm::CrmTools`]).
     pub(crate) crm: std::sync::RwLock<Option<std::sync::Arc<dyn crm::CrmTools>>>,
+    chosen_timezone: OnceLock<ChosenTimezone>,
+    missing_permissions: OnceLock<MissingPermissions>,
 }
 
 impl Tools {
@@ -225,6 +234,31 @@ impl Tools {
     /// browser is allowed).
     pub fn set_gate(&self, reader: GateReader) -> bool {
         self.gate.set(reader).is_ok()
+    }
+
+    pub fn set_chosen_timezone(&self, zone: ChosenTimezone) -> bool {
+        self.chosen_timezone.set(zone).is_ok()
+    }
+
+    pub(crate) fn chosen_timezone(&self) -> Option<String> {
+        self.chosen_timezone.get().and_then(|zone| zone())
+    }
+
+    pub(crate) fn timezone(&self) -> String {
+        self.chosen_timezone().unwrap_or_else(|| {
+            jiff::tz::TimeZone::system()
+                .iana_name()
+                .and_then(codebot_workflows::zone::resolved_name)
+                .unwrap_or_else(|| "UTC".to_owned())
+        })
+    }
+
+    pub fn set_missing_permissions(&self, permissions: MissingPermissions) -> bool {
+        self.missing_permissions.set(permissions).is_ok()
+    }
+
+    pub fn missing_permissions(&self) -> Vec<String> {
+        self.missing_permissions.get().map(|permissions| permissions()).unwrap_or_default()
     }
 
     /// `toolGate()`.
@@ -309,10 +343,11 @@ fn start_immediately(work: impl Future<Output = ()> + 'static) {
 }
 
 /// Installs the router on the host (from `install_parts`): the ports of the Rust tools engine (scope `tools`, see
-/// [`engine::register_ports`]) and the handler of the provider requests of the client readers.
+/// [`engine::register_ports`]) and the handlers of the provider requests, and of their aborts, of the client readers.
 pub fn install(host: &Arc<AgentHost>) {
     engine::register_ports(host);
     host.client_readers().set_request_handler(Arc::new(on_request));
+    host.client_readers().set_cancel_handler(Arc::new(on_request_cancelled));
 }
 
 #[cfg(test)]

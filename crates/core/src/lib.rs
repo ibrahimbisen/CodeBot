@@ -27,8 +27,10 @@ use codebot_velm_host::VelmHost;
 use codebot_whatsapp::host::WhatsAppHost;
 use codebot_workspace::handlers::{Workspace, WorkspaceConfig};
 
+mod agent_certificates;
 pub mod agent_groups;
 // The app's values behind the agent host's thread options (reply rule, working style).
+pub mod agent_features;
 pub mod agent_feedback;
 pub mod agent_vault;
 pub mod agent_wiring;
@@ -85,7 +87,7 @@ pub struct ServicesConfig {
 impl ServicesConfig {
     /// Every agent scope resolves to the same folders (a test setting).
     pub fn with_shared_folders(folders: Vec<String>) -> Self {
-        let source: codebot_workspace::handlers::FolderSource = Arc::new(move |_agent| Some(folders.clone()));
+        let source: codebot_workspace::handlers::FolderSource = Arc::new(move |_agent, _fresh| Some(folders.clone()));
         Self {
             workspace: WorkspaceConfig { folders: Some(source), ..WorkspaceConfig::default() },
             user_data: None,
@@ -99,8 +101,10 @@ impl ServicesConfig {
         }
     }
 
-    /// The same with the app data folder (see [`ServicesConfig::user_data`]).
+    /// The same with the app data folder (see [`ServicesConfig::user_data`]). The folders of the agents come from it
+    /// too, unless the config has a source for them: a new server starts before its database is made.
     pub fn with_user_data(mut self, folder: PathBuf) -> Self {
+        self.workspace.folders.get_or_insert_with(|| app_config::folder_source(folder.clone()));
         self.user_data = Some(folder);
         self
     }

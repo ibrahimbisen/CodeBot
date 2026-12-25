@@ -13,6 +13,7 @@ import {
   type UpdateAgentInput,
 } from "@codebot/contracts/ipc";
 import { BROWSER_PROFILES_CAPABILITY } from "@codebot/contracts/team-protocol/browser-profiles-v1";
+import { CHAT_REWIND_CAPABILITY } from "@codebot/contracts/team-protocol/chat-rewind-v1";
 import { CONVERSATION_UNREAD_FROM_CAPABILITY } from "@codebot/contracts/team-protocol/conversation-unread-from-v1";
 import { MESSAGE_DELETE_CAPABILITY } from "@codebot/contracts/team-protocol/message-delete-v1";
 import { MESSAGE_PINS_CAPABILITY } from "@codebot/contracts/team-protocol/message-pins-v1";
@@ -50,13 +51,14 @@ import { useAgents } from "../agents/agents-context";
 import { agentsPort } from "../agents/agents-port";
 import { runningProcessCounts } from "../agents/background-activity";
 import { withHostAccountUsage } from "../agents/host-provider-accounts";
+import { createKeptAgent } from "../agents/kept-agent";
 import { createRemoteAgentAdmin, updateRemoteAgent } from "../agents/remote-agent-admin";
 import { useBrowserTabs } from "../browser/browser-context";
 import { useChannels } from "../channels/channels-context";
 import { useConnectors } from "../connectors/connectors-context";
 import { useCustomAgents } from "../custom-agents/custom-agents-context";
 import { useCustomProviders } from "../custom-providers/custom-providers-context";
-import { explorerPort } from "../explorer/explorer-port";
+import { newChatStarted } from "../dev-servers/new-chats";
 import { useProjects } from "../projects/projects-context";
 import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
 import {
@@ -81,13 +83,10 @@ import { createComposerReturnFocus } from "./composer-return-focus";
 import { useConversation } from "./conversation-context";
 import { useConversationController } from "./conversation-controller-context";
 import { messagePromptRequestKey, promptRequestKey } from "./conversation-keys";
+import { conversationPort } from "./conversation-port";
 import { createConversationRewind } from "./conversation-rewind";
 import type { ConversationFolderProject, ConversationThreads } from "./conversation-types";
-import {
-  createAgentMessageDeleteAccess,
-  desktopAgentMessageDeleteAccess,
-  readerCanDeleteMessage,
-} from "./message-delete-access";
+import { deletesAnyMessageOf, readerCanDeleteMessage } from "./message-delete-access";
 import { EndedChat } from "./ProjectChatNotices";
 import { createPeerAgentList, isPeerAgentId, peerMentionAgents, withPeerAgents } from "./peer-agents";
 import { createEndedChat } from "./project-ended-chat";
@@ -179,6 +178,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     waitedUsageLimits,
     setWaitedUsageLimits,
     failedModels,
+    failedTurns,
     queues,
   } = useTurns();
 
@@ -192,6 +192,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     messagePins,
     loadOlderAgentMessages,
     loadLatestAgentMessages,
+    freeOlderAgentMessages,
     searchAgentMessages,
     searchAgentThreadMessages,
     setTeamTyping,
@@ -269,15 +270,20 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   });
   const remoteAgentSettings = remoteAgentAdmin.settings;
 
+  const contextLocked = (agentId: string) => memberBelowManage(agentId) || viewOnlyAgent(agentId);
+
   const clearActiveAgentContext = createMemo(() => {
     const agent = activeAgent();
     const server = activeServer();
-    if (!agent || !server || memberBelowManage(agent.id) || !serverSupportsCapability(server, "context-reset-v1"))
+    if (!agent || !server || contextLocked(agent.id) || !serverSupportsCapability(server, "context-reset-v1"))
       return undefined;
-    return () => turnsPort().agent.clearContext(agent.id, server.id);
+    return async () => {
+      await turnsPort().agent.clearContext(agent.id, server.id);
+      newChatStarted({ serverId: server.id, agentId: agent.id });
+    };
   });
 
-  const deletesAnyAgentMessage = createAgentMessageDeleteAccess(desktopAgentMessageDeleteAccess(activeServer));
+  const deletesAnyAgentMessage = (agentId: string | undefined) => deletesAnyMessageOf(activeServer(), agentId);
 
   const deleteActiveAgentHistory = createMemo(() => {
     const agent = activeAgent();
@@ -298,7 +304,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   const compactActiveAgentContext = createMemo(() => {
     const agent = activeAgent();
     const server = activeServer();
-    if (!agent || !server || memberBelowManage(agent.id) || !serverSupportsCapability(server, "context-compact-v1"))
+    if (!agent || !server || contextLocked(agent.id) || !serverSupportsCapability(server, "context-compact-v1"))
       return undefined;
     return () => turnsPort().agent.compactContext(agent.id, server.id);
   });
@@ -318,7 +324,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     return (taskId: string) => turnsPort().agent.compactTaskContext({ agentId: agent.id, taskId }, server.id);
   });
 
-  const conversationAgent = createMemo(() => {
+  const conversationAgent = createKeptAgent(() => {
     const agent = activeAgent();
     const settings = remoteAgentSettings();
     const automation = remoteAgentAdmin.automation();
@@ -408,6 +414,10 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
     const server = activeServer();
     if (server) openServerSettings(server.id, trigger, "browser-profiles");
   };
+  const openServerUpdates = () => {
+    const server = activeServer();
+    if (server) openServerSettings(server.id, null, "updates");
+  };
   const localProviderDownloads = createMemo(
     () => activeServer()?.kind === "local" && providerRuntimeDownloadsAvailable(),
   );
@@ -440,16 +450,24 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
   const conversationRewind = createConversationRewind({
     agentId: () => activeAgent()?.id,
     serverId: () => activeServer()?.id ?? LOCAL_SERVER_ID,
-    messages: () => conversations[activeAgent()?.id ?? ""]?.messages ?? [],
-    port: explorerPort,
-    deleteMessage: (agentId, messageId) => deleteAgentMessage(agentId, messageId),
+    supported: () => {
+      const agentId = activeAgent()?.id;
+      return (
+        agentId !== undefined &&
+        activeServerSupportsCapability(CHAT_REWIND_CAPABILITY) &&
+        !scopedAgent(agentId) &&
+        !viewOnlyAgent(agentId)
+      );
+    },
+    messages: activeMessages,
+    waitingIds: createMemo(
+      () => new Set(activeQueue()?.deliveries.flatMap((item) => (item.status === "queued" ? [item.id] : [])) ?? []),
+    ),
+    activeTurnId: () => activeTurns()[activeAgent()?.id ?? ""],
+    failedTurnId: () => failedTurns()[activeAgent()?.id ?? ""],
+    port: () => conversationPort().agent,
+    reload: loadLatestAgentMessages,
   });
-  const rewindAction = () =>
-    messageDeleteSupported() &&
-    !scopedAgent(activeAgent()?.id) &&
-    (activeServer()?.id ?? LOCAL_SERVER_ID) === LOCAL_SERVER_ID
-      ? conversationRewind
-      : undefined;
   const messagePinsAction = () => (activeServerSupportsCapability(MESSAGE_PINS_CAPABILITY) ? messagePins : undefined);
   const searchThreadsAction = () =>
     activeServerSupportsCapability(THREAD_MESSAGE_SEARCH_CAPABILITY) ? searchActiveAgentThreads : undefined;
@@ -632,6 +650,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
             onSignInWithCodeProvider={composerCodeSignIn() ? signInWithCode : undefined}
             onManageProviders={manageProviders() ? openProviderSettings : undefined}
             onManageBrowserProfiles={manageBrowserProfiles() ? openBrowserProfileSettings : undefined}
+            onOpenServerUpdates={openServerUpdates}
             onOpenNotificationSettings={openNotificationLevels}
             agent={conversationAgent()}
             agents={withPeerAgents(agentList(), activeMessages(), activeAgent(), peerAgents.agents())}
@@ -660,6 +679,7 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
             }
             unloadedHistory={activeAgent() ? unloadedHistory(conversations[activeAgent()?.id ?? ""]?.page) : undefined}
             discontinuous={activeAgent() ? conversations[activeAgent()?.id ?? ""]?.windowMode === "around" : false}
+            newerMessageCount={conversations[activeAgent()?.id ?? ""]?.newerMessageIds?.length}
             loadingOlder={activeAgent() ? conversations[activeAgent()?.id ?? ""]?.olderLoading === true : false}
             olderError={activeAgent() ? (conversations[activeAgent()?.id ?? ""]?.olderError ?? null) : null}
             queue={mainQueue()}
@@ -751,10 +771,14 @@ export function WorkspaceConversation(props: { account: () => CentralAuthUser })
             }
             onDeleteMessage={deleteMessageAction()}
             canDeleteMessage={canDeleteAgentMessage}
-            rewind={rewindAction()}
+            rewind={conversationRewind}
             messagePins={messagePinsAction()}
             sendToChannel={sendToChannel()}
             onLoadOlder={() => void loadOlderAgentMessages()}
+            onFreeOlder={(messageId) => {
+              const agentId = activeAgent()?.id;
+              if (agentId) void freeOlderAgentMessages(agentId, messageId).catch(() => undefined);
+            }}
             onLoadLatest={() => (activeAgent() ? loadLatestAgentMessages(activeAgent()?.id ?? "") : Promise.resolve())}
             onSearchMessages={(query) =>
               activeAgent()

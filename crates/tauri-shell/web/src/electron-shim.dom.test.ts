@@ -48,6 +48,13 @@ describe("the Electron shim of the Tauri shell", () => {
     expect(invoke).toHaveBeenCalledWith("ipc_invoke", { channel: "explorer:list", args: [{ serverId: "local" }, 2] });
   });
 
+  it("gives a dropped file the id that the shell made for it, without a call to a channel", async () => {
+    const invoke = vi.fn(() => Promise.reject("channel not implemented in the Rust shell: app:grant-file"));
+    installTauri(invoke);
+    await expect(ipcRenderer.invoke("app:grant-file", "obc-file:1a2b")).resolves.toBe("obc-file:1a2b");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("rejects like Electron, so the renderer's error text rules keep working", async () => {
     installTauri(() => Promise.reject("serverId is required."));
     const error = await ipcRenderer.invoke("storage:get-machine-load", {}).catch((e: unknown) => e);
@@ -283,18 +290,40 @@ describe("the Electron shim of the Tauri shell", () => {
     });
   });
 
-  it("keeps a small pasted file in the one app call", async () => {
+  it("sends a big file that was pasted or picked in the composer the same way, with its request id", async () => {
+    const answer = [{ id: "a1", name: "plan.pdf", size: BIG_IMPORT_BYTES + 1 }];
+    const invoke = vi.fn<Invoke>(() => Promise.resolve(answer));
+    installTauri(invoke);
+    const bytes = new Uint8Array(BIG_IMPORT_BYTES + 1).fill(7);
+    const data = [{ name: "plan.pdf", mimeType: "application/pdf", bytes }];
+    const input = { serverId: "server-1", payload: { paths: [], data, requestId: "import-1" } };
+    await expect(ipcRenderer.invoke("agent:import-attachments", input)).resolves.toEqual(answer);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    const [command, body, options] = invoke.mock.calls[0] ?? [];
+    expect(command).toBe("attachment_import_data");
+    expect(body).toBe(bytes);
+    const header =
+      isDynamicRecord(options) && isDynamicRecord(options.headers) ? options.headers["x-codebot-import"] : "";
+    expect(JSON.parse(decodeURIComponent(String(header)))).toEqual({
+      serverId: "server-1",
+      files: [{ name: "plan.pdf", mimeType: "application/pdf", size: bytes.length }],
+      requestId: "import-1",
+    });
+  });
+
+  it.each([
+    ["agent:import-attachment-data", [{ name: "a.png", mimeType: "image/png", bytes: new Uint8Array([1]) }]],
+    [
+      "agent:import-attachments",
+      { paths: [], data: [{ name: "a.png", mimeType: "image/png", bytes: new Uint8Array([1]) }], requestId: "i1" },
+    ],
+    ["agent:import-attachments", { paths: ["file-id"], data: [], requestId: "i1" }],
+  ])("keeps a small import and dropped files in the one app call (%s)", async (channel, payload) => {
     const invoke = vi.fn<Invoke>(() => Promise.resolve([]));
     installTauri(invoke);
-    const input = {
-      serverId: "local",
-      payload: [{ name: "a.png", mimeType: "image/png", bytes: new Uint8Array([1]) }],
-    };
-    await ipcRenderer.invoke("agent:import-attachment-data", input);
-    expect(invoke).toHaveBeenCalledWith("ipc_invoke", {
-      channel: "agent:import-attachment-data",
-      args: encodeBytes([input]),
-    });
+    const input = { serverId: "local", payload };
+    await ipcRenderer.invoke(channel, input);
+    expect(invoke).toHaveBeenCalledWith("ipc_invoke", { channel, args: encodeBytes([input]) });
   });
 
   it("sends velm:save-file to velm_save_file: the bytes as the raw body, the name and MIME type in headers", async () => {

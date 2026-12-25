@@ -2,7 +2,9 @@ import { translateFor } from "@codebot/i18n";
 import type { JSX } from "@solidjs/web";
 import { createRootRoute, createRoute, createRouter, RouterContextProvider } from "@tanstack/solid-router";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { siteText } from "../../lib/site-text";
 import "../../styles.css";
+import { SiteTextProvider } from "../landing/SiteText";
 import { MessagingConnectView } from "./MessagingConnectPage";
 import { messagingConnectText } from "./page-text";
 
@@ -18,7 +20,15 @@ rootRoute.addChildren([
 const router = createRouter({ routeTree: rootRoute });
 
 function WithRouter(props: { children: () => JSX.Element }) {
-  return <RouterContextProvider router={router}>{props.children}</RouterContextProvider>;
+  return (
+    <RouterContextProvider router={router}>
+      {() => (
+        <SiteTextProvider chrome={{ lang: "en", dir: "ltr", text: siteText(translateFor("en")) }}>
+          {props.children()}
+        </SiteTextProvider>
+      )}
+    </RouterContextProvider>
+  );
 }
 
 const SLACK_TEXT = messagingConnectText(translateFor("en"), "slack");

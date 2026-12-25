@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 import type { Plugin } from "vite";
 import { devWorktree } from "./scripts/dev-worktree-vite-plugin";
+import { releaseSolidRefs } from "./scripts/solid-ref-vite-plugin";
 
 const rendererPort = readRendererPort(process.env.CODEBOT_DEV_RENDERER_PORT);
 
@@ -84,6 +85,7 @@ export default defineConfig({
         observe: benchBuild,
         ...(benchBuild ? { solid: { sourceNames: { locations: true } } } : {}),
       }),
+      releaseSolidRefs(),
       tailwindcss({ optimize: false }),
       devWorktree(resolve(".")),
     ],

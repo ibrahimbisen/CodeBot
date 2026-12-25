@@ -8,9 +8,9 @@
 > and its signing steps below are upstream text and do not apply to CodeBot.
 
 For iOS builds uploaded to TestFlight through GitHub Actions, see
-[the mobile release guide](../apps/mobile/README.md#github-actions-testflight-release). For Android
+[the mobile release guide](https://github.com/ibrahimbisen/CodeBot-Phone/blob/main/apps/mobile/README.md#github-actions-testflight-release). For Android
 builds uploaded to Google Play, see
-[the Google Play release guide](../apps/mobile/README.md#github-actions-google-play-release).
+[the Google Play release guide](https://github.com/ibrahimbisen/CodeBot-Phone/blob/main/apps/mobile/README.md#github-actions-google-play-release).
 The mobile workflows are separate from the desktop tag release described below.
 
 CodeBot updates are published through GitHub Releases and installed with `electron-updater`.
@@ -462,7 +462,7 @@ A fix with no native change can go to the phones of a store version with no stor
 over-the-air update: `bun run mobile:ota:publish`. Its notes get a section with a fourth number, such
 as `1.5.0.1`, from `bun run mobile:release:ota`; the store version and `app.json` do not change. The
 steps, the limits and the rollback are in
-[the mobile README](../apps/mobile/README.md#removed-features).
+[the mobile README](https://github.com/ibrahimbisen/CodeBot-Phone/blob/main/apps/mobile/README.md#removed-features).
 
 The same step sets that version for the store in `MOBILE_LATEST_VERSIONS` and in the `upTo` of each
 feature in `apps/auth-api/src/server/mobile-features-config.ts`. The merge deploys the account
@@ -473,7 +473,7 @@ The Android version in `MOBILE_LATEST_VERSIONS` is also the version of the APK t
 offers for a phone with no Google Play. The APK of a store build is a draft GitHub release, which is
 not public. The merge of this step makes it public (the `Publish the Android APK` workflow), before
 the account service deploys. That workflow fails when the version has no draft
-`android-v<version>`: see [Android APK](../apps/mobile/README.md#android-apk).
+`android-v<version>`: see [Android APK](https://github.com/ibrahimbisen/CodeBot-Phone/blob/main/apps/mobile/README.md#android-apk).
 
 `scripts/check-release-notes.ts` stops a release when the section is missing, empty or appears two
 times, or when it has an unknown group, a group with no items, an item with no text or outside a
@@ -490,9 +490,11 @@ group, a placeholder such as `TODO`, or a heading with no real date. These steps
 
 ### Post-update notes
 
-The desktop dialog uses edited excerpts of the published `CHANGELOG.md` in
-`src/renderer/src/features/updates/whats-new-releases.json`. Before publishing a desktop release,
-add its version, date, and selected notes there. Keep earlier entries for users who skip releases.
+The desktop dialog shows the entries of `src/renderer/src/features/updates/whats-new-releases.json`.
+The Mac release takes a file with the news of the version (`mac-local.sh --notes <file>`), writes the
+entry into the build and uses the same text for the release page. See
+[Release from the Mac](codebot/releases.md#release-from-the-mac). Keep earlier entries for users who
+skip releases.
 Use short, plain sentences that explain what the user can do. Put required upgrade steps in
 `notices`. Use `added`, `changed`, and `fixed` for the other entries. Do not copy commit messages,
 developer setup, internal paths, credentials, or unpublished plans. Review this text with the
@@ -503,7 +505,8 @@ of this text.
 
 The app bundles this text and loads it when needed, so reading it does not send data or require
 network access. The full changelog button opens the existing public page. Changing the bundled
-text requires a new app release. Missing entries do not cause a network fallback.
+text requires a new app release. Missing entries do not cause a network fallback in the app; the
+release build adds them from the release pages.
 
 The installed desktop version comes from `AppInfo`, not an available update or a remote server.
 In development, `AppInfo` uses `package.json`; Electron otherwise reports its own version.
@@ -558,7 +561,7 @@ One-time setup:
    select Copy Role ID. Add the ID as the repository variable `DISCORD_RELEASE_ROLE_ID`.
 
 The mobile app has its own post, file, webhook and workflow. It waits until both stores have the
-version. See [the mobile Discord announcement](../apps/mobile/README.md#discord-announcement).
+version. See [the mobile Discord announcement](https://github.com/ibrahimbisen/CodeBot-Phone/blob/main/apps/mobile/README.md#discord-announcement).
 
 ## Publish a version
 

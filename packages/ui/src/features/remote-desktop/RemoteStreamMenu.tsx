@@ -54,7 +54,7 @@ function SendKeyMenu(props: {
         <span>{t("remoteDesktop.stream.sendKey")}</span>
         <ChevronRight size={14} aria-hidden="true" />
       </DropdownMenu.SubTrigger>
-      <DropdownMenu.Portal mount={props.mount}>
+      <DropdownMenu.Portal mount={props.mount ?? document.body}>
         <DropdownMenu.SubContent class="ui-action-menu" aria-label={t("remoteDesktop.stream.sendKey")}>
           <DropdownMenu.Item onSelect={() => press("windows")}>
             <span>{t("remoteDesktop.stream.key.windows")}</span>
@@ -106,7 +106,7 @@ function StreamChoice<K extends RemoteStreamChoiceField>(props: {
         <span class="ui-menu-trailing">{t(label(props.menu.settings[props.field]))}</span>
         <ChevronRight size={14} aria-hidden="true" />
       </DropdownMenu.SubTrigger>
-      <DropdownMenu.Portal mount={props.menu.mount}>
+      <DropdownMenu.Portal mount={props.menu.mount ?? document.body}>
         <DropdownMenu.SubContent class="ui-action-menu" aria-label={t(title())}>
           <DropdownMenu.RadioGroup
             value={props.menu.settings[props.field]}

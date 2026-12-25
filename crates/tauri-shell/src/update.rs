@@ -1,7 +1,7 @@
 //! The `update:*` channels of the Tauri shell: a port of Electron's `src/main/update-service.ts` (the update service),
 //! `idle-restart.ts` (the restart when idle), the local part of `requested-update.ts` (the automatic install, the
 //! scheduled restart and the preference) and `update-readiness.ts` (what a restart would stop), with the handlers of
-//! `ipc/update-handlers.ts`.
+//! `ipc/update-handlers.ts`. The minimum version comes from `features::required_update`.
 //!
 //! Same as Electron: the phases and their order, the progress in percent (0 to 100), the error codes and the catalog
 //! texts, the first check 12 s after the start and one check per hour, the time limits of the busy phases (check 90 s,
@@ -13,8 +13,8 @@
 //! `<data>/logs/update/update.log`.
 //!
 //! Not ported, because the Tauri app does not have them yet: host-managed updates (`managedByHost`, the host update
-//! coordinator), the minimum version (`required-update.ts`), the staged rollout of electron-updater, the manual
-//! download of unsigned macOS builds, and `requestWhenIdle`. An owner or admin of this server starts an update from
+//! coordinator), the staged rollout of electron-updater, the manual download of unsigned macOS builds, and
+//! `requestWhenIdle`. An owner or admin of this server starts an update from
 //! another computer through the Team API (`crate::host_update`: [`Updates::request_from_member`],
 //! [`Updates::change_settings`]).
 //!
@@ -25,6 +25,7 @@
 //! The Tauri updater cannot update an existing Electron install (different manifest and signature, 69bec9a41:docs/rust-migration/
 //! status/p3-tauri.md "Updater plan", decision D6): the first Tauri build is installed by hand or by one last Electron
 //! update.
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -44,7 +45,7 @@ pub mod text {
     pub const INSTALL_FAILED: &str = "Could not install the update. Quit and reopen CodeBot, then try again.";
     pub const NOT_INSTALLED: &str = "The last restart did not install the update. Restart to try again.";
     pub const DOWNLOAD_FAILED: &str = "Could not download the update. Try again.";
-    pub const SIGNATURE_NOT_CONFIRMED: &str = "CodeBot could not verify the update. Try again. If this error continues, download CodeBot from codebot.example/download.";
+    pub const SIGNATURE_NOT_CONFIRMED: &str = "CodeBot could not verify the update. Try again. If this error continues, download CodeBot from github.com/ibrahimbisen/CodeBot/releases.";
     pub const CHECK_FAILED: &str = "Could not check for updates. Try again.";
     pub const CHECK_STALLED: &str = "The update check stopped responding. Try again.";
     pub const CHECK_OFFLINE: &str =
@@ -146,8 +147,8 @@ pub struct IdleRestart {
     pub error: Option<String>,
 }
 
-/// `UpdateStatus` of `packages/contracts/src/ipc-app-auth.ts` (`managedByHost`, `stagedVersion` and
-/// `requiredVersion` are never set here; they are left out as in Electron).
+/// `UpdateStatus` of `packages/contracts/src/ipc-app-auth.ts` (`managedByHost` and `stagedVersion` are never set here;
+/// they are left out as in Electron).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
@@ -162,6 +163,9 @@ pub struct Status {
     pub scheduled_restart: Option<ScheduledRestart>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idle_restart: Option<IdleRestart>,
+    /// The minimum version of the update server while this app is older: the page shows "Update required".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub required_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -268,6 +272,18 @@ pub fn check_restart_readiness(input: ReadinessInput) -> Readiness {
         reasons.push("initialization".into());
     }
     Readiness { safe_to_restart: reasons.is_empty(), reasons }
+}
+
+/// How long a restart waits until the agents tell their work.
+const WORK_ANSWER_LIMIT: Duration = Duration::from_secs(60);
+
+/// The work that the agents tell. An agent service that stands still tells nothing, and the restart is what ends that:
+/// without the limit no restart and no update came through on such a computer.
+async fn answered_work(work: impl Future<Output = Vec<String>>) -> Vec<String> {
+    tokio::time::timeout(WORK_ANSWER_LIMIT, work).await.unwrap_or_else(|_| {
+        tracing::warn!("The agents do not answer. The restart does not wait for their work.");
+        Vec::new()
+    })
 }
 
 /// `[...new Set(reasons)]`.
@@ -563,6 +579,11 @@ impl State {
         self.requested.installing || self.status.phase == Phase::Installing
     }
 
+    /// `RequestedUpdate.#installsByItself`.
+    fn installs_by_itself(&self) -> bool {
+        self.requested.auto_install || self.status.required_version.is_some()
+    }
+
     fn cancel_download(&mut self) {
         if let Some(cancel) = self.download_cancel.take() {
             cancel.notify_one();
@@ -622,6 +643,7 @@ impl<B: Backend> Updates<B> {
             error_code: None,
             scheduled_restart: None,
             idle_restart: None,
+            required_version: None,
         };
         let state = State {
             status,
@@ -713,6 +735,11 @@ impl<B: Backend> Updates<B> {
     /// `setFeed(configured)`: a new update server.
     pub fn set_feed(&self, configured: bool) {
         self.inner.set_feed(configured);
+    }
+
+    /// `setRequiredVersion(version)` and `requestedUpdate.setRequired(…)`: the minimum version that this app is below.
+    pub fn set_required_version(&self, version: Option<String>) {
+        self.inner.set_required_version(version);
     }
 
     /// `checkForUpdates()`.
@@ -1444,11 +1471,41 @@ impl<B: Backend> Inner<B> {
         }
     }
 
+    /// `setRequiredVersion` of the update service, then `#applyRequired` of the scheduled restart: a required update is
+    /// looked for at once, downloaded, and installed when no work runs.
+    fn set_required_version(self: &Arc<Self>, version: Option<String>) {
+        let (status, clear) = {
+            let mut state = self.lock();
+            if state.status.required_version == version {
+                return;
+            }
+            state.status.required_version = version;
+            let automatic = state.requested.schedule.as_ref().is_some_and(|schedule| schedule.member_id.is_none());
+            (state.status.clone(), automatic && !state.installs_by_itself() && !state.requested_restarting())
+        };
+        self.host.status_changed(&status);
+        if clear {
+            self.clear_schedule();
+            return;
+        }
+        let unknown = matches!(status.phase, Phase::Idle | Phase::UpToDate)
+            || (status.phase == Phase::Error && status.error_code == Some(FailureCode::CheckFailed));
+        if status.required_version.is_none() || !unknown {
+            self.advance();
+            return;
+        }
+        let this = Arc::clone(self);
+        spawn(async move {
+            this.check(true).await;
+        });
+    }
+
     /// `#installAutomatically`: with `autoInstall`, a found update is downloaded and installed when no work runs, at
-    /// a random time within 30 minutes (so the computers of a team do not restart at once).
+    /// a random time within 30 minutes (so the computers of a team do not restart at once). A required update does not
+    /// wait for that time.
     fn install_automatically(self: &Arc<Self>) {
         let mut state = self.lock();
-        if !state.requested.auto_install {
+        if !state.installs_by_itself() {
             return;
         }
         let Some(available) = state.status.available_version.clone() else { return };
@@ -1461,10 +1518,11 @@ impl<B: Backend> Inner<B> {
                 self.fork_download();
             }
             Phase::Ready => {
-                if state.requested.spread_timer != 0 {
+                if state.status.required_version.is_some() {
+                    state.requested.spread_timer = 0;
+                } else if state.requested.spread_timer != 0 {
                     return;
-                }
-                if state.requested.spread_version.as_ref() != Some(&available) {
+                } else if state.requested.spread_version.as_ref() != Some(&available) {
                     state.requested.spread_version = Some(available.clone());
                     let spread = self.options.timing.automatic_spread.as_millis() as f64;
                     let wait = (self.host.random() * spread).floor();
@@ -1665,7 +1723,7 @@ impl<B: Backend> Inner<B> {
             state.requested.auto_install = preference.auto_install;
             match &state.requested.schedule {
                 Some(schedule) if !state.requested_restarting() => {
-                    if schedule.member_id.is_none() { !state.requested.auto_install } else { !state.requested.allowed }
+                    if schedule.member_id.is_none() { !state.installs_by_itself() } else { !state.requested.allowed }
                 }
                 _ => false,
             }
@@ -2036,34 +2094,37 @@ fn writable(path: &Path) -> std::io::Result<()> {
     if metadata.permissions().readonly() { Err(std::io::Error::other("read-only")) } else { Ok(()) }
 }
 
-/// `parseSiblingInstances`: the lines of `/bin/ps -ax -o pid=,uid=,comm=` that run this executable, without this
-/// process and the `excluded` ones (the local server children, `excludedPids`).
-pub fn parse_siblings(output: &str, executable: &str, current_pid: u32, excluded: &[u32]) -> Vec<Sibling> {
-    let mut siblings = Vec::new();
+/// `parseSiblingInstances`: the lines of `/bin/ps -ax -o pid=,ppid=,uid=,comm=` that run this executable, without this
+/// process and the processes that it started (`excludedPids`: the servers on this computer; also the voice hosts).
+pub fn parse_siblings(output: &str, executable: &str, current_pid: u32) -> Vec<Sibling> {
     if executable.trim().is_empty() {
-        return siblings;
+        return Vec::new();
     }
-    for line in output.split('\n') {
-        // `/^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/`
-        let rest = line.trim_start();
-        let Some((pid, rest)) = rest.split_once(char::is_whitespace) else { continue };
-        let rest = rest.trim_start();
-        let Some((uid, command)) = rest.split_once(char::is_whitespace) else { continue };
-        let digits = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
-        if !digits(pid) || !digits(uid) {
-            continue;
-        }
-        let (Ok(pid), Ok(uid)) = (pid.parse::<u32>(), uid.parse::<u32>()) else { continue };
-        let command = command.trim();
-        if command.is_empty() || pid == current_pid || excluded.contains(&pid) {
-            continue;
-        }
-        if command != executable && !command.starts_with(&format!("{executable} ")) {
-            continue;
-        }
-        siblings.push(Sibling { pid, uid });
-    }
-    siblings
+    let processes: Vec<(u32, u32, u32, &str)> = output
+        .split('\n')
+        .filter_map(|line| {
+            let mut rest = line.trim();
+            let mut number = || {
+                let (digits, after) = rest.split_once(char::is_whitespace)?;
+                rest = after.trim_start();
+                digits.chars().all(|c| c.is_ascii_digit()).then(|| digits.parse::<u32>().ok())?
+            };
+            Some((number()?, number()?, number()?, rest))
+        })
+        .collect();
+    let parents: HashMap<u32, u32> = processes.iter().map(|(pid, parent, ..)| (*pid, *parent)).collect();
+    let started_here = |pid: u32| {
+        std::iter::successors(Some(pid), |pid| parents.get(pid).copied().filter(|parent| parent != pid))
+            .take(parents.len())
+            .any(|pid| pid == current_pid)
+    };
+    processes
+        .iter()
+        .filter(|(pid, _, _, command)| {
+            (*command == executable || command.starts_with(&format!("{executable} "))) && !started_here(*pid)
+        })
+        .map(|(pid, _, uid, _)| Sibling { pid: *pid, uid: *uid })
+        .collect()
 }
 
 /// `readNotInstalledUpdate`: the version that the last install restart did not install, else the record goes.
@@ -2187,9 +2248,9 @@ impl Backend for ShellBackend {
     }
 }
 
-/// Starts the updater when this build has it and a public key: `CODEBOT_UPDATER_PUBKEY` at run time, else the key of
-/// the build (`CODEBOT_UPDATER_PUBKEY` when it was built, else `plugins.updater.pubkey` of the config, see
-/// `tauri.updater.conf.json`). It is on in a packaged app with a key of the build (as `electron-updater` in a packaged
+/// Starts the updater when this build has it and a public key: `CODEBOT_UPDATER_PUBKEY` at run time (a test build only:
+/// a release takes only updates with the key of its build), else the key of the build (`CODEBOT_UPDATER_PUBKEY` when it
+/// was built, else `plugins.updater.pubkey` of the config, see `tauri.updater.conf.json`). It is on in a packaged app with a key of the build (as `electron-updater` in a packaged
 /// app); `CODEBOT_TAURI_UPDATER` turns it on (`1`, `true`, `on`) or off (`0`, `false`, `off`). The feed is read at
 /// each check (`features::update_feed`: the Settings URL, `CODEBOT_UPDATE_URL`, then the build's feed), plus
 /// `tauri-latest.json`.
@@ -2205,9 +2266,8 @@ pub fn shell_backend(app: &tauri::AppHandle) -> Option<ShellBackend> {
         .map(str::to_owned);
     let built_in =
         option_env!("CODEBOT_UPDATER_PUBKEY").map(str::to_owned).or(config_key).filter(|key| !key.trim().is_empty());
-    let Some(pubkey) =
-        std::env::var("CODEBOT_UPDATER_PUBKEY").ok().filter(|key| !key.trim().is_empty()).or_else(|| built_in.clone())
-    else {
+    let own_key = if crate::shell::TEST_BUILD { std::env::var("CODEBOT_UPDATER_PUBKEY").ok() } else { None };
+    let Some(pubkey) = own_key.filter(|key| !key.trim().is_empty()).or_else(|| built_in.clone()) else {
         tracing::warn!("The updater is off: this build has no update public key (plugins.updater.pubkey is empty).");
         return None;
     };
@@ -2419,8 +2479,15 @@ impl Host for ShellHost {
                 return ReadinessInput { initialization_pending: true, ..ReadinessInput::default() };
             };
             let agents = services.agents();
+            let mut agent_work = answered_work(agents.work_before_restart()).await;
+            if crate::features::workflow_working(&self.app) {
+                agent_work.push("routine-run".to_owned());
+            }
+            if !crate::features::agents_of_other_servers(&self.app).is_empty() {
+                agent_work.push("agent-turn".to_owned());
+            }
             ReadinessInput {
-                agent_work: agents.work_before_restart().await,
+                agent_work,
                 host_blockers: services.host().describe_restart_blockers().await,
                 // The agents' browser actions (`browser.getControlState().sessions`).
                 active_browser_controls: crate::browser::running_agent_calls(&self.app),
@@ -2445,19 +2512,14 @@ impl Host for ShellHost {
             }
             let executable = std::env::current_exe().map_err(|_| text::SIBLING_CHECK_FAILED.to_owned())?;
             let output = tokio::process::Command::new("/bin/ps")
-                .args(["-ax", "-o", "pid=,uid=,comm="])
+                .args(["-ax", "-o", "pid=,ppid=,uid=,comm="])
                 .output()
                 .await
                 .ok()
                 .filter(|output| output.status.success())
                 .ok_or(text::SIBLING_CHECK_FAILED)?;
-            let siblings = parse_siblings(
-                &String::from_utf8_lossy(&output.stdout),
-                &executable.to_string_lossy(),
-                std::process::id(),
-                // The local server children (`localServers.pids()`): not known to the shell yet (HEADLESS).
-                &[],
-            );
+            let siblings =
+                parse_siblings(&String::from_utf8_lossy(&output.stdout), &executable.to_string_lossy(), std::process::id());
             if !siblings.is_empty() {
                 let list = siblings
                     .iter()

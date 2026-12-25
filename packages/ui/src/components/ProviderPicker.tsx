@@ -6,6 +6,7 @@ import type {
   AgentProviderStatus,
   CustomProviderSummary,
   ProviderAccountPool,
+  ProviderAccountUse,
   ProviderApiKeyStatus,
   ProviderRuntimeStatus,
 } from "@codebot/contracts/ipc";
@@ -28,6 +29,7 @@ import {
   UserRoundPlus,
   X,
 } from "@codebot/ui";
+import { copyText } from "@codebot/ui/clipboard";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, createStore, createUniqueId, For, Show } from "solid-js";
 import { useText } from "../text";
@@ -36,6 +38,7 @@ import { ProviderAccountList } from "./ProviderAccountList";
 import { hasKeyAccounts, type ProviderAccountActions, type ProviderPickerAccount } from "./provider-accounts";
 import {
   createProviderRow,
+  customEngineActionText,
   customEngineDownloadAction,
   PROVIDER_ACTION_LABEL,
   PROVIDER_ACTION_TEXT,
@@ -43,6 +46,7 @@ import {
   providerAction,
   providerStatusLabel,
   providerStatusVariant,
+  providerVisualState,
   runtimeStoreAction,
   servesCustomProvider,
   showProviderInUse,
@@ -86,6 +90,7 @@ export interface ProviderPickerOption {
   usedBy?: readonly string[] | undefined;
   accounts?: readonly ProviderPickerAccount[] | undefined;
   accountPool?: ProviderAccountPool | undefined;
+  accountUse?: ProviderAccountUse | undefined;
 }
 
 export interface ProviderPickerProps {
@@ -169,6 +174,7 @@ export function ProviderPicker(props: ProviderPickerProps) {
       state[provider] = { pending: false, error: null };
     });
   }
+  const engineLook = (engine: ProviderPickerOption) => providerVisualState(engine.state, false, engine.runtimeStatus);
   const customRow = (engine: () => ProviderPickerOption) => (
     <div
       class={[
@@ -206,12 +212,12 @@ export function ProviderPicker(props: ProviderPickerProps) {
               {endpointCountLabel()}
             </Badge>
           </Show>
-          <Show when={!customReady()}>
+          <Show when={!customReady() && engine().runtimeStatus?.phase !== "not-downloaded"}>
             <Badge
-              class={`provider-picker-status provider-picker-status-${engine().state}`}
-              variant={providerStatusVariant(engine().state)}
+              class={`provider-picker-status provider-picker-status-${engineLook(engine())}`}
+              variant={providerStatusVariant(engineLook(engine()))}
             >
-              {providerStatusLabel(t, format, engine().state)}
+              {providerStatusLabel(t, format, engine().state, false, engine().runtimeStatus)}
             </Badge>
           </Show>
         </span>
@@ -267,7 +273,7 @@ export function ProviderPicker(props: ProviderPickerProps) {
                 }
               }}
             >
-              {t(PROVIDER_ACTION_TEXT[action()])}
+              {customEngineActionText(t, action(), engine().name)}
             </Button>
           )}
         </Show>
@@ -465,12 +471,11 @@ export function ProviderPicker(props: ProviderPickerProps) {
                       <Show when={connectError() ?? statusMessage()}>
                         {(message) => (
                           <small
-                            class={[
-                              "provider-picker-status-message",
+                            class={
                               state() === "error" || runtimeStatus()?.phase === "download-error" || connectError()
                                 ? "provider-picker-check-error"
-                                : "provider-picker-email",
-                            ]}
+                                : "provider-picker-email"
+                            }
                           >
                             {sourceText(message())}
                           </small>
@@ -705,9 +710,7 @@ export function ProviderPicker(props: ProviderPickerProps) {
                                 </DropdownMenu.Item>
                               </Show>
                               <Show when={diagnosticsOffered()}>
-                                <DropdownMenu.Item
-                                  onSelect={() => void navigator.clipboard.writeText(option().diagnostics ?? "")}
-                                >
+                                <DropdownMenu.Item onSelect={() => void copyText(option().diagnostics ?? "")}>
                                   <Copy aria-hidden="true" />
                                   {t("provider.action.copyDiagnostics")}
                                 </DropdownMenu.Item>
@@ -756,6 +759,7 @@ export function ProviderPicker(props: ProviderPickerProps) {
                             actions={actions()}
                             disabled={props.disabled}
                             menuMount={props.menuMount}
+                            pool={option().accountPool}
                           />
                         )}
                       </Show>

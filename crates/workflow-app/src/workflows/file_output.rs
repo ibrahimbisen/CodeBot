@@ -3,7 +3,8 @@
 //! The `path` field of the output is an absolute path or a path that starts with `~/`. A path that ends with a slash,
 //! or that is a folder, gets a new file for each run (`<workflow>-<time>.txt`). The path is not a template: text from
 //! a trigger must never choose where a file goes. A path with `..`, a dot-name, an app bundle, a path outside home (except
-//! external disks, iCloud Drive and the cloud sync folders) and a path in the data folder of the app are refused.
+//! external disks, iCloud Drive and the cloud sync folders) and a path in the data folder of the app are refused. On
+//! Windows, `AppData` and the PowerShell folders are refused too.
 use std::path::{Component, Path, PathBuf};
 
 /// Why a path was refused: the key of the error text.
@@ -59,6 +60,16 @@ fn clean_below(parts: &[String]) -> bool {
     parts.iter().all(|name| !name.starts_with('.') && !name.ends_with(".app"))
 }
 
+fn part_name(name: &str) -> String {
+    let name = if cfg!(windows) { name.trim_end_matches(['.', ' ']) } else { name };
+    name.to_lowercase()
+}
+
+fn runs_by_itself(parts: &[String]) -> bool {
+    parts.first().is_some_and(|first| first == "appdata")
+        || parts.iter().any(|part| part == "powershell" || part == "windowspowershell")
+}
+
 /// A file may be written only inside the home folder of the person, after symbolic links are followed. Dot-files and
 /// dot-folders (`.zshrc`, `.ssh`), `Library`, app bundles and the data folder of the app are refused. Three places are
 /// allowed on purpose: external disks (`/Volumes/<disk>/...`), iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs`)
@@ -72,7 +83,7 @@ fn allowed_place(path: &Path, home: Option<&Path>, data_folder: &Path) -> Result
         inside
             .components()
             .map(|part| match part {
-                Component::Normal(name) => Some(name.to_string_lossy().to_lowercase()),
+                Component::Normal(name) => Some(part_name(&name.to_string_lossy())),
                 _ => None,
             })
             .collect()
@@ -86,7 +97,7 @@ fn allowed_place(path: &Path, home: Option<&Path>, data_folder: &Path) -> Result
     let home = home.ok_or(PathProblem::Invalid)?;
     let inside = real.strip_prefix(resolved(home)).map_err(|_| PathProblem::Invalid)?;
     let parts = names(inside).ok_or(PathProblem::Invalid)?;
-    if parts.is_empty() {
+    if parts.is_empty() || (cfg!(windows) && runs_by_itself(&parts)) {
         return Err(PathProblem::Invalid);
     }
     let below = match parts.as_slice() {
@@ -165,16 +176,19 @@ mod tests {
         target(raw, Some(Path::new("/home/me")), Path::new("/home/me/data"), "Morning brief!", TIME)
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_path_is_kept_and_a_home_path_is_opened() {
         assert_eq!(go("~/notes/out.md"), Ok(PathBuf::from("/home/me/notes/out.md")));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_folder_path_gets_a_new_file_name() {
         assert_eq!(go("~/notes/"), Ok(PathBuf::from("/home/me/notes/Morning brief-2026-12-16T10-20-30.txt")));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_wrong_path_is_refused() {
         assert_eq!(go("  "), Err(PathProblem::Missing));
@@ -184,6 +198,7 @@ mod tests {
         assert_eq!(go("/home/me/data/x.txt"), Err(PathProblem::Invalid));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_path_outside_home_is_refused() {
         assert_eq!(go("/tmp/out.txt"), Err(PathProblem::Invalid));
@@ -191,6 +206,7 @@ mod tests {
         assert_eq!(go("/private/tmp/out.txt"), Err(PathProblem::Invalid));
     }
 
+    #[cfg(unix)]
     #[test]
     fn dot_files_and_system_places_are_refused() {
         for raw in ["~/.zshrc", "~/.ssh/authorized_keys", "~/notes/.hidden", "~/Library/LaunchAgents/x.plist", "~/library/x", "~/Apps/My.app/x"] {
@@ -198,6 +214,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn disks_and_cloud_folders_are_allowed_but_not_their_dot_files() {
         assert!(go("~/Library/CloudStorage/Dropbox/").is_ok());
@@ -220,6 +237,33 @@ mod tests {
             "/Volumes/Disk/.ssh/x",
             "/Volumes/Disk",
             "/Volumes/Disk/My.app/x",
+        ] {
+            assert_eq!(go(raw), Err(PathProblem::Invalid), "{raw}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_stay_in_home_and_out_of_places_that_run_by_themselves() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("me");
+        let data = home.join("data");
+        std::fs::create_dir_all(home.join("notes")).unwrap();
+        std::fs::create_dir_all(home.join("AppData\\Roaming")).unwrap();
+        let go = |raw: &str| target(raw, Some(&home), &data, "Morning brief", TIME);
+        assert_eq!(go("~\\notes\\out.md"), Ok(home.join("notes\\out.md")));
+        assert!(go("~/notes/").is_ok());
+        assert!(go(&format!("{}\\notes\\out.md", home.display())).is_ok());
+        for raw in [
+            "~\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\x.bat",
+            "~\\appdata.\\x.txt",
+            "~\\Documents\\PowerShell\\profile.ps1",
+            "~\\Documents\\WindowsPowerShell.\\profile.ps1",
+            "~\\OneDrive\\Documents\\PowerShell\\x.ps1",
+            "~\\.ssh\\authorized_keys",
+            "~\\data\\x.txt",
+            "C:\\Windows\\x.txt",
+            "\\x.txt",
         ] {
             assert_eq!(go(raw), Err(PathProblem::Invalid), "{raw}");
         }

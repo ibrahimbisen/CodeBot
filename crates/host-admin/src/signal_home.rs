@@ -111,6 +111,7 @@ impl SignalFetch for HttpFetch {
         tokio::task::spawn_blocking(move || {
             let agent: ureq::Agent = ureq::Agent::config_builder()
                 .timeout_global(Some(LATENCY_TIMEOUT))
+                .tls_config(codebot_tls::for_ureq())
                 .http_status_as_error(false)
                 .build()
                 .into();

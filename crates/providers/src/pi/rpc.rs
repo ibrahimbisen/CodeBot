@@ -270,6 +270,7 @@ impl PiRpc {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        codebot_bridge::process::leave_out_own_variables(command.as_std_mut());
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => {

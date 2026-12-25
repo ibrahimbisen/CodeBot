@@ -5,6 +5,7 @@
 
 use crate::schema::{DbError, Result};
 use crate::store::{CodeBotDb, EventInput};
+use crate::unreadable_messages::readable_message;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde_json::{Map, Value, json};
@@ -361,7 +362,7 @@ pub fn read_agent_history(conn: &Connection, agent_id: &str, thread_id: &str, se
     let limit = selection.get("limit").and_then(Value::as_i64).unwrap_or(0);
     let sql = format!(
         "{cte}
-      SELECT message_json,
+      SELECT message_id, message_json,
         COALESCE(({ORDER_KEY_COLUMNS}) < (SELECT {ORDER_KEY_COLUMNS} FROM boundary), 0) AS before_reset,
         (SELECT provider_session_id FROM projection_turns WHERE thread_id = ? AND turn_id = json_extract(allowed.message_json, '$.turnId')) AS provider_session_id
       FROM allowed WHERE (author IN ('user', 'assistant', 'agent') OR (? AND author = 'system'
@@ -385,12 +386,13 @@ pub fn read_agent_history(conn: &Connection, agent_id: &str, thread_id: &str, se
         Sql::Integer(limit),
     ];
     let mut statement = conn.prepare(&sql)?;
-    let rows: Vec<(String, i64, Option<String>)> =
-        statement.query_map(with(extra), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<std::result::Result<_, _>>()?;
+    let rows: Vec<(String, String, i64, Option<String>)> =
+        statement.query_map(with(extra), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?.collect::<std::result::Result<_, _>>()?;
     let mut messages = Vec::new();
-    for (message_json, before_reset, provider_session_id) in rows {
+    for (message_id, message_json, before_reset, provider_session_id) in rows {
+        let Some(message) = readable_message(thread_id, &message_id, &message_json) else { continue };
         let mut item = Map::new();
-        item.insert("message".into(), crate::thread_messages::decode_message_json(&message_json)?);
+        item.insert("message".into(), message);
         item.insert("providerSessionId".into(), provider_session_id.map_or(Value::Null, Value::String));
         item.insert("beforeReset".into(), Value::Bool(before_reset == 1));
         messages.push(Value::Object(item));
@@ -409,6 +411,6 @@ pub fn turn_trace(conn: &Connection, thread_id: &str, turn_id: &str) -> Result<O
         )
         .optional()?;
     let Some(Some(text)) = text else { return Ok(None) };
-    let trace: Value = serde_json::from_str(&text).map_err(|e| msg(e.to_string()))?;
+    let trace = crate::line_json::parse_stored(&text)?;
     Ok(crate::validators::is_conversation_turn_trace(Some(&trace)).then_some(trace))
 }

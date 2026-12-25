@@ -8,8 +8,10 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::text::{AppError, AppResult};
+use crate::profiles::TabSession;
 use super::{AppTab, BrowserApp, State, lock};
 use super::agent::AgentToolCall;
+use super::chats::TabOwner;
 use crate::tablimits::{AGENT_TAB_IDLE_CLOSE_MS, ClosedReason, ControlSession, PAGE_CLOSED_TAB_LIMIT, TabLimits, TabMeta, closed_tab_error};
 
 /// How often the idle close runs.
@@ -28,9 +30,12 @@ fn meta(s: &State, t: &AppTab) -> TabMeta {
         opener: t.opener_tab_id.clone(),
         last_used_at: t.last_used_at,
         held: t.pending_operations > 0
+            || t.recording
+            || t.secret_document
+            || t.filled_card
             || s.shown.as_deref() == Some(t.id.as_str())
-            || s.user_control.contains(&t.id)
-            || s.takeover.contains(&t.id)
+            || s.user_control.contains_key(&t.id)
+            || s.takeover.contains_key(&t.id)
             || s.teach.contains_key(&t.id),
         ..Default::default()
     }
@@ -67,7 +72,7 @@ pub(super) fn plan_sweep(s: &State, limit: usize, sessions: &[ControlSession], n
 }
 
 /// `new Date(ms).toISOString()` (UTC, milliseconds).
-fn iso_time(ms: u64) -> String {
+pub(super) fn iso_time(ms: u64) -> String {
     let (days, rest) = ((ms / 86_400_000) as i64, ms % 86_400_000);
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -139,6 +144,11 @@ fn action_of(tool: &str) -> (&'static str, Option<&'static str>) {
         "evaluate" => ("snapshot", Some("evaluate")),
         "screenshot" => ("screenshot", None),
         "close_tab" => ("close-tab", None),
+        "fill_fields" | "fill_card" => ("type", None),
+        "act" | "handle_dialog" | "run_script" => ("click", None),
+        "set_environment" => ("snapshot", Some("set-environment")),
+        "recording_start" => ("screenshot", Some("recording-start")),
+        "recording_stop" => ("screenshot", Some("recording-stop")),
         _ => ("snapshot", None),
     }
 }
@@ -170,17 +180,40 @@ fn call_sessions(calls: &[ActiveCall]) -> Vec<ControlSession> {
     calls.iter().map(|c| ControlSession { tab_id: c.tab_id.clone(), thread_id: c.thread_id.clone() }).collect()
 }
 
-/// An open tab of the same agent (or chat, for a tab without an agent) at this address: the agent gets it again.
-pub(super) fn reusable(s: &State, thread: &str, agent: Option<&str>, url: &str) -> Option<String> {
+const OTHER_CHAT_WORKING_MS: u64 = 120_000;
+
+pub(super) struct OtherChats {
+    thread_id: String,
+    turns: Vec<(String, Option<String>)>,
+}
+
+impl OtherChats {
+    pub(super) fn work_in(&self, tab: &AppTab) -> bool {
+        self.turns.iter().any(|(thread, held)| {
+            held.as_deref() == Some(tab.id.as_str()) || tab.last_tool.as_ref().is_some_and(|(last, _)| last == thread)
+        })
+    }
+
+    pub(super) fn used_lately(&self, tab: &AppTab) -> bool {
+        let lately = |(thread, at): &(String, u64)| *thread != self.thread_id && super::now_ms().saturating_sub(*at) < OTHER_CHAT_WORKING_MS;
+        self.work_in(tab) || tab.last_tool.as_ref().is_some_and(lately)
+    }
+}
+
+/// The open tabs of the same agent (or chat, for a tab without an agent) and session at this address: the agent gets one
+/// again.
+pub(super) fn reusable(s: &State, others: &OtherChats, agent: Option<&str>, session: Option<&TabSession>, url: &str) -> Vec<(String, TabOwner)> {
     s.tabs
         .iter()
-        .filter(|t| !t.user_opened && t.private.is_none() && !s.user_control.contains(&t.id))
+        .filter(|t| !t.user_opened && t.private.is_none() && !s.user_control.contains_key(&t.id))
+        .filter(|t| BrowserApp::tab_session(t).as_ref() == session)
         .filter(|t| match agent {
             Some(a) => t.owner_agent_id.as_deref() == Some(a),
-            None => t.owner_agent_id.is_none() && t.owner_thread_id.as_deref() == Some(thread),
+            None => t.owner_agent_id.is_none() && t.owner_thread_id.as_ref() == Some(&others.thread_id),
         })
-        .find(|t| t.current_url() == url || t.requested_url == url)
-        .map(|t| t.id.clone())
+        .filter(|t| (t.current_url() == url || t.requested_url == url) && !others.work_in(t))
+        .map(|t| (t.id.clone(), TabOwner::of(t)))
+        .collect()
 }
 
 /// Why closed tabs closed, newest last (at most `PAGE_CLOSED_TAB_LIMIT`).
@@ -210,6 +243,10 @@ impl BrowserApp {
         let chosen = plan_room(&lock(&self.state), thread, agent, limit, &sessions, super::now_ms()).map_err(AppError::new)?;
         self.close_noted(chosen.into_iter().map(|id| (id, ClosedReason::Limit)).collect()).await;
         Ok(())
+    }
+
+    pub async fn apply_agent_tab_limit(&self) {
+        self.sweep_agent_tabs().await;
     }
 
     /// One run of the idle close (every `SWEEP_EVERY`).
@@ -275,6 +312,30 @@ impl BrowserApp {
         CallGuard { app: self.clone(), id }
     }
 
+    pub(super) fn note_tool_use(&self, call: &AgentToolCall, tab_id: &str) {
+        if let Some(tab) = lock(&self.state).tab_mut(tab_id) {
+            tab.last_tool = Some((call.thread_id.clone(), super::now_ms()));
+        }
+    }
+
+    pub(super) fn other_chats(&self, call: &AgentToolCall) -> OtherChats {
+        let held = lock(&self.held_turns);
+        let turns = held.iter().filter(|turn| turn.thread_id != call.thread_id).map(|turn| (turn.thread_id.clone(), turn.tab_id.clone()));
+        OtherChats { thread_id: call.thread_id.clone(), turns: turns.collect() }
+    }
+
+    /// The marks of all agents. The calls are locked first, as in `drop_leftover_turns`: in the other order the two wait
+    /// for each other and never end.
+    pub(super) fn all_sessions(&self) -> Vec<Value> {
+        let calls = lock(&self.calls);
+        let held = lock(&self.held_turns);
+        sessions_json(&held, &calls)
+    }
+
+    pub(super) fn sessions_of(&self, keep: impl Fn(&str) -> bool) -> Vec<Value> {
+        self.all_sessions().into_iter().filter(|session| session["threadId"].as_str().is_some_and(&keep)).collect()
+    }
+
     /// `endControl(threadId, turnId)`: the turn ended, so its mark goes.
     pub fn end_agent_control(&self, thread_id: &str, turn_id: &str) {
         let before = {
@@ -283,6 +344,7 @@ impl BrowserApp {
             held.retain(|t| !(t.thread_id == thread_id && t.turn_id == turn_id));
             before != held.len()
         };
+        self.hand_off_dialogs(thread_id, turn_id);
         if before {
             self.emit_changed();
         }
@@ -320,17 +382,6 @@ impl BrowserApp {
     /// The message for a tab that the app closed (idle or limit), if it did.
     pub(super) fn closed_tab_message(&self, tab_id: &str) -> Option<String> {
         lock(&self.closed_notes).message(tab_id)
-    }
-
-    /// The agent's open tab at this address, woken, made active and counted as used.
-    pub(super) async fn reuse_agent_tab(&self, thread: &str, agent: Option<&str>, url: &str) -> Option<Value> {
-        let url = super::normalize_browser_url(url).ok()?;
-        let id = reusable(&lock(&self.state), thread, agent, &url)?;
-        self.require_tab(&id).await.ok()?;
-        lock(&self.state).active = Some(id.clone());
-        self.apply_view();
-        self.emit_changed();
-        Some(self.opened_tab(&id))
     }
 }
 
@@ -422,9 +473,40 @@ mod tests {
         let mut user = tab("user", "a", 0, url);
         user.user_opened = true;
         let s = state(vec![user, tab("other", "z", 0, url), tab("mine", "a", 0, url)]);
-        assert_eq!(reusable(&s, "thread-x", Some("a"), url).as_deref(), Some("mine"));
-        assert_eq!(reusable(&s, "thread-x", Some("a"), "https://else.test/"), None);
-        assert_eq!(reusable(&s, "thread-x", Some("q"), url), None);
+        let others = |turns: Vec<(String, Option<String>)>| OtherChats { thread_id: "thread-x".into(), turns };
+        let found = |agent: &str, url: &str| reusable(&s, &others(vec![]), Some(agent), None, url).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+        assert_eq!(found("a", url), ["mine"]);
+        assert!(found("a", "https://else.test/").is_empty());
+        assert!(found("q", url).is_empty());
+        assert!(reusable(&s, &others(vec![("thread-y".into(), Some("mine".into()))]), Some("a"), None, url).is_empty());
+    }
+
+    #[test]
+    fn a_tab_of_a_working_chat_is_marked() {
+        let mut opened = tab("opened", "a", 0, "https://x.test/");
+        opened.last_tool = Some(("thread-y".into(), super::super::now_ms()));
+        let chats = |thread: &str, turns: Vec<(String, Option<String>)>| OtherChats { thread_id: thread.into(), turns };
+        let working = chats("thread-x", vec![("thread-y".into(), None)]);
+        assert!(working.work_in(&opened) && working.used_lately(&opened));
+        let ended = chats("thread-x", vec![]);
+        assert!(!ended.work_in(&opened) && ended.used_lately(&opened));
+        assert!(!chats("thread-y", vec![]).used_lately(&opened));
+        opened.last_tool = Some(("thread-y".into(), 0));
+        assert!(!ended.used_lately(&opened));
+    }
+
+    #[test]
+    fn a_tab_of_the_browser_profile_before_the_change_is_not_reused() {
+        let url = "http://127.0.0.1:8765/index.html";
+        let own = TabSession::Agent { key: "k".into() };
+        let mut separate = tab("own", "a", 0, url);
+        separate.agent_session = Some("k".into());
+        let s = state(vec![tab("shared", "a", 0, url), separate]);
+        let others = OtherChats { thread_id: "thread-x".into(), turns: vec![] };
+        let found = |session: Option<&TabSession>| reusable(&s, &others, Some("a"), session, url).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+        assert_eq!(found(Some(&own)), ["own"]);
+        assert_eq!(found(None), ["shared"]);
+        assert!(found(Some(&TabSession::Profile { profile_id: "p".into() })).is_empty());
     }
 
     #[test]

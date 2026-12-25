@@ -51,18 +51,10 @@ The app sees the new server in the server list and shows Open server.
 
 ### Install from a chat
 
-An agent can install the server over SSH. Write the request in a chat, for example "Install
-CodeBot on root@203.0.113.7 and name it Office server", or select Set up with an agent in the
-install dialog: it puts a short request into the composer of the open chat.
-
-The agent calls the CodeBot tool `create_server_install_command` with the server name. The owner
-of the agent's server approves each command. The tool then makes a claim, as the dialog does, and
-gives the command with `--name` only to the agent. The agent runs it as root over SSH.
-
-The chat shows a card with the name. It waits for a new server with that name, then shows Open
-server when the server is online. The card keeps only the name and the expiry time. The claim is
-not in the chat, and CodeBot logs redact it. The agent's own tool history keeps the command; the
-claim in it stops working after one use or 15 minutes.
+An agent can install the server over SSH. Select Copy for an AI agent in the dialog, and send the
+text to an agent that can reach the server as root. The text holds the command with its claim, so
+the claim is in that chat. It stops working after one use or 15 minutes. The dialog shows Open
+server when the server is online.
 
 ### Hermes Agent
 

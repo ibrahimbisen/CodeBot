@@ -1,4 +1,4 @@
-import { Badge, DropdownMenu, Folder, Inbox, SlidersHorizontal, SlidingTabs } from "@codebot/ui";
+import { Badge, Button, DropdownMenu, Folder, Inbox, SlidersHorizontal, SlidingTabs } from "@codebot/ui";
 import { createEffect, createSignal, For, type ParentProps, Show } from "solid-js";
 import { useText } from "../../text";
 import { MenuMark } from "./SidebarFilterMenu";
@@ -97,6 +97,29 @@ function SidebarTabTrigger(props: { tab: SidebarTab }) {
   );
 }
 
+function SidebarNextButton() {
+  const { nextTargets, openNextChat, props } = useSidebarScope();
+  const { t } = useText();
+  const count = () => nextTargets().length;
+  return (
+    <Show when={count() > 0 && !props.compact}>
+      <Button
+        variant="secondary"
+        size="sm"
+        type="button"
+        class="sidebar-next"
+        aria-label={t("sidebar.next.label", { count: count() })}
+        title={t("sidebar.next.label", { count: count() })}
+        onClick={() => openNextChat()}
+      >
+        <span class="sidebar-next-word">{t("sidebar.next.button")}</span>
+        <span class="sidebar-next-count">{count()}</span>
+        <Show when={props.nextShortcut?.text}>{(text) => <kbd class="sidebar-next-key">{text()}</kbd>}</Show>
+      </Button>
+    </Show>
+  );
+}
+
 function SidebarTabStrip() {
   const { props, sidebarTabs } = useSidebarScope();
   const { t } = useText();
@@ -147,6 +170,7 @@ function SidebarTabStrip() {
           <For each={sidebarTabs.tabs()}>{(tab) => <SidebarTabTrigger tab={tab} />}</For>
         </SlidingTabs.List>
       </div>
+      <SidebarNextButton />
       <SidebarEditTabsMenu />
     </div>
   );

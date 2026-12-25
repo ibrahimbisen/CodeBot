@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [features]
 updater = ["dep:tauri-plugin-updater"]
+# The test mode in a build with the release profile, for measurements (`codebot_os::test_mode`). Never in a release.
+test-mode = ["codebot-os/test-mode"]
 
 [lints]
 workspace = true
@@ -53,6 +55,8 @@ dirs = "7"
 codebot-app-services = { path = "../app-services" }
 codebot-workspace = { path = "../workspace" }
 codebot-catalog = { path = "../catalog" }
+# The file reads next to the app updates (`features/required_update.rs`).
+codebot-provider-admin = { path = "../provider-admin" }
 codebot-os = { path = "../os" }
 # `redactText` for the main log file (features/logs.rs).
 codebot-runtime = { path = "../runtime" }
@@ -83,6 +87,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 portable-pty = "0.9"
+# The PNG file of a pasted picture (features/clipboard.rs); the version Tauri uses.
+png = "0.18"
 
 # Native glue of the Dynamic Island, agent dock and Picture in Picture windows (src/overlays).
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -132,5 +138,3 @@ tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 # The mock app of the updater's local feed test (update/tests.rs `mock_feed`); `test` adds no crate.
 tauri = { version = "2", features = ["test"] }
-# Test images for the clipboard (features/clipboard.rs); the version Tauri uses.
-png = "0.18"

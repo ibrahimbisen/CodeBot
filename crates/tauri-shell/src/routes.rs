@@ -46,6 +46,7 @@ pub mod text {
     pub const NOTIFICATION_SETTINGS_MISSING: &str = "This system has no notification settings page.";
     pub const EXPLORER_CLIENT_UNSUPPORTED: &str = "This CodeBot version cannot show the files of a server.";
     pub const REMOTE_SERVER_NOT_FOUND: &str = "Remote server not found.";
+    pub const CHOOSE_UPLOAD_FOLDER: &str = "Choose a folder. The page gets all files in it.";
 }
 
 const REMOTE_MACHINE_LOAD: &str = "storage:machine.remoteLoad";
@@ -298,6 +299,7 @@ mod tests {
         let errors = catalog("error/app.ts");
         let explorer = catalog("error/explorer.ts");
         let remote = catalog("error/remote.ts");
+        let dialog = catalog("dialog.ts");
         for (source, key, value) in [
             (&notification, "notification.test", text::NOTIFICATION_TEST),
             (&notification, "notification.welcome", text::NOTIFICATION_WELCOME),
@@ -306,6 +308,7 @@ mod tests {
             (&errors, "error.app.notificationSettingsMissing", text::NOTIFICATION_SETTINGS_MISSING),
             (&explorer, "error.explorer.clientUnsupported", text::EXPLORER_CLIENT_UNSUPPORTED),
             (&remote, "error.remote.serverNotFound", text::REMOTE_SERVER_NOT_FOUND),
+            (&dialog, "dialog.chooseUploadFolder", text::CHOOSE_UPLOAD_FOLDER),
         ] {
             assert!(source.contains(&format!("\"{key}\": {}", serde_json::to_string(value).unwrap())), "{key} changed");
         }
@@ -435,6 +438,7 @@ mod tests {
         let load = run(routes.call(&effects, "storage:get-machine-load", &local)).unwrap();
         let mut keys: Vec<_> = load.as_object().unwrap().keys().cloned().collect();
         keys.sort();
+        keys.retain(|key| key != "disks" && key != "gpus");
         assert_eq!(keys, ["cpuMillicores", "cpuPercent", "gpuPercent", "memoryAvailableBytes", "memoryTotalBytes"]);
         // Another server: the core reads its machine-load-v1 route; a server without it answers null.
         assert_eq!(

@@ -18,9 +18,12 @@ import { useChannels } from "./features/channels/channels-context";
 import { GuestChatPane } from "./features/channels/GuestChatPane";
 import { useGuestChats } from "./features/channels/guest-chats-context";
 import { WorkspaceChannelConversation } from "./features/channels/WorkspaceChannelConversation";
+import { followComputerUpdates } from "./features/computers/computer-update";
 import { ConnectorsProvider } from "./features/connectors/connectors-context";
 import { useConversation } from "./features/conversation/conversation-context";
 import { useDirectMessages } from "./features/conversation/direct-messages-context";
+import { createMemberLevels, desktopMemberLevels } from "./features/conversation/message-delete-access";
+import { onMicrophoneSettingsRequest } from "./features/conversation/microphone";
 import { WorkspaceConversation } from "./features/conversation/WorkspaceConversation";
 import { WorkspaceDirectConversation } from "./features/conversation/WorkspaceDirectConversation";
 import { useCustomAgentUsagePolling } from "./features/custom-agents/custom-agent-usage-polling";
@@ -28,7 +31,6 @@ import { serverHasStorage } from "./features/files/storage-usage";
 import { WorkspaceServerOnboarding } from "./features/onboarding/WorkspaceServerOnboarding";
 import { ProjectsLeftBar } from "./features/projects/ProjectsLeftBar";
 import { ProjectDialogsHost, ProjectsWorkspace } from "./features/projects/ProjectsWorkspace";
-import { useProjects } from "./features/projects/projects-context";
 import { useRemoteDesktop } from "./features/remote-desktop/remote-desktop-context";
 import { createRoutineTimezonePrompt, desktopRoutineZoneTargets } from "./features/schedule/routine-timezone-prompt";
 import { createRemoteSyncMarks } from "./features/servers/remote-sync-marks";
@@ -94,12 +96,12 @@ export function WorkspaceShell(props: {
     serversLoadFailed,
     refreshServers,
   } = useServers();
+  createMemberLevels(desktopMemberLevels(activeServer));
   const { remoteDesktopWorkspaceVisible } = useRemoteDesktop();
   const agentDockPlacement = useAgentDockPlacement();
   const windowAgentDock = () => agentDockPlacement() === "window" && activeServer() !== undefined;
   const { agentSetupOpen, serverOnboardingOpen, activeAgent, agentList, agentListSettled, openAgentSetup } =
     useAgents();
-  const projects = chatWindow ? undefined : useProjects();
   const agentThreadsForShortcuts = useAgentThreads();
   const startChatForActiveAgent = () => {
     const agent = activeAgent();
@@ -121,6 +123,10 @@ export function WorkspaceShell(props: {
     return "agent";
   });
   const agentChatOpen = () => middlePane() === "agent";
+  // A guest chat that went away (removed, left) must not leave an empty chat with a dead message box behind.
+  createEffect(middlePane, (pane, before) => {
+    if (before === "guest-chat" && pane === "agent" && agentListSettled() && agentList().length === 0) openAgentSetup();
+  });
   if (chatWindow) {
     createEffect(
       () => activeAgent()?.name,
@@ -282,6 +288,7 @@ export function WorkspaceShell(props: {
     if (serversLoaded() && scope.connection.synced) workspaceShownOnce = true;
   });
   if (!chatWindow) {
+    createEffect(servers, (list) => followComputerUpdates(list));
     onCleanup(showWorkspaceForHiddenReload());
     onCleanup(holdHiddenReload("workspace", () => connectionShown() || loadingCover()));
   }
@@ -350,6 +357,7 @@ export function WorkspaceShell(props: {
           ]
         : [],
     );
+  onCleanup(onMicrophoneSettingsRequest(() => settings.openAppSettingRow("voice", "settings.voice.microphone.title")));
   if (chatWindow) {
     useWorkspaceShortcuts({
       newChat: startChatForActiveAgent,
@@ -374,27 +382,6 @@ export function WorkspaceShell(props: {
       newChat: () => {
         if (!activeServer() || platform.landingPreview) return false;
         return startChatForActiveAgent();
-      },
-      switchProject: () => {
-        const list = projects?.visibleProjects() ?? [];
-        if (!projects || list.length < 2) return false;
-        const index = list.findIndex((entry) => entry.id === projects.state.activeProjectId);
-        const next = list[(index + 1) % list.length];
-        if (!next) return false;
-        projects.setActiveProject(next.id);
-        return true;
-      },
-      splitPanel: () => {
-        const dock = projects?.dock();
-        if (!dock || dock.panelCount() === 0) return false;
-        dock.split("right");
-        return true;
-      },
-      closePanel: () => {
-        const dock = projects?.dock();
-        if (!dock || dock.panelCount() === 0) return false;
-        dock.closeActive();
-        return true;
       },
       toggleTerminal: toggleCurrentTerminal,
       openCommandMenu: () => {

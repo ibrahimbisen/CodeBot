@@ -160,6 +160,19 @@ describe("decodeScopedAgentEvent", () => {
     expect(decodeScopedAgentEvent(value)).toEqual(value);
   });
 
+  it.each([
+    "agent-session-settings-changed",
+    "memories-changed",
+    "message-pins-changed",
+    "queue-invalidated",
+    "routine-flows-changed",
+    "routines-changed",
+    "skills-changed",
+  ] as const)("keeps the event %s, which has only the agent", (type) => {
+    const value = { serverId: "server-1", event: { type, agentId: "agent-1" } };
+    expect(decodeScopedAgentEvent(value)).toEqual(value);
+  });
+
   it("keeps the context of a side thread", () => {
     const value = withThreadContexts([threadContext]);
     expect(decodeScopedAgentEvent(value)).toEqual(value);

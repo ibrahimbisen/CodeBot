@@ -6,13 +6,12 @@
 //! The timer and the due check are in the core (`codebot_core::routine_scheduler`); it sends a thin run (`id`,
 //! `agentId`, `routineId`) and this module reads the whole run from the database, as the TypeScript scheduler holds it.
 //!
-//! Not here yet (the routine tools and the flows are other parts): the wake of open waits by a run. A run that is
-//! set to run in its own thread uses [`crate::threads::tasks::routine_thread`], as in TypeScript.
+//! A run that is set to run in its own thread uses [`crate::threads::tasks::routine_thread`], as in TypeScript.
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::mailbox::sync::RoutineHooks;
 use crate::mailbox::{EnqueueInput, Io};
-use codebot_db::routines::RoutineStore;
+use codebot_db::routines::{INPUT_ERROR, RoutineStore};
 use codebot_runtime::conversation_runtime::Target;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -24,8 +23,10 @@ pub(crate) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
+/// The store marks a wrong input with [`INPUT_ERROR`]. The mark is not for a person.
 pub(crate) fn failed(error: impl ToString) -> AgentError {
-    AgentError::new(error.to_string())
+    let message = error.to_string();
+    AgentError::new(message.strip_prefix(INPUT_ERROR).unwrap_or(&message))
 }
 
 /// Runs `work` on the agent routine tables.
@@ -499,6 +500,7 @@ fn text_opt(value: &Value, key: &str) -> Option<String> {
 
 // ---------- the ports that the engines ask for a routine delivery (`RoutineScheduler` as the drain's hooks) ----------
 
+const WORKFLOW_RUN_SOURCES: [&str; 7] = ["manual", "schedule", "webhook", "github", "discord", "telegram", "slack"];
 const SKIPPED_WHILE_CLOSED: &str = "Skipped: CodeBot was closed at the scheduled time.";
 /// `LONG_PROMPT_CACHE_MS`.
 const LONG_PROMPT_CACHE_MS: i64 = 60 * 60_000;
@@ -537,19 +539,12 @@ fn linked_run_for_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> AgentRes
     Ok(run.filter(|run| text(run, "ownerId") != text(&delivery, "recipientAgentId")))
 }
 
-fn local_timezone() -> String {
-    jiff::tz::TimeZone::system()
-        .iana_name()
-        .and_then(codebot_workflows::zone::resolved_name)
-        .unwrap_or_else(|| "UTC".to_owned())
-}
-
 /// `timezoneForDelivery(deliveryId)`.
 fn timezone_for_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<String> {
     let zone_of = |record: Option<Value>| record.as_ref().map(|record| text(record, "timezone").to_owned()).filter(|zone| !zone.is_empty());
     if let Some(run) = run_for_delivery(host, delivery_id)? {
         let record = routines(host, |store| store.get_record(text(&run, "ownerId"), text(&run, "routineId")))?;
-        return Ok(zone_of(record).unwrap_or_else(local_timezone));
+        return Ok(zone_of(record).unwrap_or_else(|| host.tools().timezone()));
     }
     if let Some(delivery) = delivery_of(host, delivery_id)
         && delivery.pointer("/sender/kind").and_then(Value::as_str) == Some("routine")
@@ -558,11 +553,11 @@ fn timezone_for_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResul
         for agent in host.store()?.list() {
             let agent_id = crate::store::agent::id(&agent).to_owned();
             if let Some(record) = routines(host, |store| store.get_record(&agent_id, &routine_id))? {
-                return Ok(zone_of(Some(record)).unwrap_or_else(local_timezone));
+                return Ok(zone_of(Some(record)).unwrap_or_else(|| host.tools().timezone()));
             }
         }
     }
-    Ok(local_timezone())
+    Ok(host.tools().timezone())
 }
 
 /// `continuesWait(deliveryId)`.
@@ -626,13 +621,32 @@ fn runs_too_far_apart(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<bool
     }))
 }
 
+fn workflow_run_source(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<Option<String>> {
+    let Some(delivery) = delivery_of(host, delivery_id) else { return Ok(None) };
+    if delivery.pointer("/sender/kind").and_then(Value::as_str) != Some("routine") {
+        return Ok(None);
+    }
+    let read = |op: &str| {
+        let input = json!({ "op": op, "args": [delivery["sender"]["runId"]] });
+        host.with_db(|db| codebot_db::workflow_runs::call(db, "q", &input))?.map_err(failed)
+    };
+    let run = read("handoffRun")?;
+    if run.is_object() {
+        return Ok(text_opt(&run, "source").filter(|source| WORKFLOW_RUN_SOURCES.contains(&source.as_str())));
+    }
+    Ok(read("handoffSolo")?.is_object().then(|| "manual".to_owned()))
+}
+
 /// `quietRunForDelivery(deliveryId)`.
 fn quiet_run_for_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<bool> {
     let run = match run_for_delivery(host, delivery_id)? {
         Some(run) => Some(run),
         None => linked_run_for_delivery(host, delivery_id)?,
     };
-    Ok(run.is_some_and(|run| codebot_runtime::quiet_runs::quiet_routine_run(run.get("kind").and_then(Value::as_str), run.get("source").and_then(Value::as_str))))
+    match run {
+        Some(run) => Ok(codebot_runtime::quiet_runs::quiet_routine_run(run.get("kind").and_then(Value::as_str), run.get("source").and_then(Value::as_str))),
+        None => Ok(workflow_run_source(host, delivery_id)?.is_some()),
+    }
 }
 
 /// `retriesAfterRestart(deliveryId)`: a missed run that the next start puts in the mailbox again.
@@ -703,7 +717,7 @@ pub fn register_ports(host: &Arc<AgentHost>) {
         "routines.linkedRunForDelivery",
         now(&weak, |host, id| Ok(linked_run_for_delivery(host, id)?.map_or(Value::Null, |run| ts_run(&run)))),
     );
-    ports.answer("drain", "routines.workflowRunSource", now(&weak, |_, _| Ok(Value::Null)));
+    ports.answer("drain", "routines.workflowRunSource", now(&weak, |host, id| Ok(json!(workflow_run_source(host, id)?))));
     ports.answer("drain", "routines.wokenWaits", now(&weak, |host, id| Ok(Value::Array(crate::waits::woken_by(host, id)?))));
     ports.answer("drain", "routines.continuesWait", now(&weak, |host, id| Ok(json!(continues_wait(host, id)?))));
     ports.answer("drain", "routines.timezoneForDelivery", now(&weak, |host, id| Ok(json!(timezone_for_delivery(host, id)?))));

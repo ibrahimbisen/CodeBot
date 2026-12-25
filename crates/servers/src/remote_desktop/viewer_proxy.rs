@@ -117,7 +117,8 @@ impl ViewerProxy {
         }))
     }
 
-    pub(crate) fn on_desktop(&self, event: DesktopEvent<'_>) {
+    #[cfg(test)]
+    fn on_desktop(&self, event: DesktopEvent<'_>) {
         self.0.on_desktop(event);
     }
 
@@ -206,7 +207,7 @@ impl Inner {
             return if request.upgrade { HttpResponse::refused_upgrade(404) } else { text_response(404, "Not found") };
         };
         if request.upgrade {
-            if !codec::is_remote_screen_stream(&pathname) {
+            if !codec::is_remote_screen_stream(&pathname) && codec::browser_view_stream_session_id(&pathname).is_none() {
                 return HttpResponse::refused_upgrade(404);
             }
             let weak = self.this.clone();
@@ -485,13 +486,14 @@ fn queue_text(stream_id: &str, stream: &Stream, data: String) {
     }
 }
 
-/// Mouse, key, text and paste messages of the viewer: they use one lane, so that they reach the host in the order
-/// that the user made them (a paste, then Enter), and video frames do not delay them.
+/// Mouse, key, text and paste messages of the viewer (and the clipboard and dialog inputs of a browser view): they use
+/// one lane, so that they reach the host in the order that the user made them (a paste, then Enter), and video frames
+/// do not delay them.
 fn is_input_message(data: &str) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(data) else { return false };
     match value.get("type").and_then(Value::as_str) {
         Some("pointer" | "key" | "text") => data.len() <= 4096,
-        Some("clipboard") => data.len() <= MAX_CLIPBOARD_MESSAGE_BYTES,
+        Some("clipboard" | "paste" | "copy" | "cut" | "dialog") => data.len() <= MAX_CLIPBOARD_MESSAGE_BYTES,
         _ => false,
     }
 }
@@ -711,6 +713,10 @@ mod tests {
             r#"{"type":"key","action":"down","key":"a"}"#,
             r#"{"type":"text","text":"x"}"#,
             r#"{"type":"clipboard","text":"x"}"#,
+            r#"{"type":"paste","text":"x"}"#,
+            r#"{"type":"copy"}"#,
+            r#"{"type":"cut","text":"x"}"#,
+            r#"{"type":"dialog","id":"d1","accept":true}"#,
         ] {
             assert!(is_input_message(text), "{text}");
         }

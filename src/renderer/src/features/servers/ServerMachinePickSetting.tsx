@@ -16,9 +16,8 @@ import {
 } from "@codebot/ui";
 import { MACHINE_PREFERENCES, type MachinePreference } from "@codebot/ui/features/servers/machine-pick";
 import { useText } from "@codebot/ui/text";
-import { createEffect, createSignal, Show } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
 import { machinePreference, setMachinePreference } from "./machine-preferences";
-import { useServers } from "./servers-context";
 
 const PREFERENCE_LABEL = {
   prefer: "server.settings.machinePickPrefer",
@@ -39,22 +38,18 @@ export function ServerMachinePickSetting(props: {
   menuMount: HTMLElement | undefined;
 }) {
   const { t } = useText();
-  const [metrics, setMetrics] = createSignal<MachineLoadReading | null>(null);
-  const { servers } = useServers();
-  const shown = () => servers().filter((server) => !server.hidden).length > 1;
+  const [metrics, setMetrics] = createSignal<MachineLoadReading | null | undefined>(undefined);
 
   createEffect(
-    () => ({ serverId: props.serverId, online: props.online && shown() }),
-    ({ serverId, online }) => {
-      setMetrics(null);
-      if (!online) return;
+    () => (props.online ? props.serverId : null),
+    (serverId) => {
+      setMetrics(serverId === null ? null : undefined);
+      if (serverId === null) return;
       let current = true;
-      window.codebot.storage.getMachineLoad(serverId).then(
-        (next) => {
-          if (current) setMetrics(next);
-        },
-        () => undefined,
-      );
+      const show = (next: MachineLoadReading | null) => {
+        if (current) setMetrics(next);
+      };
+      window.codebot.storage.getMachineLoad(serverId).then(show, () => show(null));
       return () => {
         current = false;
       };
@@ -63,6 +58,7 @@ export function ServerMachinePickSetting(props: {
 
   const loadText = () => {
     const current = metrics();
+    if (current === undefined) return t("server.settings.machinePickReading");
     const cpu = current?.cpuPercent ?? null;
     const memory = current ? memoryUsedPercent(current) : null;
     if (!current || cpu === null || memory === null) return t("server.settings.machinePickNoLoad");
@@ -73,39 +69,37 @@ export function ServerMachinePickSetting(props: {
   };
 
   return (
-    <Show when={shown()}>
-      <SettingsSection title={t("server.settings.machinePickTitle")}>
-        <ItemGroup class="settings-modal-card">
-          <Item>
-            <ItemContent>
-              <ItemTitle id="server-settings-machine-pick-label">{t("server.settings.machinePick")}</ItemTitle>
-              <ItemDescription>{t("server.settings.machinePickDescription")}</ItemDescription>
-              <ItemDescription>{loadText()}</ItemDescription>
-            </ItemContent>
-            <ItemActions>
-              <Select<MachinePreference>
-                class="settings-modal-select"
-                options={[...MACHINE_PREFERENCES]}
-                value={machinePreference(props.serverId)}
-                placement="bottom-end"
-                onChange={(next) => {
-                  if (next !== null) setMachinePreference(props.serverId, next);
-                }}
-                itemComponent={(item) => (
-                  <SelectItem item={item.item}>{t(PREFERENCE_LABEL[item.item.rawValue])}</SelectItem>
-                )}
-              >
-                <SelectTrigger size="sm" aria-labelledby="server-settings-machine-pick-label">
-                  <SelectValue<MachinePreference>>
-                    {(state) => t(PREFERENCE_LABEL[state.selectedOption() ?? "normal"])}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent mount={props.menuMount} />
-              </Select>
-            </ItemActions>
-          </Item>
-        </ItemGroup>
-      </SettingsSection>
-    </Show>
+    <SettingsSection title={t("server.settings.machinePickTitle")}>
+      <ItemGroup class="settings-modal-card">
+        <Item>
+          <ItemContent>
+            <ItemTitle id="server-settings-machine-pick-label">{t("server.settings.machinePick")}</ItemTitle>
+            <ItemDescription>{t("server.settings.machinePickDescription")}</ItemDescription>
+            <ItemDescription>{loadText()}</ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Select<MachinePreference>
+              class="settings-modal-select"
+              options={[...MACHINE_PREFERENCES]}
+              value={machinePreference(props.serverId)}
+              placement="bottom-end"
+              onChange={(next) => {
+                if (next !== null) setMachinePreference(props.serverId, next);
+              }}
+              itemComponent={(item) => (
+                <SelectItem item={item.item}>{t(PREFERENCE_LABEL[item.item.rawValue])}</SelectItem>
+              )}
+            >
+              <SelectTrigger size="sm" aria-labelledby="server-settings-machine-pick-label">
+                <SelectValue<MachinePreference>>
+                  {(state) => t(PREFERENCE_LABEL[state.selectedOption() ?? "normal"])}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent mount={props.menuMount} />
+            </Select>
+          </ItemActions>
+        </Item>
+      </ItemGroup>
+    </SettingsSection>
   );
 }

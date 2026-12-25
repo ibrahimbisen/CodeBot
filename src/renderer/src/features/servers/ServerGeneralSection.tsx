@@ -117,9 +117,13 @@ export function createServerGeneralSection(host: ServerSettingsSectionHost): Ser
       ? props.hostSignalHome
       : undefined;
   const peerMessages = () =>
-    local()
-      ? published()
-      : props.server.role === "owner" && serverCanAdminister(props.server, "peer-agents-v1") && actionsAvailable();
+    (
+      local()
+        ? published()
+        : props.server.role === "owner" && serverCanAdminister(props.server, "peer-agents-v1") && actionsAvailable()
+    )
+      ? props.peerMessages
+      : undefined;
   const identityDirty = () =>
     canEditIdentity() &&
     (trimmedName() !== panels.identity.savedName ||
@@ -460,13 +464,17 @@ export function createServerGeneralSection(host: ServerSettingsSectionHost): Ser
           )}
         </Show>
         <Show when={peerMessages()}>
-          <ServerPeerMessagesSetting serverId={props.server.id} disabled={Boolean(busy())} run={run} />
+          {(options) => (
+            <ServerPeerMessagesSetting {...options()} serverId={props.server.id} disabled={Boolean(busy())} run={run} />
+          )}
         </Show>
-        <ServerMachinePickSetting
-          serverId={props.server.id}
-          online={props.server.state === "online"}
-          menuMount={menuMount()}
-        />
+        <Show when={props.computerChoiceShown}>
+          <ServerMachinePickSetting
+            serverId={props.server.id}
+            online={props.server.state === "online"}
+            menuMount={menuMount()}
+          />
+        </Show>
         <Show when={canRotateKey() || keyChangedAt() !== undefined}>
           <SettingsSection title={t("server.settings.hostKeyTitle")}>
             <ItemGroup class="settings-modal-card">

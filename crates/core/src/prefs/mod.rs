@@ -95,18 +95,13 @@ pub struct Prefs {
     browser: browser_profiles::BrowserProfiles,
 }
 
-/// The `CODEBOT_SHELL_TEST` switch of the Tauri shell: nothing opens on the user's screen.
-fn test_mode() -> bool {
-    std::env::var("CODEBOT_SHELL_TEST")
-        .is_ok_and(|value| ["1", "true", "on", "yes"].contains(&value.trim().to_ascii_lowercase().as_str()))
-}
-
 impl Prefs {
     /// The one instance of the app (`context.shared`), for the three groups and for the other services that read the
     /// approval, reply rule and working style preferences.
     pub fn shared(context: &crate::channels::Context) -> Arc<Self> {
         context.shared(|context| {
-            let desktop: Arc<dyn Desktop> = if test_mode() {
+            // In the test mode nothing opens on the user's screen.
+            let desktop: Arc<dyn Desktop> = if codebot_os::test_mode::on() {
                 Arc::new(codebot_workspace::desktop::RecordingDesktop::default())
             } else {
                 Arc::new(codebot_workspace::desktop::SystemDesktop)

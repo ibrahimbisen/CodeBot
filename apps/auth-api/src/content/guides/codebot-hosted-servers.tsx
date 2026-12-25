@@ -7,14 +7,14 @@ export function CodeBotHostedServers() {
     <>
       <p>
         Running CodeBot for a team on your own computer or VPS gives you control, but you’re also responsible for
-        maintaining that machine. An CodeBot hosted server gives your team a Linux machine to work on, without requiring
+        maintaining that machine. A CodeBot hosted server gives your team a Linux machine to work on, without requiring
         you to set up a VPS yourself. This guide covers the available plans, how to get started, and when self-hosting
         might make more sense.
       </p>
 
-      <h2>What Is an CodeBot Hosted Server?</h2>
+      <h2>What Is a CodeBot Hosted Server?</h2>
       <p>
-        An CodeBot hosted server is a Linux machine where your team’s CodeBot runs. CodeBot sets it up for you, so you
+        A CodeBot hosted server is a Linux machine where your team’s CodeBot runs. CodeBot sets it up for you, so you
         don’t need to prepare your own computer or VPS. Your agents’ workspaces, conversations, and files stay on the
         server, and you can connect to your team from another device.
       </p>
@@ -91,7 +91,7 @@ export function CodeBotHostedServers() {
 
       <h2>Hosted Server or Self-Hosting?</h2>
       <p>
-        Many teams wonder whether to use an CodeBot hosted server or run one themselves. The main difference is who
+        Many teams wonder whether to use a CodeBot hosted server or run one themselves. The main difference is who
         provides and looks after the machine. Here’s what to consider when choosing between the two.
       </p>
       <p>
@@ -110,7 +110,7 @@ export function CodeBotHostedServers() {
 
       <h2>In Short</h2>
       <p>
-        If you want a team server without setting up and maintaining the machine yourself, an CodeBot hosted server
+        If you want a team server without setting up and maintaining the machine yourself, a CodeBot hosted server
         handles that part. If you’d rather use hardware you control and manage the setup, self-hosting is another
         option.
       </p>

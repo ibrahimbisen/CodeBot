@@ -15,6 +15,7 @@ import { BriefcaseBusiness, LogOut, MessageCirclePlus, Settings, Trash2 } from "
 import { MAIN_THREAD_ID } from "@codebot/ui/features/conversation/threads/thread-types";
 import { Sidebar } from "@codebot/ui/features/sidebar/Sidebar";
 import { sidebarChannelWaits } from "@codebot/ui/features/sidebar/sidebar-agent-states";
+import { sidebarRunStarts } from "@codebot/ui/features/sidebar/sidebar-attention";
 import type { SidebarPinnedItem } from "@codebot/ui/features/sidebar/sidebar-pins";
 import { teamMemberName } from "@codebot/ui/features/team/TeamPersonAvatar";
 import { useText } from "@codebot/ui/text";
@@ -23,6 +24,7 @@ import { actionToast } from "../../action-toast";
 import { type ChatHistoryEntry, chatHistoryKeys, type HistoryPlace } from "../../app-history";
 import { appPort } from "../../app-port";
 import { changeAgentRowSize, useAgentRowSize } from "../../appearance-choice";
+import { matchesShortcut, shortcutLabel } from "../../keyboard-shortcut-preference";
 import { useLayout } from "../../layout";
 import { DirectConversation } from "../../lazy-views";
 import { useNavigation } from "../../navigation";
@@ -155,7 +157,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
   const muteSupported = () => activeServerSupportsCapability(AGENT_NOTIFICATION_LEVELS_CAPABILITY);
   const hideAllowed = () =>
     activeServerSupportsCapability(AGENT_HIDDEN_CAPABILITY) && serverRoleCanAdminister(activeServer());
-  const { pendingPrompts, approvals } = useTurns();
+  const { pendingPrompts, approvals, queues } = useTurns();
   const { agentUnreadReplies, markAgentChatRead, markAgentChatUnread, markAllAgentMessagesRead } = useConversation();
   const { directPeople, teamPresence } = usePresence();
   const { activeDirectMember, activeDirectMemberId, directThreads } = useDirectMessages();
@@ -795,6 +797,11 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         channelWaits={channelWaits()}
         channelPreviewsPending={!channels.state.listed}
         agentMoods={agentMoods()}
+        agentRunStarts={sidebarRunStarts(queues())}
+        nextShortcut={{
+          text: shortcutLabel("nextUnread", t),
+          matches: (event) => matchesShortcut(event, "nextUnread"),
+        }}
         agentSubagents={agentSubagents()}
         agentProcesses={agentProcesses()}
         renderBackgroundActivity={(agentId) => <AgentBackgroundActivity agentId={agentId} />}
@@ -811,6 +818,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         onMutateLayout={mutateLayout}
         sectionMenu={sectionMenu}
         sectionMark={sectionMark}
+        sectionColor={(sectionId) => projects.project(projectIdOfSection(sectionId))?.color ?? null}
         onCreateProject={() => projects.setCreateOpen(true)}
         lockedSectionIds={projectSectionIds()}
         sectionDuplicateSupported={
@@ -879,6 +887,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
         onOpenMarketplace={() => setSkillsMarketplaceOpen(true)}
         marketplaceSupported={advanced.enabled("marketplace")}
         agentsConnecting={agentListConnecting()}
+        agentsUnknown={!agentListSettled()}
         emptyAction={
           agentList().length === 0 && agentListSettled()
             ? {

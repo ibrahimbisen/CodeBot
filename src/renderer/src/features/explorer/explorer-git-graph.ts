@@ -124,13 +124,13 @@ const TIME_STEPS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
   ["year", Number.POSITIVE_INFINITY],
 ];
 
-export function gitTimeAgo(locale: string, at: number, now = Date.now()): string {
+export function gitTimeAgo(locale: string, at: number, now: number): string {
   let format = relativeFormats.get(locale);
   if (!format) {
     format = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" });
     relativeFormats.set(locale, format);
   }
-  let value = (at - now) / 1_000;
+  let value = Math.min(0, at - now) / 1_000;
   for (const [unit, size] of TIME_STEPS) {
     if (Math.abs(value) < size) return format.format(Math.round(value), unit);
     value /= size;

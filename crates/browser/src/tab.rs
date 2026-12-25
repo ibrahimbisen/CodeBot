@@ -71,6 +71,7 @@ pub struct DialogInfo {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Download {
     pub guid: String,
+    pub frame_id: String,
     pub url: String,
     pub suggested_filename: String,
     pub state: String,
@@ -117,6 +118,16 @@ pub enum BrowserEvent {
         target_id: String,
         challenge: signin::SiteChallenge,
     },
+    FileChooser {
+        target_id: String,
+        /// The remote view whose input opened it; `None`: the app's own pane.
+        view: Option<u64>,
+        session: String,
+        input: String,
+        multiple: bool,
+        folder: bool,
+        accept: String,
+    },
     Exited,
 }
 
@@ -152,7 +163,14 @@ pub(crate) struct TabState {
     target_id: String,
     session: String,
     alive: std::sync::atomic::AtomicBool,
+    /// `leave_silent` ends the process of the page now, so its end is not a crash.
+    ending: std::sync::atomic::AtomicBool,
+    /// The process of the page ended through `leave_silent`; the next document starts a new one.
+    ended: std::sync::atomic::AtomicBool,
+    /// One `leave_silent` at a time: a second `Page.crash` would end the next page.
+    leaving: tokio::sync::Mutex<()>,
     dialog: watch::Sender<Option<DialogInfo>>,
+    inputs: watch::Sender<usize>,
     token: CancellationToken,
     targets: Mutex<HashMap<String, TargetRecord>>,
     revision: AtomicU64,
@@ -163,6 +181,10 @@ pub(crate) struct TabState {
     scrub: Mutex<crate::scrub::CardValueScrub>,
     /// Pointer button held by the pane (user view).
     view_button: Mutex<Option<Button>>,
+    /// The last press of a person and the remote view that sent it (`None`: the app's own pane).
+    pressed: Mutex<Option<(Instant, Option<u64>)>>,
+    menu_world: Mutex<Option<crate::pane::World>>,
+    chooser_sessions: Mutex<Vec<String>>,
     /// `performance.timeOrigin` of documents that already had their empty-page wait / busy timeout.
     empty_waited: Mutex<Option<f64>>,
     settle_timed_out: Mutex<Option<f64>>,
@@ -174,6 +196,7 @@ pub(crate) struct TabState {
     viewport: Mutex<Option<(u32, u32, f64)>>,
     /// A remote viewer wants the cursor shape under the pointer (`cursor` events from pane pointer input).
     cursor_watch: std::sync::atomic::AtomicBool,
+    kept_visible: std::sync::atomic::AtomicBool,
     last_cursor: Mutex<String>,
     /// What the person typed for a site's HTTP sign-in; used by the next challenge of that origin and realm, then gone.
     site_answer: Mutex<Option<signin::SiteAnswer>>,
@@ -182,6 +205,42 @@ pub(crate) struct TabState {
     /// The tab itself already pauses document requests for a sign-in (`Inner::fetch_baseline`), so the secret guard needs
     /// `Fetch` only for the frames in other processes and must never turn the tab's own `Fetch` off.
     baseline_fetch: bool,
+}
+
+/// Ends the input when nobody waits for it any more, but not an input that waits for a dialog of the page.
+struct InputTask {
+    task: JoinHandle<Res<()>>,
+    tab: Arc<TabState>,
+}
+
+impl Drop for InputTask {
+    fn drop(&mut self) {
+        if self.tab.dialog.borrow().is_none() {
+            self.task.abort();
+        }
+    }
+}
+
+struct RunningInput(Arc<TabState>);
+
+async fn until(end: Option<Instant>) {
+    match end {
+        Some(end) => tokio::time::sleep_until(end.into()).await,
+        None => std::future::pending().await,
+    }
+}
+
+impl RunningInput {
+    fn start(tab: &Arc<TabState>) -> RunningInput {
+        tab.inputs.send_modify(|count| *count += 1);
+        RunningInput(tab.clone())
+    }
+}
+
+impl Drop for RunningInput {
+    fn drop(&mut self) {
+        self.0.inputs.send_modify(|count| *count = count.saturating_sub(1));
+    }
 }
 
 /// Chrome errors that only mean "the page is between two documents": the caller asks again.
@@ -313,15 +372,13 @@ struct Inner {
     /// Only with `LaunchOpts::debug_port` (developer tools).
     ws_url: Option<String>,
     proxy_sign_in: Option<(String, String)>,
+    proxy_sign_in_refused: std::sync::atomic::AtomicBool,
     /// Sign-in answers per session and request id (a proxy that keeps refusing gets `PROXY_SIGN_IN_ANSWERS` tries).
     auth_answers: Mutex<HashMap<String, u32>>,
     /// Tabs attached from now on answer the sign-in of sites (`Fetch.authRequired`, see `signin`): off until `enable_site_sign_in`.
     site_sign_in: std::sync::atomic::AtomicBool,
     /// Commands sent to every tab right after it is attached (user agent override, location shim): `(method, params)`.
     attach_commands: Mutex<Vec<(String, Value)>>,
-    /// Counts every change of a tab's address or title (the browser's `Target.targetCreated`/`targetInfoChanged`, a
-    /// title from the page): a title read that started before one of them is older than what it would overwrite.
-    info_seq: AtomicU64,
 }
 
 /// Chrome reports navigations (`Target.targetInfoChanged`, when the title is still the address) but sends no event when
@@ -363,6 +420,16 @@ const TITLE_SCRIPT: &str = r#"(() => {
   else parsed();
 })()"#;
 
+const TITLE_READS: usize = 8;
+const PAGE_START_WAIT: Duration = Duration::from_secs(1);
+const PAGE_ANSWER_WAIT: Duration = Duration::from_secs(2);
+const PAGE_ANSWER_RETRY: Duration = Duration::from_millis(100);
+const SILENT_PAGE_END: Duration = Duration::from_secs(5);
+/// How long an input may go on after the deadline of its action.
+const INPUT_GRACE: Duration = Duration::from_millis(250);
+/// TS `runTabAction`: the end of the text of an action whose input was sent, but not taken in time.
+pub const INPUT_LATE: &str = "timed out after its input reached the page.";
+
 /// Chrome keeps at most this many characters of a title (`content::kMaxTitleChars`).
 const MAX_TITLE_CHARS: usize = 4 * 1024;
 
@@ -398,6 +465,11 @@ const CURSOR_SCRIPT: &str = r#"function(x, y) {
 }"#;
 
 const CLICK_SCRIPT: &str = include_str!("click_script.js");
+const ELEMENT_SCRIPT: &str = include_str!("element_script.js");
+const LIST_SCRIPT: &str = include_str!("list_script.js");
+const MENU_SCRIPT: &str = include_str!("menu_script.js");
+const PAGE_WAIT: Duration = Duration::from_millis(500);
+const CHOOSER_AFTER_PRESS: Duration = Duration::from_secs(5);
 
 /// TS `stepText`: whitespace collapsed, at most 80 characters (UTF-16 units) with an ellipsis.
 fn step_text(text: &str) -> String {
@@ -461,10 +533,10 @@ impl Browser {
             download_dir: o.download_dir.clone(),
             ws_url: ws_url.clone(),
             proxy_sign_in: o.proxy_sign_in.clone(),
+            proxy_sign_in_refused: std::sync::atomic::AtomicBool::new(false),
             auth_answers: Mutex::default(),
             site_sign_in: false.into(),
             attach_commands: Mutex::default(),
-            info_seq: AtomicU64::new(0),
         });
         let rx = cdp.subscribe();
         let b = Browser { inner };
@@ -495,6 +567,10 @@ impl Browser {
     /// to this process for each document request, so it is off until asked for.
     pub fn enable_site_sign_in(&self) {
         self.inner.site_sign_in.store(true, Ordering::Relaxed);
+    }
+
+    pub fn take_proxy_sign_in_refusal(&self) -> bool {
+        self.inner.proxy_sign_in_refused.swap(false, Ordering::Relaxed)
     }
 
     /// The target id of an attached tab session.
@@ -679,7 +755,11 @@ impl Browser {
             target_id: target_id.into(),
             session: session.clone(),
             alive: true.into(),
+            ending: false.into(),
+            ended: false.into(),
+            leaving: Default::default(),
             dialog,
+            inputs: watch::channel(0).0,
             token: self.inner.token.child_token(),
             targets: Mutex::default(),
             revision: AtomicU64::new(0),
@@ -687,12 +767,16 @@ impl Browser {
             children: Mutex::default(),
             scrub: Mutex::default(),
             view_button: Mutex::new(None),
+            pressed: Mutex::new(None),
+            menu_world: Mutex::new(None),
+            chooser_sessions: Mutex::default(),
             empty_waited: Mutex::new(None),
             settle_timed_out: Mutex::new(None),
             nav: AtomicU64::new(0),
             guard: Mutex::new(None),
             viewport: Mutex::new(None),
             cursor_watch: false.into(),
+            kept_visible: false.into(),
             last_cursor: Mutex::new(String::new()),
             site_answer: Mutex::new(None),
             site_challenge: Mutex::new(None),
@@ -737,10 +821,14 @@ impl Browser {
         if let Some(params) = self.inner.fetch_baseline() {
             c.send("Fetch.enable", params, s).await?;
         }
-        Ok(Tab {
+        let tab = Tab {
             b: self.clone(),
             st,
-        })
+        };
+        if let Err(e) = tab.keep_visible(true).await {
+            eprintln!("browser: a new tab is not kept visible: {e}");
+        }
+        Ok(tab)
     }
 
     /// Stop everything in order: pump, browser (polite), process tree.
@@ -773,34 +861,31 @@ impl Browser {
 }
 
 /// Read the address and title of `target` from the browser (`Target.getTargetInfo`) and report a change (`TabUpdated`).
-/// A read that a navigation or a newer title overtook is dropped.
+/// A read that a navigation or a newer title overtook is made again.
 async fn refresh_infos(inner: std::sync::Weak<Inner>, target: String) {
-    let Some(i) = inner.upgrade() else { return };
-    let (cdp, seq) = (i.cdp.clone(), i.info_seq.load(Ordering::Relaxed));
-    drop(i);
-    let infos: Vec<TabInfo> = match cdp.send("Target.getTargetInfo", json!({"targetId": target}), None).await {
-        Ok(v) => vec![tab_info(&v["targetInfo"])],
-        Err(_) => return,
-    };
-    let Some(i) = inner.upgrade() else { return };
-    let mut changed = vec![];
-    {
-        let mut tabs = i.tabs.lock().unwrap();
-        if i.info_seq.load(Ordering::Relaxed) != seq {
-            return;
-        }
-        for info in infos {
-            let Some(known) = tabs.get_mut(&info.target_id) else { continue };
-            if known.url == info.url && known.title == info.title {
+    for _ in 0..TITLE_READS {
+        let Some(i) = inner.upgrade() else { return };
+        let Some(before) = i.tabs.lock().unwrap().get(&target).cloned() else { return };
+        let cdp = i.cdp.clone();
+        drop(i);
+        let Ok(read) = cdp.send("Target.getTargetInfo", json!({"targetId": target}), None).await else { return };
+        let info = tab_info(&read["targetInfo"]);
+        let Some(i) = inner.upgrade() else { return };
+        let changed = {
+            let mut tabs = i.tabs.lock().unwrap();
+            let Some(known) = tabs.get_mut(&target) else { return };
+            if (&known.url, &known.title) != (&before.url, &before.title) {
                 continue;
+            }
+            if (&known.url, &known.title) == (&info.url, &info.title) {
+                return;
             }
             known.url = info.url;
             known.title = info.title;
-            changed.push(known.clone());
-        }
-    }
-    for info in changed {
-        let _ = i.events.send(BrowserEvent::TabUpdated(info));
+            known.clone()
+        };
+        let _ = i.events.send(BrowserEvent::TabUpdated(changed));
+        return;
     }
 }
 
@@ -817,12 +902,29 @@ fn title_from_page(inner: &Arc<Inner>, target: String, title: &str) -> Option<St
         if known.title == title {
             return None;
         }
-        inner.info_seq.fetch_add(1, Ordering::Relaxed);
         known.title = title;
         known.clone()
     };
     let _ = inner.events.send(BrowserEvent::TabUpdated(changed));
     None
+}
+
+async fn requested_page_starts(sess: &Sess, frame: &str, mut events: broadcast::Receiver<Event>) {
+    let _ = sess.call("Runtime.evaluate", json!({"expression": "0"})).await;
+    let mut requested = false;
+    while requested || !events.is_empty() {
+        let event = match events.recv().await {
+            Ok(event) => event,
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(_) => return,
+        };
+        match event.method.as_str() {
+            _ if event.params["frameId"] != frame => {}
+            "Page.frameRequestedNavigation" => requested = event.params["disposition"] == "currentTab",
+            "Page.frameStartedNavigating" | "Page.frameStartedLoading" | "Page.frameClearedScheduledNavigation" => requested = false,
+            _ => {}
+        }
+    }
 }
 
 /// Start the title observer in a new isolated world of the top frame `frame` (`TITLE_SCRIPT`).
@@ -833,6 +935,17 @@ async fn watch_title(cdp: Cdp, session: String, frame: String) {
     };
     let Some(context) = world["executionContextId"].as_i64() else { return };
     let _ = cdp.send("Runtime.evaluate", json!({"expression": TITLE_SCRIPT, "contextId": context, "returnByValue": true}), s).await;
+}
+
+async fn report_file_chooser(cdp: Cdp, events: broadcast::Sender<BrowserEvent>, (target_id, view): (String, Option<u64>), session: String, node: Value) {
+    let s = Some(session.as_str());
+    let Ok(found) = cdp.send("DOM.resolveNode", json!({"backendNodeId": node}), s).await else { return };
+    let Some(input) = found["object"]["objectId"].as_str().map(String::from) else { return };
+    let read = "function() { return { multiple: this.multiple, folder: this.webkitdirectory === true, accept: this.accept }; }";
+    let about = cdp.send("Runtime.callFunctionOn", json!({"objectId": input, "functionDeclaration": read, "returnByValue": true}), s).await.unwrap_or_default();
+    let about = &about["result"]["value"];
+    let (multiple, folder, accept) = (about["multiple"] == json!(true), about["folder"] == json!(true), about["accept"].as_str().unwrap_or("").to_string());
+    let _ = events.send(BrowserEvent::FileChooser { target_id, view, session, input, multiple, folder, accept });
 }
 
 async fn pump(
@@ -861,15 +974,12 @@ async fn pump(
                         .unwrap_or("")
                         .contains(HIDDEN_TAB_MARK) =>
             {
-                inner.info_seq.fetch_add(1, Ordering::Relaxed);
                 let info = tab_info(&p["targetInfo"]);
-                let created = inner
-                    .tabs
-                    .lock()
-                    .unwrap()
-                    .insert(info.target_id.clone(), info.clone())
-                    .is_none();
-                let _ = inner.events.send(if created {
+                let known = inner.tabs.lock().unwrap().insert(info.target_id.clone(), info.clone());
+                if known.as_ref().is_some_and(|known| known.url == info.url && known.title != info.title) {
+                    jobs.spawn(refresh_infos(Arc::downgrade(&inner), info.target_id.clone()));
+                }
+                let _ = inner.events.send(if known.is_none() {
                     BrowserEvent::TabCreated(info)
                 } else {
                     BrowserEvent::TabUpdated(info)
@@ -970,10 +1080,15 @@ async fn pump(
                     .as_deref()
                     .and_then(|s| inner.by_session.lock().unwrap().get(s).cloned())
                 {
-                    st.alive.store(false, Ordering::Relaxed);
-                    let _ = inner.events.send(BrowserEvent::TabCrashed {
-                        target_id: st.target_id.clone(),
-                    });
+                    if st.ending.swap(false, Ordering::Relaxed) {
+                        st.ended.store(true, Ordering::Relaxed);
+                    } else {
+                        st.alive.store(false, Ordering::Relaxed);
+                        let _ = inner.events.send(BrowserEvent::TabCrashed {
+                            target_id: st.target_id.clone(),
+                        });
+                    }
+                    inner.cdp.end_calls(&st.session, "Target crashed");
                 }
             }
             "Page.javascriptDialogOpening" => {
@@ -1019,6 +1134,7 @@ async fn pump(
                     .and_then(|s| inner.by_session.lock().unwrap().get(s).cloned())
                 {
                     st.nav.fetch_add(1, Ordering::Relaxed);
+                    st.ended.store(false, Ordering::Relaxed);
                     let _ = inner.events.send(BrowserEvent::TabNavigated {
                         target_id: st.target_id.clone(),
                     });
@@ -1035,6 +1151,19 @@ async fn pump(
                             challenge,
                         });
                     }
+                }
+            }
+            "Page.fileChooserOpened" => {
+                let session = ev.session_id.clone().unwrap_or_default();
+                let tabs: Vec<_> = inner.by_session.lock().unwrap().values().cloned().collect();
+                let owner = tabs.into_iter().find(|t| t.session == session || t.children.lock().unwrap().iter().any(|c| c.session == session));
+                if let Some(t) = owner
+                    && p["backendNodeId"].is_number()
+                    && let Some((at, view)) = t.pressed.lock().unwrap().take()
+                    && at.elapsed() < CHOOSER_AFTER_PRESS
+                {
+                    let place = (t.target_id.clone(), view);
+                    jobs.spawn(report_file_chooser(inner.cdp.clone(), inner.events.clone(), place, session, p["backendNodeId"].clone()));
                 }
             }
             "Page.javascriptDialogClosed" => {
@@ -1102,7 +1231,10 @@ async fn pump(
                     (Some((user, pass)), _) if from_proxy && answers <= PROXY_SIGN_IN_ANSWERS => {
                         json!({"response": "ProvideCredentials", "username": user, "password": pass})
                     }
-                    (Some(_), _) if from_proxy => json!({"response": "CancelAuth"}),
+                    (Some(_), _) if from_proxy => {
+                        inner.proxy_sign_in_refused.store(true, Ordering::Relaxed);
+                        json!({"response": "CancelAuth"})
+                    }
                     (_, Some(tab)) if !from_proxy
                         && inner.site_sign_in.load(Ordering::Relaxed)
                         && signin::is_main_document_challenge(p, &tab.target_id) =>
@@ -1133,6 +1265,7 @@ async fn pump(
                 let guid = p["guid"].as_str().unwrap_or("").to_string();
                 let d = Download {
                     guid: guid.clone(),
+                    frame_id: p["frameId"].as_str().unwrap_or("").into(),
                     url: p["url"].as_str().unwrap_or("").into(),
                     suggested_filename: p["suggestedFilename"].as_str().unwrap_or("").into(),
                     state: "inProgress".into(),
@@ -1152,10 +1285,10 @@ async fn pump(
                         d.received = p["receivedBytes"].as_f64().unwrap_or(0.0);
                         d.total = p["totalBytes"].as_f64().unwrap_or(0.0);
                         if d.state == "completed" {
-                            d.path = inner
-                                .download_dir
-                                .as_ref()
-                                .map(|dir| dir.join(&d.suggested_filename));
+                            d.path = match p["filePath"].as_str().filter(|path| !path.is_empty()) {
+                                Some(path) => Some(PathBuf::from(path)),
+                                None => inner.download_dir.as_ref().map(|dir| dir.join(&d.suggested_filename)),
+                            };
                         }
                         d.clone()
                     })
@@ -1248,6 +1381,34 @@ impl Tab {
         }
     }
 
+    /// TS `pageAnswers`: false when a script keeps the page busy, so that it takes no command and no navigation.
+    pub async fn answers(&self) -> bool {
+        let end = Instant::now() + PAGE_ANSWER_WAIT;
+        while self.is_alive() && !self.st.ended.load(Ordering::Relaxed) && self.pending_dialog().is_none() {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            if self.cdp().send_timeout("Runtime.evaluate", json!({"expression": "0"}), Some(self.session()), left).await.is_ok() {
+                return true;
+            }
+            tokio::time::sleep(PAGE_ANSWER_RETRY.min(left)).await;
+        }
+        true
+    }
+
+    /// TS `#leaveSilentPage`: ends the process of a page that does not answer; the next load starts a new one.
+    pub async fn leave_silent(&self) -> bool {
+        let _one = self.st.leaving.lock().await;
+        if self.answers().await {
+            return false;
+        }
+        self.st.ending.store(true, Ordering::Relaxed);
+        let _ = self.cdp().send_timeout("Page.crash", json!({}), Some(self.session()), SILENT_PAGE_END).await;
+        self.st.ending.store(false, Ordering::Relaxed);
+        true
+    }
+
     async fn call(&self, m: &str, p: Value) -> Res<Value> {
         self.live()?;
         self.b.inner.cdp.send(m, p, Some(&self.st.session)).await
@@ -1291,6 +1452,14 @@ impl Tab {
             .as_str()
             .unwrap_or("")
             .to_string())
+    }
+
+    /// The title, also of a page that does not answer: then the one that the browser saw last.
+    pub async fn known_title(&self) -> Res<String> {
+        match tokio::time::timeout(PAGE_ANSWER_WAIT, self.title()).await {
+            Ok(title) => title,
+            Err(_) => Ok(self.info().map(|info| info.title).unwrap_or_default()),
+        }
     }
 
     /// Navigate and wait. Same-document navigations (fragment, pushState) return at once.
@@ -1484,6 +1653,32 @@ impl Tab {
         Ok(())
     }
 
+    pub async fn set_media(&self, color_scheme: Option<&str>, reduced_motion: bool) -> Res<()> {
+        let mut features = vec![];
+        if let Some(scheme) = color_scheme.filter(|scheme| matches!(*scheme, "light" | "dark")) {
+            features.push(json!({"name": "prefers-color-scheme", "value": scheme}));
+        }
+        if reduced_motion {
+            features.push(json!({"name": "prefers-reduced-motion", "value": "reduce"}));
+        }
+        self.call("Emulation.setEmulatedMedia", json!({"features": features})).await.map(|_| ())
+    }
+
+    pub async fn keep_visible(&self, on: bool) -> Res<()> {
+        if self.st.kept_visible.swap(on, Ordering::Relaxed) == on {
+            return Ok(());
+        }
+        let set = self.call("Emulation.setFocusEmulationEnabled", json!({"enabled": on})).await;
+        if set.is_err() {
+            self.st.kept_visible.store(!on, Ordering::Relaxed);
+        }
+        set.map(|_| ())
+    }
+
+    pub fn kept_visible(&self) -> bool {
+        self.st.kept_visible.load(Ordering::Relaxed)
+    }
+
     /// Watch (or stop watching) the cursor shape under the pointer of pane input.
     pub fn set_cursor_watch(&self, on: bool) {
         self.st.cursor_watch.store(on, Ordering::Relaxed);
@@ -1610,20 +1805,37 @@ impl Tab {
         F: std::future::Future<Output = Res<()>> + Send + 'static,
     {
         self.live()?;
+        self.st.pressed.lock().unwrap().take();
         let mut dialog_rx = self.st.dialog.subscribe();
         let token = self.st.token.clone();
-        let mut task = tokio::spawn(async move {
-            tokio::select! { _ = token.cancelled() => Ok(()), r = fut => r }
+        let running = RunningInput::start(&self.st);
+        let (sess, frame, events) = (self.sess(), self.st.target_id.clone(), self.cdp().subscribe());
+        let input = async move {
+            fut.await?;
+            let _ = tokio::time::timeout(PAGE_START_WAIT, requested_page_starts(&sess, &frame, events)).await;
+            Res::Ok(())
+        };
+        let task = tokio::spawn(async move {
+            let _running = running;
+            tokio::select! { _ = token.cancelled() => Ok(()), r = input => r }
         });
+        let mut running = InputTask { task, tab: self.st.clone() };
+        let end = current_deadline().map(|deadline| deadline + INPUT_GRACE);
         loop {
             if let Some(d) = dialog_rx.borrow_and_update().clone() {
                 return Ok(ActionOutcome::DialogOpened(d));
             }
             tokio::select! {
-                r = &mut task => return match r { Ok(Ok(())) => Ok(ActionOutcome::Done), Ok(Err(e)) => Err(e), Err(e) => err(format!("input task failed: {e}")) },
+                r = &mut running.task => return match r { Ok(Ok(())) => Ok(ActionOutcome::Done), Ok(Err(e)) => Err(e), Err(e) => err(format!("input task failed: {e}")) },
                 c = dialog_rx.changed() => { if c.is_err() { return err("tab closed"); } }
+                () = until(end) => return err(INPUT_LATE),
             }
         }
+    }
+
+    pub async fn inputs_end(&self, timeout: Duration) -> bool {
+        let mut inputs = self.st.inputs.subscribe();
+        tokio::time::timeout(timeout, inputs.wait_for(|count| *count == 0)).await.is_ok()
     }
 
     pub async fn click_at(
@@ -1924,8 +2136,9 @@ impl Tab {
     }
 
     pub async fn handle_dialog(&self, accept: bool, prompt_text: Option<&str>) -> Res<()> {
+        let proposed = self.pending_dialog().filter(|d| accept && d.kind == "prompt").map(|d| d.default_prompt);
         let mut p = json!({"accept": accept});
-        if let Some(t) = prompt_text {
+        if let Some(t) = prompt_text.map(str::to_owned).or(proposed) {
             p["promptText"] = json!(t);
         }
         self.call("Page.handleJavaScriptDialog", p).await?;
@@ -1991,6 +2204,19 @@ impl Tab {
         p["clip"] = json!({"x": x + px, "y": y + py, "width": w, "height": h, "scale": 1});
         let r = self.call("Page.captureScreenshot", p).await?;
         Ok(base64::engine::general_purpose::STANDARD.decode(r["data"].as_str().unwrap_or(""))?)
+    }
+
+    pub async fn screenshot_fit(&self, target: Option<&Target>) -> Res<Vec<u8>> {
+        let clip = match target {
+            Some(target) => Some(self.element_clip(target).await?),
+            None => None,
+        };
+        let shot = self.screenshot(ImageFormat::Png, false).await?;
+        let page_width = match self.viewport() {
+            Some((width, _, _)) => f64::from(width),
+            None => self.call("Page.getLayoutMetrics", json!({})).await?["cssLayoutViewport"]["clientWidth"].as_f64().unwrap_or(0.0),
+        };
+        tokio::task::spawn_blocking(move || crate::shots::fit(shot, page_width, clip)).await?
     }
 
     /// TS `pageContainsText`: the page and every attached frame process (at most 12 documents), in order.
@@ -2266,6 +2492,7 @@ impl Tab {
             crate::pane::PaneInput::Paste { .. } | crate::pane::PaneInput::Cut { .. } => Some(self.focused_world().await?),
             _ => None,
         };
+        self.show_list_in_page(input).await;
         crate::pane::dispatch(&self.sess(), input, held, world.as_ref()).await?;
         if self.st.cursor_watch.load(Ordering::Relaxed)
             && let PaneInput::Pointer { x, y, .. } = input
@@ -2322,52 +2549,92 @@ impl Tab {
     /// TS `clickTargetAt`: role and name of the control under a user click (`in_page`) or under the pointer
     /// (`!in_page`), looked up through frames; `None` for passwords, nothing hit, or after 1 s.
     pub async fn click_target_at(&self, x: f64, y: f64, in_page: bool) -> Option<(String, String)> {
-        let run = async {
-            let mut sess = self.sess();
-            let mut ctx = snapshot::automation_context(self.cdp(), sess.session.as_deref()).await?;
-            let mut point = in_page.then_some((x, y));
-            for _ in 0..=8 {
-                let pt = point.map_or("null".to_string(), |(px, py)| format!("{{\"x\":{},\"y\":{}}}", px.round(), py.round()));
-                let expression = CLICK_SCRIPT.replace("__POINT__", &pt).replace("__HOVER__", if in_page { "false" } else { "true" });
-                let read = sess.call("Runtime.evaluate", json!({"expression": expression, "contextId": ctx, "returnByValue": true})).await?;
-                let v = &read["result"]["value"];
-                if !v.is_object() {
-                    return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(None);
+        let at = in_page.then_some((x, y));
+        let read = self.read_through_frames(at, (!in_page).then_some((x, y)), |point| {
+            CLICK_SCRIPT.replace("__POINT__", point).replace("__HOVER__", if in_page { "false" } else { "true" })
+        });
+        let (_, found) = tokio::time::timeout(Duration::from_secs(1), read).await.ok()?.ok()?;
+        let role = step_text(found["role"].as_str()?);
+        (!role.is_empty()).then(|| (role, step_text(found["name"].as_str().unwrap_or(""))))
+    }
+
+    async fn read_through_frames(&self, start: Option<(f64, f64)>, screen: Option<(f64, f64)>, script: impl Fn(&str) -> String) -> Res<(crate::pane::World, Value)> {
+        let mut sess = self.sess();
+        let mut ctx = snapshot::automation_context(self.cdp(), sess.session.as_deref()).await?;
+        let mut point = start;
+        for _ in 0..=8 {
+            let at = point.map_or("null".to_string(), |(x, y)| json!({"x": x, "y": y}).to_string());
+            let read = sess.call("Runtime.evaluate", json!({"expression": script(&at), "contextId": ctx, "returnByValue": true})).await?;
+            let v = &read["result"]["value"];
+            let (Some(left), Some(top)) = (v["frameLeft"].as_f64(), v["frameTop"].as_f64()) else {
+                return Ok((crate::pane::World { sess, ctx }, v.clone()));
+            };
+            let owner = sess
+                .call("Runtime.evaluate", json!({"expression": "(() => { const frame = globalThis.__codebotClickFrame; globalThis.__codebotClickFrame = null; return frame; })()", "contextId": ctx, "returnByValue": false}))
+                .await?;
+            let oid = owner["result"]["objectId"].as_str().unwrap_or("").to_string();
+            if oid.is_empty() {
+                return err("The frame at this point is not available.");
+            }
+            let described = sess.call("DOM.describeNode", json!({"objectId": oid})).await;
+            let _ = sess.call("Runtime.releaseObject", json!({"objectId": oid})).await;
+            let frame_id = described?["node"]["frameId"].as_str().unwrap_or("").to_string();
+            if frame_id.is_empty() {
+                return err("The frame at this point is not available.");
+            }
+            let inner = point.map(|(x, y)| (x - left, y - top));
+            match self.child_session(&frame_id) {
+                None => {
+                    ctx = snapshot::frame_automation_context(self.cdp(), &frame_id, sess.session.as_deref()).await?;
+                    point = inner;
                 }
-                let (Some(fl), Some(ft)) = (v["frameLeft"].as_f64(), v["frameTop"].as_f64()) else {
-                    let Some(role) = v["role"].as_str() else { return Ok(None) };
-                    let (role, name) = (step_text(role), step_text(v["name"].as_str().unwrap_or("")));
-                    return Ok((!role.is_empty()).then_some((role, name)));
-                };
-                let owner = sess
-                    .call("Runtime.evaluate", json!({"expression": "(() => { const frame = globalThis.__codebotClickFrame; globalThis.__codebotClickFrame = null; return frame; })()", "contextId": ctx, "returnByValue": false}))
-                    .await?;
-                let oid = owner["result"]["objectId"].as_str().unwrap_or("").to_string();
-                if oid.is_empty() {
-                    return Ok(None);
-                }
-                let described = sess.call("DOM.describeNode", json!({"objectId": oid})).await;
-                let _ = sess.call("Runtime.releaseObject", json!({"objectId": oid})).await;
-                let frame_id = described?["node"]["frameId"].as_str().unwrap_or("").to_string();
-                if frame_id.is_empty() {
-                    return Ok(None);
-                }
-                let inner = point.map(|(px, py)| (px - fl, py - ft));
-                match self.child_session(&frame_id) {
-                    None => {
-                        ctx = snapshot::frame_automation_context(self.cdp(), &frame_id, sess.session.as_deref()).await?;
-                        point = inner;
-                    }
-                    Some(cs) => {
-                        sess = Sess { cdp: self.b.inner.cdp.clone(), session: Some(cs) };
-                        ctx = snapshot::automation_context(self.cdp(), sess.session.as_deref()).await?;
-                        point = if in_page { inner } else { Some((x, y)) };
-                    }
+                Some(cs) => {
+                    sess = Sess { cdp: self.b.inner.cdp.clone(), session: Some(cs) };
+                    ctx = snapshot::automation_context(self.cdp(), sess.session.as_deref()).await?;
+                    point = screen.or(inner);
                 }
             }
-            Ok(None)
+        }
+        err("The frames at this point are too deep.")
+    }
+
+    async fn show_list_in_page(&self, input: &crate::pane::PaneInput) {
+        use crate::pane::{KeyAction, PaneInput, PointerAction};
+        let point = match input {
+            PaneInput::Pointer { action: PointerAction::Down, button: Button::Left, x, y, .. } => Some((*x, *y)),
+            PaneInput::Key { action: KeyAction::Down, key, .. } if matches!(key.as_str(), " " | "ArrowDown" | "ArrowUp") => None,
+            _ => return,
         };
-        tokio::time::timeout(Duration::from_secs(1), run).await.ok()?.ok()?
+        self.run_at(point, LIST_SCRIPT).await;
+    }
+
+    async fn run_at(&self, point: Option<(f64, f64)>, script: &str) -> Option<crate::pane::World> {
+        let run = self.read_through_frames(point, None, |at| ELEMENT_SCRIPT.replace("__POINT__", at).replace("__SCRIPT__", script.trim()));
+        Some(tokio::time::timeout(PAGE_WAIT, run).await.ok()?.ok()?.0)
+    }
+
+    pub async fn watch_context_menu(&self, input: &crate::pane::PaneInput) {
+        use crate::pane::{PaneInput, PointerAction};
+        if let PaneInput::Pointer { action: PointerAction::Down, button: Button::Right, x, y, .. } = input {
+            let world = self.run_at(Some((*x, *y)), MENU_SCRIPT).await;
+            *self.st.menu_world.lock().unwrap() = world;
+        }
+    }
+
+    pub async fn context_menu(&self, input: &crate::pane::PaneInput) -> Value {
+        use crate::pane::{PaneInput, PointerAction};
+        let PaneInput::Pointer { action: action @ (PointerAction::Down | PointerAction::Up), button: Button::Right, .. } = input else { return Value::Null };
+        let Some(world) = self.st.menu_world.lock().unwrap().take() else { return Value::Null };
+        let take = "(() => { const menu = globalThis.__codebotMenu ?? null; globalThis.__codebotMenu = null; return menu; })()";
+        let read = world.sess.call("Runtime.evaluate", json!({"expression": take, "contextId": world.ctx, "returnByValue": true}));
+        let menu = match tokio::time::timeout(PAGE_WAIT, read).await {
+            Ok(Ok(read)) => read["result"]["value"].clone(),
+            _ => Value::Null,
+        };
+        if menu.is_null() && *action == PointerAction::Down {
+            *self.st.menu_world.lock().unwrap() = Some(world);
+        }
+        menu
     }
 
     /// Selected text of the focused field (None when longer than `max` or a password).
@@ -2475,7 +2742,59 @@ impl Tab {
     pub async fn upload_target(&self, t: &Target, paths: &[String]) -> Res<()> {
         self.live()?;
         let (n, s) = self.resolve_element(t).await?;
-        actions::upload_files(&s, n, paths).await
+        self.st.pressed.lock().unwrap().take();
+        let sent = actions::upload_files(&s, n, paths).await;
+        self.st.chooser_sessions.lock().unwrap().retain(|on| Some(on) != s.session.as_ref());
+        sent
+    }
+
+    /// A file window that a press or a key of a person opens goes to `view`, the remote view that sent it (`None`: the
+    /// app's own pane).
+    pub async fn expect_file_chooser(&self, input: &crate::pane::PaneInput, view: Option<u64>) {
+        use crate::pane::{KeyAction, PaneInput, PointerAction};
+        if !matches!(input, PaneInput::Pointer { action: PointerAction::Down, .. } | PaneInput::Key { action: KeyAction::Down, .. }) {
+            return;
+        }
+        *self.st.pressed.lock().unwrap() = Some((Instant::now(), view));
+        let mut sessions = vec![self.st.session.clone()];
+        sessions.extend(self.st.children.lock().unwrap().iter().map(|c| c.session.clone()));
+        sessions.retain(|session| !self.st.chooser_sessions.lock().unwrap().contains(session));
+        let intercept = async {
+            for session in sessions {
+                let s = Some(session.as_str());
+                self.cdp().send("Page.enable", json!({}), s).await?;
+                self.cdp().send("Page.setInterceptFileChooserDialog", json!({"enabled": true}), s).await?;
+                self.st.chooser_sessions.lock().unwrap().push(session);
+            }
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+        };
+        let _ = tokio::time::timeout(PAGE_WAIT, intercept).await;
+    }
+
+    pub async fn choose_files(&self, session: &str, input: &str, paths: &[String]) -> Res<()> {
+        self.live()?;
+        let sess = Sess { cdp: self.b.inner.cdp.clone(), session: Some(session.to_string()) };
+        let body = if paths.is_empty() {
+            "function() { this.dispatchEvent(new Event('cancel', { bubbles: true })); }"
+        } else {
+            "function() { this.files = new DataTransfer().files; }"
+        };
+        let mut sent = sess.call("Runtime.callFunctionOn", json!({"objectId": input, "functionDeclaration": body})).await;
+        if !paths.is_empty() {
+            sent = sess.call("DOM.setFileInputFiles", json!({"objectId": input, "files": paths})).await;
+        }
+        let _ = sess.call("Runtime.releaseObject", json!({"objectId": input})).await;
+        sent.map(|_| ())
+    }
+
+    pub async fn drop_files(&self, x: f64, y: f64, paths: &[String]) -> Res<()> {
+        self.live()?;
+        let (s, data) = (self.sess(), json!({"items": [], "files": paths, "dragOperationsMask": 19}));
+        for (kind, wait) in [("dragEnter", 0), ("dragOver", 100), ("dragOver", 50), ("drop", 0)] {
+            s.call("Input.dispatchDragEvent", json!({"type": kind, "x": x, "y": y, "data": data})).await?;
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+        }
+        Ok(())
     }
 
     /// Ambiguity text (own text and list-item text) for refs of the last snapshot.

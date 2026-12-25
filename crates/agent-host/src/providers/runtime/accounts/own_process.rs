@@ -33,8 +33,11 @@ fn folder_inside(root: &str, path: &str) -> bool {
     path.strip_prefix(trimmed).is_some_and(|rest| rest.starts_with(['/', '\\']))
 }
 
-fn texts(values: Vec<Value>) -> Vec<String> {
-    values.into_iter().filter_map(|value| value.as_str().map(str::to_string)).filter(|value| !value.is_empty()).collect()
+/// Whether two keys of an own process (`executable|version|activations|confinement|account|revision`) differ only in the
+/// program.
+fn same_account_and_folders(left: &str, right: &str) -> bool {
+    let rest = |key: &str| key.splitn(4, '|').nth(3).map(str::to_string);
+    rest(left) == rest(right)
 }
 
 impl ProviderRuntime {
@@ -46,7 +49,7 @@ impl ProviderRuntime {
     pub(in crate::providers::runtime) fn agent_lock_enforced(&self, agent: &Value) -> bool {
         match self.agent_host() {
             Some(host) => crate::engine_routes::workspace::lock_enforced(&host, agent),
-            None => crate::providers::failover::lock_enforced(agent),
+            None => crate::engine_routes::workspace::workspace_access_enforced(agent),
         }
     }
 
@@ -63,19 +66,9 @@ impl ProviderRuntime {
                 ..ProcessConfinement::default()
             };
         };
-        use crate::engine_routes::workspace as ws;
-        let lock = ws::agent_folder_lock(&host, agent, &shared);
         ProcessConfinement {
-            writable_roots: texts(ws::workspace_writable_roots(&host, agent, &shared)),
-            excluded_folders: texts(ws::workspace_excluded_folders(&host, agent)),
-            strict: lock.as_ref().and_then(|lock| lock.get("level")).and_then(Value::as_str) == Some("strict"),
-            readable_folders: lock.as_ref().map(|lock| strings(lock.get("readOnlyFolders"))).unwrap_or_default(),
             container: self.provider_lock(agent).and_then(|lock| lock.container),
-            private_temporary_folder: lock
-                .as_ref()
-                .and_then(|lock| lock.get("privateTemporaryFolder"))
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            ..ProcessConfinement::of_agent(&host, agent, &shared)
         }
     }
 
@@ -130,15 +123,17 @@ impl ProviderRuntime {
 
     /// `#confinedKey(provider, own)`.
     fn own_client_key(&self, provider: &str, own: &OwnProcess) -> String {
+        let revision = own.account.as_ref().and_then(|account| self.account_setup(account)).map(|setup| setup.revision);
         let state = self.state();
         let cli = state.cli.get(provider);
         format!(
-            "{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}",
             cli.map(|cli| cli.executable.as_str()).unwrap_or_default(),
             cli.map(|cli| cli.version.as_str()).unwrap_or_default(),
             state.activations.get(provider).copied().unwrap_or(0),
             own.confinement.as_ref().map(ProcessConfinement::key).unwrap_or_default(),
             own.account.as_ref().map(|account| account.id.as_str()).unwrap_or_default(),
+            revision.unwrap_or_default(),
         )
     }
 
@@ -157,29 +152,30 @@ impl ProviderRuntime {
 
     /// `ensureAgentClient(agent)` for an agent with an own process (`#startConfined`).
     pub(in crate::providers::runtime) async fn ensure_own_client(&self, agent: &Value, own: OwnProcess) -> Result<SharedClient, ProviderError> {
-        let _starting = self.accounts.starts.lock().await;
         let agent_id = agent_id_of(agent);
+        let _starting = self.accounts.start_of(&agent_id).lock_owned().await;
         let provider = provider_for_agent(agent);
         let key = self.own_client_key(&provider, &own);
         let current = lock(&self.accounts.clients).get(&agent_id).map(|current| (current.key.clone(), Arc::clone(&current.client)));
         if let Some((current_key, client)) = current {
-            if current_key == key && !self.must_replace(&client).await {
+            // A new program version waits for background work; another account or other folders cannot.
+            let waits = client.client.runs_background_work() && same_account_and_folders(&current_key, &key);
+            if (current_key == key || waits) && !self.must_replace(&client).await {
                 return Ok(self.account_client_of(&agent_id).map(|client| client.shared()).unwrap_or_else(|| client.shared()));
             }
             self.stop_agent_account_client(&agent_id).await;
         }
-        let cli = self.state().cli.get(&provider).cloned().ok_or_else(|| named("error.provider.cliNotReady", &provider))?;
+        let mut cli = self.state().cli.get(&provider).cloned().ok_or_else(|| named("error.provider.cliNotReady", &provider))?;
+        if let Some(account) = &own.account {
+            cli = self.account_cli(account, cli);
+        }
         if own.account.is_some() && !self.accounts_supported(&provider) {
             return Err(named("error.provider.accountsUnsupported", &provider));
         }
         let disposals = self.state().disposals;
         let wait = self.long_start_wait(&provider);
         let mut context: Arc<dyn ProviderContext> = match &own.account {
-            Some(account) => Arc::new(AccountContext {
-                inner: self.context(),
-                provider: account.provider.clone(),
-                env: self.account_environment(account)?,
-            }),
+            Some(account) => self.account_context(account)?,
             None => self.context(),
         };
         if let Some(confinement) = &own.confinement {
@@ -213,5 +209,18 @@ impl ProviderRuntime {
             "Started an agent's own provider process."
         );
         Ok(client.shared())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_account_and_folders;
+
+    #[test]
+    fn only_the_program_of_an_own_process_can_wait() {
+        let key = "/bin/claude|2.1.357|1|lock|work|r1";
+        assert!(same_account_and_folders(key, "/bin/claude|2.1.358|2|lock|work|r1"));
+        assert!(!same_account_and_folders(key, "/bin/claude|2.1.357|1|lock|other|r1"));
+        assert!(!same_account_and_folders(key, "/bin/claude|2.1.357|1|wider|work|r1"));
     }
 }

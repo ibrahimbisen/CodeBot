@@ -3,6 +3,7 @@ mod common;
 
 use codebot_team::audit::{decode_audit_request, decode_audit_response};
 use codebot_team::auth::*;
+use codebot_team::side::{SideOptions, team_side_route_codec};
 use common::{expect_result, fixture};
 use serde_json::{Value, json};
 
@@ -145,6 +146,18 @@ fn audit_log_keeps_the_newest_500_entries_newest_first() {
     log.record("s", (0..600).map(|n| entry(100 + n, "2026-02-01T00:00:00.000Z")).collect());
     assert_eq!(log.read("s").len(), SERVER_AUDIT_ENTRY_LIMIT);
     assert!(log.read("other").is_empty());
+}
+
+#[test]
+fn a_joined_computer_can_ask_a_server_for_its_audit_log() {
+    let path = "/v1/admin/host/audit";
+    let codec = team_side_route_codec(path).expect("the audit log has a codec");
+    let options = SideOptions::default();
+    let log = json!({ "entries": [{ "id": "e1", "at": "2026-01-01T00:00:00.000Z", "actor": null, "change": { "kind": "x" } }] });
+    assert_eq!(codec.request(path, &json!({}), &options).unwrap(), json!({}));
+    assert_eq!(codec.response(path, 200, &log, &options).unwrap(), log);
+    assert_eq!(codec.response(path, 403, &json!({ "error": "No" }), &options).unwrap(), json!({ "error": "No" }));
+    assert!(codec.response(path, 200, &json!({}), &options).is_err());
 }
 
 #[test]

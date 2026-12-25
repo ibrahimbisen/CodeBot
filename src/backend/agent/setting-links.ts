@@ -510,8 +510,8 @@ const SERVER_PLACES: readonly ServerPlaceEntry[] = [
     title: "Provider accounts",
     place: `On a computer: ${SERVER_SETTINGS} > Providers > the provider, such as Claude or ChatGPT > Accounts > Add account. On the phone app: Server settings > Providers > the provider > Add account; for some providers, the phone says to add the account on a computer.`,
     about:
-      "Only the owner or an admin of the server. Signs in one more account of a provider, for example a second Claude or ChatGPT subscription, or adds an API key. Each agent uses one account: choose it in the agent's settings. Pool accounts lets the agents of a provider share its accounts.",
-    words: ["account accounts subscription pool", ...PROVIDER_WORDS].join(" "),
+      "Only the owner or an admin of the server. Signs in one more account of a provider, for example a second Claude or ChatGPT subscription, or adds an API key. To switch account, so that all agents of the provider use another one, select Use this account on that account, here or in the usage pop-up of the left bar. Working agents change on their next message. One agent can also have its own account in its settings. Pool accounts lets the agents of a provider share its accounts.",
+    words: ["account accounts switch change use subscription pool", ...PROVIDER_WORDS].join(" "),
     answersProviderAccountQuestion: true,
   },
 ];
@@ -548,7 +548,8 @@ const SERVER_TERMS = ["server", "computer", "machine", "device", "laptop", "macb
 export function searchServerPlaces(query: string, limit = 2): ServerPlace[] {
   const queryTerms = terms(query);
   const asksAboutProviderAccount =
-    queryTerms.some((term) => hits(term, ACCOUNT_WORDS)) && queryTerms.some((term) => PROVIDER_WORDS.includes(term));
+    queryTerms.some((term) => hits(term, ACCOUNT_WORDS)) &&
+    queryTerms.some((term) => term === "switch" || PROVIDER_WORDS.includes(term));
   const places = queryTerms.some((term) => hits(term, SERVER_TERMS))
     ? SERVER_PLACES
     : SERVER_PLACES.filter(

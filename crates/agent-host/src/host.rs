@@ -11,9 +11,11 @@ use codebot_bridge::server::{Call, EventSink};
 use codebot_db::endpoints::MainDb;
 use codebot_db::store::CodeBotDb;
 use serde_json::{Map, Value, json};
-use std::path::{Path, PathBuf};
 use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::task::Poll;
 
 /// The app event of the agent service (`IPC_ENDPOINTS.agent.scopedEvent`, payload `ScopedAgentEvent`).
 pub const AGENT_EVENT: &str = "agent:event";
@@ -62,6 +64,9 @@ pub struct HostHooks {
     /// The provider settings at the start (`offProviders`, `installedCliProviders`, the preferred provider and model,
     /// the request timeouts) of the provider runtime.
     pub providers: crate::providers::runtime::ProviderRuntimeOptions,
+    /// The folder of the agents and of their shared files when it is not `<home>/CodeBot`: a server on this computer has
+    /// a folder of its own. The files of messages that it sent from `<home>/CodeBot` stay readable.
+    pub codebot_folder: Option<PathBuf>,
     /// The app's host: the first renderer call of an agent channel starts the service ([`crate::startup::start`], the
     /// `agentInitialization.start()` of the app's launch). False in tests: nothing starts the providers by itself.
     pub start_on_first_call: bool,
@@ -73,6 +78,7 @@ impl Default for HostHooks {
             close_chat_notifications: Box::new(|_, _| {}),
             owner_member_id: Box::new(|| None),
             providers: crate::providers::runtime::ProviderRuntimeOptions::default(),
+            codebot_folder: None,
             start_on_first_call: false,
         }
     }
@@ -141,6 +147,8 @@ pub struct AgentHost {
     threads: crate::threads::Threads,
     /// The channels (AGENT-TASKS, [`crate::channels`]).
     channels: crate::channels::Channels,
+    messaging_threads: crate::messaging_threads::MessagingThreads,
+    local_scripts: crate::local_scripts::LocalScripts,
     /// The redaction registry and the MCP probe and sign-in state (AGENT-ATTN, [`crate::service_parts`]).
     parts: crate::service_parts::Parts,
     /// The agent store (AGENT-STORE, [`crate::store`]): made here, started at its first use ([`AgentHost::store`]).
@@ -198,6 +206,9 @@ pub struct AgentHost {
     /// The state of the sends (RT-WIRE3, [`crate::delivery`]).
     delivery: crate::delivery::Delivery,
     goals: crate::goals::Goals,
+    plan_mode: crate::plan_mode::PlanMode,
+    checkers: crate::checkers::Checkers,
+    routine_flows: crate::routine_flows::RoutineFlows,
     /// The first renderer call asked for the start ([`HostHooks::start_on_first_call`]).
     start_requested: std::sync::atomic::AtomicBool,
     /// The chain of `CustomEndpoints` (`#endpoints.runExclusive`): a custom endpoint change and the switch that turns
@@ -234,15 +245,18 @@ impl AgentHost {
         let thread = AgentThread::start();
         let sink = Arc::clone(&events);
         thread.spawn(move || send_agent_events(sent, sink));
+        let home_folder = config.home.join("CodeBot");
+        let own_folder = hooks.codebot_folder.clone().filter(|folder| *folder != home_folder);
+        let earlier_files = own_folder.is_some().then(|| home_folder.join("Shared"));
         let store = Arc::new(crate::store::AgentStore::new(crate::store::StoreConfig {
             user_data: config.user_data.clone(),
-            codebot_root: config.home.join("CodeBot"),
+            codebot_root: own_folder.unwrap_or(home_folder),
             app_version: config.app_version.clone(),
             db: Arc::clone(&config.db),
         }));
-        let mailbox = crate::mailbox::Mailbox::new(
+        let mailbox = crate::mailbox::Mailbox::with_files(
             &config.user_data,
-            store.shared_root(),
+            crate::mailbox::AttachmentFiles::new(&config.user_data, store.shared_root()).with_earlier(earlier_files.as_deref()),
             crate::store::StoreDb::new(Arc::clone(&config.db), &config.user_data, &config.app_version),
         );
         let step_details = crate::step_details::StepDetails::new(&config.user_data);
@@ -266,6 +280,8 @@ impl AgentHost {
             attention: crate::attention::Attention::default(),
             threads: Default::default(),
             channels: Default::default(),
+            messaging_threads: Default::default(),
+            local_scripts: Default::default(),
             parts: crate::service_parts::Parts::default(),
             store,
             lifecycle: crate::lifecycle::Lifecycle::default(),
@@ -294,6 +310,9 @@ impl AgentHost {
             initialization: tokio::sync::Mutex::new(false),
             delivery: crate::delivery::Delivery::default(),
             goals: crate::goals::Goals::default(),
+            plan_mode: crate::plan_mode::PlanMode::default(),
+            checkers: crate::checkers::Checkers::default(),
+            routine_flows: crate::routine_flows::RoutineFlows::default(),
             start_requested: std::sync::atomic::AtomicBool::new(false),
             endpoints: crate::custom_endpoints::CustomEndpoints::default(),
             step_details,
@@ -318,6 +337,19 @@ impl AgentHost {
         params: Value,
     ) -> Result<Value, codebot_runtime::host_ports::engines::EngineError> {
         self.engines.call(self, method, params).await
+    }
+
+    /// A drain request that has its engine now; the future that this gives ends with the request (the drain queue,
+    /// [`crate::engines::HostEngines::start_drain`]).
+    pub(crate) async fn start_drain(
+        self: &Arc<Self>,
+        method: &'static str,
+        params: Value,
+    ) -> Result<
+        impl Future<Output = Result<Value, codebot_runtime::host_ports::engines::EngineError>> + Send + use<>,
+        codebot_runtime::host_ports::engines::EngineError,
+    > {
+        self.engines.start_drain(self, method, params).await
     }
 
     /// `#stopping`.
@@ -456,6 +488,14 @@ impl AgentHost {
         &self.channels
     }
 
+    pub fn messaging_threads(&self) -> &crate::messaging_threads::MessagingThreads {
+        &self.messaging_threads
+    }
+
+    pub fn local_scripts(&self) -> &crate::local_scripts::LocalScripts {
+        &self.local_scripts
+    }
+
     /// The agent store, started: `initialize` runs at the first call (call it on the agent thread) and its outcome
     /// stays, as at the TypeScript app's start.
     pub fn store(&self) -> AgentResult<Arc<crate::store::AgentStore>> {
@@ -563,8 +603,20 @@ impl AgentHost {
         &self.ports
     }
 
+    pub fn checkers(&self) -> &crate::checkers::Checkers {
+        &self.checkers
+    }
+
+    pub fn routine_flows(&self) -> &crate::routine_flows::RoutineFlows {
+        &self.routine_flows
+    }
+
     pub fn goals(&self) -> &crate::goals::Goals {
         &self.goals
+    }
+
+    pub fn plan_mode(&self) -> &crate::plan_mode::PlanMode {
+        &self.plan_mode
     }
 
     /// The app data folder (`app.getPath("userData")`).
@@ -753,8 +805,8 @@ impl AgentHost {
         }
     }
 
-    /// Adds a stage that sees each event before it is sent (`recordAgentRestartActivity`, the usage pools, live voice,
-    /// the steer after a turn start, the browser's running turns).
+    /// Adds a stage that sees each event before it is sent (live voice). The usage pools and the steer after a turn
+    /// start see it before all stages.
     pub fn observe_events_before(&self, observer: impl Fn(&Arc<AgentHost>, &Value) + Send + Sync + 'static) {
         self.change_stages(|stages| stages.before.push(Arc::new(observer)));
     }
@@ -784,6 +836,8 @@ impl AgentHost {
     pub fn emit_event(self: &Arc<Self>, event: Value, member_id: Option<&str>) -> bool {
         // A copy of the lists, so a stage may emit again.
         let stages = self.stages.read().unwrap_or_else(PoisonError::into_inner).clone();
+        crate::delivery::observe(self, &event);
+        crate::providers::failover::observe(self, &event);
         for observer in &stages.before {
             observer(self, &event);
         }
@@ -962,6 +1016,33 @@ impl From<&AgentError> for ReportedError {
 
 struct HostPorts(Weak<AgentHost>);
 
+impl HostPorts {
+    /// Answers `call` on the agent thread. The receiver gets `None` when the answer waits (the first poll shows it), then
+    /// the answer; it gets nothing when the agent thread has ended. `None`: there is no host.
+    fn answers(&self, call: &HostCall, forked: bool) -> Option<std::sync::mpsc::Receiver<Option<Result<Value, String>>>> {
+        let (tell, told) = std::sync::mpsc::channel();
+        let call = call.clone();
+        self.0.upgrade()?.spawn(move |host| async move {
+            let ports = host.ports();
+            let mut answer: Pin<Box<dyn Future<Output = Result<Value, String>> + '_>> =
+                if forked { Box::pin(ports.handle_forked(&call)) } else { Box::pin(ports.handle_async(&call)) };
+            let answer = match std::future::poll_fn(|cx| Poll::Ready(answer.as_mut().poll(cx))).await {
+                Poll::Ready(answer) => answer,
+                Poll::Pending => {
+                    let _ = tell.send(None);
+                    answer.await
+                }
+            };
+            crate::ports::log_missing_port(&call, &answer);
+            if forked && let Err(error) = &answer {
+                tracing::warn!(name = %call.name, error, "A call that the engines do not wait for failed.");
+            }
+            let _ = tell.send(Some(answer));
+        });
+        Some(told)
+    }
+}
+
 impl NativeHost for HostPorts {
     fn call(&self, call: &HostCall) -> Result<Value, String> {
         let host = self.0.upgrade().ok_or_else(|| AgentError::text("error.app.notReady").message)?;
@@ -975,6 +1056,34 @@ impl NativeHost for HostPorts {
             answer
         })
         .map_err(|error| error.message)?
+    }
+
+    fn call_waiting(&self, call: &HostCall, on_wait: &mut dyn FnMut()) -> Result<Value, String> {
+        if self.0.upgrade().is_some_and(|host| host.on_agent_thread()) {
+            return self.call(call);
+        }
+        let answers = self.answers(call, false);
+        while let Some(told) = answers.as_ref().and_then(|answers| answers.recv().ok()) {
+            match told {
+                None => on_wait(),
+                Some(answer) => return answer,
+            }
+        }
+        Err(AgentError::text("error.app.notReady").message)
+    }
+
+    fn call_forked(&self, call: &HostCall) {
+        if self.0.upgrade().is_some_and(|host| host.on_agent_thread()) {
+            let _ = self.call(call);
+        } else if let Some(answers) = self.answers(call, true) {
+            let _ = answers.recv();
+        }
+    }
+
+    fn request_ended(&self, scope: &'static str, ctx: &str) {
+        if let Some(host) = self.0.upgrade() {
+            host.ports().request_ended(scope, ctx);
+        }
     }
 
     fn notify(&self, event: &'static str, payload: &Value) -> bool {

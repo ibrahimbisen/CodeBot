@@ -8,6 +8,7 @@ export const messages = defineMessages("error.host", {
   "error.host.webRtcNotConfigured": "The WebRTC host service is not configured.",
   "error.host.runtimeNotInstalled": "The remote desktop runtime is not installed.",
   "error.host.setupUnavailable": "Permission setup is not available.",
+  "error.host.agentsSilent": "The agents on that computer do not answer now. Restart CodeBot on that computer.",
   "error.host.accountChangedDuringUpdate": "The signed-in account changed while this server was being updated.",
   "error.host.nameBeforePublish": "Name this CodeBot before publishing it.",
   "error.host.memberNotFound": "The remote member does not exist.",

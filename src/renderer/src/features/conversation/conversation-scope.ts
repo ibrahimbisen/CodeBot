@@ -17,7 +17,7 @@ import {
 } from "@codebot/contracts/ipc";
 import { AGENT_FAST_MODE_CAPABILITY } from "@codebot/contracts/team-protocol/agent-fast-mode-v1";
 import { AGENT_SPEED_CAPABILITY } from "@codebot/contracts/team-protocol/agent-speed-v1";
-import { dialogShown, toast } from "@codebot/ui";
+import { dialogShown, escapeBelongsToLayer, toast } from "@codebot/ui";
 import type { QuestionPromptComposerAnswer } from "@codebot/ui/components/QuestionPromptBubble";
 import type { AgentMessage } from "@codebot/ui/data";
 import { awaitingReplyEnded } from "@codebot/ui/features/conversation/AwaitingReplies";
@@ -77,7 +77,7 @@ import {
 } from "./quoted-text";
 import type { SkillSuggestionSaveResult } from "./SkillSuggestionChatCard";
 import { createActivityStore } from "./stores/activity-store";
-import { createBrowserStore } from "./stores/browser-store";
+import { createBrowserStore, isPageOfAgentComputer } from "./stores/browser-store";
 import { createComposerActions } from "./stores/composer-actions";
 import { conversationOwnerId, createComposerStore, currentConversationTarget } from "./stores/composer-store";
 import { createMcpServersStore } from "./stores/mcp-servers-store";
@@ -141,6 +141,9 @@ const CHAT_GLIDE_OPEN_DELAY_MS = 600;
 const MEDIA_SETTLE_MS = 150;
 const MEDIA_LAYOUT_EVENTS = ["load", "error", "loadedmetadata"] as const;
 const SENT_MESSAGE_PIN_MS = 400;
+const OPEN_CHAT_MESSAGE_LIMIT = 200;
+const BUSY_CHAT_MESSAGE_LIMIT = 260;
+const OLDER_FREE_GAP_MS = 5_000;
 const NEW_ROWS_LIMIT = 8;
 const ANSWER_START_GAP_PX = 16;
 const WAITING_QUESTION_CARD = '.question-prompt-bubble:not([data-state="done"])';
@@ -608,6 +611,8 @@ export function createConversationViewScope(props: ConversationProps) {
     browserControlForTab,
     browserControllerForTab,
     openBrowserAddress,
+    openBrowserPanelTab,
+    browserPanelRefusal,
     closeBrowserTab,
     activateBrowserTab,
     showBrowserTabOf,
@@ -629,7 +634,7 @@ export function createConversationViewScope(props: ConversationProps) {
   } = browser;
   function showBrowserPanel() {
     setActiveRightPanel("browser");
-    if (browserTabs().length === 0) void openBrowserAddress();
+    if (browserTabs().length === 0) openBrowserPanelTab();
   }
   const sidePanelPaneActions: { [Pane in SidePanelPane]?: { open?: () => void; release?: () => void } } = {
     browser: { open: showBrowserPanel },
@@ -901,6 +906,7 @@ export function createConversationViewScope(props: ConversationProps) {
     unreadDividerVisible,
     newMessageCount,
     clearNewMessages,
+    dismissNewMessages,
     messageVirtualizer,
     timelineMessages,
     toggleRoutineRun,
@@ -1382,6 +1388,9 @@ export function createConversationViewScope(props: ConversationProps) {
     composerAnswersPrompt,
     sendSelectionInstruction,
     sendCardMessage,
+    sendMessageAgain,
+    prepareRewindDraft,
+    takeBackRewindDraft,
     sendCardReplyNow,
     sendCardFile,
     retryPendingSend,
@@ -1443,6 +1452,7 @@ export function createConversationViewScope(props: ConversationProps) {
   let scrollElement: HTMLDivElement | undefined;
   let virtualRoot: HTMLDivElement | undefined;
   let agentActivitySlot: HTMLDivElement | undefined;
+  let liveArea: HTMLDivElement | undefined;
   let requiredInteractionElement: HTMLElement | undefined;
   let scrollResizeObserver: ResizeObserver | undefined;
   let unreadMessagesDivider: HTMLDivElement | undefined;
@@ -1461,12 +1471,15 @@ export function createConversationViewScope(props: ConversationProps) {
     boundaryId: string | null | undefined;
     holding: boolean;
     settled: boolean;
+    /** The newest message, from the time when the chat was read. */
+    readId: string | undefined;
   } = {
     identity: undefined,
     pending: false,
     boundaryId: undefined,
     holding: false,
     settled: false,
+    readId: undefined,
   };
   let conversationPanel: HTMLElement | undefined;
   const [browserSurface, setBrowserSurface] = createSignal<HTMLDivElement>();
@@ -1497,6 +1510,7 @@ export function createConversationViewScope(props: ConversationProps) {
     setStickToLatest(true);
     stopChatGlides();
     sentMessagePinUntil = performance.now() + SENT_MESSAGE_PIN_MS;
+    if (props.discontinuous) void jumpToLatestMessage().catch(() => undefined);
   }
   function requiredInteractionScrollTop(element: HTMLDivElement): number | undefined {
     const card = requiredInteractionElement;
@@ -1746,12 +1760,7 @@ export function createConversationViewScope(props: ConversationProps) {
       }
     });
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (
-        event.target instanceof Element &&
-        event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
-      )
-        return;
+      if (event.key !== "Escape" || event.defaultPrevented || escapeBelongsToLayer(event)) return;
       if (browserExpandedOpen() && !props.globalOverlayOpen) {
         event.preventDefault();
         setActiveRightPanel("browser");
@@ -1829,8 +1838,7 @@ export function createConversationViewScope(props: ConversationProps) {
     });
     if (scrollElement) scrollResizeObserver.observe(scrollElement);
     if (virtualRoot) scrollResizeObserver.observe(virtualRoot);
-    if (agentActivitySlot) scrollResizeObserver.observe(agentActivitySlot);
-    if (requiredInteractionElement) scrollResizeObserver.observe(requiredInteractionElement);
+    if (liveArea) scrollResizeObserver.observe(liveArea);
     requestAnimationFrame(() => {
       if (!scrollElement) return;
       updateVirtualScrollMargin();
@@ -2125,6 +2133,22 @@ export function createConversationViewScope(props: ConversationProps) {
       if (answer) showAnswerStart(answer.id);
     },
   );
+
+  let olderFreedAt = Number.NEGATIVE_INFINITY;
+  createEffect(
+    () =>
+      props.loaded && !props.discontinuous && !sideThreadOpen() && !chatSearchOpen()
+        ? props.messages.length - (props.activeTurnId ? BUSY_CHAT_MESSAGE_LIMIT : OPEN_CHAT_MESSAGE_LIMIT)
+        : 0,
+    (excess) => {
+      if (excess <= 0 || unreadOpening.holding || clearScreen?.active()) return;
+      const firstDrawn = untrack(() => timelineMessages()[messageVirtualizer.getVirtualItems()[0]?.index ?? -1]?.id);
+      const now = performance.now();
+      if (!firstDrawn || now - olderFreedAt < OLDER_FREE_GAP_MS) return;
+      olderFreedAt = now;
+      props.onFreeOlder?.(firstDrawn);
+    },
+  );
   function showAnswerStart(messageId: string): void {
     const revealedAt = performance.now();
     const readerMoved = () =>
@@ -2180,13 +2204,26 @@ export function createConversationViewScope(props: ConversationProps) {
         loaded: props.loaded,
         boundaryId,
         boundaryIndex: boundaryId ? timelineIndexById().get(boundaryId) : undefined,
+        read: props.unreadCount === 0,
+        latestId: timelineMessages().at(-1)?.id,
       };
     },
-    ({ identity, loaded, boundaryId, boundaryIndex }) => {
+    ({ identity, loaded, boundaryId, boundaryIndex, read, latestId }) => {
       if (identity !== unreadOpening.identity) {
-        unreadOpening = { identity, pending: true, boundaryId: undefined, holding: false, settled: false };
+        unreadOpening = {
+          identity,
+          pending: true,
+          boundaryId: undefined,
+          holding: false,
+          settled: false,
+          readId: undefined,
+        };
       }
-      if (boundaryId !== unreadOpening.boundaryId) unreadOpening.holding = false;
+      const lineMoved = boundaryId !== unreadOpening.boundaryId;
+      const messageCame = unreadOpening.readId !== undefined && unreadOpening.readId !== latestId;
+      if (read || messageCame) unreadOpening.readId = latestId;
+      if (unreadOpening.holding && (lineMoved || messageCame) && latestWasInView()) setStickToLatest(true);
+      else if (lineMoved) unreadOpening.holding = false;
       if (!unreadOpening.pending || !loaded) return;
       unreadOpening.boundaryId ??= boundaryId;
       if (!boundaryId || boundaryId !== unreadOpening.boundaryId || readerLeftLatest) {
@@ -2502,21 +2539,20 @@ export function createConversationViewScope(props: ConversationProps) {
     }
   });
 
+  function opensInBrowserOfAgent(url: string): boolean {
+    if (props.browserEnabled === false || !builtInBrowserPage(url)) return false;
+    return props.server?.kind === "remote" ? isPageOfAgentComputer(url) : props.openLinksInBrowser === true;
+  }
+
   async function openExternalMessageUrl(url: string, options: { ownBrowser?: boolean } = {}) {
     const intent = options.ownBrowser ? undefined : takeLinkIntent();
     const target = currentTarget();
     const runtime = conversationRuntime(props);
     try {
-      if (
-        !options.ownBrowser &&
-        props.openLinksInBrowser &&
-        props.server?.kind !== "remote" &&
-        props.browserEnabled !== false &&
-        builtInBrowserPage(url) &&
-        (await openBrowserAddress(url, true, intent === undefined))
-      ) {
-        if (intent === undefined) setActiveRightPanel("browser");
-        return;
+      if (!options.ownBrowser && opensInBrowserOfAgent(url)) {
+        const tab = await openBrowserAddress(url, true, intent === undefined);
+        if (tab && intent === undefined) setActiveRightPanel("browser");
+        if (tab || props.server?.kind === "remote") return;
       }
       if (intent === "background-only") return;
       if (target && runtime.agent.openMessageLink) {
@@ -2607,6 +2643,10 @@ export function createConversationViewScope(props: ConversationProps) {
       previousMaxScrollTop - element.scrollTop > 80
     );
   }
+  /** The reader saw the end of the chat before its messages changed. */
+  function latestWasInView(): boolean {
+    return scrollElement !== undefined && lastMaxScrollTop - scrollElement.scrollTop <= 80;
+  }
   const followReaderScroll = (element: HTMLElement) => {
     const moved = element.scrollTop - lastScrollTop;
     lastScrollTop = element.scrollTop;
@@ -2686,12 +2726,13 @@ export function createConversationViewScope(props: ConversationProps) {
   };
   const setAgentActivitySlotElement = (element: HTMLDivElement) => {
     agentActivitySlot = element;
+  };
+  const setLiveAreaElement = (element: HTMLDivElement) => {
+    liveArea = element;
     scrollResizeObserver?.observe(element);
   };
   const setRequiredInteractionElement = (element: HTMLElement | undefined) => {
-    if (requiredInteractionElement) scrollResizeObserver?.unobserve(requiredInteractionElement);
     requiredInteractionElement = element;
-    if (element) scrollResizeObserver?.observe(element);
   };
   const setBrowserSurfaceElement = (element: HTMLDivElement | undefined) => {
     setBrowserSurface(element);
@@ -2775,6 +2816,7 @@ export function createConversationViewScope(props: ConversationProps) {
     askSideQuestionNow,
     conversationPanelElement,
     setAgentActivitySlotElement,
+    setLiveAreaElement,
     setBrowserSurfaceElement,
     setBrowserPaneSurfaceElement,
     releaseBrowserPaneSurface,
@@ -2840,7 +2882,7 @@ export function createConversationViewScope(props: ConversationProps) {
     startBrowserTeach,
     stopBrowserTeach,
     closeChatSearch,
-    clearNewMessages,
+    dismissNewMessages,
     closeShownSidePanelFile,
     composerError: currentComposerError,
     currentComposerError,
@@ -2924,6 +2966,8 @@ export function createConversationViewScope(props: ConversationProps) {
     newMessageCount,
     openAttachmentPicker,
     openBrowserAddress,
+    openBrowserPanelTab,
+    browserPanelRefusal,
     openExternalMessageUrl,
     messageLinkRelay,
     openMessageLinkRelay,
@@ -2999,6 +3043,9 @@ export function createConversationViewScope(props: ConversationProps) {
     selectAndConfirmReasoning,
     sendMessageSelection,
     sendCardMessage,
+    sendMessageAgain,
+    prepareRewindDraft,
+    takeBackRewindDraft,
     sendCardFile,
     saveSkillSuggestion,
     quoteRequest,

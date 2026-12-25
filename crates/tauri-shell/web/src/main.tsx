@@ -11,11 +11,14 @@ import { render } from "@solidjs/web";
 import { installAppSchemes } from "./app-schemes";
 import { installDropPaths } from "./drop-paths";
 import { installEyeDropper } from "./eye-dropper";
+import { installFileSaver } from "./file-saver";
 import { installLocalPeople } from "./local-people";
 import { handOverFirst } from "./mock-handover";
 // Overlay windows (Dynamic Island, agent dock, Picture in Picture) when the shell has them on.
 import { overlayGroups, useOverlayGroups } from "./overlays/groups";
 import { isOverlaySurface, startOverlaySurface } from "./overlays/surface";
+import { installPageRule } from "./page-rule";
+import { installPlayerCopies } from "./player-copies";
 import { webviewLabel } from "./tauri-global";
 import { useVelmGroup, velmGroup } from "./velm-group";
 import { markWebKitEngine } from "./webkit-engine";
@@ -25,8 +28,11 @@ import { installWindowControls } from "./window-controls";
 import { installWindowDrag } from "./window-drag";
 
 // requestIdleCallback is guarded in the renderer now (completion-sound.ts), so no polyfill here.
-// First: the Windows form of the picture and file addresses, before any element exists.
+// First: what the page rule needs, and what Windows and Linux need for the picture and file addresses, before any element
+// exists.
+installPageRule();
 installAppSchemes();
+installPlayerCopies();
 markWebKitEngine();
 installImeKeyNormalization();
 installWindowDrag();
@@ -34,6 +40,7 @@ installWindowControls();
 installDropPaths();
 installScrollFloor();
 installEyeDropper();
+installFileSaver();
 installLocalPeople();
 
 const params = new URLSearchParams(location.search);
@@ -183,7 +190,7 @@ const starters = {
 // `?surface=` pages are overlay windows; `&window=browser` is the detached browser window.
 const surface = params.get("surface");
 const start = isOverlaySurface(surface)
-  ? () => startOverlaySurface(surface, root)
+  ? () => startOverlaySurface(surface, root, mode === "app")
   : params.get("window") === "browser"
     ? startBrowserWindow
     : (Object.entries(starters).find(([name]) => name === mode)?.[1] ?? startMock);

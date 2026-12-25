@@ -111,6 +111,8 @@ pub trait AgentService: Send + Sync {
     /// Not ready: nothing runs, so nothing to do.
     async fn notify_browser_profiles_changed(&self) {}
 
+    async fn browser_tabs_closed(&self, open_tabs: Vec<Value>) {}
+
     // Host settings (HOSTADMIN `hostAdmin`: the listeners of application-services.ts on the host preference stores).
     // Not ready: no agent runs, so nobody to tell.
 
@@ -381,13 +383,18 @@ pub trait AgentService: Send + Sync {
         not_ready()
     }
 
-    /// `setProviderAccountPool(provider, enabled, leftOut: string[]): AgentStatus`.
+    /// `setProviderAccountPool(provider, enabled, leftOut: string[], order?: string[]): AgentStatus`.
     async fn set_provider_account_pool(
         &self,
         provider: &str,
         enabled: bool,
         left_out: Vec<String>,
+        order: Option<Vec<String>>,
     ) -> Result<Value, ServiceError> {
+        not_ready()
+    }
+
+    async fn use_provider_account(&self, provider: &str, account_id: &str, accept_cost: bool) -> Result<Value, ServiceError> {
         not_ready()
     }
 
@@ -656,21 +663,6 @@ pub trait AgentService: Send + Sync {
         not_ready()
     }
 
-    /// `updateMemory(input: UpdateAgentMemoryInput): AgentMemory`.
-    async fn update_memory(&self, input: Value) -> Result<Value, ServiceError> {
-        not_ready()
-    }
-
-    /// `deleteMemory(input: DeleteAgentMemoryInput)`.
-    async fn delete_memory(&self, input: Value) -> Result<(), ServiceError> {
-        not_ready()
-    }
-
-    /// `clearMemories(agentId)`.
-    async fn clear_memories(&self, agent_id: &str) -> Result<(), ServiceError> {
-        not_ready()
-    }
-
     /// `setMemoryInclusion(input: SetAgentMemoryInclusionInput): AgentMemorySelectionState`.
     async fn set_memory_inclusion(&self, input: Value) -> Result<Value, ServiceError> {
         not_ready()
@@ -678,18 +670,6 @@ pub trait AgentService: Send + Sync {
 
     /// `getMemorySelection(agentId): AgentMemorySelectionState`.
     async fn get_memory_selection(&self, agent_id: &str) -> Result<Value, ServiceError> {
-        not_ready()
-    }
-
-    // Shared tables (REV-BD `sharedTables`).
-
-    /// `listTables(): SharedTable[]`. Not ready: none.
-    async fn list_tables(&self) -> Result<Vec<Value>, ServiceError> {
-        Ok(Vec::new())
-    }
-
-    /// `deleteTable(input: DeleteSharedTableInput)`.
-    async fn delete_table(&self, input: Value) -> Result<(), ServiceError> {
         not_ready()
     }
 
@@ -717,21 +697,6 @@ pub trait AgentService: Send + Sync {
 
     /// `createChannelMemory(input: CreateChannelMemoryInput): ChannelMemory`.
     async fn create_channel_memory(&self, input: Value) -> Result<Value, ServiceError> {
-        not_ready()
-    }
-
-    /// `updateChannelMemory(input: UpdateChannelMemoryInput): ChannelMemory`.
-    async fn update_channel_memory(&self, input: Value) -> Result<Value, ServiceError> {
-        not_ready()
-    }
-
-    /// `deleteChannelMemory(input: DeleteChannelMemoryInput)`.
-    async fn delete_channel_memory(&self, input: Value) -> Result<(), ServiceError> {
-        not_ready()
-    }
-
-    /// `clearChannelMemories(channelId)`.
-    async fn clear_channel_memories(&self, channel_id: &str) -> Result<(), ServiceError> {
         not_ready()
     }
 
@@ -990,6 +955,10 @@ pub trait AgentService: Send + Sync {
     /// The threads that have a running turn now (the browser keeps the tabs of these threads open). Not ready: none.
     async fn running_thread_ids(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    fn agent_chat(&self, thread_id: &str) -> Option<AgentChat> {
+        None
     }
 
     /// `interruptAll(): void`: every running turn stops (the menu's "Stop all agents", ⌘.). A turn that does not stop
@@ -1327,6 +1296,10 @@ pub trait AgentService: Send + Sync {
         None
     }
 
+    async fn messaging_threads(&self, call: &str, input: Value) -> Result<Value, ServiceError> {
+        not_ready()
+    }
+
     /// True when only the owner can answer the approval (a chat app cannot). Not ready: false.
     async fn approval_owner_only(&self, request_id: Value) -> bool {
         false
@@ -1456,6 +1429,12 @@ pub trait AgentService: Send + Sync {
     async fn storage_workflow_files(&self) -> Result<Vec<Value>, ServiceError> {
         Ok(Vec::new())
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentChat {
+    pub agent_id: String,
+    pub side_thread: Option<(String, String)>,
 }
 
 /// `AvatarImageInput` (`packages/contracts`): the picture bytes and their type (`image/png`, `image/jpeg`,

@@ -8,6 +8,37 @@ if (process.argv.includes("--version")) {
   process.exit(0);
 }
 
+if (process.argv[2] === "login") {
+  const home = process.env.CODEX_HOME;
+  if (home) {
+    const email = `codex-${require("node:path").basename(home).slice(-6)}@example.com`;
+    try {
+      require("node:fs").writeFileSync(
+        require("node:path").join(home, "e2e-account.json"),
+        JSON.stringify({ email, usedPercent: 25 }),
+        {
+          flag: "wx",
+        },
+      );
+    } catch {}
+  }
+  process.exit(0);
+}
+if (process.argv[2] === "logout") process.exit(0);
+
+function accountFile() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME || "", "e2e-account.json"), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function accountReading(account) {
+  if (account.usedPercent === undefined) return null;
+  return { usedPercent: account.usedPercent, windowDurationMins: 10_080, resetsAt: account.resetsAt ?? 4_102_444_800 };
+}
+
 const LOG = process.env.CODEBOT_E2E_CODEX_LOG;
 const MODEL = "gpt-5.5";
 const prefix = `p${process.pid}-`;
@@ -39,6 +70,9 @@ const config = {
   ],
 };
 
+const TURN_CONTEXT =
+  /^<codebot_(?:saved_memories|saved_memories_update|section_teammates|agent_instructions|saved_logins|turn_style)>\n/u;
+
 function directive(prompt, name) {
   const match = new RegExp(`\\[${name}((?:\\s+[a-z]+=[^\\s\\]]+)*)\\]`, "u").exec(prompt);
   if (!match) return null;
@@ -48,6 +82,18 @@ function directive(prompt, name) {
     options[pair.slice(0, at)] = pair.slice(at + 1);
   }
   return options;
+}
+
+const goalTurns = new Map();
+
+function goalEnd(threadId, prompt) {
+  const goal = directive(prompt, "goal");
+  if (!goal) return "";
+  const turns = (goalTurns.get(threadId) ?? 0) + 1;
+  goalTurns.set(threadId, turns);
+  if (turns < Number(goal.turns ?? "1")) return "";
+  goalTurns.delete(threadId);
+  return goal.end === "blocked" ? "\n\nGOAL_BLOCKED: I need the password." : "\n\nGOAL_MET";
 }
 
 function ask(threadId, turnId, namespace, tool, args) {
@@ -116,15 +162,70 @@ async function runTools(threadId, turnId, options) {
   return summary;
 }
 
-function finish(turnId, status, text) {
+async function serveCalls(threadId, turnId, folder) {
+  for (let number = 1; running.has(turnId); number += 1) {
+    const file = path.join(folder, `${number}.json`);
+    while (running.has(turnId) && !fs.existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 50));
+    if (!running.has(turnId)) return "";
+    const step = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (step.end !== undefined) return step.end;
+    if (fs.existsSync(path.join(folder, `${number}.out.json`))) continue;
+    const reply = await ask(threadId, turnId, step.namespace, step.tool, step.args);
+    const answer = { success: Boolean(reply?.result?.success), text: toolText(reply), reply };
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(answer));
+    fs.renameSync(`${file}.tmp`, path.join(folder, `${number}.out.json`));
+  }
+  return "";
+}
+
+function finish(turnId, status, text, error) {
   const turn = running.get(turnId);
   if (!turn) return;
   running.delete(turnId);
   if (turn.timer) clearInterval(turn.timer);
   const item = { type: "agentMessage", id: turn.itemId, text, phase: "final_answer" };
-  write({ method: "item/completed", params: { threadId: turn.threadId, turnId, item } });
-  write({ method: "turn/completed", params: { threadId: turn.threadId, turn: { id: turnId, status } } });
+  if (text || !error) write({ method: "item/completed", params: { threadId: turn.threadId, turnId, item } });
+  if (error) write({ method: "error", params: { threadId: turn.threadId, turnId, error, willRetry: false } });
+  write({
+    method: "turn/completed",
+    params: { threadId: turn.threadId, turn: { id: turnId, status, ...(error ? { error } : {}) } },
+  });
   log({ turnEnded: turnId, threadId: turn.threadId, status, chars: text.length });
+}
+
+function requestPerson(threadId, turnId, kind) {
+  const id = `e2e-ask-${++serverRequests}`;
+  const at = { threadId, turnId, itemId: `item-${id}` };
+  const [method, params] =
+    kind === "question"
+      ? [
+          "item/tool/requestUserInput",
+          {
+            ...at,
+            questions: [
+              {
+                id: "colour",
+                header: "Colour",
+                question: "Which colour do you want?",
+                isOther: true,
+                isSecret: false,
+                options: [
+                  { label: "Green", description: "A calm colour" },
+                  { label: "Orange", description: "A loud colour" },
+                ],
+              },
+            ],
+          },
+        ]
+      : kind === "file"
+        ? ["item/fileChange/requestApproval", { ...at, reason: "Write notes.txt", grantRoot: null }]
+        : [
+            "item/commandExecution/requestApproval",
+            { ...at, command: "rm -rf build", cwd: threadFolders.get(threadId) ?? "/", reason: "Clean the build" },
+          ];
+  log({ asked: kind, turnId, id });
+  write({ id, method, params });
+  return new Promise((resolve) => pendingRequests.set(id, resolve));
 }
 
 function emitText(turn, turnId, delta) {
@@ -132,13 +233,21 @@ function emitText(turn, turnId, delta) {
   write({ method: "item/agentMessage/delta", params: { threadId: turn.threadId, turnId, itemId: turn.itemId, delta } });
 }
 
-function startTurn(threadId, turnId, prompt) {
+function startTurn(threadId, turnId, prompt, context) {
   const itemId = `message-${turnId}`;
-  const turn = { threadId, itemId, text: "", timer: undefined };
+  const turn = { threadId, itemId, text: "", timer: undefined, steers: directive(prompt, "steers") !== null };
   running.set(turnId, turn);
-  log({ turnStarted: turnId, threadId, prompt: prompt.slice(0, 300) });
+  log({
+    turnStarted: turnId,
+    threadId,
+    prompt: prompt.slice(0, 300),
+    context: context.map((text) => text.slice(0, 2_000)),
+  });
   const tools = directive(prompt, "tools");
+  const serve = directive(prompt, "serve");
   const slow = directive(prompt, "slow");
+  const asks = directive(prompt, "ask");
+  const fails = directive(prompt, "fail");
   const startMessage = () =>
     write({
       method: "item/started",
@@ -158,6 +267,37 @@ function startTurn(threadId, turnId, prompt) {
       });
     return;
   }
+  if (serve) {
+    serveCalls(threadId, turnId, serve.dir)
+      .then((text) => {
+        if (!running.has(turnId)) return;
+        startMessage();
+        emitText(turn, turnId, text);
+        finish(turnId, "completed", turn.text);
+      })
+      .catch((error) => {
+        log({ serveFailed: String(error) });
+        finish(turnId, "failed", turn.text);
+      });
+    return;
+  }
+  if (asks) {
+    requestPerson(threadId, turnId, asks.kind ?? "command")
+      .then((reply) => {
+        if (!running.has(turnId)) return;
+        startMessage();
+        emitText(turn, turnId, `E2E asked ${JSON.stringify(reply.result ?? reply.error ?? null)}`);
+        finish(turnId, "completed", turn.text);
+      })
+      .catch((error) => log({ askFailed: String(error) }));
+    return;
+  }
+  if (fails) {
+    const info = fails.info ?? "other";
+    const message = info === "usageLimitExceeded" ? "You have hit your usage limit." : "The stream ended too early.";
+    finish(turnId, "failed", "", { message, codexErrorInfo: info, additionalDetails: null });
+    return;
+  }
   startMessage();
   const big = directive(prompt, "big");
   if (big) {
@@ -166,12 +306,13 @@ function startTurn(threadId, turnId, prompt) {
     turn.timer = setTimeout(() => finish(turnId, "completed", turn.text), 60);
     return;
   }
+  const end = goalEnd(threadId, prompt);
   const total = slow ? Number(slow.deltas || "600") : 6;
   const gap = slow ? Number(slow.ms || "100") : 30;
   let sent = 0;
   turn.timer = setInterval(() => {
     if (sent >= total) {
-      emitText(turn, turnId, ` [done ${turnId}]`);
+      emitText(turn, turnId, ` [done ${turnId}]${end}`);
       finish(turnId, "completed", turn.text);
       return;
     }
@@ -195,13 +336,18 @@ function answer(message) {
     case "initialize":
       sideProcess = params.clientInfo?.name === "codebot-profile";
       return write({ id: message.id, result: {} });
-    case "account/read":
-      return write({ id: message.id, result: { account: { type: "chatgpt", email: "codex@example.com" } } });
-    case "account/rateLimits/read":
+    case "account/read": {
+      const account = accountFile();
+      const signedIn = { type: "chatgpt", email: account.email ?? "codex@example.com" };
+      return write({ id: message.id, result: { account: account.signedOut ? null : signedIn } });
+    }
+    case "account/rateLimits/read": {
+      const secondary = accountReading(accountFile());
       return write({
         id: message.id,
-        result: { rateLimits: { limitId: "codex", primary: null, secondary: null }, rateLimitsByLimitId: null },
+        result: { rateLimits: { limitId: "codex", primary: null, secondary }, rateLimitsByLimitId: null },
       });
+    }
     case "model/list":
       return write({
         id: message.id,
@@ -250,8 +396,22 @@ function answer(message) {
       write({ id: message.id, result: { turn: { id: turnId, status: "inProgress", items: [] } } });
       write({ method: "turn/started", params: { threadId: params.threadId, turn: { id: turnId } } });
       if (sideProcess) return answerSideTurn(params.threadId, turnId);
-      const prompt = (params.input || []).map((item) => item.text || "").join("\n");
-      return startTurn(params.threadId, turnId, prompt);
+      const texts = (params.input || []).map((item) => item.text || "");
+      const context = texts.filter((text) => TURN_CONTEXT.test(text));
+      const prompt = texts.filter((text) => !TURN_CONTEXT.test(text)).join("\n");
+      const account = accountFile();
+      log({ turnAccount: account.email ?? "codex@example.com", turnId });
+      if (account.limited) {
+        const error = { message: "You have hit your usage limit.", codexErrorInfo: "usageLimitExceeded" };
+        write({
+          method: "codebot/usageLimit",
+          params: { threadId: params.threadId, turnId, resetsAt: account.limited },
+        });
+        write({ method: "error", params: { threadId: params.threadId, turnId, error, willRetry: false } });
+        const turn = { id: turnId, status: "failed", error };
+        return write({ method: "turn/completed", params: { threadId: params.threadId, turn } });
+      }
+      return startTurn(params.threadId, turnId, prompt, context);
     }
     case "thread/compact/start": {
       const turnId = `${prefix}turn-${++turns}`;
@@ -266,6 +426,15 @@ function answer(message) {
         method: "turn/completed",
         params: { threadId: params.threadId, turn: { id: turnId, status: "completed" } },
       });
+    }
+    case "turn/steer": {
+      const turn = running.get(params.expectedTurnId);
+      if (!turn?.steers)
+        return write({ id: message.id, error: { code: -32601, message: "Method not found: turn/steer" } });
+      const text = (params.input || []).map((item) => item.text || "").join("\n");
+      log({ steered: params.expectedTurnId, text: text.slice(0, 300) });
+      write({ id: message.id, result: { turnId: params.expectedTurnId } });
+      return emitText(turn, params.expectedTurnId, " [steered]");
     }
     case "turn/interrupt": {
       if (!running.has(params.turnId))

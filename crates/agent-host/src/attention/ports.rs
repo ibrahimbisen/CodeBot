@@ -35,6 +35,7 @@ pub enum Effect {
     Error { code: String, message: String, agent_id: Option<String> },
     /// `emitRuntimeSnapshot()`.
     RuntimeSnapshot,
+    VaultNote { agent_id: String, thread_id: String, turn_id: String, text: String },
     /// `sendLateAnswer(agentId, target, text, sender)`: the TypeScript forks the send, so it runs after the step.
     LateAnswer { agent_id: String, target: Value, text: String, sender: Option<Value> },
     /// `conversation.emitConversation(snapshot, reason, details)` of the chat that the registry changed from `base`
@@ -224,7 +225,12 @@ impl AttentionPorts for HostPorts<'_> {
     }
 
     fn note_vault_change(&mut self, agent_id: &str, thread_id: &str, turn_id: &str, text: &str) {
-        stand_in::note_vault_change(self.host, agent_id, thread_id, turn_id, text);
+        self.effects.0.push(Effect::VaultNote {
+            agent_id: agent_id.to_string(),
+            thread_id: thread_id.to_string(),
+            turn_id: turn_id.to_string(),
+            text: text.to_string(),
+        });
     }
 
     fn client_user_input_note(&mut self, client: &str) -> bool {
@@ -349,8 +355,8 @@ impl AttentionPorts for HostPorts<'_> {
         stand_in::end_takeover(self.host, tab_id, completed);
     }
 
-    fn takeover_sign_in_arrived(&mut self, _tab_id: &str) -> Option<bool> {
-        None
+    fn takeover_sign_in_arrived(&mut self, tab_id: &str) -> Option<bool> {
+        self.host.services().browser().takeover_sign_in_arrived(tab_id)
     }
 
     fn prepare_secret(&mut self, params: &Value) -> Result<PreparedSecret, Option<String>> {
@@ -396,6 +402,9 @@ pub fn flush(host: &Arc<AgentHost>, effects: Effects) {
             }
             Effect::Error { code, message, agent_id } => stand_in::emit_error(host, &code, &message, agent_id.as_deref()),
             Effect::RuntimeSnapshot => stand_in::emit_runtime_snapshot(host),
+            Effect::VaultNote { agent_id, thread_id, turn_id, text } => {
+                stand_in::note_vault_change(host, &agent_id, &thread_id, &turn_id, &text);
+            }
             Effect::LateAnswer { agent_id, target, text, sender } => {
                 stand_in::send_late_answer(host, &agent_id, &target, &text, sender.as_ref());
             }
@@ -649,7 +658,23 @@ pub mod stand_in {
     }
 
     /// `tools.postVaultNote(agentId, threadId, turnId, text)`.
-    pub fn note_vault_change(_host: &Arc<AgentHost>, _agent_id: &str, _thread_id: &str, _turn_id: &str, _text: &str) {}
+    pub fn note_vault_change(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str, turn_id: &str, text: &str) {
+        let thread = public_thread_id(host, agent_id, thread_id);
+        let env = crate::tools::host_env::HostEnv::detached(host);
+        let noted = crate::tools::cards::post_system_card(
+            &env,
+            agent_id,
+            &thread,
+            turn_id,
+            "vault-change",
+            text,
+            "vault.changed",
+            json!({}),
+        );
+        if let Err(error) = noted {
+            tracing::warn!(agent_id, error = %error.message(), "The chat could not show a change of the Vault.");
+        }
+    }
 
     /// `twoStepKeySecret(text)` (`@codebot/contracts/two-step-code`).
     pub fn two_step_key_secret(text: &str) -> Option<String> {
@@ -707,18 +732,22 @@ pub mod stand_in {
     }
 
     /// `browser.endTakeover(tabId, completed)`.
-    pub fn end_takeover(host: &Arc<AgentHost>, tab_id: &str, _completed: bool) {
-        host.services().browser().end_takeover(tab_id);
+    pub fn end_takeover(host: &Arc<AgentHost>, tab_id: &str, completed: bool) {
+        host.services().browser().end_takeover(tab_id, completed);
     }
 
-    /// `browser.endControl(threadId, turnId)` (the turn engine's port): no browser host, so no control to end.
-    pub fn end_control(_host: &Arc<AgentHost>, _thread_id: &str, _turn_id: &str) {}
+    /// `browser.endControl(threadId, turnId)` (the turn engine's port).
+    pub fn end_control(host: &Arc<AgentHost>, thread_id: &str, turn_id: &str) {
+        host.services().browser().end_control(thread_id, turn_id);
+    }
 
     /// `#emitError(code, error, agentId)`: the registry passes the `Error` it caught.
     pub fn emit_error(host: &Arc<AgentHost>, code: &str, message: &str, agent_id: Option<&str>) {
         host.emit_error(code, &crate::host::ReportedError::error(message, None), agent_id, None, None);
     }
 
-    /// `#emitRuntimeSnapshot()`: the runtime snapshot is AGENT-PROV's; until it lands, no snapshot event is sent.
-    pub fn emit_runtime_snapshot(_host: &Arc<AgentHost>) {}
+    /// `#emitRuntimeSnapshot()`.
+    pub fn emit_runtime_snapshot(host: &Arc<AgentHost>) {
+        crate::status::emit_runtime_snapshot(host);
+    }
 }

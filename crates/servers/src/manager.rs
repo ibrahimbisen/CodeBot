@@ -17,7 +17,7 @@ use crate::http::{self, Decoder};
 use crate::invite::{self, InviteOptions};
 use crate::js;
 use crate::levels::{AgentNotificationLevelStore, OWNER_NOTIFICATION_KEY};
-use crate::ports::{LocalServers, NoLocalServers};
+use crate::ports::{LocalChats, LocalServers, NoLocalChats, NoLocalServers};
 use crate::status::Compatibility;
 use crate::store::{self, Loaded, StoreFile, StoreState, StoredServer, TokenCipher};
 use crate::urls;
@@ -43,6 +43,21 @@ const GUEST_CHAT_CAPABILITY: &str = "chat-guest-view-v1";
 
 fn people_from_account(account_directory: bool, guest_chat: bool) -> bool {
     account_directory && !guest_chat
+}
+
+/// The people that a group chat can take: the members who did not leave, with their name and picture only.
+fn people_of(members: &[Value]) -> Value {
+    let person = |member: &Value| {
+        let text = |name: &str| member.get(name).and_then(Value::as_str);
+        let name = text("name").filter(|name| !name.trim().is_empty()).or_else(|| text("username"))?;
+        let mut person = json!({ "memberId": text("id")?, "name": name });
+        if let Some(url) = text("avatarUrl") {
+            person["avatarUrl"] = json!(url);
+        }
+        Some(person)
+    };
+    let here = members.iter().filter(|member| member.get("disabled").and_then(Value::as_bool) != Some(true));
+    Value::Array(here.filter_map(person).collect())
 }
 
 #[cfg(test)]
@@ -83,6 +98,7 @@ pub struct ManagerConfig {
     /// `allowLocalDevelopmentInvites` and `selfHostedApiOrigin`.
     pub invites: InviteOptions,
     pub local_servers: Arc<dyn LocalServers>,
+    pub local_chats: Arc<dyn LocalChats>,
     /// `headlessHost` (server mode): no event connections.
     pub headless_host: bool,
     /// `remoteSessionReuse.keepBetweenRuns`: the sessions of the `webrtc-v2` servers are kept for the next run
@@ -101,6 +117,7 @@ impl ManagerConfig {
             local_levels: None,
             invites: InviteOptions::default(),
             local_servers: Arc::new(NoLocalServers),
+            local_chats: Arc::new(NoLocalChats),
             headless_host: false,
             keep_sessions_between_runs: true,
         }
@@ -127,11 +144,24 @@ impl RequestInit {
 
 pub(crate) type SharedCompatibility = Shared<BoxFuture<'static, Outcome<Compatibility>>>;
 
+const DIRECTORY_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+const DIRECTORY_READ_AFTER_FAILURE: std::time::Duration = std::time::Duration::from_secs(60);
+const DIRECTORY_READS_AFTER_SIGNAL: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[derive(Default)]
+struct DirectoryRefresh {
+    running: bool,
+    again: bool,
+    next_read_at: Option<tokio::time::Instant>,
+    signal_read_at: Option<tokio::time::Instant>,
+}
+
 pub(crate) struct Inner {
     pub(crate) config: ManagerConfig,
     pub(crate) store: Mutex<StoreState>,
     revision: AtomicU64,
     file: Arc<StoreFile>,
+    list_problem: Mutex<Option<Value>>,
     pub(crate) connections: Mutex<Connections>,
     pub(crate) compatibility_requests: Mutex<HashMap<String, (u64, SharedCompatibility)>>,
     pub(crate) next_request: AtomicU64,
@@ -140,15 +170,14 @@ pub(crate) struct Inner {
     pub(crate) this_computer_servers: Mutex<HashSet<String>>,
     pub(crate) registered_this_computer_servers: Mutex<HashSet<String>>,
     pub(crate) unlisted_servers: Mutex<HashSet<String>>,
-    /// The hosts that connect again after Signal ended their session (`reconnect_after_revocation`).
-    pub(crate) revoked_reconnects: Mutex<HashSet<String>>,
+    /// The hosts whose session Signal ended, until they are connected (`reconnect_after_revocation`).
+    pub(crate) revoked_checks: Mutex<HashMap<String, crate::webrtc_manager::RevokedChecks>>,
     this_computer_members_changed: Mutex<Option<MembersListener>>,
     selections: tokio::sync::Mutex<()>,
     mute_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     focus: Mutex<FocusUse>,
     app_focused: AtomicBool,
-    /// A directory refresh runs (`createRemoteDirectoryRefresh`'s `pending`): a second one joins it.
-    directory_sync: AtomicBool,
+    directory_refresh: Mutex<DirectoryRefresh>,
     /// The app's WebRTC bridge tells this manager when the account's server list changed (Electron:
     /// `teamWebRtcBridge.on("accountServersChanged", invalidateDirectory)`).
     account_servers_watched: AtomicBool,
@@ -156,6 +185,7 @@ pub(crate) struct Inner {
     stopped: AtomicBool,
     pub(crate) stream: Mutex<crate::events::StreamState>,
     pub(crate) refresh: Mutex<crate::refresh::RefreshState>,
+    pub(crate) attention: Mutex<crate::attention::AttentionState>,
     /// The attachment caches and the stops of the running downloads.
     pub(crate) files: crate::files::FileState,
     /// `#pictures`: the saved agent and channel pictures (`<userData>/remote-pictures`).
@@ -226,6 +256,7 @@ impl RemoteServerManager {
             store: Mutex::new(StoreState::default()),
             revision: AtomicU64::new(0),
             file,
+            list_problem: Mutex::new(None),
             connections: Mutex::new(connections),
             compatibility_requests: Mutex::new(HashMap::new()),
             next_request: AtomicU64::new(0),
@@ -234,18 +265,19 @@ impl RemoteServerManager {
             this_computer_servers: Mutex::new(HashSet::new()),
             registered_this_computer_servers: Mutex::new(HashSet::new()),
             unlisted_servers: Mutex::new(HashSet::new()),
-            revoked_reconnects: Mutex::new(HashSet::new()),
+            revoked_checks: Mutex::new(HashMap::new()),
             this_computer_members_changed: Mutex::new(None),
             selections: tokio::sync::Mutex::new(()),
             mute_timer: Mutex::new(None),
             focus: Mutex::new(FocusUse::default()),
             app_focused: AtomicBool::new(true),
-            directory_sync: AtomicBool::new(false),
+            directory_refresh: Mutex::new(DirectoryRefresh::default()),
             account_servers_watched: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             stream: Mutex::new(crate::events::StreamState::default()),
             refresh: Mutex::new(crate::refresh::RefreshState::default()),
+            attention: Mutex::new(crate::attention::AttentionState::default()),
             files: crate::files::FileState::default(),
             pictures,
             operations: AtomicUsize::new(0),
@@ -295,6 +327,7 @@ impl RemoteServerManager {
                     return;
                 }
                 let Some(inner) = weak.upgrade() else { return };
+                inner.publish_attention(LOCAL_SERVER_ID);
                 inner.emit_changed();
                 let mut event = Map::new();
                 event.insert("type".into(), json!("agent-notification-levels-changed"));
@@ -307,19 +340,29 @@ impl RemoteServerManager {
         manager
     }
 
-    /// `initialize()`: reads the server list. A list that cannot be read is an error, and no later write replaces it.
+    /// `initialize()`: reads the server list. A damaged list is replaced by its good copy (`store::load`). A list that
+    /// cannot be read is an error, and no later write replaces it.
     pub async fn initialize(&self) -> Outcome<()> {
         let inner = &self.0;
         let path = inner.file.path().to_path_buf();
         let loaded = tokio::task::spawn_blocking(move || store::load(&path))
             .await
             .map_err(|error| Failure::plain(error.to_string()))?;
+        let problem = |kind: &str, file: Option<&std::path::Path>| {
+            *lock(&inner.list_problem) = Some(json!({ "kind": kind, "file": file.map(|file| file.display().to_string()) }));
+        };
         match loaded {
             Ok(Loaded::State(state)) => *lock(&inner.store) = state,
-            Ok(Loaded::Missing | Loaded::SetAside) => {}
-            Err(failure) => {
-                inner.file.block(failure.clone());
-                return Err(failure);
+            Ok(Loaded::Missing) => {}
+            Ok(Loaded::Damaged { kept, last_good }) => {
+                tracing::warn!(restored = last_good.is_some(), kept = kept.is_some(), "the server list was damaged");
+                problem(if last_good.is_some() { "restored" } else { "lost" }, kept.as_deref());
+                *lock(&inner.store) = last_good.unwrap_or_default();
+            }
+            Err(unread) => {
+                problem(if unread.newer { "newer" } else { "unreadable" }, Some(inner.file.path()));
+                inner.file.block(unread.failure.clone());
+                return Err(unread.failure);
             }
         }
         inner.schedule_mute_expiry();
@@ -340,6 +383,11 @@ impl RemoteServerManager {
 
     pub fn list(&self) -> Vec<Value> {
         self.0.list()
+    }
+
+    /// What the user must know about the list of this start (`servers:list-problem`), `null` when it was read.
+    pub fn list_problem(&self) -> Value {
+        lock(&self.0.list_problem).clone().unwrap_or(Value::Null)
     }
 
     pub fn active_server_id(&self) -> String {
@@ -370,6 +418,10 @@ impl RemoteServerManager {
         &self.0.config.local_servers
     }
 
+    pub fn local_attention_event(&self, event: &Value) {
+        self.0.local_attention_event(event);
+    }
+
     /// `request(serverId, path, decoder, init)`.
     pub async fn request(&self, server_id: &str, path: &str, decoder: &Decoder, init: RequestInit) -> Outcome<Value> {
         let _operation = self.0.owned()?;
@@ -387,6 +439,7 @@ impl RemoteServerManager {
             return Err(Failure::text("error.remote.serverNotFound"));
         }
         let previous = lock(&inner.store).selection();
+        let left = self.active_server_id();
         let revision = inner.set_active_server_id(server_id);
         inner.sync_scopes();
         if let Err(failure) = inner.persist().await {
@@ -400,6 +453,9 @@ impl RemoteServerManager {
         inner.resume_after_bad_data(server_id);
         self.start_event_connections().await;
         inner.retry_now(server_id);
+        if left != server_id {
+            inner.attention_read(&left);
+        }
         Ok(inner.list())
     }
 
@@ -548,6 +604,28 @@ impl RemoteServerManager {
         }
         inner.emit_changed();
         Ok(())
+    }
+
+    /// `disconnectRemoteSessions()`: this device signed out or changed its account. Every connection of the old account
+    /// ends, and what the app kept of the servers (sessions, pictures, attachments, presence) is dropped.
+    pub async fn disconnect_remote_sessions(&self) {
+        let inner = &self.0;
+        let Ok(_operation) = inner.owned() else { return };
+        lock(&inner.webrtc_hosts).account_hidden.clear();
+        inner.pictures.clear().await;
+        inner.webrtc.forget_stored_sessions().await;
+        let ids: Vec<String> =
+            lock(&inner.store).servers.iter().filter(|server| server.is_webrtc()).map(|server| server.id().to_string()).collect();
+        for result in futures_util::future::join_all(ids.iter().map(|id| inner.webrtc.disconnect(id))).await {
+            if let Err(failure) = result {
+                tracing::warn!(error = %failure.message(), "The connection to a server did not close cleanly");
+            }
+        }
+        for id in &ids {
+            inner.clear_server_connection_state(id);
+        }
+        inner.initialize_connection_states();
+        inner.emit_changed();
     }
 
     pub async fn accept_chat_invitation(&self, invite_id: &str, host_id: &str, user_id: &str) -> Outcome<String> {
@@ -908,26 +986,18 @@ impl RemoteServerManager {
     }
 
     /// `listPeople(serverId)`: the members that a group chat can take (`POST /v1/team/people`: no email, and a plain
-    /// member may read it). A hosted server whose computer may sleep answers from the account directory.
+    /// member may read it). A hosted server whose computer may sleep answers from the account directory, and this
+    /// computer from its own team.
     pub async fn list_people(&self, server_id: &str) -> Outcome<Value> {
         let inner = &self.0;
+        if server_id == LOCAL_SERVER_ID {
+            let host = inner.config.services.host();
+            host.refresh_members().await;
+            return Ok(people_of(&host.team_members().await));
+        }
         let _operation = inner.owned()?;
         if people_from_account(inner.control_plane_for(server_id)?, inner.supports_capability(server_id, GUEST_CHAT_CAPABILITY)) {
-            let members = inner.control_plane_members(server_id).await?;
-            let people = members
-                .iter()
-                .filter(|member| member.get("disabled").and_then(Value::as_bool) != Some(true))
-                .filter_map(|member| {
-                    let id = member.get("id").and_then(Value::as_str)?;
-                    let name = member.get("name").and_then(Value::as_str).filter(|name| !name.trim().is_empty()).or_else(|| member.get("username").and_then(Value::as_str))?;
-                    let mut person = json!({ "memberId": id, "name": name });
-                    if let Some(url) = member.get("avatarUrl").filter(|url| url.is_string()) {
-                        person["avatarUrl"] = url.clone();
-                    }
-                    Some(person)
-                })
-                .collect();
-            return Ok(Value::Array(people));
+            return Ok(people_of(&inner.control_plane_members(server_id).await?));
         }
         let init = RequestInit { method: Some("POST".into()), body: Some(json!({})), timeout_ms: None };
         let answer = inner
@@ -1191,23 +1261,40 @@ impl RemoteServerManager {
         self.0.emit_changed();
     }
 
-    /// `requestDirectoryRefresh()`.
-    ///
-    /// The event reaches the listeners, then the account's host list is synchronized in the background
-    /// (`refreshMemberships` of `index.ts`: `directoryRefresh.refresh(true)` runs `syncRemoteHosts()`); a refresh
-    /// that runs already takes the new request.
+    /// `requestDirectoryRefresh()`: the event reaches the listeners, then the account's host list is read again.
     pub fn request_directory_refresh(&self) {
         self.0.hub.publish("directoryInvalidated", &json!([]));
-        if self.0.directory_sync.swap(true, Ordering::SeqCst) {
-            return;
+        self.read_directory_again();
+    }
+
+    fn read_directory_again(&self) {
+        {
+            let mut refresh = lock(&self.0.directory_refresh);
+            if std::mem::replace(&mut refresh.running, true) {
+                refresh.again = true;
+                return;
+            }
         }
         let manager = self.clone();
         let started = self.0.background(async move {
-            let _ = manager.sync_remote_hosts().await;
-            manager.0.directory_sync.store(false, Ordering::SeqCst);
+            loop {
+                let _ = manager.sync_remote_hosts().await;
+                let mut refresh = lock(&manager.0.directory_refresh);
+                if !std::mem::take(&mut refresh.again) {
+                    refresh.running = false;
+                    return;
+                }
+            }
         });
         if !started {
-            self.0.directory_sync.store(false, Ordering::SeqCst);
+            lock(&self.0.directory_refresh).running = false;
+        }
+    }
+
+    pub(crate) async fn read_old_directory_again(&self) {
+        let due = lock(&self.0.directory_refresh).next_read_at.is_none_or(|at| at <= tokio::time::Instant::now());
+        if due && self.0.app_focused.load(Ordering::SeqCst) && self.0.config.services.account().has_session().await {
+            self.read_directory_again();
         }
     }
 
@@ -1229,7 +1316,12 @@ impl RemoteServerManager {
         }
         let weak = Arc::downgrade(inner);
         bridge.on(Arc::new(move |event: &codebot_team_webrtc::messages::BridgeEvent| {
-            if !matches!(event, codebot_team_webrtc::messages::BridgeEvent::AccountServersChanged { .. }) {
+            use codebot_team_webrtc::messages::BridgeEvent;
+            if matches!(event, BridgeEvent::SignalReady { .. } | BridgeEvent::HostWaiting { .. }) {
+                runtime.spawn(read_directory_after_signal(weak.clone()));
+                return;
+            }
+            if !matches!(event, BridgeEvent::AccountServersChanged { .. }) {
                 return;
             }
             let Some(inner) = weak.upgrade() else { return };
@@ -1257,6 +1349,11 @@ impl RemoteServerManager {
         self.request_directory_refresh();
     }
 
+    /// Whether the main window has the focus, as the last `setAppFocused` said.
+    pub fn app_focused(&self) -> bool {
+        self.0.app_focused.load(Ordering::SeqCst)
+    }
+
     /// `setAppFocused(focused)`.
     pub async fn set_app_focused(&self, focused: bool) {
         self.0.app_focused.store(focused, Ordering::SeqCst);
@@ -1280,6 +1377,10 @@ impl RemoteServerManager {
     /// `setChatWindowServers(serverIds)`.
     pub fn set_chat_window_servers(&self, server_ids: HashSet<String>) {
         self.0.set_chat_window_servers(server_ids);
+    }
+
+    pub fn wants_conversations(&self, server_id: &str) -> bool {
+        self.0.wants_conversations(server_id)
     }
 
     /// `stop()`.
@@ -1443,6 +1544,26 @@ fn summaries(
     out
 }
 
+/// Signal tells a change of the account's servers only to the sockets that are open at that moment. A socket that opened
+/// can have missed one, so the list is read again: at once, and then one time in a minute for all sockets.
+async fn read_directory_after_signal(inner: std::sync::Weak<Inner>) {
+    let now = tokio::time::Instant::now();
+    let read_at = {
+        let Some(inner) = inner.upgrade() else { return };
+        let mut refresh = lock(&inner.directory_refresh);
+        if refresh.signal_read_at.is_some_and(|planned| planned > now) {
+            return;
+        }
+        let read_at = refresh.signal_read_at.map_or(now, |last| now.max(last + DIRECTORY_READS_AFTER_SIGNAL));
+        refresh.signal_read_at = Some(read_at);
+        read_at
+    };
+    tokio::time::sleep_until(read_at).await;
+    if let Some(inner) = inner.upgrade() {
+        RemoteServerManager(inner).read_directory_again();
+    }
+}
+
 impl Inner {
     /// `#owned`: a stopped manager refuses every operation; `stop` waits for the operations that run.
     pub(crate) fn owned(&self) -> Outcome<Operation> {
@@ -1461,6 +1582,15 @@ impl Inner {
             drop(guard);
         });
         true
+    }
+
+    pub(crate) fn directory_was_read(&self, read: bool) {
+        let wait = if read { DIRECTORY_READ_EVERY } else { DIRECTORY_READ_AFTER_FAILURE };
+        lock(&self.directory_refresh).next_read_at = Some(tokio::time::Instant::now() + wait);
+    }
+
+    pub(crate) fn forget_directory_read(&self) {
+        lock(&self.directory_refresh).next_read_at = None;
     }
 
     pub(crate) fn begin_in_order(
@@ -1485,6 +1615,13 @@ impl Inner {
             summaries(&state, &connections, &this_computer)
         };
         self.add_account_fields(&mut servers);
+        for server in &mut servers {
+            let online = server.get("state").and_then(Value::as_str) == Some("online");
+            let summary = server.get("id").and_then(Value::as_str).and_then(|id| self.attention_of(id));
+            if online && let (Some(summary), Value::Object(entry)) = (summary, server) {
+                entry.insert("attention".into(), summary);
+            }
+        }
         let state = lock(&self.store);
         for server in &mut servers {
             let id = server.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -1675,6 +1812,7 @@ impl Inner {
         lock(&self.compatibility_requests).remove(server_id);
         lock(&self.presence).remove(server_id);
         self.files.forget(server_id);
+        self.forget_attention(server_id);
     }
 
     /// `#clearHostedStart(serverId)`: the connects of the server no longer wait for its host.

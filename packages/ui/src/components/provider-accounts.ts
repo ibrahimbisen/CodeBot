@@ -3,6 +3,7 @@ import {
   type AgentProviderId,
   type ClientAgentModelOption,
   DEFAULT_PROVIDER_ACCOUNT_ID,
+  type ProviderAccountPool,
   type ProviderAccountStatus,
   type ProviderUsageResetOutcome,
   type ProviderUsageResets,
@@ -26,10 +27,45 @@ export interface ProviderAccountActions {
   usageResets?: ((provider: AgentProviderId) => Promise<readonly ProviderUsageResets[]>) | undefined;
   resetUsage?: ((provider: AgentProviderId, accountId: string) => Promise<ProviderUsageResetOutcome>) | undefined;
   signOut?: ((provider: AgentProviderId) => Promise<void>) | undefined;
-  setPool?: ((provider: AgentProviderId, enabled: boolean, leftOut: readonly string[]) => Promise<void>) | undefined;
+  use?: ((provider: AgentProviderId, accountId: string, acceptCost?: boolean) => Promise<void>) | undefined;
+  setPool?:
+    | ((
+        provider: AgentProviderId,
+        enabled: boolean,
+        leftOut: readonly string[],
+        order?: readonly string[],
+      ) => Promise<void>)
+    | undefined;
+  /** The computer of the accounts can keep them in a set order. */
+  orderSupported?: boolean | undefined;
   setLiveVoiceAccount?: ((accountId: string | null) => Promise<void>) | undefined;
   maxAccounts?: number | undefined;
   local?: boolean | undefined;
+}
+
+/**
+ * The accounts that the pool uses, first to last: in the set order, else as listed. The Claude API key is not one of
+ * them: it costs money for each request, so only an agent that has it as its account uses it.
+ */
+export function poolAccounts<Account extends Pick<ProviderAccountStatus, "id">>(
+  accounts: readonly Account[],
+  pool: ProviderAccountPool | undefined,
+  provider: string,
+): Account[] {
+  const order = pool?.order ?? [];
+  const rank = (id: string) => {
+    const index = order.indexOf(id);
+    return index < 0 ? order.length : index;
+  };
+  return accounts
+    .filter((account) => !pool?.leftOut.includes(account.id))
+    .filter((account) => !(provider === "claude" && isApiKeyAccount(account.id)))
+    .sort((left, right) => rank(left.id) - rank(right.id));
+}
+
+/** The accounts whose requests cost money one by one and that the person did not add to the pool. */
+export function paidOutsidePool(pool: ProviderAccountPool | undefined): string[] {
+  return (pool?.payPerUse ?? []).filter((id) => pool?.leftOut.includes(id));
 }
 
 export function providerAccountName(

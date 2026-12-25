@@ -283,6 +283,7 @@ async fn exports_match_the_ts_service() {
             channel_store: Some(Arc::new(Messages(recorded["seed"].clone()))),
             shared_skills: Some(Arc::new(Skills { seed: recorded["seed"].clone(), fail_list: false, log: None })),
             webhooks: Some(Arc::new(Hooks { seed: recorded["seed"].clone(), log: None, fail: None })),
+            ..TransferParts::default()
         };
         let skills_fail = name == "skills-fail";
         let parts = if skills_fail {
@@ -542,6 +543,7 @@ impl HostService for ImportHost {
     }
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test]
 async fn applies_match_the_ts_service() {
     let recorded = fixture();
@@ -570,6 +572,7 @@ async fn applies_match_the_ts_service() {
                 log: Some(log.clone()),
                 fail: case["options"]["failHook"].as_str().map(str::to_owned),
             })),
+            ..TransferParts::default()
         };
         let service = InstanceTransfer::new(InstanceTransferOptions {
             services,

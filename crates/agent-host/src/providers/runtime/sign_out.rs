@@ -108,7 +108,7 @@ impl ProviderRuntime {
     }
 
     /// `#endSignedOutClient(provider, disposals, version)`.
-    async fn end_signed_out_client(&self, provider: &str, disposals: u64, version: &str) {
+    pub(super) async fn end_signed_out_client(&self, provider: &str, disposals: u64, version: &str) {
         if self.disposed(disposals) {
             return;
         }

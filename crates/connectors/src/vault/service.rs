@@ -13,6 +13,7 @@ use codebot_catalog::password::website_url;
 use codebot_catalog::skills::js_trim;
 use codebot_services::js_len;
 use serde_json::{Map, Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 pub const CHANGED: &str = "vault:changed";
@@ -544,9 +545,19 @@ pub fn register_secrets(record: &VaultRecord) {
 }
 
 pub type OwnItemsOnly = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+pub type ChangeHook = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentApiKey {
+    pub name: String,
+    pub value: String,
+    pub own: bool,
+}
 
 pub struct VaultService {
     own_items_only: OnceLock<OwnItemsOnly>,
+    change_hook: OnceLock<ChangeHook>,
+    loaded: AtomicBool,
     store: Arc<VaultStore>,
     cipher: Arc<dyn SecretCipher>,
     status: Mutex<VaultStatus>,
@@ -556,11 +567,24 @@ pub struct VaultService {
 
 impl VaultService {
     pub fn new(store: VaultStore, cipher: Arc<dyn SecretCipher>, events: Arc<Events>) -> Arc<Self> {
-        Arc::new(Self { own_items_only: OnceLock::new(), store: Arc::new(store), cipher, status: Mutex::new(VaultStatus::Ready), loading: tokio::sync::Mutex::new(()), events })
+        Arc::new(Self { own_items_only: OnceLock::new(), change_hook: OnceLock::new(), loaded: AtomicBool::new(false), store: Arc::new(store), cipher, status: Mutex::new(VaultStatus::Ready), loading: tokio::sync::Mutex::new(()), events })
     }
 
     pub fn set_own_items_only(&self, rule: OwnItemsOnly) {
         let _ = self.own_items_only.set(rule);
+    }
+
+    pub fn set_change_hook(&self, hook: ChangeHook) {
+        let _ = self.change_hook.set(hook);
+        if self.loaded.load(Ordering::SeqCst) {
+            self.changed();
+        }
+    }
+
+    fn changed(&self) {
+        if let Some(hook) = self.change_hook.get() {
+            hook();
+        }
     }
 
     pub fn own_items_only(&self, agent_id: &str) -> bool {
@@ -591,7 +615,10 @@ impl VaultService {
 
     pub async fn load_async(self: &Arc<Self>) -> VaultStatus {
         let service = Arc::clone(self);
-        tokio::task::spawn_blocking(move || service.load()).await.unwrap_or(VaultStatus::Unreadable)
+        let status = tokio::task::spawn_blocking(move || service.load()).await.unwrap_or(VaultStatus::Unreadable);
+        self.loaded.store(true, Ordering::SeqCst);
+        self.changed();
+        status
     }
 
     pub fn state(&self) -> Value {
@@ -602,6 +629,7 @@ impl VaultService {
 
     async fn emit(&self) {
         self.events.send(CHANGED, self.state());
+        self.changed();
     }
 
     pub async fn reload(self: &Arc<Self>) -> Value {
@@ -854,6 +882,44 @@ impl VaultService {
         .await?;
         let saved = outcome.lock().unwrap_or_else(PoisonError::into_inner).take();
         saved.ok_or_else(|| refuse("error.vault.itemMissing"))
+    }
+
+    pub fn agent_api_keys(&self, agent_id: &str) -> Vec<AgentApiKey> {
+        if self.status() != VaultStatus::Ready {
+            return Vec::new();
+        }
+        let allowed = for_agent(&self.store.read(), agent_id, self.own_items_only(agent_id)).api_keys;
+        let (named, shared): (Vec<_>, Vec<_>) = allowed.into_iter().partition(|item| item.agents.is_some());
+        let mut keys: Vec<AgentApiKey> = Vec::new();
+        for item in named.into_iter().rev().chain(shared) {
+            if !keys.iter().any(|key| key.name == item.name) {
+                keys.push(AgentApiKey { own: only_for(item.agents.as_ref(), agent_id), name: item.name, value: item.key });
+            }
+        }
+        keys
+    }
+
+    pub fn shared_api_keys(&self) -> Vec<AgentApiKey> {
+        if self.status() != VaultStatus::Ready {
+            return Vec::new();
+        }
+        let record = self.store.read();
+        let shared = record.api_keys.iter().filter(|item| item.agents.is_none());
+        shared.map(|item| AgentApiKey { name: item.name.clone(), value: item.key.clone(), own: false }).collect()
+    }
+
+    pub async fn agent_remove_api_key(&self, agent_id: String, name: String) -> Result<bool, ConnError> {
+        let removed = Arc::new(Mutex::new(false));
+        let seen = Arc::clone(&removed);
+        self.change(move |record| {
+            let own = record.api_keys.iter().find(|item| item.name == name && only_for(item.agents.as_ref(), &agent_id));
+            let Some(own) = own else { return Ok(Change::Same) };
+            *seen.lock().unwrap_or_else(PoisonError::into_inner) = true;
+            Ok(Change::Next(without(record, &own.id)))
+        })
+        .await?;
+        let removed = *removed.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(removed)
     }
 
     /// `vaultItems.delete(id, agentId)`: the deleted item, or `None` (no such item, or an API key).

@@ -79,7 +79,7 @@ impl Client {
 }
 
 fn real(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap()
+    dunce::canonicalize(path).unwrap()
 }
 
 fn text(path: &Path) -> String {
@@ -87,7 +87,7 @@ fn text(path: &Path) -> String {
 }
 
 fn own_folders(folders: Vec<String>) -> WorkspaceConfig {
-    let source: FolderSource = Arc::new(move |_agent| Some(folders.clone()));
+    let source: FolderSource = Arc::new(move |_agent, _fresh| Some(folders.clone()));
     WorkspaceConfig { folders: Some(source), coalesce: Duration::from_millis(60), ..WorkspaceConfig::default() }
 }
 
@@ -123,6 +123,28 @@ async fn a_core_with_its_own_folders_never_takes_the_folders_of_a_page() {
     std::fs::write(&inside, "mine").unwrap();
     let own = client.ok("explorer:read", page(json!({ "scope": scope(), "path": text(&inside) }))).await;
     assert_eq!(own["text"]["content"], "mine");
+    client.workspace.close().await;
+}
+
+#[tokio::test]
+async fn the_file_tree_opens_with_the_folders_of_this_moment() {
+    let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let now = vec![text(&real(first.path())), text(&real(second.path()))];
+    let last_read = std::sync::Mutex::new(now[..1].to_vec());
+    let folders = now.clone();
+    let source: FolderSource = Arc::new(move |_agent, fresh| {
+        let mut last_read = last_read.lock().unwrap();
+        if fresh {
+            *last_read = folders.clone();
+        }
+        Some(last_read.clone())
+    });
+    let mut client = Client::start(WorkspaceConfig { folders: Some(source), ..WorkspaceConfig::default() }).await;
+    let roots = client.ok("explorer:roots", json!({ "serverId": "local", "payload": scope() })).await;
+    let paths: Vec<&str> = roots["roots"].as_array().unwrap().iter().filter_map(|root| root["path"].as_str()).collect();
+    assert_eq!(paths, now);
+    let list = json!({ "serverId": "local", "payload": { "scope": scope(), "path": now[1] } });
+    assert_eq!(client.ok("explorer:list", list).await["total"], 0);
     client.workspace.close().await;
 }
 

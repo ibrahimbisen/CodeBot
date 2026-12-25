@@ -28,6 +28,8 @@ thiserror = "2"
 async-trait = "0.1"
 base64 = "0.22"
 codebot-bridge = { path = "../bridge" }
+# The permission of the process to read the key stores of the computer (the stored sign-in of Claude).
+codebot-os = { path = "../os" }
 codebot-workflows = { path = "../workflows" }
 tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
@@ -41,5 +43,12 @@ icu_locale_core = "2.4"
 rusqlite = { version = "0.43", features = ["bundled"] }
 codebot-runtime = { path = "../runtime" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+nix = { version = "0.30", features = ["user"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "NSError", "NSFileCoordinator", "NSFileManager", "NSFilePresenter", "NSString", "NSURL"] }
+
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }

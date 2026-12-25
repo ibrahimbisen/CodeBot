@@ -49,6 +49,7 @@ fn canon(value: &Value, os: &Regex, id: &Regex) -> Value {
     }
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[test]
 fn replays_services_fixtures() {
     let os = Regex::new(r"(?i)ENOENT|EISDIR|EEXIST|ENOTDIR|EACCES|EPERM|ELOOP|ENOTEMPTY|os error|no such file|Is a directory|Not a directory").expect("regex");

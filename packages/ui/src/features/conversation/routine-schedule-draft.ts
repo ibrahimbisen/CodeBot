@@ -189,7 +189,13 @@ export function routineRunsPerDayLabel(
 }
 
 export function formatRoutineDate(value: string, text: RoutineText = currentText()): string {
-  return text.format.date(parseRoutineDateKey(value), { weekday: "short", month: "short", day: "numeric" });
+  const date = parseRoutineDateKey(value);
+  return text.format.date(date, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
+  });
 }
 
 export function routineDateChipLabel(value: string, today: Date, text: RoutineText = currentText()): string {

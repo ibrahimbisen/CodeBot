@@ -6,6 +6,7 @@ import {
   computerStatsReadable,
   computersToAsk,
   driveName,
+  remoteDesktopBlock,
   shortGpuName,
 } from "./computers-model";
 
@@ -75,6 +76,22 @@ describe("the stats of a computer", () => {
     expect(computerStats(server({}), "failed")).toEqual({ kind: "read-failed" });
     expect(computerStats(server({ state: "offline" }), metrics)).toBeNull();
     expect(computerStats(server({ role: "member" }), metrics)).toEqual({ kind: "admin-only" });
+  });
+});
+
+describe("the reason why a remote desktop cannot open", () => {
+  const withVersion = (hostAppVersion: string, capabilities: string[]) => {
+    const summary = server({ remoteDesktopAvailable: false }, capabilities);
+    return summary.compatibility
+      ? { ...summary, compatibility: { ...summary.compatibility, hostAppVersion } }
+      : summary;
+  };
+
+  it("asks for an update only when the other computer has an older version", () => {
+    expect(remoteDesktopBlock(withVersion("0.80.200", []), true)).toBe("update");
+    expect(remoteDesktopBlock(withVersion("0.80.245", []), true)).toBe("not-offered");
+    expect(remoteDesktopBlock(withVersion("0.80.246", []), true)).toBe("not-offered");
+    expect(remoteDesktopBlock(withVersion("0.80.245", ["remote-desktop"]), true)).toBe("not-ready");
   });
 });
 

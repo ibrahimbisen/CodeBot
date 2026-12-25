@@ -2,7 +2,7 @@
 
 All notable changes to the CodeBot iPhone app will be documented here. The project follows
 [Semantic Versioning](https://semver.org/). Notes for the next release are in
-[`changelog.d/`](changelog.d/README.md). The changes of the desktop app and the web client are in
+[`changelog.d/`](https://github.com/ibrahimbisen/CodeBot-Phone/blob/main/apps/mobile/changelog.d/README.md). The changes of the desktop app and the web client are in
 the [root changelog](../../CHANGELOG.md).
 
 ## [Unreleased]

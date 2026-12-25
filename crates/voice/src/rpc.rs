@@ -48,6 +48,10 @@ pub fn register(registry: &mut Registry, voice: &Arc<Voice>) {
             let (settings, _) = voice.dictation.preferences.get();
             return voice.server.transcribe(audio, &settings.language).await;
         }
+        if input.get("onlyReadyModel") == Some(&json!(true)) && !voice.dictation.hears_recordings().await? {
+            let key = if voice.on_server { "error.voice.videoModelMissingServer" } else { "error.voice.videoModelMissing" };
+            return Err(VoiceError::text(key));
+        }
         detached(async move { voice.dictation.transcribe(&audio).await }).await
     });
     method(registry, voice, "voice:set-api-key", |voice, input| async move {

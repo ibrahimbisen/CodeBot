@@ -84,6 +84,19 @@ pub fn create_channel_memory(host: &Arc<AgentHost>, input: &Value) -> AgentResul
     to_value(made)
 }
 
+pub fn channel_messages(host: &Arc<AgentHost>, channel_id: &str, limit: Option<u64>) -> AgentResult<Vec<Value>> {
+    let limit = limit.map(|limit| i64::try_from(limit).unwrap_or(i64::MAX));
+    crate::channels::store::store(host).messages(channel_id, None, limit)
+}
+
+pub fn channel_context_thread(host: &Arc<AgentHost>, channel_id: &str, agent_id: &str) -> AgentResult<String> {
+    Ok(crate::channels::store::store(host).context(channel_id, agent_id)?.thread_id)
+}
+
+pub fn import_channel_messages(host: &Arc<AgentHost>, channel_id: &str, staged: &[String], messages: Vec<Value>) -> AgentResult<()> {
+    crate::channels::store::store(host).import_messages(host, channel_id, messages, staged)
+}
+
 // ---------- channel pictures ----------
 
 /// `resolveChannelImage(channelId)`: `{ path, mimeType, version }` of the channel's picture file, `None` without one.
@@ -159,7 +172,7 @@ fn thread_messages(host: &AgentHost, thread_id: &str) -> AgentResult<Vec<Value>>
         .into_iter()
         .flatten()
         .filter_map(|row| row.get("message_json").and_then(Value::as_str))
-        .filter_map(|text| serde_json::from_str(text).ok())
+        .filter_map(|text| crate::files::js_json_parse(text).ok())
         .collect())
 }
 
@@ -353,17 +366,32 @@ pub async fn import_transfer_history(host: &Arc<AgentHost>, input: &Value, reade
         crate::reads::mark_thread_read(host, reader_id, &thread_id, last, &Value::Null)?;
     }
     let thread = &input["thread"];
-    if thread["main"] != Value::Bool(true) {
+    if thread["main"] == Value::Bool(true) {
+        read_open_chat_again(host, &agent_id, &thread_id)?;
+        if let Some(preview) = thread["preview"].as_str().filter(|preview| !preview.is_empty()) {
+            host.store()?.update_preview(&agent_id, preview)?;
+            crate::lifecycle::emit_agents_changed(host)?;
+        }
+    } else {
         crate::threads::tasks::changed(host, &agent_id)?;
-    } else if let Some(preview) = thread["preview"].as_str().filter(|preview| !preview.is_empty()) {
-        host.store()?.update_preview(&agent_id, preview)?;
-        crate::lifecycle::emit_agents_changed(host)?;
     }
     let revision = db(host, |db| {
         codebot_db::conversation_queries::read_conversation_revision(db.connection(), &agent_id, Some(&thread_id))
     })?;
     host.emit(json!({ "type": "conversation-invalidated", "agentId": agent_id, "revision": revision }));
     Ok(())
+}
+
+/// The imported messages are only in the database: a chat that is open already must learn of them.
+fn read_open_chat_again(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) -> AgentResult<()> {
+    host.deltas().save_agent(host, agent_id);
+    host.conversation()
+        .with(host, |runtime| match runtime.loaded_snapshot(agent_id) {
+            Some(_) => runtime.reload_main_chat(agent_id, thread_id),
+            None => Ok(()),
+        })
+        .and_then(|done| done)
+        .map_err(AgentError::new)
 }
 
 pub fn import_routine_runs(host: &Arc<AgentHost>, kind: &str, owner_id: &str, routine_id: &str, runs: Vec<Value>) -> AgentResult<Vec<String>> {

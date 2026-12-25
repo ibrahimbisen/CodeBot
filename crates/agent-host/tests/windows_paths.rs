@@ -90,6 +90,7 @@ fn launch(command: &str, cwd: &str) -> Launch {
         agent_id: None,
         script_id: None,
         path: None,
+        confinement: None,
     }
 }
 

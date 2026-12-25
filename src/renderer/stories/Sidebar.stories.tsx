@@ -286,6 +286,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+function withFooter(footer: () => JSX.Element): NonNullable<Story["render"]> {
+  return (storyArgs) => <SettledArgs>{() => <InteractiveSidebar {...storyArgs} footer={footer()} />}</SettledArgs>;
+}
+
 export const Populated: Story = {
   decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
 };
@@ -326,91 +330,81 @@ export const ChatHistory: Story = {
 const GB = 1024 ** 3;
 
 export const StorageLow: Story = {
-  args: {
-    footer: (
-      <SidebarStorageCard
-        level="low"
-        serverName="Acme HQ"
-        freeBytes={1.1 * GB}
-        totalBytes={12 * GB}
-        hostedPlan
-        onFreeUpSpace={fn()}
-        onDismiss={fn()}
-      />
-    ),
-  },
+  render: withFooter(() => (
+    <SidebarStorageCard
+      level="low"
+      serverName="Acme HQ"
+      freeBytes={1.1 * GB}
+      totalBytes={12 * GB}
+      hostedPlan
+      onFreeUpSpace={fn()}
+      onDismiss={fn()}
+    />
+  )),
   decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
 };
 
 export const StorageFull: Story = {
-  args: {
-    footer: (
-      <SidebarStorageCard
-        level="full"
-        serverName="Acme HQ"
-        freeBytes={0.14 * GB}
-        totalBytes={12 * GB}
-        hostedPlan
-        onFreeUpSpace={fn()}
-        onDismiss={fn()}
-      />
-    ),
-  },
+  render: withFooter(() => (
+    <SidebarStorageCard
+      level="full"
+      serverName="Acme HQ"
+      freeBytes={0.14 * GB}
+      totalBytes={12 * GB}
+      hostedPlan
+      onFreeUpSpace={fn()}
+      onDismiss={fn()}
+    />
+  )),
   decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
 };
 
 export const StorageThisComputer: Story = {
-  args: {
-    footer: (
-      <SidebarStorageCard
-        level="low"
-        serverName="CodeBot"
-        freeBytes={5_100_000_000}
-        totalBytes={245_000_000_000}
-        thisComputer
-        onFreeUpSpace={fn()}
-        onDismiss={fn()}
-      />
-    ),
-  },
+  render: withFooter(() => (
+    <SidebarStorageCard
+      level="low"
+      serverName="CodeBot"
+      freeBytes={5_100_000_000}
+      totalBytes={245_000_000_000}
+      thisComputer
+      onFreeUpSpace={fn()}
+      onDismiss={fn()}
+    />
+  )),
   decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
 };
 
 export const MachineDiskAlert: Story = {
-  args: {
-    footer: (
-      <SidebarMachineCard
-        serverName="Acme HQ"
-        metric="disk"
-        percent={87}
-        level={80}
-        freeBytes={9.6 * GB}
-        recipientName="Alice Chen"
-        critical={false}
-        onOpenDetails={fn()}
-        onDismiss={fn()}
-      />
-    ),
-  },
+  render: withFooter(() => (
+    <SidebarMachineCard
+      serverName="Acme HQ"
+      metric="disk"
+      percent={87}
+      level={80}
+      freeBytes={9.6 * GB}
+      recipientName="Alice Chen"
+      critical={false}
+      onOpenDetails={fn()}
+      onDismiss={fn()}
+    />
+  )),
   decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
 };
 
 export const MachineMemoryCritical: Story = {
-  args: {
-    footer: (
-      <SidebarMachineCard
-        serverName="Acme HQ"
-        metric="memory"
-        percent={97}
-        level={85}
-        freeBytes={0.4 * GB}
-        recipientName="Alice Chen"
-        critical
-        onOpenDetails={fn()}
-        onDismiss={fn()}
-      />
-    ),
-  },
+  render: withFooter(() => (
+    <SidebarMachineCard
+      serverName="Acme HQ"
+      metric="memory"
+      percent={97}
+      level={85}
+      freeBytes={0.4 * GB}
+      recipientName="Alice Chen"
+      critical
+      onOpenDetails={fn()}
+      onDismiss={fn()}
+    />
+  )),
   decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
 };
 

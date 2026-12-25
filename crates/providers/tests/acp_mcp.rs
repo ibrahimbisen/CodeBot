@@ -18,5 +18,10 @@ fn mcp_handoff_matches_the_ts_code() {
         };
         let got = acp_mcp_servers_with(servers, &own, &options, &lookup);
         assert_eq!(json!({"servers": got.servers, "dropped": got.dropped}), case["result"], "{}", case["name"]);
+        for (given, saved) in &got.names {
+            assert!(got.servers.iter().any(|server| server["name"] == json!(given)), "{given}");
+            assert!(servers.iter().any(|server| server["config"]["name"] == json!(saved)), "{saved}");
+        }
+        assert_eq!(got.names.len(), got.servers.len(), "{}", case["name"]);
     }
 }

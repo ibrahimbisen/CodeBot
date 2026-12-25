@@ -21,11 +21,19 @@ pub const TRAY_OPEN: &str = "Open CodeBot";
 pub const TRAY_QUIT: &str = "Quit CodeBot";
 pub const TRAY_TOOLTIP: &str = "CodeBot";
 pub const CANCEL: &str = "Cancel";
+pub const OK: &str = "OK";
 pub const REMOTE_TRAY_TOOLTIP: &str = "CodeBot: remote control is on";
 pub const REMOTE_CONTROLLED_BY: &str = "{name} controls this computer";
 pub const REMOTE_STOP_ALL: &str = "Stop all remote control";
+pub const REMOTE_QUESTION_TITLE: &str = "{name} wants to control this computer";
+pub const REMOTE_QUESTION_DETAIL: &str = "{name} will see your screen and can use your mouse and keyboard. If you do not answer in 30 seconds, CodeBot refuses the request.";
+pub const REMOTE_ALLOW: &str = "Allow";
+pub const REMOTE_DENY: &str = "Deny";
+pub const REMOTE_STARTED_TITLE: &str = "Remote control started";
+pub const REMOTE_STARTED_BODY: &str = "{name} controls this computer now.";
 pub const COPY_LINK: &str = "Copy Link";
 pub const COPY_IMAGE: &str = "Copy Image";
+pub const COPY_IMAGE_ADDRESS: &str = "Copy Image Address";
 pub const UNDO: &str = "Undo";
 pub const REDO: &str = "Redo";
 pub const CUT: &str = "Cut";
@@ -35,9 +43,17 @@ pub const PASTE_AND_MATCH_STYLE: &str = "Paste and Match Style";
 pub const DELETE: &str = "Delete";
 pub const SELECT_ALL: &str = "Select All";
 pub const CLEAR: &str = "Clear";
+pub const LOW_MEMORY_TITLE: &str = "Your computer is almost out of memory";
+pub const LOW_MEMORY_BODY: &str = "{program} uses {size}. Close programs that you do not need.";
 pub const RENDERER_STOPPED_TITLE: &str = "CodeBot stopped working";
 pub const RENDERER_STOPPED_BODY: &str = "The window stopped several times. Your chats are saved, and your agents keep working.";
 pub const RENDERER_STOPPED_RELOAD: &str = "Reload";
+pub const START_FAILED_TITLE: &str = "CodeBot couldn’t start";
+pub const START_FAILED_BODY: &str =
+    "{message}\n\nYour local data was not reset or overwritten. See the troubleshooting guide for recovery steps.";
+pub const DATA_DAMAGED: &str = "The file with your data is damaged ({error}).";
+pub const NEWER_DATA_TITLE: &str = "Install the latest CodeBot";
+pub const NEWER_DATA_BODY: &str = "A newer version of CodeBot saved your data, and this version ({version}) cannot open it. Install the latest version to open your data.\n\nYour local data was not reset or overwritten.";
 pub const RECOVERY_WINDOW_TITLE: &str = "CodeBot recovery";
 pub const RECOVERY_TITLE: &str = "CodeBot did not open";
 pub const RECOVERY_BODY_ONE: &str =
@@ -74,6 +90,10 @@ pub fn remote_controlled_by(name: &str) -> String {
     REMOTE_CONTROLLED_BY.replace("{name}", name)
 }
 
+pub fn low_memory_body(program: &str, size: &str) -> String {
+    LOW_MEMORY_BODY.replace("{size}", size).replace("{program}", program)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,6 +122,7 @@ mod tests {
             ("menu.trayTooltip", TRAY_TOOLTIP),
             ("menu.copyLink", COPY_LINK),
             ("menu.copyImage", COPY_IMAGE),
+            ("menu.copyImageAddress", COPY_IMAGE_ADDRESS),
             ("menu.undo", UNDO),
             ("menu.redo", REDO),
             ("menu.cut", CUT),
@@ -129,8 +150,17 @@ mod tests {
         ] {
             assert!(window.contains(&format!("\"{key}\": {}", serde_json::to_string(value).unwrap())), "{key} changed in the catalog");
         }
+        let notification = catalog("notification.ts");
+        for (key, value) in [("notification.lowMemory", LOW_MEMORY_TITLE), ("notification.lowMemoryBody", LOW_MEMORY_BODY)] {
+            assert!(notification.contains(&format!("\"{key}\": {}", serde_json::to_string(value).unwrap())), "{key} changed in the catalog");
+        }
         let startup = catalog("startup.ts");
         for (key, value) in [
+            ("startup.failedTitle", START_FAILED_TITLE),
+            ("startup.failedBody", START_FAILED_BODY),
+            ("startup.dataDamaged", DATA_DAMAGED),
+            ("startup.newerDataTitle", NEWER_DATA_TITLE),
+            ("startup.newerDataBody", NEWER_DATA_BODY),
             ("startup.recoveryWindowTitle", RECOVERY_WINDOW_TITLE),
             ("startup.recoveryTitle", RECOVERY_TITLE),
             ("startup.recoveryHint", RECOVERY_HINT),
@@ -157,13 +187,22 @@ mod tests {
         )));
         assert!(catalog("dialog.ts").contains(&format!("\"dialog.filter.jsonDocument\": {}", serde_json::to_string(JSON_DOCUMENT_FILTER).unwrap())));
         assert!(catalog("common.ts").contains(&format!("\"common.cancel\": {}", serde_json::to_string(CANCEL).unwrap())));
+        assert!(catalog("browser.ts").contains(&format!("\"browser.liveView.dialog.ok\": {}", serde_json::to_string(OK).unwrap())));
         let remote = catalog("remoteDesktop.ts");
         for (key, value) in [
             ("remoteDesktop.host.trayTooltip", REMOTE_TRAY_TOOLTIP),
             ("remoteDesktop.host.trayControlledBy", REMOTE_CONTROLLED_BY),
             ("remoteDesktop.host.stopAll", REMOTE_STOP_ALL),
+            ("remoteDesktop.host.questionTitle", REMOTE_QUESTION_TITLE),
+            ("remoteDesktop.host.questionDetail", REMOTE_QUESTION_DETAIL),
+            ("remoteDesktop.host.allow", REMOTE_ALLOW),
+            ("remoteDesktop.host.deny", REMOTE_DENY),
+            ("remoteDesktop.host.startedTitle", REMOTE_STARTED_TITLE),
+            ("remoteDesktop.host.startedBody", REMOTE_STARTED_BODY),
         ] {
-            assert!(remote.contains(&format!("\"{key}\": {}", serde_json::to_string(value).unwrap())), "{key} changed");
+            let value = serde_json::to_string(value).unwrap();
+            let there = remote.contains(&format!("\"{key}\": {value}")) || remote.contains(&format!("\"{key}\":\n    {value}"));
+            assert!(there, "{key} changed");
         }
     }
 

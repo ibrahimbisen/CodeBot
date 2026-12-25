@@ -122,17 +122,18 @@
   gap: 2px;
 }
 
-.agent-routine-row strong,
-.agent-routine-row small {
+.agent-routine-row strong {
   overflow: hidden;
+  color: var(--codebot-text-primary);
+  font-size: var(--codebot-text-md);
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.agent-routine-row strong {
-  color: var(--codebot-text-primary);
-  font-size: var(--codebot-text-md);
-  font-weight: 500;
+.agent-routine-row small {
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .agent-routine-row small,
@@ -355,7 +356,7 @@
 .agent-routine-action-buttons .ui-button-variant-destructive {
   border-color: transparent;
   background: var(--codebot-danger-soft);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .agent-routine-action-buttons .ui-button-variant-default {
@@ -367,7 +368,7 @@
 @media (hover: hover) and (pointer: fine) {
   .agent-routine-action-buttons .ui-button-variant-destructive:hover:not(:disabled):not([data-disabled]) {
     background: var(--codebot-danger-soft-hover);
-    color: var(--codebot-danger);
+    color: var(--codebot-danger-text);
   }
 
   .agent-routine-action-buttons .ui-button-variant-default:hover:not(:disabled):not([data-disabled]) {
@@ -506,7 +507,7 @@
 
 .agent-routine-delivery-failed,
 .agent-routine-delivery-uncertain {
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -757,7 +758,7 @@
 
 .agent-memory-error {
   background: var(--codebot-danger-soft);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .agent-memories-view {
@@ -1097,6 +1098,7 @@
   font-size: var(--codebot-text-md);
   font-weight: var(--codebot-weight-semibold);
   line-height: var(--codebot-leading-md);
+  overflow-wrap: anywhere;
 }
 
 .shared-table-confirm {
@@ -1477,7 +1479,7 @@
 
 .agent-settings-save-error {
   margin: 0 var(--codebot-space-1);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
   line-height: 16px;
 }
@@ -1490,7 +1492,7 @@
   gap: 12px;
   margin: 0;
   border-radius: var(--codebot-radius-lg);
-  background: var(--codebot-border);
+  background: var(--codebot-bg-surface);
   padding: 13px 12px;
 }
 
@@ -1511,7 +1513,6 @@
 }
 
 .agent-settings-notifications div > span {
-  max-width: 194px;
   margin-top: 2px;
   color: var(--codebot-text-secondary);
   font-size: var(--codebot-text-sm);

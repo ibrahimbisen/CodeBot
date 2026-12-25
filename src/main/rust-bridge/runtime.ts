@@ -184,17 +184,19 @@ export interface TurnTimingView {
 }
 
 export interface TurnProbe {
-  running?: Record<string, RunningTurnView>;
+  running?: Record<string, RunningTurnView> | undefined;
   completing?: string[];
   ended?: string[];
   failed?: [string, string][];
   lastEventAt?: Record<string, number>;
   waiting?: Record<string, { agentId: string; clientId: string; since: number }>;
   timings?: Record<string, TurnTimingView>;
-  states?: Record<
-    string,
-    { turnId: string; running: Record<string, unknown> & { client: { $client: string } } } & Record<string, unknown>
-  >;
+  states?:
+    | Record<
+        string,
+        { turnId: string; running: Record<string, unknown> & { client: { $client: string } } } & Record<string, unknown>
+      >
+    | undefined;
   subagents?: { agentId: string; turnId: string; running: number; since: number }[];
   processes?: unknown[];
   codexChildren?: Record<string, { agentId: string; threadId: string; turnId: string }>;
@@ -215,7 +217,7 @@ export type EngineReply<Result = unknown> = (
   | { status: "unsupported"; reason: string }
   | { status: "failed"; message: string }
 ) & {
-  probe?: TurnProbe | null;
+  probe?: TurnProbe | null | undefined;
   probeSeq?: number;
   checks?: StartedCheck[];
   quietFailures?: string[];

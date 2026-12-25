@@ -8,6 +8,8 @@
 //!   of another group to a joined server goes.
 //! - [`rpc`] answers the renderer channels of `servers` with the payloads ([`inputs`]), results, errors and events of
 //!   `team-handlers.ts`.
+//! - [`browser`] is the agents' browser of a joined server: the requests of the browser panel, the live view of a tab and
+//!   the sign-in of a site on this computer for a tab ([`sign_in`]).
 //! - [`remote_desktop`] is `remote-desktop-manager.ts` with the `remoteDesktop` handlers of `team-handlers.ts`, and
 //!   [`host_borrow`] is `host-borrow-service.ts` with `host-borrow-handlers.ts` (owner SRV1-B).
 //!
@@ -15,6 +17,8 @@
 //! [`ports`] (the local servers of this computer, the token cipher).
 
 pub mod attachments;
+pub(crate) mod attention;
+pub mod browser;
 pub mod client;
 pub mod connections;
 pub mod decode;
@@ -35,6 +39,7 @@ pub mod refresh;
 pub mod remote_desktop;
 pub mod rpc;
 pub mod service;
+pub mod sign_in;
 pub(crate) mod session_cache;
 pub mod status;
 pub mod store;
@@ -43,6 +48,8 @@ pub(crate) mod trace;
 pub mod urls;
 pub(crate) mod webrtc;
 pub(crate) mod webrtc_manager;
+
+pub use webrtc::wire_body;
 
 /// `LOCAL_SERVER_ID`.
 pub const LOCAL_SERVER_ID: &str = "local";

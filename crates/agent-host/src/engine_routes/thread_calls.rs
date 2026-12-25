@@ -1,8 +1,8 @@
 //! The calls of `AgentService` to `#threads` (the TypeScript `ThreadLifecycle` of
 //! `src/backend/agent/thread-lifecycle.ts`) over the Rust thread lifecycle (`runtime:threads.*`).
 //!
-//! Never call these from an answer of the `threads` port scope: the thread lifecycle holds its engine lock while it
-//! waits for its port answers, so a request from there waits for the lock and fails.
+//! Never call these from an answer of the `threads` port scope: an operation of the thread lifecycle keeps its section
+//! (the handoff files, the archive, a session) while it waits for the answer, so a request from there can wait for ever.
 //!
 //! Owner: AGENT-ENGINES.
 use super::{reply_result, start_engines};
@@ -100,9 +100,23 @@ pub async fn drop_refused_provider_session(host: &Arc<AgentHost>, agent_id: &str
     unit(request(host, "dropRefusedProviderSession", json!({ "agentId": agent_id, "externalThreadId": thread_id })).await)
 }
 
-/// `#threads.closeRoutineThread(externalThreadId, archive)`: the TypeScript result as JSON.
-pub async fn close_routine_thread(host: &Arc<AgentHost>, thread_id: &str, archive: bool) -> AgentResult<Value> {
-    request(host, "closeRoutineThread", json!({ "externalThreadId": thread_id, "archive": archive })).await
+/// `#threads.closeRoutineThread(externalThreadId, archive)`, whose first step this does at once: the next turn of the chat
+/// starts without the closed session, and the end of a turn without a routine session asks nothing of the engine. The
+/// future closes the session at the provider.
+pub fn close_routine_thread(
+    host: &Arc<AgentHost>,
+    thread_id: &str,
+    archive: bool,
+) -> AgentResult<Option<impl Future<Output = AgentResult<Value>> + use<>>> {
+    let forgotten = host.conversation().with(host, |runtime| {
+        let routine = runtime.registry.is_routine_session(thread_id);
+        if routine {
+            runtime.registry.forget_routine_session(thread_id);
+        }
+        routine
+    });
+    let (host, params) = (Arc::clone(host), json!({ "externalThreadId": thread_id, "archive": archive, "forgotten": true }));
+    Ok(forgotten.map_err(AgentError::new)?.then(|| async move { request(&host, "closeRoutineThread", params).await }))
 }
 
 /// `#threads.addRoutineDigest(agent, routineName, answer, routineThreadId)`.
@@ -145,6 +159,18 @@ pub async fn provider_context_busy(host: &Arc<AgentHost>, agent: &Value) -> Agen
 /// `#threads.endThreadContext(threadId)`.
 pub async fn end_thread_context(host: &Arc<AgentHost>, thread_id: &str) -> AgentResult<()> {
     unit(request(host, "endThreadContext", json!({ "threadId": thread_id })).await)
+}
+
+pub async fn leave_thread_context(host: &Arc<AgentHost>, thread_id: &str) -> AgentResult<i64> {
+    Ok(request(host, "leaveThreadContext", json!({ "threadId": thread_id })).await?.as_i64().unwrap_or(0))
+}
+
+pub async fn set_pending_rewind(host: &Arc<AgentHost>, thread_id: &str, rewind: &Value) -> AgentResult<()> {
+    unit(request(host, "setPendingRewind", json!({ "threadId": thread_id, "rewind": rewind })).await)
+}
+
+pub async fn add_background_result(host: &Arc<AgentHost>, agent: &Value, thread_id: &str, text: &str) -> AgentResult<()> {
+    unit(request(host, "addBackgroundResult", json!({ "agent": agent, "threadId": thread_id, "text": text })).await)
 }
 
 /// `#threads.releaseDeletedSession(externalThreadId)`.

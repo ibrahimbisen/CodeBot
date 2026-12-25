@@ -105,6 +105,8 @@ export interface SidebarProps {
   channelWaits?: Record<string, SidebarChannelWait> | undefined;
   channelPreviewsPending?: boolean | undefined;
   agentMoods: Record<string, AvatarMood>;
+  agentRunStarts?: Readonly<Record<string, string>> | undefined;
+  nextShortcut?: SidebarNextShortcut | undefined;
   agentSubagents?: Record<string, number> | undefined;
   agentProcesses?: Record<string, number> | undefined;
   renderBackgroundActivity?: ((agentId: string) => JSX.Element) | undefined;
@@ -132,6 +134,7 @@ export interface SidebarProps {
   sectionMenu?: ((sectionId: string) => SidebarSectionMenuItem[]) | undefined;
   lockedSectionIds?: ReadonlySet<string> | undefined;
   sectionMark?: ((sectionId: string) => string | null) | undefined;
+  sectionColor?: ((sectionId: string) => string | null) | undefined;
   pinnedItems: SidebarPinnedItem[];
   peopleOrder: string[];
   onPin: (item: SidebarPinnedItem) => void;
@@ -169,6 +172,7 @@ export interface SidebarProps {
   onOpenSearch: () => void;
   onOpenMarketplace: () => void;
   agentsConnecting?: boolean | undefined;
+  agentsUnknown?: boolean | undefined;
   emptyAction?:
     | {
         label: string;
@@ -178,6 +182,11 @@ export interface SidebarProps {
         onSelect: () => void;
       }
     | undefined;
+}
+
+export interface SidebarNextShortcut {
+  text: string;
+  matches: (event: KeyboardEvent) => boolean;
 }
 
 export interface SidebarAgentThreads {

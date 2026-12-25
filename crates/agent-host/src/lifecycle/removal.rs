@@ -10,6 +10,7 @@ use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::store::Agent;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,8 +33,8 @@ pub trait AgentMessaging: Send + Sync {
     fn restore_orchestrator(&self, agent_id: &str, connections: &[String]) -> Result<(), String>;
 }
 
-/// The places of an agent outside the agent service: its team roles (`host.copyAgentAccess`) and its Library folders
-/// (`libraryFolders.removeAgent`). The core sets them with `host.lifecycle().set_places(..)`.
+/// The places of an agent outside the agent service: its team roles (`host.copyAgentAccess`), its Library folders
+/// (`libraryFolders.removeAgent`) and its workflows. The core sets them with `host.lifecycle().set_places(..)`.
 pub trait AgentPlaces: Send + Sync {
     /// `host.copyAgentAccess(sourceAgentId, agentId)`: the copy gets the team roles of the source. A failure is only
     /// logged.
@@ -41,8 +42,17 @@ pub trait AgentPlaces: Send + Sync {
     /// `libraryFolders.removeAgent(agentId)`: the agent's Library folders and the file places in them go. A failure is
     /// only logged.
     fn remove_library_folders(&self, agent_id: &str);
+    /// `libraryFolders.reconcileAgents(agentIds)` and `.reconcileFiles(fileIds)` at the start: the Library forgets the
+    /// agents and files that are gone. A failure is only logged.
+    fn settle_library_folders(&self, _agent_ids: &HashSet<String>, _file_ids: &HashSet<String>) {}
     fn revoke_approval(&self, agent_id: &str, known_agent_ids: &[String]) -> Result<(), String>;
     fn end_approval_delete(&self, agent_id: &str, remaining_agent_ids: &[String]);
+    /// `workflowStore.workflowsOfAgent(agentId)`: read before the delete, which takes the agent out of its workflows.
+    fn workflows_of_agent(&self, _agent_id: &str) -> Vec<String> {
+        Vec::new()
+    }
+    /// `service.notifyWorkflowsChanged(workflowId)`: an open workflow shows that the agent is gone.
+    fn workflows_changed(&self, _workflow_ids: &[String]) {}
 }
 
 /// Stage "messaging", `messaging.deleteForAgent(agentId)`: each messaging thread of the agent is forgotten
@@ -105,8 +115,8 @@ fn error_code(error: &AgentError) -> Option<&str> {
 fn assert_idle(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<()> {
     let usage_limit_holds = !host.usage_limits().may_drain(agent_id);
     let pending_work = if usage_limit_holds {
-        // `channels.queueHold(agentId) !== null`: no channel holds a queue until the channels part lands.
         host.mailbox().with(|mailbox| mailbox.has_started_delivery(agent_id))
+            || crate::channels::queue_hold(host, agent_id)?.is_object()
     } else {
         host.mailbox().with(|mailbox| mailbox.has_unfinished_delivery(agent_id))
     };
@@ -192,7 +202,7 @@ async fn remove_settled(
     agent: Option<Agent>,
     was_pending: bool,
 ) -> Result<(), RemovalFailure> {
-    settle_work(host).await?;
+    settle_work(host, agent_id).await?;
     assert_idle(host, agent_id)?;
     let current = host.store()?.get(agent_id).or(agent);
     crate::routine_crud::arm(host);
@@ -216,11 +226,11 @@ async fn remove_settled(
     Ok(())
 }
 
-/// `#settleWork(agentId)`: the drain requests sent so far end, then the model moves settle (`endpoints.runExclusive`),
-/// within 30 s.
-async fn settle_work(host: &Arc<AgentHost>) -> Result<(), RemovalFailure> {
+/// `#settleWork(agentId)`: the lanes of the agent end, then the model moves settle (`endpoints.runExclusive`), within
+/// 30 s.
+async fn settle_work(host: &Arc<AgentHost>, agent_id: &str) -> Result<(), RemovalFailure> {
     let settle = async {
-        if let Some(drained) = crate::engine_routes::drain::task_for(host) {
+        if let Some(drained) = crate::engine_routes::drain::task_for(host, Some(agent_id)) {
             drained.await;
         }
         drop(host.endpoints_exclusive().await);
@@ -238,6 +248,7 @@ async fn delete_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), Removal
             RemovalFailure::from(AgentError::text("error.agent.deleteIncomplete"))
         })?;
     }
+    let workflows = places.as_ref().map(|places| places.workflows_of_agent(&agent_id)).unwrap_or_default();
     let removed = remove_agent_data(host, agent).await.map_err(|failure| match failure.folder {
         Some(_) => failure,
         None => AgentError::text("error.agent.deleteIncomplete").into(),
@@ -245,6 +256,9 @@ async fn delete_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), Removal
     if let Some(places) = &places {
         let remaining = agent_ids(host).unwrap_or_default();
         places.end_approval_delete(&agent_id, &remaining);
+        if removed.is_ok() {
+            places.workflows_changed(&workflows);
+        }
     }
     removed
 }
@@ -363,11 +377,12 @@ async fn remove_agent_data(host: &Arc<AgentHost>, agent: &Agent) -> Result<(), R
     }
     super::close_browser_tabs(host, agent).await;
     crate::memory_review::cancel(host, &agent_id);
-    clear_agent_browser_session(host, &agent_id);
+    clear_agent_browser_session(host, &agent_id).await;
     let external_ids: Vec<String> = sessions.iter().map(|session| text(session, "externalSessionId").to_string()).collect();
     host.conversation().with(host, |runtime| runtime.forget_agent(&agent_id)).map_err(AgentError::new)?;
     host.turns().forget_agent(host, &agent_id);
     crate::engine_routes::drain::forget_agent(host, &agent_id);
+    crate::goals::clear_goal(host, &agent_id);
     if thread_id.is_some() {
         host.conversation()
             .with(host, |runtime| {
@@ -415,12 +430,13 @@ pub fn agent_browser_session_key(agent_id: &str) -> String {
     Sha256::digest(agent_id.as_bytes()).iter().take(16).map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// `browser.clearAgentSession(agentId)`, `BrowserHost.clearTabSession({ kind: "agent", key })`. The Tauri browser
-/// keeps no session of its own per agent, so the agent's browser data on disk is Electron's partition
-/// `<userData>/Partitions/codebot-browser-agent-<key>` (the app opens the Electron data folder in place). Electron
-/// clears that partition's storage and cache; removing the folder leaves no cookie or sign-in either. A failure is
+/// `browser.clearAgentSession(agentId)`: the data of the agent's own browser profile, and Electron's partition of it
+/// (`<userData>/Partitions/codebot-browser-agent-<key>`; the app opens the Electron data folder in place). A failure is
 /// only logged, as in TS (`Effect.result`).
-fn clear_agent_browser_session(host: &AgentHost, agent_id: &str) {
+async fn clear_agent_browser_session(host: &AgentHost, agent_id: &str) {
+    if let Err(error) = host.services().browser().clear_agent_session(agent_id).await {
+        tracing::warn!(error = %error.message, "Could not clear a deleted agent's browser session.");
+    }
     let partition = format!("codebot-browser-agent-{}", agent_browser_session_key(agent_id));
     let folder = host.user_data().join("Partitions").join(partition);
     if let Err(error) = crate::store::fsx::rm(&folder, true, 0, 0) {
@@ -459,6 +475,37 @@ fn shared_processes_to_release(host: &Arc<AgentHost>, agent: &Agent, sessions: &
         }
     }
     Ok(folder_providers(agent, sessions).into_iter().filter(|provider| !reading.contains(provider)).collect())
+}
+
+/// `#folderHeld(agentId)`: a provider process that runs now can still hold the agent's folder.
+fn folder_held(host: &Arc<AgentHost>, agent: &Agent) -> AgentResult<bool> {
+    if !host.providers().is_ready() {
+        return Ok(true);
+    }
+    let sessions = provider_sessions(host, agent.get("threadId").and_then(Value::as_str))?;
+    let released = shared_processes_to_release(host, agent, &sessions)?;
+    Ok(folder_providers(agent, &sessions)
+        .iter()
+        .any(|provider| provider != "codex" && (!released.contains(provider) || host.providers().keeps_shared_process(provider))))
+}
+
+/// `#deleteReleasedFolders()`: the deletes that waited for a folder in use, once no process holds the folder.
+pub async fn delete_released_folders(host: &Arc<AgentHost>) {
+    if host.is_stopping() {
+        return;
+    }
+    for agent_id in host.lifecycle().held_folders() {
+        let Some(agent) = host.store().ok().and_then(|store| store.get(&agent_id)) else {
+            host.lifecycle().set_held_folder(&agent_id, false);
+            continue;
+        };
+        if folder_held(host, &agent).unwrap_or(true) {
+            continue;
+        }
+        if let Err(error) = delete_with_places(host, &agent_id).await {
+            host.emit_error("agent_delete_failed", &crate::host::ReportedError::error(error.message, None), Some(&agent_id), None, None);
+        }
+    }
 }
 
 /// The `stopAgentProcess` hook: `providers.stopAgentProcess(agentId)`, then, on Windows only, the shared OpenCode

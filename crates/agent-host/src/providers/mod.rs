@@ -16,6 +16,7 @@
 //!
 //! Owner: AGENT-PROV.
 pub mod account_store;
+pub mod account_use;
 pub mod acp_client;
 pub mod acp_drivers;
 pub mod antigravity;
@@ -39,6 +40,8 @@ pub mod model_choice;
 pub mod person_accounts;
 pub mod project_use;
 pub mod unlisted_models;
+#[cfg(test)]
+mod environment_tests;
 pub mod ports;
 pub mod runtime;
 pub mod service;
@@ -60,6 +63,18 @@ use std::time::Duration;
 
 /// A future that the runtime can hand to its spawner.
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
+
+/// The variables of a provider process, read at each start of one.
+pub type EnvironmentSource = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
+
+/// `AgentGitConfigForm`: how the agent environment carries the git settings of the GitHub connection. `Count` is for
+/// Claude: its sandbox sets `GIT_CONFIG_PARAMETERS` for each command and goes on with the list of `GIT_CONFIG_COUNT`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AgentGitConfig {
+    #[default]
+    Parameters,
+    Count,
+}
 
 /// Runs a job of the runtime (a timer, a client event, background work) where the state of the service changes: the
 /// agent thread in the app, `tokio::spawn` in tests. Jobs start in the order they are given.
@@ -84,6 +99,18 @@ pub trait ProviderHooks: Send + Sync {
     fn on_client_stopped(&self, _client: &Arc<ClientHandle>) -> BoxFuture<()> {
         done(())
     }
+    /// `onAgentClientLost(agentId, client)`: the own process of an agent ended by itself.
+    fn on_agent_client_lost(&self, _agent_id: &str, _client: &Arc<ClientHandle>) {}
+    /// `onAccountSignedIn(provider, accountId)`.
+    fn on_account_signed_in(&self, _provider: &str, _account_id: &str) {}
+    /// `afterIdleCheck()`.
+    fn after_idle_check(&self) -> BoxFuture<()> {
+        done(())
+    }
+    /// `releasePersonWaits(provider)`: the questions that wait for the user leave their turns.
+    fn release_person_waits(&self, _provider: &str) {}
+    /// `endDroppedTurns(provider)`: the turns that the app shows as working and that the provider does not run end.
+    fn end_dropped_turns(&self, _provider: &str) {}
     fn is_stopping(&self) -> bool {
         false
     }
@@ -96,6 +123,12 @@ pub trait ProviderHooks: Send + Sync {
     }
     fn is_agent_busy(&self, _agent_id: &str) -> bool {
         false
+    }
+    fn agent_name(&self, _agent_id: &str) -> Option<String> {
+        None
+    }
+    fn agent_accounts(&self, _provider: &str) -> Vec<String> {
+        Vec::new()
     }
     fn is_provider_assigned(&self, _provider: &str) -> bool {
         false
@@ -130,10 +163,10 @@ pub trait ProviderHooks: Send + Sync {
 }
 
 pub type ClaudeUserMcpSource =
-    Arc<dyn Fn() -> BoxFuture<Option<codebot_claude::user_mcp::UserMcpChoice>> + Send + Sync>;
+    Arc<dyn Fn(Option<String>) -> BoxFuture<Option<codebot_claude::user_mcp::UserMcpChoice>> + Send + Sync>;
 
 pub fn no_user_mcp() -> ClaudeUserMcpSource {
-    Arc::new(|| done(None))
+    Arc::new(|_| done(None))
 }
 
 /// The hooks of a service with nothing in it.
@@ -177,6 +210,18 @@ pub trait ProviderContext: Send + Sync {
     /// `credentials.accountKeys.set(provider, accountId, key)`: `None` removes the key.
     fn set_account_key(&self, _provider: &str, _account_id: &str, _key: Option<&str>) -> Result<(), String> {
         Err("This part of the app is not ready yet.".to_owned())
+    }
+    /// `host.instance(provider, accountId)`: the setup of an added account, `None` when the user gave it none.
+    fn account_setup(&self, _provider: &str, _account_id: &str) -> Option<AccountSetup> {
+        None
+    }
+    /// `host.instanceRemoved(provider, accountId)`: the setup of a removed account and its saved values go too.
+    fn account_removed(&self, _provider: &str, _account_id: &str) -> BoxFuture<()> {
+        Box::pin(async {})
+    }
+    /// `cli.launchArguments`: the user's arguments for the CLI of the account that this client runs for.
+    fn launch_arguments(&self) -> Vec<String> {
+        Vec::new()
     }
     /// `context.claudeUserSetup`: the "Use my Claude Code setup" switch. The client calls it at each turn, so a change
     /// applies to the next turn. Off until the app answers (the default of the setting).
@@ -290,9 +335,9 @@ pub trait ProviderContext: Send + Sync {
     fn serves_model(&self) -> Option<Arc<dyn Fn(&str) -> bool + Send + Sync>> {
         None
     }
-    /// `() => context.agentEnvironment()`: the agent environment read again at each call (a client reads it at each
-    /// request). The default keeps the value of now.
-    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
+    /// `() => context.agentEnvironment(inherited, git)`: the agent environment read again at each call (a client reads it
+    /// at each start of a process or at each request). The default keeps the value of now.
+    fn agent_environment_reader(&self, _git: AgentGitConfig) -> EnvironmentSource {
         let now = self.agent_environment();
         Arc::new(move || now.clone())
     }
@@ -306,6 +351,16 @@ pub trait ProviderContext: Send + Sync {
     fn opencode_server(&self) -> Option<codebot_providers::opencode_remote::Connection> {
         None
     }
+}
+
+/// `ProviderInstanceLaunch`: the setup that the user gave an added account (Settings > Providers). The revision changes
+/// when the user saves it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccountSetup {
+    pub variables: Vec<(String, String)>,
+    pub cli_path: Option<String>,
+    pub launch_arguments: Vec<String>,
+    pub revision: String,
 }
 
 /// The context of an agent's own confined process: the context of the shared process (or of the agent's account)
@@ -340,8 +395,20 @@ impl ProviderContext for ConfinedContext {
     fn set_account_key(&self, provider: &str, account_id: &str, key: Option<&str>) -> Result<(), String> {
         self.inner.set_account_key(provider, account_id, key)
     }
+    fn account_setup(&self, provider: &str, account_id: &str) -> Option<AccountSetup> {
+        self.inner.account_setup(provider, account_id)
+    }
+    fn account_removed(&self, provider: &str, account_id: &str) -> BoxFuture<()> {
+        self.inner.account_removed(provider, account_id)
+    }
+    fn launch_arguments(&self) -> Vec<String> {
+        self.inner.launch_arguments()
+    }
     fn claude_user_setup(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         self.inner.claude_user_setup()
+    }
+    fn claude_user_mcp(&self) -> ClaudeUserMcpSource {
+        self.inner.claude_user_mcp()
     }
     fn claude_chrome(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         self.inner.claude_chrome()
@@ -420,8 +487,9 @@ impl ProviderContext for ConfinedContext {
     }
     fn serves_model(&self) -> Option<Arc<dyn Fn(&str) -> bool + Send + Sync>> {
         self.inner.serves_model()
-    }    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
-        self.inner.agent_environment_reader()
+    }
+    fn agent_environment_reader(&self, git: AgentGitConfig) -> EnvironmentSource {
+        self.inner.agent_environment_reader(git)
     }
     fn api_key_reader(&self, provider: &str) -> Arc<dyn Fn() -> Option<String> + Send + Sync> {
         self.inner.api_key_reader(provider)
@@ -534,12 +602,27 @@ pub trait ClientFactory: Send + Sync {
     ) -> Result<Arc<dyn RuntimeClient>, String> {
         self.create(provider, cli, request_timeout, context)
     }
+
+    /// `driver.createMediaClient ?? driver.createProfileClient`: the client of a one-shot turn that makes a picture or
+    /// a video.
+    fn create_media(
+        &self,
+        provider: &str,
+        cli: &cli::CliInfo,
+        request_timeout: Duration,
+        context: &dyn ProviderContext,
+    ) -> Result<Arc<dyn RuntimeClient>, String> {
+        self.create_profile(provider, cli, request_timeout, context)
+    }
 }
 
 /// The clients of the Rust provider crates: Codex (`codebot_providers::codex`) and the providers that TS sends to the
 /// Rust ACP facade ([`acp_client::facade_spec`]: Kimi). A provider with no Rust client yet (Claude, Pi, Muse, the
 /// custom agents, the other ACP flavors) fails to start with a text that says so.
-pub struct DriverFactory;
+#[derive(Default)]
+pub struct DriverFactory {
+    codex_context: client::CodexTurnContext,
+}
 
 impl ClientFactory for DriverFactory {
     fn create(
@@ -556,10 +639,12 @@ impl ClientFactory for DriverFactory {
                 let mut config = codebot_providers::codex::CodexConfig::new(cli.executable.clone());
                 config.request_timeout = request_timeout;
                 config.extra_env = cli::cli_path_environment(cli);
+                config.extra_env.push(crate::background_processes::agent_process_marker());
                 config.extra_env.extend(context.account_environment());
                 config.extra_env.extend(variables);
                 config.config_overrides = overrides;
-                Ok(Arc::new(client::CodexRuntimeClient::new(config)))
+                config.launch_args = context.launch_arguments();
+                Ok(Arc::new(client::CodexRuntimeClient::new(config, self.codex_context.clone())))
             }
             "claude" if claude_client::selected() => {
                 Ok(Arc::new(claude_client::ClaudeRuntimeClient::create(cli, request_timeout, context)))
@@ -603,6 +688,18 @@ impl ClientFactory for DriverFactory {
                 }),
             _ => self.create(provider, cli, request_timeout, context),
         }
+    }
+
+    /// Grok gets a client with only its media tools. Codex turns its other tools off in the thread params.
+    fn create_media(
+        &self,
+        provider: &str,
+        cli: &cli::CliInfo,
+        request_timeout: Duration,
+        context: &dyn ProviderContext,
+    ) -> Result<Arc<dyn RuntimeClient>, String> {
+        let grok = (provider == "grok").then(|| acp_client::create_grok_media(cli, request_timeout, context)).flatten();
+        grok.map_or_else(|| self.create_profile(provider, cli, request_timeout, context), Ok)
     }
 }
 

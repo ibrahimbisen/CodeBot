@@ -193,7 +193,7 @@ mod tests {
         std::fs::create_dir(folder.path().join("p.json")).unwrap();
         let blocked = store(folder.path());
         let error = blocked.get().unwrap_err();
-        assert_eq!(error.code.as_deref(), Some("EISDIR"));
+        assert_eq!(error.code.as_deref(), Some(if cfg!(windows) { "EACCES" } else { "EISDIR" }));
         let gone = store(&folder.path().join("missing-folder"));
         let failure = gone.set(json!({ "x": true }).as_object().cloned().unwrap()).unwrap_err();
         assert_eq!(failure.reference().as_deref(), Some("errno/ENOENT"));

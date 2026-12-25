@@ -11,9 +11,13 @@ use codebot_host::api_routes::ServiceFailure;
 use codebot_host::api_routes::agent_view::TeamAgents;
 use codebot_host::api_routes::agents::{AttachmentOwners, Caller, TeamAgentApi};
 use codebot_host::api_routes::app_calls::TeamAppCalls;
-use codebot_host::api_routes::browser::{StartedView, TabAction, TeamBrowser, ViewOptions};
+use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewEvent, ViewOptions};
+use codebot_host::api_routes::live_voice::TeamLiveVoice;
 use codebot_host::api_server::LoopbackTeamApi;
-use codebot_host::ports::{BoxFuture, IdleRemoteScreen, NoBrowser, TeamApi};
+use codebot_host::browser_view::TeamBrowserControl;
+use codebot_host::ports::{BoxFuture, IdleRemoteScreen, NoBrowser, NoMemberStores, TeamApi};
+use codebot_host::service::{HostConfig, HostOptions, HostPorts, HostService};
+use codebot_host_admin::access::{AgentAccessStore, Change, Levels, SetFailure};
 use codebot_team::auth::TeamRole;
 use codebot_team::store::{SharedTeamStore, TeamStore};
 use futures_util::{SinkExt, StreamExt};
@@ -45,6 +49,9 @@ struct Agents {
     levels: Mutex<HashMap<String, &'static str>>,
     /// The team store, which the app's agent access reads under its lock (the server id) as here.
     store: Option<SharedTeamStore>,
+    roles: Option<AgentAccessStore>,
+    /// Who changed the roles.
+    changed_by: Mutex<Vec<Value>>,
 }
 
 #[async_trait]
@@ -65,6 +72,16 @@ impl TeamAgents for Agents {
         }
         self.levels.lock().unwrap().get(member_id).copied().unwrap_or("none").into()
     }
+    fn keeps_roles(&self) -> bool {
+        self.roles.is_some()
+    }
+    fn roles(&self) -> Option<Levels> {
+        self.roles.as_ref().map(|roles| roles.levels("server"))
+    }
+    async fn set_roles(&self, change: Change, shown: Vec<String>, existing: Vec<String>, actor: Value) -> Result<(), SetFailure> {
+        self.changed_by.lock().unwrap().push(actor);
+        self.roles.as_ref().ok_or(SetFailure::Stale)?.set("server", &change, &shown, &existing).map(drop)
+    }
 }
 
 struct Chat {
@@ -79,8 +96,13 @@ struct Chat {
 fn channel(browser: &Value) -> Value {
     json!({
         "id": "channel-browser", "name": "Team", "title": "", "instructions": "", "leadAgentId": null,
-        "members": [{ "agentId": OPEN }, { "agentId": CLOSED }], "browser": browser, "archived": false, "revision": 1,
-        "createdAt": "2026-11-01T10:00:00.000Z", "unreadCount": 0, "activeTasks": 0, "lastMessage": null
+        "members": [{ "agentId": OPEN }, { "agentId": CLOSED }], "browser": browser, "isolated": false, "archived": false,
+        "revision": 1, "createdAt": "2026-11-01T10:00:00.000Z", "unreadCount": 0, "activeTasks": 0, "openTasks": 2,
+        "threads": [{ "agentId": OPEN, "threadId": "thread-open" }, { "agentId": CLOSED, "threadId": "thread-closed" }],
+        "lastMessage": {
+            "authorName": "Open", "author": { "kind": "agent", "id": OPEN }, "text": "Done.", "status": "completed",
+            "at": "2026-11-01T10:01:00.000Z"
+        }
     })
 }
 
@@ -123,6 +145,9 @@ impl TeamAgentApi for Chat {
                 let stored = self.browser_choice.lock().unwrap().clone();
                 let mut changed = channel(draft.get("browser").unwrap_or(&stored));
                 changed["members"] = draft["members"].clone();
+                if let Some(isolated) = draft.get("isolated") {
+                    changed["isolated"] = isolated.clone();
+                }
                 self.saved.lock().unwrap().push(draft);
                 changed
             }
@@ -209,16 +234,22 @@ impl TeamAppCalls for App {
 #[derive(Default)]
 struct Browser {
     opened: Mutex<Vec<(Option<String>, Option<String>)>>,
+    /// Who controls each tab.
+    control: Mutex<HashMap<String, TabHolder>>,
+    /// The open view.
+    view: Mutex<Option<tokio::sync::mpsc::UnboundedSender<ViewEvent>>>,
+}
+
+fn tabs() -> Value {
+    json!([
+        { "id": "tab-open", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": OPEN, "ownerThreadId": "task-open" },
+        { "id": "tab-closed", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": CLOSED, "ownerThreadId": "task-closed" }
+    ])
 }
 
 impl TeamBrowser for Browser {
     fn list_tabs(&self) -> BoxFuture<'_, Value> {
-        Box::pin(async {
-            json!([
-                { "id": "tab-open", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": OPEN, "ownerThreadId": "task-open" },
-                { "id": "tab-closed", "title": "", "url": "https://example.test/", "loading": false, "ownerAgentId": CLOSED, "ownerThreadId": "task-closed" }
-            ])
-        })
+        Box::pin(async { tabs() })
     }
     fn display_state(&self) -> BoxFuture<'_, Value> {
         Box::pin(async { Value::Null })
@@ -238,21 +269,28 @@ impl TeamBrowser for Browser {
         Box::pin(async { Ok(Value::Null) })
     }
     fn start_view(&self, _: String, _: ViewOptions) -> Answer<'_, StartedView> {
-        Box::pin(async { Err(ServiceFailure::Failed("No view.".into())) })
+        let (sender, events) = tokio::sync::mpsc::unbounded_channel();
+        *self.view.lock().unwrap() = Some(sender);
+        Box::pin(async { Ok((7, events)) })
     }
     fn view_context_menu(&self, _: u64, _: (f64, f64), _: (u32, u32)) -> Answer<'_, Value> {
         Box::pin(async { Ok(Value::Null) })
     }
-    fn take_user_control(&self, _: String) -> Answer<'_, ()> {
+    fn take_user_control(&self, tab: String, holder: TabHolder) -> Answer<'_, ()> {
+        self.control.lock().unwrap().insert(tab, holder);
         Box::pin(async { Ok(()) })
     }
     fn release_user_control(&self, _: String) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
-    fn start_teach(&self, _: String) -> Answer<'_, ()> {
+    fn release_member_control(&self, ended: ControlEnded) -> BoxFuture<'_, ()> {
+        self.control.lock().unwrap().retain(|tab, holder| !ended(tab, holder));
+        Box::pin(async {})
+    }
+    fn start_teach(&self, _: String, _: TabHolder) -> Answer<'_, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn stop_teach(&self, _: String, _: bool) -> BoxFuture<'_, Value> {
+    fn stop_teach(&self, _: String, _: TabHolder, _: bool) -> BoxFuture<'_, Value> {
         Box::pin(async { json!([]) })
     }
     fn stop_loading(&self, _: String) -> Answer<'_, ()> {
@@ -285,19 +323,29 @@ impl TeamBrowser for Browser {
     fn view_dialog(&self, _: u64, _: String, _: bool) -> Answer<'_, ()> {
         Box::pin(async { Ok(()) })
     }
+    fn view_keep_file(&self, view: u64, name: String, bytes: Vec<u8>) -> Answer<'_, String> {
+        Box::pin(async move { Ok(format!("{view} {name} {}", bytes.len())) })
+    }
+    fn view_files(&self, _: u64, _: String, _: Vec<String>) -> Answer<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn view_drop(&self, _: u64, _: (f64, f64), _: (u32, u32), _: Vec<String>) -> Answer<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// The people of the server: the owner, an admin, and three members with `chat`, `view` and no level on [`CLOSED`].
 const PEOPLE: [&str; 5] = ["owner", "admin", "chatter", "viewer", "outsider"];
 
 struct Setup {
-    api: LoopbackTeamApi,
+    api: Arc<LoopbackTeamApi>,
     port: u16,
     tokens: HashMap<&'static str, String>,
     ids: HashMap<&'static str, String>,
     chat: Arc<Chat>,
     app: Arc<App>,
     browser: Arc<Browser>,
+    agents: Arc<Agents>,
     _folder: tempfile::TempDir,
 }
 
@@ -351,15 +399,12 @@ async fn setup() -> Setup {
     let mut store = TeamStore::open(&team_file);
     store.initialize().expect("initialize");
     let store = SharedTeamStore::new(store);
-    let agents = Agents { store: Some(store.clone()), ..Agents::default() };
+    let agents = Agents { store: Some(store.clone()), roles: Some(AgentAccessStore::new(folder.path())), ..Agents::default() };
     agents.levels.lock().unwrap().extend([(ids["chatter"].clone(), "chat"), (ids["viewer"].clone(), "view")]);
-    let api = LoopbackTeamApi::new(
-        store,
-        Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
-        Arc::new(NoBrowser),
-        None,
-        None,
-    );
+    let control = Arc::new(TeamBrowserControl::default());
+    let screen = Arc::new(IdleRemoteScreen::new("darwin", false, false, None));
+    let api = Arc::new(LoopbackTeamApi::new(store, screen, control.clone(), None, None));
+    control.attach(&api);
     let chat = Arc::new(Chat {
         file: file.display().to_string(),
         accepted: Mutex::default(),
@@ -368,20 +413,22 @@ async fn setup() -> Setup {
     });
     let app = Arc::new(App::default());
     let browser = Arc::new(Browser::default());
-    let (set_chat, set_app, set_browser) = (Arc::clone(&chat), Arc::clone(&app), Arc::clone(&browser));
+    let agents = Arc::new(agents);
+    let (set_chat, set_app, set_browser, set_agents) =
+        (Arc::clone(&chat), Arc::clone(&app), Arc::clone(&browser), Arc::clone(&agents));
     api.install_routes(move |routes| {
-        routes.set_agents(Arc::new(agents));
+        routes.set_agents(set_agents);
         routes.set_chat_agents(set_chat);
         routes.set_app(set_app);
         routes.set_browser(set_browser);
     });
     let port = api.start().await.expect("start").expect("a port");
-    Setup { api, port, tokens, ids, chat, app, browser, _folder: folder }
+    Setup { api, port, tokens, ids, chat, app, browser, agents, _folder: folder }
 }
 
 impl Setup {
     async fn send(&self, who: &str, method: &str, target: &str, body: Option<Value>) -> (u16, String) {
-        let capabilities = self.api.served_capabilities().into_iter().collect::<Vec<_>>().join(",") + ",channel-browser-v1";
+        let capabilities = self.api.served_capabilities().into_iter().collect::<Vec<_>>().join(",");
         let mut request = format!(
             "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nCodeBot-Protocol-Version: 10\r\n\
              CodeBot-App-Version: 1.2.3\r\nCodeBot-Capabilities: {capabilities}\r\nAuthorization: Bearer {}\r\n",
@@ -551,6 +598,35 @@ async fn a_member_who_lost_the_browser_agent_still_reads_and_saves_the_channel()
     assert_eq!(setup.chat.saved.lock().unwrap().pop().expect("a save")["browser"], json!({ "kind": "none" }));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_computer_gets_the_switches_and_the_threads_of_a_channel() {
+    let setup = setup().await;
+    let served = setup.api.served_capabilities();
+    for name in ["channel-attention-v1", "channel-browser-v1", "channel-isolation-v1"] {
+        assert!(served.contains(name), "{name}");
+    }
+    let open = json!({ "agentId": OPEN, "threadId": "thread-open" });
+    for (who, threads) in [
+        ("viewer", json!([open, { "agentId": CLOSED, "threadId": "thread-closed" }])),
+        ("outsider", json!([open])),
+    ] {
+        let (status, body) = setup.send(who, "GET", "/v1/channels", None).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        let listed: Value = serde_json::from_str(&body).expect("JSON");
+        assert_eq!(listed[0]["threads"], threads, "{who}");
+        assert_eq!(listed[0]["openTasks"], json!(2), "{who}");
+        assert_eq!(listed[0]["isolated"], json!(false), "{who}");
+        assert_eq!(listed[0]["lastMessage"]["author"], json!({ "kind": "agent", "id": OPEN }), "{who}");
+    }
+    let mut isolated = save(&[OPEN, CLOSED], json!({ "kind": "members" }));
+    isolated["draft"]["isolated"] = json!(true);
+    let (status, body) = setup.send("chatter", "POST", "/v1/channels/commands", Some(isolated)).await;
+    assert_eq!(status, 200, "{body}");
+    let answer: Value = serde_json::from_str(&body).expect("JSON");
+    assert_eq!(answer["isolated"], json!(true));
+    assert_eq!(setup.chat.saved.lock().unwrap().pop().expect("a save")["isolated"], json!(true));
+}
+
 struct Peer {
     frames: Arc<Mutex<Vec<Value>>>,
     out: tokio::sync::mpsc::UnboundedSender<Message>,
@@ -611,7 +687,53 @@ async fn read_typing(setup: &Setup, who: &str, member_id: &str) -> Value {
     members.iter().find(|member| member["id"] == member_id).expect("the member")["typingBotId"].clone()
 }
 
+async fn shows_online(setup: &Setup, who: &str, member_id: &str) -> Value {
+    let (status, body) = setup.send(who, "GET", "/v1/team/presence", None).await;
+    assert_eq!(status, 200, "{body}");
+    let presence: Value = serde_json::from_str(&body).expect("JSON");
+    let members = presence["members"].as_array().expect("the members");
+    members.iter().find(|member| member["id"] == member_id).expect("the member")["online"].clone()
+}
+
 const SETTLE: Duration = Duration::from_millis(400);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_whose_link_stays_broken_is_offline_and_a_short_break_does_not_show() {
+    let setup = setup().await;
+    setup.api.show_breaks_after(SETTLE);
+    let (viewer, reader) = (Peer::open(&setup, "viewer").await, Peer::open(&setup, "chatter").await);
+    tokio::time::sleep(SETTLE).await;
+    let id = setup.ids["viewer"].as_str();
+    let session = setup.agents.store.as_ref().expect("the store").lock().authenticate_session(&setup.tokens["viewer"]);
+    let session = &session.expect("the session of the viewer").session_id;
+    let told = |reader: &Peer| {
+        let frames = reader.frames.lock().unwrap();
+        let of = |frame: &Value| frame["snapshot"]["members"].as_array()?.iter().find(|member| member["id"] == id)?["online"].as_bool();
+        frames.iter().filter(|frame| frame["type"] == "team-presence").filter_map(of).collect::<Vec<bool>>()
+    };
+    assert_eq!(shows_online(&setup, "owner", id).await, json!(true));
+    let before = told(&reader).len();
+
+    TeamApi::session_path_changed(&*setup.api, session, true);
+    tokio::time::sleep(SETTLE / 4).await;
+    TeamApi::session_path_changed(&*setup.api, session, false);
+    tokio::time::sleep(SETTLE * 2).await;
+    assert_eq!(shows_online(&setup, "owner", id).await, json!(true));
+    assert_eq!(told(&reader).len(), before, "nobody hears of a short break");
+
+    TeamApi::session_path_changed(&*setup.api, session, true);
+    TeamApi::session_path_changed(&*setup.api, session, true);
+    assert_eq!(shows_online(&setup, "owner", id).await, json!(true));
+    tokio::time::sleep(SETTLE * 2).await;
+    assert_eq!(shows_online(&setup, "owner", id).await, json!(false));
+    assert_eq!(told(&reader)[before..], [false]);
+
+    TeamApi::session_path_changed(&*setup.api, session, false);
+    assert_eq!(shows_online(&setup, "owner", id).await, json!(true));
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(told(&reader)[before..], [false, true]);
+    drop(viewer);
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn typing_to_a_hidden_agent_is_ignored_and_a_hidden_agent_is_not_in_the_presence() {
@@ -647,6 +769,145 @@ async fn typing_to_a_hidden_agent_is_ignored_and_a_hidden_agent_is_not_in_the_pr
         }
     }
     setup.api.stop().await.expect("stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connected_member_gets_the_agents_again_when_the_access_changes() {
+    let setup = setup().await;
+    let peer = Peer::open(&setup, "outsider").await;
+    peer.say(json!({ "type": "agent-event-scope", "includeConversations": false, "capabilities": ["open-providers-v1"] }));
+    tokio::time::sleep(SETTLE).await;
+    let lists = || {
+        let frames = peer.frames.lock().unwrap();
+        let ids = |frame: &Value| frame["bots"].as_array().unwrap().iter().map(|agent| agent["id"].clone()).collect::<Vec<_>>();
+        frames.iter().filter(|frame| frame["type"] == "bots-changed").map(ids).collect::<Vec<_>>()
+    };
+    assert!(lists().is_empty(), "{:?}", lists());
+    for (level, seen) in [("chat", vec![json!(OPEN), json!(CLOSED)]), ("none", vec![json!(OPEN)])] {
+        setup.agents.levels.lock().unwrap().insert(setup.ids["outsider"].clone(), level);
+        TeamApi::agent_access_changed(&*setup.api);
+        tokio::time::sleep(SETTLE).await;
+        assert_eq!(lists().last(), Some(&seen), "the agents after the level {level}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_person_reads_the_own_levels_and_only_the_owner_and_the_admins_change_the_roles() {
+    let setup = setup().await;
+    let people = &setup;
+    let read = |who: &'static str| async move {
+        let (status, body) = people.send(who, "POST", "/v1/agent-access", Some(json!({}))).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        serde_json::from_str::<Value>(&body).expect("JSON")
+    };
+    for (who, level) in [("owner", "manage"), ("admin", "manage"), ("chatter", "chat"), ("viewer", "view")] {
+        assert_eq!(read(who).await["mine"], json!({ OPEN: "manage", CLOSED: level }), "{who}");
+    }
+    assert_eq!(read("outsider").await, json!({ "revision": 0, "mine": { OPEN: "manage" } }), "a member reads no roles");
+    let role = json!({ "id": "r", "name": "Team", "agents": { CLOSED: "view" }, "memberIds": [setup.ids["outsider"]] });
+    let change = json!({ "revision": 0, "everyone": { OPEN: "chat" }, "roles": [role] });
+    let set = |revision: i64| {
+        let mut change = change.clone();
+        change["revision"] = json!(revision);
+        setup.statuses("POST", "/v1/agent-access/set", Some(change))
+    };
+    assert_eq!(set(0).await, [200, 409, 403, 403, 403], "the admin sends an old revision");
+    let shown = read("admin").await;
+    assert_eq!((&shown["revision"], &shown["roles"][0], &shown["everyone"]), (&json!(1), &role, &change["everyone"]));
+    assert_eq!(setup.agents.changed_by.lock().unwrap()[0], json!({ "id": setup.ids["owner"], "name": "owner" }));
+    let wrong = setup.send("owner", "POST", "/v1/agent-access/set", Some(json!({ "revision": 1, "everyone": { OPEN: "all" }, "roles": [] }))).await;
+    assert_eq!(wrong.0, 400, "{}", wrong.1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_that_knows_the_roles_hears_their_change() {
+    let setup = setup().await;
+    let (new, old) = (Peer::open(&setup, "viewer").await, Peer::open(&setup, "viewer").await);
+    new.say(json!({ "type": "agent-event-scope", "includeConversations": false, "capabilities": ["agent-access-v1"] }));
+    tokio::time::sleep(SETTLE).await;
+    TeamApi::agent_access_changed(&*setup.api);
+    tokio::time::sleep(SETTLE).await;
+    let heard = |peer: &Peer| peer.frames.lock().unwrap().iter().filter(|frame| frame["type"] == "agent-access-changed").cloned().collect::<Vec<_>>();
+    assert_eq!(heard(&new), [json!({ "type": "agent-access-changed", "revision": 0 })]);
+    assert!(heard(&old).is_empty());
+}
+
+impl Setup {
+    async fn take_control(&self, who: &str, tab: &str) {
+        let (status, body) = self.send(who, "POST", "/v1/browser/user-control/take", Some(json!({ "tabId": tab }))).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        assert!(self.controlled().contains(&tab.to_string()));
+    }
+
+    fn controlled(&self) -> Vec<String> {
+        self.browser.control.lock().unwrap().keys().cloned().collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_gets_its_tab_back_when_the_person_who_controls_it_disconnects() {
+    let setup = setup().await;
+    let (first, second) = (Peer::open(&setup, "admin").await, Peer::open(&setup, "admin").await);
+    let other = Peer::open(&setup, "owner").await;
+    tokio::time::sleep(SETTLE).await;
+    setup.take_control("admin", "tab-open").await;
+    drop(first);
+    drop(other);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(setup.controlled(), ["tab-open"], "the person is still connected");
+    drop(second);
+    tokio::time::sleep(SETTLE).await;
+    assert!(setup.controlled().is_empty(), "the person is gone");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_who_loses_the_agent_loses_the_control_and_the_view_of_its_tab() {
+    let setup = setup().await;
+    let level = |level: &'static str| setup.agents.levels.lock().unwrap().insert(setup.ids["outsider"].clone(), level);
+    level("manage");
+    let peer = Peer::open(&setup, "outsider").await;
+    setup.api.browser_changed(&json!({ "tabs": tabs(), "activeTabId": null }));
+    setup.take_control("outsider", "tab-closed").await;
+    setup.take_control("owner", "tab-open").await;
+    let (status, view) = setup.send("outsider", "POST", "/v1/browser/view/sessions", Some(json!({ "tabId": "tab-closed" }))).await;
+    assert_eq!(status, 201, "{view}");
+    let view: Value = serde_json::from_str(&view).expect("JSON");
+    tokio::time::sleep(SETTLE).await;
+    level("none");
+    TeamApi::agent_access_changed(&*setup.api);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(setup.controlled(), ["tab-open"], "only the control of the member ends");
+    let gone = setup.send("outsider", "DELETE", &format!("/v1/browser/view/sessions/{}", view["id"].as_str().expect("an id")), None).await;
+    assert_eq!(gone.0, 404, "the view is closed: {}", gone.1);
+    let frames = peer.frames.lock().unwrap();
+    let last = frames.iter().rfind(|frame| frame["type"] == "browser-changed").expect("the tabs again");
+    let shown: Vec<_> = last["tabs"].as_array().unwrap().iter().map(|tab| tab["id"].clone()).collect();
+    assert_eq!(shown, [json!("tab-open")]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_sends_files_only_to_the_page_that_the_member_sees() {
+    let setup = setup().await;
+    let (status, view) = setup.send("chatter", "POST", "/v1/browser/view/sessions", Some(json!({ "tabId": "tab-open" }))).await;
+    assert_eq!(status, 201, "{view}");
+    let view: Value = serde_json::from_str(&view).expect("JSON");
+    let files = format!("/v1/browser/view/files?session={}", view["id"].as_str().expect("an id"));
+    let send = async |name: &str| setup.statuses("POST", &format!("{files}{name}"), Some(json!("content"))).await;
+    assert_eq!(send("&name=a.txt").await, [404; 5], "nobody sees the page yet");
+
+    let address = format!("ws://127.0.0.1:{}{}?files=1", setup.port, view["streamPath"].as_str().expect("a path"));
+    let mut request = address.into_client_request().expect("a request");
+    let protocol = format!("codebot-token.{}", setup.tokens["chatter"]);
+    request.headers_mut().insert("Sec-WebSocket-Protocol", protocol.parse().expect("a header"));
+    let (socket, _) = tokio_tungstenite::connect_async(request).await.expect("the view opens");
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(send("&name=a.txt").await, [404, 404, 201, 404, 404], "the view belongs to one member");
+    assert_eq!(send("").await, [400; 5]);
+    let (_, kept) = setup.send("chatter", "POST", &format!("{files}&name=b%20c.txt"), Some(json!("content"))).await;
+    assert!(kept.contains("7 b c.txt 9"), "{kept}");
+    drop(socket);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(send("&name=a.txt").await, [404; 5], "the view ended");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -712,9 +973,142 @@ async fn a_member_gets_no_storage_totals_and_no_usage_limits_of_the_owner() {
         let (status, body) = setup.send(who, "POST", "/v1/storage/usage", Some(json!({ "scope": "host" }))).await;
         assert_eq!(status, 200, "{who}: {body}");
         assert_eq!((body.contains("7777"), body.contains("6666")), (admin, admin), "{who}: {body}");
+        let (status, body) = setup.send(who, "POST", "/v1/storage/usage", Some(json!({ "scope": "agent", "agentId": OPEN }))).await;
+        assert_eq!(status, 200, "{who}: {body}");
+        assert_eq!((body.contains("7777"), body.contains("6666")), (admin, true), "{who}: {body}");
+        let (status, body) = setup.send(who, "POST", "/v1/storage/usage", Some(json!({ "scope": "agent", "agentId": CLOSED }))).await;
+        assert_eq!((status, body.contains("6666")), if who == "outsider" { (404, false) } else { (200, true) }, "{who}: {body}");
         let (status, body) = setup.send(who, "GET", "/v1/agents/usage", None).await;
         assert_eq!(status, 200, "{who}: {body}");
         let limits = serde_json::from_str::<Value>(&body).unwrap()["limits"].as_array().unwrap().len();
         assert_eq!(limits, usize::from(admin), "{who}: {body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_host_does_not_wait_for_itself_when_an_agent_asks_for_the_level_of_a_person() {
+    let setup = setup().await;
+    let service = HostService::new(HostConfig {
+        store: setup.api.store(),
+        services: codebot_app_services::AppServices::not_ready(),
+        policy: None,
+        ports: HostPorts {
+            screen: Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
+            api: setup.api.clone(),
+            webrtc: None,
+            browser: Arc::new(NoBrowser),
+            locked: None,
+            members: Arc::new(NoMemberStores),
+        },
+        options: HostOptions::default(),
+        on_status: None,
+    });
+    let people = ["admin", "chatter", "viewer", "outsider"].map(|who| setup.ids[who].clone());
+    let (answer, levels) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let levels = people.map(|id| [service.channel_person_agent_level(&id, CLOSED), service.member_agent_level(&id, CLOSED)]);
+        let _ = answer.send(levels);
+    });
+    let levels = levels.recv_timeout(Duration::from_secs(10)).expect("the host answers");
+    assert_eq!(levels, ["manage", "chat", "view", "none"].map(|level| [level.to_string(), level.to_string()]));
+}
+
+/// The voice calls of the app: `(what, agent or call, who)`.
+#[derive(Default)]
+struct Voice {
+    calls: Mutex<Vec<(&'static str, String, String)>>,
+    refuse: Mutex<Option<String>>,
+}
+
+impl Voice {
+    fn note(&self, what: &'static str, of: &str, who: &str) -> usize {
+        let mut calls = self.calls.lock().unwrap();
+        calls.push((what, of.to_owned(), who.to_owned()));
+        calls.iter().filter(|(kind, _, _)| *kind == what).count()
+    }
+
+    fn stopped(&self) -> Vec<String> {
+        self.calls.lock().unwrap().iter().filter(|(what, _, _)| *what == "stop").map(|(_, call, _)| call.clone()).collect()
+    }
+}
+
+impl TeamLiveVoice for Voice {
+    fn ready(&self) -> bool {
+        true
+    }
+    fn start(&self, input: Value, voice: Option<String>, owner: Value) -> BoxFuture<'static, Result<Value, String>> {
+        assert_eq!((voice.as_deref(), &input["sdp"], &owner["sender"]["id"]), (Some("cove"), &json!("offer"), &owner["memberId"]));
+        let refused = self.refuse.lock().unwrap().clone();
+        let count = self.note("start", input["agentId"].as_str().unwrap(), owner["memberId"].as_str().unwrap());
+        Box::pin(async move { refused.map_or_else(|| Ok(json!({ "sessionId": format!("call-{count}"), "sdp": "answer" })), Err) })
+    }
+    fn stop(&self, call: String, member_id: String) -> BoxFuture<'static, ()> {
+        self.note("stop", &call, &member_id);
+        Box::pin(async {})
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_talks_by_voice_to_an_agent_until_the_connection_or_the_access_ends() {
+    let setup = setup().await;
+    let voice = Arc::new(Voice::default());
+    setup.api.routes().live_voice().set_app(voice.clone());
+    let start = |who: &'static str, agent: &'static str| {
+        setup.send(who, "POST", "/v1/live-voice/start", Some(json!({ "agentId": agent, "sdp": "offer", "voice": "cove" })))
+    };
+    let error = |key: &str| json!({ "error": codebot_host::texts::text(key) });
+    let json_of = |(status, body): (u16, String)| (status, serde_json::from_str::<Value>(&body).expect("JSON"));
+    let unheard = json_of(start("chatter", CLOSED).await);
+    assert_eq!(unheard, (409, error("error.voice.live.disconnected")), "nobody hears the end of the call");
+    let takes_calls = json!({
+        "type": "agent-event-scope", "includeConversations": false, "capabilities": ["open-providers-v1", "live-voice-v1"]
+    });
+    let (peer, other) = (Peer::open(&setup, "chatter").await, Peer::open(&setup, "owner").await);
+    let (viewer, outsider) = (Peer::open(&setup, "viewer").await, Peer::open(&setup, "outsider").await);
+    for connected in [&peer, &other, &viewer, &outsider] {
+        connected.say(takes_calls.clone());
+    }
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(start("viewer", CLOSED).await.0, 403);
+    assert_eq!(start("outsider", CLOSED).await.0, 404);
+    assert!(voice.calls.lock().unwrap().is_empty(), "a refused request reaches no agent");
+
+    let started = json!({ "sessionId": "call-1", "sdp": "answer" });
+    assert_eq!(json_of(start("chatter", CLOSED).await), (200, started));
+    let said = json!({ "type": "transcript", "sessionId": "call-1", "role": "user", "text": "Hello", "final": true });
+    setup.api.live_voice_event(&said, Some(&setup.ids["chatter"]));
+    setup.api.live_voice_event(&json!({ "type": "ended", "sessionId": "own", "error": null }), None);
+    tokio::time::sleep(SETTLE).await;
+    let heard = |peer: &Peer| {
+        let frames = peer.frames.lock().unwrap();
+        frames.iter().filter(|frame| frame["type"] == "live-voice").cloned().collect::<Vec<_>>()
+    };
+    let sent = json!({ "type": "live-voice", "kind": "transcript", "sessionId": "call-1", "role": "user", "text": "Hello", "final": true });
+    assert_eq!((heard(&peer), heard(&other)), (vec![sent], vec![]), "only the person who calls gets the text");
+
+    TeamApi::agent_access_changed(&*setup.api);
+    tokio::time::sleep(SETTLE).await;
+    assert!(voice.stopped().is_empty(), "the person still has the agent");
+    setup.agents.levels.lock().unwrap().insert(setup.ids["chatter"].clone(), "view");
+    TeamApi::agent_access_changed(&*setup.api);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(voice.stopped(), ["call-1"]);
+
+    assert_eq!(start("chatter", OPEN).await.0, 200);
+    assert_eq!(start("owner", OPEN).await.0, 200);
+    setup.api.live_voice_event(&json!({ "type": "ended", "sessionId": "call-3", "error": "Gone." }), Some(&setup.ids["owner"]));
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(heard(&other), [json!({ "type": "live-voice", "kind": "ended", "sessionId": "call-3", "error": "Gone." })]);
+    drop((peer, other));
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(voice.stopped(), ["call-1", "call-2"], "a call that ended is not stopped again");
+
+    let reason = codebot_host::texts::text_with("error.voice.live.startFailed", &[("reason", "no plan".into())]);
+    for (failure, answer) in [
+        (reason.clone(), (409, json!({ "error": reason }))),
+        ("ENOENT: /w/codex".to_owned(), (500, error("error.team.requestFailed"))),
+    ] {
+        *voice.refuse.lock().unwrap() = Some(failure);
+        assert_eq!(json_of(start("viewer", OPEN).await), answer);
     }
 }

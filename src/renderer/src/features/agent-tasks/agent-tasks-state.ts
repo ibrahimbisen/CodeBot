@@ -14,6 +14,7 @@ import { actionToast } from "../../action-toast";
 import { desktopAnalytics } from "../../analytics";
 import { isQuietSteerRefusal } from "../../quiet-steer-refusal";
 import { createScopeGuard } from "../../scope-lifetime";
+import { snapshotStart, windowedSnapshotMessages } from "../conversation/conversation-merge";
 import { scopedAgent } from "../conversation/project-scope";
 import type { AgentTasksPort } from "./agent-tasks-port";
 
@@ -72,6 +73,16 @@ function withOlderMessages(held: ConversationSnapshot, snapshot: ConversationSna
   const ids = new Set(snapshot.messages.map((message) => message.id));
   const older = held.messages.slice(0, index).filter((message) => !ids.has(message.id));
   return { ...snapshot, messages: [...older, ...snapshot.messages] };
+}
+
+/** Before the newest hundred the host sends only old messages that still wait: the window has what is between them. */
+function withoutGap(held: ConversationSnapshot | undefined, sent: ConversationSnapshot): ConversationSnapshot {
+  const start = snapshotStart(sent, sent.messages);
+  const newest = new Set(sent.messages.slice(start).map((message) => message.id));
+  if (!start || !held?.messages.some((message) => newest.has(message.id))) return sent;
+  const messages = windowedSnapshotMessages(held.messages, sent.messages, { mode: "latest", start });
+  const first = messages.findIndex((message) => message.id === sent.messages[0]?.id);
+  return { ...sent, messages: messages.slice(Math.max(first, 0)) };
 }
 
 export interface AgentTasksOptions {
@@ -301,17 +312,18 @@ export function createAgentTasks(options: AgentTasksOptions) {
     return setSnapshot(snapshot);
   }
 
-  function applyConversation(taskId: string, snapshot: ConversationSnapshot): void {
+  function applyConversation(taskId: string, sent: ConversationSnapshot): void {
     const stored = state.conversations[taskId];
-    if (stored && snapshot.revision < stored.revision) return;
-    const before = rememberNewest(taskId, snapshot);
+    if (stored && sent.revision < stored.revision) return;
+    const before = rememberNewest(taskId, sent);
     const changedOutside =
       stored !== undefined &&
       state.history[taskId]?.hasNewer === true &&
-      snapshot.revision > stored.revision &&
+      sent.revision > stored.revision &&
       before === newestMessages.get(taskId);
     setState((current) => {
       const held = current.conversations[taskId];
+      const snapshot = withoutGap(held, sent);
       const history = current.history[taskId];
       if (held && history?.hasNewer) {
         const joined = withOlderMessages(held, snapshot);
@@ -347,7 +359,7 @@ export function createAgentTasks(options: AgentTasksOptions) {
       else current.history[taskId] = { hasOlder: true, hasNewer: false, loading: false, paged: false };
     });
     keepHiddenConversation(taskId);
-    if (changedOutside) void readPartAgain(snapshot.agentId, taskId);
+    if (changedOutside) void readPartAgain(sent.agentId, taskId);
   }
 
   async function readPartAgain(agentId: string, taskId: string): Promise<void> {

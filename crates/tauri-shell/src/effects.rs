@@ -12,8 +12,9 @@
 //! - save dialog: the answer of `test_input::save_answer` (`CODEBOT_SHELL_TEST_SAVE_DIR/<name>`), else canceled;
 //! - open a file, show it in its folder: one `[shell-effect]` line (`open-path`, `show-item-in-folder`; never the
 //!   path), nothing opens;
-//! - message box: one `[shell-effect]` line (`message-box`), the answer is the cancel button;
-//! - the Downloads folder is `CODEBOT_SHELL_TEST_SAVE_DIR` (none without it), never the user's.
+//! - message box: one `[shell-effect]` line (`message-box`), the answer is the button with the number of
+//!   `CODEBOT_SHELL_TEST_MESSAGE_ANSWER`, else the cancel button;
+//! - the Downloads and the Documents folder are `CODEBOT_SHELL_TEST_SAVE_DIR` (none without it), never the user's.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,10 +25,11 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::links::Links;
-use crate::{dialogs, shell, test_input};
+use crate::{dialogs, features, shell, test_input};
 
 /// The answer of the open dialog in the test mode.
 pub const TEST_OPEN_PATHS_ENV: &str = "CODEBOT_SHELL_TEST_OPEN_PATHS";
+const TEST_MESSAGE_ANSWER_ENV: &str = "CODEBOT_SHELL_TEST_MESSAGE_ANSWER";
 
 /// The clipboard of the test mode: the last text, never the user's clipboard.
 #[derive(Default)]
@@ -40,15 +42,20 @@ impl TestClipboard {
     }
 }
 
-/// The answer of the open dialog in the test mode: the absolute paths of `value` (`std::env::split_paths`), canceled
-/// when there is none.
-pub fn test_open_answer(value: Option<std::ffi::OsString>) -> Value {
-    let paths: Vec<String> = value
+pub fn test_open_paths(value: Option<std::ffi::OsString>) -> Vec<String> {
+    value
         .map(|value| std::env::split_paths(&value).filter(|path| path.is_absolute()).collect::<Vec<PathBuf>>())
         .unwrap_or_default()
         .into_iter()
         .map(|path| path.to_string_lossy().into_owned())
-        .collect();
+        .collect()
+}
+
+/// The answer of the open dialog in the test mode: the absolute paths of `value` (`std::env::split_paths`) that this
+/// dialog can choose (`folders`: it chooses folders, else files), canceled when there is none.
+pub fn test_open_answer(value: Option<std::ffi::OsString>, folders: bool) -> Value {
+    let mut paths = test_open_paths(value);
+    paths.retain(|path| if folders { !Path::new(path).is_file() } else { !Path::new(path).is_dir() });
     dialogs::open_result(paths)
 }
 
@@ -123,13 +130,12 @@ fn write_html_browser_copy(folder: &Path, document: &str) -> Result<PathBuf, Str
 pub struct Effects {
     app: AppHandle,
     links: Arc<Links>,
-    test_mode: bool,
     clipboard: TestClipboard,
 }
 
 impl Effects {
     pub fn new(app: &AppHandle, links: Arc<Links>) -> Arc<Self> {
-        Arc::new(Self { app: app.clone(), links, test_mode: shell::test_mode(), clipboard: TestClipboard::default() })
+        Arc::new(Self { app: app.clone(), links, clipboard: TestClipboard::default() })
     }
 }
 
@@ -142,6 +148,23 @@ async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, ServiceError> {
     tauri::async_runtime::spawn_blocking(work).await.map_err(failed)?.map_err(failed)
+}
+
+pub async fn choose_save_file(app: &AppHandle, options: &Value) -> Result<Option<String>, String> {
+    let request = dialogs::parse_save(options);
+    match test_input::save_answer(request.file_name.as_deref()) {
+        Some(answer) => Ok(answer.map(|path| path.to_string_lossy().into_owned())),
+        None => dialogs::save(app, &request).await,
+    }
+}
+
+pub async fn show_message(app: &AppHandle, window: &str, request: &dialogs::MessageRequest) -> Result<usize, String> {
+    if shell::test_mode() {
+        eprintln!("[shell-effect] {}", json!({ "effect": "message-box" }));
+        let answer = std::env::var(TEST_MESSAGE_ANSWER_ENV).ok().and_then(|text| text.parse().ok());
+        return Ok(answer.filter(|answer| *answer < request.buttons.len()).unwrap_or(request.cancel_index));
+    }
+    dialogs::message_in(app, window, request).await
 }
 
 #[async_trait]
@@ -159,18 +182,26 @@ impl ShellEffects for Effects {
     }
 
     async fn write_clipboard_text(&self, text: &str) -> Result<(), ServiceError> {
-        if self.test_mode {
+        if shell::test_mode() {
             *self.clipboard.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(text.to_owned());
             eprintln!("[shell-effect] {}", json!({ "effect": "clipboard" }));
             return Ok(());
         }
+        // On the main thread: GTK panics on another one, and then nothing is copied on Linux.
         let text = text.to_owned();
-        blocking(move || crate::features::clipboard::write_text(&text).map_err(|error| error.to_string())).await
+        let (done, result) = tokio::sync::oneshot::channel();
+        self.app
+            .run_on_main_thread(move || {
+                let _ = done.send(features::clipboard::write_text(&text).map_err(|error| error.to_string()));
+            })
+            .map_err(failed)?;
+        result.await.map_err(failed)?.map_err(failed)
     }
 
     async fn show_open_dialog(&self, options: Value) -> Result<Value, ServiceError> {
-        if self.test_mode {
-            return Ok(test_open_answer(std::env::var_os(TEST_OPEN_PATHS_ENV)));
+        if shell::test_mode() {
+            let folders = dialogs::parse_open(&options).folders;
+            return Ok(test_open_answer(std::env::var_os(TEST_OPEN_PATHS_ENV), folders));
         }
         let request = dialogs::parse_open(&options);
         let paths = dialogs::open(&self.app, &request).await.map_err(failed)?;
@@ -178,25 +209,17 @@ impl ShellEffects for Effects {
     }
 
     async fn show_save_dialog(&self, options: Value) -> Result<Value, ServiceError> {
-        let request = dialogs::parse_save(&options);
-        if let Some(answer) = test_input::save_answer(request.file_name.as_deref()) {
-            return Ok(dialogs::save_result(answer.map(|path| path.to_string_lossy().into_owned())));
-        }
-        let path = dialogs::save(&self.app, &request).await.map_err(failed)?;
-        Ok(dialogs::save_result(path))
+        Ok(dialogs::save_result(choose_save_file(&self.app, &options).await.map_err(failed)?))
     }
 
     async fn show_message_box(&self, options: Value) -> Result<Value, ServiceError> {
         let request = dialogs::parse_message(&options).map_err(failed)?;
-        if self.test_mode {
-            eprintln!("[shell-effect] {}", json!({ "effect": "message-box" }));
-            return Ok(dialogs::message_result(request.cancel_index));
-        }
-        Ok(dialogs::message_result(dialogs::message(&self.app, &request).await.map_err(failed)?))
+        let choice = show_message(&self.app, shell::MAIN_LABEL, &request).await.map_err(failed)?;
+        Ok(dialogs::message_result(choice))
     }
 
     async fn open_path(&self, path: &Path) -> Result<String, ServiceError> {
-        if self.test_mode {
+        if shell::test_mode() {
             eprintln!("[shell-effect] {}", json!({ "effect": "open-path" }));
             return Ok(String::new());
         }
@@ -213,7 +236,7 @@ impl ShellEffects for Effects {
     }
 
     async fn show_item_in_folder(&self, path: &Path) -> Result<(), ServiceError> {
-        if self.test_mode {
+        if shell::test_mode() {
             eprintln!("[shell-effect] {}", json!({ "effect": "show-item-in-folder" }));
             return Ok(());
         }
@@ -272,10 +295,26 @@ impl ShellEffects for Effects {
 
     fn downloads_folder(&self) -> Option<PathBuf> {
         // The test mode never writes into the user's Downloads: the save folder of the test run, else none.
-        if self.test_mode {
+        if shell::test_mode() {
             return std::env::var_os(test_input::SAVE_DIR_ENV).filter(|dir| !dir.is_empty()).map(PathBuf::from);
         }
         self.app.path().download_dir().ok()
+    }
+
+    fn documents_folder(&self) -> Option<PathBuf> {
+        if shell::test_mode() {
+            return self.downloads_folder();
+        }
+        self.app.path().document_dir().ok()
+    }
+
+    fn update_feed_file_url(&self, file_name: &str) -> Option<String> {
+        let feed = features::update_feed::for_app(&crate::user_data_dir(&self.app), features::packaged()).current().url?;
+        features::update_feed::file_url(&feed, file_name).map(String::from)
+    }
+
+    async fn installer_download_url(&self) -> Option<String> {
+        features::start_recovery::download_url(&crate::user_data_dir(&self.app), None)
     }
 }
 
@@ -294,14 +333,17 @@ mod tests {
         let joined =
             std::env::join_paths([root.join("a.csv"), PathBuf::from("relative.csv"), root.join("b c.csv")]).unwrap();
         assert_eq!(
-            test_open_answer(Some(joined)),
+            test_open_answer(Some(joined), false),
             json!({
                 "canceled": false,
                 "filePaths": [root.join("a.csv").to_string_lossy(), root.join("b c.csv").to_string_lossy()],
             })
         );
-        assert_eq!(test_open_answer(None), json!({ "canceled": true, "filePaths": [] }));
-        assert_eq!(test_open_answer(Some("relative".into())), json!({ "canceled": true, "filePaths": [] }));
+        assert_eq!(test_open_answer(None, false), json!({ "canceled": true, "filePaths": [] }));
+        assert_eq!(test_open_answer(Some("relative".into()), false), json!({ "canceled": true, "filePaths": [] }));
+        let folder = std::env::temp_dir();
+        assert_eq!(test_open_answer(Some(folder.clone().into()), false)["canceled"], true, "a dialog for files");
+        assert_eq!(test_open_answer(Some(folder.into()), true)["canceled"], false, "a dialog for folders");
     }
 
     #[test]

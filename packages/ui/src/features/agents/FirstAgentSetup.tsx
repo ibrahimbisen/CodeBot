@@ -16,6 +16,7 @@ import type {
 import type { AppTextKey, AppTranslate } from "@codebot/i18n";
 import {
   Button,
+  escapeBelongsToLayer,
   Field,
   Input,
   Select,
@@ -271,7 +272,7 @@ export function FirstAgentSetup(props: FirstAgentSetupProps) {
     updateSuggestionFades();
     const observer = new ResizeObserver(updateSuggestionFades);
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || escapeBelongsToLayer(event)) return;
       if (props.mode !== "additional" || props.submitting || !props.onCancel) return;
       event.preventDefault();
       props.onCancel();
@@ -567,7 +568,7 @@ export function FirstAgentSetup(props: FirstAgentSetupProps) {
                       options={[NO_PROJECT, ...choices().map((project) => project.id)]}
                       value={props.projectId ?? NO_PROJECT}
                       disallowEmptySelection={true}
-                      disabled={props.submitting}
+                      disabled={props.submitting === true}
                       placement="bottom-start"
                       onChange={(next) => {
                         if (next !== null) props.onProjectChange?.(next === NO_PROJECT ? null : next);

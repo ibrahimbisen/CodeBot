@@ -20,6 +20,33 @@ pub struct StoredAccount {
 pub struct AccountPool {
     #[serde(rename = "leftOut")]
     pub left_out: Vec<String>,
+    /// The accounts whose requests cost money one by one (an API key) and that the person added to the pool: another
+    /// one of this kind is not in it. `None`: saved by a version that did not ask ([`settle_old_pools`]).
+    #[serde(rename = "paidIn", default, skip_serializing_if = "Option::is_none")]
+    pub paid_in: Option<Vec<String>>,
+}
+
+/// The order in which the pool uses the accounts of one provider. It is kept apart from [`AccountPool`], so turning
+/// the pool off and on again (also from an app that does not know the order) does not lose it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolOrder {
+    /// The account ids, first to last. Empty: no order was set.
+    #[serde(default)]
+    pub order: Vec<String>,
+    /// The person was not yet asked which account to use first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountUse {
+    pub account: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub waiting: BTreeMap<String, String>,
+    #[serde(default)]
+    pub moved: u32,
+    #[serde(default)]
+    pub fixed: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,13 +57,17 @@ struct AccountsFile {
     default_labels: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pools: Option<BTreeMap<String, AccountPool>>,
+    #[serde(rename = "poolOrders", default, skip_serializing_if = "BTreeMap::is_empty")]
+    pool_orders: BTreeMap<String, PoolOrder>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    uses: BTreeMap<String, AccountUse>,
     #[serde(rename = "liveVoiceAccount", default, skip_serializing_if = "Option::is_none")]
     live_voice_account: Option<String>,
 }
 
 impl Default for AccountsFile {
     fn default() -> Self {
-        Self { version: 1, accounts: Vec::new(), default_labels: BTreeMap::new(), pools: None, live_voice_account: None }
+        Self { version: 1, accounts: Vec::new(), default_labels: BTreeMap::new(), pools: None, pool_orders: BTreeMap::new(), uses: BTreeMap::new(), live_voice_account: None }
     }
 }
 
@@ -48,6 +79,29 @@ pub fn is_added_account_id(value: &str) -> bool {
 
 pub fn is_pool_account_id(value: &str) -> bool {
     value == DEFAULT_ACCOUNT || is_added_account_id(value)
+}
+
+fn each_once(ids: Vec<String>) -> Vec<String> {
+    let mut once: Vec<String> = Vec::new();
+    for id in ids {
+        if !once.contains(&id) {
+            once.push(id);
+        }
+    }
+    once
+}
+
+/// A version before took each account into the pool without a question, also one whose requests cost money. Such an
+/// account stays in it only where the person made an order of their own. The order that is left when the question was
+/// only closed has the accounts as they were added, with the own sign-in first.
+fn settle_old_pools(file: &mut AccountsFile) {
+    let AccountsFile { accounts, pools, pool_orders, .. } = file;
+    for (provider, pool) in pools.iter_mut().flatten().filter(|(_, pool)| pool.paid_in.is_none()) {
+        let added = |id: &String| accounts.iter().position(|account| account.id == *id).map_or(0, |index| index + 1);
+        let own_order = pool_orders.get(provider).filter(|saved| !saved.ask && !saved.order.is_sorted_by_key(added));
+        let placed = own_order.map(|saved| saved.order.clone()).unwrap_or_default();
+        pool.paid_in = Some(placed.into_iter().filter(|id| !pool.left_out.contains(id)).collect());
+    }
 }
 
 fn label_fits(label: &str) -> bool {
@@ -65,10 +119,12 @@ fn valid(file: &AccountsFile) -> bool {
         && file.default_labels.values().all(|label| label_fits(label))
         && file.pools.as_ref().is_none_or(|pools| {
             pools.values().all(|pool| {
-                pool.left_out.len() <= MAX_PROVIDER_ACCOUNTS && pool.left_out.iter().all(|id| is_pool_account_id(id))
+                pool.left_out.len() <= MAX_PROVIDER_ACCOUNTS
+                    && pool.left_out.iter().chain(pool.paid_in.iter().flatten()).all(|id| is_pool_account_id(id))
             })
         })
         && file.live_voice_account.as_deref().is_none_or(is_pool_account_id)
+        && file.uses.values().all(|used| is_pool_account_id(&used.account))
 }
 
 pub struct AccountStore {
@@ -92,7 +148,10 @@ impl AccountStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (AccountsFile::default(), false),
             Err(_) => (AccountsFile::default(), true),
             Ok(text) => match serde_json::from_str::<AccountsFile>(&text) {
-                Ok(file) if valid(&file) => (file, false),
+                Ok(mut file) if valid(&file) => {
+                    settle_old_pools(&mut file);
+                    (file, false)
+                }
                 _ => (AccountsFile::default(), true),
             },
         };
@@ -117,6 +176,31 @@ impl AccountStore {
 
     pub fn pool(&self, provider: &str) -> Option<AccountPool> {
         self.file().pools.as_ref().and_then(|pools| pools.get(provider)).cloned()
+    }
+
+    pub fn pool_order(&self, provider: &str) -> PoolOrder {
+        self.file().pool_orders.get(provider).cloned().unwrap_or_default()
+    }
+
+    pub fn account_use(&self, provider: &str) -> Option<AccountUse> {
+        self.file().uses.get(provider).cloned()
+    }
+
+    pub fn account_uses(&self) -> Vec<(String, AccountUse)> {
+        self.file().uses.iter().map(|(provider, used)| (provider.clone(), used.clone())).collect()
+    }
+
+    pub fn set_account_use(&self, provider: &str, value: Option<AccountUse>) -> Result<(), String> {
+        if self.account_use(provider) == value {
+            return Ok(());
+        }
+        self.change(|file| {
+            match value {
+                Some(value) => file.uses.insert(provider.to_string(), value),
+                None => file.uses.remove(provider),
+            };
+            Ok(())
+        })
     }
 
     pub fn live_voice_account(&self) -> Option<String> {
@@ -147,15 +231,34 @@ impl AccountStore {
             let mut pools = file.pools.take().unwrap_or_default();
             pools.remove(provider);
             if let Some(pool) = pool {
-                let mut left_out: Vec<String> = Vec::new();
-                for id in pool.left_out {
-                    if !left_out.contains(&id) {
-                        left_out.push(id);
-                    }
-                }
-                pools.insert(provider.to_string(), AccountPool { left_out });
+                let paid_in = Some(each_once(pool.paid_in.unwrap_or_default()));
+                pools.insert(provider.to_string(), AccountPool { left_out: each_once(pool.left_out), paid_in });
             }
             file.pools = Some(pools);
+            Ok(())
+        })
+    }
+
+    /// The requests of the account do not cost money one by one now. When they do again, the person adds it again.
+    pub fn no_longer_paid(&self, provider: &str, account_id: &str) -> Result<(), String> {
+        let Some(mut pool) = self.pool(provider) else { return Ok(()) };
+        let paid_in = pool.paid_in.get_or_insert_default();
+        let before = paid_in.len();
+        paid_in.retain(|id| id != account_id);
+        if paid_in.len() == before { Ok(()) } else { self.set_pool(provider, Some(pool)) }
+    }
+
+    /// Saves the order of the accounts (ids that are no account ids, and ids that are there twice, are dropped) and
+    /// whether the person is still to be asked about it.
+    pub fn set_pool_order(&self, provider: &str, value: PoolOrder) -> Result<(), String> {
+        self.change(|file| {
+            let mut order = each_once(value.order);
+            order.retain(|id| is_pool_account_id(id));
+            if order.is_empty() && !value.ask {
+                file.pool_orders.remove(provider);
+            } else {
+                file.pool_orders.insert(provider.to_string(), PoolOrder { order, ask: value.ask });
+            }
             Ok(())
         })
     }
@@ -234,8 +337,13 @@ impl AccountStore {
             if let Some(pools) = file.pools.as_mut() {
                 for pool in pools.values_mut() {
                     pool.left_out.retain(|id| *id != account.id);
+                    pool.paid_in.get_or_insert_default().retain(|id| *id != account.id);
                 }
             }
+            for saved in file.pool_orders.values_mut() {
+                saved.order.retain(|id| *id != account.id);
+            }
+            file.uses.retain(|_, used| used.account != account.id);
             if file.live_voice_account.as_deref() == Some(account.id.as_str()) {
                 file.live_voice_account = None;
             }
@@ -285,12 +393,57 @@ mod tests {
         assert!(is_added_account_id(&account.id));
         assert!(store.home(&account).unwrap().is_dir());
         store.rename("codex", &account.id, Some("Work")).unwrap();
-        store.set_pool("codex", Some(AccountPool { left_out: vec![account.id.clone()] })).unwrap();
+        let paid_in = Some(vec![DEFAULT_ACCOUNT.to_string(), account.id.clone()]);
+        store.set_pool("codex", Some(AccountPool { left_out: vec![account.id.clone()], paid_in })).unwrap();
         let again = AccountStore::load(&folder);
         assert_eq!(again.get("codex", &account.id).unwrap().label.as_deref(), Some("Work"));
         again.remove(&account).unwrap();
         assert!(again.pool("codex").unwrap().left_out.is_empty());
+        assert_eq!(again.pool("codex").unwrap().paid_in, Some(vec![DEFAULT_ACCOUNT.to_string()]));
+        again.no_longer_paid("codex", DEFAULT_ACCOUNT).unwrap();
+        assert_eq!(AccountStore::load(&folder).pool("codex").unwrap().paid_in, Some(Vec::new()));
         assert!(again.list(None).is_empty());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_order_is_saved_and_a_removed_account_closes_the_gap() {
+        let folder = std::env::temp_dir().join(format!("codebot-order-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let store = AccountStore::load(&folder);
+        let first = store.create("claude").unwrap().unwrap();
+        let second = store.create("claude").unwrap().unwrap();
+        let order = vec![first.id.clone(), DEFAULT_ACCOUNT.to_string(), second.id.clone()];
+        store.set_pool_order("claude", PoolOrder { order: order.clone(), ask: true }).unwrap();
+        // Turning the pool off and on keeps the order.
+        store.set_pool("claude", None).unwrap();
+        store.set_pool("claude", Some(AccountPool::default())).unwrap();
+        let again = AccountStore::load(&folder);
+        assert_eq!(again.pool_order("claude"), PoolOrder { order, ask: true });
+        again.remove(&first).unwrap();
+        assert_eq!(again.pool_order("claude").order, vec![DEFAULT_ACCOUNT.to_string(), second.id.clone()]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// An older version reads the file without `poolOrders` in its struct, and a file of an older version has none.
+    #[test]
+    fn a_file_without_an_order_is_read_and_an_older_version_reads_a_file_with_one() {
+        #[derive(Deserialize)]
+        struct Older {
+            version: u8,
+            accounts: Vec<StoredAccount>,
+            pools: Option<BTreeMap<String, AccountPool>>,
+        }
+        let folder = std::env::temp_dir().join(format!("codebot-order-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let old = r#"{"version":1,"accounts":[],"defaultLabels":{},"pools":{"claude":{"leftOut":[]}}}"#;
+        std::fs::write(folder.join(STORE_FILE), old).unwrap();
+        let store = AccountStore::load(&folder);
+        assert_eq!(store.pool_order("claude"), PoolOrder::default());
+        assert!(store.pool("claude").is_some());
+        store.set_pool_order("claude", PoolOrder { order: vec![DEFAULT_ACCOUNT.into()], ask: false }).unwrap();
+        let older: Older = serde_json::from_str(&std::fs::read_to_string(folder.join(STORE_FILE)).unwrap()).unwrap();
+        assert_eq!((older.version, older.accounts.len(), older.pools.unwrap().len()), (1, 0, 1));
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

@@ -390,7 +390,7 @@ fn graph_has_unknown_key(graph: &Value) -> bool {
 }
 
 /// `workflowGraphPlaceholders(graph)`: the nodes of a newer app as locked notes, and their edges dropped.
-fn graph_placeholders(graph: &Map<String, Value>, nodes: &[Value], edges: &[Value]) -> (Vec<Value>, Vec<Value>, usize, bool) {
+pub fn graph_placeholders(graph: &Map<String, Value>, nodes: &[Value], edges: &[Value]) -> (Vec<Value>, Vec<Value>, usize, bool) {
     let mut placeholders: Vec<Value> = Vec::new();
     let mapped: Vec<Value> = nodes
         .iter()
@@ -424,7 +424,7 @@ fn graph_placeholders(graph: &Map<String, Value>, nodes: &[Value], edges: &[Valu
 }
 
 /// `workflowFormatIsNewer`.
-fn format_is_newer(format: Option<&Value>) -> bool {
+pub fn format_is_newer(format: Option<&Value>) -> bool {
     format.is_some_and(|format| integer_in_range(format, 1.0, MAX_SAFE) && number(format).is_some_and(|n| n > WORKFLOW_FORMAT))
 }
 

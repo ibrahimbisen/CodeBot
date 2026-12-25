@@ -229,6 +229,12 @@ export function createServerMembersSection(
       [teamMemberName(member), member.email, member.username].some((value) => value?.toLowerCase().includes(query)),
     );
   });
+  const emptyMembersText = (): AppTextKey => {
+    if (props.members.length > 0) return "server.members.noMatch";
+    if (props.loadError) return "server.members.loadFailed";
+    return props.loading ? "common.loading" : "server.members.noMatch";
+  };
+  const invitesUnknown = () => Boolean(props.loadError) && props.invites.length === 0;
   const removeMember = createMemo(() => props.members.find((member) => member.id === panels.members.removeId) ?? null);
   createEffect(
     () => panels.members.removeId,
@@ -440,7 +446,9 @@ export function createServerMembersSection(
             title={
               <span class="server-settings-members-title">
                 {t("server.members.title")}
-                <Badge variant={membersFull() ? "warning-light" : "secondary"}>{membersCount()}</Badge>
+                <Show when={props.members.length > 0}>
+                  <Badge variant={membersFull() ? "warning-light" : "secondary"}>{membersCount()}</Badge>
+                </Show>
               </span>
             }
             actions={
@@ -467,7 +475,7 @@ export function createServerMembersSection(
                 fallback={
                   <Item class="server-settings-empty-row">
                     <ItemContent>
-                      <ItemDescription>{t("server.members.noMatch")}</ItemDescription>
+                      <ItemDescription>{t(emptyMembersText())}</ItemDescription>
                     </ItemContent>
                   </Item>
                 }
@@ -488,7 +496,7 @@ export function createServerMembersSection(
             </ItemGroup>
           </SettingsSection>
         </Show>
-        <Show when={canManage()}>{pendingInvites()}</Show>
+        <Show when={canManage() && !invitesUnknown()}>{pendingInvites()}</Show>
       </>
     );
   }

@@ -1,5 +1,6 @@
 import type { BrowserTab } from "@codebot/contracts/ipc";
 import { Button, Eye, Globe2, IconButton, X } from "@codebot/ui";
+import { BrowserSiteIcon } from "@codebot/ui/features/browser/BrowserTabIcon";
 import { timeAgo } from "@codebot/ui/features/crm/crm-model";
 import { PageHeader, type PageHeaderFrame } from "@codebot/ui/features/window/PageHeader";
 import { useText } from "@codebot/ui/text";
@@ -97,7 +98,10 @@ export function BrowsersPageView(props: BrowsersPageViewProps): JSX.Element {
               <For each={tabs()} keyed={(tab) => tab.id}>
                 {(tab) => (
                   <li class="browsers-page-row">
-                    <Globe2 class="browsers-page-row-icon" aria-hidden="true" />
+                    <BrowserSiteIcon
+                      icon={tab().icon}
+                      fallback={<Globe2 class="browsers-page-row-icon" aria-hidden="true" />}
+                    />
                     <div class="browsers-page-row-text">
                       <span class="browsers-page-row-title">{tab().title}</span>
                       <span class="browsers-page-row-url">{shortAddress(tab().url)}</span>

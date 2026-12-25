@@ -14,7 +14,7 @@
 use super::native::NativePorts;
 use super::timers::TurnTimers;
 use super::{HostCall, HostLink};
-use crate::turn_lifecycle::{PortError, PortResult, TurnPorts};
+use crate::turn_lifecycle::{PortError, PortResult, StreamedMessage, TextPiece, TurnPorts};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::runtime::Handle;
@@ -36,6 +36,8 @@ pub const DEFERRED_TURN_PORTS: &[&str] = &[
 pub const PUT_SNAPSHOT: &str = "conversation.$putSnapshot";
 /// The host-call name of `TurnPorts::current_snapshot`: the cached snapshot object as it is now (no ensure, no load).
 pub const CURRENT_SNAPSHOT: &str = "conversation.$currentSnapshot";
+/// The host-call name of `TurnPorts::append_text`: the answer is the message that took the piece, or null.
+pub const APPEND_TEXT: &str = "conversation.$appendText";
 /// The port that starts a finish check. The turn loop only needs to know that the check started (it ignores the
 /// answer); the check itself runs in the app for up to 30 s. So the call is not sent while the loop runs: the engine
 /// reply names the check (`checks`), the app starts it, and reports its end with `runtime:turns.finishCheckDone`.
@@ -118,11 +120,12 @@ impl HostTurnPorts {
     fn host(&mut self, name: &str, args: Vec<Value>) -> PortResult {
         self.host_calls += 1;
         self.link
-            .call_blocking(
-                &self.handle,
-                HostCall { scope: self.scope, ctx: self.ctx.clone(), name: name.to_string(), args },
-            )
+            .call_blocking(&self.handle, self.host_call(name, args))
             .map_err(|e| PortError(e.message()))
+    }
+
+    fn host_call(&self, name: &str, args: Vec<Value>) -> HostCall {
+        HostCall { scope: self.scope, ctx: self.ctx.clone(), name: name.to_string(), args }
     }
 
     /// End of the engine request: send the queued effects in order when `keep`, drop them otherwise.
@@ -149,18 +152,27 @@ impl HostTurnPorts {
     }
 }
 
-impl TurnPorts for HostTurnPorts {
-    fn call(&mut self, name: &str, args: &[Value]) -> PortResult {
+impl Drop for HostTurnPorts {
+    fn drop(&mut self) {
+        if let Some(ctx) = &self.ctx {
+            self.link.request_ended(self.scope, ctx);
+        }
+    }
+}
+
+impl HostTurnPorts {
+    /// The answer of a port that needs no host call.
+    fn own(&mut self, name: &str, args: &[Value]) -> Option<PortResult> {
         if let Some(answer) = self.native.call(name, args) {
-            return answer;
+            return Some(answer);
         }
         if let (Some(timers), Some(op)) = (&self.timers, name.strip_prefix("timers.")) {
-            return timers.port(&self.handle, op, args);
+            return Some(timers.port(&self.handle, op, args));
         }
         if self.hold_checks && name == CHECK_FINISH {
             let arg = |i: usize| args.get(i).cloned().unwrap_or(Value::Null);
             self.started_checks.push(StartedCheck { agent_id: arg(0), input: arg(1), turn_id: None });
-            return Ok(Value::Null);
+            return Some(Ok(Value::Null));
         }
         if self.hold_checks && name == CHECK_STOPPED_POLL {
             // The first abort poll of a check that started just now names its turn (`hooks.turnStopped(agentId,
@@ -172,15 +184,36 @@ impl TurnPorts for HostTurnPorts {
             }
         }
         if self.defer && DEFERRED_TURN_PORTS.contains(&name) {
-            self.deferred.push(HostCall {
-                scope: self.scope,
-                ctx: self.ctx.clone(),
-                name: name.to_string(),
-                args: args.to_vec(),
-            });
-            return Ok(Value::Null);
+            self.deferred.push(self.host_call(name, args.to_vec()));
+            return Some(Ok(Value::Null));
         }
-        self.host(name, args.to_vec())
+        None
+    }
+}
+
+impl TurnPorts for HostTurnPorts {
+    fn call(&mut self, name: &str, args: &[Value]) -> PortResult {
+        match self.own(name, args) {
+            Some(answer) => answer,
+            None => self.host(name, args.to_vec()),
+        }
+    }
+
+    fn call_waiting(&mut self, name: &str, args: &[Value], on_wait: &mut dyn FnMut()) -> PortResult {
+        if let Some(answer) = self.own(name, args) {
+            return answer;
+        }
+        self.host_calls += 1;
+        self.link
+            .call_waiting(&self.handle, self.host_call(name, args.to_vec()), on_wait)
+            .map_err(|e| PortError(e.message()))
+    }
+
+    fn call_forked(&mut self, name: &str, args: &[Value]) {
+        if self.own(name, args).is_none() {
+            self.host_calls += 1;
+            self.link.call_forked(&self.handle, self.host_call(name, args.to_vec()));
+        }
     }
 
     fn put_snapshot(&mut self, agent_id: &str, thread_id: &str, snapshot: &Value) {
@@ -197,6 +230,23 @@ impl TurnPorts for HostTurnPorts {
             Ok(_) => None,
             Err(PortError(message)) => {
                 self.quiet_failures.push(format!("{CURRENT_SNAPSHOT}: {message}"));
+                None
+            }
+        }
+    }
+
+    fn append_text(&mut self, agent_id: &str, thread_id: &str, piece: &TextPiece<'_>) -> Option<StreamedMessage> {
+        let part = json!({
+            "messageId": piece.message_id, "text": piece.text, "reasoning": piece.reasoning, "newPart": piece.new_part,
+        });
+        match self.host(APPEND_TEXT, vec![json!(agent_id), json!(thread_id), part]) {
+            Ok(message) if message.is_object() => Some(StreamedMessage {
+                commentary: message["commentary"] == json!(true),
+                created_at: message["createdAt"].clone(),
+            }),
+            Ok(_) => None,
+            Err(PortError(message)) => {
+                self.quiet_failures.push(format!("{APPEND_TEXT}: {message}"));
                 None
             }
         }

@@ -350,7 +350,7 @@ interface StoredCustomAgent {
   args: string[];
   envNames: string[];
   usagePrompt: string | null;
-  secret?: string | null;
+  secret?: string | null | undefined;
 }
 
 /** What `CustomAgentStore` keeps in memory: the file entries with their secret values (null when unreadable). */

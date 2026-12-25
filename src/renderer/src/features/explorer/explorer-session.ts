@@ -344,6 +344,7 @@ function createSession(serverId: string, scope: ExplorerScope, port: ExplorerPor
 
   function onWindowFocus(): void {
     const now = Date.now();
+    if (state.status === "error") void loadRoots();
     if (state.status !== "ready" || now - lastFocusRefresh < FOCUS_REFRESH_MS) return;
     lastFocusRefresh = now;
     handleChange({ serverId, scope, directories: [], files: [], roots: false, git: true, overflow: true });

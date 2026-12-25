@@ -15,6 +15,7 @@
 //! - [`history`]: `clearContext`, `deleteHistory`, `compactTargets`, `compactionBlocked` and the `members` that
 //!   `AgentService.clearChannelContext` / `deleteChannelHistory` give them.
 //! - [`images`]: `ChannelImages` and `setImage`.
+//! - [`packet`] and [`summaries`]: `ChannelHistory`, the text that an agent gets, and the summaries of a long chat.
 //! - [`renderer`]: the renderer channels (`agent:channels:read`, `agent:channels:delete-message`).
 //!
 //! The read-only seams of `ChannelService` that other parts call are here: [`owns_waiting_work`], [`queue_hold`],
@@ -55,10 +56,12 @@ pub mod invites;
 pub mod people;
 pub mod recover;
 pub mod renderer;
+pub mod returns;
 pub mod routing;
 pub mod service;
 pub mod steer;
 pub mod store;
+pub mod summaries;
 pub mod visiting;
 pub mod visiting_home;
 pub mod withdraw;
@@ -70,6 +73,7 @@ pub const METHODS: &[&str] = renderer::METHODS;
 
 pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
     install_folder_hook(host);
+    host.compaction().on_compacted(Arc::new(delivery::context_compacted));
     renderer::register(registry, host);
 }
 
@@ -98,6 +102,9 @@ pub struct Channels {
     pub commands: commands::CommandState,
     /// The task dispatch (`wake`, the pumps).
     pub dispatch: dispatch::DispatchState,
+    /// The packets of the deliveries, and what each session has.
+    pub deliveries: delivery::DeliveryState,
+    pub summaries: summaries::SummaryState,
     /// The people of group chats who type now.
     pub typing: people::TypingState,
     pub invites: invites::InviteState,
@@ -107,6 +114,7 @@ pub struct Channels {
     pub visiting_home: visiting_home::HomeState,
     /// The messages of group chats that wait for the check of [`decide`].
     pub decide: decide::DecideState,
+    pub returns: returns::ReturnState,
     /// The hooks a test installed ([`set_hooks`]); none: [`hooks::ServiceHooks`].
     hooks: Mutex<Option<Arc<dyn hooks::ChannelHooks>>>,
 }

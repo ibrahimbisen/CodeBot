@@ -131,11 +131,11 @@ function AwaitingReplyList(props: AwaitingReplyListProps) {
           summary={
             ended()
               ? t("chat.awaiting.endedSummary", { done: done(), failed: failed() })
-              : t("chat.awaiting.summary", { done: done(), total: total() })
+              : t("chat.awaiting.summary", { done: done(), count: total() })
           }
           count={
             ended()
-              ? t("chat.awaiting.endedCount", { done: done(), failed: failed() })
+              ? t("chat.awaiting.endedCount", { done: done(), total: total(), failed: failed() })
               : t("chat.awaiting.count", { done: done(), total: total() })
           }
           mark={ended() ? "failed" : undefined}

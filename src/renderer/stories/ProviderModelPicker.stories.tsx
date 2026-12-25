@@ -269,6 +269,18 @@ export const CustomTabUnlisted: Story = {
   },
 };
 
+export const CustomTabNeedsDownload: Story = {
+  args: {
+    ...CustomTabWithModels.args,
+    agentStatus: {
+      ...STORY_AGENT_STATUS,
+      providers: [{ ...openCodeStatus.providers[0], state: "not-installed", version: null }],
+    },
+    runtimeStatuses: { opencode: { phase: "not-downloaded", progress: null, message: null, version: null } },
+    onDownloadProvider: fn(),
+  },
+};
+
 export const OpenCodeTabExcludesCustom: Story = {
   args: {
     ...CustomTabWithModels.args,

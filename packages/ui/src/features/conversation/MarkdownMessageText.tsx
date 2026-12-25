@@ -10,6 +10,7 @@ import {
 import { chatPreviewKind } from "@codebot/contracts/chat-preview";
 import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
 import { markdownImageName } from "@codebot/contracts/markdown-preview-text";
+import { spacedFileLinkToken } from "@codebot/contracts/spaced-file-link";
 import { Button, Checkbox } from "@codebot/ui";
 import { Dynamic } from "@solidjs/web";
 import { Marked, type Token, type Tokens, type TokensList } from "marked";
@@ -93,6 +94,7 @@ const markdown = new Marked({
       const heading = this.rules.block.lheading.exec(source);
       return heading && chatMathBlockInterrupts(source, heading[0].length) ? undefined : false;
     },
+    link: spacedFileLinkToken,
   },
   extensions: [
     {

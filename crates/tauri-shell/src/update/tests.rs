@@ -404,6 +404,14 @@ async fn without_a_backend_or_a_feed_the_status_is_unsupported() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_restart_does_not_wait_for_agents_that_do_not_answer() {
+    let asked = tokio::time::Instant::now();
+    assert!(answered_work(std::future::pending()).await.is_empty());
+    assert!(asked.elapsed() < WORK_ANSWER_LIMIT * 2);
+    assert_eq!(answered_work(async { vec!["agent-turn".to_owned()] }).await, ["agent-turn"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_first_check_runs_after_12_seconds_then_every_hour() {
     let rig = rig(manual());
     rig.updates.start(true);
@@ -639,7 +647,7 @@ async fn other_sessions_and_bad_locations_refuse_the_install() {
         install_location_problem("linux", None, Some(&dir.path().join("gone.AppImage"))),
         Some(LocationProblem::AppImageMissing)
     );
-    let image = dir.path().join("OpenBot.AppImage");
+    let image = dir.path().join("CodeBot.AppImage");
     std::fs::write(&image, "").unwrap();
     assert_eq!(install_location_problem("linux", None, Some(&image)), None);
     assert_eq!(install_location_problem("win32", None, Some(&dir.path().join("gone"))), None);
@@ -649,15 +657,42 @@ async fn other_sessions_and_bad_locations_refuse_the_install() {
 fn siblings_are_the_other_processes_of_this_executable() {
     let exe = "/Applications/OpenBot Code.app/Contents/MacOS/OpenBot Code";
     let output = format!(
-        "  1 0 /sbin/launchd\n  42 501 {exe}\n  43 502 {exe} --hidden\n  44 501 {exe}\n 45 501 {exe} Helper\nbad line\n"
+        "  1 0 0 /sbin/launchd\n  42 1 501 {exe}\n  43 1 502 {exe} --hidden\n  44 1 501 {exe}\n 45 1 501 {exe} Helper\nbad line\n"
     );
     assert_eq!(
-        parse_siblings(&output, exe, 44, &[]),
+        parse_siblings(&output, exe, 44),
         [Sibling { pid: 42, uid: 501 }, Sibling { pid: 43, uid: 502 }, Sibling { pid: 45, uid: 501 }]
     );
-    // The local server children run the same program and do not count (`excludedPids`).
-    assert_eq!(parse_siblings(&output, exe, 44, &[43, 45]), [Sibling { pid: 42, uid: 501 }]);
-    assert!(parse_siblings(&output, " ", 1, &[]).is_empty());
+    assert!(parse_siblings(&output, " ", 1).is_empty());
+}
+
+#[test]
+fn a_server_on_this_computer_does_not_stop_an_update() {
+    let exe = "/Applications/CodeBot.app/Contents/MacOS/codebot-tauri-shell";
+    let processes = format!(
+        "    1     0     0 /sbin/launchd\n   44     1   501 {exe}\n  108    44   501 {exe}\n  109   108   501 {exe}\n  110    44   501 /bin/zsh\n"
+    );
+    assert_eq!(parse_siblings(&processes, exe, 44), []);
+    let other = format!("{processes}  200     1   502 {exe}\n  201   200   502 {exe}\n");
+    assert_eq!(
+        parse_siblings(&other, exe, 44),
+        [Sibling { pid: 200, uid: 502 }, Sibling { pid: 201, uid: 502 }]
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_child_of_this_process_is_not_another_copy_of_the_app() {
+    let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let output = std::process::Command::new("/bin/ps").args(["-ax", "-o", "pid=,ppid=,uid=,comm="]).output().unwrap();
+    let output = String::from_utf8_lossy(&output.stdout).into_owned();
+    let program = "/bin/sleep";
+    let others = parse_siblings(&output, program, std::process::id());
+    let seen_by_another = parse_siblings(&output, program, 1_000_000);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!others.iter().any(|sibling| sibling.pid == child.id()));
+    assert!(seen_by_another.iter().any(|sibling| sibling.pid == child.id()));
 }
 
 #[tokio::test(start_paused = true)]
@@ -779,6 +814,100 @@ async fn auto_install_waits_a_random_spread_and_a_cancel_declines_the_version() 
     rig.host.work(&[]);
     tokio::time::sleep(Duration::from_secs(60 * 60)).await;
     assert_eq!(rig.fake.state().install_calls, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_required_update_is_downloaded_and_installed_when_no_work_runs() {
+    let rig = rig(manual());
+    *rig.host.random.lock().unwrap() = 0.9;
+    rig.host.work(&["agent:a"]);
+    rig.updates.start(true);
+    rig.fake.found(Some("1.1.0"));
+    rig.updates.set_required_version(Some("1.0.5".into()));
+    assert_eq!(serde_json::to_value(rig.updates.status()).unwrap()["requiredVersion"], json!("1.0.5"));
+    assert_eq!(rig.host.statuses.lock().unwrap()[0].required_version.as_deref(), Some("1.0.5"));
+    wait_until("waiting", || {
+        rig.updates.status().scheduled_restart.is_some_and(|restart| restart.waiting_for == ["agent:a"])
+    })
+    .await;
+    assert_eq!(rig.fake.state().download_calls, 1);
+    assert_eq!(rig.fake.state().install_calls, 0);
+    rig.host.work(&[]);
+    wait_until("installed", || rig.fake.state().install_calls == 1).await;
+    assert_eq!(rig.updates.status().required_version.as_deref(), Some("1.0.5"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_update_that_is_no_longer_required_waits_for_the_person_again() {
+    let rig = rig(manual());
+    rig.host.work(&["agent:a"]);
+    ready(&rig, "1.1.0").await;
+    assert!(rig.updates.status().scheduled_restart.is_none());
+    rig.updates.set_required_version(Some("1.0.5".into()));
+    wait_until("scheduled", || rig.updates.status().scheduled_restart.is_some()).await;
+    rig.updates.set_required_version(None);
+    let status = rig.updates.status();
+    assert!(status.scheduled_restart.is_none());
+    assert!(serde_json::to_value(&status).unwrap().get("requiredVersion").is_none());
+    rig.host.work(&[]);
+    tokio::time::sleep(Duration::from_secs(60 * 60)).await;
+    assert_eq!((rig.updates.status().phase, rig.fake.state().install_calls), (Phase::Ready, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_required_version_without_an_update_server_only_shows() {
+    let rig = rig(manual());
+    rig.updates.start(false);
+    rig.updates.set_required_version(Some("1.0.5".into()));
+    settle().await;
+    let status = rig.updates.status();
+    assert_eq!((status.phase, status.required_version.as_deref()), (Phase::Unsupported, Some("1.0.5")));
+    assert_eq!(rig.fake.state().check_calls, 0);
+}
+
+/// Answers one request after the other; returns the folder's address and the requested paths.
+fn minimum_version_server(answers: Vec<(&'static str, &'static str)>) -> (String, Arc<Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let folder = format!("http://127.0.0.1:{}/codebot/?key=1", listener.local_addr().unwrap().port());
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let paths = Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for (status, body) in answers {
+            let Ok((mut stream, _)) = listener.accept() else { return };
+            let mut request = [0u8; 4096];
+            let read = stream.read(&mut request).unwrap_or(0);
+            let line = String::from_utf8_lossy(&request[..read]).lines().next().unwrap_or("").to_owned();
+            paths.lock().unwrap().push(line.split(' ').nth(1).unwrap_or("").to_owned());
+            let length = body.len();
+            let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
+        }
+    });
+    (folder, asked)
+}
+
+#[tokio::test]
+async fn the_minimum_version_of_the_update_server_is_followed() {
+    use crate::features::{required_update, update_feed::UpdateFeed};
+    let rig = rig(manual());
+    let (folder, asked) = minimum_version_server(vec![
+        ("404 Not Found", "no"),
+        ("200 OK", r#"{ "desktop": "1.0.0", "host": "2.0.0" }"#),
+        ("200 OK", r#"{ "desktop": "1.0.1" }"#),
+        ("503 Service Unavailable", "later"),
+        ("200 OK", r#"{ "desktop": "1.2.0" }"#),
+        ("200 OK", "<html>not that file</html>"),
+        ("200 OK", r#"{ "desktop": "1.0.1" }"#),
+    ]);
+    let feed = UpdateFeed::load(rig.dir.path().join("feed.json"), Some(folder), None);
+    for expected in [None, None, Some("1.0.1"), Some("1.0.1"), Some("1.2.0"), None, Some("1.0.1")] {
+        required_update::check(&feed, &rig.updates).await;
+        assert_eq!(rig.updates.status().required_version.as_deref(), expected);
+    }
+    assert_eq!(asked.lock().unwrap().as_slice(), ["/codebot/codebot-minimum-version.json?key=1"; 7]);
+    let without_server = UpdateFeed::load(rig.dir.path().join("feed.json"), None, None);
+    required_update::check(&without_server, &rig.updates).await;
+    assert_eq!(rig.updates.status().required_version, None);
 }
 
 #[tokio::test(start_paused = true)]
@@ -922,7 +1051,7 @@ fn the_updater_is_on_in_a_packaged_app_with_a_key() {
 
 #[test]
 fn a_nix_store_install_is_updated_by_nix() {
-    assert_eq!(unsupported_message(Path::new("/nix/store/abc-openbot/bin/openbot")), text::MANAGED_BY_NIX);
+    assert_eq!(unsupported_message(Path::new("/nix/store/abc-codebot/bin/codebot")), text::MANAGED_BY_NIX);
     assert_eq!(unsupported_message(Path::new("/Applications/OpenBot Code.app")), text::UNSUPPORTED);
 }
 

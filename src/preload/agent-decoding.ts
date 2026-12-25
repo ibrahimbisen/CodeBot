@@ -18,6 +18,7 @@ import {
   type HostDefaultProvider,
   type HostProviderAccounts,
   isAccountUsage,
+  isAgentCheckerList,
   isAgentGoalOrNull,
   isAgentHostSettings,
   isAgentMemory,
@@ -28,6 +29,8 @@ import {
   isAgentRuntimeSnapshot,
   isAgentSessionSettings,
   isAgentStatus,
+  isChatRewindState,
+  isChatRewindUndo,
   isClientAgentModelOption,
   isClientAgentSummary,
   isGitTextDraft,
@@ -35,6 +38,7 @@ import {
   isProviderAccountId,
   isProviderAccountPool,
   isProviderAccountStatus,
+  isProviderAccountUse,
   isRoutine,
   isRoutineCalendar,
   isRoutineFeed,
@@ -164,13 +168,23 @@ export function decodeHostProviderAccountsFromMain(value: unknown): HostProvider
       throw invalid();
     return { agentId: row.agentId, accountId: row.accountId };
   });
-  if (value.pools === undefined) return { providers, agents };
+  const uses =
+    value.uses === undefined
+      ? {}
+      : {
+          uses: (Array.isArray(value.uses) ? value.uses : [null]).map((row: unknown) => {
+            if (!isDynamicRecord(row) || !isAgentProvider(row.provider) || !isProviderAccountUse(row.use))
+              throw invalid();
+            return { provider: row.provider, use: row.use };
+          }),
+        };
+  if (value.pools === undefined) return { providers, agents, ...uses };
   if (!Array.isArray(value.pools)) throw invalid();
   const pools = value.pools.map((row: unknown) => {
     if (!isDynamicRecord(row) || !isAgentProvider(row.provider) || !isProviderAccountPool(row.pool)) throw invalid();
-    return { provider: row.provider, pool: { leftOut: row.pool.leftOut, inUse: row.pool.inUse } };
+    return { provider: row.provider, pool: row.pool };
   });
-  return { providers, pools, agents };
+  return { providers, pools, agents, ...uses };
 }
 
 export function decodeAgentModels(value: unknown): ClientAgentModelOption[] {
@@ -267,6 +281,9 @@ export function decodeAgentNotificationLevelsFromMain(value: unknown): AgentNoti
   return value;
 }
 export const decodeGitTextDraft = guardedDecoder(isGitTextDraft, "git text draft");
+export const decodeChatRewindState = guardedDecoder(isChatRewindState, "chat rewind state");
+export const decodeChatRewindUndo = guardedDecoder(isChatRewindUndo, "chat rewind");
+export const decodeAgentCheckerList = guardedDecoder(isAgentCheckerList, "agent checker list");
 export const decodeAgentGoal = guardedDecoder(isAgentGoalOrNull, "agent goal");
 
 export const decodeSubagentTranscript = guardedDecoder(isSubagentTranscript, "subagent transcript");

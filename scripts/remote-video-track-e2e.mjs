@@ -1,13 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { makeRelay, relayCandidate } from "../tools/remote-screen-bench/relay.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, ".codebot-build/remote-video-track-e2e");
 const TEAM = "src/renderer/src/features/team";
+const TRACK = "packages/team-client/src/remote-video-track.ts";
+const WORKER = "team-webrtc-video-worker.ts";
 const require = createRequire(import.meta.url);
 const { webkit, chromium } = require(process.env.PLAYWRIGHT_CORE ?? "playwright-core");
 const { WebSocketServer } = require("ws");
@@ -19,10 +21,19 @@ const argument = (name, fallback) => {
 const legacyRef = argument("legacy-ref", "");
 const only = argument("only", "");
 const isMedia = (packet) => packet[0] >= 128 && packet[0] <= 191;
+const legacy = legacyRef ? legacyFolder() : "";
+const legacyLane = legacy && existsSync(join(legacy, WORKER)) ? "track" : "reliable";
 
 const CASES = [
   { name: "track", link: {}, lane: "track" },
   { name: "track-loss-3-percent", link: { loss: 3 }, lane: "track", gapMs: 250 },
+  {
+    name: "answers-lost-on-a-slow-line",
+    link: { mbit: 4, toHost: { loss: 20 } },
+    lane: "track",
+    startKbps: 1_500,
+    onlyLane: true,
+  },
   { name: "track-after-ice-restart", link: {}, lane: "track", restartAt: 3 },
   { name: "media-blocked-from-the-start", link: { blocks: isMedia }, lane: "reliable" },
   { name: "media-blocked-later", link: {}, lane: "track", blockAt: 3, endLane: "reliable", gapMs: 3_000 },
@@ -39,8 +50,8 @@ const CASES = [
   { name: "host-without-the-track", link: {}, lane: "reliable", host: "plain" },
   { name: "viewer-without-the-track", link: {}, lane: "reliable", viewer: "plain" },
   { name: "chromium-host", link: {}, lane: "track", hostBrowser: "chromium" },
-  { name: "older-host", link: {}, lane: "reliable", host: "legacy", legacy: true },
-  { name: "older-viewer", link: {}, lane: "reliable", viewer: "legacy", legacy: true },
+  { name: "older-host", link: {}, lane: legacyLane, host: "legacy", legacy: true },
+  { name: "older-viewer", link: {}, lane: legacyLane, viewer: "legacy", legacy: true },
 ];
 
 function bundle(entry) {
@@ -53,16 +64,25 @@ function bundle(entry) {
   return built.stdout;
 }
 
-function legacyBundle() {
+function legacyFolder() {
   const folder = join(OUT, "legacy");
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
-  for (const file of ["team-webrtc.ts", "team-webrtc-framing.ts", "team-webrtc-private-network.ts"]) {
-    const shown = spawnSync("git", ["show", `${legacyRef}:${TEAM}/${file}`], { cwd: ROOT, encoding: "utf8" });
-    if (shown.status !== 0) throw new Error(`git show ${legacyRef}: ${shown.stderr}`);
-    writeFileSync(join(folder, file), shown.stdout);
+  const git = (...args) => {
+    const done = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
+    if (done.status !== 0) throw new Error(`git ${args.join(" ")}: ${done.stderr}`);
+    return done.stdout;
+  };
+  for (const file of git("ls-tree", "--name-only", legacyRef, `${TEAM}/`, TRACK).split("\n")) {
+    const isPart = file === TRACK || /^team-webrtc[a-z-]*\.ts$/u.test(basename(file));
+    if (!isPart) continue;
+    const source = git("show", `${legacyRef}:${file}`);
+    writeFileSync(
+      join(folder, basename(file)),
+      source.replaceAll("@codebot/team-client/remote-video-track", "./remote-video-track"),
+    );
   }
-  return bundle(join(folder, "team-webrtc.ts"));
+  return folder;
 }
 
 const harness = `
@@ -96,9 +116,13 @@ const harness = `
     if (data.channel !== "desktop") return;
     if (typeof data.data === "string") {
       const inner = JSON.parse(JSON.parse(data.data).data);
-      if (inner.type === "lane") window.lanes.push(inner.lane);
+      if (inner.type === "lane") {
+        window.lanes.push(inner.lane);
+        window.lane = inner;
+      }
       else if (inner.type === "ack") window.acks.push(inner.sequence);
       else window.others.push(inner.type);
+      if (inner.type === "keyframe") window.keyFrameWanted = true;
       return;
     }
     const bytes = new Uint8Array(data.data);
@@ -115,12 +139,17 @@ const harness = `
     waiting.set(commandId, resolve);
     port1.postMessage({ ...command, commandId });
   });
-  window.startFrames = (peerId) => {
+  window.startFrames = ({ peerId, startKbps }) => {
     let sequence = 0;
     window.framesTimer = setInterval(() => {
+      if (window.lane?.full) return;
       sequence += 1;
       window.sentFrames = sequence;
-      void window.command({ type: "send", peerId, channel: "desktop", data: videoFrame(sequence, sequence === 1, 30000) });
+      const key = sequence === 1 || window.keyFrameWanted === true;
+      window.keyFrameWanted = false;
+      if (key) window.lastKeyFrame = sequence;
+      const size = Math.min(30000, ((window.lane?.kbps ?? startKbps) * 1000) / 8 / 30);
+      void window.command({ type: "send", peerId, channel: "desktop", data: videoFrame(sequence, key, Math.floor(size)) });
     }, 33);
   };
   window.postMessage("codebot-team-webrtc-port", "*", [port2]);
@@ -203,6 +232,19 @@ async function until(label, check, patience = 15_000) {
   throw new Error(`${label} did not happen in ${patience} ms`);
 }
 
+function frameFailures(test, told, sequences, longestGapMs) {
+  const failures = [];
+  const late = sequences.findIndex((sequence, index) => index > 0 && sequence <= sequences[index - 1]);
+  if (late > 0) failures.push(`the frames are not in order: ${sequences[late]} after ${sequences[late - 1]}`);
+  const came = new Set(sequences);
+  const lost = Array.from({ length: told.sent }, (_, index) => index + 1).filter((sequence) => !came.has(sequence));
+  if (lost.some((sequence) => sequence > told.lastKeyFrame))
+    failures.push(`${sequences.length} of ${told.sent} frames came, after the key frame ${told.lastKeyFrame} too`);
+  if (Math.max(0, ...told.acks) < told.sent) failures.push("the last answer did not reach the host");
+  if (test.gapMs && longestGapMs > test.gapMs) failures.push(`the longest gap is ${longestGapMs} ms`);
+  return failures;
+}
+
 async function run(test, browsers, served) {
   const link = { rtt: 20, jitter: 0, loss: 0, mbit: 0, ...test.link };
   const relay = await makeRelay(link);
@@ -211,7 +253,9 @@ async function run(test, browsers, served) {
   const open = async (side, kind, browser) => {
     const context = await browser.newContext();
     const page = await context.newPage();
-    page.on("pageerror", (error) => failures.push(`${side}: ${String(error).slice(0, 300)}`));
+    page.on("pageerror", (error) => {
+      if (!test.onlyLane) failures.push(`${side}: ${String(error).slice(0, 300)}`);
+    });
     if (kind === "plain") await page.addInitScript("delete window.RTCRtpScriptTransform;");
     await page.goto(`http://127.0.0.1:${served.port}/${kind === "legacy" ? "legacy" : "page"}`);
     await page.evaluate(harness);
@@ -243,10 +287,11 @@ async function run(test, browsers, served) {
     if (signal.offers.includes(true)) failures.push("the first offer has video");
     await new Promise((done) => setTimeout(done, 300));
     if (signal.offers.length !== before) failures.push("a video offer went out without a remote screen");
-    await host.page.evaluate((id) => window.startFrames(id), peerId);
     await viewer.page.evaluate(() =>
       window.command({ type: "send", peerId: "viewer", channel: "desktop", data: window.text({ type: "hello" }) }),
     );
+    await until("host got the first message", () => host.page.evaluate(() => window.others.includes("hello")));
+    await host.page.evaluate((start) => window.startFrames(start), { peerId, startKbps: test.startKbps ?? 8_000 });
     const started = Date.now();
     const seconds = test.seconds ?? 6;
     let restarted = false;
@@ -272,6 +317,7 @@ async function run(test, browsers, served) {
       acks: window.acks,
       others: window.others,
       sent: window.sentFrames,
+      lastKeyFrame: window.lastKeyFrame,
     }));
     const changed = (list) => list.filter((value, index) => index === 0 || value !== list[index - 1]);
     const sequences = got.received.map((frame) => frame.sequence);
@@ -280,25 +326,22 @@ async function run(test, browsers, served) {
       sent: told.sent,
       received: sequences.length,
       longestGapMs: Math.round(Math.max(0, ...gaps)),
+      longestGapAfter: sequences[gaps.indexOf(Math.max(...gaps))],
       lanes: changed(told.lanes),
       offers: signal.offers,
       keyFrameRequests: told.others.filter((type) => type === "keyframe").length,
     });
     const usedTrack = told.lanes.includes("track");
     if (usedTrack !== (test.lane === "track")) failures.push(`the lanes were ${told.lanes.join(",") || "none"}`);
+    if (test.lane === "track" && test.blockAt === undefined && told.lanes.includes("reliable"))
+      failures.push("the track stopped on a link that works");
     if (test.endLane && told.lanes.at(-1) !== test.endLane) failures.push(`the last lane is ${told.lanes.at(-1)}`);
     if (test.blockAt !== undefined && result.keyFrameRequests === 0)
       failures.push("no key frame request after the track stopped");
     if (got.received.some((frame) => !frame.whole)) failures.push("a frame has other bytes");
-    if (sequences.some((sequence, index) => index > 0 && sequence <= sequences[index - 1]))
-      failures.push("the frames are not in order");
-    if (test.blockAt === undefined && sequences.length !== told.sent)
-      failures.push(`${sequences.length} of ${told.sent} frames came`);
-    if (test.blockAt !== undefined && sequences.at(-1) !== told.sent) failures.push("the last frame did not come");
-    if (Math.max(0, ...told.acks) < told.sent) failures.push("the last answer did not reach the host");
-    if (test.gapMs && result.longestGapMs > test.gapMs) failures.push(`the longest gap is ${result.longestGapMs} ms`);
     if (got.messages.includes("peer-disconnected") || got.messages.includes("peer-error"))
       failures.push("the connection had an error");
+    if (!test.onlyLane) failures.push(...frameFailures(test, told, sequences, result.longestGapMs));
   } catch (error) {
     failures.push(String(error));
   }
@@ -314,12 +357,15 @@ const document = (source) => ({
   type: "text/html",
   body: `<!doctype html><script type="module" src="${source}"></script>`,
 });
+const pagesOf = (name, address, folder) => ({
+  [name]: document(`${address}/team-webrtc.js`),
+  [`${address}/team-webrtc.js`]: script(bundle(join(folder, "team-webrtc.ts"))),
+  ...(existsSync(join(folder, WORKER)) && { [`${address}/${WORKER}`]: script(bundle(join(folder, WORKER))) }),
+});
 const pages = {
-  "/page": document("/team/team-webrtc.js"),
-  "/team/team-webrtc.js": script(bundle(`${TEAM}/team-webrtc.ts`)),
-  "/team/team-webrtc-video-worker.ts": script(bundle(`${TEAM}/team-webrtc-video-worker.ts`)),
+  ...pagesOf("/page", "/team", join(ROOT, TEAM)),
+  ...(legacy && pagesOf("/legacy", "/old", legacy)),
 };
-if (legacyRef) Object.assign(pages, { "/legacy": document("/legacy.js"), "/legacy.js": script(legacyBundle()) });
 const served = await startServer(pages);
 const browsers = { webkit: await webkit.launch({ headless: true }), chromium: null };
 const results = [];

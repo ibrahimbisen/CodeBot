@@ -293,11 +293,19 @@ impl GuestGate {
     async fn agent_picture(&self, request: &RouteRequest<'_>, channel: &Value, caller: &Caller, since: i64, may_ask: bool) -> Result<RouteAnswer, HttpError> {
         let none = || HttpError::new(404, text("error.team.avatarNotFound"));
         let id = path_identifier(agent_of_picture(request.path).unwrap_or_default(), "agentId")?;
-        if !self.known_agents(channel, caller, since, may_ask).await.contains(&id) {
+        // The agents that people of this chat brought are part of what a guest sees here.
+        let visiting = id.starts_with("visiting:");
+        if !visiting && !self.known_agents(channel, caller, since, may_ask).await.contains(&id) {
             return Err(none());
         }
         let wanted = request.query.iter().find(|(key, _)| key == "v").map(|(_, value)| value.as_str());
-        let file = self.chats.resolve_avatar(id).await.ok_or_else(none)?;
+        let file = if visiting {
+            let asked = json!({ "agentId": id, "channelId": self.channel_id });
+            Some(self.chats.channels("visiting-picture", asked, caller).await.map_err(http)?).filter(Value::is_object)
+        } else {
+            self.chats.resolve_avatar(id).await
+        };
+        let file = file.ok_or_else(none)?;
         if file.get("version").and_then(Value::as_str) != wanted {
             return Err(none());
         }
@@ -957,7 +965,7 @@ mod tests {
     async fn a_guest_gets_the_names_of_the_agents_of_the_chat_only_when_the_owner_allows_it() {
         let gate = GuestGate::new("c", Arc::new(OneList), Arc::new(Closed));
         let channel = json!({ "id": "c", "name": "Trip", "members": [{ "agentId": "planner" }] });
-        let guest = Caller { id: "g".into(), name: None, sender: None, role: TeamRole::Member, from_chrome: false };
+        let guest = Caller { id: "g".into(), name: None, sender: None, role: TeamRole::Member, from_chrome: false, other_device: false };
         let off = gate.view(&channel, &guest, 2, false).await;
         assert_eq!((&off["agents"], &off["looks"]), (&json!([]), &json!([])), "nothing of an agent that the guest cannot see");
         let look = json!({ "id": "planner", "avatarSeed": "plan:1", "avatarHue": 30, "avatarColor": "#aa3300", "avatarUrl": "codebot-avatar://agent/planner?v=1" });

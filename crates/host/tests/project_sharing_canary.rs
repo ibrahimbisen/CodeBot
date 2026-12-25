@@ -787,6 +787,7 @@ async fn the_browser_tabs_the_totals_the_webhooks_and_the_workflows_are_closed_f
         ("POST", "/v1/browser/sign-in/storage"),
         ("POST", "/v1/browser/permissions/answer"),
         ("POST", "/v1/browser/view/sessions"),
+        ("POST", "/v1/browser/view/files"),
         ("GET", "/v1/analytics"),
         ("POST", "/v1/analytics"),
         ("POST", "/v1/usage-credits/list"),
@@ -903,6 +904,18 @@ impl Peer {
             .send(Message::text(json!({ "type": "agent-event-scope", "includeConversations": true, "capabilities": capabilities }).to_string()))
             .expect("the socket task runs");
         peer
+    }
+
+    async fn quiet(&self) {
+        let mut seen = usize::MAX;
+        loop {
+            let count = self.frames.lock().unwrap().len();
+            if count == seen {
+                break;
+            }
+            seen = count;
+            tokio::time::sleep(SETTLE * 4).await;
+        }
     }
 
     fn text(&self) -> String {
@@ -1563,6 +1576,8 @@ mod diff_and_log {
             let (status, answer) = setup.raw("ben", "GET", &target, None, &setup.capabilities()).await;
             answers.push((format!("GET {target}"), status, answer));
         }
+        ben.quiet().await;
+        olga.quiet().await;
         let frames = ben.frames.lock().unwrap().clone();
         let owner = format!("{}\n{}", olga.text(), setup.raw("olga", "GET", "/v1/agents/g1/conversation", None, &setup.capabilities()).await.1);
         setup.api.stop().await.expect("stop");
@@ -1597,9 +1612,12 @@ mod diff_and_log {
             }
         }
         assert!(differ.is_empty(), "{} answers differ:\n{}", differ.len(), differ.join("\n"));
+        let colors = |frames: &[Value]| frames.iter().rfind(|frame| frame["type"] == "agent-colors-changed").cloned();
+        assert_eq!(colors(&a_frames), colors(&b_frames), "the colors of the agents differ");
         let normal = |frames: Vec<Value>| -> Vec<String> {
-            // The host sends these two on its own clock, one or two times: they say nothing about chats.
-            frames.into_iter().filter(|frame| frame["type"] != "team-presence" && frame["type"] != "chat-colors-changed").map(|mut frame| { plain(&mut frame); frame.to_string() }).collect()
+            // The host sends these on its own clock, one or two times: they say nothing about chats.
+            let own_clock = ["team-presence", "chat-colors-changed", "agent-colors-changed"];
+            frames.into_iter().filter(|frame| !own_clock.iter().any(|name| frame["type"] == *name)).map(|mut frame| { plain(&mut frame); frame.to_string() }).collect()
         };
         let (a_frames, b_frames) = (normal(a_frames), normal(b_frames));
         assert!(a_frames.len() > 3, "Ben got {} events", a_frames.len());

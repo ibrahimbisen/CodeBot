@@ -1,19 +1,21 @@
 import type { TeamPresenceMember } from "@codebot/contracts/ipc";
 import { unloadedHistory } from "@codebot/ui/features/conversation/ChatScrollRail";
+import type { DirectDraft } from "@codebot/ui/features/conversation/DirectConversation";
 import { useText } from "@codebot/ui/text";
-import { Loading } from "solid-js";
+import { Loading, untrack } from "solid-js";
 import { DirectConversation } from "../../lazy-views";
 import { usePlatform } from "../../platform";
 import { deviceSendShortcut } from "../../send-shortcut-preference";
 import { useServerScope } from "../servers/server-scope";
 import { useServers } from "../servers/servers-context";
 import { usePresence } from "../team/team-context";
+import { useConversationController } from "./conversation-controller-context";
 import { useDirectMessages } from "./direct-messages-context";
 
 export function WorkspaceDirectConversation(props: { member: TeamPresenceMember }) {
   const platform = usePlatform();
   const scope = useServerScope();
-  const { activeServerSupportsCapability } = useServers();
+  const { activeServerSupportsCapability, activeServerId } = useServers();
   const { currentTeamMember } = usePresence();
   const {
     directConversations,
@@ -30,6 +32,21 @@ export function WorkspaceDirectConversation(props: { member: TeamPresenceMember 
     setDirectTyping,
   } = useDirectMessages();
   const { t } = useText();
+  const { directDrafts, setDirectDrafts, directSending, setDirectSending } = useConversationController();
+  // This view is made again for each person, so the key is read once: a send that ends later writes to its own chat.
+  const draftKey = untrack(() => `${activeServerId()}\0${currentTeamMember()?.id ?? ""}\0${props.member.id}`);
+  const draft: DirectDraft = {
+    text: () => directDrafts()[draftKey] ?? "",
+    setText: (text) => setDirectDrafts((current) => ({ ...current, [draftKey]: text })),
+    sending: () => directSending().has(draftKey),
+    setSending: (sending) =>
+      setDirectSending((current) => {
+        const next = new Set(current);
+        if (sending) next.add(draftKey);
+        else next.delete(draftKey);
+        return next;
+      }),
+  };
 
   return (
     <Loading
@@ -42,6 +59,7 @@ export function WorkspaceDirectConversation(props: { member: TeamPresenceMember 
       }
     >
       <DirectConversation
+        draft={draft}
         connectionReady={scope.loaded()}
         member={props.member}
         currentMemberId={currentTeamMember()?.id ?? ""}

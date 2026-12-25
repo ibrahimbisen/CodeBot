@@ -5,11 +5,6 @@
 //! app), so the TS order of state changes and events holds. Method names keep the TS names in snake case.
 //!
 //! The sign-in flows (`CodexLoginFlow`, `CliLoginFlow`) are in [`sign_in`].
-//!
-//! Not here yet (each keeps the answer of a runtime without the part): the person accounts (`ProviderAccounts`: no
-//! `accounts` rows), the usage reads (`usage`, `#refreshUsage`),
-//! the Workspace only processes of locked agents (`#confined`), the restarts and CLI updates that wait for idle, and the
-//! model source of Codex (`modelSource`).
 mod usage;
 pub use usage::{OwnUsageReads, OwnUsageRequest, UsageScope, default_usage_model, normalize_account_usage};
 use super::catalog::{self, ModelCatalog};
@@ -23,6 +18,7 @@ use super::{BoxFuture, ClientFactory, DriverFactory, EmptyContext, IdleHooks, Pr
 use crate::host::AgentHost;
 use crate::ports::SharedClient;
 use crate::texts::{Param, text, text_with};
+use codebot_providers::acp_flavor::OPENCODE_INTERNAL_FAILURE;
 use codebot_runtime::agent_client::ClientEvent;
 use codebot_runtime::js_text::utf16_head;
 use codebot_runtime::redaction::redact_text;
@@ -43,6 +39,8 @@ const PROVIDER_IDLE_RELEASE: Duration = Duration::from_millis(10 * 60_000);
 const CODEX_IDLE_RELEASE: Duration = Duration::from_millis(30 * 60_000);
 const PROVIDER_UNASSIGNED_RELEASE: Duration = Duration::from_millis(60_000);
 const PROVIDER_IDLE_CHECK: Duration = Duration::from_millis(60_000);
+/// `PROVIDER_RESTART_POLL_MS`.
+const PROVIDER_RESTART_POLL: Duration = Duration::from_millis(1_000);
 const LAUNCH_START_CONCURRENCY: usize = 2;
 const SIGN_IN_FILE_POLL: Duration = Duration::from_millis(2_000);
 const SIGN_IN_RECHECK_DELAYS: [Duration; 3] =
@@ -123,7 +121,10 @@ impl From<CliError> for ProviderError {
 
 impl From<ClientFailure> for ProviderError {
     fn from(failure: ClientFailure) -> Self {
-        ProviderError::Client(failure)
+        match failure {
+            ClientFailure::SignIn(message) => ProviderError::SignIn(message),
+            other => ProviderError::Client(other),
+        }
     }
 }
 
@@ -275,6 +276,12 @@ struct State {
     provider_starts: HashMap<String, StartCompletion>,
     connection_commands: HashMap<String, StartCompletion>,
     replacing_cli: HashSet<String>,
+    /// `#restartsWhenIdle`: the providers whose restart waits for the end of their turns, with the timer of the next look.
+    idle_restarts: HashMap<String, Option<Timer>>,
+    /// `#restartsKeepingTurns` with `#restartWaitsSince`: the waiting restarts that do not hold new turns.
+    restarts_keeping_turns: HashMap<String, Instant>,
+    /// The start settings of a provider's process (its handle id), as [`catalog::read_source`] read them last.
+    start_settings: HashMap<String, (u64, String)>,
     /// `#removingCustomRuntime`.
     removing_custom_runtime: bool,
     released: OrderedSet,
@@ -441,38 +448,24 @@ fn sign_in_file_version(paths: &[String]) -> String {
         .join("|")
 }
 
-/// `driver.signInFiles?.()` for the drivers whose files the runtime can name.
+/// `driver.signInFiles?.()`: the files that a sign-in outside of the app changes.
 fn sign_in_files(provider: &str) -> Vec<String> {
-    match provider {
+    use super::confinement as folders;
+    let env = folders::Env(&[]);
+    let (folder, names): (String, &[&str]) = match provider {
+        "pi" => (folders::pi_agent_directory(&env), &["auth.json", "models.json"]),
         "codex" => {
-            let home = std::env::var("CODEX_HOME")
-                .ok()
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| {
-                    cli::home().join(".codex")
-                });
-            vec![home.join("auth.json").display().to_string()]
+            let home = std::env::var("CODEX_HOME").ok().map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
+            (home.unwrap_or_else(|| cli::home().join(".codex").display().to_string()), &["auth.json"])
         }
-        "devin" => {
-            let data = std::path::PathBuf::from(super::confinement::devin_data_directory(&super::confinement::Env(&[])));
-            vec![data.join("credentials.toml").display().to_string()]
-        }
-        "copilot" => {
-            let home = std::path::PathBuf::from(super::confinement::copilot_home(&super::confinement::Env(&[])));
-            vec![home.join("config.json").display().to_string()]
-        }
-        "mistral" => {
-            let home = std::path::PathBuf::from(super::confinement::mistral_home(&super::confinement::Env(&[])));
-            [".env", "config.toml"].iter().map(|name| home.join(name).display().to_string()).collect()
-        }
-        "hermes" => {
-            let home = std::path::PathBuf::from(super::confinement::hermes_home(&super::confinement::Env(&[])));
-            ["auth.json", ".env", "config.yaml"].iter().map(|name| home.join(name).display().to_string()).collect()
-        }
-        _ => Vec::new(),
-    }
+        "grok" => (folders::grok_home(&env), &["auth.json"]),
+        "devin" => (folders::devin_data_directory(&env), &["credentials.toml"]),
+        "copilot" => (folders::copilot_home(&env), &["config.json"]),
+        "mistral" => (folders::mistral_home(&env), &[".env", "config.toml"]),
+        "hermes" => (folders::hermes_home(&env), &["auth.json", ".env", "config.yaml"]),
+        _ => return Vec::new(),
+    };
+    names.iter().map(|name| std::path::Path::new(&folder).join(name).display().to_string()).collect()
 }
 
 /// The options of `#connect`.
@@ -516,6 +509,8 @@ pub trait CliLookup: Send + Sync {
 }
 
 mod accounts;
+mod cli_update;
+mod custom_usage;
 mod side_client;
 mod sign_in;
 mod sign_out;
@@ -573,6 +568,7 @@ pub struct ProviderRuntime {
     /// The kept usage readings (`usage.rs`) and the direct reads of OpenCode and Kimi.
     usage: Mutex<usage::UsageState>,
     own_reads: RwLock<Arc<dyn usage::OwnUsageReads>>,
+    custom_usage: custom_usage::CustomAgentUsage,
     /// The sign-ins that run now (`#codexLogin`, `#cliLogin`).
     sign_ins: sign_in::SignIns,
     accounts: accounts::Accounts,
@@ -598,6 +594,9 @@ impl ProviderRuntime {
                 provider_starts: HashMap::new(),
                 connection_commands: HashMap::new(),
                 replacing_cli: HashSet::new(),
+                idle_restarts: HashMap::new(),
+                restarts_keeping_turns: HashMap::new(),
+                start_settings: HashMap::new(),
                 removing_custom_runtime: false,
                 released: OrderedSet::default(),
                 environment_reload_pending: HashSet::new(),
@@ -639,7 +638,7 @@ impl ProviderRuntime {
             hooks: RwLock::new(Arc::new(IdleHooks)),
             context: RwLock::new(Arc::new(EmptyContext)),
             visibility: RwLock::new(Arc::new(super::AllModelsVisible)),
-            factory: RwLock::new(Arc::new(DriverFactory)),
+            factory: RwLock::new(Arc::new(DriverFactory::default())),
             cli_lookup: RwLock::new(Arc::new(SystemCli)),
             bind: RwLock::new(None),
             host: RwLock::new(Weak::new()),
@@ -658,6 +657,7 @@ impl ProviderRuntime {
             described: Mutex::new(Vec::new()),
             usage: Mutex::new(usage::UsageState::default()),
             own_reads: RwLock::new(Arc::new(usage::NetworkUsageReads)),
+            custom_usage: custom_usage::CustomAgentUsage::default(),
             sign_ins: sign_in::SignIns::default(),
             accounts: accounts::Accounts::default(),
         })
@@ -855,6 +855,9 @@ impl ProviderRuntime {
                 if state.setting_off.contains(&id) {
                     next.insert("off".into(), json!(true));
                 }
+                if state.idle_restarts.contains_key(&id) {
+                    next.insert("restartPending".into(), json!(true));
+                }
                 Value::Object(next)
             })
             .collect();
@@ -878,6 +881,9 @@ impl ProviderRuntime {
                     }
                     if let Some(pool) = self.account_pool_value(&id) {
                         next.insert("accountPool".into(), pool);
+                    }
+                    if let Some(used) = self.account_use_value(&id) {
+                        next.insert("accountUse".into(), used);
                     }
                 }
                 Value::Object(next)
@@ -937,7 +943,7 @@ impl ProviderRuntime {
         self.set_rows(rows);
     }
 
-    fn touch_status(&self) {
+    pub(crate) fn touch_status(&self) {
         self.set_status(Map::new());
     }
 
@@ -962,10 +968,13 @@ impl ProviderRuntime {
         state.provider_starts.len() + state.connection_commands.len() + state.replacing_cli.len() > 0
     }
 
-    /// `activeProcessCount()`.
+    /// `activeProcessCount()`: the sign-ins, starts and changes of a CLI that a restart of the app would cut off.
     pub fn active_process_count(&self) -> usize {
-        let state = self.state();
-        state.provider_starts.len() + state.connection_commands.len() + state.replacing_cli.len()
+        let operations = {
+            let state = self.state();
+            state.provider_starts.len() + state.connection_commands.len() + state.replacing_cli.len()
+        };
+        operations + self.sign_in_count() + self.account_sign_in_count()
     }
 
     /// `accountKind(provider)`.
@@ -995,19 +1004,14 @@ impl ProviderRuntime {
         self.listed_account_models(provider, account_id).unwrap_or_default()
     }
 
-    /// `accountPool(provider)`: the account pool of a provider. The accounts (`ProviderAccounts`) are not in the Rust
-    /// runtime yet: no provider has a pool.
+    /// `accountPool(provider)`.
     pub fn account_pool(&self, provider: &str) -> Option<Value> {
         self.account_pool_value(provider)
     }
 
-    /// The account ids of `poolMembers(provider, model, personPool)`: none, as [`ProviderRuntime::account_pool`].
-    pub fn pool_members(&self, provider: &str) -> Vec<String> {
-        self.pool_candidates(provider, false).into_iter().map(|(account, _)| account).collect()
-    }
-
-    pub fn pool_readings(&self, provider: &str, personal: bool) -> Vec<(String, Option<Value>)> {
-        self.pool_candidates(provider, personal)
+    /// `poolMembers(provider, model, personal)`.
+    pub fn pool_readings(&self, provider: &str, model: Option<&str>, personal: bool) -> Vec<(String, Option<Value>)> {
+        self.pool_candidates(provider, model.unwrap_or_default(), personal)
     }
 
     /// `setPoolInUse(provider, accountId)`: the account of the pool that the agents use now (it shows in the status).
@@ -1057,7 +1061,9 @@ impl ProviderRuntime {
 
     /// `isReplacingCli(provider)`.
     pub fn is_replacing_cli(&self, provider: &str) -> bool {
-        self.state().replacing_cli.contains(provider)
+        let state = self.state();
+        state.replacing_cli.contains(provider)
+            || (state.idle_restarts.contains_key(provider) && !state.restarts_keeping_turns.contains_key(provider))
     }
 
     /// `reloadPending(provider)`.
@@ -1131,6 +1137,26 @@ impl ProviderRuntime {
         self.client_for(&provider_for_agent(agent))
     }
 
+    pub async fn holds_background_work(&self, agent: &Value, external_thread_id: &str) -> bool {
+        let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+        let shared = || self.state().client(&provider_for_agent(agent));
+        let Some(client) = self.account_client_of(agent_id).or_else(shared) else { return false };
+        client.client.holds_background_work(external_thread_id).await.unwrap_or(false)
+    }
+
+    /// Ends the process of a session that the agent leaves, when it still runs background work. `agent` is the record
+    /// from before the change.
+    pub async fn end_background_work(&self, agent: &Value, external_thread_id: &str) {
+        let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+        let shared = || self.state().client(&provider_for_agent(agent));
+        let Some(client) = self.account_client_of(agent_id).or_else(shared) else { return };
+        if client.client.holds_background_work(external_thread_id).await.unwrap_or(false)
+            && let Err(failure) = client.client.release_thread(external_thread_id, false).await
+        {
+            tracing::warn!(agent_id, error = %redact_text(&failure.message()), "A session with background work did not close.");
+        }
+    }
+
     /// `historyClientForAgent(agent)`.
     pub fn history_client_for_agent(&self, agent: &Value) -> Option<SharedClient> {
         let Some(account) = self.agent_account(agent) else {
@@ -1151,12 +1177,12 @@ impl ProviderRuntime {
 
     /// `runsOnOwnProcess(agentId)`.
     pub fn runs_on_own_process(&self, agent_id: &str) -> bool {
-        self.has_account_client(agent_id)
+        self.has_or_starts_own_process(agent_id)
     }
 
     /// `stopAgentProcess(agentId)`: stops the agent's own (account or confined) provider process.
     pub async fn stop_agent_process(&self, agent_id: &str) -> Result<(), ProviderError> {
-        self.stop_agent_account_client(agent_id).await;
+        self.end_own_process(agent_id).await;
         Ok(())
     }
 
@@ -1265,8 +1291,8 @@ impl ProviderRuntime {
             self.require_provider_on(&provider)?;
             return self.ensure_own_client(agent, own).await;
         }
-        if self.has_account_client(&agent_id) {
-            self.stop_agent_account_client(&agent_id).await;
+        if self.has_or_starts_own_process(&agent_id) {
+            self.end_own_process(&agent_id).await;
         }
         self.require_ready_client(&provider)
     }
@@ -1284,10 +1310,12 @@ impl ProviderRuntime {
                 hooks.is_provider_busy_apart_from(provider, agent).unwrap_or_else(|| hooks.is_provider_busy(provider))
             }
         };
+        let busy = busy || self.signs_in(provider);
         let state = self.state();
         busy || state.provider_starts.contains_key(provider)
             || state.connection_commands.contains_key(provider)
             || state.replacing_cli.contains(provider)
+            || state.idle_restarts.contains_key(provider)
     }
 
     fn count_activation(&self, provider: &str) {
@@ -1370,6 +1398,7 @@ impl ProviderRuntime {
             let timer = self.interval(PROVIDER_IDLE_CHECK, |runtime| {
                 Box::pin(async move {
                     runtime.release_idle_providers().await;
+                    runtime.hooks().after_idle_check().await;
                     runtime.reread_models().await;
                 })
             });
@@ -1514,6 +1543,7 @@ impl ProviderRuntime {
     /// `#checkSignInFiles()`.
     fn check_sign_in_files(&self) {
         let mut changed = Vec::new();
+        let signing_in = self.signing_in();
         {
             let mut state = self.state();
             let phase = state.status.get("phase").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -1526,7 +1556,10 @@ impl ProviderRuntime {
                 .map(|(provider, _)| (provider.clone(), state.row(provider).as_ref().and_then(st::row_state).map(String::from)))
                 .collect();
             for (provider, row_state) in rows {
-                if row_state.as_deref() != Some("sign-in-required") || state.connection_commands.contains_key(&provider) {
+                if row_state.as_deref() != Some("sign-in-required")
+                    || state.connection_commands.contains_key(&provider)
+                    || signing_in.contains(&provider)
+                {
                     continue;
                 }
                 let Some((_, file)) = state.sign_in_files.iter_mut().find(|(id, _)| *id == provider) else { continue };
@@ -1603,12 +1636,13 @@ impl ProviderRuntime {
 
     /// `refreshProviders({ automatic })`.
     pub async fn refresh_providers(&self, automatic: bool) -> Result<Value, ProviderError> {
+        let signs_in = !self.signing_in().is_empty();
         let pending = {
             let mut state = self.state();
             if !automatic {
                 state.start_failures.clear();
             }
-            if automatic && !state.connection_commands.is_empty() {
+            if automatic && (signs_in || !state.connection_commands.is_empty()) {
                 None
             } else if let Some(refresh) = &state.provider_refresh {
                 Some(Err(refresh.clone()))
@@ -1749,6 +1783,7 @@ impl ProviderRuntime {
             if let Some(value) = account.account {
                 drivers::validate_account(provider, &value).map_err(ProviderError::Other)?;
                 let email = value.get("email").cloned().unwrap_or(Value::Null);
+                self.own_account_read(provider, &value);
                 let version = {
                     let mut state = self.state();
                     state.accounts.insert(provider.to_string(), value);
@@ -1774,6 +1809,7 @@ impl ProviderRuntime {
                 state.accounts.remove(provider);
                 version
             };
+            self.forget_usage(provider);
             self.update_row(
                 provider,
                 &st::row([
@@ -1786,6 +1822,7 @@ impl ProviderRuntime {
             );
             client.client.stop().await;
             self.hooks().on_client_stopped(client).await;
+            self.stop_own_clients(provider, true).await;
             Ok(())
         }
         .await;
@@ -2276,7 +2313,8 @@ impl ProviderRuntime {
                 return Ok(None);
             }
             let email = account.get("email").cloned().unwrap_or(Value::Null);
-            {
+            self.own_account_read(provider, &account);
+            let other_account = {
                 let mut state = self.state();
                 if !state.released.contains(provider) {
                     *state.activations.entry(provider.to_string()).or_default() += 1;
@@ -2285,7 +2323,11 @@ impl ProviderRuntime {
                 state.set_client(provider, Arc::clone(&candidate));
                 state.compaction_modes.insert(provider.to_string(), compaction_mode(&candidate));
                 state.activated_at.insert(provider.to_string(), Instant::now());
-                state.accounts.insert(provider.to_string(), account);
+                let before = state.accounts.insert(provider.to_string(), account.clone());
+                before.is_some_and(|before| !is_same_account(&before, &account))
+            };
+            if other_account {
+                self.forget_usage(provider);
             }
             lock(activated).push(provider.to_string());
             self.update_row(
@@ -2385,6 +2427,21 @@ impl ProviderRuntime {
                 };
             }
         }
+        if provider == "opencode" && let Some(starting) = open_code_internal_failure(&failed) {
+            let retry_message = self.retry_after_timeout(provider, !self.disposed(disposals));
+            if starting {
+                return self.show_open_code_still_starting(failure, retry_message);
+            }
+        }
+        message
+    }
+
+    /// `#showOpenCodeStillStarting(failure, retryMessage)`.
+    fn show_open_code_still_starting(&self, mut failure: Map<String, Value>, retry_message: String) -> String {
+        let waits = self.state().restart_timers.contains_key("opencode");
+        let message = if waits { text("error.provider.opencodeStillStarting") } else { retry_message };
+        failure.insert("message".into(), json!(message));
+        self.update_row("opencode", &failure);
         message
     }
 
@@ -2818,7 +2875,7 @@ impl ProviderRuntime {
                     recheck.timer = None;
                     let busy = state.has_client(&key) || state.connection_commands.contains_key(&key);
                     drop(state);
-                    if runtime.hooks().is_stopping() || busy {
+                    if runtime.hooks().is_stopping() || busy || runtime.signs_in(&key) {
                         runtime.state().sign_in_rechecks.remove(&key);
                         return;
                     }
@@ -2874,13 +2931,15 @@ impl ProviderRuntime {
             let request_timeout = self.request_timeout;
             reads.spawn(async move {
                 let started = Instant::now();
-                let read = catalog::read(&client, request_timeout, None).await;
-                (provider, read, started.elapsed())
+                let (read, source) = tokio::join!(catalog::read(&client, request_timeout, None), catalog::read_source(&client));
+                (provider, client, read, source, started.elapsed())
             });
         }
         let mut results = HashMap::new();
+        let mut source_changed = false;
         while let Some(joined) = reads.join_next().await {
-            let Ok((provider, read, elapsed)) = joined else { continue };
+            let Ok((provider, client, read, source, elapsed)) = joined else { continue };
+            source_changed |= self.note_model_source(&provider, &client, source);
             match &read {
                 Ok(read) => tracing::info!(
                     provider = provider.as_str(),
@@ -2918,7 +2977,7 @@ impl ProviderRuntime {
                 }
             }
         }
-        if changed || refresh.source_changed {
+        if changed || source_changed {
             self.touch_status();
         }
         for provider in drivers::BUILT_IN_PROVIDERS.iter().filter(|provider| refresh.timed_out.contains_key(**provider)) {
@@ -2982,7 +3041,32 @@ impl ProviderRuntime {
             duration_ms = started.elapsed().as_millis() as u64,
             "A provider listed its models."
         );
-        (self.state().catalog.apply_relist(provider, read, quiet), false)
+        if !self.state().catalog.apply_relist(provider, read, quiet) {
+            return (false, false);
+        }
+        let source = catalog::read_source(&client).await;
+        self.note_model_source(provider, &client, source);
+        (self.catalog_client(provider).is_some_and(|current| current.id == client.id), false)
+    }
+
+    /// `ModelCatalog.#readSource(provider, client, catalog)`, with the read of the caller: true when the source that the
+    /// app shows is another one. A process whose start settings changed starts again when it is idle.
+    fn note_model_source(&self, provider: &str, client: &Arc<ClientHandle>, read: Option<catalog::SourceRead>) -> bool {
+        let Some(read) = read else { return false };
+        let mut state = self.state();
+        if state.off.contains(provider) || !state.is_current(provider, client) {
+            return false;
+        }
+        let shown = state.catalog.set_source(provider, read.source);
+        let Some(settings) = read.start_settings else { return shown };
+        let before = state.start_settings.insert(provider.to_string(), (client.id, settings.clone()));
+        drop(state);
+        if before.is_some_and(|(id, before)| id == client.id && before != settings) {
+            tracing::info!(provider, "A provider's model settings changed while it ran.");
+            let (runtime, provider) = (self.arc(), provider.to_string());
+            self.fork(async move { runtime.start_settings_changed(&provider).await });
+        }
+        shown
     }
 
     /// `#relistModels(provider)`.
@@ -3262,7 +3346,10 @@ impl ProviderRuntime {
     /// The next item of a bound client's stream for the host's reader: the engine's events and the request
     /// cancellations in the order the provider produced them ([`super::client::ClientHandle::next_reader_event`]).
     pub fn next_reader_event(&self, client: &SharedClient) -> Option<ReaderEvent> {
-        self.bound_handle(client)?.next_reader_event()
+        match self.bound_handle(client) {
+            Some(handle) => handle.next_reader_event(),
+            None => client.lock().unwrap_or_else(PoisonError::into_inner).next_event().map(ReaderEvent::Event),
+        }
     }
 
     pub fn client_processes(&self) -> Vec<(String, String, ClientProcess)> {
@@ -3411,6 +3498,7 @@ impl ProviderRuntime {
             && drivers::reports_usage(provider)
         {
             tracing::warn!(provider, message, "A provider reported an exhausted usage limit.");
+            self.refresh_usage_after_limit(&client.shared());
             return;
         }
         let logged_by = match provider {
@@ -3481,6 +3569,9 @@ impl ProviderRuntime {
             }
             CUSTOM_AGENT_MODELS_LISTED => self.relist_late_models(client),
             "account/login/completed" => self.complete_codex_login(client, params),
+            "error" if field("message") == Some(with_provider("error.provider.signInExpired", provider).as_str()) => {
+                self.turn_signed_out(client);
+            }
             _ => {}
         }
     }
@@ -3549,11 +3640,16 @@ impl ProviderRuntime {
             }
             client
         };
-        let Some(client) = client else { return };
-        let hooks = self.hooks();
-        hooks.unload_client_threads(&client);
-        client.client.stop().await;
-        hooks.on_client_stopped(&client).await;
+        if let Some(client) = client {
+            let hooks = self.hooks();
+            hooks.unload_client_threads(&client);
+            client.client.stop().await;
+            hooks.on_client_stopped(&client).await;
+        }
+        self.stop_own_clients(provider, false).await;
+        if provider == "acp" {
+            self.forget_removed_custom_agents();
+        }
     }
 
     /// `#authenticateClient(provider, cli, { startTimeoutMs })`.
@@ -3632,7 +3728,8 @@ impl ProviderRuntime {
             client.client.stop().await;
             return Ok(());
         }
-        let previous = {
+        self.own_account_read(provider, &account);
+        let (previous, other_account) = {
             let mut state = self.state();
             let previous = state.client(provider);
             let was_released = state.released.remove(provider);
@@ -3646,9 +3743,12 @@ impl ProviderRuntime {
                 state.activated_at.insert(provider.to_string(), Instant::now());
             }
             state.cli.insert(provider.to_string(), cli.clone());
-            state.accounts.insert(provider.to_string(), account.clone());
-            previous
+            let before = state.accounts.insert(provider.to_string(), account.clone());
+            (previous, before.is_some_and(|before| !is_same_account(&before, &account)))
         };
+        if other_account {
+            self.forget_usage(provider);
+        }
         let fresh = self.refresh_model_catalog().await;
         if !self.disposed(disposals) {
             let patch = {
@@ -3808,6 +3908,7 @@ impl ProviderRuntime {
             return Err(error);
         }
         self.count_activation(provider);
+        self.forget_usage(provider);
         self.reprobe_provider(provider, true).await
     }
 
@@ -3860,13 +3961,38 @@ impl ProviderRuntime {
         "restarted"
     }
 
+    /// `reloadCustomAgents()`: the first saved agent starts the process of the custom agents.
+    pub async fn reload_custom_agents(&self) -> &'static str {
+        let starts = {
+            let state = self.state();
+            !state.has_client("acp") && !state.released.contains("acp")
+        };
+        if starts && self.context().saved_custom_agents() > 0 {
+            let _ = self.refresh_provider("acp").await;
+            return if self.state().has_client("acp") { "restarted" } else { "not-running" };
+        }
+        let reloaded = self.reload_custom_provider_config("acp").await;
+        if reloaded == "not-running" {
+            self.forget_removed_custom_agents();
+        }
+        reloaded
+    }
+
+    /// The models of the custom agents leave the list with the last saved agent.
+    fn forget_removed_custom_agents(&self) {
+        if self.context().saved_custom_agents() == 0 {
+            self.state().catalog.forget("acp");
+            self.touch_status();
+        }
+    }
+
     /// `#waitsForEndpoint(harness)`.
     fn waits_for_endpoint(&self, harness: &str) -> bool {
         let waits = {
             let state = self.state();
             !state.off.contains(harness) && !state.connection_commands.contains_key(harness)
         };
-        waits && self.sign_in_required(harness) && self.context().custom_providers_on(harness) > 0
+        waits && !self.signs_in(harness) && self.sign_in_required(harness) && self.context().custom_providers_on(harness) > 0
     }
 
     /// `reloadAgentEnvironment()`: the providers that read the agent's variables at spawn start again with them.
@@ -3883,31 +4009,6 @@ impl ProviderRuntime {
     /// when it is idle (else when it stops being busy).
     pub async fn spawn_settings_changed(&self, provider: &str) {
         self.count_activation(provider);
-        self.reload_agent_environment_for(provider).await;
-    }
-
-    /// `isStopping()`.
-    pub fn app_stopping(&self) -> bool {
-        self.hooks().is_stopping()
-    }
-
-    /// After a download installed a new executable: a provider that does not run yet is checked again. Else its process
-    /// starts again with the new executable when it is idle, as for a change of its variables.
-    pub async fn cli_installed(&self, provider: &str) {
-        let start = self.state().provider_starts.get(provider).cloned();
-        if let Some(start) = start {
-            let _ = start.wait().await;
-        }
-        let first = {
-            let state = self.state();
-            !state.off.contains(provider) && !state.has_client(provider) && !state.released.contains(provider)
-        };
-        if first {
-            let runtime = self.arc();
-            let key = provider.to_string();
-            let _ = self.run_provider_connection_command(provider, true, move || runtime.reprobe_provider(&key, false)).await;
-            return;
-        }
         self.reload_agent_environment_for(provider).await;
     }
 
@@ -3975,8 +4076,10 @@ impl ProviderRuntime {
             if hooks.is_provider_assigned(provider) || hooks.is_provider_busy(provider) {
                 return Err(ProviderError::Other(with_provider("error.provider.inUse", provider)));
             }
+            let signs_in = self.signs_in(provider);
             let mut state = self.state();
-            if state.provider_refresh.is_some()
+            if signs_in
+                || state.provider_refresh.is_some()
                 || state.provider_starts.contains_key(provider)
                 || state.connection_commands.contains_key(provider)
                 || state.row(provider).as_ref().and_then(st::row_state) == Some("checking")
@@ -4041,7 +4144,7 @@ impl ProviderRuntime {
                 let state = self.state();
                 state.provider_starts.contains_key(provider) || state.connection_commands.contains_key(provider)
             };
-            if self.hooks().is_provider_busy(provider) || busy {
+            if self.hooks().is_provider_busy(provider) || busy || self.signs_in(provider) {
                 return Err(ProviderError::Other(text("error.provider.useBusy")));
             }
         }
@@ -4116,16 +4219,30 @@ impl ProviderRuntime {
         self.set_status(patch);
     }
 
-    pub fn cancel_provider_restart(&self, _provider: &str) -> Value {
+    /// `cancelProviderRestart(provider)`: ends a restart that waits for the provider's turns.
+    pub fn cancel_provider_restart(&self, provider: &str) -> Value {
+        let waits = matches!(self.state().idle_restarts.get(provider), Some(Some(_)));
+        if waits {
+            self.end_idle_restart(provider);
+        }
         self.status()
     }
 
+    /// `restartProviderWhenIdle(provider)`: now, or after the turns that run. New turns wait for the restart.
     pub async fn restart_provider(&self, provider: &str) -> Result<Value, ProviderError> {
-        let (has_client, released) = {
+        let (has_client, released, waits) = {
             let mut state = self.state();
             state.start_failures.remove(provider);
-            (state.has_client(provider), state.released.contains(provider))
+            (state.has_client(provider), state.released.contains(provider), state.idle_restarts.contains_key(provider))
         };
+        if waits {
+            let kept_turns = self.state().restarts_keeping_turns.remove(provider).is_some();
+            if kept_turns {
+                self.hooks().on_provider_held(provider);
+                self.touch_status();
+            }
+            return Ok(self.status());
+        }
         if !has_client {
             if released {
                 let _ = self.ensure_provider(provider).await;
@@ -4134,11 +4251,118 @@ impl ProviderRuntime {
             return self.refresh_provider(provider).await;
         }
         if self.hooks().is_provider_busy(provider) {
-            return Err(ProviderError::Other(with_provider("error.provider.cliBusyRetry", provider)));
+            self.state().idle_restarts.insert(provider.to_string(), None);
+            self.hooks().on_provider_held(provider);
+            self.touch_status();
+            self.check_idle_restart(provider).await;
+            return Ok(self.status());
         }
         let runtime = self.arc();
         let key = provider.to_string();
         self.run_provider_connection_command(provider, true, move || runtime.reprobe_provider(&key, false)).await
+    }
+
+    /// `startSettingsChanged(provider)`: the provider's process starts again when it is idle, and new turns do not wait
+    /// for that.
+    async fn start_settings_changed(&self, provider: &str) {
+        self.count_activation(provider);
+        self.restart_when_idle(provider).await;
+    }
+
+    /// `#restartWhenIdle(provider, false)`: new turns do not wait for the restart.
+    async fn restart_when_idle(&self, provider: &str) {
+        {
+            let mut state = self.state();
+            if state.idle_restarts.contains_key(provider) || !state.has_client(provider) {
+                return;
+            }
+            state.start_failures.remove(provider);
+            state.idle_restarts.insert(provider.to_string(), None);
+            state.restarts_keeping_turns.insert(provider.to_string(), Instant::now());
+        }
+        self.touch_status();
+        self.check_idle_restart(provider).await;
+    }
+
+    /// `#checkRestartWhenIdle(provider)`: looks again each second until the provider is idle, then restarts it.
+    fn check_idle_restart(&self, provider: &str) -> BoxFuture<()> {
+        let runtime = self.arc();
+        let provider = provider.to_string();
+        Box::pin(async move {
+            if !runtime.waits_for_restart(&provider) {
+                return;
+            }
+            let busy = runtime.hooks().is_provider_busy(&provider);
+            let (starting, waits_since, client) = {
+                let state = runtime.state();
+                let starting = state.provider_starts.contains_key(&provider)
+                    || state.connection_commands.contains_key(&provider)
+                    || state.replacing_cli.contains(&provider);
+                (starting, state.restarts_keeping_turns.get(&provider).copied(), state.client(&provider))
+            };
+            // Claude's background work has no time limit, so no wait ends it.
+            let background = waits_since.is_some_and(|since| provider == "claude" || since.elapsed() < PROVIDER_BACKGROUND_WORK_WAIT)
+                && client.is_some_and(|client| client.client.runs_background_work());
+            if busy || background || starting || runtime.signs_in(&provider) || !runtime.is_ready() {
+                if busy && waits_since.is_none() {
+                    runtime.hooks().release_person_waits(&provider);
+                    runtime.hooks().end_dropped_turns(&provider);
+                }
+                runtime.look_again_for_restart(&provider);
+                return;
+            }
+            runtime.state().idle_restarts.insert(provider.clone(), None);
+            let kept_turns = runtime.state().restarts_keeping_turns.remove(&provider);
+            if kept_turns.is_some() {
+                runtime.hooks().on_provider_held(&provider);
+            }
+            let disposals = runtime.state().disposals;
+            let (command, key) = (Arc::clone(&runtime), provider.clone());
+            let result = runtime
+                .run_provider_connection_command(&provider, true, move || {
+                    Box::pin(async move {
+                        if command.state().has_client(&key) { command.reprobe_provider(&key, false).await } else { Ok(command.status()) }
+                    })
+                })
+                .await;
+            if runtime.disposed(disposals) || !runtime.waits_for_restart(&provider) {
+                return;
+            }
+            if result.is_ok() || !runtime.hooks().is_provider_busy(&provider) {
+                runtime.end_idle_restart(&provider);
+            } else {
+                if let Some(since) = kept_turns {
+                    runtime.state().restarts_keeping_turns.insert(provider.clone(), since);
+                    runtime.hooks().on_provider_resumed(&provider);
+                }
+                runtime.look_again_for_restart(&provider);
+            }
+        })
+    }
+
+    fn waits_for_restart(&self, provider: &str) -> bool {
+        self.state().idle_restarts.contains_key(provider)
+    }
+
+    fn look_again_for_restart(&self, provider: &str) {
+        let key = provider.to_string();
+        let timer = self.timer(PROVIDER_RESTART_POLL, move |runtime| Box::pin(async move { runtime.check_idle_restart(&key).await }));
+        self.state().idle_restarts.insert(provider.to_string(), Some(timer));
+    }
+
+    /// `#endRestartWhenIdle(provider)`.
+    fn end_idle_restart(&self, provider: &str) {
+        let ended = {
+            let mut state = self.state();
+            state.restarts_keeping_turns.remove(provider);
+            state.idle_restarts.remove(provider)
+        };
+        let Some(timer) = ended else { return };
+        if let Some(timer) = timer {
+            timer.clear();
+        }
+        self.touch_status();
+        self.hooks().on_provider_resumed(provider);
     }
 
     pub async fn choose_installed_cli(&self, provider: &str, installed: bool) -> Result<Value, ProviderError> {
@@ -4177,6 +4401,10 @@ impl ProviderRuntime {
         for (_, timer) in state.restart_timers.drain() {
             timer.clear();
         }
+        for timer in state.idle_restarts.drain().filter_map(|(_, timer)| timer) {
+            timer.clear();
+        }
+        state.restarts_keeping_turns.clear();
         for (_, recheck) in state.sign_in_rechecks.drain() {
             if let Some(timer) = recheck.timer {
                 timer.clear();
@@ -4202,6 +4430,12 @@ struct StartOne {
     single: bool,
     prefer_installed: bool,
     disposals: u64,
+}
+
+/// The usage limits of `before` are also those of `now`.
+fn is_same_account(before: &Map<String, Value>, now: &Map<String, Value>) -> bool {
+    let field = |account: &Map<String, Value>, key: &str| account.get(key).filter(|value| !value.is_null()).cloned();
+    ["type", "email", "organization", "planType"].into_iter().all(|key| field(before, key) == field(now, key))
 }
 
 /// `client.contextCompaction ?? "unsupported"`.
@@ -4230,6 +4464,13 @@ fn is_codex_service_unreachable(error: &ProviderError) -> bool {
     matches!(error, ProviderError::Client(ClientFailure::Rpc { message, .. }) if CODEX_SERVICE_UNREACHABLE.contains(&message.as_str()))
 }
 
+/// `isOpenCodeInternalFailure(error)`; `Some(true)`: OpenCode still loads (`isOpenCodeStarting`).
+fn open_code_internal_failure(error: &ProviderError) -> Option<bool> {
+    let ProviderError::Client(ClientFailure::Rpc { code: -32603, message, data }) = error else { return None };
+    let name = data.as_ref().and_then(|data| data.get("errorName")).and_then(Value::as_str);
+    (message == OPENCODE_INTERNAL_FAILURE).then_some(name == Some("ServiceUnavailableError"))
+}
+
 /// The error as `classifyFailure` reads it.
 fn error_record(error: &ProviderError) -> Value {
     match error {
@@ -4238,6 +4479,7 @@ fn error_record(error: &ProviderError) -> Value {
             json!({ "name": "AppServerError", "message": message, "code": code, "data": data })
         }
         ProviderError::Client(ClientFailure::Timeout { .. }) => json!({ "name": "RequestTimeoutError", "message": error.message() }),
+        ProviderError::Client(ClientFailure::TimedOut(message)) => json!({ "name": "TimeoutError", "message": message }),
         ProviderError::Client(ClientFailure::ProcessExit { .. }) => {
             json!({ "name": "AgentProcessExitError", "message": error.message() })
         }
@@ -4265,4 +4507,31 @@ fn has_zero_realtime_limit() -> bool {
 /// `providerForAgent(agent)`.
 pub fn provider_for_agent(agent: &Value) -> String {
     agent.get("provider").and_then(Value::as_str).unwrap_or("codex").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_outside_of_the_app_is_seen_for_each_provider_that_has_a_file_for_it() {
+        let names = |provider: &str| -> Vec<String> {
+            sign_in_files(provider)
+                .iter()
+                .map(|file| std::path::Path::new(file).file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        for (provider, files) in [
+            ("pi", vec!["auth.json", "models.json"]),
+            ("codex", vec!["auth.json"]),
+            ("grok", vec!["auth.json"]),
+            ("devin", vec!["credentials.toml"]),
+            ("copilot", vec!["config.json"]),
+            ("mistral", vec![".env", "config.toml"]),
+            ("hermes", vec!["auth.json", ".env", "config.yaml"]),
+        ] {
+            assert_eq!(names(provider), files, "{provider}");
+        }
+        assert!(names("claude").is_empty());
+    }
 }

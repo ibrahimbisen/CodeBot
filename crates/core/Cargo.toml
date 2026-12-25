@@ -29,6 +29,9 @@ codebot-services = { path = "../services" }
 codebot-team = { path = "../team" }
 # The team host of this computer (`channels::host`, `channels::events`; owner SRV2).
 codebot-host = { path = "../host" }
+# The page that the app lends to the servers on this computer (`channels::local_servers`).
+codebot-team-webrtc = { path = "../team-webrtc" }
+codebot-tls = { path = "../tls" }
 # The remote servers (`channels::servers`, `remote_desktop`, `host_borrow`; owners SRV1, SRV1-B).
 codebot-servers = { path = "../servers" }
 # The Computer Use driver (`channels::computer_use`, `codebot_remote::supervisor`; owner WS-B).
@@ -82,6 +85,14 @@ icu_collator = "2.4"
 
 # REV-BD: `agent:download-attachments` zips the attachments (fflate `zip(files, { level: 6 })` in TS).
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+webpki-root-certs = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+rustls-native-certs = "0.8"
 
 [target.'cfg(unix)'.dependencies]
 # REV-BD: `O_NONBLOCK` for the attachment reads (`agent_groups::attachments`): opening a FIFO must not block.

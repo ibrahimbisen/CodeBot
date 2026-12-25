@@ -1,10 +1,12 @@
 import type { AvatarColor, AvatarHue } from "./ipc-agent-identity";
 import type { BrowserTabProfile } from "./ipc-browser-profiles";
+import type { BrowserViewContextMenu } from "./team-protocol/browser-view-v1";
 
 export interface BrowserTab {
   id: string;
   title: string;
   url: string;
+  icon?: string;
   loading: boolean;
   ownerThreadId: string | null;
   ownerAgentId: string | null;
@@ -265,7 +267,7 @@ export interface BrowserTabAgent {
   name: string;
   avatarSeed: string;
   avatarHue: AvatarHue | null;
-  avatarColor?: AvatarColor | null;
+  avatarColor?: AvatarColor | null | undefined;
   avatarUrl: string | null;
 }
 
@@ -381,7 +383,10 @@ export type BrowserLiveViewEvent =
   | { type: "stopped"; tabId: string; reason: string }
   | { type: "copied"; tabId: string; text: string }
   | { type: "copyTooLarge"; tabId: string }
-  | { type: "dialog"; tabId: string; dialog: BrowserLiveViewDialog | null };
+  | { type: "dialog"; tabId: string; dialog: BrowserLiveViewDialog | null }
+  | { type: "files"; tabId: string; state: "sending" | "sent" }
+  | { type: "files"; tabId: string; state: "failed"; message: string; reference?: string }
+  | ({ type: "contextMenu"; tabId: string } & BrowserViewContextMenu);
 
 export interface BrowserLiveViewDialog {
   id: string;

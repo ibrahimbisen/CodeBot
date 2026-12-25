@@ -1,5 +1,663 @@
 [
   {
+    "version": "0.81.36",
+    "date": "2026-12-24",
+    "notices": ["Update CodeBot on your other computers too."],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Velm, the whiteboard, has a new look that follows Miro. The tool bars, notes, shapes, frames, tables and menus are new, in light and dark. Your boards open as before.",
+          "A link that you paste on a board is a card at once. It shows the picture and the title of the page."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "The usage pop-up has two columns. It shows each signed-in account with its limits.",
+          "Agents can use more than one account of a provider. They use the first account until its limit is used up, then the next one. You choose the order.",
+          "Unread chats are easier to see, and the server icons show new answers. The Next button (⌘J or Ctrl+J) opens the next chat that waits for you.",
+          "Background work shows the effort level of each Claude agent."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Copy and paste work each time, also when the app is busy.",
+          "Workflows work with GitHub again and start from their webhooks.",
+          "The agents of your other computers show again. When a computer does not answer, the app says why.",
+          "Several memory leaks are closed. One part is still open, and we work on it.",
+          "Many faults are gone in chats, AI providers, the built-in browser, live pages and the server settings."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.35",
+    "date": "2026-12-23",
+    "notices": ["Update CodeBot on your other computers too."],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Checker keeps an agent at work. Open the side panel of an agent chat and choose Open Checker. It sends your message to the agent again and again until the work is done."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.34",
+    "date": "2026-12-23",
+    "notices": [],
+    "groups": [
+      {
+        "type": "changed",
+        "items": ["CodeBot uses much less memory when you switch between chats for a long time while agents work."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.33",
+    "date": "2026-12-23",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": ["A message tells you when the computer is almost out of memory."]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "CodeBot closes agents that did nothing for 15 minutes, to free memory. They continue when you write to them. Agents with work in the background keep running."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.32",
+    "date": "2026-12-23",
+    "notices": [],
+    "groups": [
+      {
+        "type": "changed",
+        "items": [
+          "A computer that does not answer shows as offline within 30 seconds.",
+          "CodeBot keeps a small health record. It helps us to find the cause of freezes after long work."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": ["A CodeBot window that stops comes back by itself. It no longer stays white."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.31",
+    "date": "2026-12-23",
+    "notices": ["Update CodeBot on your other computers too."],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Agents on your own computers can message each other. Type @ to see the agents of your other computers."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "Windows: the lock screen part updates itself. Press Update one last time at the PC, in Server Settings > Remote desktop."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Windows: pasted pictures and other local pictures show again.",
+          "Linux: the app no longer freezes at the start. It uses much less processor power, and your other computers can connect to it."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.30",
+    "date": "2026-12-23",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Invited people in a group chat have the side panel. It shows the people, the agents and \"Bring my agent\"."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "Invited people see the agents with their real colors and shapes.",
+          "Your agents know the agents that other people bring. They read their messages and can ask them with @.",
+          "Copy, paste and Select All work better in the terminal. In programs that use the mouse, hold Option and drag to select (Shift on Windows and Linux)."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.29",
+    "date": "2026-12-23",
+    "notices": [],
+    "groups": [
+      {
+        "type": "changed",
+        "items": [
+          "Cmd+S (Ctrl+S) no longer puts your message text away. To use it again, open Settings > Keyboard > Shortcuts > Stash the draft. Saved drafts stay."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.28",
+    "date": "2026-12-23",
+    "notices": [],
+    "groups": [
+      {
+        "type": "fixed",
+        "items": ["Agents on your other computers keep their own colors."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.27",
+    "date": "2026-12-23",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Background work has a Stop button for the commands of Claude agents. These commands no longer stop by themselves after 2 hours."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": ["A group chat shows when invited people cannot see or ask the agents. A button lets them ask."]
+      },
+      {
+        "type": "fixed",
+        "items": ["Windows: agents can draw page previews."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.26",
+    "date": "2026-12-22",
+    "notices": ["Update CodeBot on your other computers too."],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Remote desktop can open in its own window. Right-click a computer in the left bar, or use the window icon in the session bar.",
+          "The side buttons of the mouse go back and forward. A middle click closes a tab.",
+          "Cmd+W closes the current tab, and Shift+Cmd+W closes the window.",
+          "You can see the model of each subagent on your other computers."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Copy, cut and select all work in the agent browser and the terminal.",
+          "Windows: dev servers start again. Files from an agent open and attach correctly."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.25",
+    "date": "2026-12-22",
+    "notices": ["Update CodeBot on your other computers too."],
+    "groups": [
+      {
+        "type": "added",
+        "items": ["New shortcuts: Cmd+N for a new chat and Ctrl+Tab for the next thread. See Settings > Keyboard."]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "Remote control is smoother on Wi-Fi and sharper on a home network. It has a new quality, Ultra.",
+          "Full screen on a Mac has one clean bar at the top."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": ["Many keyboard shortcuts work again."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.24",
+    "date": "2026-12-22",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": ["The Context card has a Compact button."]
+      },
+      {
+        "type": "changed",
+        "items": ["If a command cannot run, the app tells you why."]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "/compact works again for Claude agents. It works in the main chat, in chat tabs and in the side panel."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.23",
+    "date": "2026-12-22",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Open a live page in the side panel next to your chat, or in its own window.",
+          "Clear screen moves the old chat up, so that the screen looks fresh. New chat and /clear do this too.",
+          "You can control a Windows PC from another computer. The lock screen part is off until you turn it on."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Live pages save your last words when you quit the app.",
+          "The cursor stays in place after you paste a picture.",
+          "Remote control closes old connections by itself. They no longer block new ones."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.22",
+    "date": "2026-12-22",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": ["Remote control has a full screen mode. Use the button in the top bar, or Ctrl+Cmd+F."]
+      },
+      {
+        "type": "changed",
+        "items": ["On a question card, the arrow keys only move. Enter or Space picks."]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Your other computers no longer show \"can't be reached\" while they are online. They connect again much faster."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.21",
+    "date": "2026-12-22",
+    "notices": [],
+    "groups": [
+      {
+        "type": "fixed",
+        "items": ["/clear works in chat tabs. Before, Enter and the send button did nothing."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.20",
+    "date": "2026-12-21",
+    "notices": [],
+    "groups": [
+      {
+        "type": "changed",
+        "items": ["New agents use the newest Claude Opus at High effort."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.19",
+    "date": "2026-12-21",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": ["Guests of a chat get phone notifications."]
+      },
+      {
+        "type": "fixed",
+        "items": ["A mention in a muted chat shows a Mac notification."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.18",
+    "date": "2026-12-21",
+    "notices": [],
+    "groups": [
+      {
+        "type": "fixed",
+        "items": [
+          "/clear starts a fresh context in chats and threads. A line shows where.",
+          "The hint of the message box stays on one line in small windows."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.17",
+    "date": "2026-12-21",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": ["Members of a group chat get Mac notifications for it."]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "Your phone gets every message while you are away, also when CodeBot is open on your computer.",
+          "The notification of an agent answer shows a preview of the text."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": ["No more double notifications."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.16",
+    "date": "2026-12-20",
+    "notices": [],
+    "groups": [
+      {
+        "type": "fixed",
+        "items": ["The Agent dock leaves no thin dark lines on the desktop after the chat closes."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.15",
+    "date": "2026-12-20",
+    "notices": [],
+    "groups": [
+      {
+        "type": "fixed",
+        "items": [
+          "Agents stay loaded while a server that they started is running. Before, the server stopped after a few idle minutes.",
+          "The Unread list no longer draws a folder name over a chat."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.14",
+    "date": "2026-12-20",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": ["Phones get a notification for direct messages from people when you are away from your computer."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.13",
+    "date": "2026-12-20",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": ["Each release has versions for Windows and Linux. They come a little later than the Mac version."]
+      },
+      {
+        "type": "fixed",
+        "items": ["The Stream settings menu of remote desktop opens again while you stream."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.12",
+    "date": "2026-12-20",
+    "notices": ["Update CodeBot on your other computers too."],
+    "groups": [
+      {
+        "type": "changed",
+        "items": ["A message to a busy agent on your other computer waits in the queue, as on this computer."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.11",
+    "date": "2026-12-20",
+    "notices": [],
+    "groups": [
+      {
+        "type": "changed",
+        "items": ["Remote desktop shows one clear message when the screen of the other computer is locked."]
+      },
+      {
+        "type": "fixed",
+        "items": ["Graphics cards and drives stay in their own column on the page My computers."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.10",
+    "date": "2026-12-20",
+    "notices": ["Update CodeBot on your other computers too."],
+    "groups": [
+      {
+        "type": "changed",
+        "items": [
+          "Remote control is much smoother on a weak connection. The picture no longer freezes when some data is lost.",
+          "My computers shows every graphics card and every drive."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.9",
+    "date": "2026-12-20",
+    "notices": [],
+    "groups": [
+      {
+        "type": "changed",
+        "items": [
+          "Remote desktop starts by itself when the other computer becomes ready.",
+          "Refresh asks the other computer at once. A computer that is off shows \"Offline\"."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.8",
+    "date": "2026-12-20",
+    "notices": ["Update CodeBot on your other computers too."],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Agents know when a message in a group chat is for them. To switch this off, set \"Agents answer\" to \"Only with @\" in the group chat settings.",
+          "The Mac shows a notification when a person writes to you. A click opens the chat. Muted chats stay silent."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "A long chat with new messages opens at the first new message.",
+          "Search in a group chat finds all messages. A message that was not sent has a Retry button.",
+          "Guests can stop an agent that works on their own question, and can delete their own messages.",
+          "An update waits for the background work of your agents.",
+          "Remote control between Macs is faster and sharper on slow connections. The stream menu has \"Actual size (1:1)\"."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "A removed person loses all access to the server, also to shared projects and chats.",
+          "The window \"Bring my agent\" says why an agent cannot come."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.7",
+    "date": "2026-12-20",
+    "notices": [],
+    "groups": [
+      {
+        "type": "fixed",
+        "items": [
+          "You can choose an agent in \"Bring your agent into this chat\" again.",
+          "Members do not see the email addresses of the owner's AI accounts.",
+          "The tab People of a project shows directly after you make or change the project."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.6",
+    "date": "2026-12-19",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Share a project with chosen people. In Project settings, tab People, pick a member, a level and the chats that this person may read."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": ["When a share ends, the work that this person started in those chats stops."]
+      }
+    ]
+  },
+  {
+    "version": "0.81.5",
+    "date": "2026-12-19",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Mute a chat. Right-click it in the sidebar and choose for how long. Questions from an agent and messages that mention you still come through."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": ["The first agent of a new project has the name of the project."]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "The server settings of a joined computer open again.",
+          "Connections to servers and phones are more stable.",
+          "\"Try again\" works in invited chats."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.4",
+    "date": "2026-12-19",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": ["An invitation to a server shows in the app of the other person, with Accept and Decline."]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "Members of a server have limits. Their agents stay in their own folder, and they cannot add MCP servers or approve the requests of other people's agents."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.81.1",
+    "date": "2026-12-19",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Bring your own agents into group chats.",
+          "Keep your agents at work with the lid closed while your Mac charges.",
+          "Allow people on your CodeBot."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.80.353",
+    "date": "2026-12-19",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Group chats with people. Invite a person by name or email, and talk with them and your agents in one chat.",
+          "The page My computers shows each of your computers, if it is online, and how busy it is.",
+          "Remote desktop. See and control your other computer from CodeBot, with sound.",
+          "Live Pages. Read the live pages of your Cloud Sync account, put them in folders and share them.",
+          "Terminals, dev servers and project scripts belong to a chat. Open them from the chat header.",
+          "Plan mode for Claude. Type /plan, and the agent shows you a plan before it changes anything.",
+          "Type /goal to let an agent work until a goal is reached. Type /btw to ask a side question while it works.",
+          "Settings > Claude Code shows the hooks, plugins, subagents and output styles that Claude Code reads.",
+          "The page Browsers shows each browser tab that your agents have open.",
+          "The page Usage shows all your accounts with their limits, and a calendar of your activity.",
+          "Settings > Memory use shows what uses the memory of your computer.",
+          "Workflows can start from a message, write a file and make a picture.",
+          "Choose the computer for a new agent, or choose Auto to use the computer with the most free power."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "The app is called CodeBot again. Your data and settings stay.",
+          "You sign in inside the app. Your computers find each other through your account.",
+          "CodeBot uses less memory and less power, mostly when you do not look at it.",
+          "The settings of a group chat, the Git tree and the sidebar have a new look."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.80.0",
+    "date": "2026-12-01",
+    "notices": [],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Projects are folders in the sidebar. Right-click a project for a new chat or its settings.",
+          "Archive an agent from its right-click menu. The agent leaves the list and keeps its folder.",
+          "The access level \"Edit here\" for projects. Agents read files anywhere, and change files only in the project folders.",
+          "Projects and agents have a role menu in their settings.",
+          "The sidebar shows how many subagents an agent has at work."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "A new project starts with the Open access level.",
+          "A project agent uses its project folder for /resume, the Files list and the Explorer."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Chats open on a computer without an account.",
+          "Project settings save again.",
+          "/clear, /new and /reset start a new chat. Before, they failed."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.79.0",
     "date": "2026-11-25",
     "notices": [

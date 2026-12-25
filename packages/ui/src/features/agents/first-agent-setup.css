@@ -169,28 +169,6 @@
   min-width: 132px;
 }
 
-.first-agent-fields .provider-model-trigger-field {
-  border: 1px solid var(--codebot-border-strong);
-  border-radius: var(--codebot-radius-md);
-  background: var(--codebot-bg-control);
-  box-shadow: none;
-}
-
-.first-agent-fields .provider-model-trigger-field:hover:not(:disabled),
-.first-agent-fields .provider-model-trigger-field[aria-expanded="true"] {
-  border-color: var(--codebot-border-strong);
-  background: var(--codebot-bg-control);
-}
-
-.first-agent-fields .provider-model-trigger-field:active:not(:disabled) {
-  transform: none;
-}
-
-.first-agent-fields .provider-model-trigger-field:focus-visible {
-  border-color: var(--codebot-border-focus);
-  outline: none;
-}
-
 .first-agent-submit-actions {
   display: flex;
   justify-content: center;
@@ -199,7 +177,7 @@
 
 .first-agent-error {
   margin: 0;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
   line-height: var(--codebot-leading-sm);
   text-align: center;

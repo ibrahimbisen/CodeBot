@@ -172,8 +172,27 @@ fn first_line(text: &str) -> String {
 }
 
 fn failed(stderr: &str, stdout: &str) -> Failure {
-    let detail = if stderr.trim().is_empty() { first_line(stdout) } else { first_line(stderr) };
+    let text = if stderr.trim().is_empty() { stdout } else { stderr };
+    let refused = text.lines().find_map(|line| line.trim().strip_prefix("! "));
+    if refused.is_some_and(|line| line.contains("(fetch first)") || line.contains("(non-fast-forward)")) {
+        return Failure::Error(Error::Other(
+            "The remote has commits that are not in this folder. Get them first with git pull, then push again.".into(),
+        ));
+    }
+    let detail = match refused {
+        Some(line) => git_text(&line.split_whitespace().collect::<Vec<_>>().join(" ")),
+        None => first_line(text),
+    };
     Failure::Error(Error::Other(format!("Git reported an error: {detail}")))
+}
+
+fn not_pushed(failure: Failure) -> Failure {
+    match failure {
+        Failure::Error(Error::Other(detail)) | Failure::TimedOut(detail) => {
+            Failure::Error(Error::Other(format!("The commit is made, but it is not pushed. {detail}")))
+        }
+        other => other,
+    }
 }
 
 fn cut(text: &str, max: usize) -> String {
@@ -379,6 +398,23 @@ impl Git {
         self.long(&repo.top, arguments(&["switch", "-c", name])).await.map(|_| ())
     }
 
+    async fn has_changes(&self, spec: &Spec) -> std::result::Result<bool, Failure> {
+        let mut status = arguments(&["status", "--porcelain=v1", "--untracked-files=normal", "--"]);
+        status.extend(spec.specs.iter().cloned());
+        let result = self.run(&spec.cwd, &status, GIT_OUTPUT_BYTES, None).await?;
+        Ok(result.code != 0 || !result.stdout.is_empty())
+    }
+
+    async fn waits_for_push(&self, repo: &Repository) -> std::result::Result<bool, Failure> {
+        if self.line(&repo.top, &["rev-parse", "--verify", "-q", "HEAD"]).await?.is_none() {
+            return Ok(false);
+        }
+        if self.upstream(repo).await?.is_none() {
+            return Ok(true);
+        }
+        Ok(self.line(&repo.top, &["rev-list", "--count", "@{u}..HEAD"]).await?.is_some_and(|count| count != "0"))
+    }
+
     async fn commit(&self, spec: &Spec, message: &str) -> std::result::Result<(), Failure> {
         let mut add = arguments(&["add", "-A", "--"]);
         add.extend(spec.specs.iter().cloned());
@@ -420,10 +456,13 @@ impl Git {
         let attempt = async {
             let repo = self.repository(roots, &input.root, input.repository.as_deref(), true).await?;
             let spec = spec(&repo, input.paths.as_ref())?;
-            if let Some(name) = &input.branch {
-                self.new_branch(&repo, name.trim()).await?;
+            let mut branch = self.current_branch(&repo).await?;
+            if let Some(name) = input.branch.as_deref().map(str::trim) {
+                if branch.as_deref() != Some(name) {
+                    self.new_branch(&repo, name).await?;
+                    branch = self.current_branch(&repo).await?;
+                }
             }
-            let branch = self.current_branch(&repo).await?;
             let remote = self.push_remote(&repo, branch.as_deref()).await?;
             let default_branch = self.default_branch(&repo, remote.as_deref()).await?;
             if input.push {
@@ -434,7 +473,11 @@ impl Git {
                     return Err(Failure::Error(Error::Other("This is the default branch. Create a new branch first.".into())));
                 }
             }
-            self.commit(&spec, &input.message).await?;
+            if self.has_changes(&spec).await? {
+                self.commit(&spec, &input.message).await?;
+            } else if !input.push || !self.waits_for_push(&repo).await? {
+                return Err(Failure::Error(Error::Other("There are no changes to commit.".into())));
+            }
             let commit = self.line(&repo.top, &["rev-parse", "HEAD"]).await?.unwrap_or_default();
             let mut result = RunResult {
                 commit,
@@ -449,7 +492,7 @@ impl Git {
                 return Ok(result);
             }
             let current = branch.unwrap_or_default();
-            result.upstream_set = self.push(&repo, &current).await?;
+            result.upstream_set = self.push(&repo, &current).await.map_err(not_pushed)?;
             result.pushed = true;
             let Some(pull_request) = &input.pull_request else { return Ok(result) };
             let remote = self.push_remote(&repo, Some(&current)).await?;
@@ -503,4 +546,117 @@ fn is_runnable(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn is_runnable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::SlowRefs;
+
+    struct Project {
+        _folder: tempfile::TempDir,
+        root: PathBuf,
+        remote: PathBuf,
+    }
+
+    fn call(dir: &Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git").args(args).current_dir(dir).output().unwrap();
+        assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    fn identity(dir: &Path) {
+        for (key, value) in [("user.name", "Test"), ("user.email", "test@example.invalid"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
+            call(dir, &["config", key, value]);
+        }
+        call(dir, &["config", "core.hooksPath", &s(&dir.join(".git/hooks"))]);
+    }
+
+    fn project() -> Project {
+        let folder = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(folder.path()).unwrap();
+        let (root, remote) = (base.join("shop"), base.join("remote.git"));
+        for dir in [&root, &remote] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        call(&remote, &["init", "-q", "--bare", "-b", "main"]);
+        call(&root, &["init", "-q", "-b", "main"]);
+        identity(&root);
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        call(&root, &["add", "-A"]);
+        call(&root, &["commit", "-q", "-m", "First"]);
+        call(&root, &["remote", "add", "origin", &s(&remote)]);
+        call(&root, &["push", "-q", "-u", "origin", "main"]);
+        Project { _folder: folder, root, remote }
+    }
+
+    async fn run(project: &Project, branch: Option<&str>) -> Result<RunResult> {
+        let git = Git::new("git", None, SlowRefs::default());
+        let roots = [Root { path: s(&project.root), name: "shop".into() }];
+        let input = RunInput {
+            root: s(&project.root),
+            repository: None,
+            paths: None,
+            message: "Second".into(),
+            branch: branch.map(str::to_owned),
+            push: true,
+            push_to_default: branch.is_none(),
+            pull_request: None,
+        };
+        git.action_run(&roots, &input).await
+    }
+
+    fn text(result: Result<RunResult>) -> String {
+        match result {
+            Err(Error::Other(text)) => text,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_second_try_pushes_the_commit_of_the_first_try() {
+        use std::os::unix::fs::PermissionsExt;
+        let project = project();
+        let hook = project.root.join(".git/hooks/pre-push");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\necho 'the tests fail' >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(project.root.join("a.txt"), "two\n").unwrap();
+        assert_eq!(
+            text(run(&project, Some("fix/one")).await),
+            "The commit is made, but it is not pushed. Git reported an error: the tests fail"
+        );
+        std::fs::remove_file(&hook).unwrap();
+        let result = run(&project, Some("fix/one")).await.unwrap();
+        assert!(result.pushed && result.upstream_set);
+        assert_eq!(result.branch.as_deref(), Some("fix/one"));
+        assert_eq!(call(&project.root, &["rev-list", "--count", "HEAD"]), "2");
+        assert_eq!(call(&project.remote, &["rev-parse", "fix/one"]), result.commit);
+        assert_eq!(text(run(&project, Some("fix/one")).await), "There are no changes to commit.");
+    }
+
+    #[tokio::test]
+    async fn says_that_the_remote_has_newer_commits() {
+        let project = project();
+        let other = project.root.with_file_name("other");
+        call(project.root.parent().unwrap(), &["clone", "-q", &s(&project.remote), &s(&other)]);
+        identity(&other);
+        std::fs::write(other.join("b.txt"), "new\n").unwrap();
+        call(&other, &["add", "-A"]);
+        call(&other, &["commit", "-q", "-m", "Other"]);
+        call(&other, &["push", "-q"]);
+        std::fs::write(project.root.join("a.txt"), "two\n").unwrap();
+        assert_eq!(
+            text(run(&project, None).await),
+            "The commit is made, but it is not pushed. The remote has commits that are not in this folder. Get them first with git pull, then push again."
+        );
+    }
+
+    #[test]
+    fn names_the_cause_of_a_refused_push() {
+        let stderr = "remote: Resolving deltas: 100% (1/1), done.\nTo https://example.invalid/shop.git\n ! [remote rejected] main -> main (protected branch hook declined)\nerror: failed to push some refs\n";
+        let Failure::Error(Error::Other(text)) = failed(stderr, "") else { panic!() };
+        assert_eq!(text, "Git reported an error: [remote rejected] main -> main (protected branch hook declined)");
+    }
 }

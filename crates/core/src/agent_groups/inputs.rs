@@ -9,7 +9,7 @@ pub const IDENTIFIER: usize = 128;
 /// `INPUT_LIMITS.agentMemoryText`.
 pub const MEMORY_TEXT: usize = 500;
 /// `INPUT_LIMITS.sharedTableName`.
-pub const SHARED_TABLE_NAME: usize = 64;
+pub const SHARED_TABLE_NAME: usize = 256;
 /// `LOCAL_SERVER_ID`.
 pub const LOCAL_SERVER_ID: &str = "local";
 
@@ -205,7 +205,7 @@ mod tests {
     fn table_names_are_bounded() {
         assert_eq!(delete_shared_table(&json!({"name": "t"})), Ok("t".into()));
         assert!(delete_shared_table(&json!({"name": ""})).is_err());
-        assert!(delete_shared_table(&json!({"name": "x".repeat(65)})).is_err());
+        assert!(delete_shared_table(&json!({"name": "x".repeat(257)})).is_err());
         assert_eq!(delete_shared_table(&json!("t")), Err("Invalid table deletion request.".into()));
     }
 }

@@ -1,0 +1,115 @@
+.checker-scroll {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--codebot-space-4);
+  overflow-y: auto;
+  padding: var(--codebot-space-4) var(--codebot-space-4) var(--codebot-space-8);
+}
+
+.checker-note {
+  margin: 0;
+  color: var(--codebot-text-muted);
+  font-size: var(--codebot-text-sm);
+  line-height: var(--codebot-leading-sm);
+}
+
+.checker-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--codebot-space-3);
+}
+
+.checker-form > fieldset {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--codebot-space-1-5);
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.checker-form legend {
+  margin-bottom: var(--codebot-space-1-5);
+  padding: 0;
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+  font-weight: 500;
+}
+
+.checker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--codebot-space-1-5);
+}
+
+.checker-row > .ui-native-select {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.checker-number.ui-input {
+  width: 88px;
+}
+
+.checker-done {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--codebot-space-2);
+  font-size: var(--codebot-text-sm);
+  line-height: var(--codebot-leading-sm);
+}
+
+.checker-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--codebot-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checker-list-title {
+  margin: 0;
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+  font-weight: 500;
+}
+
+.checker-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--codebot-space-1-5);
+  border-radius: var(--codebot-radius-md);
+  background: var(--codebot-bg-control);
+  padding: var(--codebot-space-3);
+}
+
+.checker-item[data-status="ended"] {
+  color: var(--codebot-text-muted);
+}
+
+.checker-item > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--codebot-text-sm);
+  line-height: var(--codebot-leading-sm);
+}
+
+.checker-item-message {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.checker-item-state {
+  font-weight: 500;
+}
+
+.checker-item-detail {
+  color: var(--codebot-text-muted);
+}

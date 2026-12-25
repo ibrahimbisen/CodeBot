@@ -42,6 +42,7 @@ export interface AgentProviderStatus {
   lastErrorAt?: number;
   accounts?: ProviderAccountStatus[];
   accountPool?: ProviderAccountPool;
+  accountUse?: ProviderAccountUse;
   liveVoiceAccount?: string;
   modelSource?: ProviderModelSource;
 }
@@ -101,6 +102,37 @@ export function withModelSources(status: AgentStatus, sources: readonly Provider
 export interface ProviderAccountPool {
   leftOut: string[];
   inUse: string | null;
+  /** The accounts of the computer, first to last. Absent: no order is set, or the server has no orders. */
+  order?: string[];
+  /** The person was not yet asked which account to use first. */
+  ask?: boolean;
+  /**
+   * The accounts whose requests cost money one by one (an API key). They are in `leftOut` until the person adds them.
+   */
+  payPerUse?: string[];
+}
+
+export type ProviderAccountBlockReason = "limit" | "signed-out" | "not-ready";
+
+export interface ProviderAccountBlock {
+  accountId: string;
+  reason: ProviderAccountBlockReason;
+  resetsAt: number | null;
+}
+
+export interface ProviderAccountUse {
+  inUse: string | null;
+  waiting: string[];
+  blocked: ProviderAccountBlock[];
+  paid: string[];
+  moved: number;
+  fixed: number;
+}
+
+export interface UseProviderAccountInput {
+  provider: AgentProviderId;
+  accountId: string;
+  acceptCost?: boolean;
 }
 
 export const DEFAULT_PROVIDER_ACCOUNT_ID = "default";
@@ -165,8 +197,30 @@ function isAgentProviderStatus(value: unknown): value is AgentProviderStatus {
         value.accounts.length <= MAX_PROVIDER_ACCOUNTS &&
         value.accounts.every(isProviderAccountStatus))) &&
     (value.accountPool === undefined || isProviderAccountPool(value.accountPool)) &&
+    (value.accountUse === undefined || isProviderAccountUse(value.accountUse)) &&
     (value.liveVoiceAccount === undefined || isProviderAccountId(value.liveVoiceAccount)) &&
     (value.modelSource === undefined || isProviderModelSource(value.modelSource))
+  );
+}
+
+export function isProviderAccountUse(value: unknown): value is ProviderAccountUse {
+  return (
+    isDynamicRecord(value) &&
+    (value.inUse === null || isProviderAccountId(value.inUse)) &&
+    Array.isArray(value.waiting) &&
+    value.waiting.every((id) => typeof id === "string") &&
+    Array.isArray(value.blocked) &&
+    value.blocked.every(
+      (row) =>
+        isDynamicRecord(row) &&
+        isProviderAccountId(row.accountId) &&
+        (row.reason === "limit" || row.reason === "signed-out" || row.reason === "not-ready") &&
+        (row.resetsAt === null || typeof row.resetsAt === "number"),
+    ) &&
+    Array.isArray(value.paid) &&
+    value.paid.every(isProviderAccountId) &&
+    typeof value.moved === "number" &&
+    typeof value.fixed === "number"
   );
 }
 
@@ -176,7 +230,16 @@ export function isProviderAccountPool(value: unknown): value is ProviderAccountP
     Array.isArray(value.leftOut) &&
     value.leftOut.length <= MAX_PROVIDER_ACCOUNTS &&
     value.leftOut.every(isProviderAccountId) &&
-    (value.inUse === null || isProviderAccountId(value.inUse))
+    (value.inUse === null || isProviderAccountId(value.inUse)) &&
+    (value.order === undefined ||
+      (Array.isArray(value.order) &&
+        value.order.length <= MAX_PROVIDER_ACCOUNTS &&
+        value.order.every(isProviderAccountId))) &&
+    (value.ask === undefined || typeof value.ask === "boolean") &&
+    (value.payPerUse === undefined ||
+      (Array.isArray(value.payPerUse) &&
+        value.payPerUse.length <= MAX_PROVIDER_ACCOUNTS &&
+        value.payPerUse.every(isProviderAccountId)))
   );
 }
 
@@ -386,6 +449,8 @@ export interface SetProviderAccountPoolInput {
   provider: AgentProviderId;
   enabled: boolean;
   leftOut: string[];
+  /** Absent: the saved order stays. Empty: it stays, and the question about it ends. */
+  order?: string[];
 }
 
 export interface SetLiveVoiceAccountInput {
@@ -414,6 +479,7 @@ export type ProviderUsageResetOutcome = (typeof PROVIDER_USAGE_RESET_OUTCOMES)[n
 export interface HostProviderAccounts {
   providers: { provider: AgentProviderId; accounts: ProviderAccountStatus[] }[];
   pools?: { provider: AgentProviderId; pool: ProviderAccountPool }[];
+  uses?: { provider: AgentProviderId; use: ProviderAccountUse }[];
   liveVoiceAccount?: string | null;
   agents: { agentId: string; accountId: string }[];
 }

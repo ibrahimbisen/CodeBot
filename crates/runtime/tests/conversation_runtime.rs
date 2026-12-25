@@ -1,7 +1,8 @@
 //! State-machine tests of `ConversationRuntime` with an in-memory store (hand-written expectations from the TS rules;
 //! not yet replayed against a recording, see status/p4-runtime.md).
 use codebot_runtime::conversation_runtime::*;
-use codebot_runtime::snapshot_cache::DEFAULT_LIMITS;
+use codebot_runtime::snapshot_cache::{DEFAULT_LIMITS, Limits};
+use codebot_runtime::turn_lifecycle::TextPiece;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -17,9 +18,16 @@ struct Store {
     revision: i64,
     tx: bool,
     tx_log: Vec<&'static str>,
+    before: Vec<(String, usize)>,
 }
 
 impl ConversationStore for Store {
+    fn messages_before(&mut self, _agent: &str, t: &str, id: &str, count: usize) -> Res<Option<Vec<Value>>> {
+        self.before.push((id.to_string(), count));
+        let stored = self.pages.get(t).cloned().unwrap_or_default();
+        let Some(at) = stored.iter().position(|m| m["id"] == id) else { return Ok(None) };
+        Ok(Some(stored[at.saturating_sub(count)..at].to_vec()))
+    }
     fn agent(&mut self, _id: &str) -> Option<AgentThreadInfo> {
         Some(AgentThreadInfo { thread_id: self.thread.clone(), updated_at: "t0".into() })
     }
@@ -122,6 +130,95 @@ fn emit_persists_only_changed_messages_and_skips_unchanged_chat() {
     assert_eq!(rt.store.persisted[1]["removedMessageIds"], json!(["a"]));
 }
 
+/// The messages of the events since the last call, as ids.
+fn sent(rt: &mut ConversationRuntime<Store>) -> Vec<Vec<String>> {
+    let events = rt.take_events();
+    events.iter().map(|event| ids(&event["snapshot"]["messages"]).into_iter().map(str::to_string).collect()).collect()
+}
+
+#[test]
+fn a_chat_goes_out_whole_or_with_as_many_messages_as_the_limit() {
+    let mut rt = runtime();
+    let limit = DEFAULT_LIMITS.message_limit;
+    let stored: Vec<Value> = (0..limit + 20).map(|n| msg(&format!("m{n:03}"), "text")).collect();
+    rt.store.pages.insert("th-1".into(), stored.clone());
+    rt.set_snapshot("ag", &json!({"agentId": "ag", "threadId": "th-1", "activeTurnId": null, "revision": 1, "messages": &stored[limit + 17..]}));
+    let t = Target::Agent("ag".into());
+
+    rt.edit_snapshot(&t, |s| s["messages"].as_array_mut().unwrap().push(msg("new", "a new one")));
+    rt.emit_conversation(&t, None, None).unwrap();
+    let out = sent(&mut rt);
+    assert_eq!(out.len(), 1);
+    assert_eq!((out[0].len(), out[0][0].as_str(), out[0][limit - 1].as_str()), (limit, "m021", "new"));
+    assert_eq!(ids(&rt.store.persisted[0]["changedMessages"]), ["new"], "the older messages are not saved again");
+    assert_eq!(rt.store.persisted[0]["removedMessageIds"], json!([]));
+
+    rt.store.pages.insert("th-1".into(), stored[..3].to_vec());
+    rt.set_snapshot("ag", &json!({"agentId": "ag", "threadId": "th-1", "activeTurnId": null, "revision": 2, "messages": &stored[..3]}));
+    rt.store.before.clear();
+    for n in 0..3 {
+        rt.edit_snapshot(&t, |s| s["messages"].as_array_mut().unwrap().push(msg(&format!("more-{n}"), "more")));
+        rt.emit_conversation(&t, None, None).unwrap();
+    }
+    assert_eq!(sent(&mut rt).last().unwrap().len(), 6);
+    assert_eq!(rt.store.before.len(), 1, "a short chat that is whole is looked up one time");
+}
+
+#[test]
+fn older_messages_go_out_within_the_byte_limit_and_the_event_says_when_some_are_missing() {
+    let stored = ["a", "b", "c"].map(|id| msg(id, &"x".repeat(1_000)));
+    let sent_with = |snapshot_bytes: usize| {
+        let mut store = Store { thread: Some("th-1".into()), ..Default::default() };
+        store.pages.insert("th-1".into(), stored.to_vec());
+        let mut rt = ConversationRuntime::new(store, Limits { snapshot_bytes, ..DEFAULT_LIMITS });
+        rt.set_snapshot("ag", &json!({"agentId": "ag", "threadId": "th-1", "activeTurnId": null, "revision": 1, "messages": [stored[2]]}));
+        for n in 0..2 {
+            let new = msg(&format!("new-{n}"), "short");
+            rt.edit_snapshot(&Target::Agent("ag".into()), |s| s["messages"].as_array_mut().unwrap().push(new));
+            rt.emit_conversation(&Target::Agent("ag".into()), None, None).unwrap();
+        }
+        let snapshot = rt.take_events().pop().unwrap()["snapshot"].take();
+        (ids(&snapshot["messages"]).join(" "), snapshot["hasOlder"].as_bool(), rt.store.before.len())
+    };
+
+    assert_eq!(sent_with(100_000), ("a b c new-0 new-1".to_string(), None, 2));
+    assert_eq!(sent_with(3_000), ("b c new-0 new-1".to_string(), Some(true), 2));
+    assert_eq!(sent_with(2_000), ("c new-0 new-1".to_string(), Some(true), 1));
+}
+
+#[test]
+fn an_old_message_that_still_waits_does_not_hide_the_missing_messages_after_it() {
+    let names = |from: usize, to: usize| (from..to).map(|n| format!("m{n:03}")).chain(["new-0".into(), "new-1".into()]).collect::<Vec<String>>();
+    let sent_with = |stored: usize, snapshot_bytes: usize| {
+        let mut chat: Vec<Value> = (0..stored).map(|n| msg(&format!("m{n:03}"), &"x".repeat(1_000))).collect();
+        chat[10]["exchange"] = json!({ "direction": "outgoing", "deliveries": [{ "status": "queued" }] });
+        let mut store = Store { thread: Some("th-1".into()), ..Default::default() };
+        store.pages.insert("th-1".into(), chat.clone());
+        chat[10]["text"] = json!("changed");
+        let mut rt = ConversationRuntime::new(store, Limits { snapshot_bytes, ..DEFAULT_LIMITS });
+        let live = [&chat[10..11], &chat[stored - 40..]].concat();
+        rt.set_snapshot("ag", &json!({"agentId": "ag", "threadId": "th-1", "activeTurnId": null, "revision": 1, "messages": live}));
+        for n in 0..2 {
+            let new = msg(&format!("new-{n}"), "short");
+            rt.edit_snapshot(&Target::Agent("ag".into()), |s| s["messages"].as_array_mut().unwrap().push(new));
+            rt.emit_conversation(&Target::Agent("ag".into()), None, None).unwrap();
+        }
+        let snapshot = rt.take_events().pop().unwrap()["snapshot"].take();
+        let sent: Vec<String> = ids(&snapshot["messages"]).into_iter().map(str::to_string).collect();
+        (sent, snapshot, rt.store.before.len())
+    };
+
+    let (sent, snapshot, _) = sent_with(90, 1_000_000);
+    assert_eq!((sent, snapshot["hasOlder"].as_bool()), (names(0, 90), None), "a short chat goes out whole");
+    assert_eq!(snapshot["messages"][10]["text"], "changed");
+    let (sent, ..) = sent_with(300, 1_000_000);
+    assert_eq!(sent, [vec!["m010".to_string()], names(202, 300)].concat(), "the newest hundred have no gap");
+    let (sent, snapshot, _) = sent_with(300, 50_000);
+    assert_eq!((sent, snapshot["hasOlder"].as_bool()), (names(256, 300), Some(true)), "some of the large messages fit");
+    let (sent, snapshot, lookups) = sent_with(300, 45_000);
+    assert_eq!((sent, snapshot["hasOlder"].as_bool(), lookups), (names(260, 300), Some(true), 1), "no large message fits");
+}
+
 #[test]
 fn turn_end_event_publishes_even_when_unchanged() {
     let mut rt = runtime();
@@ -177,6 +274,117 @@ fn transaction_commit_and_rollback() {
     rt.end_transaction(tx, false).unwrap();
     assert_eq!(rt.store.tx_log, ["begin", "commit", "begin", "rollback"]);
     assert!(rt.take_events().is_empty());
+}
+
+fn ids(messages: &Value) -> Vec<&str> {
+    messages.as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn what_another_part_stores_between_a_change_and_its_emit_does_not_hide_the_change() {
+    let t = Target::Agent("ag".into());
+    let transaction = |rt: &mut ConversationRuntime<Store>| {
+        let mut tx = rt.begin_transaction("ag", None).unwrap();
+        tx.snapshot["messages"].as_array_mut().unwrap().push(msg("line", "a line of the app"));
+        rt.end_transaction(tx, true).unwrap();
+    };
+    let same_snapshot = |rt: &mut ConversationRuntime<Store>| {
+        let live = rt.loaded_snapshot("ag").cloned().unwrap();
+        rt.set_snapshot("ag", &live);
+    };
+    let deleted = |rt: &mut ConversationRuntime<Store>| {
+        rt.forget_deleted_message("ag", "th-1", "other", 9).unwrap();
+    };
+    let others: [&dyn Fn(&mut ConversationRuntime<Store>); 3] = [&transaction, &same_snapshot, &deleted];
+    for other in others {
+        let mut rt = runtime();
+        rt.store.pages.insert("th-1".into(), vec![msg("a", "one"), msg("plan", "an old plan")]);
+        rt.ensure_snapshot("ag", Some("th-1")).unwrap();
+        rt.edit_snapshot(&t, |s| {
+            s["activeTurnId"] = json!("turn-1");
+            let messages = s["messages"].as_array_mut().unwrap();
+            messages.retain(|m| m["id"] != "plan");
+            messages.push(msg("b", "the answer"));
+        });
+        assert_eq!(rt.unsaved("ag"), Some(vec!["plan".to_string()]));
+        other(&mut rt);
+        assert_eq!(rt.unsaved("ag"), Some(vec!["plan".to_string()]));
+        rt.emit_conversation(&t, None, None).unwrap();
+        let saved = rt.store.persisted.last().expect("the change is saved");
+        assert_eq!(ids(&saved["changedMessages"]), ["b"]);
+        assert_eq!(saved["removedMessageIds"], json!(["plan"]));
+        assert_eq!(saved["activeTurnId"], "turn-1");
+        assert_eq!(rt.unsaved("ag"), None);
+    }
+}
+
+#[test]
+fn streamed_text_goes_into_the_live_chat_and_the_next_emit_saves_it() {
+    let mut rt = runtime();
+    let piece = |id, text| TextPiece { message_id: id, text, reasoning: false, new_part: false };
+    assert_eq!(rt.append_text("ag", "th-1", &piece("a", " two")), None, "the chat is not loaded");
+    rt.ensure_snapshot("ag", Some("th-1")).unwrap();
+    assert_eq!(rt.append_text("ag", "another thread", &piece("a", " two")), None);
+    let message = rt.append_text("ag", "th-1", &piece("a", " two")).unwrap();
+    assert_eq!((message.commentary, message.created_at), (false, json!("2026-01-01T00:00:00.000Z")));
+    rt.register_task_thread("ag", "task").unwrap();
+    rt.edit_snapshot(&Target::Execution("task".into()), |s| s["messages"].as_array_mut().unwrap().push(msg("b", "in a task")));
+    assert!(rt.append_text("ag", "task", &piece("b", " thread")).is_some());
+    assert_eq!(rt.loaded_execution_snapshot("task").unwrap()["messages"][0]["text"], "in a task thread");
+    assert_eq!(rt.unsaved("ag"), Some(vec![]));
+    rt.emit_conversation(&Target::Agent("ag".into()), None, None).unwrap();
+    let saved = &rt.store.persisted.last().unwrap()["changedMessages"];
+    assert_eq!((&saved[0]["text"], &saved[0]["status"]), (&json!("one two"), &json!("streaming")));
+}
+
+#[test]
+fn the_working_chats_are_listed_without_their_messages() {
+    let mut rt = runtime();
+    rt.ensure_snapshot("ag", Some("th-1")).unwrap();
+    assert_eq!(rt.any_working_snapshot("ag"), None);
+    rt.register_task_thread("ag", "task").unwrap();
+    rt.register_channel_thread("ag", "channel-thread", "channel").unwrap();
+    for (target, turn) in [(Target::Agent("ag".into()), "main-turn"), (Target::Execution("task".into()), "task-turn"), (Target::Execution("channel-thread".into()), "channel-turn")] {
+        rt.edit_snapshot(&target, |s| s["activeTurnId"] = json!(turn));
+    }
+    let heads = rt.active_snapshots();
+    assert!(heads.iter().all(|(agent, head)| agent == "ag" && head.get("messages").is_none() && head.get("revision").is_some()), "{heads:?}");
+    let place = |head: &Value| (head["threadId"].as_str().unwrap().to_string(), head["activeTurnId"].as_str().unwrap().to_string());
+    let of = |thread: &str, turn: &str| (thread.to_string(), turn.to_string());
+    assert_eq!(heads.iter().map(|(_, head)| place(head)).collect::<Vec<_>>(), [of("th-1", "main-turn"), of("task", "task-turn"), of("channel-thread", "channel-turn")]);
+    assert_eq!(rt.working_snapshot("ag").as_ref().map(place), Some(of("th-1", "main-turn")));
+    assert_eq!(rt.working_task_snapshots("ag").iter().map(place).collect::<Vec<_>>(), [of("task", "task-turn")]);
+    assert_eq!(rt.working_channel_snapshots("ag").iter().map(place).collect::<Vec<_>>(), [of("channel-thread", "channel-turn")]);
+    assert_eq!(rt.head_with_turn("ag", "task-turn").as_ref().map(place), Some(of("task", "task-turn")));
+    assert_eq!((rt.working_snapshot("other"), rt.head_with_turn("ag", "old-turn")), (None, None));
+    let whole = rt.snapshot_with_turn("ag", "main-turn").unwrap();
+    assert_eq!(ids(&whole["messages"]), ["a"]);
+}
+
+#[test]
+fn a_chat_with_unsaved_changes_is_not_read_again_from_the_store() {
+    let mut rt = runtime();
+    rt.ensure_snapshot("ag", Some("th-1")).unwrap();
+    rt.edit_snapshot(&Target::Agent("ag".into()), |s| s["messages"].as_array_mut().unwrap().push(msg("b", "the answer")));
+    let again = rt.ensure_snapshot("ag", Some("the thread of the provider")).unwrap();
+    assert_eq!(ids(&again["messages"]), ["a", "b"]);
+    assert_eq!(rt.store.reads, 1);
+    rt.emit_conversation(&Target::Agent("ag".into()), None, None).unwrap();
+    rt.ensure_snapshot("ag", Some("the thread of the provider")).unwrap();
+    assert_eq!(rt.store.reads, 2);
+}
+
+#[test]
+fn the_thread_of_the_provider_is_the_live_chat_with_the_messages_that_no_page_has() {
+    let mut rt = runtime();
+    rt.ensure_snapshot("ag", Some("th-1")).unwrap();
+    rt.registry.bind_thread("the thread of the provider", "ag", Some("th-1"));
+    rt.edit_snapshot(&Target::Agent("ag".into()), |s| s["messages"].as_array_mut().unwrap().push(msg("welcome", "hello")));
+    rt.emit_conversation(&Target::Agent("ag".into()), None, None).unwrap();
+    let again = rt.ensure_snapshot("ag", Some("the thread of the provider")).unwrap();
+    assert_eq!(ids(&again["messages"]), ["a", "welcome"]);
+    assert_eq!(rt.store.reads, 1);
+    assert_eq!(rt.loaded_target("ag", "the thread of the provider"), Some(Target::Agent("ag".into())));
 }
 
 #[test]

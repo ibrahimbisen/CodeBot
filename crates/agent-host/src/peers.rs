@@ -27,7 +27,8 @@ const DAY_MS: i64 = 24 * HOUR_MS;
 const EXPIRY_MS: i64 = 7 * DAY_MS;
 const SEEN_MS: i64 = 8 * DAY_MS;
 const DIRECTORY_FRESH_MS: i64 = 30_000;
-const DIRECTORY_TIMEOUT_MS: u64 = 2_500;
+// The first request of a connection also asks for the protocol of the other computer, and a relayed connection is slow.
+const DIRECTORY_TIMEOUT_MS: u64 = 8_000;
 const DELIVERY_TIMEOUT_MS: u64 = 60_000;
 const TICK: Duration = Duration::from_secs(5);
 const IDLE_PULL_MS: i64 = 60_000;
@@ -65,6 +66,8 @@ pub struct Peer {
     pub name: String,
     pub online: bool,
     pub capable: bool,
+    /// `false` while the capabilities of the server are not read: then `capable` says nothing about its version.
+    pub version_known: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -160,6 +163,8 @@ pub async fn peers(host: &AgentHost, own: &str) -> Vec<Peer> {
             name: label(str_of(&server, "name")),
             online: str_of(&server, "state") == "online",
             capable: servers.supports_capability(id, CAPABILITY).await,
+            version_known: server.get("capabilitiesPending") != Some(&Value::Bool(true))
+                && server.pointer("/compatibility/hostAppVersion") != Some(&Value::Null),
         });
     }
     found
@@ -171,15 +176,23 @@ async fn fetch(
     path: &str,
     body: Option<Value>,
     timeout_ms: u64,
-) -> Option<Value> {
+) -> Result<Value, String> {
     let init = RemoteRequestInit {
         method: body.as_ref().map(|_| "POST".to_string()),
         body,
         timeout_ms: Some(timeout_ms),
     };
     match tokio::time::timeout(Duration::from_millis(timeout_ms), servers.request(server, path, init)).await {
-        Ok(Ok(value)) => Some(value),
-        _ => None,
+        Ok(Ok(value)) => Ok(value),
+        failed => {
+            let reason = match failed {
+                Ok(Err(error)) => error.message,
+                _ => "it did not answer in time".to_string(),
+            };
+            let route = path.split('?').next().unwrap_or(path);
+            tracing::warn!(server, route, %reason, "A request to another of your servers failed.");
+            Err(reason)
+        }
     }
 }
 
@@ -206,16 +219,18 @@ fn listed_agents(value: &Value) -> Vec<Value> {
         .collect()
 }
 
-async fn refresh_directory(host: &AgentHost, peer: &Peer) {
+/// Reads the agents of `peer` when the kept list is old. `Some` is the reason why they could not be read.
+async fn refresh_directory(host: &AgentHost, peer: &Peer) -> Option<String> {
     let fresh = cached(host, &peer.id)
         .and_then(|entry| entry.get("fetchedAt").and_then(Value::as_i64))
         .is_some_and(|at| now_ms() - at < DIRECTORY_FRESH_MS);
     if fresh || !peer.online || !peer.capable {
-        return;
+        return None;
     }
     let servers = host.services().servers();
-    let Some(answer) = fetch(servers.as_ref(), &peer.id, "/v1/peer/agents", None, DIRECTORY_TIMEOUT_MS).await else {
-        return;
+    let answer = match fetch(servers.as_ref(), &peer.id, "/v1/peer/agents", None, DIRECTORY_TIMEOUT_MS).await {
+        Ok(answer) => answer,
+        Err(reason) => return Some(reason),
     };
     let entry = json!({
         "server": peer.name,
@@ -233,23 +248,34 @@ async fn refresh_directory(host: &AgentHost, peer: &Peer) {
     if let Err(error) = saved {
         tracing::warn!(error = %error.message, "The agents of another server could not be kept.");
     }
+    None
 }
 
 pub async fn directory(host: &AgentHost) -> Vec<Value> {
     let Some(own) = own_host_id(host).await else { return Vec::new() };
     let peers = peers(host, &own).await;
-    futures_util::future::join_all(peers.iter().map(|peer| refresh_directory(host, peer))).await;
+    let failures = futures_util::future::join_all(peers.iter().map(|peer| refresh_directory(host, peer))).await;
     peers
         .iter()
-        .map(|peer| {
-            let entry = cached(host, &peer.id).unwrap_or_else(|| json!({}));
+        .zip(failures)
+        .map(|(peer, failure)| {
+            let kept = cached(host, &peer.id);
+            let unread = failure.filter(|_| kept.is_none());
+            let entry = kept.unwrap_or_else(|| json!({}));
             let accepts = entry.get("enabled") != Some(&Value::Bool(false));
+            let none = entry.get("agents").and_then(Value::as_array).is_none_or(Vec::is_empty);
             let status = if !peer.online {
                 "offline".to_string()
+            } else if !peer.capable && !peer.version_known {
+                "connecting, its version is not known yet. Ask again in a moment".to_string()
             } else if !peer.capable {
                 newer_version_needed(&peer.name)
             } else if !accepts {
                 "does not accept messages from your other servers".to_string()
+            } else if let Some(reason) = unread {
+                format!("connected, but its list of agents could not be read: {reason}")
+            } else if none {
+                "online, it has no agents".to_string()
             } else {
                 "online".to_string()
             };
@@ -303,7 +329,7 @@ pub async fn recipients(host: &AgentHost, addresses: &[String]) -> Result<Vec<Va
         let unknown = || text_with("error.backend.agentIdUnknown", &[("id", Param::Text(address))]);
         let (agent, server) = split(address).ok_or_else(unknown)?;
         let peer = peers.iter().find(|peer| peer.id == server).ok_or_else(unknown)?;
-        if peer.online && !peer.capable {
+        if peer.online && !peer.capable && peer.version_known {
             return Err(newer_version_needed(&peer.name));
         }
         refresh_directory(host, peer).await;
@@ -679,7 +705,7 @@ async fn push(host: &Arc<AgentHost>, own: &str, peer: &Peer, delivery: &PeerDeli
     }
     message["attachmentDraftIds"] = Value::Array(drafts);
     let body = json!({ "hostId": own, "message": message });
-    let Some(answer) = fetch(servers.as_ref(), &peer.id, "/v1/peer/messages", Some(body), DELIVERY_TIMEOUT_MS).await
+    let Ok(answer) = fetch(servers.as_ref(), &peer.id, "/v1/peer/messages", Some(body), DELIVERY_TIMEOUT_MS).await
     else {
         return;
     };
@@ -715,7 +741,7 @@ async fn download(host: &AgentHost, server: &str, message_id: &str, files: &[Val
 async fn pull(host: &Arc<AgentHost>, own: &str, peer: &Peer) {
     let servers = host.services().servers();
     let path = format!("/v1/peer/outbox?hostId={own}");
-    let Some(answer) = fetch(servers.as_ref(), &peer.id, &path, None, DELIVERY_TIMEOUT_MS).await else { return };
+    let Ok(answer) = fetch(servers.as_ref(), &peer.id, &path, None, DELIVERY_TIMEOUT_MS).await else { return };
     let messages = answer.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut results = Vec::new();
     for message in messages.iter().take(PEER_LIMIT) {
@@ -735,7 +761,8 @@ async fn pull(host: &Arc<AgentHost>, own: &str, peer: &Peer) {
     }
     if !results.is_empty() {
         let body = json!({ "hostId": own, "results": results });
-        fetch(servers.as_ref(), &peer.id, "/v1/peer/ack", Some(body), DELIVERY_TIMEOUT_MS).await;
+        // A lost answer is sent again with the next pull; `fetch` logs the reason.
+        let _ = fetch(servers.as_ref(), &peer.id, "/v1/peer/ack", Some(body), DELIVERY_TIMEOUT_MS).await;
     }
 }
 

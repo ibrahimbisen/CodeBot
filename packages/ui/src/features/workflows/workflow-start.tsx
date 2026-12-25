@@ -3,11 +3,16 @@ import type { AppMessages, AppTranslate } from "@codebot/i18n";
 import { Button, Plus } from "@codebot/ui";
 import { For } from "solid-js";
 import { useText } from "../../text";
+import { formatRoutineClock, type RoutineText } from "../conversation/routine-schedule-ui";
 import type { WfnFields } from "./workflow-board";
 import type { Clip } from "./workflow-clipboard";
 import { defaultWorkflowModel, type WorkflowCatalogs, type WorkflowFeatures } from "./workflow-model";
 
-type TextKey = Extract<keyof AppMessages, `workflow.template.${string}`>;
+type TimedTextKey =
+  | "workflow.template.morningBrief.brief"
+  | "workflow.template.weeklyReport.brief"
+  | "workflow.template.priceWatch.brief";
+type TextKey = Exclude<Extract<keyof AppMessages, `workflow.template.${string}`>, TimedTextKey>;
 
 interface TemplateStep {
   readonly id: string;
@@ -25,7 +30,7 @@ interface TemplateHost {
 export interface WorkflowTemplate {
   readonly id: string;
   readonly title: TextKey;
-  readonly brief: TextKey;
+  readonly brief: (text: RoutineText) => string;
   readonly steps: readonly TemplateStep[];
   readonly edges: Clip["edges"];
   readonly fields: (host: TemplateHost) => Record<string, WfnFields>;
@@ -34,6 +39,16 @@ export interface WorkflowTemplate {
 const NODE_HEIGHT = 200;
 const NODE_WIDTH: Partial<Record<WorkflowNodeKind, number>> = { agent: 350, llm: 350, trigger: 320, output: 320 };
 const THUMB = { width: 240, height: 100, margin: 14 };
+const BRIEF_TIME = "08:00";
+const REPORT_TIME = "16:00";
+const WATCH_TIME = "09:00";
+
+const brief =
+  (key: TextKey) =>
+  ({ t }: RoutineText) =>
+    t(key);
+const timedBrief = (key: TimedTextKey, time: string) => (text: RoutineText) =>
+  text.t(key, { time: formatRoutineClock(time, text) });
 
 const link = (from: string, to: string, branch?: string): Clip["edges"][number] =>
   branch === undefined
@@ -43,9 +58,9 @@ const link = (from: string, to: string, branch?: string): Clip["edges"][number] 
 const MORNING_BRIEF: WorkflowTemplate = {
   id: "morningBrief",
   title: "workflow.template.morningBrief.title",
-  brief: "workflow.template.morningBrief.brief",
+  brief: timedBrief("workflow.template.morningBrief.brief", BRIEF_TIME),
   steps: [
-    { id: "start", kind: "trigger", at: { x: 0, y: 40 }, schedule: { kind: "daily", time: "08:00" } },
+    { id: "start", kind: "trigger", at: { x: 0, y: 40 }, schedule: { kind: "daily", time: BRIEF_TIME } },
     { id: "collect", kind: "agent", at: { x: 440, y: 0 } },
     { id: "send", kind: "output", at: { x: 920, y: 40 } },
   ],
@@ -60,7 +75,7 @@ const MORNING_BRIEF: WorkflowTemplate = {
 const ANSWER_ISSUES: WorkflowTemplate = {
   id: "answerIssues",
   title: "workflow.template.answerIssues.title",
-  brief: "workflow.template.answerIssues.brief",
+  brief: brief("workflow.template.answerIssues.brief"),
   steps: [
     { id: "issue", kind: "trigger", at: { x: 0, y: 60 } },
     { id: "triage", kind: "agent", at: { x: 440, y: 0 } },
@@ -86,9 +101,9 @@ const ANSWER_ISSUES: WorkflowTemplate = {
 const WEEKLY_REPORT: WorkflowTemplate = {
   id: "weeklyReport",
   title: "workflow.template.weeklyReport.title",
-  brief: "workflow.template.weeklyReport.brief",
+  brief: timedBrief("workflow.template.weeklyReport.brief", REPORT_TIME),
   steps: [
-    { id: "friday", kind: "trigger", at: { x: 0, y: 40 }, schedule: { kind: "weekly", weekday: 5, time: "16:00" } },
+    { id: "friday", kind: "trigger", at: { x: 0, y: 40 }, schedule: { kind: "weekly", weekday: 5, time: REPORT_TIME } },
     { id: "sum", kind: "agent", at: { x: 440, y: 0 } },
     { id: "check", kind: "approval", at: { x: 920, y: 40 } },
     { id: "post", kind: "output", at: { x: 1360, y: 40 } },
@@ -112,9 +127,9 @@ const WEEKLY_REPORT: WorkflowTemplate = {
 const PRICE_WATCH: WorkflowTemplate = {
   id: "priceWatch",
   title: "workflow.template.priceWatch.title",
-  brief: "workflow.template.priceWatch.brief",
+  brief: timedBrief("workflow.template.priceWatch.brief", WATCH_TIME),
   steps: [
-    { id: "morning", kind: "trigger", at: { x: 0, y: 40 }, schedule: { kind: "daily", time: "09:00" } },
+    { id: "morning", kind: "trigger", at: { x: 0, y: 40 }, schedule: { kind: "daily", time: WATCH_TIME } },
     { id: "read", kind: "agent", at: { x: 440, y: 0 } },
     { id: "lower", kind: "condition", at: { x: 920, y: 40 } },
     { id: "alert", kind: "output", at: { x: 1360, y: 40 } },
@@ -131,7 +146,7 @@ const PRICE_WATCH: WorkflowTemplate = {
 const SOCIAL_POST: WorkflowTemplate = {
   id: "socialPost",
   title: "workflow.template.socialPost.title",
-  brief: "workflow.template.socialPost.brief",
+  brief: brief("workflow.template.socialPost.brief"),
   steps: [
     { id: "idea", kind: "prompt", at: { x: 0, y: 160 } },
     { id: "write", kind: "llm", at: { x: 440, y: 0 } },
@@ -238,7 +253,7 @@ function templateThumb(template: WorkflowTemplate) {
 }
 
 function TemplateCard(props: { template: WorkflowTemplate; onPick: () => void }) {
-  const { t } = useText();
+  const text = useText();
   const thumb = templateThumb(props.template);
   return (
     <Button variant="ghost" class="wfn-start-card" onClick={() => props.onPick()}>
@@ -261,8 +276,8 @@ function TemplateCard(props: { template: WorkflowTemplate; onPick: () => void })
         </svg>
       </span>
       <span class="wfn-start-text">
-        <span class="wfn-start-name">{t(props.template.title)}</span>
-        <span class="wfn-start-brief">{t(props.template.brief)}</span>
+        <span class="wfn-start-name">{text.t(props.template.title)}</span>
+        <span class="wfn-start-brief">{props.template.brief(text)}</span>
       </span>
     </Button>
   );

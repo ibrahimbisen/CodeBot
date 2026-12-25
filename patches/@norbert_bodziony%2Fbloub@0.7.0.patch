@@ -7,11 +7,14 @@ index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2
 diff --git a/node_modules/@norbert_bodziony/bloub/.bun-tag-bfbcfd75e2d70952 b/.bun-tag-bfbcfd75e2d70952
 new file mode 100644
 index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/node_modules/@norbert_bodziony/bloub/.bun-tag-e67a33d739169460 b/.bun-tag-e67a33d739169460
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/dist/package/plush.js b/dist/package/plush.js
-index b78c0d660366d80e613bbe2a98bf8e3e1279f48b..fcf2e75567bfc3ffcd6b26c9575f10f7be1880f2 100644
+index b78c0d660366d80e613bbe2a98bf8e3e1279f48b..268239cb2ef95f842974c3cdaedb4c318591d063 100644
 --- a/dist/package/plush.js
 +++ b/dist/package/plush.js
-@@ -956,8 +956,14 @@ function Gt(e) {
+@@ -956,8 +956,16 @@ function Gt(e) {
  		r.crossOrigin = "anonymous", r.onload = () => t(r), r.onerror = () => n(/* @__PURE__ */ Error(`plush: image introuvable ${e}`)), r.src = e;
  	});
  }
@@ -23,11 +26,13 @@ index b78c0d660366d80e613bbe2a98bf8e3e1279f48b..fcf2e75567bfc3ffcd6b26c9575f10f7
 +	// a colour press tints 13 bodies at once.
 +	if (r) return w && r.wanters?.push(w), r;
 +	let wanters = [w ?? (() => !0)], hook = globalThis.__codebotPlushTint;
-+	if (hook) return r = hook(e, Ut(t), () => wanters.some((f) => f())), r.wanters = wanters, r.catch(() => $.delete(n)), $.set(n, r), r;
++	if (hook) return r = hook(e, Ut(t), () => wanters.some((f) => f())), r.wanters = wanters, r.then(() => {
++		r.wanters = void 0, wanters.length = 0;
++	}, () => $.delete(n)), $.set(n, r), r;
  	return r || (r = Gt(e).then((e) => {
  		let n = document.createElement("canvas");
  		n.width = e.naturalWidth, n.height = e.naturalHeight;
-@@ -968,7 +974,10 @@ function Kt(e, t) {
+@@ -968,7 +976,10 @@ function Kt(e, t) {
  			let t = o[e] * 3;
  			o[e] = a[t], o[e + 1] = a[t + 1], o[e + 2] = a[t + 2];
  		}
@@ -39,7 +44,7 @@ index b78c0d660366d80e613bbe2a98bf8e3e1279f48b..fcf2e75567bfc3ffcd6b26c9575f10f7
  	}), r.catch(() => $.delete(n)), $.set(n, r)), r;
  }
  //#endregion
-@@ -1020,6 +1029,16 @@ function Jt(n) {
+@@ -1020,6 +1031,16 @@ function Jt(n) {
  			return;
  		}
  		if (T && F(p) !== "cut") {
@@ -56,7 +61,7 @@ index b78c0d660366d80e613bbe2a98bf8e3e1279f48b..fcf2e75567bfc3ffcd6b26c9575f10f7
  			w = e;
  			return;
  		}
-@@ -1078,7 +1097,7 @@ function Jt(n) {
+@@ -1078,7 +1099,7 @@ function Jt(n) {
  		}, (e) => {
  			let [r, i] = e.split("|"), a = ++n;
  			if (!r) return void t(i);

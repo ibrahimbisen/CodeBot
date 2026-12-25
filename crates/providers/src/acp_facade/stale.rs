@@ -22,7 +22,7 @@ impl AcpFacade {
             .is_some_and(|thread| thread.lock().unwrap().mapper.as_ref().is_some_and(|mapper| mapper.turn_id() == turn && !mapper.is_stopped()))
     }
 
-    pub(super) async fn send_after_stale_session(&self, session: &str, turn: &str, held: &Arc<Mutex<Thread>>, resend: &Resend) -> Result<Value, ClientError> {
+    pub(super) async fn send_after_stale_session(&self, session: &str, turn: &str, held: &Arc<Mutex<Thread>>, serial: u64, resend: &Resend) -> Result<Value, ClientError> {
         let timeout = self.inner.options.request_timeout;
         let _ = self.inner.client.request_with_timeout("session/close", json!({"sessionId": session}), timeout).await;
         let reopened = tokio::time::timeout(timeout, self.resume_with_turn_settings(session, &resend.params)).await;
@@ -30,7 +30,7 @@ impl AcpFacade {
             return Ok(json!({"stopReason": "cancelled"}));
         }
         if matches!(reopened, Ok(Ok(()))) {
-            let sent = self.prompt_again(held, &resend.prompt).await;
+            let sent = self.prompt_again(session, held, serial, resend).await;
             if !self.stale_prompt(&sent) {
                 return sent;
             }
@@ -38,15 +38,28 @@ impl AcpFacade {
         Err(message_error(text::with_provider(text::ACP_SESSION_STALE, &self.inner.label)))
     }
 
-    async fn resume_with_turn_settings(&self, session: &str, params: &TurnParams) -> Result<(), ClientError> {
-        let thread = self.thread(session).ok_or_else(|| message_error(format!("Unknown ACP session: {session}")))?;
-        let (open, model) = {
-            let guard = thread.lock().unwrap();
-            (guard.open.clone(), guard.current_model.clone())
-        };
+    pub(super) async fn resume_with_turn_settings(&self, session: &str, params: &TurnParams) -> Result<(), ClientError> {
+        let open = self.held(session)?.lock().unwrap().open.clone();
+        self.resume_with(session, open, params).await
+    }
+
+    fn held(&self, session: &str) -> Result<Arc<Mutex<Thread>>, ClientError> {
+        self.thread(session).ok_or_else(|| message_error(format!("Unknown ACP session: {session}")))
+    }
+
+    /// Opens the session of the running turn again as `open` says, with the settings of that turn.
+    pub(super) async fn resume_with(&self, session: &str, open: OpenParams, params: &TurnParams) -> Result<(), ClientError> {
+        let thread = self.held(session)?;
+        let model = thread.lock().unwrap().current_model.clone();
+        let sent_at = tool_lists::now_ms();
         let restored = self.restore(session, &open).await?;
         {
             let mut guard = thread.lock().unwrap();
+            self.note_opened_again(session, &mut guard, sent_at);
+            if let (Some(facts), Some(mapper)) = (self.gemini_facts(&open), guard.mapper.as_mut()) {
+                mapper.set_gemini_facts(facts);
+            }
+            guard.open = open;
             if let Some(options) = restored.get("configOptions").and_then(Value::as_array) {
                 guard.config_options = options.clone();
             }

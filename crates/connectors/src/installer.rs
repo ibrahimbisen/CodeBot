@@ -21,7 +21,7 @@ pub fn staging_id() -> String {
 }
 
 pub fn download_archive(url: &str, archive: &Path, failed: &str, cancel: &CancellationToken) -> Result<String, ConnError> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).proxy(None).timeout_global(Some(DOWNLOAD_TIMEOUT)).build().into();
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).tls_config(codebot_tls::for_ureq()).proxy(None).timeout_global(Some(DOWNLOAD_TIMEOUT)).build().into();
     if cancel.is_cancelled() {
         return Err(aborted());
     }

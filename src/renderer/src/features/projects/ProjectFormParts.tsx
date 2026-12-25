@@ -30,7 +30,7 @@ export function AccessLevelPicker(props: {
       class="project-access-picker"
       aria-label={t("project.field.access")}
       value={props.value}
-      disabled={props.disabled}
+      disabled={props.disabled === true}
       onChange={(value) => {
         const level = PROJECT_ACCESS_LEVELS.find((entry) => entry === value);
         if (level) props.onChange(level);
@@ -142,7 +142,7 @@ export function ProjectRoleInput(props: {
         >
           <ChevronDown aria-hidden="true" />
         </DropdownMenu.Trigger>
-        <DropdownMenu.Portal mount={mount()}>
+        <DropdownMenu.Portal mount={mount() ?? document.body}>
           <DropdownMenu.Content class="project-role-menu" aria-label={t("project.agent.roleChoose")}>
             <For each={ROLE_PRESETS}>
               {(key) => (

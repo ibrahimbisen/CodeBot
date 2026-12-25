@@ -348,6 +348,10 @@ pub trait CentralAuth: Send + Sync {
         Err(sign_in_required())
     }
 
+    async fn download_remote_host_logo(&self, host_id: &str, version: &str) -> Result<(Vec<u8>, String), ServiceError> {
+        Err(sign_in_required())
+    }
+
     /// `updateRemoteHostAppearance(hostId, appearance: ServerAppearance | null)`.
     async fn update_remote_host_appearance(&self, host_id: &str, appearance: Value) -> Result<(), ServiceError> {
         Err(sign_in_required())

@@ -116,6 +116,48 @@ async fn a_signed_in_state_synchronizes_the_remote_hosts() {
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
+/// The servers of the app: notes which steps of an account change ran.
+struct Links(Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+#[async_trait]
+impl codebot_app_services::RemoteServers for Links {
+    async fn disconnect_remote_sessions(&self) {
+        self.0.lock().unwrap().push("disconnected");
+    }
+
+    async fn forget_saved_pictures(&self) {
+        self.0.lock().unwrap().push("pictures removed");
+    }
+}
+
+/// `disconnectRemoteSessionsOnAccountChange`: the connections to the joined servers end with the account that they
+/// belong to; a new name of the same account and an account service that does not answer keep them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_connections_of_an_account_end_with_its_sign_in() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let services = AppServices::not_ready();
+    let steps: Arc<std::sync::Mutex<Vec<&'static str>>> = Arc::default();
+    services.install_servers(Arc::new(Links(Arc::clone(&steps))));
+    let app = HostApp::new(folder.path(), services.clone(), None);
+    app.bind();
+    let user = |id: &str, name: &str| json!({ "status": "signed_in", "user": { "id": id, "email": "ada@example.test", "name": name } });
+    let after = |state: Value| {
+        let (services, steps) = (services.clone(), Arc::clone(&steps));
+        async move {
+            services.account_events().publish("changed", &json!([state]));
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            std::mem::take(&mut *steps.lock().unwrap())
+        }
+    };
+    after(user("acct-1", "Ada")).await;
+    assert!(after(user("acct-1", "Ada Lovelace")).await.is_empty());
+    assert!(after(json!({ "status": "error", "issue": { "code": "auth_api_unavailable", "message": "" } })).await.is_empty());
+    assert_eq!(after(json!({ "status": "signed_out" })).await, ["disconnected", "pictures removed"]);
+    assert_eq!(after(json!({ "status": "signed_out" })).await, ["pictures removed"]);
+    assert!(after(user("acct-1", "Ada")).await.is_empty());
+    assert_eq!(after(user("acct-2", "Eve")).await, ["disconnected"]);
+}
+
 struct SignedIn(&'static str, &'static str);
 
 #[async_trait]

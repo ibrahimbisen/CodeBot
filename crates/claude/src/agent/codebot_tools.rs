@@ -5,11 +5,12 @@
 //! server (`sdkMcpServers` and their manifests in the initialize request). A `tools/call` of the CLI comes as an
 //! `mcp_message` control request; it goes to the app as an `item/tool/call` server request, and the app's
 //! `{ contentItems, success }` answer goes back as an MCP `CallToolResult`.
+use super::host_wait::HostWait;
 use super::options::{CLAUDE_TERMINAL_CHANNEL_TOOLS, CLAUDE_TERMINAL_NO_UPDATE_TOOL, ThreadConfig};
 use super::{AgentEvent, Inner, new_uuid};
 use crate::mcp::{SdkMcpServer, ToolDef, ToolHandler};
 use async_trait::async_trait;
-use codebot_runtime::tool_catalog::{Gate, with_channel_tools};
+use codebot_runtime::tool_catalog::{Gate, claude_bridged_tool_name, with_channel_tools};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,12 +18,23 @@ use tokio::sync::oneshot;
 
 type Answer = Result<Value, (i64, String)>;
 
-/// The open `item/tool/call` requests: request id to the waiting call, and the CLI control id to the request id.
-#[derive(Default)]
-pub(crate) struct Pending {
-    waiting: Mutex<HashMap<String, oneshot::Sender<Answer>>>,
-    by_control: Mutex<HashMap<String, String>>,
+/// `BROWSER_PERSON_TOOLS`: the person at the app answers them.
+const BROWSER_PERSON_TOOLS: [&str; 2] = ["mcp__codebot_browser__request_takeover", "mcp__codebot_browser__submit_secret"];
+const TOOL_CALL_METHOD: &str = "item/tool/call";
+
+/// A request to the app that a control request of the CLI waits for.
+struct Waiting {
+    sender: oneshot::Sender<Answer>,
+    control_id: String,
+    thread_id: String,
+    turn_id: String,
+    /// The server and the JSON-RPC id of an app tool call.
+    call: Option<(String, Value)>,
 }
+
+/// The open requests to the app, by request id.
+#[derive(Default)]
+pub(crate) struct Pending(Mutex<HashMap<String, Waiting>>);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -125,6 +137,7 @@ struct Forward {
     thread_id: String,
     namespace: String,
     control_id: String,
+    rpc_id: Value,
 }
 
 /// `dynamicContent(item)`.
@@ -172,19 +185,10 @@ fn terminal_refusal(namespace: &str, tool: &str, content: &[Value]) -> bool {
 #[async_trait]
 impl ToolHandler for Forward {
     async fn call(&self, tool: &str, arguments: Value) -> Result<Value, String> {
-        let id = new_uuid();
-        let (sender, receiver) = oneshot::channel();
-        let turn_id = {
-            let state = self.inner.lock();
-            state
-                .threads
-                .get(&self.thread_id)
-                .and_then(|rt| rt.active_turn.as_ref())
-                .map(|turn| turn.id.clone())
-        }
-        .unwrap_or_else(new_uuid);
-        lock(&self.inner.server_requests.waiting).insert(id.clone(), sender);
-        lock(&self.inner.server_requests.by_control).insert(self.control_id.clone(), id.clone());
+        let turn_id = active_turn_id(&self.inner, &self.thread_id);
+        let bridged = claude_bridged_tool_name(&format!("mcp__{}__{tool}", self.namespace), &arguments);
+        let person = BROWSER_PERSON_TOOLS.contains(&bridged.as_str());
+        let _wait = HostWait::new(&self.inner, &self.thread_id, Some(&turn_id), person);
         let params = json!({
             "threadId": self.thread_id,
             "turnId": turn_id,
@@ -193,15 +197,9 @@ impl ToolHandler for Forward {
             "tool": tool,
             "arguments": arguments,
         });
-        let _ = self.inner.emitter.0.send(AgentEvent::Request {
-            id: id.clone(),
-            method: "item/tool/call".into(),
-            params,
-        });
-        let answer = receiver.await;
-        lock(&self.inner.server_requests.by_control).remove(&self.control_id);
-        match answer {
-            Ok(Ok(result)) => {
+        let call = (self.namespace.clone(), self.rpc_id.clone());
+        match request(&self.inner, &self.control_id, TOOL_CALL_METHOD, params, Some(call)).await {
+            Some(Ok(result)) => {
                 let Some(record) = result.as_object() else {
                     let shown = match &result {
                         Value::String(text) => text.clone(),
@@ -218,8 +216,8 @@ impl ToolHandler for Forward {
                     || terminal_refusal(&self.namespace, tool, &content);
                 Ok(json!({"content": content, "isError": failed}))
             }
-            Ok(Err((_, message))) => Err(message),
-            Err(_) => Err("The tool call stopped before the app answered.".into()),
+            Some(Err((_, message))) => Err(message),
+            None => Err("The tool call stopped before the app answered.".into()),
         }
     }
 }
@@ -244,58 +242,89 @@ pub(crate) async fn handle(
         thread_id: thread_id.to_string(),
         namespace: name.clone(),
         control_id: control_id.to_string(),
+        rpc_id: message.get("id").cloned().unwrap_or(Value::Null),
     });
+    if text(message, "method") == "notifications/cancelled" {
+        let call = (name.clone(), message.pointer("/params/requestId").cloned().unwrap_or(Value::Null));
+        cancel_where(inner, |waiting| waiting.thread_id == thread_id && waiting.call.as_ref() == Some(&call));
+    }
     Ok(server(name, tools, handler).handle(message).await)
 }
 
-/// A server request of the thread to the app (an approval), which the CLI's control request `control_id` waits for.
-/// The request is cancelled when the CLI stops waiting ([`cancel`]).
-pub(crate) async fn ask_app(inner: &Arc<Inner>, control_id: &str, method: &str, params: Value) -> Answer {
+fn active_turn_id(inner: &Inner, thread_id: &str) -> String {
+    let state = inner.lock();
+    let turn = state.threads.get(thread_id).and_then(|rt| rt.active_turn.as_ref());
+    turn.map_or_else(new_uuid, |turn| turn.id.clone())
+}
+
+/// A request of the thread to the app, which the CLI's control request `control_id` waits for. `None` when nobody waits for the
+/// answer any more: the CLI gave up ([`cancel`]), or its process ended ([`cancel_thread`]).
+async fn request(inner: &Inner, control_id: &str, method: &str, params: Value, call: Option<(String, Value)>) -> Option<Answer> {
     let id = new_uuid();
     let (sender, receiver) = oneshot::channel();
-    lock(&inner.server_requests.waiting).insert(id.clone(), sender);
-    lock(&inner.server_requests.by_control).insert(control_id.to_string(), id.clone());
+    let thread_id = text(&params, "threadId").to_string();
+    let turn_id = text(&params, "turnId").to_string();
+    {
+        let state = inner.lock();
+        if !state.threads.contains_key(&thread_id) {
+            return None;
+        }
+        let waiting = Waiting { sender, control_id: control_id.to_string(), thread_id, turn_id, call };
+        lock(&inner.server_requests.0).insert(id.clone(), waiting);
+    }
     let _ = inner.emitter.0.send(AgentEvent::Request { id, method: method.to_string(), params });
-    let answer = receiver.await;
-    lock(&inner.server_requests.by_control).remove(control_id);
-    answer.unwrap_or_else(|_| Err((-32000, "The request stopped before the app answered.".into())))
+    receiver.await.ok()
+}
+
+/// An approval of the person at the app.
+pub(crate) async fn ask_app(inner: &Arc<Inner>, control_id: &str, method: &str, params: Value) -> Answer {
+    let answer = request(inner, control_id, method, params, None).await;
+    answer.unwrap_or_else(|| Err((-32000, "The request stopped before the app answered.".into())))
 }
 
 pub(crate) async fn ask_user(inner: &Arc<Inner>, thread_id: &str, control_id: &str, item_id: String, questions: Value) -> Option<Value> {
-    let id = new_uuid();
-    let (sender, receiver) = oneshot::channel();
-    let turn_id = {
-        let state = inner.lock();
-        state.threads.get(thread_id).and_then(|rt| rt.active_turn.as_ref()).map(|turn| turn.id.clone())
-    }
-    .unwrap_or_else(new_uuid);
-    lock(&inner.server_requests.waiting).insert(id.clone(), sender);
-    lock(&inner.server_requests.by_control).insert(control_id.to_string(), id.clone());
     let params = json!({
         "threadId": thread_id,
-        "turnId": turn_id,
+        "turnId": active_turn_id(inner, thread_id),
         "itemId": item_id,
         "questions": questions,
     });
-    let _ = inner.emitter.0.send(AgentEvent::Request { id, method: "item/tool/requestUserInput".into(), params });
-    let answer = receiver.await;
-    lock(&inner.server_requests.by_control).remove(control_id);
-    answer.ok().and_then(Result::ok)
+    request(inner, control_id, "item/tool/requestUserInput", params, None).await.and_then(Result::ok)
 }
 
-/// The app answered an `item/tool/call`.
+/// The app answered a request.
 pub(crate) fn resolve(inner: &Inner, id: &str, answer: Answer) {
-    if let Some(sender) = lock(&inner.server_requests.waiting).remove(id) {
-        let _ = sender.send(answer);
+    let waiting = lock(&inner.server_requests.0).remove(id);
+    if let Some(waiting) = waiting {
+        let _ = waiting.sender.send(answer);
     }
 }
 
-/// The CLI stopped waiting for an `mcp_message`: the app's request is cancelled.
-pub(crate) fn cancel(inner: &Inner, control_id: &str) {
-    let Some(id) = lock(&inner.server_requests.by_control).remove(control_id) else {
-        return;
-    };
-    if lock(&inner.server_requests.waiting).remove(&id).is_some() {
+fn cancel_where(inner: &Inner, pick: impl Fn(&Waiting) -> bool) {
+    let mut open = lock(&inner.server_requests.0);
+    let ids: Vec<String> = open.iter().filter(|(_, waiting)| pick(waiting)).map(|(id, _)| id.clone()).collect();
+    for id in ids {
+        open.remove(&id);
         let _ = inner.emitter.0.send(AgentEvent::RequestCancelled { id });
     }
+}
+
+/// The CLI stopped waiting for the answer to a control request.
+pub(crate) fn cancel(inner: &Inner, control_id: &str) {
+    cancel_where(inner, |waiting| waiting.control_id == control_id);
+}
+
+/// `turn.hostToolCalls`: Claude stopped the app tools of a turn to take a new message.
+pub(crate) fn cancel_tool_calls(inner: &Inner, thread_id: &str, turn_id: &str) {
+    cancel_where(inner, |waiting| waiting.call.is_some() && waiting.thread_id == thread_id && waiting.turn_id == turn_id);
+}
+
+/// The process of the thread ended.
+pub(crate) fn cancel_thread(inner: &Inner, thread_id: &str) {
+    cancel_where(inner, |waiting| waiting.thread_id == thread_id);
+}
+
+/// `serverRequests.rejectAll`: the client stopped.
+pub(crate) fn drop_all(inner: &Inner) {
+    lock(&inner.server_requests.0).clear();
 }

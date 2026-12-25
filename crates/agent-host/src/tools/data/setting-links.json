@@ -509,8 +509,8 @@
   {
    "title": "Provider accounts",
    "place": "On a computer: Server settings (right-click the server in the server list on the left, then Server settings) > Providers > the provider, such as Claude or ChatGPT > Accounts > Add account. On the phone app: Server settings > Providers > the provider > Add account; for some providers, the phone says to add the account on a computer.",
-   "about": "Only the owner or an admin of the server. Signs in one more account of a provider, for example a second Claude or ChatGPT subscription, or adds an API key. Each agent uses one account: choose it in the agent's settings. Pool accounts lets the agents of a provider share its accounts.",
-   "words": "account accounts subscription pool codex claude grok opencode antigravity cursor cline pi muse inception deepseek openrouter hermes kimi devin copilot mistral anthropic openai chatgpt gemini",
+   "about": "Only the owner or an admin of the server. Signs in one more account of a provider, for example a second Claude or ChatGPT subscription, or adds an API key. To switch account, so that all agents of the provider use another one, select Use this account on that account, here or in the usage pop-up of the left bar. Working agents change on their next message. One agent can also have its own account in its settings. Pool accounts lets the agents of a provider share its accounts.",
+   "words": "account accounts switch change use subscription pool codex claude grok opencode antigravity cursor cline pi muse inception deepseek openrouter hermes kimi devin copilot mistral anthropic openai chatgpt gemini",
    "answersProviderAccountQuestion": true
   }
  ],

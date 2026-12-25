@@ -14,7 +14,12 @@
       "../../vendor/live-editor/live-editor.html": "live-editor/live-editor.html",
       "../../vendor/live-editor/live-editor.js": "live-editor/live-editor.js",
       "../../vendor/live-editor/live-editor.css": "live-editor/live-editor.css",
-      "../../vendor/live-editor/LICENSES.txt": "licenses/live-editor-LICENSES.txt"
+      "../../build/licenses/": "licenses/",
+      "../../vendor/live-editor/LICENSES.txt": "licenses/live-editor-LICENSES.txt",
+      "../../resources/cli/codebot-cli.mjs": "cli/codebot-cli.mjs",
+      "../../resources/plugin-catalog/": "plugin-catalog/",
+      "../../resources/agent-import/": "agent-import/",
+      "../../provider-runtime-blocklist.json": "provider-runtime-blocklist.json"
     },
     "createUpdaterArtifacts": false,
     "macOS": {
@@ -35,7 +40,13 @@
         "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libayatana-appindicator3-1"]
       },
       "appimage": {
-        "bundleMediaFramework": false
+        "bundleMediaFramework": true,
+        "files": {
+          "/usr/share/doc/gstreamer1.0-plugins-base/copyright": "/usr/share/doc/gstreamer1.0-plugins-base/copyright",
+          "/usr/share/doc/gstreamer1.0-plugins-good/copyright": "/usr/share/doc/gstreamer1.0-plugins-good/copyright",
+          "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess.program": "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess.program",
+          "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess.program": "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess.program"
+        }
       }
     }
   }

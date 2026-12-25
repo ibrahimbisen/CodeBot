@@ -99,6 +99,8 @@ pub struct PaneFrame {
     pub frame: Arc<Frame>,
 }
 
+const IDLE_TAB_REST_MS: u64 = 60_000;
+
 #[derive(Default)]
 struct Control {
     sessions: Vec<ControlSession>,
@@ -182,6 +184,10 @@ fn target(p: &Value) -> Res<Target> {
     }
 }
 
+fn texts(list: &Value) -> Vec<String> {
+    list.as_array().into_iter().flatten().filter_map(|text| text.as_str().map(String::from)).collect()
+}
+
 fn button(p: &Value) -> Button {
     match p["button"].as_str() {
         Some("right") => Button::Right,
@@ -239,10 +245,15 @@ impl Host {
 
     /// The running browser (the host's own parts, and tests that look at its connection).
     pub async fn browser(&self) -> Res<Browser> {
-        match self.browser.lock().await.clone() {
+        match self.running_browser().await {
             Some(b) => Ok(b),
             None => err("The browser is not launched."),
         }
+    }
+
+    /// The running browser, if any. The lock is free when this answers: `launch` takes it after `launch_params`.
+    async fn running_browser(&self) -> Option<Browser> {
+        self.browser.lock().await.clone()
     }
 
     /// The tab handle without waking, thawing or counting a use (internal bookkeeping).
@@ -260,6 +271,7 @@ impl Host {
         let id = need(p, "tabId")?;
         let t = self.tab_raw(id).await?;
         self.resume(t.target_id(), Self::now_of(p)).await?;
+        let _ = t.keep_visible(true).await;
         Ok(t)
     }
 
@@ -316,6 +328,26 @@ impl Host {
         heads
     }
 
+    pub async fn rest_idle_tabs(&self, now: u64) -> Vec<String> {
+        let watched: std::collections::HashSet<String> = self.feeds.lock().await.keys().cloned().collect();
+        let last_use = |id: &str| self.limits.lock().unwrap_or_else(|e| e.into_inner()).get(id).filter(|t| !t.held).map(|t| t.last_used_at);
+        let ids = self.limits.lock().unwrap_or_else(|e| e.into_inner()).ids();
+        let mut rested = vec![];
+        for id in ids.into_iter().filter(|id| !watched.contains(id)) {
+            let Some(used) = last_use(&id).filter(|used| now.saturating_sub(*used) >= IDLE_TAB_REST_MS) else { continue };
+            let Ok(t) = self.tab_raw(&id).await else { continue };
+            if !t.kept_visible() || t.keep_visible(false).await.is_err() {
+                continue;
+            }
+            if last_use(&id) == Some(used) {
+                rested.push(id);
+            } else {
+                let _ = t.keep_visible(true).await;
+            }
+        }
+        rested
+    }
+
     async fn recorder(&self) -> Res<Recorder> {
         match self.recorder.lock().await.clone() {
             Some(r) => Ok(r),
@@ -324,14 +356,16 @@ impl Host {
     }
 
     /// Start the tab's screencast once; the pane and the recorder both read from it. `pane`: the pane wants frames from
-    /// the first one on (set before the cast starts, so its first frame is not lost).
+    /// the first one on (set before the cast starts, so its first frame is not lost). A cast that runs already starts
+    /// again for the pane: a page that does not change sends no other frame.
     async fn ensure_feed(&self, t: &Tab, p: &Value, pane_on: bool) -> Res<()> {
         let id = t.target_id().to_string();
-        if let Some(f) = self.feeds.lock().await.get(&id) {
-            if pane_on {
-                f.pane.store(true, Ordering::Relaxed);
-            }
-            return Ok(());
+        let running = self.feeds.lock().await.get(&id).map(|f| {
+            f.pane.fetch_or(pane_on, Ordering::Relaxed);
+            f.cast.recast()
+        });
+        if let Some(cast) = running {
+            return if pane_on { cast.run().await } else { Ok(()) };
         }
         let (tx, _) = broadcast::channel(8);
         let pane = Arc::new(AtomicBool::new(pane_on));
@@ -359,6 +393,15 @@ impl Host {
         .await?;
         self.feeds.lock().await.insert(id, Feed { tx, cast, pane });
         Ok(())
+    }
+
+    /// Every reader of the tab's running cast gets a frame now, also when the page does not change.
+    async fn refresh_feed(&self, id: &str) -> Res<()> {
+        let running = self.feeds.lock().await.get(id).map(|f| f.cast.recast());
+        match running {
+            Some(cast) => cast.run().await,
+            None => Ok(()),
+        }
     }
 
     /// The pane (`recording == false`) or the recorder (`true`) no longer needs frames; stop the cast when neither does.
@@ -504,8 +547,12 @@ impl Host {
             proxy_loopback: p["proxyLoopback"] == json!(true),
             headless: p["headless"] != json!(false),
             window: (p["width"].as_u64().unwrap_or(1280) as u32, p["height"].as_u64().unwrap_or(800) as u32),
-            // Tests only (needs CODEBOT_BROWSER_TESTS in the environment): local pages over https with a self-signed certificate.
-            extra: if p["testIgnoreCertificateErrors"] == json!(true) && std::env::var_os("CODEBOT_BROWSER_TESTS").is_some() {
+            // Tests only (a test build, with CODEBOT_BROWSER_TESTS in the environment): local pages over https with a
+            // self-signed certificate.
+            extra: if codebot_os::test_mode::BUILT_IN
+                && p["testIgnoreCertificateErrors"] == json!(true)
+                && std::env::var_os("CODEBOT_BROWSER_TESTS").is_some()
+            {
                 vec!["--ignore-certificate-errors".to_string()]
             } else {
                 vec![]
@@ -585,12 +632,16 @@ impl Host {
                     BrowserEvent::TabNavigated { target_id } => ("tab.navigated", json!({"tabId": target_id})),
                     BrowserEvent::DialogOpened { target_id, dialog } => ("dialog.opened", json!({"tabId": target_id, "type": dialog.kind, "message": dialog.message, "defaultPrompt": dialog.default_prompt})),
                     BrowserEvent::DialogClosed { target_id, accepted } => ("dialog.closed", json!({"tabId": target_id, "accepted": accepted})),
-                    BrowserEvent::Download(d) => ("download", json!({"guid": d.guid, "url": d.url, "filename": d.suggested_filename, "state": d.state, "received": d.received, "total": d.total, "path": d.path})),
+                    BrowserEvent::Download(d) => ("download", json!({"guid": d.guid, "frameId": d.frame_id, "url": d.url, "filename": d.suggested_filename, "state": d.state, "received": d.received, "total": d.total, "path": d.path})),
                     BrowserEvent::Cursor { target_id, cursor } => ("cursor", json!({"tabId": target_id, "cursor": cursor})),
                     BrowserEvent::SecretBlocked { target_id } => ("secret.blocked", json!({"tabId": target_id})),
                     BrowserEvent::HttpSignIn { target_id, challenge } => (
                         "tab.httpSignIn",
                         json!({"tabId": target_id, "url": challenge.url, "origin": challenge.origin, "scheme": challenge.scheme, "realm": challenge.realm, "refused": challenge.refused}),
+                    ),
+                    BrowserEvent::FileChooser { target_id, view, session, input, multiple, folder, accept } => (
+                        "file.chooser",
+                        json!({"tabId": target_id, "view": view, "session": session, "input": input, "multiple": multiple, "folder": folder, "accept": accept}),
                     ),
                     // The host reports the end of the browser itself (`stop_browser_parts`, with the reason).
                     BrowserEvent::Exited => continue,
@@ -608,23 +659,22 @@ impl Host {
             self.handle_ext("tabsSleepConfig", p["sleep"].clone()).await;
         }
         let idle_close = p["idleCloseMs"].as_u64();
-        if idle_close.is_some() || sleep_on {
-            let host = Arc::downgrade(self);
-            let every = Duration::from_millis(p["sweepMs"].as_u64().unwrap_or(60_000).max(10));
-            *self.sweeper.lock().await = Some(tokio::spawn(sweep_loop(every, now_ms(), move |now| {
-                let host = host.clone();
-                async move {
-                    let Some(h) = host.upgrade() else { return false };
-                    if idle_close.is_some() {
-                        h.sweep_idle(idle_close, now).await;
-                    }
-                    if sleep_on {
-                        h.sleep_sweep(now).await;
-                    }
-                    true
+        let host = Arc::downgrade(self);
+        let every = Duration::from_millis(p["sweepMs"].as_u64().unwrap_or(60_000).max(10));
+        *self.sweeper.lock().await = Some(tokio::spawn(sweep_loop(every, now_ms(), move |now| {
+            let host = host.clone();
+            async move {
+                let Some(h) = host.upgrade() else { return false };
+                h.rest_idle_tabs(now).await;
+                if idle_close.is_some() {
+                    h.sweep_idle(idle_close, now).await;
                 }
-            })));
-        }
+                if sleep_on {
+                    h.sleep_sweep(now).await;
+                }
+                true
+            }
+        })));
         let v = b.version().await.unwrap_or_default();
         let recordings = p["recordingsDir"].as_str().map(PathBuf::from).or_else(|| p["downloadDir"].as_str().map(PathBuf::from)).unwrap_or_else(|| std::env::temp_dir().join("codebot-recordings"));
         let out2 = self.out.clone();
@@ -735,7 +785,7 @@ impl Host {
                 .await??;
                 Ok(json!({"program": exe.display().to_string()}))
             } }).await,
-            "tabs" => arm(move || async move { match self.browser.lock().await.clone() {
+            "tabs" => arm(move || async move { match self.running_browser().await {
                 Some(b) => Ok(json!(b.tabs().iter().map(|t| json!({"tabId": t.target_id, "url": t.url, "title": t.title, "openerId": t.opener_id})).collect::<Vec<_>>())),
                 // Launched, but not running now (lazy, idle close, crash): no tabs.
                 None if self.launch_params.lock().await.is_some() => Ok(json!([])),
@@ -925,6 +975,8 @@ impl Host {
                 let r = self.tab(&p).await?.navigate(need(&p, "url")?, wait(&p), timeout(&p)).await?;
                 Ok(json!({"url": r.url, "sameDocument": r.same_document, "aborted": r.aborted, "elapsedMs": r.elapsed_ms as u64}))
             } }).await,
+            "pageAnswers" => arm(move || async move { Ok(json!({"answers": self.tab_raw(need(&p, "tabId")?).await?.answers().await})) }).await,
+            "leaveSilentPage" => arm(move || async move { Ok(json!({"left": self.tab_raw(need(&p, "tabId")?).await?.leave_silent().await})) }).await,
             "reload" => arm(move || async move { {
                 self.tab(&p).await?.reload(wait(&p), timeout(&p)).await?;
                 Ok(json!({"ok": true}))
@@ -935,7 +987,13 @@ impl Host {
             } }).await,
             "url" => arm(move || async move { {
                 let t = self.tab(&p).await?;
-                Ok(json!({"url": t.url().await?, "title": t.title().await?}))
+                Ok(json!({"url": t.url().await?, "title": t.known_title().await?}))
+            } }).await,
+            "pageStatus" => arm(move || async move { {
+                let t = self.tab(&p).await?;
+                let (title, url) = (t.title().await?, t.url().await?);
+                let title: String = title.chars().take(500).collect();
+                Ok(json!({"title": t.scrub().text(&title), "url": t.scrub().text(&url), "revision": t.last_revision()}))
             } }).await,
             "eval" => arm(move || async move { Ok(json!({"value": self.tab(&p).await?.eval(need(&p, "expression")?).await?})) }).await,
             // TS `evaluate`: options `awaitPromise`, `timeoutMs`, `undefinedAsNull`, `maxBytes`, `overflowNote`; TS failure texts.
@@ -955,6 +1013,7 @@ impl Host {
                 let mut sn = t.scrub().snapshot(&sn)?;
                 snapshot::bound_serialized(&mut sn)?;
                 let mut out = sn.to_json();
+                out["revision"] = json!(t.last_revision());
                 // TS `pageStatus` next to the snapshot, so the caller needs no second call.
                 let (url, title) = (t.url().await.unwrap_or_default(), t.title().await.unwrap_or_default());
                 out["url"] = json!(t.scrub().text(&url));
@@ -1022,8 +1081,29 @@ impl Host {
                 Ok(json!({"ok": true}))
             } }).await,
             "scrubText" => arm(move || async move { Ok(json!({"text": self.tab(&p).await?.scrub().text(need(&p, "text")?)})) }).await,
+            "scrubTexts" => arm(move || async move { {
+                let mut texts = p["texts"].clone();
+                self.tab(&p).await?.scrub().value(&mut texts);
+                Ok(json!({"texts": texts}))
+            } }).await,
             "paneInput" => arm(move || async move { {
-                self.tab(&p).await?.pane_input(&crate::pane::PaneInput::parse(&p["input"])?).await?;
+                let (tab, input) = (self.tab(&p).await?, crate::pane::PaneInput::parse(&p["input"])?);
+                let (own_view, view) = (p["ownView"] == json!(true), p["view"].as_u64());
+                if own_view || view.is_some() {
+                    tab.expect_file_chooser(&input, view).await;
+                }
+                if own_view {
+                    tab.watch_context_menu(&input).await;
+                }
+                tab.pane_input(&input).await?;
+                Ok(json!({"ok": true, "menu": if own_view { tab.context_menu(&input).await } else { Value::Null }}))
+            } }).await,
+            "chooseFiles" => arm(move || async move { {
+                self.tab(&p).await?.choose_files(need(&p, "session")?, need(&p, "input")?, &texts(&p["paths"])).await?;
+                Ok(json!({"ok": true}))
+            } }).await,
+            "dropFiles" => arm(move || async move { {
+                self.tab(&p).await?.drop_files(p["x"].as_f64().unwrap_or(0.0), p["y"].as_f64().unwrap_or(0.0), &texts(&p["paths"])).await?;
                 Ok(json!({"ok": true}))
             } }).await,
             "clickTargetAt" => arm(move || async move { {
@@ -1037,8 +1117,7 @@ impl Host {
                 Ok(outcome(self.tab(&p).await?.drag_targets(&from, &to).await?))
             } }).await,
             "uploadFiles" => arm(move || async move { {
-                let paths: Vec<String> = p["paths"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
-                self.tab(&p).await?.upload_target(&target(&p)?, &paths).await?;
+                self.tab(&p).await?.upload_target(&target(&p)?, &texts(&p["paths"])).await?;
                 Ok(json!({"ok": true}))
             } }).await,
             "nodeCall" => arm(move || async move { {
@@ -1134,10 +1213,12 @@ impl Host {
                 self.tab(&p).await?.handle_dialog(p["accept"] != json!(false), p["promptText"].as_str()).await?;
                 Ok(json!({"ok": true}))
             } }).await,
+            "inputEnd" => arm(move || async move { Ok(json!({"ended": self.tab(&p).await?.inputs_end(timeout(&p)).await})) }).await,
             "screenshot" => arm(move || async move { {
                 let fmt = if p["format"] == "png" { ImageFormat::Png } else { ImageFormat::Jpeg(p["quality"].as_u64().unwrap_or(70).clamp(1, 100) as u8) };
                 let t = self.tab(&p).await?;
                 let bytes = match Target::from_params(&p, "target")? {
+                    target if p["fit"] == json!(true) => t.screenshot_fit(target.as_ref()).await?,
                     Some(tg) => t.screenshot_target(fmt, &tg).await?,
                     None => t.screenshot(fmt, p["fullPage"] == json!(true)).await?,
                 };
@@ -1145,6 +1226,10 @@ impl Host {
             } }).await,
             "viewport" => arm(move || async move { {
                 self.tab(&p).await?.set_viewport(p["width"].as_u64().unwrap_or(1280) as u32, p["height"].as_u64().unwrap_or(800) as u32, p["scale"].as_f64().unwrap_or(1.0), false).await?;
+                Ok(json!({"ok": true}))
+            } }).await,
+            "media" => arm(move || async move { {
+                self.tab(&p).await?.set_media(p["colorScheme"].as_str(), p["reducedMotion"] == json!(true)).await?;
                 Ok(json!({"ok": true}))
             } }).await,
             "screencastStart" => arm(move || async move { {
@@ -1161,6 +1246,10 @@ impl Host {
                 self.release_feed(&id, false).await;
                 Ok(json!({"ok": true}))
             } }).await,
+            "screencastRefresh" => arm(move || async move { {
+                self.refresh_feed(need(&p, "tabId")?).await?;
+                Ok(json!({"ok": true}))
+            } }).await,
             "recordingStart" => arm(move || async move { {
                 let t = self.tab(&p).await?;
                 let id = t.target_id().to_string();
@@ -1169,6 +1258,7 @@ impl Host {
                     return err("This browser tab already has a recording.");
                 }
                 let frame_size = recorder::recording_frame_size(p["viewportMode"].as_str().unwrap_or("fill"), p["width"].as_f64().unwrap_or(0.0), p["height"].as_f64().unwrap_or(0.0), p["scale"].as_f64().unwrap_or(1.0));
+                let shared = self.feeds.lock().await.contains_key(&id);
                 self.ensure_feed(&t, &p, false).await?;
                 let frames = self.feeds.lock().await.get(&id).map(|f| f.tx.subscribe()).ok_or("The tab has no frames.")?;
                 let started = rec.start(&self.browser().await?, &id, frames, frame_size).await;
@@ -1176,6 +1266,9 @@ impl Host {
                     self.release_feed(&id, true).await;
                 }
                 started?;
+                if shared {
+                    self.refresh_feed(&id).await?;
+                }
                 Ok(json!({"ok": true}))
             } }).await,
             "recordingStop" => arm(move || async move { {
@@ -1186,17 +1279,21 @@ impl Host {
                 Ok(r?.to_json())
             } }).await,
             "recordingActive" => arm(move || async move { Ok(json!({"recording": self.recorder().await?.is_recording(need(&p, "tabId")?)})) }).await,
-            "downloads" => arm(move || async move { match self.browser.lock().await.clone() {
+            "downloads" => arm(move || async move { match self.running_browser().await {
                 Some(b) => Ok(json!(b.downloads().iter().map(|d| json!({"guid": d.guid, "url": d.url, "filename": d.suggested_filename, "state": d.state, "path": d.path})).collect::<Vec<_>>())),
                 // Launched, but not running now (lazy, idle close, crash): no downloads.
                 None if self.launch_params.lock().await.is_some() => Ok(json!([])),
                 None => err("The browser is not launched."),
             } }).await,
-            "relayFailure" => arm(move || async move { Ok(json!({"failure": self.relay.lock().await.as_ref().and_then(|r| r.exit_failure()).map(|f| match f {
-                relay::RelayExitFailure::Unreachable => "unreachable",
-                relay::RelayExitFailure::SignIn => "signIn",
-                relay::RelayExitFailure::Address => "address",
-            })})) }).await,
+            "relayFailure" => arm(move || async move {
+                let refused = self.browser.lock().await.as_ref().is_some_and(Browser::take_proxy_sign_in_refusal);
+                let failure = self.relay.lock().await.as_ref().and_then(|r| r.exit_failure()).map(|f| match f {
+                    relay::RelayExitFailure::Unreachable => "unreachable",
+                    relay::RelayExitFailure::SignIn => "signIn",
+                    relay::RelayExitFailure::Address => "address",
+                });
+                Ok(json!({"failure": failure.or(refused.then_some("signIn"))}))
+            }).await,
             "close" => arm(move || async move { {
                 self.forget_launch().await;
                 self.stop_browser(Some("closed")).await;

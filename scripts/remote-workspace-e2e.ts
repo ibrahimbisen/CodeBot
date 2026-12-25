@@ -9,6 +9,7 @@ import { REPO } from "../e2e/harness/paths";
 import { SHELL_BINARY } from "../e2e/harness/shell";
 import { StepServer } from "../e2e/harness/step-server";
 import { Checks, freePort, startAccountService } from "./account-e2e-support";
+import { waitForTurn } from "./server-connection-e2e/world";
 
 const SIGNAL_DIR =
   process.env.CODEBOT_REMOTE_API_DIR ?? join(REPO, "..", "..", "OBC-Finish", "servers", "remote", "api");
@@ -71,6 +72,7 @@ async function startSignal(port: number, healthPort: number, account: string, pu
 }
 
 async function startShell(name: string, account: string, setupDone = false): Promise<Shell> {
+  await waitForTurn(1);
   const root = join(runDir, name);
   const folders = await makeFolders(root);
   const userData = join(root, "user-data");
@@ -120,6 +122,8 @@ async function startShell(name: string, account: string, setupDone = false): Pro
       LANG: "en_US.UTF-8",
       CODEBOT_SHELL_TEST: "1",
       CODEBOT_RUST_TEAM_WEBRTC: "1",
+      CODEBOT_TAURI_PROTOCOLS: "1",
+      CODEBOT_TAURI_LIVE_PAGES: "1",
       CODEBOT_SHELL_TEST_DROP_WEB_DATA: "1",
       CODEBOT_SHELL_TEST_RENDER: "1",
       CODEBOT_SHELL_LOG: "info",
@@ -357,6 +361,36 @@ async function main(): Promise<0 | 1> {
       30_000,
     ),
   );
+  await check("a chat window of Ada gets her messages while the main window shows this computer", async () => {
+    await a.call(
+      `async ({ id, agent }) => {
+        window.__scopedEvents = [];
+        window.codebot.agent.onScopedEvent((scoped) => window.__scopedEvents.push(scoped));
+        await window.codebot.openChatWindow({ serverId: id, agentId: agent });
+        await window.codebot.servers.select("local");
+        return true;
+      }`,
+      { id: bId, agent: ada },
+    );
+    await sleep(2_000);
+    await a.call(`async () => { window.__scopedEvents.length = 0; return true; }`);
+    await b.call(
+      `async (agent) => window.codebot.agent.sendMessage({ agentId: agent, text: "what is three plus three" }, "local")`,
+      ada,
+    );
+    const messages = await until(
+      "messages of Ada in the chat window",
+      () =>
+        a.call<number>(
+          `async (id) => window.__scopedEvents.filter((scoped) => scoped.serverId === id && scoped.event.type === "conversation").length`,
+          bId,
+        ),
+      (count) => count > 0,
+      30_000,
+    );
+    await a.call(`async (id) => { await window.codebot.servers.select(id); return true; }`, bId);
+    return messages;
+  });
   await check("A's stop request reaches B", async () => {
     try {
       await a.call(

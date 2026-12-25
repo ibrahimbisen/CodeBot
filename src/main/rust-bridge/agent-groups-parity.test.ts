@@ -484,7 +484,7 @@ async function sharedTableScenario(r: Recorder): Promise<void> {
   );
   await r.call("shared:list-tables", local(null));
   await r.call("shared:delete-table", local({ name: "" }));
-  await r.call("shared:delete-table", local({ name: "x".repeat(65) }));
+  await r.call("shared:delete-table", local({ name: "x".repeat(257) }));
   await r.call("shared:delete-table", local("plain"));
   await r.call("shared:delete-table", local({ name: "missing" }));
   await r.call("shared:delete-table", local({ name: "ECONNRESET" }));

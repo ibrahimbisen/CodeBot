@@ -350,6 +350,10 @@ export function providerAdminIpcHandlers({
 
   return {
     providerAdmin: {
+      useAccount: scopedHandler(parseRemoveProviderAccountInput, {
+        local: () => Promise.reject(new Error(sourceText("error.team.providersUnsupported"))),
+        remote: () => Promise.reject(new Error(sourceText("error.team.providersUnsupported"))),
+      }),
       startCodeLogin: scopedHandler(parseProviderId, {
         local: (provider) => runCauseEffect(service.startProviderCodeLogin(provider, true)),
         remote: (provider, serverId) =>

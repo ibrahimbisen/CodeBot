@@ -463,7 +463,8 @@ describe.skipIf(!haveProbe)("QA schedules: TS vs Rust", () => {
         expect(right).toEqual(left);
       } finally {
         local.stop();
-        process.env.TZ = zone;
+        if (zone === undefined) delete process.env.TZ;
+        else process.env.TZ = zone;
       }
     });
     it("ISO anchors with an offset match", async () => {

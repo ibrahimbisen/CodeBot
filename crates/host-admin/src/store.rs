@@ -5,7 +5,7 @@
 //! again). A change writes `{version: 1, ...value}` and a line end atomically, one write at a time, and the kept value
 //! changes only after the write. The calls block: run them on a blocking thread.
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Map, Value};
 
@@ -20,11 +20,14 @@ pub struct Kind {
     pub decode: fn(&Value) -> Option<Value>,
 }
 
+pub type ChangeListener = Arc<dyn Fn(&Value, &Value) + Send + Sync>;
+
 pub struct Store {
     kind: &'static Kind,
     path: PathBuf,
     kept: Mutex<Option<Value>>,
     writes: Mutex<()>,
+    listeners: Mutex<Vec<ChangeListener>>,
 }
 
 /// `{ version: 1, ...value }` and a line end.
@@ -46,7 +49,17 @@ pub fn parse(text: &str) -> Option<Value> {
 
 impl Store {
     pub fn new(kind: &'static Kind, folder: &Path) -> Self {
-        Self { kind, path: folder.join(kind.file), kept: Mutex::new(None), writes: Mutex::new(()) }
+        Self {
+            kind,
+            path: folder.join(kind.file),
+            kept: Mutex::new(None),
+            writes: Mutex::new(()),
+            listeners: Mutex::default(),
+        }
+    }
+
+    pub fn on_change(&self, listener: ChangeListener) {
+        self.listeners.lock().unwrap_or_else(PoisonError::into_inner).push(listener);
     }
 
     pub fn path(&self) -> &Path {
@@ -79,11 +92,7 @@ impl Store {
     /// `update(change)`: the change of the kept value is written, then kept; gives the kept value. `change` sees the
     /// kept value after every earlier write.
     pub fn update(&self, change: impl FnOnce(Value) -> Value) -> Outcome<Value> {
-        let _one_at_a_time = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
-        let value = change(self.get()?);
-        files::write_atomically(&self.path, file_text(&value).as_bytes())?;
-        *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(value.clone());
-        Ok(value)
+        self.write(change).map(|(_, value)| value)
     }
 
     /// `set(value)`.
@@ -93,10 +102,22 @@ impl Store {
 
     /// `set(value)` with the kept value before the write (for the `changed` callbacks).
     pub fn replace(&self, value: Value) -> Outcome<(Value, Value)> {
-        let _one_at_a_time = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = self.get()?;
-        files::write_atomically(&self.path, file_text(&value).as_bytes())?;
-        *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(value.clone());
+        self.write(|_| value)
+    }
+
+    fn write(&self, change: impl FnOnce(Value) -> Value) -> Outcome<(Value, Value)> {
+        let (before, value) = {
+            let _one_at_a_time = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+            let before = self.get()?;
+            let value = change(before.clone());
+            files::write_atomically(&self.path, file_text(&value).as_bytes())?;
+            *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(value.clone());
+            (before, value)
+        };
+        let listeners = self.listeners.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        for listener in listeners {
+            listener(&before, &value);
+        }
         Ok((before, value))
     }
 }

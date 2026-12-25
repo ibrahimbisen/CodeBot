@@ -259,7 +259,7 @@
   line-height: var(--codebot-leading-md);
 }
 
-.settings-modal .ui-item-description {
+:is(.settings-modal, .settings-modal-row) .ui-item-description {
   overflow: visible;
   text-overflow: clip;
   white-space: normal;
@@ -681,7 +681,7 @@
 }
 
 .app-settings-modal-shell .settings-modal-error {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .account-service-address::placeholder {
@@ -940,6 +940,13 @@
 }
 
 @media (max-width: 520px) {
+  :is(.settings-modal, .settings-modal-row) .ui-item-title {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
   .settings-modal-save-bar {
     align-items: flex-start;
     flex-direction: column;
@@ -948,6 +955,21 @@
   .settings-modal-save-actions {
     width: 100%;
     justify-content: flex-end;
+  }
+
+  :is(.app-settings-modal-shell, .server-settings-modal-shell)
+    :is(.ui-settings-section-header, .ui-settings-section-actions) {
+    flex-wrap: wrap;
+  }
+
+  :is(.app-settings-modal-shell, .server-settings-modal-shell) .ui-settings-section-actions {
+    max-width: 100%;
+  }
+
+  .server-settings-modal-shell
+    .ui-item:has(> .ui-item-content:first-child):has(> .ui-item-actions > .ui-select:only-child) {
+    align-items: stretch;
+    flex-direction: column;
   }
 
   .app-settings-modal-shell .settings-modal-row.ui-item {
@@ -966,6 +988,18 @@
 
   .server-settings-modal-shell .settings-modal-select {
     width: auto;
+  }
+
+  .server-settings-modal-shell .ui-item:has(> .ui-item-content:first-child) > .ui-item-actions > .ui-select:only-child {
+    flex: 1;
+  }
+
+  .server-settings-modal-shell
+    .ui-item:has(> .ui-item-content:first-child)
+    > .ui-item-actions
+    > .ui-select:only-child
+    .ui-select-trigger {
+    width: 100%;
   }
 }
 

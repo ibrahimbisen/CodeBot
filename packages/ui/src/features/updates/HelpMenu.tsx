@@ -3,6 +3,7 @@ import { createSignal, For, Show } from "solid-js";
 import { useText } from "../../text";
 
 export interface HelpMenuNews {
+  version: string;
   headline: string;
   date: string;
 }
@@ -11,7 +12,7 @@ export interface HelpMenuProps {
   news: readonly HelpMenuNews[];
   triggerClass?: string;
   onOpen?: () => void;
-  onOpenWhatsNew: () => void;
+  onOpenWhatsNew: (version: string) => void;
   onOpenChangelog: () => void;
   onOpenGuides: () => void;
   onReportProblem: () => void;
@@ -49,7 +50,7 @@ export function HelpMenu(props: HelpMenuProps) {
               </div>
               <For each={props.news}>
                 {(item) => (
-                  <DropdownMenu.Item class="help-menu-news" onSelect={() => props.onOpenWhatsNew()}>
+                  <DropdownMenu.Item class="help-menu-news" onSelect={() => props.onOpenWhatsNew(item.version)}>
                     <span class="help-menu-news-headline" title={item.headline}>
                       {item.headline}
                     </span>

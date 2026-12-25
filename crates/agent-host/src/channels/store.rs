@@ -12,6 +12,7 @@ use crate::channels::contract::{CONTEXT_RESET_ITEM_TYPE, decode_assignment, deco
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use codebot_db::store::CodeBotDb;
+use codebot_db::unreadable_messages::{StoredMessage, log_unreadable};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -88,15 +89,58 @@ fn required_number(row: &Value, column: &str) -> AgentResult<i64> {
 
 fn parse_column(row: &Value, column: &str) -> AgentResult<Value> {
     let text = required_string(row, column)?;
-    serde_json::from_str(&text).map_err(|error| failure(error.to_string()))
+    crate::files::js_json_parse(&text).map_err(|error| failure(error.to_string()))
 }
 
-fn stored_message(row: &Value) -> AgentResult<Value> {
-    let value = parse_column(row, "message_json")?;
-    if !is_channel_message(&value) {
-        return Err(failure("Invalid stored channel message."));
+/// The message of a row. A message that cannot be read keeps the parts that can, and a line stands in for its text; one
+/// without its id or its place is left out.
+pub(super) fn shown_message(channel_id: &str, row: &Value, column: &str) -> AgentResult<Option<Value>> {
+    let stored = parse_column(row, column)?;
+    if is_channel_message(&stored) {
+        return Ok(Some(stored));
     }
-    Ok(value)
+    let id = stored["id"].as_str().unwrap_or_default();
+    log_unreadable("group chat message", channel_id, id);
+    let message = &stored["message"];
+    let line = StoredMessage {
+        thread_id: channel_id.to_string(),
+        id: message["id"].as_str().unwrap_or(id).to_string(),
+        turn_id: message["turnId"].as_str().map(str::to_string),
+        created_at: message["createdAt"].as_str().unwrap_or_default().to_string(),
+        json: message.to_string(),
+    };
+    let mut shown = json!({
+        "id": id,
+        "channelId": channel_id,
+        "sequence": stored["sequence"],
+        "author": { "kind": "coordinator", "id": "coordinator", "name": "CodeBot" },
+        "taskId": null,
+        "superseded": false,
+        "message": line.shown(),
+    });
+    for part in ["author", "taskId", "superseded"] {
+        let default = std::mem::replace(&mut shown[part], stored[part].clone());
+        if !is_channel_message(&shown) {
+            shown[part] = default;
+        }
+    }
+    Ok(is_channel_message(&shown).then_some(shown))
+}
+
+/// The rows that can be read. A damaged row stays as it is and does not stop the others.
+fn readable<T>(kind: &str, owner: &str, rows: &[Value], read: impl Fn(&Value) -> AgentResult<T>) -> Vec<T> {
+    let id = |row: &Value| {
+        let columns = row.as_object().into_iter().flat_map(|row| row.values()).filter_map(Value::as_str);
+        columns.filter_map(|text| crate::files::js_json_parse(text).ok()).find_map(|value| value["id"].as_str().map(str::to_string))
+    };
+    let mut kept = Vec::with_capacity(rows.len());
+    for row in rows {
+        match read(row) {
+            Ok(value) => kept.push(value),
+            Err(_) => log_unreadable(kind, owner, &id(row).unwrap_or_default()),
+        }
+    }
+    kept
 }
 
 fn stored_task(row: &Value) -> AgentResult<Value> {
@@ -111,7 +155,7 @@ fn stored_assignment(row: &Value) -> AgentResult<Value> {
     decode_assignment(&parse_column(row, "assignment_json")?).map_err(failure)
 }
 
-fn stored_channel(row: &Value) -> AgentResult<Value> {
+pub(super) fn stored_channel(row: &Value) -> AgentResult<Value> {
     decode_channel(&parse_column(row, "channel_json")?).map_err(failure)
 }
 
@@ -165,8 +209,22 @@ impl ChannelStore<'_> {
         stored_channel(&row)
     }
 
-    /// `ids()`, in the order the channels were made.
+    /// `ids()`, in the order the channels were made. A channel whose record cannot be read is left out, so that a loop
+    /// over the channels goes on: see [`ChannelStore::stored_ids`].
     pub fn ids(&self) -> AgentResult<Vec<String>> {
+        let mut ids = self.stored_ids()?;
+        ids.retain(|id| match self.channel(id) {
+            Ok(_) => true,
+            Err(_) => {
+                log_unreadable("group chat", id, id);
+                false
+            }
+        });
+        Ok(ids)
+    }
+
+    /// Every channel that exists, also one whose record cannot be read.
+    pub fn stored_ids(&self) -> AgentResult<Vec<String>> {
         self.all("chIds", vec![])?.iter().map(|row| required_string(row, "channel_id")).collect()
     }
 
@@ -195,8 +253,19 @@ impl ChannelStore<'_> {
     /// `messages(channelId, before, limit)`: the shown messages before `before`, oldest first, the newest `limit`.
     pub fn messages(&self, channel_id: &str, before: Option<i64>, limit: Option<i64>) -> AgentResult<Vec<Value>> {
         let args = vec![json!(channel_id), json!(before.unwrap_or(MAX_SAFE_INTEGER)), json!(limit.unwrap_or(-1))];
-        let rows = self.all("chMessages", args)?;
-        rows.iter().rev().map(stored_message).collect()
+        self.shown_messages(channel_id, &self.all("chMessages", args)?)
+    }
+
+    fn shown_messages(&self, channel_id: &str, newest_first: &[Value]) -> AgentResult<Vec<Value>> {
+        newest_first.iter().rev().filter_map(|row| shown_message(channel_id, row, "message_json").transpose()).collect()
+    }
+
+    /// Every shown message as it is stored, also one that cannot be read.
+    pub fn stored_messages(&self, channel_id: &str) -> AgentResult<Vec<Value>> {
+        self.all("chMessages", vec![json!(channel_id), json!(MAX_SAFE_INTEGER), json!(-1)])?
+            .iter()
+            .map(|row| parse_column(row, "message_json"))
+            .collect()
     }
 
     /// [`ChannelStore::messages`] from `since` on: the messages of a person who joined later (0: all).
@@ -205,12 +274,13 @@ impl ChannelStore<'_> {
             return self.messages(channel_id, before, limit);
         }
         let args = vec![json!(channel_id), json!(since), json!(before.unwrap_or(MAX_SAFE_INTEGER)), json!(limit.unwrap_or(-1))];
-        self.all("chMessagesFrom", args)?.iter().rev().map(stored_message).collect()
+        self.shown_messages(channel_id, &self.all("chMessagesFrom", args)?)
     }
 
     /// `message(channelId, messageId)`: a shown message.
     pub fn message(&self, channel_id: &str, message_id: &str) -> AgentResult<Option<Value>> {
-        self.get("chMessage", vec![json!(channel_id), json!(message_id)])?.as_ref().map(stored_message).transpose()
+        let row = self.get("chMessage", vec![json!(channel_id), json!(message_id)])?;
+        row.map_or(Ok(None), |row| shown_message(channel_id, &row, "message_json"))
     }
 
     /// `task(channelId, taskId)`.
@@ -220,17 +290,18 @@ impl ChannelStore<'_> {
 
     /// `tasks(channelId)`, in the order they were made.
     pub fn tasks(&self, channel_id: &str) -> AgentResult<Vec<Value>> {
-        self.all("chTasks", vec![json!(channel_id)])?.iter().map(stored_task).collect()
+        Ok(readable("group chat task", channel_id, &self.all("chTasks", vec![json!(channel_id)])?, stored_task))
     }
 
     /// `assignments(channelId)`.
     pub fn assignments(&self, channel_id: &str) -> AgentResult<Vec<Value>> {
-        self.all("chAssignments", vec![json!(channel_id)])?.iter().map(stored_assignment).collect()
+        Ok(readable("group chat assignment", channel_id, &self.all("chAssignments", vec![json!(channel_id)])?, stored_assignment))
     }
 
     /// `agentAssignments(channelId, agentId)`.
     pub fn agent_assignments(&self, channel_id: &str, agent_id: &str) -> AgentResult<Vec<Value>> {
-        self.all("chAgentAssignments", vec![json!(channel_id), json!(agent_id)])?.iter().map(stored_assignment).collect()
+        let rows = self.all("chAgentAssignments", vec![json!(channel_id), json!(agent_id)])?;
+        Ok(readable("group chat assignment of an agent", channel_id, &rows, stored_assignment))
     }
 
     /// `assignment(channelId, assignmentId)`.
@@ -245,7 +316,7 @@ impl ChannelStore<'_> {
         }
         let mut args = vec![json!(channel_id)];
         args.extend(texts(states));
-        self.all("chAssignmentsInStates", args)?.iter().map(stored_assignment).collect()
+        Ok(readable("open group chat assignment", channel_id, &self.all("chAssignmentsInStates", args)?, stored_assignment))
     }
 
     /// `hasAssignmentInState(states)`.
@@ -275,10 +346,8 @@ impl ChannelStore<'_> {
         let mut args = vec![json!(agent_id)];
         args.extend(texts(states));
         args.extend(texts(states));
-        self.all("chAgentWork", args)?
-            .iter()
-            .map(|row| Ok((stored_assignment(row)?, stored_channel(row)?)))
-            .collect()
+        let work = |row: &Value| Ok((stored_assignment(row)?, stored_channel(row)?));
+        Ok(readable("group chat work of an agent", agent_id, &self.all("chAgentWork", args)?, work))
     }
 
     /// `assignmentForDelivery(deliveryId)`.

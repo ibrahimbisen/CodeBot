@@ -122,12 +122,12 @@ pub fn load_agent_folders(db: &Path) -> Result<HashMap<String, Vec<String>>, rus
 /// The folders of every agent, and when they were read.
 type CachedFolders = Option<(Instant, Arc<HashMap<String, Vec<String>>>)>;
 
-/// A `FolderSource` that reads the database lazily and at most every few seconds.
+/// A `FolderSource` that reads the database lazily and, unless the caller wants fresh folders, at most every few seconds.
 pub fn folder_source(user_data: PathBuf) -> FolderSource {
     let cache: Mutex<CachedFolders> = Mutex::new(None);
-    Arc::new(move |agent| {
+    Arc::new(move |agent, fresh| {
         let mut slot = cache.lock().ok()?;
-        if slot.as_ref().is_none_or(|(at, _)| at.elapsed() > FRESH) {
+        if fresh || slot.as_ref().is_none_or(|(at, _)| at.elapsed() > FRESH) {
             match load_agent_folders(&user_data.join("codebot.db")) {
                 Ok(map) => *slot = Some((Instant::now(), Arc::new(map))),
                 Err(error) => {
@@ -181,9 +181,33 @@ mod tests {
         assert_eq!(map["a2"], ["/q/sub", "/p", "/q", "/z"]);
         assert_eq!(map["a3"], ["/w3", "/z"]);
         let source = folder_source(dir.clone());
-        assert_eq!(source("a3").unwrap(), ["/w3", "/z"]);
-        assert!(source("nobody").is_none());
+        assert_eq!(source("a3", false).unwrap(), ["/w3", "/z"]);
+        assert!(source("nobody", false).is_none());
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch("INSERT INTO projection_agents VALUES ('new', '{\"workspacePath\":\"/w4\"}');").unwrap();
+        drop(conn);
+        assert!(source("new", false).is_none(), "the last read is used again");
+        assert_eq!(source("new", true).unwrap(), ["/w4"]);
+        assert_eq!(source("new", false).unwrap(), ["/w4"]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_start_without_a_database_finds_the_folders_of_the_agents_made_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = crate::ServicesConfig::with_shared_folders(Vec::new());
+        config.workspace.folders = None;
+        let config = config.with_user_data(dir.path().to_path_buf());
+        let source = config.workspace.folders.expect("the folders come from the app data");
+        assert!(source("a1", false).is_none());
+        let conn = Connection::open(dir.path().join("codebot.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE cb_projects (main_folder TEXT, additional_folders_json TEXT, agent_ids_json TEXT, agent_workspaces_json TEXT, archived_at TEXT, created_at TEXT, project_id TEXT);
+             CREATE TABLE projection_agents (agent_id TEXT, agent_json TEXT);
+             INSERT INTO projection_agents VALUES ('a1', '{\"workspacePath\":\"/w1\"}');",
+        )
+        .unwrap();
+        assert_eq!(source("a1", false).unwrap(), ["/w1"]);
     }
 
     /// `effectiveAgentFolders`: the channel folders come last, the first copy of a folder wins, and an archived

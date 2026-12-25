@@ -3,7 +3,7 @@
 //! `#poolMoveWaits`, `#hasWaitingWork`, `#queuedContinuation`, `#moveInput`, `#settleHeldQueues`, `#retryHeldMoves`,
 //! `#runtimeHandoverBusy`, `#startPendingRuntime`, `#followPendingRuntime`, `#requestedNewChats` with
 //! `#startRequestedNewChat`, the drain hooks `followUsageLimit`, `followPendingRuntime`, `pendingRuntimeWaits`,
-//! `startRequestedNewChat` and `dropRequestedNewChat`, and the gate's `held` / `released` hooks.
+//! `startRequestedNewChat` and `dropRequestedNewChat`, and the gate's `held` / `released` / `readUsage` hooks.
 //!
 //! The TypeScript logic is here in full. Each call into a part that is not in the Rust host yet goes through one seam
 //! function of the "Seams" section: it logs (a warning the first time, then at debug level) and gives the answer of
@@ -20,6 +20,8 @@ use crate::providers::failover::{
     self, DEFAULT_PROVIDER_ACCOUNT_ID, agent_model_choice, has_waiting_work, model_choice_ready, moves_in_pool,
     pool_backup, pool_pick, return_target, usage_limit_backup, usage_limit_of, usage_limit_ready,
 };
+use crate::providers::runtime::UsageScope;
+use codebot_runtime::provider_request::BoxFuture;
 use codebot_runtime::usage_limit_gate::LimitKey;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -202,10 +204,12 @@ fn pool_move(host: &Arc<AgentHost>, agent: &Value) -> Option<Value> {
     let provider = text(&choice, "provider").unwrap_or_default();
     failover::read_pool_when_stale(host, provider);
     let current = text(&choice, "providerAccountId").unwrap_or(DEFAULT_PROVIDER_ACCOUNT_ID).to_string();
-    let pick = pool_pick(host, provider, text(&choice, "model"), Some(&current), false, agent_id);
+    let model = text(&choice, "model");
+    let pick = pool_pick(host, provider, model, Some(&current), false, agent_id);
     if let Some(pick) = &pick {
         host.providers().set_pool_in_use(provider, Some(pick));
     }
+    let pick = pick.or_else(|| failover::account_to_wait_on(host, provider, model, &current, agent_id));
     let pick = pick.filter(|pick| *pick != current)?;
     let mut moved = Map::new();
     moved.insert("provider".into(), json!(provider));
@@ -289,7 +293,13 @@ async fn pool_move_waits(host: &Arc<AgentHost>, agent_id: &str) -> bool {
     if !host.usage_limits().may_drain(agent_id) || !usage_limit_ready(host, &agent_model_choice(&agent)) {
         return false;
     }
-    main_runs_background_work(host, &agent).await
+    let providers = host.providers();
+    let own_process_works = text(&agent, "provider") == Some("claude")
+        && providers.runs_on_own_process(agent_id)
+        && providers.client_for_agent(&agent).is_some_and(|client| {
+            client.lock().unwrap_or_else(std::sync::PoisonError::into_inner).runs_background_work()
+        });
+    own_process_works || main_runs_background_work(host, &agent).await
 }
 
 /// `#followUsageLimit(agentId)`: moves the agent to the model of its usage-limit move; true when it moved.
@@ -298,7 +308,8 @@ pub async fn follow_usage_limit(host: &Arc<AgentHost>, agent_id: &str) -> bool {
         let limit_move =
             if host.lifecycle().deleting().contains(agent_id) { None } else { usage_limit_move(host, agent_id) };
         let Some(limit_move) = limit_move else { return Ok(false) };
-        if limit_move.kind == Some("pool") && pool_move_waits(host, agent_id).await {
+        // A return to the model from before a limit can wait too.
+        if matches!(limit_move.kind, Some("pool" | "return")) && pool_move_waits(host, agent_id).await {
             tracing::info!(agent_id, "A pool move waits: the agent's Claude session still runs background work.");
             return Ok(false);
         }
@@ -314,6 +325,9 @@ pub async fn follow_usage_limit(host: &Arc<AgentHost>, agent_id: &str) -> bool {
 /// The drain hook `followUsageLimit(agentId)`: true when a follow-up took the agent's lane (it schedules the drain
 /// when it ends).
 pub fn follow_usage_limit_hook(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+    if crate::providers::account_use::switch_before_next_message(host, agent_id) {
+        return true;
+    }
     if start_pending_runtime(host, agent_id) {
         return true;
     }
@@ -550,6 +564,7 @@ fn clear_pending_runtime(host: &Arc<AgentHost>, agent_id: &str) {
 
 /// Registers the drain hooks of this module and sets the gate's `held` / `released` hooks.
 pub(super) fn install(host: &Arc<AgentHost>) {
+    crate::providers::account_use::install(host);
     let ports = host.ports();
     let scope = "drain";
     let weak = Arc::downgrade(host);
@@ -577,19 +592,27 @@ pub(super) fn install(host: &Arc<AgentHost>) {
         };
         let agent_id = agent(request);
         let queued_runs = texts(request.arg(1));
-        Answer::Later(Box::pin(drain::in_drain_answer(async move {
+        Answer::Later(Box::pin(async move {
             start_requested_new_chat(&host, &agent_id, &queued_runs).await;
             Ok(Value::Null)
-        })))
+        }))
     });
     host.usage_limits().set_held(Arc::new(held));
     host.usage_limits().set_released(Arc::new(released));
+    host.usage_limits().set_read_usage(Arc::new(read_usage));
+}
+
+/// `readUsage(provider, model, accountId)`.
+fn read_usage(host: &Arc<AgentHost>, limit: &LimitKey) -> BoxFuture<'static, Result<Option<Value>, String>> {
+    let host = Arc::clone(host);
+    let scope = UsageScope { provider: limit.provider.clone(), model: limit.model.clone(), account_id: limit.account_id.clone() };
+    Box::pin(async move { host.providers().usage(Some(scope), None).await.map(Some).map_err(|error| error.message()) })
 }
 
 // ---------- Seams: the parts that are not in the Rust host yet ----------
 
 /// `#endpoints.runExclusive(work)`.
-async fn run_exclusive<T>(host: &Arc<AgentHost>, work: impl std::future::Future<Output = T>) -> T {
+pub(crate) async fn run_exclusive<T>(host: &Arc<AgentHost>, work: impl std::future::Future<Output = T>) -> T {
     let _endpoints = host.endpoints_exclusive().await;
     work.await
 }
@@ -607,8 +630,7 @@ enum ClearOutcome {
     Busy,
 }
 
-/// `clearAgentContext(agentId, queuedRuns)` (AGENT-STORE's `lifecycle::context`). It ends the plan continuation
-/// through the drain queue: from inside a drain request that request is sent after it (see `drain::ask`).
+/// `clearAgentContext(agentId, queuedRuns)` (AGENT-STORE's `lifecycle::context`).
 async fn clear_agent_context(host: &Arc<AgentHost>, agent_id: &str, queued_runs: &[String]) -> AgentResult<ClearOutcome> {
     match Box::pin(crate::lifecycle::context::clear_agent_context(host, agent_id, queued_runs)).await {
         Ok(()) => Ok(ClearOutcome::Cleared),

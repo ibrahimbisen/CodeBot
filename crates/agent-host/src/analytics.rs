@@ -698,4 +698,28 @@ mod tests {
         assert_eq!(with("timeZone", json!("Nowhere/City")), "Invalid analytics time zone.");
         assert_eq!(with("timeZone", json!(5)), "Invalid analytics request.");
     }
+
+    #[test]
+    fn the_current_claude_models_have_the_same_price_in_both_tables() {
+        let million = Some(1_000_000.0);
+        let stored = PricedTokens { uncached_input: million, cached_input: million, cache_creation: million, output: million };
+        let running = codebot_runtime::usage_pricing::UsageTokens {
+            uncached_input: million,
+            cached_input: million,
+            cache_creation: million,
+            output: million,
+        };
+        for (model, cost) in [
+            (codebot_claude::agent::options::CLAUDE_NEW_AGENT_MODEL, 32.2),
+            ("claude-opus-5-6[1m]", 32.2),
+            ("claude-sonnet-5-6", 16.1),
+            ("claude-fable-5-2", 64.2),
+        ] {
+            let now = "2026-12-24T00:00:00.000Z";
+            let read = estimate_usage_cost("claude", model, &stored, None, None, now);
+            let live = codebot_runtime::usage_pricing::estimate_usage_cost("claude", model, &running, None, None, now);
+            assert!((read.cost.unwrap() - cost).abs() < 1e-9, "{model}");
+            assert_eq!((read.cost, read.basis), (live.cost, live.basis), "{model}");
+        }
+    }
 }

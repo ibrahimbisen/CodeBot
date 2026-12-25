@@ -29,6 +29,8 @@ pub mod agent_thread;
 pub mod attachment_previews;
 pub mod attention;
 pub mod background_processes;
+pub mod captured_steps;
+pub mod checkers;
 pub mod channels;
 pub mod channel_compact;
 pub mod queue_steer;
@@ -41,6 +43,7 @@ pub mod compaction_expiry;
 pub mod contracts;
 pub mod conversation;
 pub mod custom_endpoints;
+pub mod cut_turns;
 pub mod deltas;
 pub mod delivery;
 pub mod delivery_ports;
@@ -63,11 +66,13 @@ pub mod instructions;
 pub mod lifecycle;
 // VOICE-B: `#liveVoiceRelayed` and its port `hooks.liveVoiceRelayed`.
 pub mod live_voice;
+pub mod local_scripts;
 pub mod agent_processes;
 pub mod member_files;
 pub mod member_rules;
 pub mod memories;
 pub mod memory_review;
+pub mod messaging_threads;
 pub mod peers;
 pub mod people;
 pub mod pins;
@@ -83,7 +88,9 @@ pub mod project_scripts;
 pub mod providers;
 pub mod reads;
 pub mod channel_routines;
+pub mod rewind;
 pub mod routine_crud;
+pub mod routine_flows;
 pub mod routines;
 pub mod request;
 pub mod service;
@@ -133,6 +140,7 @@ const AGENT_MODULES: &[&[&str]] = &[
     channel_compact::METHODS,
     queue_steer::METHODS,
     goals::METHODS,
+    checkers::METHODS,
     subagent_control::METHODS,
     peers::METHODS,
 ];
@@ -209,6 +217,7 @@ pub(crate) fn install_parts(host: &Arc<AgentHost>) {
     // The stages of `#emit` (`channels.event`, `messaging.event`, `tasks.event`), the task hook of the turn route and
     // the task, channel, lane and wait ports of the turn engine (AGENT-TASKS).
     channels::events::install(host);
+    messaging_threads::install(host);
     threads::install(host);
     threads::register_ports(host, "turns");
     // The agent store's ports (`store.*`) and `hooks.listAgents` of the turn engine (AGENT-STORE).
@@ -228,11 +237,15 @@ pub(crate) fn install_parts(host: &Arc<AgentHost>) {
     // MCP (AGENT-ATTN): the thread lifecycle's MCP options, its `mcpShapes.*`, `toolRuntimes.catalogCommand` and
     // `hooks.reportMcpDrops` ports (after `engine_routes`, whose log-only `reportMcpDrops` it replaces), the redactor.
     service_parts::mcp::install(host);
+    memory_review::install(host);
+    admin::install(host);
     // The mailbox (AGENT-MAILBOX): the app's redactor for its texts, and its `mailbox.*` and `mailboxSync.*` ports.
     mailbox::install(host);
     mailbox::ports::register_ports(host, turns::SCOPE);
     mailbox::sync::register_ports(host, turns::SCOPE);
     goals::install(host);
+    checkers::install(host);
+    routine_flows::install(host);
     // Last: the turn engine starts after every part has set its hooks and its `turns` ports.
     turns::install(host);
     peers::start(host);
@@ -266,6 +279,7 @@ pub fn register_agent(registry: &mut Registry, host: &Arc<AgentHost>) {
     channel_compact::register(registry, host);
     queue_steer::register(registry, host);
     goals::register(registry, host);
+    checkers::register(registry, host);
     subagent_control::register(registry, host);
 }
 
@@ -309,7 +323,7 @@ mod tests {
     #[test]
     fn the_contract_scope_is_the_agent_group_and_background_processes() {
         let scope = scope();
-        assert_eq!(scope.len(), 117, "{scope:?}");
+        assert_eq!(scope.len(), 123, "{scope:?}");
         for name in ["agent:create", "agent:event", "host:get-analytics", "agent:tasks:mark-read", "background-processes:stop"] {
             assert!(scope.contains(name), "{name}");
         }

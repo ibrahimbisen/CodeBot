@@ -1,6 +1,10 @@
-use super::processes::{BACKGROUND_PROCESS_UPDATED_METHOD, process_for_notification};
+use super::processes::{BACKGROUND_PROCESS_UPDATED_METHOD, process_for_notification, read_output_tail};
 use super::query::QueryOutput;
-use super::subagent_cards::{RESUME_SUBAGENT_TOOL, SUBAGENTS_UPDATED_METHOD, SubagentChange};
+use super::subagent_cards::{RESUME_SUBAGENT_TOOL, SUBAGENTS_UPDATED_METHOD, SubagentCards, SubagentChange};
+use super::subagent_transcript;
+use super::closing::{End, close_runtime, end_failed_query};
+use super::host_wait::HostWait;
+use super::plan::PLAN_UPDATED_METHOD;
 use super::texts::source_text;
 use super::{
     ActiveTurn, BackgroundTask, Emitter, Inner, Runtime, State, UsageLimit, is_uuid, new_uuid, now_ms, prompt_uuid, take_prompt,
@@ -14,10 +18,14 @@ use codebot_runtime::tool_catalog::claude_bridged_tool_name;
 use codebot_runtime::turn_lifecycle::causes::{is_balance_diagnostic, is_plan_limit_diagnostic};
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use std::cell::OnceCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+const TRANSCRIPT_FLUSH: Duration = Duration::from_secs(1);
 const MESSAGE_TEXT_LIMIT: usize = 100_000;
 const IDENTIFIER_LIMIT: usize = 128;
 const TOOL_DESCRIPTION_LIMIT: usize = 120;
@@ -29,6 +37,7 @@ const CACHE_TTL_SHORT_MS: u64 = 5 * 60_000;
 const CACHE_TTL_LONG_MS: u64 = 60 * 60_000;
 const CONTEXT_USAGE_TIMEOUT: Duration = Duration::from_secs(2);
 const STDERR_TAIL_CHARS: usize = 2_048;
+const LOST_TASK_LABEL_LENGTH: usize = 160;
 
 fn now_iso() -> String {
     codebot_runtime::turn_lifecycle::util::iso(now_ms() as i64)
@@ -44,6 +53,18 @@ fn emit_processes(em: &Emitter, thread_id: &str, processes: Vec<Value>) {
     for process in processes {
         em.notify(BACKGROUND_PROCESS_UPDATED_METHOD, json!({"threadId": thread_id, "process": process_for_notification(&process)}));
     }
+}
+
+/// `#readProcessOutput`: the output of a command that ended follows its last status.
+fn read_process_output(inner: &Arc<Inner>, thread_id: &str, process: Value, file: PathBuf) {
+    let (inner, thread_id) = (Arc::clone(inner), thread_id.to_string());
+    tokio::task::spawn_blocking(move || {
+        let output = read_output_tail(&file);
+        let mut state = inner.lock();
+        let Some(commands) = state.processes.get_mut(&thread_id) else { return };
+        let updated = commands.set_output(s(&process, "id").unwrap_or_default(), &process["endedAt"], &output);
+        emit_processes(&inner.emitter, &thread_id, updated.into_iter().collect());
+    });
 }
 
 pub(crate) fn stop_background_cards(em: &Emitter, state: &mut State, thread_id: &str) {
@@ -64,7 +85,7 @@ fn is_match(re: &Regex, text: &str) -> bool {
     re.is_match(text)
 }
 
-fn sandbox_unavailable(text: &str) -> bool {
+pub(crate) fn sandbox_unavailable(text: &str) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
     is_match(rx(&R, r"Sandbox required but unavailable: ([\s\S]+?)\.? Set sandbox\.failIfUnavailable=false", false), text)
 }
@@ -395,6 +416,8 @@ pub(crate) fn begin_turn(em: &Emitter, rt: &mut Runtime, turn_id: &str, unprompt
     rt.next_turn_id = None;
     rt.awaits_result_turn = false;
     rt.unreported_tasks.clear();
+    rt.unread_results.clear();
+    rt.plan.start_turn();
     let mut params = json!({"threadId": rt.id, "turn": {"id": turn_id, "status": "inProgress"}});
     if unprompted {
         params["unprompted"] = json!(true);
@@ -507,6 +530,14 @@ fn emit_tool_call(
     }
     params.insert("item".into(), Value::Object(item));
     em.notify(if completed { "item/completed" } else { "item/started" }, Value::Object(params));
+}
+
+/// The tool calls that still run end with their turn.
+pub(crate) fn end_tool_calls(em: &Emitter, rt: &mut Runtime) {
+    let calls = rt.active_turn.as_mut().map(|turn| std::mem::take(&mut turn.tool_calls)).unwrap_or_default();
+    for (id, name, _) in calls {
+        emit_tool_call(em, rt, &id, &name, true, None, None, None, None);
+    }
 }
 
 fn stream_thinking_block(rt: &mut Runtime, index: Option<i64>, starts: bool) -> String {
@@ -700,7 +731,12 @@ fn hold_subagent_limit(rt: &mut Runtime, message: &Value) {
 
 fn claude_background_task(task: &Value) -> Option<BackgroundTask> {
     let id = s(task, "id").or_else(|| s(task, "task_id"))?;
-    Some(BackgroundTask { id: id.to_string() })
+    let description = s(task, "description").unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(BackgroundTask {
+        id: id.to_string(),
+        kind: s(task, "task_type").unwrap_or("").to_string(),
+        description: description.chars().take(LOST_TASK_LABEL_LENGTH).collect(),
+    })
 }
 
 fn note_ended_task(em: &Emitter, rt: &mut Runtime, message: &Value, task_id: &str, origin: Option<String>) {
@@ -751,7 +787,7 @@ fn prompt_lifecycle(inner: &Inner, state: &mut State, thread_id: &str, uuid: Opt
 
 pub(crate) fn complete_turn(inner: &Inner, state: &mut State, thread_id: &str, status: &str, error: Option<String>, process_ends: bool) {
     let api_key = inner.uses_api_key(state);
-    let claude_account = state.signed_in_claude_account;
+    let claude_account = status == "failed" && inner.on_claude_account();
     let em = &inner.emitter;
     let Some(rt) = state.threads.get_mut(thread_id) else { return };
     let Some(turn) = rt.active_turn.as_ref() else { return };
@@ -885,24 +921,21 @@ pub(crate) async fn consume(inner: Arc<Inner>, thread_id: String, serial: u64, m
             QueryOutput::Diagnostic(message) => {
                 let _ = inner.emitter.0.send(super::AgentEvent::Diagnostic { message });
             }
-            QueryOutput::Done => break,
-            QueryOutput::Failed(error) => {
-                let mut state = inner.lock();
-                if !state.running || !is_current(&state, &thread_id, serial) {
-                    return;
-                }
-                let stderr = state.threads.get(&thread_id).map(|rt| rt.query.stderr()).unwrap_or_default();
-                let error = with_stderr(&error, &stderr);
-                end_failed_query(&inner, &mut state, &thread_id, error);
-                return;
-            }
+            QueryOutput::Done => return end_process(&inner, &thread_id, serial, "Claude Code process exited with code 0"),
+            QueryOutput::Failed(error) => return end_process(&inner, &thread_id, serial, &error),
         }
     }
+}
+
+/// The process of a chat ended, and the app did not close it.
+fn end_process(inner: &Inner, thread_id: &str, serial: u64, error: &str) {
     let mut state = inner.lock();
-    if state.running && is_current(&state, &thread_id, serial) {
-        state.running = false;
-        inner.emitter.exit("Claude session stream ended unexpectedly.".into());
+    if !state.running {
+        return;
     }
+    let Some(rt) = state.threads.get(thread_id).filter(|rt| rt.serial == serial) else { return };
+    let error = with_stderr(error, &rt.query.stderr());
+    end_failed_query(inner, &mut state, thread_id, error);
 }
 
 fn with_stderr(error: &str, stderr: &str) -> String {
@@ -915,57 +948,9 @@ fn with_stderr(error: &str, stderr: &str) -> String {
 }
 
 /// Whether the failure means that no chat can start (Claude can't be run at all), not just this chat.
-fn provider_unusable(error: &str) -> bool {
+pub(crate) fn provider_unusable(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     lower.contains("failed to spawn") || lower.contains("no such file or directory") || lower.contains("not found")
-}
-
-fn end_failed_query(inner: &Inner, state: &mut State, thread_id: &str, error: String) {
-    let no_sandbox = sandbox_unavailable(&error);
-    let answered = state.threads.get(thread_id).is_some_and(|rt| rt.answered);
-    if !no_sandbox && !answered {
-        if state.threads.get(thread_id).is_some_and(|rt| rt.active_turn.is_some()) {
-            complete_turn(inner, state, thread_id, "failed", Some(error.clone()), false);
-        }
-        if provider_unusable(&error) {
-            if state.running {
-                state.running = false;
-                inner.emitter.exit(error);
-            }
-            return;
-        }
-        // The start of one chat failed (no answer, a failed resume, a setup file in the cloud). The other chats go on:
-        // end this chat's run only, and keep the provider.
-        tracing::warn!(thread_id, error = %redact_text(&error), "A Claude chat failed before it answered; the other chats go on.");
-        stop_background_cards(&inner.emitter, state, thread_id);
-        if let Some(rt) = state.threads.remove(thread_id) {
-            rt.query.close();
-        }
-        return;
-    }
-    tracing::warn!(thread_id, error = %redact_text(&error), "A Claude query failed.");
-    let Some(rt) = state.threads.get(thread_id) else { return };
-    let persist = rt.config.persist_session;
-    let config = rt.config.clone();
-    let has_turn = rt.active_turn.is_some();
-    if has_turn && let Some(rt) = state.threads.get_mut(thread_id) {
-        let calls: Vec<(String, String)> =
-            rt.active_turn.as_ref().map(|t| t.tool_calls.iter().map(|(id, name, _)| (id.clone(), name.clone())).collect()).unwrap_or_default();
-        for (id, name) in calls {
-            emit_tool_call(&inner.emitter, rt, &id, &name, true, None, None, None, None);
-        }
-        if let Some(turn) = rt.active_turn.as_mut() {
-            turn.tool_calls.clear();
-        }
-        complete_turn(inner, state, thread_id, "failed", Some(error), true);
-    }
-    stop_background_cards(&inner.emitter, state, thread_id);
-    if let Some(rt) = state.threads.remove(thread_id) {
-        rt.query.close();
-        if persist {
-            state.released.insert(thread_id.to_string(), config);
-        }
-    }
 }
 
 pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &str, message: &Value) {
@@ -999,6 +984,9 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
         prompt_lifecycle(inner, state, thread_id, command.as_deref(), lifecycle.as_deref());
         return;
     }
+    if parent.is_some() || kind == "user" || kind == "result" || subtype.is_some_and(|subtype| subtype.starts_with("task_")) {
+        fill_subagent_efforts(inner, subagent_cards, thread_id, &rt.config.cwd);
+    }
     if parent_is_null
         && (kind == "stream_event" || kind == "assistant")
         && let Some(turn) = rt.active_turn.as_mut()
@@ -1026,12 +1014,17 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
             cache_ttls.insert(rt.id.clone(), ttl);
         }
     }
+    super::rewind::keep_unread_result(rt, message);
+    if super::rewind::detached_message(inner, rt, message) {
+        return;
+    }
     if kind == "system" && subtype == Some("init") {
         let refetch = rt.slash_commands.fold_init_message(message);
         publish_slash_commands(em, rt);
         if refetch {
             tracing::debug!(thread_id, "Claude lists commands that its initialize answer did not list.");
         }
+        super::mcp_servers::report_failed(inner, &rt.query, message);
     }
     if kind == "system" && subtype == Some("commands_changed") {
         rt.slash_commands.fold_command_list(message.get("commands").unwrap_or(&Value::Null));
@@ -1090,7 +1083,13 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
         emit_turn_progress(em, rt, source_text("status.provider.retryRecovered", &[("provider", "Claude".into())]));
     }
     if kind == "system" && (subtype == Some("background_tasks_changed") || subtype.is_some_and(|s| s.starts_with("task_"))) {
-        let folded = processes.entry(thread_id.to_string()).or_default().fold(message, &now_iso());
+        let commands = processes.entry(thread_id.to_string()).or_default();
+        let folded = commands.fold(message, &now_iso());
+        for process in folded.iter().filter(|process| s(process, "status") != Some("running")) {
+            if let Some(file) = s(process, "id").and_then(|id| commands.take_output_file(id)) {
+                read_process_output(inner, thread_id, process.clone(), file);
+            }
+        }
         emit_processes(em, thread_id, folded);
     }
     if kind == "system" && subtype == Some("background_tasks_changed") {
@@ -1120,6 +1119,7 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
             rt.awaits_result_turn = true;
             rt.idle_since = 0;
         }
+        super::rewind::close_when_done(inner, rt);
         return;
     }
     if kind == "system"
@@ -1227,6 +1227,9 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
             let body = message.get("message").unwrap_or(&Value::Null);
             let change = subagent_cards.get_mut(thread_id).and_then(|cards| cards.fold_message(parent, uuid, body, &now_iso()));
             emit_subagents(em, thread_id, change);
+            if subagent_cards.get(thread_id).is_some_and(|cards| cards.lacks_effort()) {
+                fill_subagent_efforts_soon(inner.clone(), thread_id.to_string());
+            }
         }
         return;
     }
@@ -1308,6 +1311,9 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
             let turn_id = turn.id.clone();
             processes.entry(thread_id.to_string()).or_default().note_command(&id, &raw_name, &input);
             emit_tool_call(em, rt, &id, &name, false, Some(&input), None, None, None);
+            if let Some(plan) = rt.plan.fold_call(&id, &raw_name, &input) {
+                em.notify(PLAN_UPDATED_METHOD, json!({"threadId": thread_id, "turnId": turn_id, "explanation": null, "plan": plan}));
+            }
             let change = subagent_cards.entry(thread_id.to_string()).or_default().fold_call(&turn_id, &id, &raw_name, &input, &now_iso());
             emit_subagents(em, thread_id, change);
         }
@@ -1321,6 +1327,9 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
         }
         for (id, text, is_error) in message_tool_results(body) {
             let result = message.get("tool_use_result");
+            if parent.is_none() {
+                rt.plan.fold_result(&id, result, &text);
+            }
             let change = subagent_cards.get_mut(thread_id).and_then(|cards| cards.fold_result(&id, result, is_error, &text, &now_iso()));
             emit_subagents(em, thread_id, change);
             let Some(turn) = rt.active_turn.as_mut() else { break };
@@ -1426,14 +1435,9 @@ fn handle_result(inner: &Arc<Inner>, state: &mut State, thread_id: &str, message
         && !turn.stop_requested
         && !turn.untaken_steer_ids.is_empty()
     {
-        let calls: Vec<(String, String)> = turn.tool_calls.iter().map(|(id, name, _)| (id.clone(), name.clone())).collect();
-        for (id, name) in calls {
-            emit_tool_call(em, rt, &id, &name, true, None, None, None, None);
-        }
-        if let Some(turn) = rt.active_turn.as_mut() {
-            turn.tool_calls.clear();
-            turn.host_tool_calls.clear();
-        }
+        let turn_id = turn.id.clone();
+        end_tool_calls(em, rt);
+        super::codebot_tools::cancel_tool_calls(inner, thread_id, &turn_id);
         tracing::info!(thread_id, "Claude stopped its running tools to take a steered message.");
         return;
     }
@@ -1444,17 +1448,12 @@ fn handle_result(inner: &Arc<Inner>, state: &mut State, thread_id: &str, message
     }
     let api_error = subtype == Some("success") && message.get("is_error") == Some(&json!(true));
     if rt.active_turn.is_some() {
-        let calls: Vec<(String, String)> =
-            rt.active_turn.as_ref().map(|t| t.tool_calls.iter().map(|(id, name, _)| (id.clone(), name.clone())).collect()).unwrap_or_default();
-        for (id, name) in calls {
-            emit_tool_call(em, rt, &id, &name, true, None, None, None, None);
-        }
+        end_tool_calls(em, rt);
         let status_code = message.get("api_error_status");
         let limit_error = api_error && (status_code.is_none_or(Value::is_null) || status_code == Some(&json!(429)));
         let held = if unprompted { rt.subagent_limit.take() } else { None };
         let now_seconds = now_ms() as f64 / 1_000.0;
         let Some(turn) = rt.active_turn.as_mut() else { return };
-        turn.tool_calls.clear();
         let subagent_limit = held.filter(|held| {
             held.resets_at.as_ref().and_then(Value::as_f64).unwrap_or(f64::INFINITY) > now_seconds
                 && turn.usage_limit.as_ref().and_then(|l| l.text.as_ref()).is_none()
@@ -1618,9 +1617,9 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
             let request_id = call.request_id.clone();
             let request = request.clone();
             tokio::spawn(async move {
-                person_requests(&inner, &thread_id, turn_id.as_deref(), 1);
+                let wait = HostWait::new(&inner, &thread_id, turn_id.as_deref(), true);
                 let answer = plan_approval(&inner, &thread_id, &request_id, &request, &query).await;
-                person_requests(&inner, &thread_id, turn_id.as_deref(), -1);
+                drop(wait);
                 query.respond(&request_id, Ok(answer));
             });
             return;
@@ -1633,10 +1632,10 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
             let tool_use_id = request.get("tool_use_id").cloned().unwrap_or(Value::Null);
             let item_id = tool_use_id.as_str().map(str::to_string).unwrap_or_else(super::new_uuid);
             tokio::spawn(async move {
-                person_requests(&inner, &thread_id, turn_id.as_deref(), 1);
+                let wait = HostWait::new(&inner, &thread_id, turn_id.as_deref(), true);
                 let questions = user_questions(&input);
                 let answer = super::codebot_tools::ask_user(&inner, &thread_id, &request_id, item_id, questions).await;
-                person_requests(&inner, &thread_id, turn_id.as_deref(), -1);
+                drop(wait);
                 query.respond(&request_id, Ok(user_questions_answer(&input, answer.as_ref(), &tool_use_id)));
             });
             return;
@@ -1690,9 +1689,9 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
             let request_id = call.request_id.clone();
             let method = method.to_string();
             tokio::spawn(async move {
-                person_requests(&inner, &thread_id, turn_id.as_deref(), 1);
+                let wait = HostWait::new(&inner, &thread_id, turn_id.as_deref(), true);
                 let answer = super::codebot_tools::ask_app(&inner, &request_id, &method, params).await;
-                person_requests(&inner, &thread_id, turn_id.as_deref(), -1);
+                drop(wait);
                 let accepted = answer.as_ref().is_ok_and(|result| result.get("decision").and_then(Value::as_str) == Some("accept"));
                 query.respond(&request_id, Ok(if accepted { allow } else { refused }));
             });
@@ -1718,6 +1717,19 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
                 (super::lock_gate::WORKSPACE_HOOK, _) => Ok(super::lock_gate::workspace_hook(&config, &input)),
                 (other, _) => Err(format!("No hook callback found for ID: {}", if other.is_empty() { "undefined" } else { other })),
             }
+        }
+        "elicitation" if !config.profile_generation => {
+            let inner = inner.clone();
+            let thread_id = thread_id.to_string();
+            let request_id = call.request_id.clone();
+            let request = request.clone();
+            tokio::spawn(async move {
+                let wait = HostWait::new(&inner, &thread_id, turn_id.as_deref(), true);
+                let answer = super::mcp_servers::elicit(&inner, &thread_id, turn_id.as_deref(), &request_id, &request).await;
+                drop(wait);
+                query.respond(&request_id, Ok(answer));
+            });
+            return;
         }
         "elicitation" => Ok(json!({"action": "decline"})),
         "mcp_message" => {
@@ -1781,16 +1793,6 @@ fn user_questions_answer(input: &Value, result: Option<&Value>, tool_use_id: &Va
     json!({"behavior": "allow", "updatedInput": {"questions": questions, "answers": answers}, "toolUseID": tool_use_id})
 }
 
-/// `#awaitPerson`: the active turn waits for the user while an approval is open.
-fn person_requests(inner: &Inner, thread_id: &str, turn_id: Option<&str>, change: i64) {
-    let mut state = inner.lock();
-    let Some(turn) = state.threads.get_mut(thread_id).and_then(|rt| rt.active_turn.as_mut()) else { return };
-    if Some(turn.id.as_str()) != turn_id {
-        return;
-    }
-    turn.person_requests = if change < 0 { turn.person_requests.saturating_sub(1) } else { turn.person_requests + 1 };
-}
-
 async fn plan_approval(inner: &Arc<Inner>, thread_id: &str, control_id: &str, request: &Value, query: &Arc<super::query::Query>) -> Value {
     use codebot_runtime::attention_prompts::{plan_approval_question, plan_approve, plan_stop};
     let tool_use_id = request.get("tool_use_id").cloned().unwrap_or(Value::Null);
@@ -1809,6 +1811,11 @@ async fn plan_approval(inner: &Arc<Inner>, thread_id: &str, control_id: &str, re
         .and_then(Value::as_array)
         .and_then(|list| list.iter().filter_map(Value::as_str).map(str::trim).find(|text| !text.is_empty()))
         .map(str::to_string);
+    let note = answer.as_ref().and_then(|answer| s(answer, "note")).filter(|note| !note.is_empty());
+    let unanswered = match note {
+        Some(note) => format!("The plan is not approved yet. {note}"),
+        None => "The user did not answer the plan approval. Do not edit files yet. Show the plan to the user and wait for their reply.".into(),
+    };
     let set_mode = |mode: &str| {
         if let Some(rt) = inner.lock().threads.get_mut(thread_id) {
             rt.permission_mode = mode.to_string();
@@ -1831,7 +1838,7 @@ async fn plan_approval(inner: &Arc<Inner>, thread_id: &str, control_id: &str, re
         }),
         None => json!({
             "behavior": "deny",
-            "message": "The user did not answer the plan approval. Do not edit files yet. Show the plan to the user and wait for their reply.",
+            "message": unanswered,
             "toolUseID": tool_use_id,
         }),
     }
@@ -1845,6 +1852,28 @@ pub(crate) fn resolve_server_request(inner: &Inner, id: &str, result: Result<Val
     super::codebot_tools::resolve(inner, id, result);
 }
 
+fn fill_subagent_efforts(inner: &Inner, subagent_cards: &mut HashMap<String, SubagentCards>, thread_id: &str, cwd: &str) {
+    let Some(cards) = subagent_cards.get_mut(thread_id) else { return };
+    let session = OnceCell::new();
+    let filled = cards.fill_efforts(|task_id| {
+        let session = session.get_or_init(|| {
+            crate::history_scan::find_transcript(thread_id, Some(cwd), Some(&inner.config_directory()), None)
+        });
+        subagent_transcript::first_reply(&subagent_transcript::path_of(session.as_deref()?, task_id)?)
+    });
+    emit_subagents(&inner.emitter, thread_id, filled);
+}
+
+fn fill_subagent_efforts_soon(inner: Arc<Inner>, thread_id: String) {
+    tokio::spawn(async move {
+        tokio::time::sleep(TRANSCRIPT_FLUSH).await;
+        let mut state = inner.lock();
+        let State { threads, subagent_cards, .. } = &mut *state;
+        let Some(rt) = threads.get(&thread_id) else { return };
+        fill_subagent_efforts(&inner, subagent_cards, &thread_id, &rt.config.cwd);
+    });
+}
+
 pub(crate) fn close_if_stop_ignored(inner: Arc<Inner>, thread_id: String, serial: u64, turn_id: String) {
     tokio::spawn(async move {
         tokio::time::sleep(STOP_CONFIRM).await;
@@ -1854,16 +1883,7 @@ pub(crate) fn close_if_stop_ignored(inner: Arc<Inner>, thread_id: String, serial
             return;
         }
         tracing::warn!(thread_id, "Closed a Claude query that did not end its turn after a stop.");
-        let persist = rt.config.persist_session;
-        let config = rt.config.clone();
-        complete_turn(&inner, &mut state, &thread_id, "interrupted", None, false);
-        stop_background_cards(&inner.emitter, &mut state, &thread_id);
-        if let Some(rt) = state.threads.remove(&thread_id) {
-            rt.query.close();
-            if persist {
-                state.released.insert(thread_id.clone(), config);
-            }
-        }
+        close_runtime(&inner, &mut state, &thread_id, End::Closed, true);
     });
 }
 

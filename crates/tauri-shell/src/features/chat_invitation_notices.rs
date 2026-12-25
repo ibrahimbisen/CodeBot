@@ -140,14 +140,14 @@ mod tests {
     fn the_texts_are_the_catalog_texts() {
         let catalog = include_str!("../../../../packages/i18n/src/messages/en/chat-invitations.ts");
         for (key, value) in [
-            ("title", text::TITLE),
-            ("body", text::BODY),
-            ("hiddenTitle", text::HIDDEN_TITLE),
-            ("hiddenBody", text::HIDDEN_BODY),
-            ("serverBody", text::SERVER_BODY),
-            ("serverHiddenBody", text::SERVER_HIDDEN_BODY),
+            ("chat-invitations.notice.title", text::TITLE),
+            ("chat-invitations.notice.body", text::BODY),
+            ("chat-invitations.notice.hiddenTitle", text::HIDDEN_TITLE),
+            ("chat-invitations.notice.hiddenBody", text::HIDDEN_BODY),
+            ("chat-invitations.notice.serverBody", text::SERVER_BODY),
+            ("chat-invitations.notice.serverHiddenBody", text::SERVER_HIDDEN_BODY),
         ] {
-            assert!(catalog.contains(&format!("\"chat-invitations.notice.{key}\": \"{value}\"")), "{key}");
+            assert!(catalog.contains(&format!("\"{key}\": \"{value}\"")), "{key}");
         }
     }
 

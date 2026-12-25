@@ -134,7 +134,7 @@ impl KeepAwake {
         let mut blocker = self.blocker.lock().unwrap_or_else(|e| e.into_inner());
         let wanted = hold(enabled, on_battery_too, on_battery);
         if wanted && blocker.is_none() {
-            *blocker = Some(Blocker::start());
+            *blocker = Some(Blocker::start(Stays::App));
             Some("Keeping this computer awake.")
         } else if !wanted && blocker.is_some() {
             *blocker = None;
@@ -150,7 +150,23 @@ impl KeepAwake {
     }
 }
 
-/// `powerSaveBlocker.start("prevent-app-suspension")`; dropping it is `powerSaveBlocker.stop(id)`.
+static DISPLAY: Mutex<Option<Blocker>> = Mutex::new(None);
+
+pub fn hold_display(wanted: bool) {
+    let mut blocker = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+    if cfg!(target_os = "macos") && wanted != blocker.is_some() {
+        *blocker = wanted.then(|| Blocker::start(Stays::Display));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stays {
+    App,
+    Display,
+}
+
+/// `powerSaveBlocker.start("prevent-app-suspension")` or, on macOS, `"prevent-display-sleep"`; dropping it is
+/// `powerSaveBlocker.stop(id)`.
 struct Blocker {
     #[cfg(target_os = "macos")]
     assertion: Option<u32>,
@@ -179,9 +195,10 @@ mod iokit {
         pub fn CFRelease(value: *const c_void);
     }
 
-    /// `kIOPMAssertionTypeNoIdleSleep` at `kIOPMAssertionLevelOn` (what Chromium's `prevent-app-suspension` takes).
-    pub fn create(reason: &str) -> Option<u32> {
-        let kind = NSString::from_str("NoIdleSleepAssertion");
+    /// `kIOPMAssertionTypeNoIdleSleep` or `kIOPMAssertionTypeNoDisplaySleep` at `kIOPMAssertionLevelOn` (what
+    /// Chromium's `prevent-app-suspension` and `prevent-display-sleep` take).
+    pub fn create(display: bool, reason: &str) -> Option<u32> {
+        let kind = NSString::from_str(if display { "NoDisplaySleepAssertion" } else { "NoIdleSleepAssertion" });
         let name = NSString::from_str(reason);
         let mut id = 0u32;
         let result = unsafe {
@@ -257,14 +274,15 @@ mod win {
 }
 
 impl Blocker {
-    fn start() -> Self {
+    fn start(stays: Stays) -> Self {
+        let display = stays == Stays::Display;
         #[cfg(target_os = "macos")]
-        return Self { assertion: iokit::create(BLOCKER_REASON) };
+        return Self { assertion: iokit::create(display, BLOCKER_REASON) };
         #[cfg(windows)]
-        return Self { request: win::create(BLOCKER_REASON) };
+        return Self { request: (!display).then(|| win::create(BLOCKER_REASON)).flatten() };
         #[cfg(not(any(target_os = "macos", windows)))]
         {
-            let _ = BLOCKER_REASON;
+            let _ = (display, BLOCKER_REASON);
             Self {}
         }
     }
@@ -281,6 +299,40 @@ impl Drop for Blocker {
             win::release(request);
         }
     }
+}
+
+/// The display of this Mac does not sleep while this lives.
+#[cfg(target_os = "macos")]
+pub struct DisplayOn(Option<u32>);
+
+#[cfg(target_os = "macos")]
+impl DisplayOn {
+    pub fn start() -> Self {
+        Self(iokit::create(true, "A person at another computer watches this screen"))
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for DisplayOn {
+    fn drop(&mut self) {
+        if let Some(id) = self.0.take() {
+            iokit::release(id);
+        }
+    }
+}
+
+/// Turns on a display that sleeps (`wakeRemoteDesktopScreen`). A Mac without a password then has no lock screen.
+#[cfg(target_os = "macos")]
+pub fn wake_display() {
+    use std::process::{Command, Stdio};
+    let wake = || {
+        let mut command = Command::new("/usr/bin/caffeinate");
+        command.args(["-u", "-t", "5"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        if let Err(error) = command.status() {
+            tracing::warn!(%error, "The display was not turned on.");
+        }
+    };
+    std::thread::Builder::new().name("codebot-wake-display".into()).spawn(wake).ok();
 }
 
 /// `powerMonitor.isOnBatteryPower()`.
@@ -378,7 +430,7 @@ fn core_call(app: &AppHandle, method: &'static str) {
     let Some(core) = app.try_state::<Arc<crate::core::Core>>().map(|state| Arc::clone(state.inner())) else { return };
     tauri::async_runtime::spawn(async move {
         if let Err(error) = core.request(method, serde_json::Value::Null).await {
-            tracing::debug!(method, error = %error.message, "the routine timer did not take the power event");
+            tracing::debug!(method, error = %error.message, "the core did not take the power event");
         }
     });
 }
@@ -445,15 +497,18 @@ pub fn wait_until_online(poll: Duration, max: Duration, online: impl Fn() -> boo
 
 /// After a wake: the Signal socket of the host is dead (the network went away in the sleep), but the page learns it
 /// only at its next probe, up to 4.5 minutes later, and the phone cannot connect until then. When a route to the
-/// internet is back, the host opens a new Signal socket at once.
+/// internet is back, the host opens a new Signal socket at once, and so do the message services (Slack, Telegram and
+/// the others).
 fn renew_signal_after_wake(app: &AppHandle) {
     let app = app.clone();
     std::thread::Builder::new()
         .name("codebot-wake-signal".into())
         .spawn(move || {
             let online = wait_until_online(WAKE_ONLINE_POLL, WAKE_ONLINE_MAX, || CoreRoutines(app.clone()).online());
+            core_call(&app, codebot_core::channels::messaging::RESUME);
             let Some(bridge) = crate::team_webrtc::bridge(&app) else { return };
             tracing::info!(online, "The computer woke: its Signal sockets open again.");
+            codebot_team_webrtc::relay::renew_lent_signals();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = bridge.renew_signals().await {
                     tracing::debug!(%error, "the Signal socket was not renewed after the wake");
@@ -514,6 +569,7 @@ pub fn start(app: &AppHandle) {
 /// The end of the app: the blocker goes (`keepAwake.dispose()`).
 pub fn stop(app: &AppHandle) {
     if let Some(power) = app.try_state::<Power>() {
+        hold_display(false);
         power.keep_awake.sync(false, false, false);
         power.serve_awake.sync(None);
     }
@@ -741,5 +797,11 @@ mod tests {
     #[test]
     fn the_battery_state_can_be_read() {
         let _ = on_battery_power();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_takes_the_request_to_keep_the_display_on() {
+        assert!(DisplayOn::start().0.is_some());
     }
 }

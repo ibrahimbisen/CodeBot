@@ -23,6 +23,7 @@ import {
   SelectValue,
   Split,
   SwitchField,
+  Text,
   Textarea,
   Trash2,
   toast,
@@ -36,7 +37,7 @@ import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createContext, createMemo, createSignal, createUniqueId, For, onCleanup, Show, useContext } from "solid-js";
 import { createAutoScroll, MenuMark } from "./CrmSheet";
-import { FIELD_KEY, matches, PAY_STATE_KEY, payState, payVariant, SOURCE_KEY } from "./crm-model";
+import { FIELD_KEY, isEmailText, matches, PAY_STATE_KEY, payState, payVariant, SOURCE_KEY } from "./crm-model";
 import type { CrmViewModel } from "./crm-state";
 import { useCrmText } from "./crm-text";
 
@@ -117,6 +118,13 @@ export function OwnerSelect(props: {
   );
 }
 
+function selectOnOpen(element: HTMLInputElement): void {
+  requestAnimationFrame(() => {
+    element.focus({ preventScroll: true });
+    element.select();
+  });
+}
+
 export function TextField(props: {
   label: string;
   value: string;
@@ -128,12 +136,21 @@ export function TextField(props: {
   onSave: (value: string) => void;
 }) {
   const { t } = useText();
+  const errorId = createUniqueId();
   const [editing, setEditing] = createSignal(false);
-  let draft = "";
+  const [refused, setRefused] = createSignal(false);
+  const [draft, setDraft] = createSignal("");
+  const accepted = (text: string) => props.type !== "email" || text === "" || text === props.value || isEmailText(text);
   const finish = (keep: boolean) => {
     if (!editing()) return;
+    const next = draft().trim();
+    if (keep && !accepted(next)) {
+      setRefused(true);
+      return;
+    }
+    setRefused(false);
     setEditing(false);
-    if (keep && draft.trim() !== props.value) props.onSave(draft.trim());
+    if (keep && next !== props.value) props.onSave(next);
   };
   const shown = () => props.display || props.value;
   return (
@@ -152,7 +169,7 @@ export function TextField(props: {
               class="crm-inline"
               aria-label={t("crm.field.edit", { field: props.label, value: shown() })}
               onClick={() => {
-                draft = props.value;
+                setDraft(props.value);
                 setEditing(true);
               }}
             >
@@ -164,37 +181,45 @@ export function TextField(props: {
           <Show
             when={props.multiline}
             fallback={
-              <Input
-                size="sm"
-                type={props.type ?? "text"}
-                aria-label={props.label}
-                value={props.value}
-                maxlength={props.maxLength}
-                ref={(element: HTMLInputElement) => requestAnimationFrame(() => element.select())}
-                onValueChange={(value) => {
-                  draft = value;
-                }}
-                onKeyDown={(event: KeyboardEvent) => {
-                  if (event.key === "Enter") finish(true);
-                  if (event.key === "Escape") {
-                    event.stopPropagation();
-                    finish(false);
-                  }
-                }}
-                onBlur={() => finish(true)}
-              />
+              <>
+                <Input
+                  size="sm"
+                  type={props.type ?? "text"}
+                  aria-label={props.label}
+                  aria-describedby={refused() ? errorId : undefined}
+                  invalid={refused()}
+                  value={draft()}
+                  maxlength={props.maxLength}
+                  ref={selectOnOpen}
+                  onValueChange={(value) => {
+                    setDraft(value);
+                    if (refused()) setRefused(!accepted(value.trim()));
+                  }}
+                  onKeyDown={(event: KeyboardEvent) => {
+                    if (event.key === "Enter") finish(true);
+                    if (event.key === "Escape") {
+                      event.stopPropagation();
+                      finish(false);
+                    }
+                  }}
+                  onBlur={() => finish(true)}
+                />
+                <Show when={refused()}>
+                  <Text id={errorId} class="crm-field-error" tone="danger" variant="caption" role="alert">
+                    {t("crm.field.emailInvalid")}
+                  </Text>
+                </Show>
+              </>
             }
           >
             <Textarea
               size="sm"
               rows={4}
               aria-label={props.label}
-              value={props.value}
+              value={draft()}
               maxlength={props.maxLength}
               ref={(element: HTMLTextAreaElement) => requestAnimationFrame(() => element.focus())}
-              onValueChange={(value) => {
-                draft = value;
-              }}
+              onValueChange={setDraft}
               onKeyDown={(event: KeyboardEvent) => {
                 if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) finish(true);
                 if (event.key === "Escape") {
@@ -246,7 +271,7 @@ export function NameField(props: { value: string; onSave: (value: string) => voi
         class="crm-name-input"
         aria-label={t("crm.field.name")}
         value={props.value}
-        ref={(element: HTMLInputElement) => requestAnimationFrame(() => element.select())}
+        ref={selectOnOpen}
         onValueChange={(value) => {
           draft = value;
         }}
@@ -636,7 +661,7 @@ function PaymentActions(props: { crm: CrmViewModel; payment: CrmPayment; inPanel
               </DropdownMenu.Item>
             </Show>
             <DropdownMenu.Item
-              onSelect={() =>
+              onSelectAfterClose={() =>
                 props.crm.openForm({
                   kind: "payment",
                   customerId: props.payment.customerId,
@@ -648,18 +673,21 @@ function PaymentActions(props: { crm: CrmViewModel; payment: CrmPayment; inPanel
               {t("crm.payment.edit")}
             </DropdownMenu.Item>
             <Show when={open()}>
-              <DropdownMenu.Item onSelect={() => props.crm.openForm({ kind: "split", paymentId: props.payment.id })}>
+              <DropdownMenu.Item
+                onSelectAfterClose={() => props.crm.openForm({ kind: "split", paymentId: props.payment.id })}
+              >
                 <Split aria-hidden="true" />
                 {t("crm.payment.split")}
               </DropdownMenu.Item>
             </Show>
             <Show when={!props.inPanel}>
               <DropdownMenu.Item onSelect={() => props.crm.select(props.payment.customerId)}>
+                <UserRound aria-hidden="true" />
                 {t("crm.payment.openCustomer")}
               </DropdownMenu.Item>
             </Show>
             <DropdownMenu.Separator />
-            <DropdownMenu.Item onSelect={() => setDeleting(true)}>
+            <DropdownMenu.Item onSelectAfterClose={() => setDeleting(true)}>
               <Trash2 aria-hidden="true" />
               {t("crm.payment.delete")}
             </DropdownMenu.Item>
@@ -707,7 +735,9 @@ function PlanActions(props: { crm: CrmViewModel; customer: CrmCustomer; plan: Cr
       <DropdownMenu.Portal>
         <DropdownMenu.Content>
           <DropdownMenu.Item
-            onSelect={() => props.crm.openForm({ kind: "plan", customerId: props.customer.id, planId: props.plan.id })}
+            onSelectAfterClose={() =>
+              props.crm.openForm({ kind: "plan", customerId: props.customer.id, planId: props.plan.id })
+            }
           >
             <Pencil aria-hidden="true" />
             {t("crm.plan.edit")}

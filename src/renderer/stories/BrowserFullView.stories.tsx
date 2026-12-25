@@ -12,6 +12,7 @@ import { createSignal } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { requireFixture, STORY_AGENTS } from "./fixtures";
+import { storySiteIcon } from "./story-site-icon";
 
 const chief = requireFixture(STORY_AGENTS[0], "Story agent 0");
 
@@ -19,6 +20,7 @@ const tab: BrowserTab = {
   id: "tab-docs",
   title: "CodeBot documentation",
   url: "https://codebot.example/docs",
+  icon: storySiteIcon("C", "seagreen"),
   loading: false,
   ownerThreadId: "thread-chief",
   ownerAgentId: chief.id,
@@ -35,6 +37,7 @@ const tabs: BrowserTab[] = [
     id: "tab-search",
     title: "browser automation - Google Search",
     url: "https://www.google.com/search?q=browser+automation",
+    icon: storySiteIcon("G", "royalblue"),
     ownerThreadId: null,
     ownerAgentId: null,
   },
@@ -110,6 +113,28 @@ export const MacWindowControls: Story = { args: { macWindowControls: true } };
 
 export const Loading: Story = { args: { activeTab: tabs[2] } };
 
+export const LiveViewStopped: Story = {
+  args: {
+    liveViewTabId: tab.id,
+    liveViewRuntime: {
+      startLiveView: fn(() => Promise.reject(new Error("The live view of this page ended."))),
+      stopLiveView: fn(async () => undefined),
+      sendLiveViewInput: fn(async () => undefined),
+      dropLiveViewFiles: fn(async () => undefined),
+      onLiveViewEvent: fn(() => () => undefined),
+    },
+  },
+};
+
+export const ComputerNeedsUpdate: Story = {
+  args: {
+    liveViewRefusal: {
+      text: "The CodeBot app on Office PC is too old to show its browser here. Update CodeBot on Office PC.",
+      action: { label: "Update host", onClick: fn() },
+    },
+  },
+};
+
 function StoryDock(props: { island: BrowserDockIsland; working: boolean }) {
   const [answered, setAnswered] = createSignal(false);
   const answer = async () => {
@@ -148,62 +173,73 @@ export const AgentActing: Story = {
   args: {
     controlForTab: (entry: BrowserTab) => (entry.id === tab.id ? control : undefined),
     controllerForTab: (entry: BrowserTab) => (entry.id === tab.id ? chief : undefined),
-    dock: <StoryDock island={{ kind: "activity", control: "agent", label: "Clicking “Sign in”" }} working />,
   },
+  render: (args) => (
+    <BrowserFullView
+      {...args}
+      dock={<StoryDock island={{ kind: "activity", control: "agent", label: "Clicking “Sign in”" }} working />}
+    />
+  ),
 };
 
 export const AgentAsks: Story = {
-  args: {
-    dock: (
-      <StoryDock
-        island={{
-          kind: "prompt",
-          requestId: "prompt-1",
-          attempt: 0,
-          questions: [
-            {
-              id: "slot",
-              header: "Time",
-              question: "Friday at 19:30 is full. Which time should I book?",
-              isSecret: false,
-              options: [
-                { label: "18:00", description: "Window table for 4." },
-                { label: "21:15", description: "Inside, near the bar." },
-                { label: "Saturday 19:30", description: "Same table, one day later." },
-              ],
-            },
-          ],
-        }}
-        working={false}
-      />
-    ),
-  },
+  render: (args) => (
+    <BrowserFullView
+      {...args}
+      dock={
+        <StoryDock
+          island={{
+            kind: "prompt",
+            requestId: "prompt-1",
+            attempt: 0,
+            questions: [
+              {
+                id: "slot",
+                header: "Time",
+                question: "Friday at 19:30 is full. Which time should I book?",
+                isSecret: false,
+                options: [
+                  { label: "18:00", description: "Window table for 4." },
+                  { label: "21:15", description: "Inside, near the bar." },
+                  { label: "Saturday 19:30", description: "Same table, one day later." },
+                ],
+              },
+            ],
+          }}
+          working={false}
+        />
+      }
+    />
+  ),
 };
 
 export const AgentNeedsApproval: Story = {
-  args: {
-    dock: (
-      <StoryDock
-        island={{
-          kind: "approval",
-          attempt: 0,
-          approval: {
-            requestId: "approval-1",
-            agentId: chief.id,
-            threadId: "thread-chief",
-            turnId: "turn-1",
-            kind: "command",
-            command: "curl -s https://trattoria-roma.example/api/slots > slots.json",
-            cwd: "~/CodeBot/Agents/chief",
-            reason: "Save the free tables to a file in the workspace.",
-            grantRoot: null,
-            permissions: null,
-          },
-        }}
-        working={false}
-      />
-    ),
-  },
+  render: (args) => (
+    <BrowserFullView
+      {...args}
+      dock={
+        <StoryDock
+          island={{
+            kind: "approval",
+            attempt: 0,
+            approval: {
+              requestId: "approval-1",
+              agentId: chief.id,
+              threadId: "thread-chief",
+              turnId: "turn-1",
+              kind: "command",
+              command: "curl -s https://trattoria-roma.example/api/slots > slots.json",
+              cwd: "~/CodeBot/Agents/chief",
+              reason: "Save the free tables to a file in the workspace.",
+              grantRoot: null,
+              permissions: null,
+            },
+          }}
+          working={false}
+        />
+      }
+    />
+  ),
 };
 
 export const NamedProfile: Story = {

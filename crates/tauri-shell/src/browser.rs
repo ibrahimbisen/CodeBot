@@ -1,7 +1,7 @@
 //! The browser channels of the renderer (`browser` and `browserInput` of `src/main/ipc/browser-handlers.ts`), answered by
-//! the agents' browser in this process (`codebot_browser::app`, the Rust host). The app has only the local server, so
-//! each channel takes its `local` branch: `browser:local-sign-in-open` refuses as there, and
-//! `browser:local-sign-in-finish` has no sign-in to finish. The Picture in Picture channels are the overlays' (`overlays/`).
+//! the agents' browser in this process (`codebot_browser::app`, the Rust host), or by the browser of the joined server
+//! that is open (`joined`). A sign-in on this computer goes to a tab of that server (`local_sign_in`). The Picture in
+//! Picture channels are the overlays' (`overlays/`).
 //!
 //! Also here: the detached browser window (`DetachedBrowserWindow`, src/main/detached-browser-window.ts) and the live
 //! view events of each window. A window gets them on its own Tauri channel (command `browser_frames`, opened by the shim
@@ -10,23 +10,29 @@
 //! events. A window without that channel gets the other events as app events.
 use std::collections::HashSet;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use codebot_browser::app::inputs::{self, Bounds, ViewTarget};
 use codebot_browser::app::text::{AppError, AppResult};
-use codebot_browser::app::sessions::TabSessionOptions;
-use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, WindowMetrics};
+use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ControlHolder, FilePick, ThreadChat, WindowMetrics};
 use codebot_browser::screencast::Frame;
+use codebot_core::channels::servers::{VIEW, VIEW_CLIPBOARD};
 use serde_json::{Value, json};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 use crate::features::window_state::{self, Rect, Screen};
-use crate::shell;
+use crate::routes::text;
+use crate::{effects, shell};
 
 mod agents;
+mod joined;
+mod local_sign_in;
+pub mod server;
+mod service;
+mod sessions;
 mod team;
 
 /// The request channels of the groups `browser` (without Picture in Picture) and `browserInput`.
@@ -121,6 +127,9 @@ struct Shared {
     picture_in_picture: Mutex<Option<String>>,
     /// The Team API's `browser-changed` (the peers of this computer's server).
     team: std::sync::OnceLock<codebot_core::channels::host::BrowserChanged>,
+    /// The browser of the open joined server.
+    joined: std::sync::OnceLock<codebot_core::channels::servers::OpenServerBrowser>,
+    open_tabs: Mutex<HashSet<String>>,
     /// The app data folder: the browsing memory setting and the steps file of the user are in it.
     user_data: PathBuf,
 }
@@ -143,6 +152,10 @@ impl Shared {
 
 struct Side(Arc<Shared>);
 
+fn tabs_event(state: &Value) -> Value {
+    json!({ "type": "browser-changed", "tabs": state["tabs"], "activeTabId": state["activeTabId"] })
+}
+
 /// `interfaceSize.zoomFactor` of the app windows; other windows keep zoom 1.
 pub(crate) fn window_zoom(app: &AppHandle, label: &str) -> f64 {
     if !shell::zooms(label) {
@@ -155,6 +168,41 @@ pub(crate) fn window_zoom(app: &AppHandle, label: &str) -> f64 {
         .unwrap_or(1.0)
 }
 
+/// The file window of a page, over the app window `owner`; `None` when the person chooses nothing.
+fn pick_files(app: &AppHandle, owner: &str, pick: FilePick) -> BoxFuture<Option<Vec<String>>> {
+    use tauri_plugin_dialog::DialogExt;
+    if shell::test_mode() {
+        let mut paths = effects::test_open_paths(std::env::var_os(effects::TEST_OPEN_PATHS_ENV));
+        paths.retain(|path| Path::new(path).is_dir() == (pick == FilePick::Folder));
+        if pick != FilePick::Files {
+            paths.truncate(1);
+        }
+        return Box::pin(async move { (!paths.is_empty()).then_some(paths) });
+    }
+    let mut dialog = app.dialog().file();
+    if let Some(window) = app.get_webview_window(owner) {
+        dialog = dialog.set_parent(&window);
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let paths = |files: Vec<tauri_plugin_dialog::FilePath>| -> Vec<String> {
+        files.into_iter().filter_map(|file| file.into_path().ok()).map(|path| path.to_string_lossy().into_owned()).collect()
+    };
+    match pick {
+        FilePick::Files => dialog.pick_files(move |files| drop(tx.send(files.map(paths)))),
+        FilePick::File => dialog.pick_file(move |file| drop(tx.send(file.map(|file| paths(vec![file]))))),
+        FilePick::Folder => dialog
+            .set_title(text::CHOOSE_UPLOAD_FOLDER)
+            .pick_folder(move |folder| drop(tx.send(folder.map(|folder| paths(vec![folder]))))),
+    }
+    Box::pin(async move { rx.await.ok().flatten() })
+}
+
+impl Side {
+    fn services(&self) -> Option<codebot_app_services::AppServices> {
+        self.0.app.try_state::<Arc<crate::core::Core>>().map(|core| core.app_services())
+    }
+}
+
 impl AppShell for Side {
     fn display_state(&self, mut state: Value) {
         if let Some(changed) = self.0.team.get() {
@@ -163,7 +211,12 @@ impl AppShell for Side {
         if let Some(state) = state.as_object_mut() {
             state.remove("privateTabIds");
         }
-        let _ = shell::emit_to_all_windows(&self.0.app, DISPLAY_STATE_EVENT, state);
+        service::tell_closed_tabs(|| self.services(), &self.0.open_tabs, &state);
+        let event = json!({ "serverId": "local", "event": tabs_event(&state) });
+        let _ = shell::emit_to_all_windows(&self.0.app, "agent:event", event);
+        if self.0.joined.get().is_none_or(|joined| joined.server_now().is_none()) {
+            let _ = shell::emit_to_all_windows(&self.0.app, DISPLAY_STATE_EVENT, state);
+        }
     }
 
     fn control_state(&self, state: Value) {
@@ -183,31 +236,17 @@ impl AppShell for Side {
         self.0.send(owner, live_view_message(&header, &frame.jpeg));
     }
 
-    fn pick_files(&self, owner: &str, multiple: bool) -> BoxFuture<Option<Vec<String>>> {
-        use tauri_plugin_dialog::DialogExt;
-        if shell::test_mode() {
-            return Box::pin(async { None });
-        }
-        let mut dialog = self.0.app.dialog().file();
-        if let Some(window) = self.0.app.get_webview_window(owner) {
-            dialog = dialog.set_parent(&window);
-        }
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let paths = |files: Vec<tauri_plugin_dialog::FilePath>| -> Vec<String> {
-            files.into_iter().filter_map(|file| file.into_path().ok()).map(|path| path.to_string_lossy().into_owned()).collect()
-        };
-        if multiple {
-            dialog.pick_files(move |files| drop(tx.send(files.map(paths))));
-        } else {
-            dialog.pick_file(move |file| drop(tx.send(file.map(|file| paths(vec![file])))));
-        }
-        Box::pin(async move { rx.await.ok().flatten() })
+    fn pick_files(&self, owner: &str, pick: FilePick) -> BoxFuture<Option<Vec<String>>> {
+        pick_files(&self.0.app, owner, pick)
+    }
+
+    fn agent_chat(&self, thread_id: &str) -> Option<ThreadChat> {
+        service::agent_chat(&self.services()?, thread_id)
     }
 
     fn running_agent_threads(&self) -> BoxFuture<Vec<String>> {
-        let app = self.0.app.clone();
+        let services = self.services();
         Box::pin(async move {
-            let services = app.try_state::<Arc<crate::core::Core>>().map(|core| core.app_services());
             match services {
                 Some(services) => services.agents().running_thread_ids().await,
                 None => Vec::new(),
@@ -249,23 +288,9 @@ impl AppShell for Side {
         codebot_host_admin::browsing::enabled(&self.0.user_data)
     }
 
-    /// `userBrowsing.record` of `application-services.ts`: only when the agent has memory on (`agentMemoryOn`).
     fn record_user_step(&self, agent_id: &str, step: Value) {
-        let (shared, agent_id) = (Arc::clone(&self.0), agent_id.to_string());
-        tauri::async_runtime::spawn(async move {
-            let Some(core) = shared.app.try_state::<Arc<crate::core::Core>>() else { return };
-            let agents = core.app_services().agents().list_agents().await.unwrap_or_default();
-            let memory_on = agents
-                .iter()
-                .find(|agent| agent.get("id").and_then(Value::as_str) == Some(agent_id.as_str()))
-                .is_none_or(|agent| agent.get("memory").and_then(Value::as_bool) != Some(false));
-            if memory_on {
-                let _ = tokio::task::spawn_blocking(move || {
-                    codebot_host_admin::browsing::shared(&shared.user_data).record(&agent_id, &step);
-                })
-                .await;
-            }
-        });
+        let Some(services) = self.services() else { return };
+        service::record_user_step(services, self.0.user_data.clone(), agent_id.to_string(), step);
     }
 
     fn redact(&self, text: &str) -> String {
@@ -288,44 +313,19 @@ struct Detached {
     bounds: Option<Rect>,
 }
 
-struct MemberSessions(Arc<codebot_core::member_rules::AppMemberRules>);
-
-impl TabSessionOptions for MemberSessions {
-    fn browser_profile(&self, agent_id: &str) -> Result<Value, String> {
-        Ok(self.0.browser_profile(agent_id))
-    }
-
-    fn profile_exists(&self, _profile_id: &str) -> Result<bool, String> {
-        Ok(true)
-    }
-
-    fn profile_proxy(&self, _profile_id: &str) -> Result<Option<Value>, String> {
-        Ok(None)
-    }
-}
-
 /// The browser of the app, kept by Tauri (`Arc<Browser>`).
 pub struct Browser {
     shared: Arc<Shared>,
-    config: AppConfig,
-    service: tokio::sync::OnceCell<Arc<BrowserApp>>,
+    service: Arc<service::Service>,
     detached: Mutex<Detached>,
     /// The windows whose end stops their live view or changes the panel.
     watched: Mutex<HashSet<String>>,
+    sign_in: Arc<local_sign_in::SignInWindows>,
 }
 
 impl Browser {
-    /// The service, started on first use (the start runs once; other callers wait for it).
     async fn service(&self) -> Arc<BrowserApp> {
-        self.service
-            .get_or_init(|| {
-                let sessions = self.shared.app.try_state::<Arc<crate::core::Core>>().and_then(|core| core.context().cloned()).map(|context| {
-                    Arc::new(MemberSessions(codebot_core::member_rules::member_rules(&context))) as Arc<dyn TabSessionOptions>
-                });
-                BrowserApp::start_with(self.config.clone(), Arc::new(Side(self.shared.clone())), sessions)
-            })
-            .await
-            .clone()
+        self.service.app().await
     }
 
     fn app(&self) -> &AppHandle {
@@ -334,6 +334,11 @@ impl Browser {
 
     async fn answer(self: &Arc<Self>, sender: &str, channel: &str, payload: Option<&Value>) -> AppResult<Value> {
         let value = payload.unwrap_or(&Value::Null);
+        if let Some(joined) = self.shared.joined.get()
+            && let Some(answer) = self.joined_answer(joined, sender, channel, value).await
+        {
+            return answer;
+        }
         let done = |_: ()| Value::Null;
         match channel {
             "browser:open" => {
@@ -362,7 +367,7 @@ impl Browser {
             }
             "browser:take-control" => {
                 let tab = inputs::tab_id(value)?;
-                self.service().await.take_control(&tab).await.map(done)
+                self.service().await.take_control(&tab, ControlHolder::Local).await.map(done)
             }
             "browser:release-control" => {
                 let tab = inputs::tab_id(value)?;
@@ -379,11 +384,11 @@ impl Browser {
             }
             "browser:teach-start" => {
                 let tab = inputs::tab_id(value)?;
-                self.service().await.start_teach(&tab).await.map(done)
+                self.service().await.start_teach(&tab, ControlHolder::Local).await.map(done)
             }
             "browser:teach-stop" => {
                 let (tab, save) = inputs::parse_teach_stop(value)?;
-                Ok(self.service().await.stop_teach(&tab, save).await)
+                Ok(self.service().await.stop_teach(&tab, &ControlHolder::Local, save).await)
             }
             "browser:list-tabs" => Ok(self.service().await.list_tabs()),
             "browser:get-display-state" => Ok(self.service().await.display_state()),
@@ -414,16 +419,15 @@ impl Browser {
             }
             "browser:drop-live-view-files" => {
                 let drop = inputs::decode_live_view_drop(value)?;
-                self.service().await.drop_live_view_files(drop).await;
-                Ok(Value::Null)
+                self.service().await.drop_live_view_files(drop).await.map(done)
             }
             "browser:local-sign-in-open" => {
-                inputs::parse_local_sign_in(value)?;
-                Err(AppError::text("error.backend.browserSignInUnsupported", &[]))
+                let (tab, address) = inputs::parse_local_sign_in(value)?;
+                self.open_local_sign_in(&tab, &address).await
             }
             "browser:local-sign-in-finish" => {
-                inputs::parse_local_sign_in_finish(value)?;
-                Ok(Value::Null)
+                let (send, check) = inputs::parse_local_sign_in_finish(value)?;
+                self.finish_local_sign_in(send, check).await
             }
             "browser:window-open" => {
                 let bounds = match payload.filter(|value| !value.is_null()) {
@@ -497,10 +501,15 @@ impl Browser {
                     lock(&browser.watched).remove(&label);
                     lock(&browser.shared.frames).remove(&label);
                     let (browser, owner) = (browser.clone(), label.clone());
-                    tauri::async_runtime::spawn(async move { browser.service().await.stop_live_view(&owner).await });
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(joined) = browser.shared.joined.get() {
+                            joined.browser().stop_view(Some(&owner)).await;
+                        }
+                        browser.service().await.stop_live_view(&owner).await;
+                    });
                 }
                 WindowEvent::ScaleFactorChanged { .. } => {
-                    if let Some(service) = browser.service.get() {
+                    if let Some(service) = browser.service.started() {
                         service.view_changed();
                     }
                 }
@@ -522,7 +531,7 @@ impl Browser {
     fn picture_in_picture(&self, label: Option<String>) {
         let present = label.is_some();
         *lock(&self.shared.picture_in_picture) = label;
-        if let Some(service) = self.service.get() {
+        if let Some(service) = self.service.started() {
             service.picture_in_picture_window(present);
         }
     }
@@ -567,6 +576,7 @@ impl Browser {
         let builder = crate::web_data::apply(&app, builder);
         let builder = crate::features::app_window_builder(builder);
         let window = builder.build().map_err(|error| AppError::new(error.to_string()))?;
+        crate::test_render::order_in(&window);
         crate::features::navigation::guard(&window);
         crate::title_bar::watch(&window);
         let rect = Rect::new(bounds.x as i32, bounds.y as i32, bounds.width as i32, bounds.height as i32);
@@ -748,32 +758,34 @@ pub fn detached_window_bounds(saved: Option<Bounds>, main: Bounds, areas: &[Boun
 
 /// Starts the browser service of the app (the browser itself starts with the first tab).
 pub fn start(app: &AppHandle, user_data: PathBuf) {
+    let downloads = codebot_core::agent_groups::codebot_root(&user_data, crate::features::packaged()).join("Downloads");
     let mut config = AppConfig::new(user_data);
-    config.downloads_root = Some(codebot_core::agent_groups::codebot_root().join("Downloads"));
+    config.downloads_root = Some(downloads);
+    let context = app.try_state::<Arc<crate::core::Core>>().and_then(|core| core.context().cloned());
+    let shared = Arc::new(Shared {
+        app: app.clone(),
+        frames: Mutex::default(),
+        picture_in_picture: Mutex::default(),
+        team: std::sync::OnceLock::new(),
+        joined: std::sync::OnceLock::new(),
+        open_tabs: Mutex::default(),
+        user_data: config.user_data.clone(),
+    });
     let browser = Arc::new(Browser {
-        shared: Arc::new(Shared {
-            app: app.clone(),
-            frames: Mutex::default(),
-            picture_in_picture: Mutex::default(),
-            team: std::sync::OnceLock::new(),
-            user_data: config.user_data.clone(),
-        }),
-        config,
-        service: tokio::sync::OnceCell::new(),
+        shared: Arc::clone(&shared),
+        service: service::Service::new(config, Arc::new(Side(shared)), context.clone()),
         detached: Mutex::default(),
         watched: Mutex::default(),
+        sign_in: Arc::default(),
     });
     app.manage(browser.clone());
-    // `options.browser` and `options.browserView` of the Team API: the server's peers see and use this browser.
-    if let Some(core) = app.try_state::<Arc<crate::core::Core>>()
-        && let Some(context) = core.context()
-    {
-        let changed = codebot_core::channels::host::install_team_browser(context, Arc::new(team::TeamPort(browser.clone())));
-        let _ = browser.shared.team.set(changed);
+    if let Some(context) = &context {
+        let _ = browser.shared.team.set(service::install(context, &browser.service));
+        let windows = Arc::new(joined::Windows(browser.shared.clone()));
+        let _ = browser.shared.joined.set(codebot_core::channels::servers::OpenServerBrowser::new(context, windows));
     }
-    // The agents' browser tools (`codebot_browser`): the agent host reads the browser from the app services.
     if let Some(core) = app.try_state::<Arc<crate::core::Core>>() {
-        core.app_services().install_browser(Arc::new(agents::AgentPort(browser.clone())));
+        service::install_for_agents(&core.app_services(), &browser.service);
     }
     tauri::async_runtime::spawn(async move {
         browser.service().await;
@@ -782,8 +794,16 @@ pub fn start(app: &AppHandle, user_data: PathBuf) {
 
 /// How many agent browser calls run now (0 when the browser has not started: nothing runs).
 pub(crate) fn running_agent_calls(app: &AppHandle) -> usize {
-    let service = browser(app).and_then(|browser| browser.service.get().cloned());
+    let service = browser(app).and_then(|browser| browser.service.started().cloned());
     service.and_then(|service| service.control_state()["sessions"].as_array().map(Vec::len)).unwrap_or(0)
+}
+
+/// The live view that the small window of the browser needs: `Some(clipboard)` for a joined server that has one.
+pub(crate) async fn picture_in_picture_live_view(app: &AppHandle) -> Option<bool> {
+    let browser = browser(app)?;
+    let joined = browser.shared.joined.get()?;
+    let server = joined.server().await?;
+    joined.browser().supports(&server, VIEW).then(|| joined.browser().supports(&server, VIEW_CLIPBOARD))
 }
 
 fn browser(app: &AppHandle) -> Option<Arc<Browser>> {
@@ -809,7 +829,7 @@ pub async fn call(app: &AppHandle, sender: &str, channel: &str, args: &[Value]) 
 /// (`ws_groups`, the `browser` blocker of `index.ts` 634); unused until that lands.
 #[allow(dead_code)]
 pub fn visible(app: &AppHandle) -> bool {
-    browser(app).and_then(|browser| browser.service.get().cloned()).is_some_and(|service| service.visible())
+    browser(app).and_then(|browser| browser.service.started().cloned()).is_some_and(|service| service.visible())
 }
 
 /// The window `label` of the overlays is the Picture in Picture target now, or none is (`setPictureInPictureWindow`).
@@ -838,15 +858,24 @@ pub fn renderer_gone(webview: &tauri::Webview) {
         && let Some(browser) = browser(webview.app_handle())
     {
         browser.main_page_gone();
+        release_local_control(webview.app_handle());
     }
 }
 
-/// The quit: the live view stops, the tabs are saved and the browser ends (at most 5 s).
-pub fn shutdown(app: &AppHandle) {
-    let Some(service) = browser(app).and_then(|browser| browser.service.get().cloned()) else { return };
-    tauri::async_runtime::block_on(async move {
-        let _ = tokio::time::timeout(Duration::from_secs(5), service.shutdown()).await;
+/// `releaseUserControlHeldBy({ kind: "local" })`: the person at this computer closed the window, so the agents get back
+/// the tabs that the person controlled.
+pub fn release_local_control(app: &AppHandle) {
+    let Some(service) = browser(app).and_then(|browser| browser.service.started().cloned()) else { return };
+    tauri::async_runtime::spawn(async move {
+        service.release_control_where(|_, holder| *holder == ControlHolder::Local).await;
     });
+}
+
+/// The quit of the browser ([`service::Service::stop`]).
+pub fn shutdown(app: &AppHandle) {
+    if let Some(browser) = browser(app) {
+        browser.service.stop();
+    }
 }
 
 /// The live view channel of the calling webview (the shim opens it once per page).
@@ -890,6 +919,16 @@ mod tests {
         let header: Value = serde_json::from_slice(&message[8..8 + length]).unwrap();
         assert_eq!(header, json!({"type": "frame", "tabId": "t"}));
         assert_eq!(&message[8 + length..], &[1, 2, 3]);
+    }
+
+    #[test]
+    fn the_windows_get_the_tabs_as_an_agent_event_of_the_contract() {
+        let state = json!({ "tabs": [{ "id": "a", "url": "https://example.com/" }], "activeTabId": "a", "visible": true });
+        assert_eq!(
+            tabs_event(&state),
+            json!({ "type": "browser-changed", "tabs": [{ "id": "a", "url": "https://example.com/" }], "activeTabId": "a" })
+        );
+        assert_eq!(tabs_event(&json!({ "tabs": [], "activeTabId": null })), json!({ "type": "browser-changed", "tabs": [], "activeTabId": null }));
     }
 
     #[test]

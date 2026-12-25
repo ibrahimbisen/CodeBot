@@ -164,7 +164,7 @@ impl Viewer {
                     created_at: "2026-01-02T03:04:05.000Z".into(),
                     disabled: false,
                 };
-                let who = super::super::Person { id: &member.id, name: "someone".into(), owner: member.role == TeamRole::Owner };
+                let who = super::super::Person { id: &member.id, name: "someone".into(), role: Some(member.role) };
                 if role == TeamRole::Owner {
                     gateway.create_session(&member, "team-1", Some("server".into()), "http://host").await
                 } else {

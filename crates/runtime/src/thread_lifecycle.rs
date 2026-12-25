@@ -10,6 +10,10 @@
 //! `fs.rm`, `fs.readdir` and `fs.rename` with the `node:fs/promises` arguments. Failures and defects are kept apart as in
 //! the Effect code (see [`ctx`]). [`ports`] maps the `threads.*` port calls onto the methods. The history packet itself is
 //! in [`handoff_history`].
+//!
+//! While an operation waits for a dependency ([`ctx::effect`]), others may run, as at a `yield*`: the start of one agent
+//! holds back no other. So every handle of a lifecycle shares its [`State`], which is locked for one access only and never
+//! across a port call. What must not run twice at a time has a [`Section`].
 pub mod archive;
 pub mod ctx;
 pub mod decode;
@@ -18,6 +22,7 @@ pub mod mcp;
 pub mod params;
 pub mod ports;
 pub mod provider;
+mod rewind;
 mod sessions;
 mod start;
 
@@ -29,6 +34,7 @@ use ctx::{arr, gs, sha256_hex, sync};
 use handoff_history::{HistoryDatabase, Names};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 /// The values that the TS lifecycle reads from its store and options at construction.
 #[derive(Debug, Clone, PartialEq)]
@@ -106,10 +112,21 @@ pub struct RefreshHold {
     released: bool,
 }
 
+/// `#handoffWrites`: one change of the pending handoffs and their files at a time.
+const HANDOFF_WRITES: &str = "handoff writes";
+/// `#writes` of `CodexArchiveRetries`.
+const ARCHIVE_WRITES: &str = "archive writes";
+
+/// The section of one entry of `#idleReleases`: a resume of the session waits for its end.
+fn idle_release(external_thread_id: &str) -> String {
+    format!("idle release {external_thread_id}")
+}
+
+/// What the lifecycle keeps between its port calls.
 #[derive(Default)]
-pub struct ThreadLifecycle {
-    config: Config,
+struct State {
     pending_handoffs: HashMap<String, String>,
+    pending_rewinds: HashMap<String, Value>,
     given_turn_context: HashMap<String, String>,
     given_rules: HashMap<String, String>,
     pending_runtime_refreshes: HashSet<String>,
@@ -119,9 +136,45 @@ pub struct ThreadLifecycle {
     /// The holds that callers of [`ports`] keep by handle.
     holds: HashMap<String, RefreshHold>,
     next_hold: u64,
-    archives: archive::ArchiveRetries,
+    /// `#pending` of `CodexArchiveRetries` (see [`archive`]).
+    archives: Option<Vec<(String, Value)>>,
     /// The last answer of `options.sharedWithLimited` for each agent: a short error does not change the choice.
-    shared_answers: std::sync::Mutex<HashMap<String, bool>>,
+    shared_answers: HashMap<String, bool>,
+    /// The sections that operations are in.
+    sections: HashSet<String>,
+}
+
+#[derive(Default)]
+struct Shared {
+    state: Mutex<State>,
+    /// An operation left its section.
+    left: Condvar,
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A part of an operation that no other operation enters until this is dropped (`Semaphore.withPermit`).
+struct Section {
+    shared: Arc<Shared>,
+    name: String,
+}
+
+impl Drop for Section {
+    fn drop(&mut self) {
+        self.shared.state().sections.remove(&self.name);
+        self.shared.left.notify_all();
+    }
+}
+
+/// The provider sessions of the agents' threads. A clone is the same lifecycle.
+#[derive(Default, Clone)]
+pub struct ThreadLifecycle {
+    config: Config,
+    shared: Arc<Shared>,
 }
 
 /// The history database of the handoff code: the `store.database.readAgentHistory` port. A throw there is a defect
@@ -152,6 +205,30 @@ impl ThreadLifecycle {
 
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// The state for one access: never keep it across a port call.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.shared.state()
+    }
+
+    /// Enters a section, after the operation that is in it.
+    fn enter(&self, ports: &mut dyn TurnPorts, name: &str) -> Section {
+        while !self.state().sections.insert(name.to_string()) {
+            self.wait_for_section(ports, name);
+        }
+        Section { shared: Arc::clone(&self.shared), name: name.to_string() }
+    }
+
+    /// Waits while an operation is in the section.
+    fn wait_for_section(&self, ports: &mut dyn TurnPorts, name: &str) {
+        if !self.state().sections.contains(name) {
+            return;
+        }
+        ports.wait_for_others(&mut || {
+            let state = self.state();
+            drop(self.shared.left.wait_while(state, |state| state.sections.contains(name)));
+        });
     }
 
     // ------------------------------------------------------------------ paths

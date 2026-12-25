@@ -8,8 +8,7 @@ use super::paths::{self, is_path_inside, split_parts};
 use super::{AgentStore, StorePaths, bind_session_with, fsx, hard_delete_with, persist_with, staged, unclaimed_legacy_id};
 use crate::contracts as c;
 use crate::error::{AgentError, AgentResult};
-use crate::texts::{self, Param};
-use codebot_db::roster::AgentRoster;
+use codebot_db::roster::{AgentRoster, StoredAgentRow};
 use codebot_db::schema::now_iso;
 use codebot_db::store::EventInput;
 use codebot_db::thread_misc::ProviderSessions;
@@ -30,18 +29,9 @@ pub(super) fn begin_profile_creation(paths: &StorePaths, agent_id: &str, operati
     fsx::write_new(&paths.profile_creations_root.join(format!("{agent_id}.{operation_id}.pending")), b"")
 }
 
-/// `JSON.parse` of a stored text, in JavaScript's key order.
-fn parse_stored(text: &str) -> AgentResult<Value> {
-    crate::files::js_json_parse(text).map(agent::js_value).map_err(|error| AgentError::tagged(error.to_string(), "SyntaxError"))
-}
-
-fn unreadable_profile_message(field: &str, id: Option<&str>) -> String {
-    match id {
-        None => texts::text_with("error.agent.storedProfileUnreadable", &[("field", Param::Text(field))]),
-        Some(id) => {
-            texts::text_with("error.agent.storedProfileUnreadableId", &[("id", Param::Text(id)), ("field", Param::Text(field))])
-        }
-    }
+/// `JSON.parse` of a stored profile, in JavaScript's key order. Text that is no JSON reads as null.
+fn parse_stored(text: &str) -> Value {
+    crate::files::js_json_parse(text).map(agent::js_value).unwrap_or_default()
 }
 
 /// `isApplicationWorkspacePath(workspacePath, agentId)`: `.../Agents/<id>`, or `.../Bots/<id or bot-id>`.
@@ -83,24 +73,18 @@ impl AgentStore {
         }
         let (persisted, has_events) = self.db.with(|db| {
             let roster = AgentRoster::new(db);
-            Ok((roster.list_agents()?, db.has_aggregate_events("agents", "agents")?))
+            Ok((roster.agent_rows()?, db.has_aggregate_events("agents", "agents")?))
         })?;
         let mut agents: Vec<Agent> = Vec::new();
         if !persisted.is_empty() || has_events {
             let mut repairs: Vec<String> = Vec::new();
             let now = now_iso();
-            for stored in &persisted {
-                match agent::read_stored_agent(&parse_stored(stored)?, &now) {
-                    StoredRead::Unreadable { field, id } => {
-                        return Err(AgentError::new(unreadable_profile_message(field, id.as_deref())));
-                    }
-                    StoredRead::Read { agent: read, repaired } => {
-                        if !repaired.is_empty() {
-                            repairs.push(format!("{}: {}", agent_id_of(&read), repaired.join(", ")));
-                        }
-                        agents.push(agent::normalize_stored_agent(read));
-                    }
+            for row in &persisted {
+                let Some((read, repaired)) = self.read_agent_row(row, &now)? else { continue };
+                if !repaired.is_empty() {
+                    repairs.push(format!("{}: {}", agent_id_of(&read), repaired.join(", ")));
                 }
+                agents.push(agent::normalize_stored_agent(read));
             }
             self.restore_roster_from_events(&mut agents)?;
             if !repairs.is_empty() {
@@ -142,6 +126,46 @@ impl AgentStore {
         self.reconcile_unclaimed_threads(&mut agents)?;
         *super::lock(&self.agents) = agents;
         Ok(())
+    }
+
+    /// The profile of a roster row, with the names of its repaired fields. A profile that cannot be used comes from the
+    /// newest roster event, else from the columns of its row and each field that can be read: no agent stops the start.
+    fn read_agent_row(&self, row: &StoredAgentRow, now: &str) -> AgentResult<Option<(Agent, Vec<String>)>> {
+        let value = parse_stored(&row.json);
+        let field = match agent::read_stored_agent(&value, now) {
+            StoredRead::Read { agent, repaired } => return Ok(Some((agent, repaired))),
+            StoredRead::Unreadable { field, .. } => field,
+        };
+        for text in self.db.with(|db| AgentRoster::new(db).latest_roster_agents())? {
+            if let StoredRead::Read { agent, .. } = agent::read_stored_agent(&parse_stored(&text), now)
+                && agent_id_of(&agent) == row.agent_id
+            {
+                return Ok(Some((agent, vec![field.to_string()])));
+            }
+        }
+        let mut stored = value.as_object().cloned().unwrap_or_default();
+        stored.insert("id".into(), json!(row.agent_id));
+        stored.insert("threadId".into(), json!(row.thread_id));
+        let folder = self.paths.agents_root.join(&row.agent_id).display().to_string();
+        for (key, column) in [("workspacePath", &Some(folder)), ("model", &Some(row.model.clone())), ("name", &row.name), ("updatedAt", &row.updated_at)] {
+            if !c::is_string(stored.get(key)) && column.is_some() {
+                stored.insert(key.into(), json!(column));
+            }
+        }
+        // Nobody knows the access that the agent had, so it gets the smallest one.
+        if !c::is_agent_access(stored.get("access")) {
+            stored.insert("access".into(), json!("workspace"));
+        }
+        match agent::read_stored_agent(&Value::Object(stored), now) {
+            StoredRead::Read { agent, mut repaired } => {
+                repaired.push(field.to_string());
+                Ok(Some((agent, repaired)))
+            }
+            StoredRead::Unreadable { .. } => {
+                tracing::error!(agent_id = row.agent_id, field, "A stored agent profile cannot be read. The agent is not in the list.");
+                Ok(None)
+            }
+        }
     }
 
     /// `#readStateEffect`: the legacy `bots.json` (version 1 or 2); no file is an empty roster.
@@ -452,34 +476,41 @@ impl AgentStore {
             if !c::is_generated_agent_id(id) {
                 continue;
             }
-            let found = Self::agent_by_either_spelling(agents, id);
-            let marker = self.read_duplication_marker(agents, id);
-            let agent_id = found.map_or(id.to_string(), |index| agent_id_of(&agents[index]).to_string());
-            if let (Some(_), Some((operation, source))) = (found, &marker) {
-                let committed = self.committed_duplication_in(agents, operation, source)?;
-                if committed.as_ref().and_then(|result| result.get("agent")).and_then(|agent| agent.get("id")).and_then(Value::as_str)
-                    == Some(agent_id.as_str())
-                {
-                    fsx::rm_file(&self.paths.duplications_root.join(&entry.name))?;
-                    continue;
-                }
+            // The marker stays, so the next start tries it again.
+            if let Err(error) = self.recover_duplication(agents, id, &self.paths.duplications_root.join(&entry.name)) {
+                tracing::error!(agent_id = id, error = %error.message, "An unfinished copy of an agent could not be settled.");
             }
-            if let Some(index) = found {
-                let thread = text(&agents[index], "threadId").filter(|thread| !thread.is_empty()).map(str::to_string);
-                agents.retain(|agent| agent_id_of(agent) != agent_id);
-                let command = format!("agents:duplicate-recovery:{}", uuid::Uuid::new_v4());
-                self.db.with(|db| hard_delete_with(db, &command, &agent_id, thread.as_deref(), agents))?;
-            }
-            let names = if agent_id == id { vec![id.to_string()] } else { vec![id.to_string(), agent_id.clone()] };
-            for root in [&self.paths.agents_root, &self.paths.legacy_agents_root, &self.paths.avatars_root] {
-                for name in &names {
-                    fsx::rm_all(&root.join(name))?;
-                    fsx::rm_all(&staged(&root.join(name)))?;
-                }
-            }
-            fsx::rm_file(&self.paths.duplications_root.join(&entry.name))?;
         }
         Ok(())
+    }
+
+    fn recover_duplication(&self, agents: &mut Vec<Agent>, id: &str, marker_file: &Path) -> AgentResult<()> {
+        let found = Self::agent_by_either_spelling(agents, id);
+        let marker = self.read_duplication_marker(agents, id);
+        let agent_id = found.map_or(id.to_string(), |index| agent_id_of(&agents[index]).to_string());
+        if let (Some(_), Some((operation, source))) = (found, &marker) {
+            let committed = self.committed_duplication_in(agents, operation, source)?;
+            if committed.as_ref().and_then(|result| result.get("agent")).and_then(|agent| agent.get("id")).and_then(Value::as_str)
+                == Some(agent_id.as_str())
+            {
+                return fsx::rm_file(marker_file);
+            }
+        }
+        if let Some(index) = found {
+            let thread = text(&agents[index], "threadId").filter(|thread| !thread.is_empty()).map(str::to_string);
+            let kept: Vec<Agent> = agents.iter().filter(|agent| agent_id_of(agent) != agent_id).cloned().collect();
+            let command = format!("agents:duplicate-recovery:{}", uuid::Uuid::new_v4());
+            self.db.with(|db| hard_delete_with(db, &command, &agent_id, thread.as_deref(), &kept))?;
+            *agents = kept;
+        }
+        let names = if agent_id == id { vec![id.to_string()] } else { vec![id.to_string(), agent_id.clone()] };
+        for root in [&self.paths.agents_root, &self.paths.legacy_agents_root, &self.paths.avatars_root] {
+            for name in &names {
+                fsx::rm_all(&root.join(name))?;
+                fsx::rm_all(&staged(&root.join(name)))?;
+            }
+        }
+        fsx::rm_file(marker_file)
     }
 
     /// `ProfileCreationRecovery.recover`: an agent of an unfinished profile creation (no `agent-profile:<op>` receipt)
@@ -496,31 +527,34 @@ impl AgentStore {
             if !c::is_generated_agent_id(agent_id) || !c::is_uuid_v4(operation_id) {
                 continue;
             }
-            let (receipt, exists) = self.db.with(|db| {
-                let receipt = db.command_result(&format!("agent-profile:{operation_id}"))?;
-                let listed = AgentRoster::new(db).list_agents()?;
-                let exists = listed.iter().any(|text| {
-                    crate::files::js_json_parse(text).ok().and_then(|value| value.get("id").cloned()) == Some(json!(agent_id))
-                });
-                Ok((receipt, exists))
-            })?;
-            match receipt {
-                Some(receipt) if exists => {
-                    let result = c::decode_save_agent_profile_result(Some(&receipt)).map_err(AgentError::new)?;
-                    if result.get("agent").and_then(|agent| agent.get("id")).and_then(Value::as_str) != Some(agent_id) {
-                        return Err(AgentError::new("Profile creation receipt does not match its agent."));
-                    }
-                }
-                _ => {
-                    if exists {
-                        self.delete_in(agents, agent_id)?;
-                    }
-                    fsx::rm_all(&self.paths.agents_root.join(agent_id))?;
-                }
+            // The marker stays, so the next start tries it again.
+            if let Err(error) = self.recover_profile_creation(agents, agent_id, operation_id, &root.join(&entry.name)) {
+                tracing::error!(agent_id, error = %error.message, "An unfinished new agent could not be settled.");
             }
-            fsx::rm_file(&root.join(&entry.name))?;
         }
         Ok(())
+    }
+
+    fn recover_profile_creation(&self, agents: &mut Vec<Agent>, agent_id: &str, operation_id: &str, marker_file: &Path) -> AgentResult<()> {
+        let (receipt, exists) = self.db.with(|db| {
+            let receipt = db.command_result(&format!("agent-profile:{operation_id}"))?;
+            Ok((receipt, AgentRoster::new(db).get_agent(agent_id)?.is_some()))
+        })?;
+        match receipt {
+            Some(receipt) if exists => {
+                let result = c::decode_save_agent_profile_result(Some(&receipt)).map_err(AgentError::new)?;
+                if result.get("agent").and_then(|agent| agent.get("id")).and_then(Value::as_str) != Some(agent_id) {
+                    return Err(AgentError::new("Profile creation receipt does not match its agent."));
+                }
+            }
+            _ => {
+                if exists {
+                    self.delete_in(agents, agent_id)?;
+                }
+                fsx::rm_all(&self.paths.agents_root.join(agent_id))?;
+            }
+        }
+        fsx::rm_file(marker_file)
     }
 
     /// `#reconcileUnclaimedThreads`: a thread of an agent that has no main thread becomes its main thread.
@@ -588,6 +622,7 @@ impl AgentStore {
 mod tests {
     use super::*;
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn workspace_paths() {
         assert!(is_application_workspace_path("/Users/x/CodeBot/Agents/a1", "a1"));

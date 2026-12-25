@@ -258,11 +258,32 @@ fn confirmed_again(member_id: &str, blockers: &[String]) -> bool {
     }
 }
 
+/// The work that a restart waits for, in the words of `server.update.reason.*` (a test compares them).
+fn work_words(reason: &str) -> &'static str {
+    match reason {
+        "agent-turn" => "an agent turn",
+        "queued-delivery" => "a queued message",
+        "drain-task" => "background agent work",
+        "routine-run" => "a routine run",
+        "channel-work" => "channel work",
+        "provider-process" => "a provider process",
+        "remote-desktop" => "a remote desktop session",
+        "browser-view" => "a browser view",
+        "file-transfer" => "a file transfer",
+        "browser-control" => "browser control by an agent",
+        "update-operation" => "another update step",
+        "initialization" => "the start of CodeBot",
+        _ => "other work",
+    }
+}
+
 /// The refusal that names the work a restart would stop.
 fn work_running_message(blockers: &[String]) -> String {
+    let mut work: Vec<&str> = blockers.iter().map(|reason| work_words(reason)).collect();
+    work.dedup();
     format!(
         "Work is running on this computer ({}). A restart stops it. To restart anyway, restart again within 2 minutes.",
-        blockers.join(", ")
+        work.join(", ")
     )
 }
 
@@ -282,6 +303,7 @@ mod tests {
             error_code: None,
             scheduled_restart: None,
             idle_restart: None,
+            required_version: None,
         }
     }
 
@@ -296,6 +318,24 @@ mod tests {
         let mut idle = status(Phase::Ready);
         idle.idle_restart = Some(IdleRestart { target: IdleTarget::Update, waiting_for: vec![], error: Some("x".into()) });
         assert_eq!(restart_state(&idle), "none");
+    }
+
+    #[test]
+    fn a_refused_restart_names_the_work_in_plain_words() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/i18n/src/messages/en/server.ts");
+        let catalog = std::fs::read_to_string(path).unwrap();
+        let reasons = codebot_host::api_routes::host_update::WAIT_REASONS;
+        for reason in reasons {
+            let mut key = String::new();
+            for (index, part) in reason.split('-').enumerate() {
+                let (first, rest) = part.split_at(1);
+                key.push_str(&if index == 0 { part.to_owned() } else { first.to_uppercase() + rest });
+            }
+            let entry = format!("\"server.update.reason.{key}\": \"{}\"", work_words(reason));
+            assert!(catalog.contains(&entry), "{entry}");
+        }
+        let message = work_running_message(&["agent-turn".into(), "browser-view".into()]);
+        assert!(message.contains("(an agent turn, a browser view)"), "{message}");
     }
 
     #[test]

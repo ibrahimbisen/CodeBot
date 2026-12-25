@@ -33,6 +33,7 @@ const tab = {
 
 const fullTab = {
   ...tab,
+  icon: "data:image/png;base64,iVBORw0KGgo=",
   environment: {
     viewport: { mode: "custom", width: 390, height: 844, deviceScaleFactor: 3, preset: "mobile" },
     colorScheme: "dark",
@@ -150,6 +151,33 @@ describe("browser decoders", () => {
       { type: "dialog", tabId: "tab-1", dialog: null } satisfies BrowserLiveViewEvent,
     ],
     [
+      "live view files on their way",
+      decodeBrowserLiveViewEvent,
+      { type: "files", tabId: "tab-1", state: "sending" } satisfies BrowserLiveViewEvent,
+    ],
+    [
+      "live view files that the page did not get",
+      decodeBrowserLiveViewEvent,
+      {
+        type: "files",
+        tabId: "tab-1",
+        state: "failed",
+        message: "The live view of this page ended.",
+        reference: "http/404",
+      } satisfies BrowserLiveViewEvent,
+    ],
+    [
+      "live view menu of a link with an image",
+      decodeBrowserLiveViewEvent,
+      {
+        type: "contextMenu",
+        tabId: "tab-1",
+        items: ["copy-link", "copy-image-address", "select-all"],
+        link: "https://example.test/next",
+        image: "https://example.test/dot.gif",
+      } satisfies BrowserLiveViewEvent,
+    ],
+    [
       "picture-in-picture move",
       decodeBrowserPictureInPictureEvent,
       { type: "bounds-changed", bounds } satisfies BrowserPictureInPictureEvent,
@@ -190,6 +218,7 @@ describe("browser decoders", () => {
       },
     ],
     ["browser tab with a text error count", decodeBrowserTab, { ...tab, diagnosticErrorCount: "2" }],
+    ["browser tab with an icon on another site", decodeBrowserTab, { ...tab, icon: "https://example.test/icon.png" }],
     ["browser tab with a text canGoBack", decodeBrowserTab, { ...tab, canGoBack: "true" }],
     ["browser tab with a numeric canGoForward", decodeBrowserTab, { ...tab, canGoForward: 1 }],
     [
@@ -238,6 +267,13 @@ describe("browser decoders", () => {
       { type: "dialog", tabId: "tab-1", dialog: { id: "dialog-1", type: "alert" } },
     ],
     ["live view dialog event without a dialog", decodeBrowserLiveViewEvent, { type: "dialog", tabId: "tab-1" }],
+    ["live view files in no state", decodeBrowserLiveViewEvent, { type: "files", tabId: "tab-1" }],
+    [
+      "live view files that failed without a message",
+      decodeBrowserLiveViewEvent,
+      { type: "files", tabId: "tab-1", state: "failed" },
+    ],
+    ["live view menu without a list of items", decodeBrowserLiveViewEvent, { type: "contextMenu", tabId: "tab-1" }],
     ["picture-in-picture move without bounds", decodeBrowserPictureInPictureEvent, { type: "bounds-changed" }],
     ["picture-in-picture event of an unknown type", decodeBrowserPictureInPictureEvent, { type: "grow" }],
     [

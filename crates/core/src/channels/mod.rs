@@ -335,6 +335,8 @@ pub struct Context {
     emit_main: Option<Emit>,
     teardown: Teardown,
     shared: Arc<Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>>,
+    /// The runtime of the core: a shared service can be made by a thread that has none ([`Context::enter_runtime`]).
+    runtime: Option<tokio::runtime::Handle>,
 }
 
 impl Context {
@@ -372,6 +374,7 @@ impl Context {
             emit_main: renderer.main_window,
             teardown,
             shared: Arc::default(),
+            runtime: tokio::runtime::Handle::try_current().ok(),
         }
     }
 
@@ -408,6 +411,12 @@ impl Context {
         app_cipher(&self.user_data, unavailable_message)
     }
 
+    /// Makes the core's runtime the current one until the guard drops: for code that starts tasks and can run on a
+    /// thread of its own, which has no runtime (`tokio::spawn` panics there).
+    pub fn enter_runtime(&self) -> Option<tokio::runtime::EnterGuard<'_>> {
+        self.runtime.as_ref().map(tokio::runtime::Handle::enter)
+    }
+
     /// One instance per app of a service that several groups share (one `Connectors` for the five connector groups,
     /// one agent host for `agent` and `backgroundProcesses`): the first call makes it with `make`, every later call,
     /// from any group, gets the same `Arc`. Keyed by the type `T`, so use your own service type.
@@ -417,7 +426,9 @@ impl Context {
         let value = match found {
             Some(value) => value,
             None => {
-                // Made outside the lock: `make` may ask for another shared service.
+                // Made outside the lock: `make` may ask for another shared service. It may start tasks, also when a
+                // thread without a runtime asks first.
+                let _runtime = tokio::runtime::Handle::try_current().is_err().then(|| self.enter_runtime());
                 let made: Arc<dyn Any + Send + Sync> = Arc::new(make(self));
                 Arc::clone(self.shared.lock().unwrap_or_else(PoisonError::into_inner).entry(key).or_insert(made))
             }

@@ -23,6 +23,7 @@ import {
   Dialog,
   Download,
   Field,
+  focusFirstField,
   Heading,
   IconButton,
   Input,
@@ -436,7 +437,13 @@ export function CustomProviderDialog(props: CustomProviderDialogProps) {
     <Dialog.Root open={props.open} onOpenChange={(open) => !open && props.onCancel()}>
       <Dialog.Portal>
         <Dialog.Overlay class="custom-provider-backdrop">
-          <Dialog.Content as="section" class={dialogClass()} aria-busy={busy() ? "true" : undefined} ref={setMount}>
+          <Dialog.Content
+            as="section"
+            class={dialogClass()}
+            aria-busy={busy() ? "true" : undefined}
+            ref={setMount}
+            onOpenAutoFocus={focusFirstField}
+          >
             <Dialog.Title class="sr-only">
               {props.providerIdLocked ? t("customProvider.form.editTitle") : t("customProvider.form.title")}
             </Dialog.Title>

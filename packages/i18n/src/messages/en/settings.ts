@@ -291,7 +291,7 @@ export const messages = defineMessages("settings", {
   "settings.agentDock.display.title": "Display",
   "settings.agentDock.display.description":
     "If that display is not connected, the dock goes to the display of the CodeBot window.",
-  "settings.agentDock.display.window": "With the CodeBot window",
+  "settings.agentDock.display.window": "Same as CodeBot",
   "settings.agentDock.display.primary": "Main display",
   "settings.agentDock.display.all": "All displays",
   "settings.agentDock.display.unnamed": "Display {number}",
@@ -484,6 +484,7 @@ export const messages = defineMessages("settings", {
   "settings.profile.share.copied": "Image copied",
   "settings.profile.share.copyFailed": "Could not copy the image.",
   "settings.profile.share.createFailed": "Could not make the image.",
+  "settings.profile.share.saveFailed": "Could not save the image.",
   "settings.profile.share.fileName": "codebot-activity.png",
   "settings.profile.share.caption": "My last six months with CodeBot",
   "settings.profile.activity.title": "Activity on this computer",
@@ -607,6 +608,10 @@ export const messages = defineMessages("settings", {
   "settings.voice.language.parakeetUnifiedEnglishOnly":
     "Parakeet Unified recognizes English only. To set a language, use Whisper, Cohere or ElevenLabs.",
   "settings.voice.language.automatic": "Automatic",
+  "settings.voice.microphone.title": "Microphone",
+  "settings.voice.microphone.description": "CodeBot records your voice with this microphone on this computer.",
+  "settings.voice.microphone.system": "System default",
+  "settings.voice.microphone.disconnected": "{name} (not connected)",
   "settings.voice.pause.title": "Pause before sending",
   "settings.voice.pause.description":
     "In a voice conversation, CodeBot sends your words when you stop speaking for this long. Choose a longer pause if you speak slowly or stop to think. Codex live voice finds the end itself.",
@@ -742,7 +747,7 @@ export const messages = defineMessages("settings", {
   "settings.transfer.new.title": "Import into this server",
   "settings.transfer.new.text": "Add the agents and server settings from a file.",
   "settings.transfer.notMovedSecrets":
-    "API keys, sign-ins, connectors, and app preferences are not moved. Set them up again on the new server.",
+    "API keys, sign-ins, connectors, and app preferences are not moved. Set them up again on the new server. Projects, tables, the CRM, Library folders, live pages, and boards stay on the old server.",
   "settings.transfer.back": "Back",
   "settings.transfer.loading": "Reading your agents…",
   "settings.transfer.summary.label": "What the file contains",
@@ -771,7 +776,7 @@ export const messages = defineMessages("settings", {
   "settings.transfer.part.preferencesDescription":
     "Name, logo, time zone, personality, agent defaults, model choices, memory and skill settings, and the notification levels and pins of each person.",
   "settings.transfer.export.settingsDescription":
-    "MCP servers, custom model providers, sidebar sections, routine flows, and shared skills.",
+    "MCP servers, custom model providers, sidebar sections, workflows, routine flows, and shared skills.",
   "settings.transfer.export.historyDescription":
     "The chats, side threads, and channel messages, with the files of the chat messages. The file can be large.",
   "settings.transfer.export.chooseAgents": "Choose agents ({selected} of {total})",
@@ -808,7 +813,7 @@ export const messages = defineMessages("settings", {
   "settings.transfer.import.nameExists": "Name already used",
   "settings.transfer.import.settings": "Import server settings",
   "settings.transfer.import.settingsAndPreferences":
-    "Adds the MCP servers, custom model providers, sidebar sections, and shared skills that this server does not have.",
+    "Adds the MCP servers, custom model providers, sidebar sections, workflows, and shared skills that this server does not have.",
   "settings.transfer.import.preferences": "Import server preferences",
   "settings.transfer.import.preferencesDescription":
     "Replaces the name, logo, and preferences of this server, and the notification levels and pins of each person, with the ones in the file.",

@@ -203,6 +203,12 @@ pub fn is_provider_account_pool(value: &Value) -> bool {
     pool.get("leftOut").and_then(Value::as_array).is_some_and(|left| {
         left.len() <= MAX_PROVIDER_ACCOUNTS && left.iter().all(is_provider_account_id)
     }) && (pool.get("inUse") == Some(&Value::Null) || account_id(pool.get("inUse")))
+        && ["order", "payPerUse"].into_iter().all(|key| {
+            optional(pool.get(key), |ids| {
+                ids.as_array().is_some_and(|ids| ids.len() <= MAX_PROVIDER_ACCOUNTS && ids.iter().all(is_provider_account_id))
+            })
+        })
+        && optional(pool.get("ask"), Value::is_boolean)
 }
 
 /// `isProviderModelSource`.
@@ -244,6 +250,7 @@ fn is_agent_provider_status(value: &Value) -> bool {
                 .is_some_and(|accounts| accounts.len() <= MAX_PROVIDER_ACCOUNTS && accounts.iter().all(is_provider_account_status))
         })
         && optional(row.get("accountPool"), is_provider_account_pool)
+        && optional(row.get("accountUse"), is_provider_account_use)
         && optional(row.get("liveVoiceAccount"), is_provider_account_id)
         && optional(row.get("modelSource"), is_provider_model_source)
 }
@@ -412,7 +419,12 @@ pub fn decode_host_provider_account_pools(value: &Value) -> Decoded {
     let mut pools = Vec::new();
     for row in rows {
         let row = row.as_object().ok_or_else(invalid)?;
-        let pool = json!({ "leftOut": row.get("leftOut"), "inUse": row.get("inUse") });
+        let mut pool = json!({ "leftOut": row.get("leftOut"), "inUse": row.get("inUse") });
+        for key in ["order", "ask", "payPerUse"] {
+            if let Some(value) = row.get(key) {
+                pool[key] = value.clone();
+            }
+        }
         if !row.contains_key("inUse") || !is_provider_account_pool(&pool) {
             return Err(invalid());
         }
@@ -421,6 +433,40 @@ pub fn decode_host_provider_account_pools(value: &Value) -> Decoded {
         }
     }
     Ok(Value::Array(pools))
+}
+
+pub fn decode_host_provider_account_uses(value: &Value) -> Decoded {
+    let invalid = || "Invalid accounts in use.".to_owned();
+    let rows = record(Some(value)).and_then(|list| list.get("uses")).and_then(Value::as_array).ok_or_else(invalid)?;
+    let mut uses = Vec::new();
+    for row in rows {
+        let mut used = row.as_object().ok_or_else(invalid)?.clone();
+        let provider = used.shift_remove("provider");
+        let used = Value::Object(used);
+        if !is_provider_account_use(&used) {
+            return Err(invalid());
+        }
+        if let Some(provider) = provider.filter(|provider| provider.as_str().is_some_and(is_agent_provider)) {
+            uses.push(json!({ "provider": provider, "use": used }));
+        }
+    }
+    Ok(Value::Array(uses))
+}
+
+pub fn is_provider_account_use(value: &Value) -> bool {
+    let ids = |key: &str| value.get(key).and_then(Value::as_array).is_some_and(|ids| ids.iter().all(is_provider_account_id));
+    value.get("inUse").is_some_and(|id| id.is_null() || is_provider_account_id(id))
+        && value.get("waiting").and_then(Value::as_array).is_some_and(|ids| ids.iter().all(Value::is_string))
+        && value.get("blocked").and_then(Value::as_array).is_some_and(|rows| {
+            rows.iter().all(|row| {
+                row.get("accountId").is_some_and(is_provider_account_id)
+                    && matches!(row.get("reason").and_then(Value::as_str), Some("limit" | "signed-out" | "not-ready"))
+                    && row.get("resetsAt").is_some_and(|at| at.is_null() || at.is_number())
+            })
+        })
+        && ids("paid")
+        && value.get("moved").is_some_and(Value::is_u64)
+        && value.get("fixed").is_some_and(Value::is_u64)
 }
 
 /// `withHostProviderAccountModels(accounts, models)`.

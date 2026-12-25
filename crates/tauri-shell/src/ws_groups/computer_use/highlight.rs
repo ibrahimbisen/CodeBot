@@ -26,7 +26,7 @@ use tokio::sync::oneshot;
 
 /// `IPC_ENDPOINTS.computerUse.highlightPlacement`.
 pub const PLACEMENT_EVENT: &str = "computer-use:highlight-placement";
-const LABEL_PREFIX: &str = "computer-use-highlight-";
+pub(super) const LABEL_PREFIX: &str = "computer-use-highlight-";
 const DEFAULT_POLL: Duration = Duration::from_millis(33);
 const SEARCH_POLL: Duration = Duration::from_millis(250);
 const IDLE_OVERLAY: Duration = Duration::from_secs(60);
@@ -340,7 +340,9 @@ async fn read(app: &AppHandle, previous: Option<Value>) -> Result<Value, String>
         app.try_state::<Arc<crate::core::Core>>().map(|core| Arc::clone(&core)).ok_or("The core is not ready.")?;
     let covering: Vec<u64> = covering_window_ids(app).await.into_iter().collect();
     let params = json!({ "previous": previous, "ownCoveringWindowIds": covering });
-    core.request(codebot_core::channels::computer_use::HIGHLIGHT_READ, params).await.map_err(|e| e.message)
+    let read = core.request(codebot_core::channels::computer_use::HIGHLIGHT_READ, params).await.map_err(|e| e.message)?;
+    crate::features::power::hold_display(read.get("holdDisplay") == Some(&Value::Bool(true)));
+    Ok(read)
 }
 
 fn point(value: &Value) -> Option<Point> {
@@ -381,11 +383,11 @@ fn displays(app: &AppHandle) -> Vec<Display> {
         .collect()
 }
 
-/// The windows of this app that can cover the agent's window: not the highlight, and not the Team WebRTC page, whose
+/// The windows of this app that can cover the agent's window: not the highlight, and not a Team WebRTC page, whose
 /// window is on the screen but transparent.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn can_cover(label: &str) -> bool {
-    !label.starts_with(LABEL_PREFIX) && label != crate::team_webrtc::LABEL
+    !label.starts_with(LABEL_PREFIX) && !crate::team_webrtc::is_page(label)
 }
 
 /// `computerUseCoveringWindowIds()`: the window numbers of this app's visible windows (not the overlays); macOS only
@@ -415,13 +417,16 @@ async fn covering_window_ids(app: &AppHandle) -> HashSet<u64> {
     }
 }
 
+pub(super) fn page() -> String {
+    format!("index.html?mode={}&surface=computer-use-highlight", shell::render_mode())
+}
+
 /// `createComputerUseHighlightWindow(bounds)` with `loadComputerUseHighlightRenderer`'s page; the receiver ends when
 /// the page has loaded (dropped when the window goes first).
 fn create_window(app: &AppHandle, label: &str, bounds: Rect) -> Result<(WebviewWindow, oneshot::Receiver<()>), String> {
     let (sender, receiver) = oneshot::channel::<()>();
     let sender = Mutex::new(Some(sender));
-    let page = format!("index.html?mode={}&surface=computer-use-highlight", shell::render_mode());
-    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page().into()))
         .title("CodeBot")
         .visible(false)
         .transparent(true)
@@ -450,6 +455,7 @@ fn create_window(app: &AppHandle, label: &str, bounds: Rect) -> Result<(WebviewW
     let builder = crate::web_data::apply(app, builder);
     let builder = crate::features::app_window_builder(builder);
     let window = builder.build().map_err(|e| e.to_string())?;
+    crate::test_render::order_in(&window);
     crate::features::navigation::guard(&window);
     let _ = window.set_ignore_cursor_events(true);
     #[cfg(target_os = "macos")]
@@ -528,7 +534,8 @@ mod tests {
     #[test]
     fn a_window_that_the_user_cannot_see_covers_nothing() {
         assert!(can_cover(shell::MAIN_LABEL) && can_cover("chat-1"));
-        assert!(!can_cover(crate::team_webrtc::LABEL) && !can_cover("computer-use-highlight-1"));
+        assert!(!can_cover(crate::team_webrtc::LABEL) && !can_cover("team-webrtc-1"));
+        assert!(!can_cover("computer-use-highlight-1"));
     }
 
     #[test]

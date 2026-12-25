@@ -30,6 +30,7 @@ import {
 import { sourceText } from "@codebot/i18n/source";
 import { spentUsageWindow } from "@codebot/team-client/plan-limits";
 import { Button, CopyButton, Input, toast, X } from "@codebot/ui";
+import { paidOutsidePool } from "@codebot/ui/components/provider-accounts";
 import { AwaitingReplies } from "@codebot/ui/features/conversation/AwaitingReplies";
 import { ComposerAddMenu } from "@codebot/ui/features/conversation/ComposerAddMenu";
 import { ComposerAttachmentRow } from "@codebot/ui/features/conversation/ComposerAttachmentRow";
@@ -63,7 +64,7 @@ import { appPort } from "../../app-port";
 import { reportErrorBanner, reportNotification } from "../../error-reports";
 import { currentShortcut, shortcutLabel } from "../../keyboard-shortcut-preference";
 import { deviceSendShortcut, sendShortcutAriaKey, sendShortcutHintKey } from "../../send-shortcut-preference";
-import { readableAgentError } from "../agents/agent-error-text";
+import { isCloudFilesError, readableAgentError } from "../agents/agent-error-text";
 import { folderAccessError, folderPrivacyPane } from "../agents/folder-access";
 import { customProviderRestartMessage } from "../custom-providers/custom-provider-restart";
 import { devServersPort, loadProjectScripts, projectScriptsOf } from "../dev-servers/dev-servers-store";
@@ -139,7 +140,8 @@ export function ConversationComposer() {
     presentedQueueDeliveries,
     previewAttachment,
     openExternalMessageUrl,
-    sendCardMessage,
+    sendMessageAgain,
+    takeBackRewindDraft,
     props,
     quoteRequest,
     openQuote,
@@ -237,15 +239,18 @@ export function ConversationComposer() {
     return agentId && !channel ? { agentId, serverId: props.server?.id ?? LOCAL_SERVER_ID } : undefined;
   });
   const terminalTarget = useConversationTerminal();
-  const scriptsFolder = () => (devServersPort() ? (terminalTarget()?.cwd ?? null) : null);
-  const [editingScripts, setEditingScripts] = createSignal<string | null>(null);
+  const scriptsTarget = () => {
+    const target = devServersPort() ? terminalTarget() : null;
+    return target?.cwd ? { scope: target.scope, folder: target.cwd } : null;
+  };
+  const [editingScripts, setEditingScripts] = createSignal<{ scope: string; folder: string } | null>(null);
   const runScriptsCommand = (text: string): boolean => {
-    const folder = scriptsFolder();
-    if (!folder || editingDeliveryId() || currentDraft().attachments.length > 0 || !isScriptsCommand(text))
+    const target = scriptsTarget();
+    if (!target || editingDeliveryId() || currentDraft().attachments.length > 0 || !isScriptsCommand(text))
       return false;
     updateCurrentDraft({ text: "" });
-    void loadProjectScripts(folder).then(
-      () => setEditingScripts(folder),
+    void loadProjectScripts(target.folder).then(
+      () => setEditingScripts(target),
       (error) => {
         updateCurrentDraft({ text });
         refuseCommand(errorMessage(error, t("panel.devServers.failed")));
@@ -256,7 +261,7 @@ export function ConversationComposer() {
   const slashCommands = createMemo(() => {
     const listed = slash.commands();
     if (listed === undefined) return listed;
-    const commands = scriptsFolder()
+    const commands = scriptsTarget()
       ? withScriptsCommand(listed, scriptsCommandEntry({ description: t("slash.scripts.description") }))
       : listed;
     const withGoal = agentGoal.available()
@@ -542,20 +547,21 @@ export function ConversationComposer() {
   const lastOwnMessage = () => {
     for (let index = props.messages.length - 1; index >= 0; index -= 1) {
       const message = props.messages[index];
-      if (message?.author === "you" && !message.actionMarker && message.body.trim()) return message.body;
+      if (message?.author === "you" && !message.actionMarker && (message.body.trim() || message.attachments?.length))
+        return message;
     }
     return null;
   };
   const folderAccessAction = () => {
     const error = currentChatError();
     const kind = folderAccessError(error);
-    if (!error || !kind) return undefined;
+    if (!error || !(kind || isCloudFilesError(error))) return undefined;
     const local = (props.server?.id ?? LOCAL_SERVER_ID) === LOCAL_SERVER_ID;
     const privacy = kind === "blocked" && local && props.platform === "darwin";
     const retry = () => {
-      const body = lastOwnMessage();
+      const message = lastOwnMessage();
       dismissCurrentChatErrors();
-      if (body) void sendCardMessage(body);
+      if (message) void sendMessageAgain(message);
       else setComposerFocusRequest((current) => current + 1);
     };
     return (
@@ -576,7 +582,40 @@ export function ConversationComposer() {
       </>
     );
   };
+  const goBackAction = () => {
+    const rewind = props.rewind;
+    const message = channel ? null : rewind?.failedMessage();
+    if (!rewind || !message) return undefined;
+    return (
+      <Button variant="outline" size="sm" type="button" onClick={() => rewind.ask(message)}>
+        {t("composer.rewind.goBack")}
+      </Button>
+    );
+  };
   const errorBannerAction = () => {
+    const action = errorRemedyAction();
+    const goBack = goBackAction();
+    if (!action) return goBack;
+    return (
+      <>
+        {action}
+        {goBack}
+      </>
+    );
+  };
+  const [undoingRewind, setUndoingRewind] = createSignal(false);
+  const undoRewind = async () => {
+    setUndoingRewind(true);
+    try {
+      await props.rewind?.runUndo();
+      takeBackRewindDraft();
+    } catch (error) {
+      toast.error(errorMessage(error, t("error.backend.chatRewindUndoEnded")));
+    } finally {
+      setUndoingRewind(false);
+    }
+  };
+  const errorRemedyAction = () => {
     const folderAction = folderAccessAction();
     if (folderAction) return folderAction;
     const updateKey = updateOpenCodeKey();
@@ -733,6 +772,10 @@ export function ConversationComposer() {
     const email = status?.accounts?.find((account) => account.id === agentAccountId())?.email ?? status?.email;
     return JSON.stringify([props.agent?.provider, agentAccountId(), email]);
   };
+  const keyNotInPool = () => {
+    const status = props.agentStatus.providers?.find((provider) => provider.id === props.agent?.provider);
+    return paidOutsidePool(status?.accountPool).length > 0;
+  };
   const usageNotice = () => {
     const spent = usageExhausted();
     return spent &&
@@ -838,10 +881,11 @@ export function ConversationComposer() {
     >
       <ComposerBody />
       <Show when={editingScripts()} keyed>
-        {(folder) => (
+        {(target) => (
           <ProjectScriptsDialog
-            folder={folder}
-            scripts={projectScriptsOf(folder)}
+            scope={target.scope}
+            folder={target.folder}
+            scripts={projectScriptsOf(target.folder)}
             onClose={() => setEditingScripts(null)}
           />
         )}
@@ -970,7 +1014,9 @@ export function ConversationComposer() {
           <ComposerStackCard when={providerWaitNotice()}>
             {(notice) => <ComposerNotice title={notice().title} body={notice().body} />}
           </ComposerStackCard>
-          <MemberWorkNotice server={props.server} />
+          <Show when={!props.runtime}>
+            <MemberWorkNotice server={props.server} />
+          </Show>
           <ConversationBrowserTabNotice />
           <ComposerStackCard when={textOnlyCustomModel()}>
             {(shown) => (
@@ -1005,6 +1051,26 @@ export function ConversationComposer() {
                     onClick={() => void cancelQueuedMessageEdit()}
                   >
                     {t("composer.queueEdit.cancel")}
+                  </Button>
+                }
+              />
+            )}
+          </ComposerStackCard>
+          <ComposerStackCard when={channel ? null : props.rewind?.undo()}>
+            {(undo) => (
+              <ComposerNotice
+                tone="info"
+                body={t("composer.rewind.undoBody", { count: undo().messageCount })}
+                action={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    loading={undoingRewind()}
+                    loadingLabel={t("composer.rewind.undoPending")}
+                    onClick={() => void undoRewind()}
+                  >
+                    {t("composer.rewind.undo")}
                   </Button>
                 }
               />
@@ -1089,6 +1155,7 @@ export function ConversationComposer() {
                 provider={spent().provider}
                 resetsAt={spent().resetsAt}
                 onCredits={spent().onCredits}
+                keyNotInPool={keyNotInPool()}
                 onDismiss={() => {
                   const account = usageNoticeAccount();
                   const chat = currentChatConversationKey() ?? "";
@@ -1192,9 +1259,11 @@ export function ConversationComposer() {
                   ? props.agentsConnecting
                     ? t("common.connecting")
                     : props.runtime
-                      ? props.server?.state === "online"
-                        ? t("composer.placeholder.hostSetup")
-                        : t("composer.placeholder.connectHost")
+                      ? props.server?.state !== "online"
+                        ? t("composer.placeholder.connectHost")
+                        : props.loaded
+                          ? t("composer.placeholder.hostSetup")
+                          : messageLabel()
                       : t("composer.placeholder.cliSetup")
                   : replyTarget()
                     ? t("composer.placeholder.reply")

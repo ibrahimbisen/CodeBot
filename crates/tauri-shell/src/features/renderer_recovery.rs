@@ -419,9 +419,9 @@ pub fn gone(app: &AppHandle, label: &str, reason: Reason) {
         super::start_recovery::renderer_gone(app, reason.name());
         return;
     }
-    if label == crate::team_webrtc::LABEL {
+    if crate::team_webrtc::is_page(label) {
         tracing::warn!(window = label, reason = reason.name(), "The page of the host connection stopped. It starts again.");
-        crate::team_webrtc::page_gone(app);
+        crate::team_webrtc::page_gone(app, label);
         return;
     }
     if !recovers(label) {

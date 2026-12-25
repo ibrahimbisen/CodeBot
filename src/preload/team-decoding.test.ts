@@ -38,6 +38,7 @@ import {
   decodeScopedDirectTyping,
   decodeScopedTeamPresence,
   decodeServer,
+  decodeServerListProblem,
   decodeServers,
   decodeTeamInvites,
   decodeTeamMember,
@@ -244,10 +245,31 @@ describe("team decoders", () => {
     ["server without a connection issue", decodeServer, { ...remoteServer, compatibility: null, issue: null }],
     ["server on this computer", decodeServer, { ...remoteServer, thisComputer: true }],
     ["server with a key change time", decodeServer, { ...remoteServer, keyChangedAt: 1_700_000_000_000 }],
+    [
+      "server with new answers and a question",
+      decodeServer,
+      {
+        ...remoteServer,
+        attention: {
+          chats: [
+            { kind: "agent", id: "agent-1", name: "Ada", waiting: true, avatarSeed: "seed", avatarHue: null },
+            { kind: "channel", id: "channel-1", name: "Team", waiting: false },
+          ],
+          working: true,
+        },
+      } satisfies ServerSummary,
+    ],
     ["invite preview", decodeInvitePreview, invitePreview],
     ["invite link", decodeInviteUrl, "codebot://join/invite-1"],
     ["pending invite", decodePendingInvite, "codebot://join/invite-1"],
     ["missing pending invite", decodePendingInvite, null],
+    ["no server list problem", decodeServerListProblem, null],
+    [
+      "server list with a good copy",
+      decodeServerListProblem,
+      { kind: "restored", file: "/data/servers.json.corrupt-1" },
+    ],
+    ["server list that is gone", decodeServerListProblem, { kind: "restored", file: null }],
     [
       "server presence",
       decodeScopedTeamPresence,
@@ -326,6 +348,7 @@ describe("team decoders", () => {
     ["invite preview for an owner", decodeInvitePreview, { ...invitePreview, role: "owner" }],
     ["invite link that is not text", decodeInviteUrl, 1],
     ["pending invite that is not text", decodePendingInvite, undefined],
+    ["server list problem of an unknown kind", decodeServerListProblem, { kind: "gone", file: null }],
     ["server presence without a server", decodeScopedTeamPresence, { snapshot: presence }],
     ["direct thread without a last message", decodeDirectThreads, [{ threadId: "thread-1" }]],
     ["direct conversation with a malformed read state", decodeDirectConversation, { ...conversation, readState: {} }],

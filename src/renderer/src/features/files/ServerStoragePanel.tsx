@@ -2,6 +2,7 @@ import { LOCAL_SERVER_ID, type RemovableRuntimes, type TeamMemberSummary } from 
 import { MachineResources } from "@codebot/ui/features/files/MachineResources";
 import { StorageOverview } from "@codebot/ui/features/files/StorageOverview";
 import { BackgroundProcessesSection } from "@codebot/ui/features/settings/BackgroundProcessesSection";
+import type { SettingsCrumb } from "@codebot/ui/features/settings/SettingsDialogShell";
 import { createEffect, createSignal, Show } from "solid-js";
 import { type FilesPort, filesPort } from "./files-port";
 import { createMachineResources } from "./machine-resources";
@@ -21,6 +22,7 @@ export interface ServerStorageOptions {
 export function ServerStoragePanel(
   props: ServerStorageOptions & {
     serverId: string;
+    onDetailChange?: ((detail: SettingsCrumb | null) => void) | undefined;
   },
 ) {
   const calls = () => props.calls ?? filesPort();
@@ -90,6 +92,7 @@ export function ServerStoragePanel(
       files={usage()?.files ?? []}
       canManage={props.canManage}
       onRescan={() => void storage.refresh(true)}
+      onDetailChange={props.onDetailChange}
       onOpenAgent={props.onOpenAgent}
       onOpenConversation={(conversationId) => {
         const agentId = usage()?.conversations.find((chat) => chat.id === conversationId)?.agentId;

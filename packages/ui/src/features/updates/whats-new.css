@@ -30,6 +30,7 @@
 
 .whats-new-logo {
   --app-logo-background: var(--codebot-surface-light);
+  --app-logo-eye: var(--codebot-text-on-light);
   width: 56px;
   height: 56px;
   margin-block-end: var(--codebot-space-3);
@@ -256,16 +257,20 @@
   width: 320px;
 }
 
-.help-menu .help-menu-news {
+.ui-action-menu.help-menu .help-menu-news[role="menuitem"] {
+  height: auto;
+  align-items: flex-start;
   gap: var(--codebot-space-3);
 }
 
 .help-menu-news-headline {
+  display: -webkit-box;
   min-width: 0;
   flex: 1 1 auto;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
 }
 
 .help-menu-news .ui-menu-trailing {

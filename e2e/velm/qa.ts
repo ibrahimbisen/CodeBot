@@ -89,6 +89,7 @@ export interface Preferences {
   snapToGrid: boolean | null;
   alignObjects: boolean | null;
   linkPreviews: boolean | null;
+  wheelZooms: boolean | null;
   revision: string | null;
 }
 
@@ -102,6 +103,7 @@ export function preferencesOf(json: string): Preferences {
     snapToGrid: flagOf(parsed?.snap_to_grid),
     alignObjects: flagOf(parsed?.align_objects),
     linkPreviews: flagOf(parsed?.link_previews),
+    wheelZooms: flagOf(parsed?.wheel_zooms),
     revision: typeof parsed?.revision === "string" ? parsed.revision : null,
   };
 }

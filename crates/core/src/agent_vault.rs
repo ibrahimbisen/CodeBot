@@ -5,16 +5,18 @@
 //!
 //! Sources and the prefix of their login ids, as the TS router has them: 1Password (none), Bitwarden `bitwarden:`,
 //! Proton Pass `proton:` and the CodeBot Vault `codebot:`.
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use codebot_agent_host::AgentHost;
-use codebot_agent_host::attention::vault::AgentVault;
+use codebot_agent_host::attention::vault::{AgentVault, VaultKey};
+use codebot_agent_host::engine_routes::thread_ports::set_option_source;
 use codebot_agent_host::member_rules::MemberRules as _;
 use codebot_catalog::password::{VaultAutofill, VaultWebsite, website_matches_origin};
 use codebot_connectors::Connectors;
-use codebot_connectors::vault::service::{VaultStatus, card_brand};
+use codebot_connectors::vault::service::{AgentApiKey, VaultStatus, card_brand};
 use codebot_connectors::vault::store::StoredLogin;
 use codebot_connectors::vault::totp::{parse_two_step_key, two_step_code};
 use codebot_runtime::attention_approvals::registry::PortError;
@@ -39,12 +41,35 @@ const WRITE_WAIT: Duration = Duration::from_secs(30);
 type LoginsCache = Mutex<HashMap<(&'static str, String), (Instant, Option<Vec<Value>>)>>;
 
 /// Gives the agent host the Vault and the password managers of the app.
-pub fn connect(host: &AgentHost, context: &Context) {
+pub fn connect(host: &Arc<AgentHost>, context: &Context) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         tracing::warn!("The Vault is not given to the agents: no runtime.");
         return;
     };
-    host.attention().set_vault(Some(Arc::new(open(context, runtime))));
+    let vault = Arc::new(open(context, runtime));
+    let managers = Arc::clone(&vault);
+    set_option_source(host, "passwordVaultConnected", Arc::new(move |_| json!(managers.password_connected())));
+    let items = Arc::clone(&vault);
+    set_option_source(host, "vaultItems", Arc::new(move |args| {
+        vault_items(items.as_ref(), args.first().and_then(Value::as_str).unwrap_or_default())
+    }));
+    host.attention().set_vault(Some(Arc::clone(&vault) as Arc<dyn AgentVault>));
+    let weak = Arc::downgrade(host);
+    vault.connectors.vault().set_change_hook(Arc::new(move || {
+        if let Some(host) = weak.upgrade() {
+            codebot_agent_host::tools::api_keys::sync_vault_later(&host);
+        }
+    }));
+}
+
+fn vault_items(vault: &dyn AgentVault, agent_id: &str) -> Value {
+    let items = vault.list_for_agent(agent_id).unwrap_or_default();
+    let has = |kind: &str| items[kind].as_array().is_some_and(|list| !list.is_empty());
+    json!({ "available": vault.ready(), "cards": has("cards"), "contacts": has("contacts") })
+}
+
+fn vault_key(key: AgentApiKey) -> VaultKey {
+    VaultKey { name: key.name, value: key.value, own: key.own }
 }
 
 fn open(context: &Context, runtime: tokio::runtime::Handle) -> AppVault {
@@ -106,6 +131,14 @@ fn with_prefix(prefix: &str, logins: Vec<Value>) -> Vec<Value> {
 impl AppVault {
     fn own_only(&self, agent_id: Option<&str>) -> bool {
         agent_id.is_some_and(|agent| self.connectors.vault().own_items_only(agent))
+    }
+
+    fn full_login_id<'a>(&self, login_id: &'a str) -> Cow<'a, str> {
+        let vault = self.connectors.vault();
+        let known = !login_id.contains(':')
+            && vault.status() == VaultStatus::Ready
+            && vault.record().logins.iter().any(|login| login.id == login_id);
+        if known { Cow::Owned(format!("{VAULT}{login_id}")) } else { Cow::Borrowed(login_id) }
     }
 
     /// Runs the future on the app's runtime and waits for it here (the registry ports are not async).
@@ -303,6 +336,8 @@ impl AgentVault for AppVault {
     fn secret_for(&self, login_id: &str, origin: &str, kind: &str, agent_id: Option<&str>) -> Result<Option<String>, PortError> {
         let failed = |message: String| PortError { message, plain: true, sources: None, logins: None };
         let own_only = self.own_only(agent_id);
+        let login_id = self.full_login_id(login_id);
+        let login_id = login_id.as_ref();
         if own_only && !login_id.starts_with(VAULT) {
             return Ok(None);
         }
@@ -359,6 +394,20 @@ impl AgentVault for AppVault {
         self.write(async move { vault.agent_save_api_key(api_key, id, name, only).await })
     }
 
+    fn api_keys(&self, agent_id: &str) -> Vec<VaultKey> {
+        self.connectors.vault().agent_api_keys(agent_id).into_iter().map(vault_key).collect()
+    }
+
+    fn shared_api_keys(&self) -> Vec<VaultKey> {
+        self.connectors.vault().shared_api_keys().into_iter().map(vault_key).collect()
+    }
+
+    fn remove_api_key(&self, agent_id: &str, name: &str) -> Result<bool, PortError> {
+        let vault = Arc::clone(self.connectors.vault());
+        let (agent_id, name) = (agent_id.to_string(), name.to_string());
+        self.write(async move { vault.agent_remove_api_key(agent_id, name).await })
+    }
+
     fn add_entered(&self, item: &Value, agent: &Value) -> Result<Value, PortError> {
         let (id, name) = agent_of(agent);
         let vault = Arc::clone(self.connectors.vault());
@@ -370,6 +419,34 @@ impl AgentVault for AppVault {
         let vault = Arc::clone(self.connectors.vault());
         let (id, agent_id) = (id.to_string(), agent_id.to_string());
         self.write(async move { vault.agent_delete(id, agent_id).await })
+    }
+
+    fn card_secret(&self, card_id: &str, agent_id: &str) -> Option<Value> {
+        let vault = self.connectors.vault();
+        if vault.status() != VaultStatus::Ready {
+            return None;
+        }
+        let own_only = self.own_only(Some(agent_id));
+        let record = vault.record();
+        let card = record.cards.iter().find(|card| card.id == card_id && allows(&card.agents, Some(agent_id), own_only))?;
+        Some(json!({
+            "number": card.number,
+            "securityCode": card.security_code,
+            "expMonth": card.exp_month as u32,
+            "expYear": card.exp_year as u32,
+            "nameOnCard": card.name_on_card,
+        }))
+    }
+
+    fn card_fill_approved(&self, card_id: &str, page: &str, frames: &[String]) -> bool {
+        let vault = self.connectors.vault();
+        if vault.status() != VaultStatus::Ready {
+            return false;
+        }
+        let record = vault.record();
+        let sites = record.cards.iter().find(|card| card.id == card_id).and_then(|card| card.fill_sites.as_ref());
+        let site = sites.and_then(|sites| sites.iter().find(|site| site.page == page));
+        site.is_some_and(|site| frames.iter().all(|frame| site.frames.contains(frame)))
     }
 
     fn approve_card_fill(&self, card_id: &str, page: &str, frames: &[String]) -> Result<(), PortError> {

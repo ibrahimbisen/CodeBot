@@ -14,8 +14,8 @@ use codebot_team::js::{stringify, utf16_len};
 use serde_json::{Map, Value, json};
 
 use super::agent_view::{AgentView, is_peer_hidden_provider, require_admin};
-use super::{RouteAnswer, RouteRequest, js_slice};
-use crate::texts::{is_fixed_source_text, text};
+use super::{RouteAnswer, RouteRequest, js_slice, service_error};
+use crate::texts::text;
 
 pub const WORKFLOWS: &str = "workflows-v1";
 pub const GITHUB: &str = "workflows-github-v1";
@@ -28,6 +28,8 @@ pub const MEDIA_ACCOUNT: &str = "workflows-media-service-account-v1";
 pub const STEP_SETTINGS: &str = "workflows-step-settings-v1";
 pub const PAUSE: &str = "workflows-pause-v1";
 pub const PORTABLE: &str = "workflows-portable-v1";
+/// The messages of a chat platform as a start of a workflow: it also needs the places of the routine results.
+pub const CHATS: &str = "workflows-chats-v1";
 pub const FOLDERS: &str = "workflow-folders-v1";
 /// Graph features a peer may use once the host has workflows (no routes of their own).
 const CHANNELS: &str = "workflows-channels-v1";
@@ -95,19 +97,14 @@ pub enum WorkflowFailure {
 }
 
 impl WorkflowFailure {
-    /// `runWorkflowEffect` (a store error: 404 when missing, else 400), then the catch of `#handle` (500 with a
-    /// fixed source text, else `error.team.requestFailed`).
+    /// `runWorkflowEffect` (a store error: 404 when missing, else 400), then the catch of `#handle` (a [`service_error`]).
     pub fn into_http(self) -> HttpError {
         match self {
             Self::Input(message) => HttpError::new(400, message),
             Self::Failed { message, reference } => match reference.as_deref() {
                 Some("code/missing") => HttpError::new(404, message),
                 Some("code/refused") => HttpError::new(400, message),
-                _ if is_fixed_source_text(&message) => HttpError::new(500, message),
-                _ => {
-                    tracing::error!(error = %message, "Team API request failed:");
-                    HttpError::new(500, text("error.team.requestFailed"))
-                }
+                _ => service_error(500, message),
             },
         }
     }
@@ -130,14 +127,17 @@ pub trait TeamWorkflows: Send + Sync {
     async fn workflow_of(&self, run_id: Option<&str>, step_id: Option<&str>) -> Result<Option<Value>, WorkflowFailure>;
     /// `workflows.github` is set.
     fn has_github(&self) -> bool;
+    /// `workflows.files` is set: the file of a workflow can go to another computer.
+    fn has_files(&self) -> bool {
+        false
+    }
     /// `workflows.files.source(detail)`; `None` without `workflows.files`.
     async fn export_source(&self, detail: &Value) -> Option<Result<Value, WorkflowFailure>>;
 }
 
 /// The capabilities `#servedCapabilities` gives with `options.workflows` (and `options.workflowFolders`, which the
 /// Rust workflows always have).
-pub fn capabilities(workflows: &dyn TeamWorkflows, has_files: bool) -> Vec<&'static str> {
-    // `workflows-chats-v1` also needs `options.admin.routineResults`, not served here.
+pub fn capabilities(workflows: &dyn TeamWorkflows) -> Vec<&'static str> {
     let mut served = vec![
         WORKFLOWS,
         FOLDERS,
@@ -159,7 +159,7 @@ pub fn capabilities(workflows: &dyn TeamWorkflows, has_files: bool) -> Vec<&'sta
     if workflows.has_github() {
         served.push(GITHUB);
     }
-    if has_files {
+    if workflows.has_files() {
         served.push(PORTABLE);
     }
     served
@@ -435,7 +435,6 @@ pub async fn route_workflows(
     request: &RouteRequest<'_>,
     workflows: Option<&Arc<dyn TeamWorkflows>>,
     view: &AgentView,
-    has_files: bool,
 ) -> Result<Option<RouteAnswer>, HttpError> {
     let path = request.path;
     let on = |routes: &[&str]| routes.contains(&path);
@@ -466,7 +465,7 @@ pub async fn route_workflows(
         (account, MEDIA_ACCOUNT, true),
         (settings, STEP_SETTINGS, true),
         (pause, PAUSE, true),
-        (portable, PORTABLE, has_files),
+        (portable, PORTABLE, workflows.has_files()),
     ];
     for (asked, capability, present) in gates {
         if asked && (!present || !request.has(capability)) {

@@ -47,6 +47,8 @@ export const messages = defineMessages("composer", {
   "composer.usageLimit.creditsResets":
     "You used all of your {provider} plan limit. Your agents use your credits until it resets {reset}.",
   "composer.usageLimit.creditsTitle": "Using credits",
+  "composer.usageLimit.keyNotInPool":
+    "The API key is not in the account pool, because each request costs money. You can add it in the provider settings.",
   "composer.usageLimit.resets": "You used all of your {provider} limit. It resets {reset}.",
   "composer.usageLimit.selectModel": "You used all of your {provider} limit. Select a different model to continue.",
   "composer.usageLimit.title": "Usage limit reached",
@@ -87,6 +89,11 @@ export const messages = defineMessages("composer", {
   "composer.voice.start": "Create prompt with voice",
   "composer.voice.blocked": "Microphone access is blocked. Allow CodeBot to use the microphone in system settings.",
   "composer.voice.noMicrophone": "No microphone is available.",
+  "composer.voice.microphone.unnamed": "the microphone",
+  "composer.voice.microphone.silent": "CodeBot hears nothing from {name}",
+  "composer.voice.microphone.silentHelp": "A laptop microphone is off while the lid is closed.",
+  "composer.voice.microphone.choose": "Choose microphone",
+  "composer.voice.microphone.nothingHeard": "CodeBot heard nothing from {name}. No text was added.",
   "composer.voice.startFailed": "CodeBot could not start voice recording.",
   "composer.voice.microphoneUnavailable":
     "CodeBot could not open the microphone. Close other apps that use it, make sure that it is connected and allowed in system settings, then try again.",
@@ -138,6 +145,21 @@ export const messages = defineMessages("composer", {
   "composer.error.saveEditLocally": "Could not save this edit on this computer.",
   "composer.error.editEnded": "The queue edit has ended.",
   "composer.error.attachFailed": "The file could not be attached. Try again.",
+  "composer.error.retryFilesGone":
+    "CodeBot did not send the message again, because these files are no longer available: {names}. Attach them again in a new message.",
+  "composer.error.rewindFilesGone":
+    "These files are not in the message box, because they are no longer available or there are too many: {names}.",
+  "composer.rewind.undoBody": {
+    one: "You went back in this chat. {count} message is no longer part of it.",
+    other: "You went back in this chat. {count} messages are no longer part of it.",
+  },
+  "composer.rewind.undo": "Undo",
+  "composer.rewind.undoPending": "Undoing…",
+  "composer.rewind.goBack": "Go back to before this message",
+  "composer.error.pasteEmpty": "The clipboard has no text, picture or file that you can paste here.",
+  "composer.error.textCut": "A message can have {limit} characters. The text after that was removed.",
+  "composer.error.pasteFiles": "You cannot paste files here.",
+  "composer.error.pasteWhileSending": "The message is being sent. Paste the files again in a moment.",
   "composer.error.keepAttachments": "Could not keep these attachments with the edit.",
   "composer.error.attachmentLimit": "You can attach at most {limit} files.",
   "composer.error.queuedUnavailable": "This queued message is no longer available.",

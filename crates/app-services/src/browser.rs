@@ -28,6 +28,23 @@ pub struct AgentSecretPrepared {
     pub with_code: bool,
 }
 
+pub struct AgentCard {
+    pub number: String,
+    pub security_code: String,
+    pub exp_month: u32,
+    pub exp_year: u32,
+    pub name_on_card: String,
+}
+
+#[async_trait]
+pub trait AgentCards: Send + Sync {
+    fn card(&self, card_id: &str) -> Option<AgentCard>;
+    fn approved(&self, card_id: &str, page: &str, frames: &[String]) -> bool;
+    async fn approve(&self, card_id: &str, page: &str, frames: &[String]) -> Result<bool, ServiceError>;
+}
+
+pub type SiteMemories = Arc<dyn Fn(&str) -> Vec<Value> + Send + Sync>;
+
 /// One browser tool call of an agent.
 #[derive(Clone)]
 pub struct AgentBrowserCall {
@@ -42,6 +59,8 @@ pub struct AgentBrowserCall {
     /// `params.ownerAgentId`.
     pub owner_agent_id: Option<String>,
     pub parse_step: StepParser,
+    pub cards: Option<Arc<dyn AgentCards>>,
+    pub site_memories: Option<SiteMemories>,
 }
 
 #[async_trait]
@@ -66,13 +85,24 @@ pub trait AgentBrowser: Send + Sync {
         false
     }
 
+    fn tagged_tab(&self, tab_id: &str, agent_id: &str, thread_id: Option<&str>) -> Option<(String, String)> {
+        None
+    }
+
+    fn unshare_thread(&self, thread_id: &str) {}
+
     /// `beginTakeover(tabId)`: the person takes the tab. An error is the text for the agent.
     fn begin_takeover(&self, tab_id: &str) -> Result<(), String> {
         Err("The browser tab is not available.".to_string())
     }
 
-    /// `endTakeover(tabId)`.
-    fn end_takeover(&self, tab_id: &str) {}
+    /// `endTakeover(tabId, completed)`: `completed` is false when the person did not say that the work in the tab is done.
+    fn end_takeover(&self, tab_id: &str, completed: bool) {}
+
+    /// `takeoverSignInArrived(tabId)`: a sign-in came into the tab in this takeover (`None` without a browser).
+    fn takeover_sign_in_arrived(&self, tab_id: &str) -> Option<bool> {
+        None
+    }
 
     /// `userControlTabFor(params)`: the tab of this call that the person controls now.
     fn user_control_tab_for(&self, tool: &str, args: &Value, thread_id: &str, owner_agent_id: Option<&str>) -> Option<String> {
@@ -100,6 +130,11 @@ pub trait AgentBrowser: Send + Sync {
     /// `close(tabId)`: closes one tab. A tab that is not there is not an error.
     async fn close_tab(&self, tab_id: &str) -> Result<(), ServiceError> {
         Err(ServiceError::not_ready())
+    }
+
+    /// `clearAgentSession(agentId)`: the cookies, sign-ins and site data of the agent's own browser profile go.
+    async fn clear_agent_session(&self, agent_id: &str) -> Result<(), ServiceError> {
+        Ok(())
     }
 }
 

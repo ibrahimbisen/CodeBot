@@ -1749,7 +1749,7 @@ async fn the_agent_of_the_chat_owner_is_told_about_the_agent_of_a_guest_on_anoth
             let channel = channels.channel("trip")?;
             let task = channels.tasks("trip")?.remove(0);
             let assignment = json!({ "id": "a", "taskId": task["id"], "agentId": "max", "taskRevision": task["revision"] });
-            codebot_agent_host::channels::packet::build(&host, &channel, &task, &assignment, &json!({ "id": "max", "provider": "codex" })).map(|packet| packet.text)
+            codebot_agent_host::channels::packet::build(&host, &channel, &task, &assignment, &json!({ "id": "max", "provider": "codex" }), 100_000, None).map(|packet| packet.text)
         })
         .await
         .unwrap()

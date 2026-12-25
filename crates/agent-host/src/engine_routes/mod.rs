@@ -143,8 +143,8 @@ fn thread_config(host: &Arc<AgentHost>) -> AgentResult<Value> {
 }
 
 /// Gives the engines their construction values once, before the first request of these routes: the thread lifecycle
-/// config, then the drain scheduler with its `threads.*` ports on the thread lifecycle (`nativeThreads`). A failure is
-/// tried again at the next request.
+/// config, then the drain scheduler with its `threads.*` ports on the thread lifecycle (`nativeThreads`) and each lane
+/// on its own (`ownLanes`). A failure is tried again at the next request.
 pub(crate) async fn start_engines(host: &Arc<AgentHost>) -> AgentResult<()> {
     host.engine_routes()
         .started
@@ -153,7 +153,7 @@ pub(crate) async fn start_engines(host: &Arc<AgentHost>) -> AgentResult<()> {
             let reply = host.engine_call("runtime:threads.init", config).await.map_err(|error| AgentError::new(error.message))?;
             reply_result(host, "threads", "init", &reply)?;
             let reply = host
-                .engine_call("runtime:drain.init", json!({ "nativeThreads": true }))
+                .engine_call("runtime:drain.init", json!({ "nativeThreads": true, "ownLanes": true }))
                 .await
                 .map_err(|error| AgentError::new(error.message))?;
             reply_result(host, "drain", "init", &reply)?;
@@ -223,10 +223,9 @@ mod tests {
     /// The ports with no answer yet, by owner (the gap table of `agent-host.md`). A port that gets an answer leaves the
     /// list; a new port with no answer fails the test.
     const KNOWN_GAPS: &[&str] = &[
-        // RT-WIRE3: client members and the handoff steps.
+        // Left out on purpose: the history of Claude gives each turn as completed, so an answer that a crash cut off
+        // would look finished.
         "boot client.readHistory",
-        "threads client.sessionMcpServerName",
-        "threads handoffToolSteps.readCapturedSteps",
     ];
 
     /// A host with an empty data folder of its own in the temp folder (no user data).

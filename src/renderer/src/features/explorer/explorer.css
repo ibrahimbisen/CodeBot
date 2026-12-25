@@ -940,6 +940,19 @@
   width: min(600px, 100%);
 }
 
+.git-actions-dialog .custom-provider-actions {
+  flex-flow: row wrap;
+  justify-content: flex-end;
+}
+
+.git-actions-dialog .custom-provider-actions > .ui-button-variant-default {
+  width: auto;
+}
+
+.git-actions-dialog .custom-provider-actions > .ui-button-variant-ghost {
+  margin-inline-end: auto;
+}
+
 .git-actions-form {
   display: flex;
   flex-direction: column;

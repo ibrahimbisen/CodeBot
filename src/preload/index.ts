@@ -148,6 +148,7 @@ import {
   decodeAccountUsageFromMain,
   decodeAgent,
   decodeAgentAnalyticsFromMain,
+  decodeAgentCheckerList,
   decodeAgentGoal,
   decodeAgentHostSettingsFromMain,
   decodeAgentModels,
@@ -157,6 +158,8 @@ import {
   decodeAgentStatusFromMain,
   decodeAgents,
   decodeAutomationRunCommand,
+  decodeChatRewindState,
+  decodeChatRewindUndo,
   decodeDuplicateAgentResultFromMain,
   decodeGitTextDraft,
   decodeHiddenAgentsFromMain,
@@ -252,6 +255,7 @@ import {
   decodePendingAgentTemplate,
   decodePendingListing,
   decodePendingMarketplaceListing,
+  decodeProcessMemory,
   decodeProviderDetectionSettings,
   decodeRemoteDesktopSetupFromMain,
   decodeRemoteDesktopTestFromMain,
@@ -279,6 +283,7 @@ import {
   decodeWorkflowNotificationOpenedEvent,
 } from "./app-decoding";
 import { decodeAppUpdateFeed } from "./app-update-decoding";
+import { attachmentBytes, importRefusal, type NamedFile } from "./attachment-limits";
 import { decodeBackgroundProcesses } from "./background-process-decoding";
 import {
   decodeBrowserBounds,
@@ -481,6 +486,7 @@ import {
   decodeScopedDirectTyping,
   decodeScopedTeamPresence,
   decodeServer,
+  decodeServerListProblem,
   decodeServers,
   decodeTeamInvites,
   decodeTeamMember,
@@ -636,11 +642,6 @@ function emitAttachmentImport(event: AttachmentImportEvent): void {
 
 const attachmentImportFiles = new Map<string, { serverId: string; files: NamedFile[] }>();
 
-interface NamedFile {
-  file: File;
-  name: string;
-}
-
 listen(IPC_ENDPOINTS.attachmentImports.importProgress, (value) => {
   const progress = decodeAttachmentImportProgress(value);
   if (attachmentImportFiles.has(progress.requestId)) emitAttachmentImport({ type: "progress", ...progress });
@@ -688,6 +689,8 @@ async function runAttachmentImport(
     files: retryable ? named.map(({ file, name }) => ({ name, size: file.size })) : [],
   });
   try {
+    const refusal = importRefusal(named);
+    if (refusal) throw new Error(refusal);
     const input: ImportAttachmentsInput = { paths: [], data: [], requestId };
     for (const { file, name } of named) {
       const path = await grantedPathForFile(file);
@@ -696,7 +699,7 @@ async function runAttachmentImport(
         input.data.push({
           name,
           mimeType: file.type,
-          bytes: new Uint8Array(await file.arrayBuffer()),
+          bytes: await attachmentBytes(file),
         });
       }
     }
@@ -829,6 +832,9 @@ const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   sendMessage: decodeReceipt,
   setMessageReaction: decodeVoid,
   deleteConversationMessage: decodeVoid,
+  readChatRewind: decodeChatRewindState,
+  rewindChat: decodeChatRewindUndo,
+  undoChatRewind: decodeVoid,
   withdrawFeedback: decodeWithdrawFeedbackResult,
   listQueue: decodeQueue,
   listActiveQueues: decodeActiveQueues,
@@ -854,6 +860,9 @@ const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   acknowledgeFailedTurn: decodeVoid,
   cancelQueuedMessage: decodeVoid,
   steerQueuedMessage: decodeVoid,
+  listCheckers: decodeAgentCheckerList,
+  startChecker: decodeAgentCheckerList,
+  controlChecker: decodeAgentCheckerList,
   getGoal: decodeAgentGoal,
   setGoal: decodeAgentGoal,
   updateGoal: decodeAgentGoal,
@@ -878,6 +887,8 @@ const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   scopedEvent: decodeScopedAgentEvent,
 });
 
+const SHELL_PROCESS_MEMORY_CHANNEL = "shell:process-memory";
+
 const agentFoldersGroup = bridgeGroup(IPC_ENDPOINTS.agentFolders, {
   listAgentFolders: decodeAgentFolderListFromMain,
   chooseAgentFolder: decodeAgentFolderChangeFromMain,
@@ -892,6 +903,7 @@ const agentFoldersGroup = bridgeGroup(IPC_ENDPOINTS.agentFolders, {
 
 const serversGroup = bridgeGroup(IPC_ENDPOINTS.servers, {
   list: decodeServers,
+  listProblem: decodeServerListProblem,
   select: decodeServers,
   reorder: decodeServers,
   setMuted: decodeServers,
@@ -1006,6 +1018,7 @@ const codebotApi: CodeBotDesktopApi = {
     renameProviderAccount: decodeAgentStatusFromMain,
     removeProviderAccount: decodeAgentStatusFromMain,
     setProviderAccountPool: decodeAgentStatusFromMain,
+    useProviderAccount: decodeAgentStatusFromMain,
     setLiveVoiceAccount: decodeAgentStatusFromMain,
     signOutProvider: decodeAgentStatusFromMain,
     providerUsageResets: decodeProviderUsageResetsFromMain,
@@ -1028,7 +1041,10 @@ const codebotApi: CodeBotDesktopApi = {
       request: decodeHiddenReloadRequest,
       answer: decodeVoid,
     }),
-    memoryMb: async () => Math.round((await process.getProcessMemoryInfo()).private / 1024),
+    memoryMb: async () => {
+      const memory = decodeProcessMemory(await ipcRenderer.invoke(SHELL_PROCESS_MEMORY_CHANNEL));
+      return Math.round(memory.private / 1024);
+    },
   },
   agentDock: bridgeGroup(IPC_ENDPOINTS.agentDock, {
     publishPresentation: decodeVoid,
@@ -1444,6 +1460,7 @@ const codebotApi: CodeBotDesktopApi = {
     renameAccount: decodeVoid,
     removeAccount: decodeVoid,
     setAccountPool: decodeVoid,
+    useAccount: decodeVoid,
     setLiveVoiceAccount: decodeVoid,
     hostDefaultProvider: decodeHostDefaultProviderFromMain,
     setHostDefaultProvider: decodeHostDefaultProviderFromMain,
@@ -2019,6 +2036,7 @@ const codebotApi: CodeBotDesktopApi = {
   terminal: bridgeGroup(IPC_ENDPOINTS.terminal, {
     open: decodeTerminalSession,
     write: decodeVoid,
+    shown: decodeVoid,
     resize: decodeVoid,
     kill: decodeVoid,
     reset: decodeVoid,

@@ -15,6 +15,7 @@ import {
   Volume2,
   VolumeX,
 } from "@codebot/ui";
+import { writeClipboardQuietly } from "@codebot/ui/clipboard";
 import { AgentAvatar } from "@codebot/ui/features/agents/AgentAvatar";
 import { useText } from "@codebot/ui/text";
 import { type JSX, Portal } from "@solidjs/web";
@@ -95,6 +96,12 @@ const viewerLockPartSchema = z.object({
   type: z.literal("viewer-lock-part"),
   sessionId: z.string().min(1),
   message: z.string().max(300).optional(),
+});
+const viewerCopiedSchema = z.object({
+  source: z.literal("codebot-moonlight"),
+  type: z.literal("viewer-copied"),
+  sessionId: z.string().min(1),
+  text: z.string().min(1).max(4_000_000),
 });
 const viewerInputSchema = z.object({
   source: z.literal("codebot-moonlight"),
@@ -346,6 +353,15 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     sendSoundState();
   };
 
+  const keepViewerCopy = async (text: string, session: RemoteDesktopSession) => {
+    if (props.viewOnly || document.activeElement !== viewerFrame) return;
+    if (!(await writeClipboardQuietly(text))) return;
+    viewerFrame?.contentWindow?.postMessage(
+      { source: "codebot-remote-desktop", type: "copy-written", text },
+      viewerTargetOrigin(session.viewerUrl),
+    );
+  };
+
   const receiveViewerState = (event: MessageEvent) => {
     const session = props.session;
     if (!session || event.source !== viewerFrame?.contentWindow || event.origin !== new URL(session.viewerUrl).origin) {
@@ -372,6 +388,11 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     const lockPart = viewerLockPartSchema.safeParse(event.data);
     if (lockPart.success) {
       if (lockPart.data.sessionId === session.id) setLockPartNotice(lockPart.data.message ?? null);
+      return;
+    }
+    const copied = viewerCopiedSchema.safeParse(event.data);
+    if (copied.success) {
+      if (copied.data.sessionId === session.id) void keepViewerCopy(copied.data.text, session);
       return;
     }
     const input = viewerInputSchema.safeParse(event.data);
@@ -549,7 +570,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                     >
                       <SlidersHorizontal size={14} aria-hidden="true" />
                     </DropdownMenu.Trigger>
-                    <DropdownMenu.Portal mount={workspaceElement ?? props.mount}>
+                    <DropdownMenu.Portal mount={workspaceElement ?? props.mount ?? document.body}>
                       <DropdownMenu.Content aria-label={t("remoteDesktop.stream.button")}>
                         <RemoteStreamMenuItems
                           settings={settings()}
@@ -659,7 +680,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                 tabindex={props.viewOnly ? -1 : undefined}
                 src={source()}
                 sandbox="allow-scripts allow-forms allow-same-origin allow-pointer-lock"
-                allow="fullscreen; keyboard-map"
+                allow="fullscreen; keyboard-map; clipboard-write"
                 onLoad={() => setViewerState("connecting")}
                 onError={() => {
                   setViewerState("error");
@@ -747,7 +768,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                     <strong>{t("remoteDesktop.openFailed")}</strong>
                     <span>
                       {errorMessage(
-                        viewerError() ?? props.connectionError ?? props.session?.message,
+                        props.connectionError ?? viewerError() ?? props.session?.message,
                         t("remoteDesktop.controlFailed"),
                       )}
                     </span>

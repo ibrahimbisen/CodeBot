@@ -328,7 +328,7 @@ impl HermesImportService {
                 let input = json!({
                     "name": profile.name,
                     "description": description,
-                    "avatarSeed": format!("hermes-{}-{}", profile.key, uuid::Uuid::new_v4()),
+                    "avatarSeed": avatar_seed(&profile.key),
                     "avatarHue": null,
                 });
                 agents.create_agent_profile(input).await.map_err(service_error)?
@@ -479,7 +479,7 @@ impl HermesImportService {
                 "error.import.memoriesSkipped",
                 &[
                     ("name", &profile.name),
-                    ("skipped", &(fresh.len() - fitting.len()).to_string()),
+                    ("count", &(fresh.len() - fitting.len()).to_string()),
                     ("limit", &AGENT_MEMORY_TEXT.to_string()),
                 ],
             ));
@@ -529,9 +529,23 @@ impl HermesImportService {
     }
 }
 
+fn avatar_seed(key: &str) -> String {
+    format!("hermes-{}-{}", key.replace('_', "-"), uuid::Uuid::new_v4())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_key_with_an_underscore_gives_a_valid_seed() {
+        for key in ["writer_bot", "coder", &"a_".repeat(32)] {
+            let seed = avatar_seed(key);
+            assert!(seed.len() <= 128, "{seed}");
+            assert!(seed.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b':' || c == b'-'), "{seed}");
+        }
+        assert!(avatar_seed("writer_bot").starts_with("hermes-writer-bot-"));
+    }
 
     #[test]
     fn a_long_persona_is_cut_at_a_paragraph() {

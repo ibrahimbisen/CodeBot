@@ -145,7 +145,7 @@ export function ProjectColumn(props: { project: ProjectSummary }) {
           />
           <SlidingTabs.Root
             class="project-tools-tabs"
-            value={shownTool()}
+            value={shownTool() ?? "files"}
             onChange={(value) => {
               const next = toolKinds().find((kind) => kind === value);
               if (next) setTool(next);
@@ -390,7 +390,12 @@ function ChatRow(props: { chat: ProjectChat; top: number }) {
             aria-label={t("project.chat.renameLabel")}
             value={title()}
             onValueChange={setTitle}
-            ref={(element: HTMLInputElement) => queueMicrotask(() => element.select())}
+            ref={(element: HTMLInputElement) =>
+              queueMicrotask(() => {
+                element.focus({ preventScroll: true });
+                element.select();
+              })
+            }
             onKeyDown={(event: KeyboardEvent) => {
               if (event.key === "Enter") {
                 event.preventDefault();

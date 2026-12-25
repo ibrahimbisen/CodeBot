@@ -168,6 +168,7 @@
 }
 .usage-activity-frame {
   position: relative;
+  container-type: inline-size;
 }
 .usage-activity-scroll {
   overflow-x: auto;
@@ -176,6 +177,12 @@
   scrollbar-width: thin;
 }
 .usage-activity-grid {
+  --usage-activity-cell: clamp(
+    9px,
+    round(down, calc((100cqi - 36px) / var(--usage-activity-weeks) - var(--usage-activity-gap)), 0.5px),
+    12px
+  );
+
   display: grid;
   grid-template-columns: max-content repeat(var(--usage-activity-weeks), var(--usage-activity-cell));
   grid-template-rows: var(--codebot-leading-sm) repeat(7, var(--usage-activity-cell));

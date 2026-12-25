@@ -14,6 +14,7 @@ export const messages = defineMessages("status.agent", {
   "status.agent.planStopDetail": "Plan mode turns off, and the agent waits for your next message.",
   "status.agent.claudeWriteOutside":
     "Write {path}, outside the agent's workspace, the shared folder and the temporary folders.",
+  "status.agent.earlierHelperResult": "A helper from before you went back is done. This is its result:",
   "status.agent.contextCleared": "Context cleared. A new chat starts here.",
   "status.agent.instructionsChanged": "Updated its instructions",
   "status.agent.modelSwitchedForLimit": "Usage limit reached. Switched to {model}.",
@@ -39,6 +40,9 @@ export const messages = defineMessages("status.agent", {
   "status.agent.channelRoutineUpdated": "{agent} changed the routine {routine}. {person} asked for it.",
   "status.agent.channelRoutineDeleted": "{agent} deleted the routine {routine}. {person} asked for it.",
   "status.agent.channelTaskCancelled": "{agent} cancelled the task “{task}” and its subtasks. {person} asked for it.",
+  "status.agent.commandStart": "The command runs in the background until you stop it.",
+  "status.agent.commandStartWithoutLimits":
+    "The command runs in the background until you stop it. This computer has no sandbox for commands, so the folder limits of this agent do not stop it.",
   "status.agent.screenCaptureScreen": "Capture the main screen and send the image to the agent's model.",
   "status.agent.screenCaptureChannel":
     "The image shows in the channel {channel}, and each member of this server who reads the channel can see it.",
@@ -174,6 +178,7 @@ export const messages = defineMessages("status.agent", {
   "status.agent.compactionContinues":
     "The connection stopped while the agent compacted its context. The agent continues.",
   "status.agent.providerExitContinues": "The agent stopped before it finished its answer. The agent continues.",
+  "status.agent.closedDuringTurn": "CodeBot closed before the agent finished. Send a message to continue.",
   "status.agent.branchTitle": "Branched chat",
   "status.agent.importedChatTitle": "Imported chat",
   "status.agent.takeoverLateCompleted":

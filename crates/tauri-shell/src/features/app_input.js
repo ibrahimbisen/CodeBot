@@ -8,6 +8,24 @@
     if (!internals) return;
     Promise.resolve(internals.invoke("ipc_invoke", { channel: "shell:app-input", args: [value] })).catch(() => undefined);
   };
+  // Linux: a Wayland desktop without GNOME tells no idle time, so the shell counts the input in its own windows.
+  if (__CODEBOT_REPORTS_INPUT__) {
+    let reportedAt = 0;
+    let pointer = "";
+    const report = (event) => {
+      if (!trusted(event)) return;
+      // A page that scrolls under a still pointer also gets moves.
+      if (event.type === "pointermove") {
+        const at = `${event.screenX},${event.screenY}`;
+        if (at === pointer) return;
+        pointer = at;
+      }
+      if (Date.now() - reportedAt < 5000) return;
+      reportedAt = Date.now();
+      send({ kind: "input" });
+    };
+    for (const type of ["keydown", "pointerdown", "pointermove", "wheel"]) window.addEventListener(type, report, true);
+  }
   const inputOf = (event) => ({
     type: event.type === "keydown" ? "keyDown" : "keyUp",
     key: event.key ?? "",
@@ -105,6 +123,13 @@
       selectAll(input);
       return;
     }
+    // macOS: the terminal has its own selection, and ⌘A does not come back to the Edit menu from here.
+    const terminal = document.activeElement?.closest?.(".terminal-host");
+    if (mac && terminal && input.meta && !input.control && isSelectAllShortcut(input)) {
+      take(event);
+      terminal.dispatchEvent(new CustomEvent("codebot-terminal-command", { detail: "selectAll" }));
+      return;
+    }
     const item = menuItemShortcut(event);
     if (item)
       setTimeout(() => {
@@ -113,6 +138,22 @@
   };
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("keyup", onKey, true);
+  // macOS: the key monitor of the app gives ⌘Z to the page first, and WebKit does not give it on to the menu. So a
+  // text field undoes here, after the page had its chance.
+  const undoCommand = (event) => {
+    if (!mac || !trusted(event) || !event.metaKey || event.ctrlKey || event.altKey) return null;
+    const key = event.key.toLowerCase();
+    const letter = /^[a-z]$/.test(key) ? key : String(event.code).replace(/^Key/, "").toLowerCase();
+    if (letter === "z") return event.shiftKey ? "redo" : "undo";
+    return letter === "y" && !event.shiftKey ? "redo" : null;
+  };
+  window.addEventListener("keydown", (event) => {
+    const command = undoCommand(event);
+    const active = document.activeElement;
+    if (!command || event.defaultPrevented || !editableOf(active) || ownsKeys(active)) return;
+    event.preventDefault();
+    document.execCommand(command);
+  });
   window.addEventListener("blur", () => {
     inspectElementModifierPressed = false;
   });
@@ -236,19 +277,43 @@
     if (!menu || menu.event !== event || menu.pagePrevented) return;
     showLater(menu);
   });
+  const pngUrl = (source, width, height) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext("2d")?.drawImage(source, 0, 0, width, height);
+    return canvas.toDataURL("image/png");
+  };
+  const readableImage = async (image) => {
+    try {
+      const response = await fetch(image.currentSrc);
+      return response.ok ? await createImageBitmap(await response.blob()) : null;
+    } catch {
+      return null;
+    }
+  };
   Object.defineProperty(window, "__codebotCopyContextImage", {
-    value() {
+    async value() {
       const image = contextImage;
       if (!image || !image.complete || image.naturalWidth === 0) return;
+      const { naturalWidth: width, naturalHeight: height } = image;
+      const file = await readableImage(image);
+      let data = null;
       try {
-        const canvas = document.createElement("canvas");
-        canvas.width = image.naturalWidth;
-        canvas.height = image.naturalHeight;
-        canvas.getContext("2d")?.drawImage(image, 0, 0);
-        send({ kind: "context-image", data: canvas.toDataURL("image/png") });
-      } catch {
-        send({ kind: "context-image", data: null });
-      }
+        data = pngUrl(file ?? image, width, height);
+      } catch {}
+      send({ kind: "context-image", data });
+    },
+  });
+  let contextPage = null;
+  window.addEventListener("codebot-page-menu", (event) => {
+    contextPage = event.target;
+    const { items, link, image } = event.detail;
+    send({ kind: "context-menu", params: { pageItems: items, linkURL: link ?? "", imageURL: image ?? "" } });
+  });
+  Object.defineProperty(window, "__codebotPageSelectAll", {
+    value() {
+      contextPage?.dispatchEvent(new CustomEvent("codebot-page-select-all"));
     },
   });
   Object.defineProperty(window, "__codebotTerminalCommand", {
@@ -256,8 +321,11 @@
       contextTerminal?.dispatchEvent(new CustomEvent("codebot-terminal-command", { detail: String(command) }));
     },
   });
-  const ask = (kind) =>
-    Promise.resolve(window.__TAURI_INTERNALS__?.invoke("ipc_invoke", { channel: "shell:app-input", args: [{ kind }] }));
+  const ask = (kind, more) =>
+    Promise.resolve(
+      window.__TAURI_INTERNALS__?.invoke("ipc_invoke", { channel: "shell:app-input", args: [{ kind, ...more }] }),
+    );
+  Object.defineProperty(window, "__codebotWriteClipboard", { value: (text) => ask("write-text", { text: String(text) }) });
   // The paths of the files (or of a saved picture) on the clipboard: the page itself gets no path.
   Object.defineProperty(window, "__codebotClipboardFiles", { value: () => ask("clipboard-files") });
   Object.defineProperty(window, "__codebotTerminalPaste", { value: () => send({ kind: "terminal-paste" }) });

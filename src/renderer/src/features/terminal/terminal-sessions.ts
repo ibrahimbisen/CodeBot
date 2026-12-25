@@ -7,6 +7,7 @@ import { clipboardKey, connectClipboard } from "./terminal-clipboard";
 
 export const MAX_SPLIT_PANES = 4;
 const SCROLLBACK_LINES = 10_000;
+const SHOWN_STEP = 64 * 1024;
 const DIM = "\u001b[2m";
 const RESET = "\u001b[0m";
 
@@ -38,6 +39,7 @@ interface PaneRuntime {
   cwd: string | null;
   sessionId: string | null;
   input: string | null;
+  shown: number;
   term: Terminal;
   fit: FitAddon;
   host: HTMLDivElement;
@@ -91,11 +93,24 @@ function connect(): TerminalPort | null {
   return port;
 }
 
+// A program can write faster than the terminal shows: it waits until the page says how much is on the screen.
+function show(runtime: PaneRuntime, id: string, data: string): void {
+  runtime.term.write(data, () => {
+    runtime.shown += data.length;
+    if (runtime.shown < SHOWN_STEP) return;
+    const length = runtime.shown;
+    runtime.shown = 0;
+    void terminalPort()
+      ?.shown({ id, length })
+      .catch(() => undefined);
+  });
+}
+
 function receive(event: TerminalData): void {
   const key = paneOfSession.get(event.id);
   const runtime = key ? runtimes.get(key) : undefined;
   if (runtime) {
-    runtime.term.write(event.data);
+    show(runtime, event.id, event.data);
     return;
   }
   if (killedSessions.has(event.id)) return;
@@ -313,7 +328,7 @@ function createRuntime(scope: string, cwd: string | null, input: string | null):
   const host = document.createElement("div");
   host.className = "terminal-host";
   const disposers = [connectClipboard(term, host, platform)];
-  return { scope, cwd, sessionId: null, input, term, fit, host, opened: false, disposers };
+  return { scope, cwd, sessionId: null, input, shown: 0, term, fit, host, opened: false, disposers };
 }
 
 async function start(key: string, runtime: PaneRuntime): Promise<void> {
@@ -327,7 +342,7 @@ async function start(key: string, runtime: PaneRuntime): Promise<void> {
     }
     runtime.sessionId = session.id;
     paneOfSession.set(session.id, key);
-    for (const chunk of earlyOutput.get(session.id) ?? []) runtime.term.write(chunk);
+    for (const chunk of earlyOutput.get(session.id) ?? []) show(runtime, session.id, chunk);
     earlyOutput.delete(session.id);
     const exited = earlyExits.get(session.id);
     earlyExits.delete(session.id);

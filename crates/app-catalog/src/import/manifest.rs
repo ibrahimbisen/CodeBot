@@ -356,7 +356,7 @@ fn decode_memories(values: &[Value], owner: &str, warnings: &mut Vec<String>, li
             "error.import.memoriesSkipped",
             &[
                 ("name", owner),
-                ("skipped", &(values.len() - kept.len()).to_string()),
+                ("count", &(values.len() - kept.len()).to_string()),
                 ("limit", &limits::AGENT_MEMORY_TEXT.to_string()),
             ],
         ));

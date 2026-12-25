@@ -95,7 +95,7 @@ fn fetch_zip_limited(
     if let Some(parent) = part.parent() {
         fs::create_dir_all(parent)?;
     }
-    let resp = ureq::get(url).call()?;
+    let resp = ureq::get(url).config().tls_config(codebot_tls::for_ureq()).build().call()?;
     let total = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
     let mut reader = resp.into_body().into_reader();
     let mut file = fs::File::create(part)?;
@@ -818,6 +818,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn the_default_root_is_the_app_data_folder_of_each_system() {
         let e = |pairs: &'static [(&'static str, &'static str)]| {

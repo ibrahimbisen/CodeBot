@@ -227,23 +227,12 @@ fn execution_threads(host: &Arc<AgentHost>, _request: &mut PortRequest<'_>) -> P
     Ok(Value::Array(threads))
 }
 
-/// `#deliveryThreadId(deliveryId)`: the channel thread of the delivery's assignment, else its task thread, else its
-/// messaging lane.
+/// `#deliveryThreadId(deliveryId)`.
 fn delivery_thread_id(host: &Arc<AgentHost>, request: &mut PortRequest<'_>) -> PortResult {
-    let delivery_id = text_arg(request, 0).unwrap_or_default();
-    if let Some(assignment) = deps::channel_assignment_for_delivery(host, &delivery_id).map_err(failed)? {
-        let channel_id = assignment["channelId"].as_str().unwrap_or_default();
-        let agent_id = assignment["agentId"].as_str().unwrap_or_default();
-        let context = crate::channels::store::store(host).context(channel_id, agent_id).map_err(failed)?;
-        return Ok(json!(context.thread_id));
-    }
-    if let Some(thread_id) = tasks::thread_for_delivery(host, &delivery_id).map_err(failed)? {
-        return Ok(json!(thread_id));
-    }
-    Ok(json!(deps::lane_thread_for_delivery(host, &delivery_id).map_err(failed)?))
+    Ok(json!(deps::delivery_thread(host, &text_arg(request, 0).unwrap_or_default()).map_err(failed)?))
 }
 
-/// `this.messaging.deliverySettled(deliveryId, status)` (no lanes yet: nothing to settle).
+/// `this.messaging.deliverySettled(deliveryId, status)`.
 fn delivery_settled(host: &Arc<AgentHost>, request: &mut PortRequest<'_>) -> PortResult {
     let delivery_id = text_arg(request, 0).unwrap_or_default();
     let status = text_arg(request, 1).unwrap_or_default();
@@ -314,10 +303,18 @@ pub fn install(host: &Arc<AgentHost>) {
     let weak = Arc::downgrade(host);
     host.mailbox().set_task_open(Arc::new(move |task_id| weak.upgrade().is_some_and(|host| is_task_open(&host, task_id))));
     let weak = Arc::downgrade(host);
+    let runs = move |agent_id: &str, task_id: &str| weak.upgrade().is_some_and(|host| task_runs_in_provider(&host, agent_id, task_id));
+    host.mailbox().with(|mailbox| mailbox.use_task_runs_in_provider(Arc::new(runs)));
+    let weak = Arc::downgrade(host);
     host.mailbox()
         .queue_state()
         .set_channel_assignment(Arc::new(move |delivery_id| weak.upgrade().is_some_and(|host| has_channel_assignment(&host, delivery_id))));
     host.mailbox().sync_state().set_thread_requests_changed(Arc::new(thread_requests_changed));
+}
+
+/// `#taskRunsInProvider(agentId, taskId)`: the task works although it has no open delivery.
+fn task_runs_in_provider(host: &Arc<AgentHost>, agent_id: &str, task_id: &str) -> bool {
+    (tasks::reporting(host, task_id) || host.turns().runs_task(agent_id, task_id)) && is_task_open(host, task_id)
 }
 
 /// The mailbox hook `taskOpen: (taskId) => this.#tasks.threadId(taskId) !== null`.

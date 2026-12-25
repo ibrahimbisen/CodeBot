@@ -108,6 +108,10 @@
   gap: var(--codebot-space-2);
 }
 
+.gs-quick:has(> :nth-child(4):last-child) {
+  grid-template-columns: repeat(auto-fit, minmax(clamp(5.5rem, (23.5rem - 100%) * 999, 40%), 1fr));
+}
+
 .gs-quick-action {
   display: flex;
   min-height: 4rem;
@@ -383,6 +387,10 @@
   --gs-card: color-mix(in srgb, var(--codebot-text-primary) 6%, transparent);
   --gs-line: color-mix(in srgb, var(--codebot-text-primary) 9%, transparent);
 
+  margin: var(--codebot-space-2) var(--codebot-space-4) 0;
+}
+
+.group-people-body .gs-note {
   margin: var(--codebot-space-2) var(--codebot-space-4) 0;
 }
 

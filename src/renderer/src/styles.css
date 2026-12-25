@@ -33,6 +33,8 @@
 @import "@codebot/ui/features/sidebar/sidebar-tabs.css";
 @import "@codebot/ui/features/sidebar/sidebar-tooltips.css";
 @import "@codebot/ui/features/sidebar/sidebar-threads.css";
+@import "@codebot/ui/features/sidebar/sidebar-attention.css";
+@import "@codebot/ui/features/servers/server-attention.css";
 @import "@codebot/ui/features/agent-dock/agent-dock.css";
 @import "./features/agent-dock/agent-dock.css";
 @import "./features/account/account-update-island.css";

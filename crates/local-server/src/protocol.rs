@@ -8,12 +8,14 @@
 //! - `CODEBOT_LOCAL_SERVER_REQUEST marketplace {id, method, path, download, body?}` ([`format_marketplace_request`]).
 //!
 //! Desktop app to child (the control input: stdin, or descriptor 3 on Windows; JSON per line, [`parse_command`]):
-//! `publish` (with the machine token), `unpublish`, `members` (the account directory), `members-unavailable` and
-//! `marketplace` (the answer to one request, by id).
+//! `publish` (with the machine token and, not in the TypeScript app, the address of the page that the app lends for the
+//! connections: `pages`), `unpublish`, `members` (the account directory), `members-unavailable` and `marketplace` (the
+//! answer to one request, by id).
 //!
 //! JSON text is written as `JSON.stringify` writes it (`codebot_team::js::stringify`: key order, numbers, escapes) and
 //! read as `JSON.parse` reads it (`codebot_line_json`: a lone surrogate escape becomes U+FFFD).
 use codebot_team::js::{js_trim, stringify};
+use codebot_team_webrtc::relay::RelayAddress;
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
@@ -203,7 +205,7 @@ pub struct MarketplaceAnswer {
 /// One control line, after `localServerCommandSchema` and (for `members`) `decodeRemoteMembers`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    Publish { machine_token: String },
+    Publish { machine_token: String, pages: Option<RelayAddress> },
     Unpublish,
     /// The members as `decodeRemoteMembers` gives them (`RemoteMemberRecord[]`).
     Members(Vec<Value>),
@@ -240,7 +242,10 @@ pub fn parse_command(line: &str) -> Option<Command> {
     let object = value.as_object()?;
     match object.get("type")?.as_str()? {
         "publish" => match object.get("machineToken")? {
-            Value::String(token) => Some(Command::Publish { machine_token: token.clone() }),
+            Value::String(token) => {
+                let pages = object.get("pages").and_then(RelayAddress::from_value);
+                Some(Command::Publish { machine_token: token.clone(), pages })
+            }
             _ => None,
         },
         "unpublish" => Some(Command::Unpublish),
@@ -341,6 +346,19 @@ mod tests {
         assert!(
             text("app.ts").contains(&format!(r#""error.app.remoteIdentityUnavailable": "{TEXT_IDENTITY_UNAVAILABLE}","#))
         );
+    }
+
+    #[test]
+    fn the_publish_line_can_name_the_page_of_the_app() {
+        let pages = RelayAddress { port: 4555, secret: "s".into() };
+        let publish = |pages: Option<RelayAddress>| Some(Command::Publish { machine_token: "t".into(), pages });
+        let line = |pages: Value| format_command(&json!({ "type": "publish", "machineToken": "t", "pages": pages }));
+        assert_eq!(parse_command(line(pages.to_value()).trim_end()), publish(Some(pages.clone())));
+        assert_eq!(parse_command(r#"{"type":"publish","machineToken":"t"}"#), publish(None));
+        for bad in [json!(null), json!({}), json!({ "port": 70_000, "secret": "s" }), json!({ "port": 1, "secret": "" })] {
+            assert_eq!(parse_command(line(bad).trim_end()), publish(None));
+        }
+        assert_eq!(format!("{pages:?}"), "RelayAddress(4555)", "the secret is in no log");
     }
 
     #[test]

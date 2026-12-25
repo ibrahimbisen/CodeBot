@@ -12,15 +12,20 @@ use crate::texts::text;
 
 pub const PROVIDER_ACCOUNTS_CAPABILITY: &str = "provider-accounts-v1";
 pub const PROVIDER_ACCOUNT_POOL_CAPABILITY: &str = "provider-account-pool-v1";
+/// The pool routes also take and give the order of the accounts.
+pub const PROVIDER_ACCOUNT_ORDER_CAPABILITY: &str = "provider-account-order-v1";
 pub const PROVIDER_ACCOUNT_CODE_CAPABILITY: &str = "provider-account-code-v1";
 pub const PROVIDER_MANY_ACCOUNTS_CAPABILITY: &str = "provider-many-accounts-v1";
 pub const PROVIDER_ACCOUNT_MODELS_CAPABILITY: &str = "provider-account-models-v1";
 pub const PROVIDER_ACCOUNT_KEYS_CAPABILITY: &str = "provider-account-keys-v1";
 pub const LIVE_VOICE_ACCOUNT_CAPABILITY: &str = "live-voice-account-v1";
+pub const PROVIDER_ACCOUNT_USE_CAPABILITY: &str = "provider-account-use-v1";
 pub const PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY: &str = "provider-account-usage-details-v1";
-pub const CAPABILITIES: [&str; 7] = [
+pub const CAPABILITIES: [&str; 9] = [
+    PROVIDER_ACCOUNT_USE_CAPABILITY,
     PROVIDER_ACCOUNTS_CAPABILITY,
     PROVIDER_ACCOUNT_POOL_CAPABILITY,
+    PROVIDER_ACCOUNT_ORDER_CAPABILITY,
     PROVIDER_ACCOUNT_CODE_CAPABILITY,
     PROVIDER_MANY_ACCOUNTS_CAPABILITY,
     PROVIDER_ACCOUNT_MODELS_CAPABILITY,
@@ -52,6 +57,8 @@ const MODELS: &str = "/v1/admin/providers/accounts/models";
 const KEY_CONNECT: &str = "/v1/admin/providers/accounts/key/connect";
 const LIVE_VOICE: &str = "/v1/admin/providers/accounts/live-voice";
 const LIVE_VOICE_UPDATE: &str = "/v1/admin/providers/accounts/live-voice/update";
+const USE_LIST: &str = "/v1/admin/providers/accounts/use";
+const USE_UPDATE: &str = "/v1/admin/providers/accounts/use/update";
 const MODELS_LIMIT: usize = 1_000;
 const KEY_LIMIT: usize = 512;
 
@@ -67,12 +74,19 @@ pub trait TeamProviderAccounts: Send + Sync {
     fn rename(&self, provider: &str, account_id: &str, label: Option<&str>) -> BoxFuture<'static, Result<(), ServiceFailure>>;
     fn remove(&self, provider: &str, account_id: &str) -> BoxFuture<'static, Result<(), ServiceFailure>>;
     fn set_agent_account(&self, agent_id: &str, account_id: Option<&str>) -> BoxFuture<'static, Result<(), ServiceFailure>>;
-    fn set_pool(&self, provider: &str, enabled: bool, left_out: Vec<String>) -> BoxFuture<'static, Result<(), ServiceFailure>>;
+    fn set_pool(
+        &self,
+        provider: &str,
+        enabled: bool,
+        left_out: Vec<String>,
+        order: Option<Vec<String>>,
+    ) -> BoxFuture<'static, Result<(), ServiceFailure>>;
     fn start_code(&self, provider: &str, account_id: Option<&str>) -> BoxFuture<'static, Result<Value, ServiceFailure>>;
     fn submit_code(&self, provider: &str, account_id: &str, code: &str) -> BoxFuture<'static, Result<(), ServiceFailure>>;
     fn code_status(&self, provider: &str, account_id: &str) -> BoxFuture<'static, Result<Value, ServiceFailure>>;
     fn cancel_code(&self, provider: &str, account_id: &str) -> BoxFuture<'static, Result<(), ServiceFailure>>;
     fn connect_key(&self, provider: &str, account_id: Option<&str>, key: &str) -> BoxFuture<'static, Result<(), ServiceFailure>>;
+    fn use_account(&self, provider: &str, account_id: &str, accept_cost: bool) -> BoxFuture<'static, Result<(), ServiceFailure>>;
     fn live_voice_ready(&self) -> bool;
     fn set_live_voice_account(&self, account_id: Option<&str>) -> BoxFuture<'static, Result<(), ServiceFailure>>;
 }
@@ -230,6 +244,7 @@ pub async fn route_provider_accounts(
         LIST | USAGE | SIGN_IN_START | SIGN_IN_STATUS | SIGN_IN_CANCEL | RENAME | REMOVE | AGENT => (PROVIDER_ACCOUNTS_CAPABILITY, true),
         POOL_LIST | POOL_UPDATE => (PROVIDER_ACCOUNT_POOL_CAPABILITY, true),
         CODE_START | CODE_SUBMIT | CODE_STATUS | CODE_CANCEL => (PROVIDER_ACCOUNT_CODE_CAPABILITY, true),
+        USE_LIST | USE_UPDATE => (PROVIDER_ACCOUNT_USE_CAPABILITY, true),
         MODELS => (PROVIDER_ACCOUNT_MODELS_CAPABILITY, true),
         KEY_CONNECT => (PROVIDER_ACCOUNT_KEYS_CAPABILITY, true),
         LIVE_VOICE | LIVE_VOICE_UPDATE => (LIVE_VOICE_ACCOUNT_CAPABILITY, true),
@@ -338,11 +353,17 @@ pub async fn route_provider_accounts(
                         .filter(|row| row.get("accounts").is_some())
                         .filter_map(|row| {
                             let pool = row.get("accountPool")?;
-                            Some(json!({
+                            let mut wire = json!({
                                 "provider": row.get("id").cloned().unwrap_or(Value::Null),
                                 "leftOut": pool.get("leftOut").cloned().unwrap_or(json!([])),
                                 "inUse": pool.get("inUse").cloned().unwrap_or(Value::Null),
-                            }))
+                            });
+                            for key in ["order", "ask", "payPerUse"] {
+                                if let Some(value) = pool.get(key) {
+                                    wire[key] = value.clone();
+                                }
+                            }
+                            Some(wire)
                         })
                         .collect()
                 })
@@ -358,7 +379,33 @@ pub async fn route_provider_accounts(
                 .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default();
             let enabled = body.get("enabled") == Some(&Value::Bool(true));
-            accounts.set_pool(&provider, enabled, left_out).await.map_err(ServiceFailure::into_http)?;
+            let order: Option<Vec<String>> = body
+                .get("order")
+                .and_then(Value::as_array)
+                .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect());
+            accounts.set_pool(&provider, enabled, left_out, order).await.map_err(ServiceFailure::into_http)?;
+            ok()
+        }
+        USE_LIST => {
+            let status = status_of(accounts).await?;
+            let uses: Vec<Value> = status
+                .get("providers")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|row| {
+                    let mut wire = row.get("accountUse")?.clone();
+                    wire["provider"] = row.get("id")?.clone();
+                    Some(wire)
+                })
+                .collect();
+            Ok(Some(RouteAnswer::Json(200, json!({ "uses": uses }))))
+        }
+        USE_UPDATE => {
+            let provider = provider_of(&body, accounts)?;
+            let account_id = required_account(&body)?;
+            let accept_cost = body.get("acceptCost") == Some(&Value::Bool(true));
+            accounts.use_account(&provider, &account_id, accept_cost).await.map_err(ServiceFailure::into_http)?;
             ok()
         }
         CODE_START => {

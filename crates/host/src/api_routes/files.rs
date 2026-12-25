@@ -77,23 +77,48 @@ pub async fn route_workspace_file(
         return Ok(None);
     };
     require_admin(request)?;
-    let query = |name: &str, limit: usize| {
-        let value = request.query.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
-        value.filter(|value| !value.is_empty() && value.encode_utf16().count() <= limit)
-    };
-    let agent_id = query("botId", 128).ok_or_else(|| HttpError::new(400, "A valid agent id is required."))?;
-    let path = query("path", PATH_LIMIT).ok_or_else(|| HttpError::new(400, "A valid workspace file path is required."))?;
+    let agent_id = query(request, "botId", 128).ok_or_else(|| HttpError::new(400, "A valid agent id is required."))?;
+    let path = query(request, "path", PATH_LIMIT)
+        .ok_or_else(|| HttpError::new(400, "A valid workspace file path is required."))?;
     require_listed(view, agent_id)?;
-    let file = app.workspace_file(agent_id, path, query("exact", 1) == Some("1")).await.map_err(|failure| match failure {
+    let exact = query(request, "exact", 1) == Some("1");
+    let file = app.workspace_file(agent_id, path, exact).await.map_err(|failure| refused_file(failure, path))?;
+    file_answer(&file, path, text("error.team.workspaceFileTooLarge")).await.map(Some)
+}
+
+pub async fn route_shared_file(
+    request: &RouteRequest<'_>,
+    app: Option<&Arc<dyn TeamAppCalls>>,
+) -> Result<Option<RouteAnswer>, HttpError> {
+    let Some(app) = app.filter(|_| request.method == "GET" && request.path == "/v1/shared-files") else {
+        return Ok(None);
+    };
+    require_admin(request)?;
+    let path = query(request, "path", PATH_LIMIT)
+        .ok_or_else(|| HttpError::new(400, "A valid shared file path is required."))?;
+    let file = app.shared_file(path).await.map_err(|failure| refused_file(failure, path))?;
+    file_answer(&file, path, text("error.team.sharedFileTooLarge")).await.map(Some)
+}
+
+fn query<'a>(request: &'a RouteRequest<'_>, name: &str, limit: usize) -> Option<&'a str> {
+    let value = request.query.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
+    value.filter(|value| !value.is_empty() && value.encode_utf16().count() <= limit)
+}
+
+fn refused_file(failure: ServiceFailure, path: &str) -> HttpError {
+    match failure {
         ServiceFailure::Conflict(message) | ServiceFailure::Input(message) => HttpError::new(400, message),
         ServiceFailure::Failed(_) => no_path(path),
-    })?;
-    let Some(bytes) = read_file(&file).await.map_err(|_| no_path(path))? else {
-        return Err(HttpError::new(413, text("error.team.workspaceFileTooLarge")));
+    }
+}
+
+async fn file_answer(file: &std::path::Path, path: &str, too_large: String) -> Result<RouteAnswer, HttpError> {
+    let Some(bytes) = read_file(file).await.map_err(|_| no_path(path))? else {
+        return Err(HttpError::new(413, too_large));
     };
     let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let headers = file_headers("application/octet-stream", bytes.len(), &name);
-    Ok(Some(RouteAnswer::Raw(HttpResponse { status: 200, headers, body: bytes, accept: None })))
+    Ok(RouteAnswer::Raw(HttpResponse { status: 200, headers, body: bytes, accept: None }))
 }
 
 /// `GET /v1/attachments/<id>/preview`.

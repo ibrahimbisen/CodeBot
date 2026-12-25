@@ -17,6 +17,7 @@
 }
 
 .integration-logo-tile > svg {
+  grid-area: 1 / 1;
   width: 55%;
   height: 55%;
   stroke-width: var(--codebot-icon-stroke-lg);
@@ -89,6 +90,7 @@
 
 .integration-wizard {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--codebot-space-4);
   padding: var(--codebot-space-6);
   border-radius: var(--codebot-radius-xl);
@@ -189,6 +191,7 @@
 
 .integration-wizard-foot {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--codebot-space-2);
   justify-content: flex-end;
 }
@@ -398,6 +401,11 @@
   position: relative;
   border-radius: var(--codebot-radius-md);
   transition: background-color var(--codebot-duration-hover) var(--codebot-ease-out);
+}
+
+.settings-modal-row.integrations-hub-row .ui-item-description {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .integrations-hub-row:has(> .integrations-hub-hitarea:hover) {

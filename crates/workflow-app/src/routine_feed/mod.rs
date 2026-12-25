@@ -77,7 +77,7 @@ impl FeedSource for AppFeedSource {
             .db
             .get("SELECT channel_json FROM projection_channels WHERE channel_id = ?", vec![text(channel_id)])?
             .ok_or_else(|| Failure::text(crate::text::text("error.backend.channelNotFound")))?;
-        let channel: Value = serde_json::from_str(&crate::db::required_string(&row, "channel_json")?)
+        let channel = codebot_db::line_json::parse_stored(&crate::db::required_string(&row, "channel_json")?)
             .map_err(|error| Failure::text(error.to_string()))?;
         let title = js::trim(channel["title"].as_str().unwrap_or_default());
         Ok(if title.is_empty() { channel["name"].as_str().unwrap_or_default().to_owned() } else { title.to_owned() })

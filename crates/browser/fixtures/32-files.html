@@ -1,0 +1,30 @@
+<!doctype html><meta charset=utf-8><title>32-files</title>
+<style>
+body { margin: 0; font: 14px sans-serif; }
+button, div { position: absolute; top: 10px; box-sizing: border-box; width: 160px; height: 30px; }
+button { left: 10px; }
+div { left: 210px; border: 1px solid gray; }
+</style>
+<button>Add files</button>
+<div>Drop files here</div>
+<script>
+const show = async (what, files) => {
+  if ([...files].some((file) => file.name === 'ask.txt') && !confirm('Take this file?')) return;
+  const read = await Promise.all([...files].map(async (file) => `${file.name}=${await file.text()}`));
+  document.title = [what, ...read].join(' ');
+};
+document.querySelector('button').onclick = () => {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.multiple = true;
+  input.onchange = () => show('chosen', input.files);
+  input.oncancel = () => show('none', []);
+  input.click();
+};
+const zone = document.querySelector('div');
+zone.ondragover = (event) => event.preventDefault();
+zone.ondrop = (event) => {
+  event.preventDefault();
+  show('dropped', event.dataTransfer.files);
+};
+</script>

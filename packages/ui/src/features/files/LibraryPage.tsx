@@ -15,6 +15,7 @@ import {
   Button,
   buttonVariants,
   DropdownMenu,
+  escapeBelongsToLayer,
   File,
   Folder,
   FolderInput,
@@ -30,7 +31,7 @@ import { type JSX, Portal } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import { AgentPicker } from "../agents/AgentPicker";
 import { type AttachmentMediaSource, fileBadge } from "../conversation/AttachmentCards";
-import { attachmentReferenceBadge, attachmentReferenceTone } from "../conversation/AttachmentReference";
+import { attachmentReferenceTone } from "../conversation/AttachmentReference";
 import { ImageLightbox, type ImageLightboxOpening, isLightboxImage } from "../conversation/ImageLightbox";
 import {
   FileDeleteDialog,
@@ -880,6 +881,7 @@ export function LibraryPage(props: LibraryPageProps) {
     if (!on) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || pendingDelete() !== null) return;
+      if (escapeBelongsToLayer(event)) return;
       if (step().kind === "confirm") setStep({ kind: "actions" });
       else stopSelecting();
     };
@@ -1186,7 +1188,7 @@ export function LibraryPage(props: LibraryPageProps) {
                                       data-file-tone={attachmentReferenceTone(file().name)}
                                       aria-hidden="true"
                                     >
-                                      {attachmentReferenceBadge(file().name) ?? fileBadge(file())}
+                                      {fileBadge(file())}
                                     </span>
                                     <span class="library-truncate">{file().name}</span>
                                   </span>
@@ -1233,7 +1235,7 @@ export function LibraryPage(props: LibraryPageProps) {
                                     data-file-tone={attachmentReferenceTone(file().name)}
                                     aria-hidden="true"
                                   >
-                                    {attachmentReferenceBadge(file().name) ?? fileBadge(file())}
+                                    {fileBadge(file())}
                                   </span>
                                 }
                               >

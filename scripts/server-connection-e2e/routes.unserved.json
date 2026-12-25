@@ -1,24 +1,6 @@
 [
-  "/v1/admin/connectors/bitwarden/status",
-  "/v1/admin/connectors/github/repositories",
-  "/v1/admin/connectors/github/status",
-  "/v1/admin/connectors/onepassword/status",
-  "/v1/admin/connectors/whatsapp/link/state",
-  "/v1/admin/connectors/whatsapp/overview",
-  "/v1/admin/connectors/whatsapp/read-only",
-  "/v1/admin/connectors/whatsapp/status-reactions",
-  "/v1/admin/connectors/whatsapp/working-message",
-  "/v1/admin/custom-agents/list",
   "/v1/admin/host/audit",
   "/v1/admin/host/local-servers",
   "/v1/admin/host/machine/alerts",
-  "/v1/admin/host/machine/metrics",
-  "/v1/admin/password-managers/list",
-  "/v1/admin/routine-results/options",
-  "/v1/admin/shared-tables/list",
-  "/v1/agent-access",
-  "/v1/crm/customers",
-  "/v1/crm/overview",
-  "/v1/crm/settings",
-  "/v1/host/update/status"
+  "/v1/admin/host/machine/metrics"
 ]

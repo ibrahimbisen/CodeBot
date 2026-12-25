@@ -126,7 +126,10 @@ export function WorkflowCanvasHeader(props: {
   people?: JSX.Element;
 }) {
   const { t, format } = useText();
-  const duration = (seconds: number) => t("workflow.node.runTime", { seconds: format.number(Math.max(1, seconds)) });
+  const duration = (seconds: number) =>
+    t("workflow.node.runTime", {
+      seconds: format.number(Math.max(1, seconds), { maximumFractionDigits: seconds < 10 ? 1 : 0 }),
+    });
   const outcome = (run: HudRun) => {
     if (run.seconds === null) return t("workflow.node.running");
     const time = duration(run.seconds);
@@ -184,7 +187,7 @@ export function WorkflowCanvasHeader(props: {
         <Show when={props.paused}>
           <div class="wfn-hud wfn-hud-paused">
             <CirclePause aria-hidden="true" />
-            <span class="wfn-hud-label">{t("workflow.canvas.paused")}</span>
+            <span class="wfn-hud-label wfn-hud-wide">{t("workflow.canvas.paused")}</span>
             <Show when={props.onResume}>
               {(resume) => (
                 <Hint label={t("workflow.canvas.resume")} placement="bottom">
@@ -231,7 +234,7 @@ export function WorkflowCanvasHeader(props: {
                     <LoaderCircle class="wfn-hud-spin" aria-hidden="true" />
                   </Show>
                   <span class="wfn-hud-meta">{statusVerb(step())}</span>
-                  <span class="wfn-hud-step-name">{step().name}</span>
+                  <span class="wfn-hud-step-name wfn-hud-wide">{step().name}</span>
                   <Show when={step().more > 0}>
                     <span class="wfn-hud-count">{t("workflow.canvas.status.more", { count: step().more })}</span>
                   </Show>
@@ -247,7 +250,7 @@ export function WorkflowCanvasHeader(props: {
               <DropdownMenu.Root placement="bottom-end" gutter={8} getAnchorRect={hudBarRect} modal={false}>
                 <DropdownMenu.Trigger class={`${buttonVariants({ variant: "ghost", size: "sm" })} wfn-hud-button`}>
                   <History aria-hidden="true" />
-                  {t("workflow.canvas.run.history")}
+                  <span class="wfn-hud-wide">{t("workflow.canvas.run.history")}</span>
                   <span class="wfn-hud-count">{format.number(props.pastRuns.length)}</span>
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Portal>

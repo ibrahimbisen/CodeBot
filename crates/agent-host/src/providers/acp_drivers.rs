@@ -118,7 +118,7 @@ pub fn spec(
             // Only the turns of a custom endpoint model get the endpoint's silence limit (the facade reads the turn's
             // `codebotOpenCode.endpoint`); the other models keep the flavor's.
             extras.opencode = Some(OpenCodeExtras {
-                agent_environment: if profile { std::sync::Arc::new(Vec::new) } else { context.agent_environment_reader() },
+                agent_environment: if profile { std::sync::Arc::new(Vec::new) } else { context.agent_environment_reader(super::AgentGitConfig::Parameters) },
                 api_key: context.api_key_reader("opencode"),
                 endpoints: custom,
                 serves_model: if profile { None } else { context.serves_model() },
@@ -149,7 +149,7 @@ pub fn spec(
     }
     Some(FacadeSpec {
         provider: provider.into(),
-        label: provider.into(),
+        label: super::drivers::provider_name(provider).into(),
         flavor: provider.into(),
         executable: cli.executable.clone(),
         args,
@@ -188,7 +188,7 @@ fn opencode_remote_spec(
     };
     FacadeSpec {
         provider: "opencode".into(),
-        label: "opencode".into(),
+        label: super::drivers::provider_name("opencode").into(),
         flavor: "opencode".into(),
         executable: cli.executable.clone(),
         args: Vec::new(),

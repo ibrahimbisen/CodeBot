@@ -125,6 +125,12 @@ pub trait ScreenPort: Send + Sync {
     fn input_allowed(&self) -> bool;
     /// Shows the system questions for the missing permissions (once per run).
     fn ask_permissions(&self);
+    /// A person at another computer opens the screen: turns a display on that sleeps.
+    fn wake_display(&self) {}
+    /// The display does not sleep until the guard is dropped (a person at another computer watches it).
+    fn keep_display_on(&self) -> StreamGuard {
+        Box::new(())
+    }
     /// A JPEG of the display, at most `max_width` pixels wide.
     fn capture(&self, display_id: String, max_width: u32) -> BoxFuture<'_, Result<CapturedFrame, String>>;
     /// Starts a stream of the display (JPEG frames at most `max_width` pixels wide, at most `fps` a second) into
@@ -203,6 +209,12 @@ pub struct ScreenError {
 impl ScreenError {
     fn new(status: u16, code: &'static str, key: &str) -> Self {
         Self { status, code: Some(code), message: text(key) }
+    }
+
+    /// The host says no. The Team protocol has no code for it, and an answer with a code that it does not know is no
+    /// answer at all, so the text alone tells the viewer why.
+    fn refused(key: &str) -> Self {
+        Self { status: 403, code: None, message: text(key) }
     }
 
     /// The JSON of the error answer (`{ error, code }`).
@@ -323,7 +335,8 @@ struct Session {
     member_id: String,
     /// The name of the member, for the tray ("Ada controls this computer").
     member_name: String,
-    owner: bool,
+    /// None: the live test of this computer.
+    role: Option<TeamRole>,
     team_session_id: String,
     grant_hash: [u8; 32],
     grant_used: bool,
@@ -339,7 +352,7 @@ struct Session {
 struct Person<'a> {
     id: &'a str,
     name: String,
-    owner: bool,
+    role: Option<TeamRole>,
 }
 
 /// The remote screen of the host (`RemoteScreenGateway`).
@@ -358,13 +371,47 @@ pub struct RemoteScreenGateway {
     test: Mutex<Option<LiveTest>>,
     /// The ids of the sessions that the app made for the live test of this computer (`#localTestServers`).
     local_tests: Mutex<HashSet<String>>,
-    /// When the person at this computer last allowed each member, or the member's last session ended (ms). A member
-    /// who connects again soon after (the viewer reconnects after a drop) is not asked again.
-    approvals: Mutex<HashMap<String, u64>>,
+    /// When the person at this computer last allowed each member, or the member's last session ended. A member who
+    /// connects again soon after (the viewer reconnects after a drop) is not asked again.
+    approvals: Recent,
+    /// When the stream of each member last ran. A member who connects again soon after is not announced again.
+    watched: Recent,
+    /// When the person at this computer stopped the control of each member. The viewer connects again by itself, so a
+    /// new session soon after is refused.
+    stopped: Recent,
+}
+
+/// The members of the last `window`, each with the time of its last note (ms).
+struct Recent {
+    window: Duration,
+    noted: Mutex<HashMap<String, u64>>,
+}
+
+impl Recent {
+    fn new(window: Duration) -> Self {
+        Self { window, noted: Mutex::default() }
+    }
+
+    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
+        let now = now_ms();
+        let mut entries = self.noted.lock().unwrap_or_else(PoisonError::into_inner);
+        entries.retain(|_, at| now.saturating_sub(*at) <= self.window.as_millis() as u64);
+        entries
+    }
+
+    fn has(&self, member_id: &str) -> bool {
+        self.entries().contains_key(member_id)
+    }
+
+    fn note(&self, member_id: &str) {
+        self.entries().insert(member_id.to_string(), now_ms());
+    }
 }
 
 /// How long after an approval, or after the member's session ended, a new session needs no new question.
 const APPROVAL_REUSE: Duration = Duration::from_secs(2 * 60);
+/// How long a member whose control was stopped at this computer gets no new session.
+const STOP_HOLD: Duration = Duration::from_secs(30);
 
 /// `LOCAL_TEST_MEMBER_ID`: the owner of the test sessions of this computer.
 const LOCAL_TEST_MEMBER_ID: &str = "local-setup";
@@ -412,7 +459,9 @@ impl RemoteScreenGateway {
             sweeping: AtomicBool::new(false),
             test: Mutex::default(),
             local_tests: Mutex::default(),
-            approvals: Mutex::default(),
+            approvals: Recent::new(APPROVAL_REUSE),
+            watched: Recent::new(APPROVAL_REUSE),
+            stopped: Recent::new(STOP_HOLD),
         })
     }
 
@@ -459,7 +508,11 @@ impl RemoteScreenGateway {
         if allows_role(&access, member.role) {
             return Ok(());
         }
-        Err(ScreenError { status: 403, code: None, message: text("error.remote.controlNotAllowed") })
+        Err(ScreenError::refused("error.remote.controlNotAllowed"))
+    }
+
+    fn declined() -> ScreenError {
+        ScreenError::refused("error.remote.controlDeclined")
     }
 
     fn unavailable() -> ScreenError {
@@ -520,7 +573,7 @@ impl RemoteScreenGateway {
         self.require_control_role(member)?;
         let Some(server_id) = server_id else { return Err(Self::unavailable()) };
         let name = member.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&member.username).to_string();
-        let who = Person { id: &member.id, name, owner: member.role == TeamRole::Owner };
+        let who = Person { id: &member.id, name, role: Some(member.role) };
         let (_, ask) = self.policy();
         let confirm = (ask && member.role != TeamRole::Owner)
             .then(|| member.name.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| member.username.clone()));
@@ -535,7 +588,7 @@ impl RemoteScreenGateway {
         team_session_id: &str,
         public_base_url: &str,
     ) -> Result<Value, ScreenError> {
-        let who = Person { id: LOCAL_TEST_MEMBER_ID, name: LOCAL_TEST_MEMBER_ID.to_string(), owner: false };
+        let who = Person { id: LOCAL_TEST_MEMBER_ID, name: LOCAL_TEST_MEMBER_ID.to_string(), role: None };
         let session = self.open_session(who, team_session_id, "local".to_string(), public_base_url, None).await?;
         if let Some(id) = session.get("id").and_then(Value::as_str) {
             self.local_tests.lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_string());
@@ -578,6 +631,9 @@ impl RemoteScreenGateway {
         confirm: Option<String>,
     ) -> Result<Value, ScreenError> {
         let Some(port) = self.port.get().cloned() else { return Err(Self::unavailable()) };
+        if self.stopped.has(who.id) {
+            return Err(Self::declined());
+        }
         self.sweep(now_ms());
         // The same computer opens again: its old session is over.
         self.close_where(|_, session| session.member_id == who.id && session.team_session_id == team_session_id, "viewer replaced");
@@ -589,15 +645,16 @@ impl RemoteScreenGateway {
             return Err(ScreenError::new(503, "host_permissions_required", "error.remote.screenRecordingDenied"));
         }
         if let Some(name) = confirm
-            && !self.recently_approved(who.id)
+            && !self.approvals.has(who.id)
         {
             if !port.confirm(name).await {
-                return Err(ScreenError { status: 403, code: None, message: text("error.remote.controlDeclined") });
+                return Err(Self::declined());
             }
-            self.note_approval(who.id);
+            self.approvals.note(who.id);
         }
         self.make_room(who.id)?;
-        let Person { id: member_id, name: member_name, owner } = who;
+        port.wake_display();
+        let Person { id: member_id, name: member_name, role } = who;
         let id = uuid::Uuid::new_v4().to_string();
         let grant = random_token();
         let now = now_ms();
@@ -627,7 +684,7 @@ impl RemoteScreenGateway {
                 snapshot: stored,
                 member_id: member_id.to_string(),
                 member_name,
-                owner,
+                role,
                 team_session_id: team_session_id.to_string(),
                 grant_hash: sha(&grant),
                 grant_used: false,
@@ -717,7 +774,7 @@ impl RemoteScreenGateway {
 
     /// `POST /v1/remote-screen/test` (`test(sessionId, memberId, action)`): the live test of a session. The test
     /// shows a code; the mouse and the keyboard are marked when the viewer's pointer press and key press reach this
-    /// computer.
+    /// computer, which does nothing else with them ([`Self::keep_for_test`]).
     pub async fn test(&self, session_id: &str, member_id: &str, action: &str) -> Result<Value, ScreenError> {
         let owned = self.sessions().get(session_id).is_some_and(|session| session.member_id == member_id);
         if !owned {
@@ -751,17 +808,23 @@ impl RemoteScreenGateway {
         Ok(status)
     }
 
-    /// The viewer's input reached this computer: the live test of the session notes it.
-    fn note_test_input(&self, session_id: &str, input: &Value) {
+    /// The viewer's input reached this computer while its session has a live test: the test notes it, and this
+    /// computer clicks and types nothing. False without a live test.
+    fn keep_for_test(&self, session_id: &str, job: &Job) -> bool {
         let mut test = self.test.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(live) = test.as_mut().filter(|live| live.session_id == session_id) else { return };
-        let action = input.get("action").and_then(Value::as_str);
+        let Some(live) = test.as_mut().filter(|live| live.session_id == session_id) else { return false };
+        let Job::Input(input) = job else {
+            live.keyboard = true;
+            return true;
+        };
+        let down = input.get("action").and_then(Value::as_str) == Some("down");
         match input.get("type").and_then(Value::as_str) {
-            Some("pointer") if action == Some("down") => live.mouse = true,
-            Some("key") if action == Some("down") => live.keyboard = true,
+            Some("pointer") if down => live.mouse = true,
+            Some("key") if down => live.keyboard = true,
             Some("text") => live.keyboard = true,
             _ => {}
         }
+        true
     }
 
     /// `PUT /v1/remote-screen/display` (`selectDisplay`).
@@ -787,16 +850,18 @@ impl RemoteScreenGateway {
         if found {
             self.close_where(|session_id, _| session_id == id, "session_revoked");
             // The viewer closed its own session (a reconnect starts so): the window counts from now.
-            self.note_approval(member_id);
+            self.approvals.note(member_id);
         }
         found
     }
 
-    /// `remoteControlChanged`: the names of the members whose viewer is connected, in the order they connected.
+    /// `remoteControlChanged`: the names of the members whose viewer is connected, in the order they connected (not
+    /// the live test of this computer).
     fn publish_control(&self) {
         let mut live: Vec<(u64, String)> = self
             .sessions()
             .values()
+            .filter(|session| session.role.is_some())
             .filter_map(|session| session.live.as_ref().map(|(number, _)| (*number, session.member_name.clone())))
             .collect();
         live.sort();
@@ -804,17 +869,6 @@ impl RemoteScreenGateway {
         if let Some(host) = self.host.get().and_then(std::sync::Weak::upgrade) {
             host.publish_remote_control(&names);
         }
-    }
-
-    fn recently_approved(&self, member_id: &str) -> bool {
-        let mut approvals = self.approvals.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = now_ms();
-        approvals.retain(|_, at| now.saturating_sub(*at) <= APPROVAL_REUSE.as_millis() as u64);
-        approvals.contains_key(member_id)
-    }
-
-    fn note_approval(&self, member_id: &str) {
-        self.approvals.lock().unwrap_or_else(PoisonError::into_inner).insert(member_id.to_string(), now_ms());
     }
 
     fn close_where(&self, test: impl Fn(&str, &Session) -> bool, reason: &str) {
@@ -936,7 +990,7 @@ impl RemoteScreenGateway {
         let Some(port) = self.port.get().cloned() else { return };
         let number = self.connections.fetch_add(1, Ordering::SeqCst) + 1;
         let (control_tx, mut control) = mpsc::unbounded_channel();
-        let owner;
+        let (owner, member);
         {
             let mut sessions = self.sessions();
             let Some(session) = sessions.get_mut(&id) else {
@@ -948,9 +1002,18 @@ impl RemoteScreenGateway {
             if let Some((_, old)) = session.live.replace((number, control_tx)) {
                 let _ = old.send(Control::Close(4409, "viewer replaced".into()));
             }
-            owner = session.owner;
+            owner = session.role == Some(TeamRole::Owner);
+            member = session.role.map(|_| (session.member_id.clone(), session.member_name.clone()));
         }
         self.publish_control();
+        if let Some((member_id, name)) = &member {
+            if !self.watched.has(member_id)
+                && let Some(host) = self.host.get().and_then(std::sync::Weak::upgrade)
+            {
+                host.publish_remote_control_started(name);
+            }
+            self.watched.note(member_id);
+        }
         let sender = socket.sender.clone();
         let acks = Arc::new(Acks::default());
         let keys = Arc::new(tokio::sync::Notify::new());
@@ -1046,6 +1109,9 @@ impl RemoteScreenGateway {
         }
         // A key or button that is still down when the viewer goes would stay down on this computer.
         port.release_input();
+        if let Some((member_id, _)) = &member {
+            self.watched.note(member_id);
+        }
         let ours = |session: &Session| session.live.as_ref().is_some_and(|(live, _)| *live == number);
         match ended {
             Ended::Told => {}
@@ -1231,6 +1297,7 @@ async fn stream_loop(
             continue;
         }
         notice.clear(&out);
+        let _display = port.keep_display_on();
         let mut choice = choices.borrow_and_update().clone().unwrap_or_else(StreamChoice::jpeg);
         if video_failed {
             choice = StreamChoice::jpeg();
@@ -1465,6 +1532,9 @@ async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
         let player = secure::Player { port: &port, owner, display: gateway.display_id().await };
         let mut held_move: Option<Value> = None;
         for job in batch {
+            if gateway.keep_for_test(&id, &job) {
+                continue;
+            }
             let input = match job {
                 Job::Input(input) => input,
                 Job::Paste(text, sync) => {
@@ -1490,7 +1560,6 @@ async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
                             let _ = player.play(json!({ "type": "text", "text": typed })).await;
                         }
                     }
-                    gateway.note_test_input(&id, &json!({ "type": "text" }));
                     continue;
                 }
             };
@@ -1503,9 +1572,7 @@ async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
             if let Some(moving) = held_move.take() {
                 let _ = player.play(moving).await;
             }
-            if player.play(input.clone()).await.is_ok() {
-                gateway.note_test_input(&id, &input);
-            }
+            let _ = player.play(input).await;
         }
         if let Some(moving) = held_move {
             let _ = player.play(moving).await;
@@ -1530,12 +1597,20 @@ impl RemoteScreen for RemoteScreenGateway {
         false
     }
     fn close_all_sessions(&self) -> BoxFuture<'_, HostResult<()>> {
-        self.approvals.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.approvals.entries().clear();
         self.close_where(|_, _| true, "session_revoked");
         Box::pin(std::future::ready(Ok(())))
     }
+    fn stop_all(&self) -> BoxFuture<'_, HostResult<()>> {
+        let now: Vec<String> = self.sessions().values().filter(|session| session.role.is_some()).map(|session| session.member_id.clone()).collect();
+        let recent: Vec<String> = self.watched.entries().keys().cloned().collect();
+        for member_id in now.iter().chain(&recent) {
+            self.stopped.note(member_id);
+        }
+        self.close_all_sessions()
+    }
     fn revoke_member(&self, member_id: String) -> BoxFuture<'_, HostResult<()>> {
-        self.approvals.lock().unwrap_or_else(PoisonError::into_inner).remove(&member_id);
+        self.approvals.entries().remove(&member_id);
         self.close_where(|_, session| session.member_id == member_id, "session_revoked");
         Box::pin(std::future::ready(Ok(())))
     }
@@ -1547,7 +1622,7 @@ impl RemoteScreen for RemoteScreenGateway {
             .map(|session| session.member_id.clone())
             .collect();
         {
-            let mut approvals = self.approvals.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut approvals = self.approvals.entries();
             for member in &members {
                 approvals.remove(member);
             }
@@ -1557,6 +1632,9 @@ impl RemoteScreen for RemoteScreenGateway {
     }
     fn recheck_screen_recording(&self) -> BoxFuture<'_, HostResult<()>> {
         Box::pin(std::future::ready(Ok(())))
+    }
+    fn access_changed(&self, access: &str) {
+        self.close_where(|_, session| session.role.is_some_and(|role| !allows_role(access, role)), "session_revoked");
     }
 }
 
@@ -1662,10 +1740,17 @@ let copied = null;
 let copyParts = [];
 let copyId = "";
 const flushCopy = () => {
-  if (copied === null || !navigator.clipboard?.writeText) return;
+  if (copied === null) return;
   const text = copied;
-  navigator.clipboard.writeText(text).then(() => { if (copied === text) copied = null; }, () => undefined);
+  const refused = () => { try { parent.postMessage({ source: "codebot-moonlight", type: "viewer-copied", sessionId: ID, text }, "*"); } catch {} };
+  if (!navigator.clipboard?.writeText) { refused(); return; }
+  navigator.clipboard.writeText(text).then(() => { if (copied === text) copied = null; }, refused);
 };
+addEventListener("message", (event) => {
+  const data = event.data;
+  if (event.source !== parent || !data || data.source !== "codebot-remote-desktop" || data.type !== "copy-written") return;
+  if (data.text === copied) copied = null;
+});
 canvas.addEventListener("pointerdown", () => flushCopy(), true);
 const receiveCopy = (message) => {
   if (typeof message.text !== "string" || typeof message.id !== "string") return;

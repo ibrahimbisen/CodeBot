@@ -7,16 +7,16 @@
 //! Sources that other owners keep, each read here through one function so that it is wired in one place:
 //! - the mailbox (AGENT-MAILBOX, `host.mailbox()`);
 //! - the channel tasks (`channels.store.contextThreadsForAgent`, `channels.noteModelSwitch`, `channels.wake`,
-//!   AGENT-TASKS): no channel task exists yet, so they give nothing;
+//!   `crate::channels`);
 //! - the work steps of a replaced provider session (`#threads.readWorkSteps` / `saveWorkSteps` of the thread
-//!   lifecycle, RT-WIRE3): not in the host yet, so no step is carried over.
+//!   lifecycle).
 //!
 //! Every function runs on the agent thread.
 use super::failover::{
-    DEFAULT_PROVIDER_ACCOUNT_ID, agent_model_choice, agent_models, lock_enforced, pooled, same_model_choice,
-    usage_limit_of,
+    DEFAULT_PROVIDER_ACCOUNT_ID, agent_model_choice, agent_models, pooled, same_model_choice, usage_limit_of,
 };
 use super::model_choice::{model_unavailable_error, new_agent_starting_model, preference};
+use crate::engine_routes::workspace::lock_enforced;
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::store::agent::Agent;
@@ -149,24 +149,10 @@ fn next_queued_turn(host: &Arc<AgentHost>, agent_id: &str) -> Option<String> {
 
 // ---------- the channels and the thread lifecycle (other owners) ----------
 
-/// `channels.store.contextThreadsForAgent(agentId)`: no channel task exists yet (AGENT-TASKS).
-fn channel_context_threads(_host: &Arc<AgentHost>, _agent_id: &str) -> Vec<String> {
-    Vec::new()
-}
-
-/// `channels.noteModelSwitch(agentId, text, itemType)`: no channel task exists yet (AGENT-TASKS).
-fn note_channel_model_switch(_host: &Arc<AgentHost>, _agent_id: &str, _text: &str, _item_type: &str) {}
-
-/// `channels.wake()`: no channel task exists yet (AGENT-TASKS).
-async fn channels_wake(_host: &Arc<AgentHost>) -> AgentResult<()> {
-    Ok(())
-}
-
 /// `#threads.readWorkSteps(session)` (`runtime:threads.readWorkSteps`): the work steps of the session that the
 /// switch replaces, read from its provider while the provider has the thread loaded; `None` when it has not. The
-/// thread lifecycle logs a failed read and gives `None`; a failed engine call (the engines did not start, a port that
-/// is not answered yet: `handoffToolSteps.readCapturedSteps`, RT-WIRE3) is logged here too, and the switch goes on
-/// without the steps.
+/// thread lifecycle logs a failed read and gives `None`; a failed engine call (the engines did not start) is logged
+/// here too, and the switch goes on without the steps.
 async fn read_work_steps(host: &Arc<AgentHost>, session: &Value) -> AgentResult<Option<String>> {
     match crate::engine_routes::thread_calls::request(host, "readWorkSteps", json!({ "session": session })).await {
         Ok(Value::String(steps)) => Ok(Some(steps)),
@@ -404,7 +390,7 @@ pub fn append_model_switch_marker(host: &Arc<AgentHost>, agent: &Agent, reason: 
     let agent_id = text_of(agent, "id").unwrap_or_default().to_string();
     let item_type = model_switch_item_type(reason);
     let note_text = note(true);
-    note_channel_model_switch(host, &agent_id, &note(false), &item_type);
+    crate::channels::note_model_switch(host, &agent_id, &note(false), &item_type);
     let mut message = Map::new();
     message.insert("id".into(), json!(format!("model-switch-{}", uuid::Uuid::new_v4())));
     if let Some(turn_id) = next_queued_turn(host, &agent_id) {
@@ -642,7 +628,7 @@ pub async fn apply_agent_update(
         let mut threads: Vec<String> =
             text_of(previous, "threadId").filter(|thread| !thread.is_empty()).map(str::to_string).into_iter().collect();
         threads.extend(crate::threads::tasks::thread_ids_for_agent(host, &agent_id)?);
-        threads.extend(channel_context_threads(host, &agent_id));
+        threads.extend(crate::channels::store::store(host).context_threads_for_agent(&agent_id)?);
         Ok(threads)
     };
     if has(&input, "provider") || has(&input, "model") || has(&input, "providerAccountId") {
@@ -872,6 +858,13 @@ pub async fn apply_agent_update(
         && provider_changed
     {
         for thread_id in handed_over_threads(previous)? {
+            // The new session cannot hear from work of the old one: it ends here, and the agent is told.
+            let listed = store.database().with(|db| codebot_db::thread_misc::ProviderSessions::new(db).list(&thread_id))?;
+            for session in listed.iter().filter(|session| session.get("state").and_then(Value::as_str) == Some("active")) {
+                if let Some(external) = session.get("externalSessionId").and_then(Value::as_str) {
+                    runtime.end_background_work(&Value::Object(previous.clone()), external).await;
+                }
+            }
             store.database().with(|db| crate::ports::database::deactivate_provider_sessions(db, &thread_id))?;
         }
         for (session, steps) in &captures {
@@ -897,8 +890,8 @@ pub async fn apply_agent_update(
         crate::memories::unload_agent_threads(host, &new_id);
     }
     if let Some(previous) = previous.as_ref()
-        && lock_enforced(&Value::Object(previous.clone()))
-        && !lock_enforced(&Value::Object(agent.clone()))
+        && lock_enforced(host, &Value::Object(previous.clone()))
+        && !lock_enforced(host, &Value::Object(agent.clone()))
     {
         crate::attention::step(host, |registry, ports| registry.answer_granted_requests(ports))?;
     }
@@ -915,7 +908,7 @@ pub async fn apply_agent_update(
     }
     if was_held && !is_held {
         crate::engine_routes::drain::schedule_drain(host, &new_id);
-        if let Err(error) = channels_wake(host).await {
+        if let Err(error) = crate::channels::dispatch::wake(host, None) {
             let reported = crate::host::ReportedError::error(error.message, None);
             host.emit_error("usage_limit_release_failed", &reported, Some(&new_id), None, None);
         }

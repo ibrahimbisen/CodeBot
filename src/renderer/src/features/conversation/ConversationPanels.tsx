@@ -39,7 +39,7 @@ import {
   saveSidePanelWidth,
 } from "../../components/side-panel-width";
 import { deviceQuoteShortcut } from "../../send-shortcut-preference";
-import { useAdvancedFeatures } from "../advanced/advanced-features-context";
+import { useFeatureSwitches } from "../advanced/feature-switches-context";
 import { type AgentTemplatePublishCalls, agentTemplatesPort } from "../agent-templates/agent-templates-port";
 import { createPublishAgent } from "../agent-templates/PublishAgent";
 import { desktopBrowserProfileCalls } from "../browser/browser-profiles-port";
@@ -187,7 +187,7 @@ function VoiceConversation(paneProps: VoicePillPresence & { kind: VoiceConversat
 
 export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLButtonElement) => void) | undefined }) {
   const controller = useConversationController();
-  const advanced = useAdvancedFeatures();
+  const advanced = useFeatureSwitches();
   const bubbleStyle = useChatBubbleStyle();
   const {
     agentReady,
@@ -207,7 +207,8 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     revealSidebarFile,
     conversationPanelElement,
     filePreviewOpen,
-    openBrowserAddress,
+    openBrowserPanelTab,
+    browserPanelRefusal,
     openExternalMessageUrl,
     openRoutineRunMessage,
     openSharedFile,
@@ -498,6 +499,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     ...(props.agent && !channel && props.threads ? (["threads"] as const) : []),
     ...(props.agent || channel ? (["settings"] as const) : []),
     ...(props.agent && !channel && sideQuestionAvailable() ? (["question"] as const) : []),
+    ...(props.agent && !channel && !props.runtime ? (["checker"] as const) : []),
   ]);
   const panelSubagent = createMemo(() => {
     const subagentId = panelSubagentId();
@@ -591,6 +593,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
         tab.loading && !tab.title
           ? t("common.loading")
           : tab.title || browserDisplayUrl(tab.url) || t("browser.preview.pageFallback"),
+      icon: tab.icon,
       loading: tab.loading,
     })),
     selectedId: browserSelected() ? (activeBrowserTab()?.id ?? null) : null,
@@ -807,6 +810,21 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
       )}
     </Show>
   );
+  const checkerPane = (split: boolean) => (
+    <Show when={sidePanelPanes().includes("checker") ? props.agent : undefined}>
+      {(agent) => (
+        <Loading>
+          <CheckerPane
+            agentId={agent().id}
+            agentName={agent().name}
+            server={props.server}
+            onClosePanel={() => closeSidePanelPane("checker")}
+            resizer={paneResizer(split, "checker-panel")}
+          />
+        </Loading>
+      )}
+    </Show>
+  );
   const threadsPane = (split: boolean) => (
     <Show when={sidePanelPanes().includes("threads")}>
       <ThreadsPane
@@ -853,7 +871,8 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
         setActiveRightPanel("browser-expanded");
       }}
       onCloseTab={(tabId) => void closeBrowserTab(tabId)}
-      onNewTab={() => void openBrowserAddress(BROWSER_NEW_TAB_URL, true)}
+      onNewTab={() => openBrowserPanelTab(BROWSER_NEW_TAB_URL, true)}
+      refusal={browserPanelRefusal()}
       pageShown={pageTabsShown() && browserTabs().length > 0 && !browserWindowShown()}
     >
       <BrowserFullViewAdapter
@@ -1032,6 +1051,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     if (pane === "explorer") return explorerPane(true, "files");
     if (pane === "git") return explorerPane(true, "git");
     if (pane === "question") return questionPane(true);
+    if (pane === "checker") return checkerPane(true);
     if (pane === "threads") return threadsPane(true);
     if (pane === "subagent") return subagentPane(true);
     if (pane === "settings") return settingsPane(true);
@@ -1079,7 +1099,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
             windows={paneWindows()}
             onNewBrowserTab={() => {
               openSidePanelPane("browser");
-              void openBrowserAddress(BROWSER_NEW_TAB_URL, true);
+              openBrowserPanelTab(BROWSER_NEW_TAB_URL, true);
             }}
           />
         </BrowserPageCover>
@@ -1165,6 +1185,8 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
       <Show when={activeRightPanel() === "git"}>{explorerPane(false, "git")}</Show>
 
       <Show when={activeRightPanel() === "question"}>{questionPane(false)}</Show>
+
+      <Show when={activeRightPanel() === "checker"}>{checkerPane(false)}</Show>
 
       <Show when={voicePill()} keyed>
         {(shown) => (
@@ -1307,5 +1329,6 @@ const FilePreviewPanel = lazy(() => import("./FilePreviewPanel"));
 const ChatFilesPanel = lazy(() => import("../files/ChatFilesPanel"));
 const ExplorerPane = lazy(() => import("../explorer/ExplorerPane"));
 const LivePagePanel = lazy(loadLivePagePanel);
+const CheckerPane = lazy(() => import("./CheckerPane"));
 
 const BrowserPreviewSidebar = lazy(() => import("./BrowserPreviewSidebar"));

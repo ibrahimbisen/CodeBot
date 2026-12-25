@@ -1,3 +1,4 @@
+import { toast } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createStore, onSettled, untrack } from "solid-js";
@@ -13,7 +14,7 @@ import { useUpdates } from "../updates/updates-context";
 import { createPageHeaderFrame } from "../window/page-header-frame";
 import { useWindowPage } from "../window/window-page-context";
 import { ComputersPageView } from "./ComputersPageView";
-import { computerUpdate, followComputerUpdates, newestVersion, startComputerUpdate } from "./computer-update";
+import { COMPUTER_UPDATE_FAILURES, computerUpdate, newestVersion, startComputerUpdate } from "./computer-update";
 import {
   COMPUTER_STATS_REFRESH_MS,
   type ComputerPlatform,
@@ -166,14 +167,17 @@ export function ComputersPage(): JSX.Element {
 
   const ownVersion = () => platform.appInfo()?.version ?? updates.status().currentVersion ?? null;
   const newest = () => newestVersion(updates.status());
-  createEffect(servers, (list) => followComputerUpdates(list));
 
   function updateComputer(serverId: string): void {
     const server = untrack(servers).find((item) => item.id === serverId);
     if (!server) return;
-    void startComputerUpdate(server, untrack(newest), computersPort().hostAdmin, (error) =>
-      actionToast.error(errorMessage(error, t("remoteDesktop.computers.update.failed", { name: server.name }))),
-    );
+    const { name } = server;
+    void startComputerUpdate(server, untrack(newest), computersPort().hostAdmin, (failure) => {
+      if (failure.reason === "current") toast.info(t("server.update.status.upToDate", { name }));
+      else if (failure.reason === "refused")
+        actionToast.error(errorMessage(failure.error, t("remoteDesktop.computers.update.failed", { name })));
+      else actionToast.error(t(COMPUTER_UPDATE_FAILURES[failure.reason], { name }));
+    });
   }
 
   const computers = createMemo((): ComputerRow[] =>

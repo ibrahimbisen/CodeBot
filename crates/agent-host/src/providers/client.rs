@@ -44,17 +44,29 @@ pub struct RequestOptions {
 pub enum ClientFailure {
     /// `RequestTimeoutError(providerName, method)`.
     Timeout { provider_name: String, method: String },
+    /// `TimeoutError(message)`: a timeout with a text of its own.
+    TimedOut(String),
     /// A JSON-RPC error answer (`AppServerError`).
     Rpc { code: i64, message: String, data: Option<Value> },
     /// `ProviderStoppedError`.
     Stopped(String),
-    /// `ProviderTurnActiveError` / `ProviderSessionBusyError`.
+    /// `ProviderTurnActiveError`: the thread is in a turn that the provider started itself; its end starts the message.
     TurnActive(String),
+    /// `ProviderSessionBusyError`: the session still ends an earlier turn. No event tells its end, so the engine tries
+    /// again after a while.
+    SessionBusy(String),
+    /// `ProviderSettingsConflictError`: the agent changed the session while its settings were set.
+    SettingsConflict(String),
+    /// `ProviderModelNotOfferedError`: the account does not have the model (any more).
+    ModelNotOffered(String),
+    /// `ProviderModelLimitedError`: the provider refuses the model because of a limit.
+    ModelLimited(String),
     /// `AgentProcessExitError(message, detail)`.
     ProcessExit { message: String, detail: Option<String> },
-    /// `MissingPiSessionError` (and the other "this session is gone" errors of a client): the engine resumes or
-    /// starts the thread again. Until the engine's `ClientError` has the kind, it goes as `Other(message)`.
+    /// `MissingClaudeSessionError`, `MissingPiSessionError`: the saved session is gone, so the engine opens a new one.
     MissingSession(String),
+    /// `ProviderSignInError`: the saved sign-in or key does not work.
+    SignIn(String),
     /// Any other failure (`Error` with this message).
     Other(String),
 }
@@ -64,16 +76,49 @@ impl ClientFailure {
         match self {
             ClientFailure::Timeout { provider_name, method } => format!("{provider_name} request timed out: {method}"),
             ClientFailure::Rpc { message, .. }
+            | ClientFailure::TimedOut(message)
             | ClientFailure::Stopped(message)
             | ClientFailure::TurnActive(message)
+            | ClientFailure::SessionBusy(message)
+            | ClientFailure::SettingsConflict(message)
+            | ClientFailure::ModelNotOffered(message)
+            | ClientFailure::ModelLimited(message)
             | ClientFailure::ProcessExit { message, .. }
             | ClientFailure::MissingSession(message)
+            | ClientFailure::SignIn(message)
             | ClientFailure::Other(message) => message.clone(),
         }
     }
 
+    /// The failure for the engines. They read its kind to decide what happens with the message: a new session, a later
+    /// try, another account, or a failed message. So a failure with a kind goes as the JSON of the TypeScript error
+    /// (`{ kind, message, ... }`), and any other one as its text.
+    pub fn port_text(&self, provider: &str) -> String {
+        let kind = match self {
+            ClientFailure::Timeout { provider_name, method } => {
+                return json!({ "kind": "RequestTimeoutError", "message": self.message(), "providerName": provider_name, "method": method })
+                    .to_string();
+            }
+            ClientFailure::Rpc { code, message, data } => {
+                return json!({ "kind": "AppServerError", "message": message, "code": code, "data": data }).to_string();
+            }
+            ClientFailure::MissingSession(_) if provider == "claude" => "MissingClaudeSessionError",
+            ClientFailure::MissingSession(_) => "MissingPiSessionError",
+            ClientFailure::TimedOut(_) => "TimeoutError",
+            ClientFailure::Stopped(_) => "ProviderStoppedError",
+            ClientFailure::TurnActive(_) => "ProviderTurnActiveError",
+            ClientFailure::SessionBusy(_) => "ProviderSessionBusyError",
+            ClientFailure::SettingsConflict(_) => "ProviderSettingsConflictError",
+            ClientFailure::ModelNotOffered(_) => "ProviderModelNotOfferedError",
+            ClientFailure::ModelLimited(_) => "ProviderModelLimitedError",
+            ClientFailure::SignIn(_) => "ProviderSignInError",
+            ClientFailure::ProcessExit { message, .. } | ClientFailure::Other(message) => return message.clone(),
+        };
+        json!({ "kind": kind, "message": self.message() }).to_string()
+    }
+
     pub fn is_timeout(&self) -> bool {
-        matches!(self, ClientFailure::Timeout { .. })
+        matches!(self, ClientFailure::Timeout { .. } | ClientFailure::TimedOut(_))
     }
 }
 
@@ -123,7 +168,6 @@ pub trait RuntimeClient: Send + Sync {
     fn runs_background_work(&self) -> bool {
         false
     }
-    /// `imageInput?(externalThreadId)`.
     /// The [`RequestOptions`] of the server request `id` that this client sent, taken (asked once per request).
     fn take_request_options(&self, _id: &Value) -> RequestOptions {
         RequestOptions::default()
@@ -144,12 +188,25 @@ pub trait RuntimeClient: Send + Sync {
     fn mcp_tools_fixed_at_start(&self, _external_thread_id: &str) -> bool {
         false
     }
+    /// `catalogAsMcpTools?(model)`.
+    fn catalog_as_mcp_tools(&self, _model: &str) -> bool {
+        false
+    }
+    /// `runsTurn?(externalThreadId, turnId)`: `None` when the client has no such member.
+    fn runs_turn(&self, _external_thread_id: &str, _turn_id: &str) -> Option<bool> {
+        None
+    }
     /// `releaseIdleThreads?()`: the memory hold's "idle" release (not forwarded to the engine client: the hold's hook
     /// calls it).
     async fn release_idle_threads(&self) -> Result<(), ClientFailure> {
         Ok(())
     }
+    /// `imageInput?(externalThreadId)`.
     fn image_input(&self, _external_thread_id: &str) -> bool {
+        false
+    }
+    /// `structuredOutput?`: the client answers `outputSchema` of a tool-less thread with JSON of that form.
+    fn structured_output(&self) -> bool {
         false
     }
     /// `releaseThread?(threadId, resumes)`.
@@ -182,6 +239,20 @@ pub trait RuntimeClient: Send + Sync {
     /// starts with [`UNREADABLE_HISTORY`]. Ask only a client whose [`ClientMembers::read_history`] is true.
     async fn read_history(&self, _request: Value) -> Result<Value, ClientFailure> {
         Err(ClientFailure::Other(NO_HISTORY_READER.into()))
+    }
+    /// `readHistory?(request, consume)`: each fragment goes to `consume`, until it answers false.
+    async fn consume_history(
+        &self,
+        request: Value,
+        consume: &mut (dyn FnMut(Value) -> bool + Send),
+    ) -> Result<(), ClientFailure> {
+        let Value::Array(fragments) = self.read_history(request).await? else { return Ok(()) };
+        for fragment in fragments {
+            if !consume(fragment) {
+                break;
+            }
+        }
+        Ok(())
     }
     /// `wakesAfterBackgroundWork?(threadId)`: false when the client has no such member.
     async fn wakes_after_background_work(&self, _thread_id: &str) -> Result<bool, ClientFailure> {
@@ -445,9 +516,14 @@ pub(crate) fn engine_error(provider: &str, failure: ClientFailure) -> engine::Cl
         ClientFailure::Timeout { method, .. } => engine::ClientError::Timeout { provider: provider.to_string(), method },
         ClientFailure::Rpc { code, message, .. } => engine::ClientError::Rpc(code, message),
         ClientFailure::Stopped(message) => engine::ClientError::Stopped { provider: provider.to_string(), message },
-        ClientFailure::TurnActive(_) => engine::ClientError::TurnActive { provider: provider.to_string() },
+        ClientFailure::TurnActive(_) | ClientFailure::SessionBusy(_) => engine::ClientError::TurnActive { provider: provider.to_string() },
         ClientFailure::ProcessExit { message, .. }
+        | ClientFailure::TimedOut(message)
+        | ClientFailure::SettingsConflict(message)
+        | ClientFailure::ModelNotOffered(message)
+        | ClientFailure::ModelLimited(message)
         | ClientFailure::MissingSession(message)
+        | ClientFailure::SignIn(message)
         | ClientFailure::Other(message) => engine::ClientError::Other(message),
     }
 }
@@ -537,12 +613,24 @@ impl engine::AgentClient for EngineClient {
         self.client.mcp_tools_fixed_at_start(external_thread_id)
     }
 
+    fn catalog_as_mcp_tools(&self, model: &str) -> bool {
+        self.client.catalog_as_mcp_tools(model)
+    }
+
+    fn session_mcp_server_name(&self, config: &Value, workspace: Option<&str>) -> Option<String> {
+        self.client.session_mcp_server_name(config, workspace)
+    }
+
     fn can_release_process(&self) -> bool {
         self.client.can_release_process().unwrap_or(false)
     }
 
     fn runs_background_work(&self) -> bool {
         self.client.runs_background_work()
+    }
+
+    fn runs_turn(&self, external_thread_id: &str, turn_id: &str) -> Option<bool> {
+        self.client.runs_turn(external_thread_id, turn_id)
     }
 
     fn thread_process_ids(&self, external_thread_id: &str) -> Vec<u32> {
@@ -578,23 +666,43 @@ impl engine::AgentClient for EngineClient {
         let thread = external_thread_id.to_string();
         self.call(move |client| async move { client.holds_background_work(&thread).await })
     }
+
+    fn wakes_after_background_work(&mut self, external_thread_id: &str) -> Result<bool, engine::ClientError> {
+        let thread = external_thread_id.to_string();
+        self.call(move |client| async move { client.wakes_after_background_work(&thread).await })
+    }
 }
+
+mod codex_context;
+pub use codex_context::CodexTurnContext;
 
 /// [`RuntimeClient`] on the Rust Codex client (`codebot_providers::codex::CodexClient`; TS `CodexAppServerClient`).
 pub struct CodexRuntimeClient {
     client: codebot_providers::codex::CodexClient,
+    blocks: codex_context::TurnBlocks,
     events: Mutex<Option<mpsc::UnboundedReceiver<codebot_providers::codex::Event>>>,
     stopping: Arc<AtomicBool>,
     /// The server requests answered since the stream last looked ([`watch_cancellations`]).
     answered: Arc<Mutex<HashSet<String>>>,
     codex_home: std::path::PathBuf,
+    /// The user sends ChatGPT to an address of their own (`modelAddressVariable`).
+    own_address: bool,
 }
 
 impl CodexRuntimeClient {
-    pub fn new(config: codebot_providers::codex::CodexConfig) -> Self {
+    pub fn new(config: codebot_providers::codex::CodexConfig, context: CodexTurnContext) -> Self {
         let codex_home = crate::codex_commands::codex_home(&config.extra_env);
+        let own_address = !config.config_overrides.is_empty();
         let (client, events) = codebot_providers::codex::CodexClient::new(config);
-        Self { client, events: Mutex::new(Some(events)), stopping: Arc::default(), answered: Arc::default(), codex_home }
+        Self {
+            client,
+            blocks: codex_context::TurnBlocks::new(context),
+            events: Mutex::new(Some(events)),
+            stopping: Arc::default(),
+            answered: Arc::default(),
+            codex_home,
+            own_address,
+        }
     }
 
     async fn send(&self, method: &str, params: Value, timeout: Option<Duration>) -> Result<Value, ClientFailure> {
@@ -676,7 +784,7 @@ fn codex_failure(error: codebot_providers::codex::ClientError) -> ClientFailure 
         Codex::Rpc(RpcError::Remote { code, message, data }) => ClientFailure::Rpc { code, message, data },
         Codex::Rpc(RpcError::ProcessExit { message, detail }) => ClientFailure::ProcessExit { message, detail },
         Codex::NotRunning(message) => ClientFailure::Stopped(message),
-        Codex::SessionBusy => ClientFailure::TurnActive(Codex::SessionBusy.to_string()),
+        Codex::SessionBusy => ClientFailure::SessionBusy(Codex::SessionBusy.to_string()),
         Codex::TurnActive(name) => ClientFailure::TurnActive(Codex::TurnActive(name).to_string()),
         other => ClientFailure::Other(other.to_string()),
     }
@@ -697,6 +805,7 @@ impl RuntimeClient for CodexRuntimeClient {
             provider: "codex".into(),
             context_compaction: Some(engine::ContextCompaction::Events),
             turn_context: true,
+            model_address_variable: self.own_address.then(|| super::drivers::CODEX_ADDRESS_VARIABLE.to_string()),
             ..Capabilities::default()
         }
     }
@@ -726,11 +835,24 @@ impl RuntimeClient for CodexRuntimeClient {
                     .await
                     .map_err(|error| ClientFailure::Other(error.to_string()))
             }
-            "turn/start" | "turn/steer" => {
+            "turn/start" => {
+                let mut params = self.with_commands(params).await;
+                let sent = self.blocks.start_turn(&mut params);
+                let answer = self.send(method, params, timeout).await?;
+                if let Some(sent) = sent {
+                    sent.answered();
+                }
+                Ok(answer)
+            }
+            "turn/steer" => {
                 let params = self.with_commands(params).await;
                 self.send(method, params, timeout).await
             }
-            _ => self.send(method, params, timeout).await,
+            _ => {
+                let answer = self.send(method, params.clone(), timeout).await?;
+                self.blocks.answered(method, &params, &answer);
+                Ok(answer)
+            }
         }
     }
 
@@ -750,6 +872,7 @@ impl RuntimeClient for CodexRuntimeClient {
 
     async fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
+        self.blocks.provider_ended();
         self.client.stop().await;
     }
 
@@ -776,6 +899,7 @@ impl RuntimeClient for CodexRuntimeClient {
         let mut source = lock(&self.events).take()?;
         let stopping = Arc::clone(&self.stopping);
         let answered = Arc::clone(&self.answered);
+        let blocks = self.blocks.clone();
         let (sender, receiver) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             use codebot_providers::codex::Event;
@@ -795,7 +919,10 @@ impl RuntimeClient for CodexRuntimeClient {
                     break;
                 }
                 let mapped = match event {
-                    Event::Notification { method, params } => RuntimeEvent::Notification { method, params },
+                    Event::Notification { method, mut params } => {
+                        blocks.observe(&method, &mut params);
+                        RuntimeEvent::Notification { method, params }
+                    }
                     Event::Request { id, method, params, cancel } => {
                         if let Some(token) = cancel {
                             if token.is_cancelled() {
@@ -816,7 +943,10 @@ impl RuntimeClient for CodexRuntimeClient {
                     Event::Diagnostic(message) => {
                         RuntimeEvent::Diagnostic { message, during_stop: stopping.load(Ordering::SeqCst), stderr: true }
                     }
-                    Event::Exit { message, detail } => RuntimeEvent::Exit { message, detail, process_exit: true },
+                    Event::Exit { message, detail } => {
+                        blocks.provider_ended();
+                        RuntimeEvent::Exit { message, detail, process_exit: true }
+                    }
                 };
                 if sender.send(mapped).is_err() {
                     break;
@@ -827,12 +957,17 @@ impl RuntimeClient for CodexRuntimeClient {
         Some(receiver)
     }
 
-    async fn release_thread(&self, thread_id: &str, _resumes: bool) -> Result<(), ClientFailure> {
+    async fn release_thread(&self, thread_id: &str, resumes: bool) -> Result<(), ClientFailure> {
+        if !resumes {
+            self.blocks.forget(thread_id);
+        }
         self.client.release_thread(thread_id).await.map_err(codex_failure)
     }
 
     async fn archive_thread(&self, thread_id: &str) -> Result<(), ClientFailure> {
-        self.client.archive_thread(thread_id).await.map_err(codex_failure)
+        self.client.archive_thread(thread_id).await.map_err(codex_failure)?;
+        self.blocks.forget(thread_id);
+        Ok(())
     }
 
     async fn newest_turn_id(&self, thread_id: &str) -> Result<Option<String>, ClientFailure> {
@@ -867,18 +1002,27 @@ impl RuntimeClient for CodexRuntimeClient {
 
     /// `CodexAppServerClient.readHistory`.
     async fn read_history(&self, request: Value) -> Result<Value, ClientFailure> {
+        let mut fragments = Vec::new();
+        self.consume_history(request, &mut |fragment| {
+            fragments.push(fragment);
+            true
+        })
+        .await?;
+        Ok(Value::Array(fragments))
+    }
+
+    async fn consume_history(
+        &self,
+        request: Value,
+        consume: &mut (dyn FnMut(Value) -> bool + Send),
+    ) -> Result<(), ClientFailure> {
         let thread_id = request.get("threadId").and_then(Value::as_str).unwrap_or_default().to_string();
         let with_items = request.get("items").and_then(Value::as_str) != Some("none");
-        let mut fragments = Vec::new();
-        let mut consume = |fragment: codebot_providers::codex::HistoryFragment| {
-            fragments.push(history_fragment(fragment));
-            true
-        };
+        let mut take = |fragment: codebot_providers::codex::HistoryFragment| consume(history_fragment(fragment));
         self.client
-            .read_history(&thread_id, with_items, &codebot_providers::codex::is_turn_context_block, &mut consume)
+            .read_history(&thread_id, with_items, &codebot_providers::codex::is_turn_context_block, &mut take)
             .await
-            .map_err(history_failure)?;
-        Ok(Value::Array(fragments))
+            .map_err(history_failure)
     }
 }
 

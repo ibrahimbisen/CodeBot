@@ -2,6 +2,7 @@
 //! TypeScript supplies the time (`now`). SHA-256 is written by hand (no new dependency); it is checked against
 //! the TypeScript `createHash("sha256")` output by the fixtures.
 
+use crate::line_json::parse_stored;
 use crate::schema::{DbError, Result, with_transaction};
 use crate::store::CodeBotDb;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -173,7 +174,7 @@ fn decode_stored_thread_item(value: &Value) -> Result<Value> {
 }
 
 fn merge_history_item(previous_json: &str, next: &Value) -> Value {
-    let previous = serde_json::from_str::<Value>(previous_json).ok().and_then(|v| decode_stored_thread_item(&v).ok());
+    let previous = parse_stored(previous_json).ok().and_then(|v| decode_stored_thread_item(&v).ok());
     let Some(previous) = previous else { return next.clone() };
     let mut result = Map::new();
     for source in [&previous, next] {
@@ -223,7 +224,7 @@ fn read_import(conn: &Connection, session_id: &str) -> Result<Option<Value>> {
     }
     let cursor = match cursor {
         None => Value::Null,
-        Some(text) => serde_json::from_str(&text).map_err(|e| err(e.to_string()))?,
+        Some(text) => parse_stored(&text)?,
     };
     Ok(Some(json!({
         "sessionId": session, "threadId": thread, "provider": provider, "externalSessionId": external,
@@ -515,7 +516,7 @@ pub fn read_staged_items(conn: &Connection, input: &Value) -> Result<Value> {
         if is_compacted(&item_json) {
             return Err(err("A compacted provider history item has no content."));
         }
-        let parsed: Value = serde_json::from_str(&item_json).map_err(|e| err(e.to_string()))?;
+        let parsed = parse_stored(&item_json)?;
         out.push(json!({
             "sessionId": session, "turnId": turn, "itemKey": key, "itemIndex": index,
             "item": decode_stored_thread_item(&parsed)?, "imported": imported == 1, "updatedAt": updated,

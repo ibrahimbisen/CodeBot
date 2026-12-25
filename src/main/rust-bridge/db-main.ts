@@ -41,7 +41,7 @@ export interface SaveAutomaticInput {
   sourceTurnId: string;
   expectedUpdatedAt?: string | null;
   expectedSelectionRevision?: number;
-  site?: string;
+  site?: string | undefined;
 }
 
 export interface UsageTurn {
@@ -92,7 +92,8 @@ export function createRustMainDb(request: DbRequest) {
     Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T;
 
   return {
-    init: (input: { userData?: string; appVersion?: string } = {}) => call<{ path: string }>("db:init", defined(input)),
+    init: (input: { userData?: string; appVersion?: string | undefined } = {}) =>
+      call<{ path: string }>("db:init", defined(input)),
     memory: {
       list: (agentId: string) => call<AgentMemory[]>("db:memory.list", { agentId }),
       get: (agentId: string, memoryId: string) => call<AgentMemory | null>("db:memory.get", { agentId, memoryId }),

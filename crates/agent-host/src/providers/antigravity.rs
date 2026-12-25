@@ -3,8 +3,8 @@
 //! of `readAntigravityEmail` (`antigravity-usage.ts`). The ACP session itself runs on the Rust facade with the
 //! `antigravity` flavor ([`codebot_providers::acp_flavor::Flavor::Antigravity`]); see `acp_client::facade_spec`.
 //!
-//! Not here: the quota read (`readRateLimits`), the verification link read, the private temp folder, and key redaction
-//! in the CLI output.
+//! The usage limits and the page of the account check are in [`codebot_providers::antigravity_usage`]. Not here: the
+//! private temp folder.
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
@@ -35,18 +35,7 @@ const GEMINI_DIR_FLAG: &str = "--gemini-dir=";
 /// loads itself, so that the app's servers do not take their names.
 pub fn own_mcp_server_names(cwd: &str, argv: &[String]) -> Vec<String> {
     let home = argv.iter().find_map(|arg| arg.strip_prefix(GEMINI_DIR_FLAG)).filter(|home| !home.is_empty());
-    let mut files: Vec<PathBuf> = home.map(|home| Path::new(home).join("config").join("mcp_config.json")).into_iter().collect();
-    files.push(Path::new(cwd).join(".agents").join("mcp_config.json"));
-    files
-        .iter()
-        .flat_map(|file| {
-            let servers = fs::read_to_string(file)
-                .ok()
-                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                .and_then(|value| value.get("mcpServers").and_then(Value::as_object).map(|servers| servers.keys().cloned().collect::<Vec<_>>()));
-            servers.unwrap_or_default()
-        })
-        .collect()
+    codebot_providers::acp_gemini::own_mcp_server_names(home.map(Path::new), cwd)
 }
 
 /// `antigravityArgv(env)`.
@@ -118,11 +107,14 @@ fn legacy_refresh_token(dir: &Path) -> Option<String> {
     token.get("refresh_token")?.as_str().filter(|token| !token.is_empty()).map(str::to_string)
 }
 
-/// The saved Gemini API key that goes to the CLI (`antigravityKeyOptions.key`): none when the user set a gateway or
-/// a key of their own in the provider variables.
+/// The user set a gateway or a key of their own in the provider variables.
+pub fn has_own_key(variables: &[(String, String)]) -> bool {
+    variables.iter().any(|(name, _)| name == "AGY_LLM_GATEWAY_URL" || name == "GEMINI_API_KEY")
+}
+
+/// The saved Gemini API key that goes to the CLI (`antigravityKeyOptions.key`): none when the user set their own.
 pub fn saved_key(key: Option<String>, variables: &[(String, String)]) -> Option<String> {
-    let own = variables.iter().any(|(name, _)| name == "AGY_LLM_GATEWAY_URL" || name == "GEMINI_API_KEY");
-    if own { None } else { key.filter(|key| !key.is_empty()) }
+    if has_own_key(variables) { None } else { key.filter(|key| !key.is_empty()) }
 }
 
 #[cfg(test)]

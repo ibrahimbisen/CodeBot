@@ -79,8 +79,11 @@ import {
   UserRoundPlus,
   X,
 } from "@codebot/ui";
+import { copyText } from "@codebot/ui/clipboard";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createStore, For, onCleanup, Show } from "solid-js";
+import { AccountUseAction, AccountUseStatus, accountSwitchedText } from "../../components/AccountUse";
+import { PoolOrderPrompt } from "../../components/PoolOrderPrompt";
 import { ProviderAccountRenameField } from "../../components/ProviderAccountList";
 import type { ProviderPickerOption } from "../../components/ProviderPicker";
 import {
@@ -90,10 +93,13 @@ import {
   isApiKeyAccount,
   isProviderKeyAccount,
   type ProviderPickerAccount,
+  paidOutsidePool,
+  poolAccounts,
   providerAccountName,
 } from "../../components/provider-accounts";
 import {
   createProviderRow,
+  customEngineActionText,
   customEngineDownloadAction,
   PROVIDER_ACTION_LABEL,
   PROVIDER_ACTION_TEXT,
@@ -108,6 +114,7 @@ import { useText } from "../../text";
 import { toast } from "../../toast";
 import { AccountUsageWindowList } from "../account/AccountUsageDetails";
 import type { AccountUsageProviderRow, AccountUsageWindowRow } from "../account/account-usage-view";
+import { accountUseRow } from "../account/account-usage-view";
 import { providerUpdateAvailable, providerVersionLabel } from "../provider-updates/provider-update";
 import { DangerZone, DetailHeader, type IntegrationStatus } from "./IntegrationLayout";
 import { type KeyDialogText, OpenCodeKeyDialog, type ProviderKeyApi } from "./OpenCodeKeyDialog";
@@ -797,6 +804,8 @@ function AccountsSection(props: SectionProps) {
   const [removing, setRemoving] = createSignal<ProviderPickerAccount | null>(null);
   const [resetting, setResetting] = createSignal<ProviderPickerAccount | null>(null);
   const [disconnecting, setDisconnecting] = createSignal<ProviderPickerAccount | null>(null);
+  const [paying, setPaying] = createSignal<ProviderPickerAccount | null>(null);
+  const [switching, setSwitching] = createSignal<ProviderPickerAccount | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
   const [usageResets, setUsageResets] = createSignal<readonly ProviderUsageResets[]>([]);
@@ -806,6 +815,18 @@ function AccountsSection(props: SectionProps) {
     void Promise.resolve(action()).catch((failure: unknown) =>
       setError(errorMessage(failure, t("provider.account.actionFailed", { name }))),
     );
+  };
+  const useAccount = async (target: ProviderPickerAccount, acceptCost: boolean) => {
+    const name = providerAccountName(t, accounts(), target.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await props.accountActions?.use?.(props.option.id, target.id, acceptCost);
+      const switched = accountSwitchedText(t, name, props.option.accountUse);
+      setNotice([switched.title, switched.description].filter(Boolean).join(" "));
+    } catch (failure) {
+      setError(errorMessage(failure, t("provider.account.switchFailed", { name })));
+    }
   };
   let resetsRead = 0;
   const readUsageResets = (): void => {
@@ -854,10 +875,46 @@ function AccountsSection(props: SectionProps) {
   const pool = () => (props.accountActions?.setPool ? props.option.accountPool : undefined);
   const planAccounts = () => accounts().filter((account) => !isApiKeyAccount(account.id, props.option.id));
   const poolOffered = () => Boolean(props.accountActions?.setPool) && (planAccounts().length > 1 || Boolean(pool()));
+  const orderable = () => Boolean(props.accountActions?.setPool && props.accountActions.orderSupported);
+  const [ordering, setOrdering] = createSignal(false);
+  const order = () => (orderable() ? pool()?.order : undefined);
+  const numbered = () =>
+    order() ? poolAccounts(accounts(), pool(), props.option.id).map((account) => account.id) : [];
+  // With an order, the accounts are listed in it; those that are not in the pool follow.
+  const listed = () => {
+    const ids = numbered();
+    const rank = (id: string) => (ids.includes(id) ? ids.indexOf(id) : ids.length);
+    return ids.length > 0 ? [...accounts()].sort((left, right) => rank(left.id) - rank(right.id)) : accounts();
+  };
+  const poolText = () => {
+    if (order()) return "provider.account.poolOrderDescription";
+    return orderable() && !pool() ? "provider.account.poolOfferDescription" : "provider.account.poolDescription";
+  };
+  const poolKeyRule = () => {
+    if (paidOutsidePool(pool()).length > 0) return t("provider.account.poolKeyRule");
+    const savedKey = pool() && accounts().some((account) => isApiKeyAccount(account.id));
+    return savedKey ? t("provider.account.poolKeyRuleFixed") : null;
+  };
+  const switchPool = (enabled: boolean) => {
+    const leftOut = pool()?.leftOut ?? [];
+    if (!enabled || !orderable()) return setPool(enabled, leftOut);
+    // Turned on by the person: the listed order, older account first, until they choose another one.
+    run(props.option.name, async () => {
+      const first = poolAccounts(accounts(), undefined, props.option.id).map((account) => account.id);
+      await props.accountActions?.setPool?.(props.option.id, true, leftOut, first);
+      setOrdering(true);
+    });
+  };
   const poolLabelId = `provider-settings-${props.option.id}-pool-label`;
   const maxAccounts = () => props.accountActions?.maxAccounts ?? MAX_PROVIDER_ACCOUNTS;
-  const setPool = (enabled: boolean, leftOut: readonly string[]) =>
+  const setPool = (enabled: boolean, leftOut: readonly string[]) => {
+    setOrdering(false);
     run(props.option.name, () => props.accountActions?.setPool?.(props.option.id, enabled, leftOut));
+  };
+  const togglePool = (id: string) => {
+    const leftOut = pool()?.leftOut;
+    if (leftOut) setPool(true, leftOut.includes(id) ? leftOut.filter((left) => left !== id) : [...leftOut, id]);
+  };
   const removeDescription = (account: ProviderPickerAccount | null) => {
     if (!account) return "";
     const first = accounts()[0];
@@ -913,37 +970,49 @@ function AccountsSection(props: SectionProps) {
           <Item class="settings-modal-row">
             <ItemContent>
               <ItemTitle id={poolLabelId}>{t("provider.account.pool")}</ItemTitle>
-              <ItemDescription>{t("provider.account.poolDescription")}</ItemDescription>
+              <ItemDescription>
+                {t(poolText())}
+                <Show when={poolKeyRule()}>{(rule) => ` ${rule()}`}</Show>
+              </ItemDescription>
             </ItemContent>
             <ItemActions>
+              <Show when={orderable() && pool() && poolAccounts(accounts(), pool(), props.option.id).length > 1}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={props.disabled}
+                  onClick={() => setOrdering(true)}
+                >
+                  {t(order() ? "provider.account.changeOrder" : "provider.account.setOrder")}
+                </Button>
+              </Show>
               <Switch
                 checked={Boolean(pool())}
                 disabled={props.disabled === true}
                 aria-labelledby={poolLabelId}
-                onChange={(enabled: boolean) => setPool(enabled, pool()?.leftOut ?? [])}
+                onChange={(enabled: boolean) => switchPool(enabled)}
               />
             </ItemActions>
           </Item>
         </Show>
-        <For each={accounts()} keyed={(account) => account.id}>
+        <For each={listed()} keyed={(account) => account.id}>
           {(account) => (
             <AccountRow
               {...props}
               account={account()}
               accounts={accounts()}
+              position={numbered().indexOf(account().id) + 1}
               pool={pool()}
               onTogglePool={() => {
-                const current = pool();
-                if (!current) return;
-                const id = account().id;
-                setPool(
-                  true,
-                  current.leftOut.includes(id)
-                    ? current.leftOut.filter((left) => left !== id)
-                    : [...current.leftOut, id],
-                );
+                if (paidOutsidePool(pool()).includes(account().id)) setPaying({ ...account() });
+                else togglePool(account().id);
               }}
               run={run}
+              onUse={() => {
+                if (props.option.accountUse?.paid.includes(account().id)) setSwitching({ ...account() });
+                else void useAccount({ ...account() }, false);
+              }}
               onRemove={() => setRemoving({ ...account() })}
               onDisconnect={
                 props.accountActions?.signOut && SIGN_OUT_PROVIDERS.has(props.option.id)
@@ -980,6 +1049,18 @@ function AccountsSection(props: SectionProps) {
           <OpenCodeKeyDialog api={keyApi(keyTarget() ?? null)} text={text()} onClose={() => setKeyTarget(undefined)} />
         )}
       </Show>
+      <PoolOrderPrompt
+        provider={props.option.id}
+        accounts={accounts()}
+        pool={pool()}
+        actions={props.accountActions}
+        usage={props.usage}
+        open={ordering()}
+        onClose={() => setOrdering(false)}
+        onError={(failure) =>
+          setError(errorMessage(failure, t("provider.account.actionFailed", { name: props.option.name })))
+        }
+      />
       <ConfirmDialog
         open={removing() !== null}
         tone="destructive"
@@ -1024,6 +1105,40 @@ function AccountsSection(props: SectionProps) {
           if (target) {
             run(providerAccountName(t, accounts(), target.id), () => props.accountActions?.signOut?.(props.option.id));
           }
+        }}
+      />
+      <ConfirmDialog
+        open={switching() !== null}
+        tone="default"
+        icon={<CirclePlus aria-hidden="true" />}
+        title={t("provider.account.useTitle", {
+          name: switching() ? providerAccountName(t, accounts(), switching()?.id ?? "") : "",
+        })}
+        description={t("provider.account.payPerUse")}
+        confirmLabel={t("provider.account.use")}
+        initialFocus="cancel"
+        onCancel={() => setSwitching(null)}
+        onConfirm={() => {
+          const target = switching();
+          setSwitching(null);
+          if (target) void useAccount(target, true);
+        }}
+      />
+      <ConfirmDialog
+        open={paying() !== null}
+        tone="default"
+        icon={<CirclePlus aria-hidden="true" />}
+        title={t("provider.account.addToPoolTitle", {
+          name: paying() ? providerAccountName(t, accounts(), paying()?.id ?? "") : "",
+        })}
+        description={t("provider.account.addToPoolDescription")}
+        confirmLabel={t("provider.account.addToPoolConfirm")}
+        initialFocus="cancel"
+        onCancel={() => setPaying(null)}
+        onConfirm={() => {
+          const target = paying();
+          setPaying(null);
+          if (target) togglePool(target.id);
         }}
       />
       <ConfirmDialog
@@ -1074,6 +1189,8 @@ function AccountRow(
   props: SectionProps & {
     account: ProviderPickerAccount;
     accounts: readonly ProviderPickerAccount[];
+    /** Its number in the order of the pool; 0 without one. */
+    position: number;
     run: (name: string, action: () => Promise<void> | undefined) => void;
     onRemove: () => void;
     onDisconnect: (() => void) | undefined;
@@ -1081,6 +1198,7 @@ function AccountRow(
     onResetUsage: () => void;
     pool: ProviderAccountPool | undefined;
     onTogglePool: () => void;
+    onUse: () => void;
     onChangeKey: (() => void) | undefined;
   },
 ) {
@@ -1105,8 +1223,18 @@ function AccountRow(
   const connecting = () => !own() && !apiKey() && !keyAccount() && state() === "connecting";
   const ownSigningIn = () => own() && props.row.signingIn();
   const agents = () => props.account.usedBy ?? [];
+  const use = () =>
+    props.option.accountUse && props.accounts.length > 1
+      ? accountUseRow(props.option.accountUse, props.account.id)
+      : undefined;
+  const inUse = () => {
+    const state = props.option.accountUse;
+    if (state && props.accounts.length > 1) return state.inUse === props.account.id && state.waiting.length === 0;
+    return inPool() && props.pool?.inUse === props.account.id;
+  };
   const poolMember = () => Boolean(props.pool) && !apiKey() && !keyAccount();
   const inPool = () => poolMember() && !props.pool?.leftOut.includes(props.account.id);
+  const paid = () => props.pool?.payPerUse?.includes(props.account.id) ?? false;
   const detail = () =>
     [
       props.account.email && props.account.email !== name() ? props.account.email : null,
@@ -1132,7 +1260,19 @@ function AccountRow(
   return (
     <Item class="settings-modal-row provider-settings-account">
       <ItemContent>
-        <Show when={renaming()} fallback={<ItemTitle>{name()}</ItemTitle>}>
+        <Show
+          when={renaming()}
+          fallback={
+            <ItemTitle class="provider-settings-account-title">
+              <Show when={props.position > 0}>
+                <span class="pool-order-number" title={t("provider.account.position", { number: props.position })}>
+                  {props.position}
+                </span>
+              </Show>
+              {name()}
+            </ItemTitle>
+          }
+        >
           <ProviderAccountRenameField
             value={props.account.label ?? ""}
             placeholder={name()}
@@ -1145,6 +1285,18 @@ function AccountRow(
           />
         </Show>
         <Show when={detail()}>{(text) => <ItemDescription>{text()}</ItemDescription>}</Show>
+        <Show when={use()?.waiting.length ? use() : undefined}>
+          {(state) => (
+            <>
+              <ItemDescription>
+                <AccountUseStatus use={state()} />
+              </ItemDescription>
+              <ItemDescription>
+                {t("provider.account.switchingAgents", { agents: format.list(state().waiting) })}
+              </ItemDescription>
+            </>
+          )}
+        </Show>
         <Show when={usage()?.windows.length ? usage() : undefined}>
           {(reading) => <AccountUsageBars reading={reading()} name={name()} />}
         </Show>
@@ -1156,6 +1308,9 @@ function AccountRow(
         </Show>
         <Show when={state() === "connected" && props.account.message}>
           {(message) => <ItemDescription role="status">{sourceText(message())}</ItemDescription>}
+        </Show>
+        <Show when={paid() && !(state() === "connected" && props.account.message)}>
+          <ItemDescription>{t("provider.account.payPerUse")}</ItemDescription>
         </Show>
         <Show when={state() !== "connected"}>
           <ItemDescription class={{ "provider-settings-warning": needsSignIn() }}>
@@ -1170,10 +1325,21 @@ function AccountRow(
         <Show when={poolMember() && !inPool()}>
           <Badge variant="secondary">{t("provider.account.notInPool")}</Badge>
         </Show>
-        <Show when={inPool() && props.pool?.inUse === props.account.id}>
+        <Show when={inUse()}>
           <Badge variant="success-light">{t("provider.account.inUse")}</Badge>
         </Show>
         <Show when={usage()}>{(reading) => <UsageBadge reading={reading()} name={name()} />}</Show>
+        <Show when={props.accountActions?.use ? use() : undefined}>
+          {(state) => (
+            <AccountUseAction
+              use={state()}
+              name={name()}
+              now={Date.now()}
+              disabled={props.disabled}
+              onUse={props.onUse}
+            />
+          )}
+        </Show>
         <Show when={signInAgain()}>
           <Button
             type="button"
@@ -1231,7 +1397,7 @@ function AccountRow(
                     fallback={
                       <>
                         <CirclePlus aria-hidden="true" />
-                        {t("provider.account.putBackInPool")}
+                        {t(paid() ? "provider.account.addToPool" : "provider.account.putBackInPool")}
                       </>
                     }
                   >
@@ -1835,7 +2001,7 @@ function RuntimeSection(props: SectionProps) {
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => void navigator.clipboard.writeText(props.option.diagnostics ?? "")}
+                    onClick={() => void copyText(props.option.diagnostics ?? "")}
                   >
                     <Copy aria-hidden="true" />
                     {t("provider.action.copyDiagnostics")}
@@ -2538,6 +2704,16 @@ function CustomEndpointsPage(props: ProviderSettingsPageProps) {
     if (ready() || turnOnOffered() || (!props.onDownloadProvider && !props.onCancelProviderDownload)) return undefined;
     return customEngineDownloadAction(engine());
   };
+  const subtitle = () => {
+    const option = engine();
+    if (ready() || !option) return t("provider.custom.description");
+    if (option.off) return t("provider.settings.turnOnFirst", { name: option.name });
+    const runtime = option.runtimeStatus;
+    if (runtime?.phase === "not-downloaded") return t("provider.settings.downloadFirst", { name: option.name });
+    if (runtime?.phase === "downloading" && !runtime.message)
+      return t("provider.picker.downloading", { percent: format.percent(Math.round(runtime.progress ?? 0) / 100) });
+    return providerStatusLabel(t, format, option.state, false, runtime);
+  };
   const runsOn = (endpoint: CustomProviderSummary) =>
     t("customProvider.list.runsOn", {
       name: agentProviderName(endpoint.harness ?? DEFAULT_CUSTOM_PROVIDER_HARNESS),
@@ -2554,13 +2730,7 @@ function CustomEndpointsPage(props: ProviderSettingsPageProps) {
             ? t("provider.endpointCount", { count: endpoints().length })
             : t("provider.status.notConnected")
         }
-        subtitle={
-          ready() || !engine()
-            ? t("provider.custom.description")
-            : engineOff()
-              ? t("provider.settings.turnOnFirst", { name: engine()?.name ?? "" })
-              : providerStatusLabel(t, format, engine()?.state ?? "checking")
-        }
+        subtitle={subtitle()}
       />
       <SettingsSection
         title={t("provider.settings.endpoints")}
@@ -2610,7 +2780,7 @@ function CustomEndpointsPage(props: ProviderSettingsPageProps) {
                     : props.onDownloadProvider?.("opencode"))
                 }
               >
-                {t(PROVIDER_ACTION_TEXT[action()])}
+                {customEngineActionText(t, action(), engine()?.name ?? "")}
               </Button>
             )}
           </Show>

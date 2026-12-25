@@ -3,6 +3,7 @@ import { Badge, Button, ConfirmDialog, History, IconButton, RefreshCw, Spinner }
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createSignal, For, Match, onCleanup, onSettled, Show, Switch, untrack } from "solid-js";
+import { createMinuteClock } from "./explorer-clock";
 import { gitTimeAgo } from "./explorer-git-graph";
 import type { ExplorerPort } from "./explorer-port";
 import { acquireExplorerSession } from "./explorer-session";
@@ -18,6 +19,7 @@ export interface CheckpointsPanelProps {
 
 export function CheckpointsPanel(props: CheckpointsPanelProps): JSX.Element {
   const { t, format, errorMessage } = useText();
+  const now = createMinuteClock();
   const acquired = untrack(() => acquireExplorerSession(props.serverId, props.scope, props.port));
   const session = acquired.session;
   onCleanup(acquired.release);
@@ -138,7 +140,7 @@ export function CheckpointsPanel(props: CheckpointsPanelProps): JSX.Element {
                       {t(explorerCheckpointKindText(checkpoint().kind))}
                     </span>
                     <span class="explorer-git-folder" title={at(checkpoint())}>
-                      {gitTimeAgo(format.locale, checkpoint().createdAt)}
+                      {gitTimeAgo(format.locale, checkpoint().createdAt, now())}
                     </span>
                     <Button
                       variant="ghost"

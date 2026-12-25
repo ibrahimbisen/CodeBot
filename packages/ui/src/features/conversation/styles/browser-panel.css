@@ -105,12 +105,12 @@
 
 .browser-recording-status {
   background: var(--codebot-danger-soft);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .browser-diagnostic-status {
   background: var(--codebot-warning-soft);
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 .browser-profile-status {
@@ -254,4 +254,9 @@
 
 .browser-empty-state span {
   font-size: var(--codebot-text-sm);
+}
+
+.browser-surface .browser-empty-state > .ui-button {
+  justify-self: center;
+  margin-top: var(--codebot-space-2);
 }

@@ -53,13 +53,36 @@ pub(super) struct AppHost(pub(super) Arc<HostApp>);
 /// status as `host:event` to every app window (`forwardHostStatus`), and stopped at the shutdown.
 /// The services of the Team API route groups (owner SRV3).
 pub mod team_api_routes;
+mod member_calls;
 mod team_routes;
 mod workspace_file;
 #[cfg(test)]
-mod capability_guard;
+pub(crate) mod capability_guard;
+#[cfg(test)]
+mod route_guard;
 
-pub fn app_host(context: &Context) -> Arc<HostApp> {
-    let shared = context.shared(|context| {
+/// The team store of the app's host, from the moment the host is made.
+#[derive(Default)]
+struct HostStore(std::sync::OnceLock<codebot_team::store::SharedTeamStore>);
+
+/// The one host of [`host_core`].
+#[derive(Default)]
+struct HostCore(std::sync::OnceLock<Arc<HostApp>>);
+
+/// `ownerMemberId()` of the agent service. The agent host asks at each event, also while the host is made.
+pub(super) fn owner_member_id(context: &Context) -> impl Fn() -> Option<String> + Send + Sync + 'static {
+    let host = context.shared(|_| HostStore::default());
+    move || host.0.get().and_then(codebot_team::store::SharedTeamStore::owner_member_id)
+}
+
+/// The app's host, without the services of its Team API routes: for a caller that needs the team store or the host
+/// service only. Any thread may ask, also while the groups register (the Vault asks the rules for members from a
+/// thread of its own). It is made once: a second host would take the first one's place in the shared services.
+pub(crate) fn host_core(context: &Context) -> Arc<HostApp> {
+    let cell = context.shared(|_| HostCore::default());
+    Arc::clone(cell.0.get_or_init(|| {
+        // The host starts tasks, and its start must run on the core's runtime.
+        let _runtime = context.enter_runtime();
         let sender = context.clone();
         let on_status: StatusListener = Arc::new(move |status| sender.emit(codebot_host::rpc::EVENT, status.clone()));
         let options = HostAppOptions {
@@ -88,12 +111,21 @@ pub fn app_host(context: &Context) -> Arc<HostApp> {
             members: Some(super::host_admin::member_stores(context)),
         };
         let app = HostApp::with_options(&context.user_data, context.services.clone(), Some(on_status), options);
+        let _ = context.shared(|_| HostStore::default()).0.set(app.service.store().clone());
         app.bind();
         let access = Arc::clone(super::host_admin::host_admin(context).access());
         app.set_agent_access_levels(Arc::new(move |server_id| match access.levels(server_id) {
             codebot_host_admin::access::Levels::Closed => serde_json::json!("closed"),
             codebot_host_admin::access::Levels::Open(state) => state.value(),
         }));
+        app
+    }))
+}
+
+/// The app's host with its Team API routes.
+pub fn app_host(context: &Context) -> Arc<HostApp> {
+    let shared = context.shared(|context| {
+        let app = host_core(context);
         // The services of the Team API route groups (`options.vault`, `options.admin`, ...).
         let store = app.team_api().store();
         app.team_api().install_routes(|routes| team_api_routes::install(context, routes, store, Arc::clone(&app.service)));
@@ -156,6 +188,22 @@ pub fn install_team_host_update(
     })
 }
 
+/// Tells the Team API whether the agent service stands still ([`LoopbackTeamApi::set_agents_silent`]).
+///
+/// [`LoopbackTeamApi::set_agents_silent`]: codebot_host::api_server::LoopbackTeamApi::set_agents_silent
+pub type AgentsSilentTeller = Arc<dyn Fn(bool) + Send + Sync>;
+
+/// The function for the watch of the shell. It is made while the agent service answers, because the watch must not wait
+/// for a lock of the core later.
+pub fn agents_silent_teller(context: &Context) -> AgentsSilentTeller {
+    let api = Arc::downgrade(app_host(context).team_api());
+    Arc::new(move |silent| {
+        if let Some(api) = api.upgrade() {
+            api.set_agents_silent(silent);
+        }
+    })
+}
+
 /// The app's screen and input for the remote screen of the Team API peers, installed by the shell: the remote screen
 /// routes answer and `remote-desktop` is advertised.
 pub fn install_team_screen(context: &Context, port: Arc<dyn codebot_host::remote_screen::ScreenPort>) {
@@ -192,6 +240,42 @@ fn register(registry: &mut Registry, context: &Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_new_access_level_tells_the_connected_people() {
+        use codebot_host_admin::access::Change;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let (context, _folder) = super::capability_guard::test_context();
+        let told = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&told);
+        app_host(&context).team_api().routes().on_access_change(Box::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        let access = Arc::clone(crate::channels::host_admin::host_admin(&context).access());
+        let agents = ["agent-1".to_string()];
+        let everyone = serde_json::Map::from_iter([("agent-1".to_string(), serde_json::json!("none"))]);
+        let change = Change { revision: 0, everyone, roles: Vec::new() };
+        let saved = tokio::task::spawn_blocking(move || access.set("server-1", &change, &agents, &agents).is_ok());
+        assert!(saved.await.unwrap());
+        assert_eq!(told.load(Ordering::SeqCst), 1);
+    }
+
+    /// The Vault writes the key copies of the agents on a thread of its own at the start, and it asks the rules for
+    /// members there, which can be before the groups made the host.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_thread_without_a_runtime_can_ask_for_the_host_first() {
+        let (context, _folder) = super::capability_guard::test_context();
+        let asked = context.clone();
+        std::thread::spawn(move || {
+            use codebot_agent_host::member_rules::MemberRules as _;
+            crate::member_rules::member_rules(&asked).member_of_agent("agent-1");
+        })
+        .join()
+        .expect("no panic");
+        let first = host_core(&context);
+        assert!(Arc::ptr_eq(&first, &app_host(&context)), "the app has one host");
+    }
 
     /// The renderer reads `host:get-status` at the start (`servers-context.tsx`) and `host:get-presence` for the
     /// local server: both answer through the registered core, with a status of an unconfigured host.

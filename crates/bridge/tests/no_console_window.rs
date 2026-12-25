@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 /// Programs that exist on macOS and Linux only, and the Windows file manager.
-const OTHER_PROGRAMS: [&str; 8] = ["\"/", "\"kill\"", "\"ps\"", "\"open\"", "\"uname\"", "\"osascript\"", "\"xdg-open\"", "\"explorer\""];
+const OTHER_PROGRAMS: [&str; 9] = ["\"/", "\"gdbus\"", "\"kill\"", "\"ps\"", "\"open\"", "\"uname\"", "\"osascript\"", "\"xdg-open\"", "\"explorer\""];
 const FLAGS: [&str; 3] = ["hide_console(", "creation_flags(", "hide_window("];
 const REASON: &str = "// No console flag: ";
 

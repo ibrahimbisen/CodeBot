@@ -585,9 +585,15 @@ fn scope_key(input: &UsageInput) -> String {
     json!([input.scope, input.agent_id, input.conversation_id, input.channel_id]).to_string()
 }
 
+struct Cached {
+    at: Instant,
+    stored_files: usize,
+    scan: Arc<Scan>,
+}
+
 #[derive(Default)]
 struct State {
-    cache: HashMap<String, (Instant, Arc<Scan>)>,
+    cache: HashMap<String, Cached>,
     generation: u64,
 }
 
@@ -608,21 +614,24 @@ impl Service {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `#scan(input)`: the scan of the last minute, else a new one (one at a time).
+    /// `#scan(input)`: the scan of the last minute, else a new one (one at a time). A new or deleted file ends the
+    /// minute.
     async fn cached_scan(&self, input: &UsageInput) -> Result<Arc<Scan>, Failure> {
         let _turn = self.gate.lock().await;
         let key = scope_key(input);
+        let stored_files = self.sources.services.agents().list_stored_files().await?.len();
         if input.force != Some(true)
-            && let Some((at, scan)) = self.state().cache.get(&key)
-            && at.elapsed() < CACHE_TTL
+            && let Some(cached) = self.state().cache.get(&key)
+            && cached.at.elapsed() < CACHE_TTL
+            && cached.stored_files == stored_files
         {
-            return Ok(Arc::clone(scan));
+            return Ok(Arc::clone(&cached.scan));
         }
         let generation = self.state().generation;
         let scan = Arc::new(self.sources.scan(input).await?);
         let mut state = self.state();
         if state.generation == generation {
-            state.cache.insert(key, (Instant::now(), Arc::clone(&scan)));
+            state.cache.insert(key, Cached { at: Instant::now(), stored_files, scan: Arc::clone(&scan) });
         }
         Ok(scan)
     }

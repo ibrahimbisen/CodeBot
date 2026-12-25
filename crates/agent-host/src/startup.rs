@@ -7,8 +7,8 @@
 //! `agent:send-message` waits for a running start with [`ready`].
 //!
 //! Steps of other parts that the host does not have yet are not run (a comment at their place names the owner): the
-//! channel links and the MCP catalog rows (AGENT-TASKS, AGENT-ATTN), the routines (REV-BD), the memory hold and the
-//! live voice (REV-BD, VOICE-B).
+//! channel links and the MCP catalog rows (AGENT-TASKS, AGENT-ATTN), the routines (REV-BD) and the live voice (REV-BD,
+//! VOICE-B).
 //!
 //! Owner: RT-WIRE3.
 use crate::error::{AgentError, AgentResult};
@@ -73,12 +73,16 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     // `routines.reconcileDelivery` and `routines.stateChanged` for the mailbox sync.
     crate::routines::install(host);
     host.mailbox().initialize(Io::Spawn).await.map_err(failed("initialize mailbox"))?;
-    // `restore channel links`: `mailbox.useMessagingLane`, `mcp.migrateCatalogRows`, `channelRequestReturns.restore`,
-    // `channels.restoreDeliveryLinks`, `channels.removeDeletedMembers` (AGENT-TASKS, AGENT-ATTN: their install sets
-    // them on the host's parts).
-    crate::engine_routes::thread_calls::request(host, "reconcileProviderSessionFiles", json!({}))
-        .await
-        .map_err(failed("reconcile provider sessions"))?;
+    crate::messaging_threads::use_lane(host).map_err(failed("restore channel links"))?;
+    if let Err(error) = crate::service_parts::mcp::gateway(host).migrate_catalog_rows() {
+        tracing::warn!(error = %error.message, "The installed MCP servers of the catalog could not be updated.");
+    }
+    if let Err(error) = crate::channels::returns::restore(host) {
+        tracing::error!(error = %error.message, "The results of channel requests could not be read at the start.");
+    }
+    if let Err(error) = crate::engine_routes::thread_calls::reconcile_provider_session_files(host).await {
+        tracing::warn!(error = %error.message, "The files of provider sessions that are gone could not be removed.");
+    }
     // `rust.plan.init(PLAN_CONTINUATION_LIMIT)`.
     host.engine_call("runtime:planContinuation.init", json!({ "limit": PLAN_CONTINUATION_LIMIT }))
         .await
@@ -86,8 +90,17 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     // `recover agent state`: `#boot.recoverPersistedTurns()`; the routines' `pauseForAgentsHiddenBeforeWork` and
     // `skipMissed` are REV-BD's.
     crate::engine_routes::boot::recover_persisted_turns(host).await.map_err(failed("recover agent state"))?;
+    if let Err(error) = crate::cut_turns::tell(host) {
+        tracing::error!(error = %error.message, "The chats could not say which turns ended with the app.");
+    }
+    if let Err(error) = crate::rewind::recover(host).await {
+        tracing::error!(error = %error.message, "The open chat rewinds could not be read at the start.");
+    }
     if let Err(error) = crate::channels::recover::recover(host) {
         tracing::error!(error = %error.message, "The open channel work could not be settled at the start.");
+    }
+    if let Err(error) = crate::goals::recover(host) {
+        tracing::error!(error = %error.message, "The goals could not be settled at the start.");
     }
     // `pauseForAgentsHiddenBeforeWork()` and `skipMissed(now, held)`: a failure is logged, the start goes on.
     if let Err(error) = crate::routines::recover(host) {
@@ -106,14 +119,22 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     {
         tracing::warn!(%error, "The built-in skills could not be synced for the existing agents.");
     }
+    if let Some(places) = host.lifecycle().places() {
+        let agents = store.list().iter().map(|agent| crate::store::agent::id(agent).to_owned()).collect();
+        let stored = host.mailbox().with(|mailbox| mailbox.list_stored_files());
+        let files = stored.iter().filter_map(|file| file["attachment"]["id"].as_str().map(str::to_owned)).collect();
+        places.settle_library_folders(&agents, &files);
+    }
     // `publish queues`.
     for agent in store.list() {
         crate::mailbox::sync::emit_queue(host, crate::store::agent::id(&agent));
     }
-    // `#tasks.releaseAfterLostWork(taskId)` of every open task.
+    // `#tasks.releaseAfterLostWork(taskId)` of every open task. An error stays with its task.
     for agent in store.list() {
         for task_id in crate::threads::tasks::open_task_ids(host, crate::store::agent::id(&agent))? {
-            crate::threads::tasks::release_after_lost_work(host, &task_id).await?;
+            if let Err(error) = crate::threads::tasks::release_after_lost_work(host, &task_id).await {
+                tracing::error!(task_id, error = %error.message, "A task could not be settled at the start.");
+            }
         }
     }
     // `routines.resumePendingRuns()`: runs that had no delivery when the app stopped.
@@ -125,17 +146,23 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
         tracing::warn!(error = %error.message, "The pending channel routine runs could not be resumed.");
     }
     crate::channel_routines::reconcile_all(host);
+    // `routineFlowRuntime.sweep()`: the answers of the runs that ended when the app stopped.
+    host.spawn(crate::routine_flows::sweep);
     if let Some(timer) = host.routine_timer() {
         timer.arm();
     }
+    // `#memoryHold.start()`.
+    crate::engine_routes::gates::retry_waiting_chats(host);
     // Project sharing: queued messages of a member who has no access any more go (the start-up sweep).
     crate::access_end::schedule(host);
+    crate::local_scripts::sync(host).await;
     Ok(())
 }
 
 /// `AgentService.stop()`: what the host has of it, in the TypeScript order.
 pub async fn stop(host: &Arc<AgentHost>) {
     host.set_stopping(true);
+    crate::local_scripts::sync(host).await;
     // RT-WIRE3-B: `this.#liveVoice.dispose()`.
     if let Some(live_voice) = crate::live_voice::service(host) {
         live_voice.dispose().await;

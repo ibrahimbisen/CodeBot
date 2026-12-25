@@ -53,6 +53,7 @@ export const messages = defineMessages("crm", {
   "crm.field.currency": "Currency",
   "crm.field.add": "Add",
   "crm.field.edit": "Edit {field}: {value}",
+  "crm.field.emailInvalid": "Enter a valid email address.",
   "crm.planField.name": "Name",
   "crm.planField.amount": "Price",
   "crm.planField.every": "Billing period",
@@ -160,7 +161,7 @@ export const messages = defineMessages("crm", {
   "crm.payments.actions": "Actions",
   "crm.payments.noMatch": "No payments match",
   "crm.payments.picked": { one: "{count} selected", other: "{count} selected" },
-  "crm.payments.pickLabel": "Select {invoice}, {label}",
+  "crm.payments.pickLabel": "{invoice}, {label}",
   "crm.payments.clearPicked": "Clear selection",
   "crm.payment.invoice": "#{number}",
   "crm.payment.actions": "Actions for {invoice}",
@@ -252,6 +253,7 @@ export const messages = defineMessages("crm", {
 
   "crm.proposal.someCustomer": "a customer",
   "crm.proposal.somePayment": "a payment",
+  "crm.proposal.noValue": "Empty",
   "crm.proposal.customerCreate": "Add the customer {name}",
   "crm.proposal.customerUpdate": "Change {fields} of {customer}",
   "crm.proposal.status": "Set the status of {customer} to {status}",
@@ -291,9 +293,10 @@ export const messages = defineMessages("crm", {
   "crm.access.none": "No agents",
 
   "crm.export.button": "Export",
-  "crm.export.customersFile": "customers",
-  "crm.export.paymentsFile": "payments",
+  "crm.export.customersFile": "customers.csv",
+  "crm.export.paymentsFile": "payments.csv",
   "crm.export.done": { one: "Exported {count} row to {file}", other: "Exported {count} rows to {file}" },
+  "crm.export.failed": "Could not save the export.",
 
   "crm.form.customerTitle": "New customer",
   "crm.form.addCustomer": "Add customer",

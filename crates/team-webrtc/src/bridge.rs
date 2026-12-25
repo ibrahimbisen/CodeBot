@@ -32,6 +32,8 @@ pub const LIVENESS_INTERVAL: Duration = Duration::from_millis(30_000);
 pub const LIVENESS_MISSES: u32 = 2;
 pub const LIVENESS_DEAF_CHECKS: u32 = 4;
 pub const READY_TIMEOUT: Duration = Duration::from_millis(10_000);
+/// How long the page has for each of two answers when it opens its Signal sockets again ([`Bridge::renew_signals`]).
+pub const RENEW_TIMEOUT: Duration = Duration::from_millis(10_000);
 
 const LOG: &str = "team-webrtc-bridge";
 
@@ -288,11 +290,27 @@ impl Bridge {
         self.command(Command::RestartIce { peer_id: peer_id.into() }).await
     }
 
+    /// Opens the Signal sockets again after a sleep or in a new network. A page that says nothing then is stopped soon,
+    /// not only after the checks of [`Self::watch`]: until its new start this computer is offline for the others. After
+    /// a sleep the old messages of a silent page still come in, so only what it says to the second command counts.
     pub async fn renew_signals(&self) -> RtcResult<()> {
-        if !self.is_open() {
-            return Ok(());
+        let Some(generation) = self.state().page.as_ref().map(|page| page.generation) else { return Ok(()) };
+        if let Ok(answer) = tokio::time::timeout(RENEW_TIMEOUT, self.command(Command::RenewSignals)).await {
+            return answer;
         }
-        self.command(Command::RenewSignals).await
+        let heard = self.0.heard.load(Ordering::Relaxed);
+        if let Ok(answer) = tokio::time::timeout(RENEW_TIMEOUT, self.command(Command::Ping)).await {
+            return answer;
+        }
+        let silent = self.0.heard.load(Ordering::Relaxed) == heard;
+        if silent && self.port(generation).is_some_and(|port| port.force_stop()) {
+            tracing::warn!(
+                target: LOG,
+                "The Team WebRTC bridge says nothing after a sleep. It stops, and the next connection starts it again."
+            );
+        }
+        let command = Command::RenewSignals.kind();
+        Err(RtcError::plain(texts::text_with("error.remote.bridgeCommandTimeout", &[("command", command)])))
     }
 
     /// `getIceServers(peerId)`.
@@ -411,7 +429,11 @@ impl Bridge {
     }
 
     fn current(&self, generation: u64) -> bool {
-        self.state().page.as_ref().is_some_and(|page| page.generation == generation)
+        self.port(generation).is_some()
+    }
+
+    fn port(&self, generation: u64) -> Option<Arc<dyn PagePort>> {
+        self.state().page.as_ref().filter(|page| page.generation == generation).map(|page| page.port.clone())
     }
 
     /// The port's `message` listener: `bridgeMessageSchema.parse`, `#handleMessage`, then `bridge-ready`.
@@ -494,8 +516,7 @@ impl Bridge {
             if silent < LIVENESS_MISSES && deaf < LIVENESS_DEAF_CHECKS {
                 continue;
             }
-            let port = self.state().page.as_ref().filter(|page| page.generation == generation).map(|page| page.port.clone());
-            let Some(port) = port else { return };
+            let Some(port) = self.port(generation) else { return };
             if port.force_stop() {
                 tracing::warn!(
                     target: LOG,

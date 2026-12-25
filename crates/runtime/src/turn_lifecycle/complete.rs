@@ -628,8 +628,8 @@ impl TurnLifecycle {
         Ok(true)
     }
 
-    /// `#relayTaskResults`.
-    fn relay_task_results(&mut self, ports: &mut dyn TurnPorts, agent_id: &str, turn_id: &str, deliveries: &[Value], text: &str) -> Res<()> {
+    /// `#relayTaskResults`: whether an answer went out.
+    fn relay_task_results(&mut self, ports: &mut dyn TurnPorts, agent_id: &str, turn_id: &str, deliveries: &[Value], text: &str) -> Res<bool> {
         let mut reported: Vec<String> = Vec::new();
         for context in deliveries {
             let delivery = delivery_of(context);
@@ -660,6 +660,7 @@ impl TurnLifecycle {
                 turn_request_ids.push(id);
             }
         }
+        let mut sent = false;
         for request in request_ids {
             let Some(requester) = call_str(ports, "mailbox.requestSenderAgentId", &[json!(request)])?.filter(|r| !r.is_empty()) else { continue };
             if !call_bool(ports, "store.has", &[json!(requester)])?
@@ -670,8 +671,9 @@ impl TurnLifecycle {
                 continue;
             }
             self.send_result(ports, agent_id, turn_id, &request, &requester, text)?;
+            sent = true;
         }
-        Ok(())
+        Ok(sent)
     }
 
     /// `#sendResult`.
@@ -775,8 +777,8 @@ impl TurnLifecycle {
         self.completing_turns.remove(turn_id);
         self.quiet_channel_turns.remove(turn_id);
         let archive = self.archivable_routine_sessions.remove(thread_id);
-        let closed = call(ports, "hooks.closeRoutineSession", &[json!(thread_id), json!(archive)]);
-        result.and(closed.map(|_| ()))
+        ports.call_forked("hooks.closeRoutineSession", &[json!(thread_id), json!(archive)]);
+        result
     }
 
     /// Part A of `#completeTurn`: up to the finish check. `Some` when the check has to wait.
@@ -1448,6 +1450,7 @@ impl TurnLifecycle {
         let outcome = c.outcome.clone();
         let latest_text: Option<String> = c.latest.as_ref().map(|m| text_of(m).to_string());
         let started_background = c.running.as_ref().is_some_and(|r| r.started_background_work);
+        let mut sent = false;
         if !deliveries.is_empty() {
             let terminal = match outcome.as_str() {
                 "failed" => "failed",
@@ -1474,6 +1477,9 @@ impl TurnLifecycle {
                 call(ports, "mailbox.markTerminal", &[json!(id), json!(terminal), opt(reason.as_deref())])?;
                 sync_call(ports, "mailboxSync.syncDeliveryMessage", &mut c.snapshot, &[json!(id)])?;
             }
+            if deliveries.iter().any(|context| sender_kind(delivery_of(context)) == "agent") {
+                ports.put_snapshot(agent_id, &public, &c.snapshot);
+            }
             if !continues && !call_bool(ports, "conversation.isExecutionThread", std::slice::from_ref(&thread_arg))? && terminal == "completed" {
                 let result_text: Option<String> = if c.quiet { c.answer_text.clone() } else { latest_text.clone() };
                 let no_result = match &result_text {
@@ -1491,7 +1497,7 @@ impl TurnLifecycle {
                     }
                 }
                 let text = result_text.clone().unwrap_or(no_result);
-                self.relay_task_results(ports, agent_id, turn_id, &deliveries, &text)?;
+                sent = self.relay_task_results(ports, agent_id, turn_id, &deliveries, &text)? || !resulted.is_empty();
             }
             if !resulted.is_empty() {
                 keep_last_result(&mut self.last_results, &results_key, LastResult { turn_ids: vec![turn_id.to_string()], requests: resulted, interim: started_background });
@@ -1505,7 +1511,7 @@ impl TurnLifecycle {
                 }
                 let reason = if terminal == "failed" { c.failure.as_deref().filter(|f| !f.is_empty()).map(|f| self.redact(f)) } else { None };
                 let note = ended_task_report_note(reason.as_deref(), if terminal == "failed" { "The provider gave no reason." } else { "The turn was stopped." });
-                self.relay_task_results(ports, agent_id, turn_id, &deliveries, &note)?;
+                sent |= self.relay_task_results(ports, agent_id, turn_id, &deliveries, &note)?;
             }
             for context in &deliveries {
                 let delivery = delivery_of(context);
@@ -1520,11 +1526,13 @@ impl TurnLifecycle {
                     && (running.continues.is_empty() || running.continues.iter().any(|id| last.turn_ids.contains(id))) {
                         let text = c.answer_text.clone().unwrap_or_default();
                         let mut kept: Vec<Value> = Vec::new();
+                        ports.put_snapshot(agent_id, &public, &c.snapshot);
                         for request in &last.requests {
                             if self.relay_later_result(ports, agent_id, turn_id, request, &text)? {
                                 kept.push(request.clone());
                             }
                         }
+                        sent = !kept.is_empty();
                         if kept.is_empty() {
                             self.last_results.delete(&results_key);
                         } else {
@@ -1533,6 +1541,10 @@ impl TurnLifecycle {
                             self.last_results.set(&results_key, LastResult { turn_ids, requests: kept, interim: running.started_background_work });
                         }
                     }
+        // `#sendResult` put a marker of the answer into this chat.
+        if sent && let Some(current) = ports.current_snapshot(agent_id, &public) {
+            c.snapshot = current;
+        }
         if let Some(text) = latest_text.as_deref() {
             if !c.marker_answer && !call_bool(ports, "conversation.isExecutionThread", std::slice::from_ref(&thread_arg))? {
                 call(ports, "store.updatePreview", &[json!(agent_id), json!(text)])?;
@@ -1645,7 +1657,7 @@ impl TurnLifecycle {
             call(ports, "hooks.conversationTurnEnded", &[json!(agent_id), side_thread, json!(counts), json!(memory_committed)])?;
         }
         if c.should_compact {
-            call(ports, "compaction.request", &[json!(agent_id), json!(thread_id)])?;
+            ports.call_forked("compaction.request", &[json!(agent_id), json!(thread_id)]);
         } else {
             call(ports, "hooks.scheduleDrain", &[json!(agent_id)])?;
         }

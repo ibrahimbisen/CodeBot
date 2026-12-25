@@ -27,6 +27,7 @@ export function createSidebarScope(props: SidebarProps) {
     });
   const {
     assignedSectionId,
+    chatExpanded,
     chatIsUnread,
     chatKind,
     chatName,
@@ -40,10 +41,14 @@ export function createSidebarScope(props: SidebarProps) {
     listFilter,
     listFilterCount,
     listFiltered,
+    nextTargets,
+    now,
+    openNextChat,
     orderedPeople,
     personById,
     resolvedPinnedItems,
     sectionAcceptsChat,
+    sectionAttention,
     sectionCanNest,
     sectionChatCount,
     sectionChildren,
@@ -52,7 +57,6 @@ export function createSidebarScope(props: SidebarProps) {
     sectionLabel,
     sectionParent,
     sectionPosition,
-    sectionUnreadCount,
     sectionWorkingCount,
     setListFilter,
     shownPeople,
@@ -176,6 +180,14 @@ export function createSidebarScope(props: SidebarProps) {
     if (event.relatedTarget === null) setPointerInList(false);
   };
   const releaseOnBlur = () => setPointerInList(false);
+  const openNextOnShortcut = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.repeat || !props.nextShortcut?.matches(event)) return;
+    if (event.target instanceof Element && event.target.closest("[role=dialog], [role=alertdialog], [role=menu]"))
+      return;
+    event.preventDefault();
+    openNextChat();
+  };
+  window.addEventListener("keydown", openNextOnShortcut);
   document.addEventListener("pointerover", trackListPointer);
   document.addEventListener("pointerout", releaseListPointer);
   window.addEventListener("blur", releaseOnBlur);
@@ -184,6 +196,7 @@ export function createSidebarScope(props: SidebarProps) {
     document.removeEventListener("pointerover", trackListPointer);
     document.removeEventListener("pointerout", releaseListPointer);
     window.removeEventListener("blur", releaseOnBlur);
+    window.removeEventListener("keydown", openNextOnShortcut);
     stopSidebarDragging();
     scrollFades.stop();
   });
@@ -220,6 +233,7 @@ export function createSidebarScope(props: SidebarProps) {
     deleteTarget,
     channelDeleteTarget,
     deleting,
+    chatExpanded,
     chatIsUnread,
     chatPinnedItems,
     chatDropPlacement: dragState.chatDropPlacement,
@@ -245,6 +259,9 @@ export function createSidebarScope(props: SidebarProps) {
     listFilter,
     listFilterCount,
     listFiltered,
+    nextTargets,
+    now,
+    openNextChat,
     movePersonByKeyboard,
     movePinnedItem,
     moveFolderTo,
@@ -260,6 +277,7 @@ export function createSidebarScope(props: SidebarProps) {
     saveSectionEditor,
     scrollFades,
     sectionDeleteTarget,
+    sectionAttention,
     sectionCanNest,
     sectionChatCount,
     sectionChildren,
@@ -270,7 +288,6 @@ export function createSidebarScope(props: SidebarProps) {
     sectionParent,
     sectionPosition,
     sectionSiblingIndex,
-    sectionUnreadCount,
     sectionWorkingCount,
     setAgentListElement,
     setListFilter,

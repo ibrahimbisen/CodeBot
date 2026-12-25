@@ -60,7 +60,7 @@ pub fn requested(handle: &AppHandle, code: Option<i32>, resume: impl FnOnce(AppH
         _ => None,
     };
     // Never for a restart: Tauri does not hold it, and the next run keeps the data.
-    let drop_web_data = code != Some(tauri::RESTART_EXIT_CODE) && web_data::begin_drop(handle);
+    let drop_web_data = shell::TEST_BUILD && code != Some(tauri::RESTART_EXIT_CODE) && web_data::begin_drop(handle);
     let pages = handle
         .try_state::<Arc<Core>>()
         .filter(|_| code != Some(tauri::RESTART_EXIT_CODE) && live_pages::has_open_pages())
@@ -83,6 +83,7 @@ pub fn requested(handle: &AppHandle, code: Option<i32>, resume: impl FnOnce(AppH
         if let Some(core) = velm {
             core.stop_velm(flush).await;
         }
+        #[cfg(any(debug_assertions, feature = "test-mode"))]
         if drop_web_data {
             web_data::drop_store(&handle).await;
         }

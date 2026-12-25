@@ -173,6 +173,10 @@ pub trait RemoteServers: Send + Sync {
     /// `index.ts`). No servers: nothing is saved.
     async fn forget_saved_pictures(&self) {}
 
+    /// `disconnectRemoteSessions()`: the connections to the joined servers and what the app kept of them end with the
+    /// account that they belong to. No servers: no connections.
+    async fn disconnect_remote_sessions(&self) {}
+
     /// `downloadServerLogo(serverId, version): RemotePicture` (the `codebot-remote-server-logo` scheme of the shell).
     async fn download_server_logo(&self, server_id: &str, version: &str) -> Result<Value, ServiceError> {
         not_found()
@@ -189,6 +193,18 @@ pub trait RemoteServers: Send + Sync {
         bytes: Vec<u8>,
         server_id: &str,
         request_id: Option<&str>,
+    ) -> Result<Value, ServiceError> {
+        not_found()
+    }
+
+    /// The picture of an agent or of a group chat of a joined computer: `PUT` of the image to `route`, or `DELETE`
+    /// without one. The answer is the changed agent or chat.
+    async fn set_picture(
+        &self,
+        server_id: &str,
+        route: &str,
+        params: &[(&str, &str)],
+        image: Option<(String, Vec<u8>)>,
     ) -> Result<Value, ServiceError> {
         not_found()
     }

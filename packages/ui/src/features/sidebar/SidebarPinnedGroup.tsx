@@ -10,6 +10,7 @@ import { SidebarChannelContextMenu } from "./SidebarChannelContextMenu";
 import { SidebarGuestChatContextMenu } from "./SidebarGuestChat";
 import { SidebarNameTooltip } from "./SidebarNameTooltip";
 import { sidebarUnreadBadge } from "./sidebar-agent-states";
+import { sidebarAgentAttention, sidebarChannelAttention } from "./sidebar-attention";
 import { sidebarAgentStateLabel } from "./sidebar-filtering";
 import { sidebarPinnedItemKey } from "./sidebar-pins";
 import { useSidebarScope } from "./sidebar-scope";
@@ -157,6 +158,11 @@ export function SidebarPinnedGroup() {
                         title={props.compact ? undefined : stateLabel() || undefined}
                         aria-pressed={active() ? "true" : "false"}
                         data-cuelume-navigate=""
+                        data-attention={
+                          item.chat.kind === "agent"
+                            ? sidebarAgentAttention(props, item.chat.id)
+                            : sidebarChannelAttention(props, item.chat.channel)
+                        }
                         onClick={() => selectChat(item.chat)}
                       >
                         <Switch>

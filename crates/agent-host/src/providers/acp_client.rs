@@ -5,9 +5,8 @@
 //! settings, `codebot/*`); this adapter starts and stops it, forwards requests and answers, maps its events and
 //! errors, and keeps what the TS adapter keeps (open threads, the active turn of each thread, image input, reopening).
 //!
-//! [`facade_spec`] is the gate of `createRustAcpFacadeClient` plus the `acpClient` switch of `provider-drivers.ts`:
-//! TS sends only the built-in Kimi provider and the custom agents (`acp`) to the facade; the custom agents need the
-//! multi-agent client (`CustomAcpAgentsClient`), which is not in Rust, so only Kimi is served here.
+//! [`facade_spec`] is the gate of `createRustAcpFacadeClient` plus the `acpClient` switch of `provider-drivers.ts`. The
+//! custom agents (`acp`) come from [`super::custom_agents_client`].
 //!
 //! The app's tools reach the agent through the CodeBot MCP bridge (`#prepare`, [`super::mcp_bridge`]): each thread with
 //! dynamic tools gets a bridge session, its servers go to the facade as `codebotBridgeServers`, and each tool call
@@ -19,8 +18,7 @@
 //! A Workspace only agent's own process starts confined (`confine`, [`super::confinement`]), and the MCP servers that a
 //! flavor loads itself keep their names (`ownMcpServerNames`).
 //!
-//! Not here (no Rust part yet; see `69bec9a41:docs/rust-migration/status/agent-prov.md`): `servesModel`, the image fitter, the
-//! private temp folder, `redactValues`.
+//! Not here: the private temp folder of the Antigravity CLI on Windows.
 //!
 //! Owner: AGENT-PROV.
 use super::client::{ClientFailure, ClientProcess, RequestOptions, RuntimeClient, RuntimeEvent};
@@ -32,23 +30,43 @@ use codebot_mcp::stdio_relay::{RelayTimings, StdioMcpLaunch, StdioMcpRelay};
 use crate::texts::{Param, text, text_with};
 use async_trait::async_trait;
 use codebot_providers::acp::{AcpClient, AcpConfig};
-use codebot_providers::acp_facade::{AcpFacade, FacadeEvent, FacadeOptions};
-use codebot_providers::acp_flavor::{Flavor, flavor_flag, flavor_from_key, flavor_value};
+use codebot_providers::acp_facade::{AcpFacade, FacadeEvent, FacadeOptions, MCP_SERVER_FAILED_METHOD, ToolLists};
+use codebot_providers::acp_flavor::{Flavor, OPENCODE_INTERNAL_FAILURE, flavor_flag, flavor_from_key, flavor_value};
+use codebot_providers::acp_gemini::GeminiOptions;
+use codebot_providers::acp_mcp::{McpForm, acp_mcp_server_name, acp_mcp_servers};
+use codebot_providers::antigravity_usage::AntigravityAccount;
 use codebot_providers::codex::ClientError;
+use codebot_providers::cursor_usage::CursorAccount;
 use codebot_providers::rpc::RpcError;
 use codebot_runtime::agent_client::{Capabilities, ClientMembers, ContextCompaction};
 use codebot_runtime::tool_catalog::{Gate, with_catalog_tools, with_channel_tools};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
+mod cursor_servers;
+mod mcp_reports;
+mod session_processes;
+use mcp_reports::McpReports;
+pub use session_processes::client;
+
 /// The answer of a tool request whose signal aborted (`PendingServerRequests`).
 const PROVIDER_CANCELLED: &str = "The provider cancelled the request.";
 /// `rejectAll` of `#closeBridge`.
 const SESSION_STOPPED: &str = "ACP session stopped.";
+
+/// `MCP_TOOL_CALL_ANSWER_MARGIN_MS`: how long before the time limit of the agent a waiting tool call gets an answer.
+const ANSWER_MARGIN_MS: u64 = 15_000;
+
+/// `ACP_PROMPT_IMAGE_FIT_BYTES`: a larger picture is made smaller before it goes into a prompt.
+const PICTURE_FIT_BYTES: u64 = 1024 * 1024;
+
+/// The ACP error code of a request that needs a sign-in.
+const AUTH_REQUIRED: i64 = -32_000;
 
 /// `KIMI_ENV` of `provider-drivers.ts`.
 const KIMI_ENV: [(&str, &str); 1] = [("KIMI_CLI_NO_AUTO_UPDATE", "1")];
@@ -104,6 +122,18 @@ pub struct SpecExtras {
     pub opencode_remote: Option<codebot_providers::opencode_remote::Connection>,
     /// A Workspace only agent cannot use the OpenCode server: its start fails with this text.
     pub refused_start: Option<String>,
+    /// The models that the first process of this agent listed ([`session_processes`]).
+    pub known_models: Option<Vec<codebot_providers::acp_config::AcpModel>>,
+    /// The process serves one chat ([`session_processes`]).
+    pub one_chat: bool,
+    /// `readRateLimits` of Cursor (`readCursorUsage`).
+    pub cursor: Option<CursorAccount>,
+    /// `savedKeyRefusedMessage`.
+    pub key_refused_message: Option<String>,
+    /// The person pays for each request of this sign-in (an API key), and not with a plan.
+    pub pays_per_use: bool,
+    /// `mediaGeneration`: a one-shot client that makes a picture or a video (Grok).
+    pub media_generation: bool,
 }
 
 /// The OpenCode readers and the custom endpoints of the OpenCode harness.
@@ -156,12 +186,13 @@ pub struct KimiReaders {
 }
 
 /// What the Antigravity facade needs besides the common spec.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct AntigravityOptions {
     /// `readAccount`: the email of the token file, `None` when a saved key is used.
     pub email: Option<String>,
-    /// A saved Gemini API key is in the CLI's environment: `authenticate` with `gemini-api-key`.
-    pub uses_key: bool,
+    /// The saved key (`authenticate` with `gemini-api-key`), the account of the usage limits and the texts of a failed
+    /// sign-in.
+    pub gemini: GeminiOptions,
 }
 
 /// The facade spec of `provider`, or `None` when TS would not send the provider to the facade (the `acpClient`
@@ -209,7 +240,7 @@ fn facade_spec_for(
             env.extend(agent_environment.iter().cloned());
             Some(FacadeSpec {
                 provider: "kimi".into(),
-                label: "kimi".into(),
+                label: super::drivers::provider_name("kimi").into(),
                 flavor: "kimi".into(),
                 executable: cli.executable.clone(),
                 args: vec!["acp".into()],
@@ -256,6 +287,7 @@ fn facade_spec_for(
             };
             let args: Vec<String> =
                 ["--no-auto-update"].iter().chain(mode).chain(&["agent", "stdio"]).map(|arg| arg.to_string()).collect();
+            let authenticate = grok_auth_method(&agent_environment);
             Some(FacadeSpec {
                 provider: "grok".into(),
                 label: "Grok".into(),
@@ -272,7 +304,8 @@ fn facade_spec_for(
                 no_models_when_signed_out: false,
                 sign_in_message: text("error.provider.grokSignIn"),
                 kimi: None,
-                authenticate: Some(grok_auth_method(&agent_environment)),
+                extras: SpecExtras { pays_per_use: authenticate == GROK_API_KEY_METHOD, ..SpecExtras::default() },
+                authenticate: Some(authenticate),
                 profile_generation: false,
                 antigravity: None,
                 tool_gate: context.tool_gate(),
@@ -281,7 +314,6 @@ fn facade_spec_for(
                     Confine::new(confinement, move || super::confinement::grok_state_paths(&Env(&seen)))
                 }),
                 own_mcp_server_names: None,
-                extras: SpecExtras::default(),
             })
         }
         // The `antigravity` driver: `acpClient(cli, timeout, { provider: "antigravity", flavor:
@@ -306,15 +338,28 @@ fn facade_spec_for(
             let account_state = account.clone();
             env.extend(account);
             if let Some(key) = &key {
+                codebot_runtime::redaction::register_secret_value(key, false);
                 env.push(("GEMINI_API_KEY".into(), key.clone()));
             }
-            env.extend(variables);
-            let email = if key.is_some() { None } else { antigravity::read_email(&app_data.join(antigravity::TOKEN_FILE)) };
+            env.extend(variables.iter().cloned());
+            let token_file = app_data.join(antigravity::TOKEN_FILE);
+            let email = if key.is_some() { None } else { antigravity::read_email(&token_file) };
+            let unreadable = if account_state.is_empty() {
+                "error.provider.geminiSettingsUnreadable"
+            } else {
+                "error.provider.geminiAccountSettingsUnreadable"
+            };
+            let gemini = GeminiOptions {
+                app_data,
+                uses_key: key.is_some(),
+                account: (key.is_none() && !profile).then(|| AntigravityAccount::new(token_file)),
+                settings_unreadable: text(unreadable),
+            };
             let discovery = std::env::temp_dir().join("codebot-custom-agents").join("antigravity");
             let _ = std::fs::create_dir_all(&discovery);
             Some(FacadeSpec {
                 provider: "antigravity".into(),
-                label: "antigravity".into(),
+                label: super::drivers::provider_name("antigravity").into(),
                 flavor: "antigravity".into(),
                 executable: cli.executable.clone(),
                 args: antigravity::argv(&gemini_home),
@@ -328,7 +373,7 @@ fn facade_spec_for(
                 kimi: None,
                 authenticate: None,
                 profile_generation: false,
-                antigravity: Some(AntigravityOptions { email, uses_key: key.is_some() }),
+                antigravity: Some(AntigravityOptions { email, gemini }),
                 tool_gate: context.tool_gate(),
                 confine: confinement.map(|confinement| {
                     Confine::new(confinement, move || {
@@ -342,12 +387,15 @@ fn facade_spec_for(
                     })
                 }),
                 own_mcp_server_names: Some(antigravity::own_mcp_server_names),
-                extras: SpecExtras::default(),
+                extras: SpecExtras {
+                    pays_per_use: key.is_some() || antigravity::has_own_key(&variables),
+                    key_refused_message: key.map(|_| text("error.provider.geminiKeyRefused")),
+                    ..SpecExtras::default()
+                },
             })
         }
         // The `cursor` driver: `acpClient(cli, timeout, { provider: "cursor", flavor: CURSOR_ACP_FLAVOR, argv: ["acp"],
-        // env: {}, extraEnv: agentEnvironment, signInMessage, ... })`. Not ported yet: the usage reader
-        // (`readCursorUsage`).
+        // env: {}, extraEnv: agentEnvironment, signInMessage, readRateLimits, ... })`.
         "cursor" => {
             let mut env = cli::cli_path_environment(cli);
             if !profile {
@@ -357,10 +405,12 @@ fn facade_spec_for(
                 env.extend(super::confinement::cursor_confined_env());
             }
             // A key account (`keyEnvironment(key)`): the account's key in place of the own sign-in.
-            env.extend(context.account_environment());
+            let account = context.account_environment();
+            let own_sign_in = account.is_empty();
+            env.extend(account);
             Some(FacadeSpec {
                 provider: "cursor".into(),
-                label: "cursor".into(),
+                label: super::drivers::provider_name("cursor").into(),
                 flavor: "cursor".into(),
                 executable: cli.executable.clone(),
                 args: vec!["acp".into()],
@@ -379,12 +429,19 @@ fn facade_spec_for(
                 confine: confinement
                     .map(|confinement| Confine::new(confinement, || super::confinement::cursor_state_paths(&Env(&[])))),
                 own_mcp_server_names: None,
-                extras: SpecExtras::default(),
+                extras: SpecExtras {
+                    cursor: (own_sign_in && !profile).then(CursorAccount::default),
+                    key_refused_message: (!own_sign_in && !profile)
+                        .then(|| text_with("error.provider.accountKeyRefused", &[("provider", Param::Text("Cursor"))])),
+                    ..SpecExtras::default()
+                },
             })
         }
         other => super::acp_drivers::spec(other, cli, request_timeout, context, profile, confinement),
     }
 }
+
+const GROK_API_KEY_METHOD: &str = "xai.api_key";
 
 /// `authenticate` of `grok-client.ts`: the API key when `XAI_API_KEY` is set, else the cached login token.
 fn grok_auth_method(agent_environment: &[(String, String)]) -> String {
@@ -395,15 +452,51 @@ fn grok_auth_method(agent_environment: &[(String, String)]) -> String {
         .map(|(_, value)| value.clone())
         .or_else(|| std::env::var("XAI_API_KEY").ok());
     if key.is_some_and(|value| !value.trim().is_empty()) {
-        "xai.api_key"
+        GROK_API_KEY_METHOD
     } else {
         "cached_token"
     }
     .into()
 }
 
-/// `grokMcpStartupEnvironment` and `grokFeatureEnvironment` of `grok-client.ts`. The feature switches go to `0` only
-/// when the user has no Grok config file or inline config (the TS code reads the TOML layers; this port does not).
+/// `GROK_FEATURE_SWITCHES`: the key in Grok's configuration and the variable.
+const GROK_FEATURE_SWITCHES: [(&[&str], &str); 4] = [
+    (&["features", "feedback"], "GROK_FEEDBACK_ENABLED"),
+    (&["workflows", "enabled"], "GROK_WORKFLOWS"),
+    (&["features", "turn_summary"], "GROK_TURN_SUMMARY"),
+    (&["compat", "claude", "skills"], "GROK_CLAUDE_SKILLS_ENABLED"),
+];
+
+/// `grokConfigLayers(env, grokHome)`: `None` when one of them cannot be read.
+fn grok_config_layers(home: &Path, config_path: Option<String>, inline: Option<String>) -> Option<Vec<Value>> {
+    let files = [Some(home.join("managed_config.toml")), Some(home.join("config.toml")), config_path.map(PathBuf::from)];
+    let mut layers = Vec::new();
+    for file in files.into_iter().flatten() {
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        let json = file.extension().is_some_and(|extension| extension == "json");
+        layers.push(if json { serde_json::from_str(&text).ok()? } else { toml::from_str::<Value>(&text).ok()? });
+    }
+    if let Some(inline) = inline {
+        layers.push(serde_json::from_str(&inline).ok()?);
+    }
+    layers.iter().all(Value::is_object).then_some(layers)
+}
+
+/// `grokFeatureEnvironment(env, home)`: the features that the user did not set are off.
+fn grok_feature_environment(get: impl Fn(&str) -> Option<String>, home: &Path) -> Vec<(String, String)> {
+    let Some(layers) = grok_config_layers(home, get("GROK_CONFIG_PATH"), get("GROK_CONFIG")) else { return Vec::new() };
+    let is_set = |key: &[&str]| {
+        layers.iter().any(|layer| key.iter().try_fold(layer, |value, part| value.as_object()?.get(*part)).is_some())
+    };
+    let off = GROK_FEATURE_SWITCHES.iter().filter(|(key, name)| get(name).is_none() && !is_set(key));
+    off.map(|(_, name)| (name.to_string(), "0".to_string())).collect()
+}
+
+/// `grokMcpStartupEnvironment` and `grokFeatureEnvironment` of `grok-client.ts`.
 fn grok_extra_env(agent_environment: &[(String, String)]) -> Vec<(String, String)> {
     let get = |name: &str| {
         agent_environment
@@ -412,7 +505,8 @@ fn grok_extra_env(agent_environment: &[(String, String)]) -> Vec<(String, String
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.clone())
             .or_else(|| std::env::var(name).ok())
-            .filter(|value| !value.trim().is_empty())
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
     };
     let mut out = Vec::new();
     if get("MCP_TIMEOUT").is_none() && get("GROK_MCP_STARTUP_TIMEOUT_SECS").is_none() {
@@ -422,25 +516,10 @@ fn grok_extra_env(agent_environment: &[(String, String)]) -> Vec<(String, String
         ));
     }
     let home = get("GROK_HOME")
-        .map(std::path::PathBuf::from)
+        .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|home| home.join(".grok")))
         .unwrap_or_default();
-    let has_config = home.join("managed_config.toml").exists()
-        || home.join("config.toml").exists()
-        || get("GROK_CONFIG_PATH").is_some()
-        || get("GROK_CONFIG").is_some();
-    if !has_config {
-        for name in [
-            "GROK_FEEDBACK_ENABLED",
-            "GROK_WORKFLOWS",
-            "GROK_TURN_SUMMARY",
-            "GROK_CLAUDE_SKILLS_ENABLED",
-        ] {
-            if get(name).is_none() {
-                out.push((name.to_string(), "0".to_string()));
-            }
-        }
-    }
+    out.extend(grok_feature_environment(get, &home));
     out
 }
 
@@ -456,19 +535,44 @@ fn id_text(id: &Value) -> String {
 }
 
 /// `hostFailure(error, method, label)`: a timeout, a busy session, a turn the agent started and an ended agent keep
-/// their kind; anything else is a plain error with the facade's text.
+/// their kind, and so do the two answers that the runtime knows by their code (a refused sign-in, an internal failure
+/// of OpenCode); anything else is a plain error with the facade's text.
 fn facade_failure(error: ClientError, method: &str, label: &str) -> ClientFailure {
     match error {
         ClientError::Rpc(RpcError::Timeout { .. }) => {
             ClientFailure::Timeout { provider_name: label.to_string(), method: method.to_string() }
         }
+        ClientError::Rpc(RpcError::TimedOut(message)) => ClientFailure::TimedOut(message),
         ClientError::SessionBusy | ClientError::AcpSessionBusy(_) => {
-            ClientFailure::TurnActive(text_with("error.provider.acpSessionBusy", &[("provider", Param::Text(label))]))
+            ClientFailure::SessionBusy(text_with("error.provider.acpSessionBusy", &[("provider", Param::Text(label))]))
         }
+        ClientError::SettingsConflict(message) => ClientFailure::SettingsConflict(message),
+        ClientError::ModelNotOffered(message) => ClientFailure::ModelNotOffered(message),
         ClientError::TurnActive(_) => ClientFailure::TurnActive(format!("{label} is in a turn that it started itself.")),
+        ClientError::SignIn(message) => ClientFailure::SignIn(message),
         ClientError::Rpc(RpcError::ProcessExit { message, detail }) => ClientFailure::ProcessExit { message, detail },
+        ClientError::Rpc(RpcError::Remote { code, message, data })
+            if code == AUTH_REQUIRED || message == OPENCODE_INTERNAL_FAILURE =>
+        {
+            ClientFailure::Rpc { code, message, data }
+        }
         other => ClientFailure::Other(other.to_string()),
     }
+}
+
+/// `#withPreparedImages`: the large pictures of a message, fitted for the model.
+fn with_fitted_pictures(mut params: Value) -> Value {
+    for item in params.get_mut("input").and_then(Value::as_array_mut).into_iter().flatten() {
+        let is_picture = item.get("type").and_then(Value::as_str) == Some("localImage");
+        let Some(path) = item.get("path").and_then(Value::as_str).filter(|_| is_picture).map(str::to_string) else { continue };
+        if !std::fs::metadata(&path).is_ok_and(|file| file.len() > PICTURE_FIT_BYTES) {
+            continue;
+        }
+        if let Some((mime, data)) = std::fs::read(&path).ok().and_then(|file| crate::tools::fitted_picture(&file)) {
+            *item = json!({ "type": "preparedImage", "path": path, "mimeType": mime, "data": data });
+        }
+    }
+    params
 }
 
 /// The turn bookkeeping of the TS adapter (`#activeTurns`, `#finishedTurns`).
@@ -476,6 +580,33 @@ fn facade_failure(error: ClientError, method: &str, label: &str) -> ClientFailur
 struct Turns {
     active: HashMap<String, String>,
     finished: VecDeque<String>,
+    /// `#openingTurns`: the threads whose `turn/start` is on its way.
+    opening: HashMap<String, usize>,
+}
+
+/// Counts the thread of a `turn/start` as opening until the request ends.
+struct Opening {
+    turns: Arc<Mutex<Turns>>,
+    thread: String,
+}
+
+impl Opening {
+    fn new(turns: &Arc<Mutex<Turns>>, thread: &str) -> Self {
+        *lock(turns).opening.entry(thread.to_string()).or_default() += 1;
+        Self { turns: Arc::clone(turns), thread: thread.to_string() }
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        let mut turns = lock(&self.turns);
+        if let Some(count) = turns.opening.get_mut(&self.thread) {
+            *count -= 1;
+            if *count == 0 {
+                turns.opening.remove(&self.thread);
+            }
+        }
+    }
 }
 
 impl Turns {
@@ -530,12 +661,13 @@ pub struct AcpFacadeRuntimeClient {
     turns: Arc<Mutex<Turns>>,
     /// `#bridge`, `#bridgeSessions` (by thread id) and `#computerUse`.
     bridge: McpBridge,
-    bridge_sessions: Mutex<HashMap<String, BridgeSession>>,
+    bridge_sessions: Arc<Mutex<HashMap<String, BridgeSession>>>,
     computer_use: Mutex<HashMap<String, bool>>,
     /// `#toolRequests` and `#bridgeRequests`: the tool calls that wait for the app's answer.
     tool_requests: Arc<Mutex<ToolRequests>>,
     /// `options.mcpServers` with `reportMcpDrops`: the user's MCP servers of each session.
     mcp: Option<Arc<dyn McpServerSource>>,
+    reports: Arc<McpReports>,
     /// `options.history`: the app's store of the finished turns.
     history: Option<Arc<dyn ProviderHistory>>,
     /// The stdio relays of the user's MCP servers of each thread (`#relayStdioMcpServers`).
@@ -633,6 +765,7 @@ impl AcpFacadeRuntimeClient {
         let (sender, events) = mpsc::unbounded_channel();
         Self {
             flavor: flavor_from_key(&spec.flavor),
+            reports: McpReports::new(&spec.provider, &spec.label, None),
             spec,
             facade: Arc::default(),
             sender: Mutex::new(Some(sender)),
@@ -645,7 +778,7 @@ impl AcpFacadeRuntimeClient {
             open_threads: Mutex::default(),
             turns: Arc::default(),
             bridge: McpBridge::new(),
-            bridge_sessions: Mutex::default(),
+            bridge_sessions: Arc::default(),
             computer_use: Mutex::default(),
             tool_requests: Arc::default(),
             mcp: None,
@@ -658,6 +791,7 @@ impl AcpFacadeRuntimeClient {
 
     /// The user's MCP servers and the history store of the app (`options.mcpServers`, `options.history`).
     pub fn with_sources(mut self, mcp: Option<Arc<dyn McpServerSource>>, history: Option<Arc<dyn ProviderHistory>>) -> Self {
+        self.reports = McpReports::new(&self.spec.provider, &self.spec.label, mcp.clone());
         self.mcp = mcp;
         self.history = history;
         self
@@ -680,11 +814,12 @@ impl AcpFacadeRuntimeClient {
             Value::String(when) => when == "unconfined" && self.spec.confine.is_none(),
             _ => false,
         };
-        let own = self.spec.own_mcp_server_names.map(|names| names(cwd, &self.spec.args)).unwrap_or_default();
+        let own = self.own_mcp_server_names(cwd);
         let limit = flavor_value(self.flavor, "mcpServerLimit").as_u64().map(|limit| (limit as usize).saturating_sub(bridge_count));
-        let form = codebot_providers::acp_mcp::McpForm { grok_names: self.flavor == Flavor::Grok, relays_stdio, limit };
-        let handoff = codebot_providers::acp_mcp::acp_mcp_servers(&usable, &own, &form);
+        let form = McpForm { grok_names: self.flavor == Flavor::Grok, relays_stdio, limit };
+        let handoff = acp_mcp_servers(&usable, &own, &form);
         source.report_drops(&self.spec.provider, &Value::Array(handoff.dropped));
+        self.reports.handed_over(handoff.names);
         if !relays_stdio {
             return Ok((handoff.servers, Vec::new()));
         }
@@ -706,13 +841,14 @@ impl AcpFacadeRuntimeClient {
                 env.push((name.to_string(), value.to_string()));
             }
             let working = text("cwd");
+            let (reports, name) = (Arc::clone(&self.reports), text("name"));
             let launch = StdioMcpLaunch {
                 command: text("command"),
                 args: server.get("args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
                 windows_verbatim: false,
                 env,
                 cwd: if working.is_empty() { cwd.to_string() } else { std::path::Path::new(cwd).join(working).to_string_lossy().into_owned() },
-                on_start_abandoned: None,
+                on_start_abandoned: Some(Arc::new(move || reports.start_abandoned(&name))),
             };
             match StdioMcpRelay::start(launch, RelayTimings::default()).await {
                 Ok(relay) => {
@@ -734,8 +870,10 @@ impl AcpFacadeRuntimeClient {
     }
 
     /// `#callTool`: a tool call of the agent through the bridge; the app answers it like any `item/tool/call`. A call
-    /// of the thread's own turn reports its start and end to the facade (`codebot/toolCall`).
+    /// of the thread's own turn reports its start and end to the facade (`codebot/toolCall`), and a wait for the user
+    /// gets an answer before the agent gives the call up (`answerBeforeMs`).
     fn tool_caller(&self) -> ToolCaller {
+        let limit = flavor_value(self.flavor, "mcpToolCallLimitMs").as_u64().map(|limit| limit.saturating_sub(ANSWER_MARGIN_MS));
         let (requests, out) = (Arc::clone(&self.tool_requests), Arc::clone(&self.requests_out));
         let (turns, facade) = (Arc::clone(&self.turns), Arc::clone(&self.facade));
         Arc::new(move |call: BridgeCall, signal: CallSignal, detach_after_ms: Option<u64>, subagent: bool| {
@@ -751,7 +889,8 @@ impl AcpFacadeRuntimeClient {
                     });
                 };
                 report("start");
-                let options = RequestOptions { detach_after_ms, answer_before_ms: None, subagent };
+                let answer_before_ms = if own { [limit, detach_after_ms].into_iter().flatten().min() } else { None };
+                let options = RequestOptions { detach_after_ms, answer_before_ms, subagent };
                 let result = call_app(&requests, &out, call.to_value(), &signal, options).await;
                 report("end");
                 result
@@ -831,6 +970,9 @@ impl AcpFacadeRuntimeClient {
                 }
             }
         };
+        if !history {
+            self.enable_own_servers(&params, &servers);
+        }
         let no_history = params.get("persistSession") == Some(&Value::Bool(false));
         let mut record = match params {
             Value::Object(record) => record,
@@ -849,6 +991,22 @@ impl AcpFacadeRuntimeClient {
         record.insert("dynamicTools".into(), Value::Array(tools));
         record.insert("codebotBridgeServers".into(), Value::Array(servers));
         Ok(Prepared { params: Value::Object(record), history, requested, computer_use, created, thread, relays, no_history })
+    }
+
+    /// `enableMcpServers` (Cursor): CodeBot's own servers must not be off in the agent's own list.
+    fn enable_own_servers(&self, params: &Value, servers: &[Value]) {
+        if self.flavor != Flavor::Cursor {
+            return;
+        }
+        let names: Vec<String> = servers.iter().filter_map(|server| server.get("name").and_then(Value::as_str)).map(str::to_string).collect();
+        let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or_default();
+        if let Err(error) = cursor_servers::enable(&Env(&self.spec.env), cwd, &names)
+            && let Some(out) = lock(&self.requests_out).as_ref()
+        {
+            let message = format!("CodeBot could not turn on its {} MCP servers: {error}", self.spec.label);
+            let message = codebot_runtime::redaction::redact_text(&message);
+            let _ = out.send(RuntimeEvent::Diagnostic { message, during_stop: false, stderr: false });
+        }
     }
 
     /// `done` and `failed` of `#prepare`: the opened thread keeps the new bridge session; else it closes.
@@ -882,11 +1040,23 @@ impl AcpFacadeRuntimeClient {
             lock(&self.no_history).insert(id.clone());
         }
         *lock(&prepared.thread) = Some(id.clone());
+        self.reports.opened(&id);
         lock(&self.open_threads).insert(id.clone());
         lock(&self.computer_use).insert(id.clone(), prepared.computer_use);
         if let Some(session) = prepared.created {
             session.set_thread_id(&id);
             lock(&self.bridge_sessions).insert(id, session);
+        }
+    }
+
+    /// `mcpServersLoadWithSession` (Cursor): the agent opened the session without a word to CodeBot's own MCP servers.
+    fn tools_not_loaded(&self, prepared: &Prepared) -> bool {
+        if prepared.history || flavor_flag(self.flavor, "mcpServersLoadWithSession") != Value::Bool(true) {
+            return false;
+        }
+        match &prepared.created {
+            Some(session) => !session.reached(),
+            None => prepared.requested.as_ref().is_some_and(|id| lock(&self.bridge_sessions).get(id).is_some_and(|session| !session.reached())),
         }
     }
 
@@ -920,6 +1090,12 @@ impl AcpFacadeRuntimeClient {
         self.bridge.close().await;
     }
 
+    /// `mcp.listedWithin` of the thread's bridge session.
+    fn tool_lists(&self) -> ToolLists {
+        let sessions = Arc::clone(&self.bridge_sessions);
+        ToolLists(Arc::new(move |thread, from, limit| lock(&sessions).get(thread).is_none_or(|session| session.listed_within(from, limit))))
+    }
+
     fn facade(&self) -> Option<AcpFacade> {
         lock(&self.facade).clone()
     }
@@ -938,11 +1114,16 @@ impl AcpFacadeRuntimeClient {
             sign_in_message: spec.sign_in_message.clone(),
             account: spec.antigravity.as_ref().map(|options| json!({ "email": options.email })),
             authenticate: spec.authenticate.clone().or_else(|| {
-                spec.antigravity.as_ref().filter(|options| options.uses_key).map(|_| antigravity::GEMINI_API_KEY_METHOD.to_string())
+                spec.antigravity.as_ref().filter(|options| options.gemini.uses_key).map(|_| antigravity::GEMINI_API_KEY_METHOD.to_string())
             }),
+            pays_per_use: spec.extras.pays_per_use,
             session_meta: spec.antigravity.as_ref().map(|_| json!({"antigravity": {"disabledTools": ["schedule", "run_workflow"]}})),
             record_history: self.history.is_some(),
             request_timeout: spec.request_timeout,
+            grok: self.flavor == Flavor::Grok,
+            gemini: spec.antigravity.as_ref().map(|options| options.gemini.clone()),
+            cursor: spec.extras.cursor.clone(),
+            key_refused_message: spec.extras.key_refused_message.clone(),
             kimi: spec.kimi.as_ref().map(|readers| {
                 codebot_providers::kimi::KimiAccount::new(
                     readers.python,
@@ -951,10 +1132,15 @@ impl AcpFacadeRuntimeClient {
                 )
             }),
             profile_generation: spec.profile_generation,
+            media_generation: spec.extras.media_generation,
+            confined: spec.confine.is_some(),
             label: spec.label.clone(),
             additional_models: spec.extras.additional_models.clone(),
             encodes_model_ids: spec.extras.encodes_model_ids,
             signed_out_when_only_method: spec.extras.signed_out_when_only_method.clone(),
+            known_models: spec.extras.known_models.clone(),
+            one_chat: spec.extras.one_chat,
+            tool_lists: Some(self.tool_lists()),
             opencode: spec.extras.opencode.as_ref().map(|opencode| {
                 codebot_providers::opencode_usage::OpenCodeAccount::new(
                     (opencode.agent_environment)().into_iter().collect(),
@@ -1071,14 +1257,34 @@ impl AcpFacadeRuntimeClient {
         threads
     }
 
-    /// `runsTurn(threadId, turnId)` without the opening count: the thread's active turn is `turn_id`.
-    pub fn runs_turn(&self, thread_id: &str, turn_id: &str) -> bool {
-        lock(&self.turns).active.get(thread_id).is_some_and(|active| active == turn_id)
+    /// A turn runs or starts.
+    fn works(&self) -> bool {
+        let turns = lock(&self.turns);
+        !turns.active.is_empty() || !turns.opening.is_empty()
+    }
+
+    fn signed_in(&self) -> bool {
+        self.facade().is_some_and(|facade| facade.is_signed_in())
+    }
+
+    fn sign_in_lost(&self) -> bool {
+        self.facade().is_some_and(|facade| facade.sign_in_lost())
+    }
+
+    fn known_models(&self) -> Vec<codebot_providers::acp_config::AcpModel> {
+        self.facade().map(|facade| facade.models()).unwrap_or_default()
+    }
+
+    fn agent_version(&self) -> Option<String> {
+        self.facade().and_then(|facade| facade.agent_version())
+    }
+
+    /// `flavor.ownMcpServerNames(cwd, argv)`: the MCP servers that the agent loads from its own settings.
+    fn own_mcp_server_names(&self, cwd: &str) -> Vec<String> {
+        self.spec.own_mcp_server_names.map(|names| names(cwd, &self.spec.args)).unwrap_or_default()
     }
 }
 
-/// The facade's events in the app's form: `exit` of an agent that the facade ended itself is a plain error
-/// (`byClient`), any other an `AgentProcessExitError`.
 /// Closes the stdio relays of a session.
 async fn close_relays(relays: Vec<Arc<StdioMcpRelay>>) {
     for relay in relays {
@@ -1098,6 +1304,8 @@ struct HistorySink {
     no_history: Arc<Mutex<HashSet<String>>>,
 }
 
+/// The facade's events in the app's form: `exit` of an agent that the facade ended itself is a plain error
+/// (`byClient`), any other an `AgentProcessExitError`.
 fn forward(
     mut events: mpsc::UnboundedReceiver<FacadeEvent>,
     out: mpsc::UnboundedSender<RuntimeEvent>,
@@ -1105,12 +1313,17 @@ fn forward(
     running: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
     sink: HistorySink,
+    reports: Arc<McpReports>,
 ) {
     tokio::spawn(async move {
         // The threads whose last turn could not be saved: their `turn/completed` reports a failed turn.
         let mut unsaved: HashSet<String> = HashSet::new();
         while let Some(event) = events.recv().await {
             let mapped = match event {
+                FacadeEvent::Notification(note) if note.method == MCP_SERVER_FAILED_METHOD => {
+                    let Some(message) = reports.failed(&note.params) else { continue };
+                    RuntimeEvent::Diagnostic { message, during_stop: stopping.load(Ordering::SeqCst), stderr: false }
+                }
                 FacadeEvent::Notification(mut note) => {
                     // `codebot/historyTurn`: the finished turn goes to the history store before its `turn/completed`.
                     if note.method == "codebot/historyTurn" {
@@ -1152,6 +1365,9 @@ fn forward(
                     RuntimeEvent::Notification { method: note.method, params: note.params }
                 }
                 FacadeEvent::Request { id, method, params } => RuntimeEvent::Request { id: Value::from(id), method, params },
+                FacadeEvent::RequestCancelled { id, provider_stopped_waiting } => {
+                    RuntimeEvent::RequestCancelled { id: Value::from(id), provider_stopped_waiting }
+                }
                 FacadeEvent::Diagnostic(message) => RuntimeEvent::Diagnostic {
                     message: codebot_runtime::redaction::redact_text(&message),
                     during_stop: stopping.load(Ordering::SeqCst),
@@ -1255,7 +1471,8 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         self.stopping.store(false, Ordering::SeqCst);
         self.running.store(true, Ordering::SeqCst);
         let sink = HistorySink { history: self.history.clone(), no_history: Arc::clone(&self.no_history) };
-        forward(facade_events, out, Arc::clone(&self.turns), Arc::clone(&self.running), Arc::clone(&self.stopping), sink);
+        let (turns, reports) = (Arc::clone(&self.turns), Arc::clone(&self.reports));
+        forward(facade_events, out, turns, Arc::clone(&self.running), Arc::clone(&self.stopping), sink, reports);
         // `inProcessAgent`: the OpenCode server agent runs in this process, on an in-memory stream.
         if let Some(connection) = &spec.extras.opencode_remote {
             let (client_side, agent_side) = tokio::io::duplex(1 << 20);
@@ -1283,6 +1500,14 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         let params = self.with_opencode_turn(method, params)?;
         let turn_thread =
             if method == "turn/start" { params.get("threadId").and_then(Value::as_str).map(str::to_string) } else { None };
+        let _opening = turn_thread.as_ref().map(|thread| Opening::new(&self.turns, thread));
+        let params = if matches!(method, "turn/start" | "turn/steer") {
+            tokio::task::spawn_blocking(move || with_fitted_pictures(params))
+                .await
+                .map_err(|error| ClientFailure::Other(error.to_string()))?
+        } else {
+            params
+        };
         let prepared = if matches!(method, "thread/start" | "thread/resume" | "codebot/historyFragments") {
             Some(self.prepare(method, params.clone()).await?)
         } else {
@@ -1294,6 +1519,14 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
         };
         let answer = facade.request_with_timeout(method, &params, timeout).await;
         if let Some(prepared) = prepared {
+            if let Ok(opened) = &answer
+                && self.tools_not_loaded(&prepared)
+            {
+                let id = opened["thread"]["id"].as_str().unwrap_or_default().to_string();
+                self.settle(prepared, None);
+                let _ = self.release_thread(&id, false).await;
+                return Err(ClientFailure::Other(text_with("error.provider.acpMcpNotLoaded", &[("provider", Param::Text(&self.spec.label))])));
+            }
             self.settle(prepared, answer.as_ref().ok());
         }
         let result = answer.map_err(|error| facade_failure(error, method, &self.spec.label))?;
@@ -1366,13 +1599,54 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
             wakes_after_background_work: true,
             mcp_tools_fixed_at_start: flavor_flag(self.flavor, "mcpToolsFixedAtStart") == Value::Bool(true),
             catalog_as_mcp_tools: true,
+            session_mcp_server_name: true,
+            context_window: self.spec.extras.opencode.is_some(),
             ..ClientMembers::default()
         }
     }
 
-    /// `canReleaseProcess`: no thread is open, or the agent can open the sessions again.
+    fn context_window(&self, external_thread_id: &str) -> Option<u64> {
+        let endpoints = &self.spec.extras.opencode.as_ref()?.endpoints;
+        let model = lock(&self.thread_models).get(external_thread_id).cloned()?;
+        codebot_providers::opencode_config::custom_endpoint_context_window(&model, endpoints)
+    }
+
+    /// `canReleaseProcess`: no thread is open, or no work goes on in the background and the agent can open the
+    /// sessions again.
     fn can_release_process(&self) -> Option<bool> {
-        Some(lock(&self.open_threads).is_empty() || self.reopens.load(Ordering::SeqCst))
+        if lock(&self.open_threads).is_empty() {
+            return Some(true);
+        }
+        Some(!self.runs_background_work() && self.reopens.load(Ordering::SeqCst))
+    }
+
+    fn runs_background_work(&self) -> bool {
+        self.facade().is_some_and(|facade| facade.runs_background_work())
+    }
+
+    async fn wakes_after_background_work(&self, thread_id: &str) -> Result<bool, ClientFailure> {
+        Ok(self.facade().is_some_and(|facade| facade.wakes_after_background_work(thread_id)))
+    }
+
+    fn mcp_tools_fixed_at_start(&self, _external_thread_id: &str) -> bool {
+        flavor_flag(self.flavor, "mcpToolsFixedAtStart") == Value::Bool(true)
+    }
+
+    fn catalog_as_mcp_tools(&self, _model: &str) -> bool {
+        flavor_flag(self.flavor, "catalogAsMcpTools") == Value::Bool(true)
+    }
+
+    fn runs_turn(&self, external_thread_id: &str, turn_id: &str) -> Option<bool> {
+        let turns = lock(&self.turns);
+        let active = turns.active.get(external_thread_id).is_some_and(|active| active == turn_id);
+        Some(active || turns.opening.contains_key(external_thread_id))
+    }
+
+    /// `acpMcpServerName(config, ownMcpServerNames(cwd), flavor.mcpServerName)`.
+    fn session_mcp_server_name(&self, config: &Value, workspace: Option<&str>) -> Option<String> {
+        let own = self.own_mcp_server_names(workspace.unwrap_or_default());
+        let form = McpForm { grok_names: self.flavor == Flavor::Grok, ..McpForm::default() };
+        Some(acp_mcp_server_name(config, &own, &form))
     }
 
     fn image_input(&self, _external_thread_id: &str) -> bool {
@@ -1381,6 +1655,7 @@ impl RuntimeClient for AcpFacadeRuntimeClient {
 
     /// `releaseThread`: the facade ends the thread's turn context and its ACP session.
     async fn release_thread(&self, thread_id: &str, _resumes: bool) -> Result<(), ClientFailure> {
+        self.reports.closed(thread_id);
         self.close_thread_bridge(thread_id);
         lock(&self.open_threads).remove(thread_id);
         if !self.running() {
@@ -1457,7 +1732,7 @@ pub fn create(
 ) -> Option<Arc<dyn RuntimeClient>> {
     facade_spec(provider, cli, request_timeout, context).map(|spec| {
         let history = if spec.profile_generation { None } else { context.history(provider) };
-        Arc::new(AcpFacadeRuntimeClient::new(spec).with_sources(context.mcp_servers(), history)) as Arc<dyn RuntimeClient>
+        client(spec, context.mcp_servers(), history)
     })
 }
 
@@ -1471,6 +1746,50 @@ pub fn create_profile(
 ) -> Option<Arc<dyn RuntimeClient>> {
     facade_spec_for(provider, cli, request_timeout, context, true).map(|mut spec| {
         spec.profile_generation = true;
+        Arc::new(AcpFacadeRuntimeClient::new(spec)) as Arc<dyn RuntimeClient>
+    })
+}
+
+/// `GROK_NON_MEDIA_TOOLS`: the tools that a client for pictures and videos does not get.
+const GROK_NON_MEDIA_TOOLS: [&str; 22] = [
+    "run_terminal_command",
+    "read_file",
+    "search_replace",
+    "write",
+    "list_dir",
+    "grep",
+    "kill_command_or_subagent",
+    "get_command_or_subagent_output",
+    "todo_write",
+    "scheduler_create",
+    "scheduler_delete",
+    "scheduler_list",
+    "monitor",
+    "search_tool",
+    "use_tool",
+    "workflow",
+    "enter_plan_mode",
+    "exit_plan_mode",
+    "ask_user_question",
+    "send_feedback",
+    "web_search",
+    "web_fetch",
+];
+
+/// The start of a client for pictures and videos. `--permission-mode default`: Grok asks before a tool also when the
+/// person's own Grok settings approve all tools, and only a media tool gets the answer yes.
+fn grok_media_args() -> Vec<String> {
+    let denied = GROK_NON_MEDIA_TOOLS.iter().chain(&["mcp__*"]).flat_map(|tool| ["--deny", tool]);
+    let options = ["--no-auto-update", "--permission-mode", "default", "--no-subagents", "--disable-web-search"];
+    options.into_iter().chain(denied).chain(["agent", "stdio"]).map(str::to_string).collect()
+}
+
+/// `createMediaClient` of the Grok driver: a one-shot client whose only tools make pictures and videos.
+pub fn create_grok_media(cli: &cli::CliInfo, request_timeout: Duration, context: &dyn ProviderContext) -> Option<Arc<dyn RuntimeClient>> {
+    facade_spec_for("grok", cli, request_timeout, context, true).map(|mut spec| {
+        spec.args = grok_media_args();
+        spec.profile_generation = true;
+        spec.extras.media_generation = true;
         Arc::new(AcpFacadeRuntimeClient::new(spec)) as Arc<dyn RuntimeClient>
     })
 }
@@ -1492,6 +1811,68 @@ mod tests {
     }
 
     #[test]
+    fn a_grok_client_for_pictures_asks_and_has_no_other_tools() {
+        let args = grok_media_args().join(" ");
+        assert!(args.contains("--permission-mode default"), "{args}");
+        for tool in ["run_terminal_command", "read_file", "write", "web_fetch", "use_tool", "mcp__*"] {
+            assert!(args.contains(&format!("--deny {tool}")), "{tool}: {args}");
+        }
+        assert!(args.ends_with("agent stdio"), "{args}");
+    }
+
+    /// Before, any Grok configuration file kept all four features on.
+    #[test]
+    fn grok_features_that_the_user_did_not_set_are_off() {
+        let home = tempfile::tempdir().unwrap();
+        let off = |variables: &[(&str, &str)]| {
+            let get = |name: &str| variables.iter().find(|(known, _)| *known == name).map(|(_, value)| value.to_string());
+            let names: Vec<String> = grok_feature_environment(get, home.path()).into_iter().map(|(name, _)| name).collect();
+            names.join(" ")
+        };
+        let all = "GROK_FEEDBACK_ENABLED GROK_WORKFLOWS GROK_TURN_SUMMARY GROK_CLAUDE_SKILLS_ENABLED";
+        assert_eq!(off(&[]), all);
+        let config = home.path().join("config.toml");
+        std::fs::write(&config, "[cli]\nchannel = \"stable\"\n").unwrap();
+        assert_eq!(off(&[]), all);
+        std::fs::write(&config, "[features]\nturn_summary = true\n[compat.claude]\nskills = false\n").unwrap();
+        assert_eq!(off(&[]), "GROK_FEEDBACK_ENABLED GROK_WORKFLOWS");
+        assert_eq!(off(&[("GROK_WORKFLOWS", "1"), ("GROK_CONFIG", r#"{"features":{"feedback":true}}"#)]), "");
+        std::fs::write(&config, "[features").unwrap();
+        assert_eq!(off(&[]), "", "a file that cannot be read changes nothing");
+    }
+
+    #[test]
+    fn a_large_picture_is_made_smaller_for_the_model() {
+        let folder = tempfile::tempdir().unwrap();
+        let write = |name: &str, width: u32, height: u32| {
+            let mut seed = 7_u32;
+            let noise = image::RgbImage::from_fn(width, height, |_, _| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                image::Rgb([(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8])
+            });
+            let path = folder.path().join(name);
+            noise.save(&path).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let (large, small) = (write("large.png", 2_600, 400), write("small.png", 60, 40));
+        let input = json!([
+            { "type": "text", "text": "Look" },
+            { "type": "localImage", "path": large },
+            { "type": "localImage", "path": small },
+            { "type": "localImage", "path": "/missing.png" },
+        ]);
+        let mut fitted = with_fitted_pictures(json!({ "input": input }));
+        let data = fitted["input"][1]["data"].take();
+        assert_eq!(fitted["input"][1], json!({ "type": "preparedImage", "path": large, "mimeType": "image/png", "data": null }));
+        for index in [0, 2, 3] {
+            assert_eq!(fitted["input"][index], input[index]);
+        }
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data.as_str().unwrap()).unwrap();
+        let picture = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((picture.width(), picture.height()), (2_048, 315));
+    }
+
+    #[test]
     fn host_failures_keep_their_kind() {
         let timeout = facade_failure(
             ClientError::Rpc(RpcError::Timeout { provider: "x".into(), method: "model/list".into() }),
@@ -1500,9 +1881,25 @@ mod tests {
         );
         assert_eq!(timeout.message(), "kimi request timed out: model/list");
         let busy = facade_failure(ClientError::SessionBusy, "turn/start", "kimi");
-        assert_eq!(busy.message(), "kimi still finishes a stopped turn. Try again in a moment.");
+        assert_eq!(busy, ClientFailure::SessionBusy("kimi still finishes a stopped turn. Try again in a moment.".into()));
+        let conflict = facade_failure(ClientError::SettingsConflict("x".into()), "turn/start", "OpenCode");
+        assert_eq!(conflict, ClientFailure::SettingsConflict("x".into()));
+        let not_offered = facade_failure(ClientError::ModelNotOffered("x".into()), "turn/start", "Cursor");
+        assert_eq!(not_offered, ClientFailure::ModelNotOffered("x".into()));
+        let refused = facade_failure(ClientError::SignIn("The key is refused.".into()), "initialize", "Gemini");
+        assert_eq!(refused, ClientFailure::SignIn("The key is refused.".into()));
         let active = facade_failure(ClientError::TurnActive("x".into()), "turn/start", "kimi");
         assert_eq!(active.message(), "kimi is in a turn that it started itself.");
+        let remote = |code: i64, message: &str| {
+            let data = Some(json!({ "errorName": "ServiceUnavailableError" }));
+            facade_failure(ClientError::Rpc(RpcError::Remote { code, message: message.into(), data }), "initialize", "opencode")
+        };
+        for (code, message) in [(AUTH_REQUIRED, "Sign in first."), (-32_603, OPENCODE_INTERNAL_FAILURE)] {
+            let kept = remote(code, message);
+            assert!(matches!(&kept, ClientFailure::Rpc { code: kept, data: Some(_), .. } if *kept == code), "{kept:?}");
+        }
+        assert_eq!(remote(-32_603, "Broken.").message(), "Broken.");
+        assert!(matches!(remote(-32_603, "Broken."), ClientFailure::Other(_)));
     }
 
     #[test]

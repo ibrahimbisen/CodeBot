@@ -1,15 +1,8 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-const TEST_MODE_ENV: &str = "CODEBOT_SHELL_TEST";
 const NOTIFICATIONS_FILE_ENV: &str = "CODEBOT_TEST_NOTIFICATIONS_FILE";
 const IDLE_FILE_ENV: &str = "CODEBOT_TEST_IDLE_SECONDS_FILE";
-
-pub fn test_mode() -> bool {
-    std::env::var(TEST_MODE_ENV)
-        .ok()
-        .is_some_and(|value| ["1", "true", "on", "yes"].contains(&value.trim().to_ascii_lowercase().as_str()))
-}
 
 fn path_of(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)

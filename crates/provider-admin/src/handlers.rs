@@ -26,7 +26,7 @@ pub const MAX_PROVIDER_ACCOUNTS: usize = 20;
 pub const PROVIDER_ACCOUNT_LABEL_MAX_LENGTH: usize = 60;
 
 /// The `providerAdmin` channels (`IPC_ENDPOINTS.providerAdmin`), all scoped.
-pub const PROVIDER_ADMIN_CHANNELS: [&str; 45] = [
+pub const PROVIDER_ADMIN_CHANNELS: [&str; 46] = [
     "provider-admin:start-code-login",
     "provider-admin:submit-code-login",
     "provider-admin:cancel-code-login",
@@ -48,6 +48,7 @@ pub const PROVIDER_ADMIN_CHANNELS: [&str; 45] = [
     "provider-admin:rename-account",
     "provider-admin:remove-account",
     "provider-admin:set-account-pool",
+    "provider-admin:use-account",
     "provider-admin:set-live-voice-account",
     "provider-admin:usage-resets",
     "provider-admin:reset-usage",
@@ -243,11 +244,29 @@ pub fn parse_account_pool(value: &Value) -> Result<Value> {
                 left.len() <= MAX_PROVIDER_ACCOUNTS && left.iter().all(is_provider_account_id)
             })
     });
-    if !valid {
+    let order = value.get("order");
+    let order_valid = order.is_none_or(|order| {
+        order.as_array().is_some_and(|order| order.len() <= MAX_PROVIDER_ACCOUNTS && order.iter().all(is_provider_account_id))
+    });
+    if !valid || !order_valid {
         return Err(Failure::message("Invalid provider account pool."));
     }
     let provider = parse_provider_id(value.get("provider").unwrap_or(&Value::Null))?;
-    Ok(json!({ "provider": provider, "enabled": value["enabled"], "leftOut": value["leftOut"] }))
+    let mut parsed = json!({ "provider": provider, "enabled": value["enabled"], "leftOut": value["leftOut"] });
+    if let Some(order) = order {
+        parsed["order"] = order.clone();
+    }
+    Ok(parsed)
+}
+
+pub fn parse_use_account(value: &Value) -> Result<Value> {
+    let account = value.get("accountId").filter(|id| is_provider_account_id(id));
+    let accept_cost = value.get("acceptCost");
+    let (Some(account), true) = (account, accept_cost.is_none_or(Value::is_boolean)) else {
+        return Err(Failure::message("Invalid provider account."));
+    };
+    let provider = parse_provider_id(value.get("provider").unwrap_or(&Value::Null))?;
+    Ok(json!({ "provider": provider, "accountId": account, "acceptCost": accept_cost == Some(&Value::Bool(true)) }))
 }
 
 /// `parseSetLiveVoiceAccountInput` (`decodeLiveVoiceAccount`).
@@ -369,6 +388,7 @@ pub fn decode_payload(channel: &str, payload: &Value) -> Result<Input> {
         "provider-admin:connect-account-key" => Input::Body(parse_connect_account_key(payload)?),
         "provider-admin:rename-account" => Input::Body(parse_rename_account(payload)?),
         "provider-admin:set-account-pool" => Input::Body(parse_account_pool(payload)?),
+        "provider-admin:use-account" => Input::Body(parse_use_account(payload)?),
         "provider-admin:set-live-voice-account" => Input::Body(parse_live_voice_account(payload)?),
         "provider-admin:reset-usage" => Input::Body(parse_reset_usage(payload)?),
         "provider-admin:set-host-default-provider" => Input::Body(parse_setup(payload)?),
@@ -410,6 +430,7 @@ fn local_refusal(channel: &str) -> Option<&'static str> {
         | "provider-admin:rename-account"
         | "provider-admin:remove-account"
         | "provider-admin:set-account-pool"
+        | "provider-admin:use-account"
         | "provider-admin:set-live-voice-account"
         | "provider-admin:usage-resets"
         | "provider-admin:reset-usage"

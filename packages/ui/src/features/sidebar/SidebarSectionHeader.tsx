@@ -23,6 +23,7 @@ import {
 } from "@codebot/ui";
 import { createMemo, For, Show } from "solid-js";
 import { useText } from "../../text";
+import { AgentAvatar } from "../agents/AgentAvatar";
 import { SidebarSectionEditor } from "./SidebarSectionEditor";
 import { sidebarArchivedInSection } from "./sidebar-archived";
 import { useSidebarScope } from "./sidebar-scope";
@@ -108,7 +109,7 @@ export function SidebarSectionHeader(headerProps: { sectionId: string; name: str
     sectionLabel,
     sectionParent,
     sectionSiblingIndex,
-    sectionUnreadCount,
+    sectionAttention,
     sectionWorkingCount,
     sidebarClickIsSuppressed,
     startCreateSection,
@@ -126,6 +127,7 @@ export function SidebarSectionHeader(headerProps: { sectionId: string; name: str
   const collapsed = () => sectionIsCollapsed(headerProps.sectionId);
   const custom = () => customSectionById().has(headerProps.sectionId);
   const locked = () => props.lockedSectionIds?.has(headerProps.sectionId) ?? false;
+  const color = () => props.sectionColor?.(headerProps.sectionId) ?? undefined;
   const extraItems = () => props.sectionMenu?.(headerProps.sectionId) ?? [];
   const archivedHere = () => sidebarArchivedInSection(props.archivedAgents, props.layout, headerProps.sectionId);
   const archivedChannelsHere = () =>
@@ -134,7 +136,7 @@ export function SidebarSectionHeader(headerProps: { sectionId: string; name: str
   const sibling = () => sectionSiblingIndex(headerProps.sectionId);
   const depth = () => headerProps.depth ?? 0;
   const parentId = () => sectionParent(headerProps.sectionId);
-  const unread = () => (collapsed() ? sectionUnreadCount(headerProps.sectionId) : 0);
+  const unread = createMemo(() => (collapsed() ? sectionAttention(headerProps.sectionId) : undefined));
   const hidden = createMemo(() => (collapsed() ? sectionChatCount(headerProps.sectionId) : 0));
   const working = createMemo(() => (collapsed() ? sectionWorkingCount(headerProps.sectionId) : 0));
   const empty = () =>
@@ -198,11 +200,22 @@ export function SidebarSectionHeader(headerProps: { sectionId: string; name: str
               <span class="sr-only">{t("sidebar.section.chatCount", { count: hidden() })}</span>
             </Show>
             <span class="sidebar-folder-end">
-              <Show when={unread() > 0}>
-                <Badge class="sidebar-folder-unread" variant="primary-light" aria-hidden="true">
-                  {Math.min(unread(), 99)}
-                </Badge>
-                <span class="sr-only">{t("sidebar.folder.unread", { count: unread() })}</span>
+              <Show when={(unread()?.count ?? 0) > 0 ? unread() : undefined}>
+                {(current) => (
+                  <>
+                    <span class={["sidebar-folder-unread", { "sidebar-folder-unread-muted": current().muted }]}>
+                      <Show when={current().agent}>
+                        {(agent) => (
+                          <span class="sidebar-folder-face" aria-hidden="true">
+                            <AgentAvatar agent={agent()} motion="idle" mood="idle" />
+                          </span>
+                        )}
+                      </Show>
+                      <span aria-hidden="true">{Math.min(current().count, 99)}</span>
+                    </span>
+                    <span class="sr-only">{t("sidebar.folder.unread", { count: current().count })}</span>
+                  </>
+                )}
               </Show>
               <Show
                 when={custom()}
@@ -220,12 +233,20 @@ export function SidebarSectionHeader(headerProps: { sectionId: string; name: str
                       when={locked()}
                       fallback={<FolderOpen class="sidebar-folder-icon size-4" aria-hidden="true" />}
                     >
-                      <FolderOpenDot class="sidebar-folder-icon size-4" aria-hidden="true" />
+                      <FolderOpenDot
+                        class="sidebar-folder-icon size-4"
+                        color={color() ?? "currentColor"}
+                        aria-hidden="true"
+                      />
                     </Show>
                   }
                 >
                   <Show when={locked()} fallback={<Folder class="sidebar-folder-icon size-4" aria-hidden="true" />}>
-                    <FolderDot class="sidebar-folder-icon size-4" aria-hidden="true" />
+                    <FolderDot
+                      class="sidebar-folder-icon size-4"
+                      color={color() ?? "currentColor"}
+                      aria-hidden="true"
+                    />
                   </Show>
                 </Show>
               </Show>

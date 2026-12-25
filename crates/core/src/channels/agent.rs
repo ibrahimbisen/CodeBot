@@ -17,6 +17,7 @@ use codebot_agent_host::providers::runtime::ProviderRuntimeOptions;
 use codebot_agent_host::{AgentHost, AgentHostConfig};
 use codebot_bridge::server::Registry;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -80,6 +81,9 @@ pub const GROUP: Group = Group {
         "agent:goal:update",
         "agent:goal:stop",
         "agent:goal:clear",
+        "agent:checker:list",
+        "agent:checker:start",
+        "agent:checker:control",
         // conversation and delivery (RT-WIRE3)
         "agent:read-conversation",
         "agent:send-message",
@@ -127,6 +131,9 @@ pub const GROUP: Group = Group {
         "agent:mark-conversation-read",
         "agent:mark-conversation-unread",
         "agent:delete-conversation-message",
+        "agent:read-chat-rewind",
+        "agent:rewind-chat",
+        "agent:undo-chat-rewind",
         // admin (AGENT-STORE)
         "agent:get-sidebar-layout",
         "agent:mutate-sidebar-layout",
@@ -163,7 +170,7 @@ struct AppAgentPlaces(Context);
 
 impl codebot_agent_host::lifecycle::removal::AgentPlaces for AppAgentPlaces {
     fn copy_agent_access(&self, source_agent_id: &str, agent_id: &str) {
-        let host = super::host::app_host(&self.0);
+        let host = super::host::host_core(&self.0);
         let Some(server_id) = host.service.store().lock().identity().map(|identity| identity.server_id) else { return };
         let admin = super::host_admin::host_admin(&self.0);
         if admin.access().copy_agent(&server_id, source_agent_id, agent_id).is_err() {
@@ -174,6 +181,12 @@ impl codebot_agent_host::lifecycle::removal::AgentPlaces for AppAgentPlaces {
     fn remove_library_folders(&self, agent_id: &str) {
         if let Err(error) = super::storage::remove_agent_library_folders(&self.0, agent_id) {
             tracing::warn!(error = %error, "The Library folders of a deleted agent were not removed.");
+        }
+    }
+
+    fn settle_library_folders(&self, agent_ids: &HashSet<String>, file_ids: &HashSet<String>) {
+        if let Err(error) = super::storage::settle_library_folders(&self.0, agent_ids, file_ids) {
+            tracing::warn!(error = %error, "The Library folders of deleted agents and files were not removed.");
         }
     }
 
@@ -189,6 +202,17 @@ impl codebot_agent_host::lifecycle::removal::AgentPlaces for AppAgentPlaces {
             tracing::warn!(error = %failure, "The approval rule of a deleted agent was not removed.");
         }
     }
+
+    fn workflows_of_agent(&self, agent_id: &str) -> Vec<String> {
+        super::workflows::shared(&self.0).workflows_of_agent(agent_id).unwrap_or_default()
+    }
+
+    fn workflows_changed(&self, workflow_ids: &[String]) {
+        let workflows = super::workflows::shared(&self.0);
+        for workflow_id in workflow_ids {
+            workflows.changed(workflow_id, None);
+        }
+    }
 }
 
 /// The app's agent host (one per app, [`Context::shared`]).
@@ -199,6 +223,7 @@ struct AppAgentHost(Arc<AgentHost>);
 /// renderer reads the agents at its launch); a core without a renderer (a test) starts no provider.
 pub fn host(context: &Context) -> Arc<AgentHost> {
     let made = context.shared(|context| {
+        bring_tables(context);
         let host = AgentHost::with_hooks(config(context), hooks(context));
         context.services.install_agents(Arc::clone(&host) as Arc<dyn codebot_app_services::AgentService>);
         // The app's preference stores and the MCP access store behind the host's options (replyRule, workingStyle,
@@ -286,17 +311,31 @@ fn config(context: &Context) -> AgentHostConfig {
     }
 }
 
-/// `os.homedir()`, the folder of `~/CodeBot`, and whether it is the account's own. A development run (not packaged:
-/// a test, a QA run of the shell) whose `HOME` is the account's own keeps its agent folder in the data folder
-/// (`<userData>/home`) and starts no provider by itself, so it never writes the user's `~/CodeBot` nor starts the
-/// user's own CLIs. Such a run sets `HOME` (and `CODEX_HOME`, `CODEBOT_CODEX_PATH`) to test folders, as
-/// `e2e/harness/tauri-session.ts` does. The packaged app uses the home of Electron.
 fn agent_home(context: &Context) -> (PathBuf, bool) {
-    let home = PathBuf::from(codebot_workspace_app::folders::home_dir());
-    if !context.packaged && codebot_agent_host::startup::is_account_home(&home) {
-        return (context.user_data.join("home"), true);
+    crate::agent_groups::agent_home(&context.user_data, context.packaged)
+}
+
+/// The folder of the agents and of their shared files: `~/CodeBot`, or the own folder of a server on this computer.
+pub(super) fn codebot_folder(context: &Context) -> PathBuf {
+    match &context.local_server_child {
+        Some(child) => child.agent_root.clone(),
+        None => crate::agent_groups::codebot_root(&context.user_data, context.packaged),
     }
-    (home, false)
+}
+
+/// Up to version 0.81.35 a server on this computer kept the tables of its agents in the folder of the first server.
+/// They come to its own folder, one time.
+fn bring_tables(context: &Context) {
+    let done = context.user_data.join("codebot-own-tables-v1");
+    let Some(child) = context.local_server_child.as_ref().filter(|_| !done.exists()) else { return };
+    let Ok(agents) = crate::app_config::load_agent_folders(&context.user_data.join("codebot.db")) else { return };
+    let agents: Vec<String> = agents.into_keys().collect();
+    let first = crate::agent_groups::codebot_root(&context.user_data, context.packaged);
+    let copied = codebot_db::agent_tables::copy_tables(&first.join("Shared"), &child.agent_root.join("Shared"), &agents);
+    match copied.map(|names| (names.len(), std::fs::write(&done, b""))) {
+        Ok((count, _)) => tracing::info!(count, "The tables of this server are in its own folder."),
+        Err(error) => tracing::warn!(%error, "The tables of this server were not copied to its own folder."),
+    }
 }
 
 /// The provider settings of the start: `offProviders` and `installedCliProviders` (`providerUse`), the preferred
@@ -316,6 +355,8 @@ fn hooks(context: &Context) -> HostHooks {
             development_defaults: app_variant(context.packaged) == "dev",
             ..ProviderRuntimeOptions::default()
         },
+        owner_member_id: Box::new(super::host::owner_member_id(context)),
+        codebot_folder: context.local_server_child.as_ref().map(|child| child.agent_root.clone()),
         start_on_first_call: !agent_home(context).1,
         ..HostHooks::default()
     }
@@ -358,6 +399,19 @@ mod tests {
         if !unlisted.is_empty() {
             eprintln!("agent channels of the host that the group does not list yet: {unlisted:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_agents_know_the_owner_of_the_server() {
+        let (context, _folder) = crate::channels::host::capability_guard::test_context();
+        let agents = host(&context);
+        let app = crate::channels::host::app_host(&context);
+        assert_eq!(agents.owner_member_id(), None);
+
+        app.service.store().lock().configure("Studio", "owner", "correct horse battery").expect("a server");
+        let owner = app.service.store().lock().owner_member_id();
+        assert!(owner.is_some());
+        assert_eq!(agents.owner_member_id(), owner);
     }
 
     #[test]

@@ -3,9 +3,10 @@
 //! and scoped reads on fake CLIs and fake direct reads (no network, no real provider), the read pacing and the
 //! `agent:get-usage` answer of the service.
 use async_trait::async_trait;
-use codebot_agent_host::providers::account_store::AccountStore;
+use codebot_agent_host::providers::account_store::{AccountPool, AccountStore};
 use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
+use codebot_agent_host::providers::failover::CLAUDE_API_KEY_ACCOUNT_ID;
 use codebot_agent_host::providers::runtime::{
     CliLookup, OwnUsageReads, OwnUsageRequest, UsageScope, normalize_account_usage,
 };
@@ -63,6 +64,7 @@ struct FakeClient {
     running: AtomicBool,
     reads: Arc<AtomicUsize>,
     answer: Arc<Mutex<Result<Value, ClientFailure>>>,
+    account: Arc<Mutex<Value>>,
 }
 
 #[async_trait]
@@ -82,7 +84,7 @@ impl RuntimeClient for FakeClient {
     }
     async fn request(&self, method: &str, _params: Value, _timeout: Option<Duration>) -> Result<Value, ClientFailure> {
         match method {
-            "account/read" => Ok(json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } })),
+            "account/read" => Ok(json!({ "account": lock(&self.account).clone() })),
             "model/list" => Err(ClientFailure::Other("The fake CLI lists no models.".into())),
             "account/rateLimits/read" => {
                 self.reads.fetch_add(1, Ordering::SeqCst);
@@ -106,6 +108,11 @@ impl RuntimeClient for FakeClient {
 struct Fakes {
     reads: Arc<AtomicUsize>,
     answer: Arc<Mutex<Result<Value, ClientFailure>>>,
+    account: Arc<Mutex<Value>>,
+}
+
+fn account(email: &str) -> Value {
+    json!({ "type": "chatgpt", "email": email })
 }
 
 impl ClientFactory for Fakes {
@@ -123,6 +130,7 @@ impl ClientFactory for Fakes {
             running: AtomicBool::new(false),
             reads: Arc::clone(&self.reads),
             answer: Arc::clone(&self.answer),
+            account: Arc::clone(&self.account),
         }))
     }
 }
@@ -171,7 +179,11 @@ fn open_in(folder: std::path::PathBuf) -> World {
         db: Arc::new(MainDb::new(None)),
         services: services.clone(),
     });
-    let fakes = Fakes { reads: Arc::default(), answer: Arc::new(Mutex::new(Ok(rate_limits(10)))) };
+    let fakes = Fakes {
+        reads: Arc::default(),
+        answer: Arc::new(Mutex::new(Ok(rate_limits(10)))),
+        account: Arc::new(Mutex::new(account("tester@example.test"))),
+    };
     let own = Arc::new(FakeOwn { requests: Mutex::new(Vec::new()) });
     host.providers().set_cli_lookup(Arc::new(FakeLookup));
     host.providers().set_client_factory(Arc::new(fakes.clone()));
@@ -232,6 +244,44 @@ async fn reads_are_paced_by_the_gate() {
     // `read_pool_usage` is `usage(undefined, provider)` with the failure ignored.
     world.host.run(|host| async move { host.providers().read_pool_usage("claude").await }).await.expect("run");
     assert_eq!(world.fakes.reads.load(Ordering::SeqCst), 1);
+}
+
+/// Before, the limits of the account before stayed for up to 4 minutes, and agents counted with them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_account_or_key_does_not_keep_the_old_limits() {
+    let world = open();
+    let host = &world.host;
+    let used = async || usage(host, None, Some("claude")).await["limits"][0]["primary"]["usedPercent"].clone();
+    let limits = |percent: u32| *lock(&world.fakes.answer) = Ok(rate_limits(percent));
+    let starts_again = async || {
+        host.run(|host| async move { host.providers().release_shared_process("claude").await }).await.expect("run");
+        start(host, "claude").await;
+    };
+    let refresh = async || {
+        let _ = host.run(|host| async move { host.providers().refresh_providers(false).await.map(drop) }).await.expect("run");
+    };
+    start(host, "claude").await;
+    limits(100);
+    assert_eq!(used().await, 100);
+    limits(90);
+    starts_again().await;
+    assert_eq!(used().await, 100, "the same account keeps its reading");
+
+    *lock(&world.fakes.account) = account("other@example.test");
+    starts_again().await;
+    assert_eq!(used().await, 90, "another account signed in outside of the app");
+
+    limits(5);
+    host.run(|host| async move { host.providers().provider_key_changed("claude").await }).await.expect("run");
+    assert_eq!(used().await, 5, "another key");
+
+    limits(1);
+    *lock(&world.fakes.account) = Value::Null;
+    refresh().await;
+    assert_eq!(usage(host, None, Some("claude")).await, json!({ "limits": [] }));
+    *lock(&world.fakes.account) = account("other@example.test");
+    refresh().await;
+    assert_eq!(used().await, 1, "a new sign-in after the sign-in ended");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -380,5 +430,90 @@ async fn each_added_account_has_a_row_also_when_its_read_fails() {
         assert_eq!(row["readFailed"], true, "{row}");
         assert!(row["accountKey"].is_string(), "{row}");
     }
+    let _ = std::fs::remove_dir_all(&world.folder);
+}
+
+fn claude_scope(model: &str, account_id: Option<&str>) -> Option<UsageScope> {
+    Some(UsageScope { provider: "claude".into(), model: model.into(), account_id: account_id.map(str::to_string) })
+}
+
+/// Before, a limit of a provider without a running process was never read again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_scoped_read_starts_a_process_for_a_provider_that_was_closed_while_idle() {
+    let world = open();
+    start(&world.host, "claude").await;
+    world.host.run(|host| async move { host.providers().release_shared_process("claude").await }).await.expect("run");
+    assert!(world.host.providers().current_client("claude").is_none());
+    for _ in 0..2 {
+        let read = usage(&world.host, claude_scope("claude-opus-5-6", None), None).await;
+        assert_eq!(read["limits"][0]["primary"]["usedPercent"], 10, "{read}");
+    }
+    assert_eq!(world.fakes.reads.load(Ordering::SeqCst), 1);
+    assert!(world.host.providers().current_client("claude").is_none());
+}
+
+/// Before, the pool also had the account of the saved API key, so agents could move to a key that costs money for each
+/// use, and it did not count the own limit of a model.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_pool_has_only_plan_accounts_and_counts_the_limit_of_the_model() {
+    let folder = tempfile::tempdir().expect("folder").keep();
+    let store = AccountStore::load(&folder.join("userData"));
+    let added = store.create("claude").expect("saved").expect("an account").id;
+    store.ensure("claude", CLAUDE_API_KEY_ACCOUNT_ID).expect("saved").expect("the account of the key");
+    let world = open_in(folder);
+    let providers = world.host.providers();
+    providers.set_accounts_folder(&world.folder.join("userData"));
+    let window = |used: u32| json!({ "usedPercent": used, "windowDurationMins": 10080, "resetsAt": 4102444800.0 });
+    *lock(&world.fakes.answer) = Ok(json!({
+        "rateLimits": { "limitId": "claude", "secondary": window(20) },
+        "groups": [
+            { "name": "All models", "models": ["opus", "sonnet"], "primary": null, "secondary": window(20) },
+            { "name": "Fable", "models": ["fable"], "primary": null, "secondary": window(99) },
+        ],
+    }));
+    start(&world.host, "claude").await;
+    providers.set_provider_account_pool("claude", true, &[], None).expect("a pool");
+    let connected = || {
+        let status = providers.status();
+        let row = status["providers"].as_array().into_iter().flatten().find(|row| row["id"] == "claude").cloned().unwrap_or_default();
+        row["accounts"].as_array().is_some_and(|rows| rows.len() == 3 && rows.iter().all(|row| row["state"] == "connected"))
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !connected() || usage(&world.host, None, Some("claude")).await["limits"].as_array().map_or(0, Vec::len) < 2 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the accounts connect in 30 seconds");
+
+    let used = |model: &str| -> Vec<(String, Value)> {
+        let readings = providers.pool_readings("claude", Some(model), false);
+        readings.into_iter().map(|(id, limit)| (id, limit.unwrap_or_default()["secondary"]["usedPercent"].clone())).collect()
+    };
+    let members = |percent: u32| vec![("default".to_string(), json!(percent)), (added.clone(), json!(percent))];
+    assert_eq!(used("claude-opus-5-6"), members(20));
+    assert_eq!(used("claude-fable-5-2"), members(99));
+    let scoped = usage(&world.host, claude_scope("claude-fable-5-2", Some(&added)), None).await;
+    assert_eq!(scoped["limits"][0]["secondary"]["usedPercent"], 99, "{scoped}");
+    let _ = std::fs::remove_dir_all(&world.folder);
+}
+
+/// Before, a second Cursor account turned on a pool that can use only the first one: the agents left the account that
+/// the person gave them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_provider_whose_further_accounts_are_keys_has_no_pool() {
+    let folder = tempfile::tempdir().expect("folder").keep();
+    let store = AccountStore::load(&folder.join("userData"));
+    for provider in ["codex", "cursor"] {
+        store.create(provider).expect("saved").expect("an account");
+        store.set_pool(provider, Some(AccountPool::default())).expect("saved");
+    }
+    let world = open_in(folder);
+    let providers = world.host.providers();
+    providers.set_accounts_folder(&world.folder.join("userData"));
+    start(&world.host, "codex").await;
+    start(&world.host, "cursor").await;
+    assert!(providers.account_pool("codex").is_some());
+    assert_eq!(providers.account_pool("cursor"), None);
     let _ = std::fs::remove_dir_all(&world.folder);
 }

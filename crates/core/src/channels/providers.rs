@@ -19,7 +19,7 @@ use codebot_provider_admin::admin::ProviderAdmin;
 use codebot_provider_admin::failure::Failure;
 use codebot_provider_admin::handlers::{
     parse_account, parse_account_pool, parse_api_key, parse_connect_account, parse_connect_account_key,
-    parse_live_voice_account, parse_managed_provider_id, parse_provider_id, parse_provider_use, parse_rename_account,
+    parse_live_voice_account, parse_managed_provider_id, parse_provider_id, parse_provider_use, parse_rename_account, parse_use_account,
     parse_reset_usage,
 };
 use codebot_provider_admin::providers::display_name;
@@ -52,6 +52,7 @@ pub const GROUP: Group = Group {
         "app:rename-provider-account",
         "app:remove-provider-account",
         "app:set-provider-account-pool",
+        "app:use-provider-account",
         "app:set-live-voice-account",
         "app:sign-out-provider",
         "app:provider-usage-resets",
@@ -282,6 +283,20 @@ async fn handle(context: &Context, channel: &str, params: &Value) -> Result<Valu
                     input["provider"].as_str().unwrap_or_default(),
                     input["enabled"] == json!(true),
                     left_out,
+                    input["order"]
+                        .as_array()
+                        .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
+                )
+                .await
+                .map_err(service)
+        }
+        "app:use-provider-account" => {
+            let input = parse_use_account(params).map_err(failure)?;
+            agents
+                .use_provider_account(
+                    input["provider"].as_str().unwrap_or_default(),
+                    input["accountId"].as_str().unwrap_or_default(),
+                    input["acceptCost"] == json!(true),
                 )
                 .await
                 .map_err(service)

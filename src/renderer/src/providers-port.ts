@@ -19,6 +19,7 @@ export interface ProvidersPort {
   removeProviderAccount: CodeBotDesktopApi["removeProviderAccount"];
   setProviderAccountPool: CodeBotDesktopApi["setProviderAccountPool"];
   setLiveVoiceAccount: CodeBotDesktopApi["setLiveVoiceAccount"];
+  useProviderAccount: CodeBotDesktopApi["useProviderAccount"];
   signOutProvider: CodeBotDesktopApi["signOutProvider"];
   providerUsageResets: CodeBotDesktopApi["providerUsageResets"];
   resetProviderUsage: CodeBotDesktopApi["resetProviderUsage"];

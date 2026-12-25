@@ -58,7 +58,7 @@ pub fn tree(root: &Path) -> BTreeMap<String, (u64, String)> {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let entry = entry.unwrap();
             let path = entry.path();
-            let rel = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
             if rel == "migration" {
                 continue;
             }

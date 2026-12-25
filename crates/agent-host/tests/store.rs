@@ -33,6 +33,12 @@ fn rust_stored_text(entry: &mut Value) {
     }
 }
 
+/// The other known difference: the TypeScript store did not start with an agent that it could not read. The Rust store
+/// brings the agent back, so that the others can start (`damaged_data.rs`).
+fn refused_a_damaged_agent(expected: &Value) -> bool {
+    expected["error"]["message"].as_str().is_some_and(|text| text.contains("has an unreadable"))
+}
+
 /// The normalization of the recorder (`normalizer(root)`).
 struct Normalizer {
     root: String,
@@ -480,6 +486,12 @@ async fn replay(scenario: &Value) -> Vec<String> {
         let actual = js_value(Value::Object(entry));
         let mut expected = js_value(expected.clone());
         rust_stored_text(&mut expected);
+        if refused_a_damaged_agent(&expected) {
+            assert_eq!(actual["events"][0][3], "agents.repaired", "{actual}");
+            let agent = &actual["events"][0][4]["agents"][0];
+            assert_eq!((&agent["name"], &agent["workspacePath"]), (&json!("Broken"), &json!("<root>/home/CodeBot/Agents/agent-<uuid:1>")), "{actual}");
+            continue;
+        }
         if serde_json::to_string(&actual).unwrap() != serde_json::to_string(&expected).unwrap() {
             failures.push(format!(
                 "{name} step {index} ({op}):\n--- TypeScript\n{}\n--- Rust\n{}",
@@ -492,6 +504,7 @@ async fn replay(scenario: &Value) -> Vec<String> {
     failures
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths and file modes")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_rust_store_replays_the_typescript_store() {
     let fixture = fixture();

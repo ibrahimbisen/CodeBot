@@ -139,7 +139,7 @@ impl Host {
 
     fn transcribe(&mut self, request: &Request) -> Result<String, Failure> {
         let recording = signal::to_samples(&request.pcm, request.leading_silence_samples);
-        if request.engine == Engine::Whisper && !self.has_speech(&request.library, &request.speech_detector, &recording) {
+        if !self.has_speech(&request.library, &request.speech_detector, &recording) {
             return Ok(String::new());
         }
         self.recognizer_for(request)?;
@@ -284,6 +284,7 @@ mod tests {
         (!pointer.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(pointer) }.to_string_lossy().into_owned())
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn configs_match_the_typescript_host() {
         let mut strings = Strings::default();

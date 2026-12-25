@@ -453,6 +453,12 @@ function ownMembers(host: Host): () => Promise<Json> {
   return () => host.core.call("e2e:host-members");
 }
 
+/** The test makes the team in the store, so the host of the core does not know that it is set up. The page shows
+ * the People tab of an own project only on a computer whose server is set up. */
+function ownStatus(host: Host): () => Promise<Json> {
+  return async () => ({ ...(await host.core.call("host:get-status")), configured: true });
+}
+
 async function readSharing(core: Core, serverId: string, projectId: string): Promise<Json> {
   return core.scoped("projects:get-sharing", serverId, projectId);
 }
@@ -501,7 +507,16 @@ async function waitForEvent(screen: Screen, projectId: string, before: number): 
 
 async function ownServerCase(browser: Browser, port: number, startCore: (name: string) => Core): Promise<void> {
   const host = await startHost(startCore, "own");
-  const screen = await openScreen(browser, host.core, port, "own", new Map([["host:list-members", ownMembers(host)]]));
+  const screen = await openScreen(
+    browser,
+    host.core,
+    port,
+    "own",
+    new Map([
+      ["host:list-members", ownMembers(host)],
+      ["host:get-status", ownStatus(host)],
+    ]),
+  );
   try {
     await finishFirstRun(screen);
     await until("the project in the list", () => screen.page.getByText("Atlas Project").first().isVisible());
@@ -725,7 +740,10 @@ async function main(): Promise<void> {
     return core;
   };
   const { server, port } = await pageServer();
-  const browser = await chromium.launch({ executablePath: browserPath() });
+  const browser = await chromium.launch({
+    executablePath: browserPath(),
+    args: ["--use-mock-keychain", "--mute-audio"],
+  });
   try {
     if (!only || only === "own") await ownServerCase(browser, port, startCore);
     if (!only || only === "joined") await joinedCase(browser, port, startCore);

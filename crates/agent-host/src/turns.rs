@@ -48,8 +48,6 @@ pub type CheckFinish =
     Arc<dyn Fn(Arc<AgentHost>, String, Value) -> Pin<Box<dyn Future<Output = Result<Value, String>>>> + Send + Sync>;
 /// `hooks.taskForThread(threadId)`: the task of a task thread.
 pub type TaskForThread = Arc<dyn Fn(&Arc<AgentHost>, &str) -> Option<String> + Send + Sync>;
-/// `compaction.requested(threadId)`: a compaction was asked for the thread.
-pub type CompactionRequested = Arc<dyn Fn(&Arc<AgentHost>, &str) -> bool + Send + Sync>;
 
 /// The causes of `runtime:turns.changed` that the route takes (`TURNS_CHANGED_CAUSES`).
 const CHANGED_CAUSES: [&str; 3] = ["timer", "check", "probe"];
@@ -126,6 +124,13 @@ struct Probe {
     channel_notes: Map<String, Value>,
 }
 
+impl Probe {
+    /// A turn that waits for its finish check is not over yet.
+    fn is_over(&self, turn_id: &str) -> bool {
+        self.ended.contains(turn_id) && !self.completing.contains(turn_id) && !self.running.contains_key(turn_id)
+    }
+}
+
 /// A finish check that runs now.
 struct RunningCheck {
     id: u64,
@@ -178,7 +183,8 @@ pub struct TurnRoute {
     seq: AtomicU64,
     check_finish: OnceLock<CheckFinish>,
     task_for_thread: OnceLock<TaskForThread>,
-    compaction_requested: OnceLock<CompactionRequested>,
+    /// `(agent, task)` of each thread that runs a turn or waits for background work.
+    working_tasks: Mutex<HashSet<(String, String)>>,
     /// The service's scope is closed (the end of `stop()`): no event or operation runs any more.
     closed: std::sync::atomic::AtomicBool,
 }
@@ -234,13 +240,6 @@ impl TurnRoute {
     pub fn set_task_for_thread(&self, hook: TaskForThread) {
         if self.task_for_thread.set(hook).is_err() {
             tracing::warn!("The task hook of the turn route was already set.");
-        }
-    }
-
-    /// Sets the `compaction.requested` hook (the compaction part).
-    pub fn set_compaction_requested(&self, hook: CompactionRequested) {
-        if self.compaction_requested.set(hook).is_err() {
-            tracing::warn!("The compaction hook of the turn route was already set.");
         }
     }
 
@@ -375,7 +374,7 @@ impl TurnRoute {
             .conversation()
             .with(host, |runtime| runtime.registry.agent_for_thread(&thread_id).is_some())
             .unwrap_or(false);
-        let compacting = self.compaction_requested.get().is_some_and(|requested| requested(host, &thread_id));
+        let compacting = host.compaction().runner().is_some_and(|runner| runner.requested(&thread_id));
         if !known || compacting {
             return None;
         }
@@ -485,7 +484,13 @@ impl TurnRoute {
             let failures = reply.get("quietFailures").cloned().unwrap_or(Value::Null);
             eprintln!("turn engine {what}: status {status} message {message} quiet failures {failures}");
         }
-        self.take_probe(reply);
+        let ended = self.take_probe(reply);
+        if !ended.is_empty() {
+            crate::conversation::leave_ended_turns(host, &ended);
+        }
+        if ["running", "waiting"].iter().any(|section| reply["probe"].get(section).is_some()) {
+            self.note_working_tasks(host);
+        }
         if let Some(checks) = reply.get("checks").and_then(Value::as_array) {
             for check in checks {
                 self.start_check(host, check);
@@ -502,11 +507,14 @@ impl TurnRoute {
         }
     }
 
-    /// The probe part of `#take`: each section that is newer than the one kept.
-    fn take_probe(&self, reply: &Value) {
-        let Some(probe) = reply.get("probe").and_then(Value::as_object) else { return };
+    /// The probe part of `#take`: each section that is newer than the one kept. It gives the turns that are over with
+    /// this probe: a turn that waits for its finish check is not over yet.
+    fn take_probe(&self, reply: &Value) -> Vec<String> {
+        let Some(probe) = reply.get("probe").and_then(Value::as_object) else { return Vec::new() };
         let seq = reply.get("probeSeq").and_then(Value::as_u64);
         let mut state = self.state();
+        let ends = ["ended", "completing"].iter().any(|section| probe.contains_key(*section));
+        let before = ends.then(|| (state.probe.ended.clone(), state.probe.completing.clone()));
         let fresh = |state: &mut RouteState, section: &str| -> Option<Value> {
             let value = probe.get(section)?;
             if let Some(seq) = seq {
@@ -590,6 +598,9 @@ impl TurnRoute {
                 }
             }
         }
+        let Some((ended, completing)) = before else { return Vec::new() };
+        let was_over = |turn: &str| ended.contains(turn) && !completing.contains(turn);
+        state.probe.ended.iter().filter(|turn| state.probe.is_over(turn) && !was_over(turn)).cloned().collect()
     }
 
     // ---- finish checks ----
@@ -704,7 +715,7 @@ impl TurnRoute {
         name: &'static str,
         params: impl FnOnce(&str) -> Value + Send + 'static,
     ) -> Result<Value, String> {
-        if crate::ports::answering() {
+        if crate::ports::answering().is_some() {
             tracing::warn!(what = name, turn_id, "A port answer asked for a turn operation, which cannot wait for it.");
             return Err(format!("The turn {turn_id} is busy. Try again when its current step has ended."));
         }
@@ -760,8 +771,8 @@ impl TurnRoute {
     }
 
     /// `interruptTurnsOf(client, {keepRecoverable})`: the engine interrupts the turns of the client, after the earlier
-    /// events. While a port call is being answered, the caller does not wait (the request of that port may be one of
-    /// the earlier events), as in TypeScript.
+    /// events. While a port call of a turn request is being answered, the caller does not wait (the request of that port
+    /// may be one of the earlier events), as in TypeScript.
     pub async fn interrupt_turns_of(&self, host: &Arc<AgentHost>, client: SharedClient, keep_recoverable: bool) {
         let provider = lock(&client).capabilities().provider.clone();
         let encoded = host.ports().encode_client(&client, &provider, false);
@@ -782,14 +793,14 @@ impl TurnRoute {
                 })
                 .await;
         });
-        if host.ports().serving() == 0 {
+        if host.ports().serving(SCOPE) == 0 {
             let _ = work.await;
         }
     }
 
     /// `settleOrphanedTurn(agentId, threadId, turnId, terminal)`: `terminal` is `failed` or `interrupted`. The engine
     /// settles every turn (TypeScript settles a turn that the engine does not know on its own loop; here the engine is
-    /// the only loop). While a port call is being answered, the caller does not wait.
+    /// the only loop). While a port call of a turn request is being answered, the caller does not wait.
     pub async fn settle_orphaned_turn(
         &self,
         host: &Arc<AgentHost>,
@@ -814,7 +825,7 @@ impl TurnRoute {
                 })
                 .await;
         });
-        if host.ports().serving() == 0 {
+        if host.ports().serving(SCOPE) == 0 {
             let _ = work.await;
         }
     }
@@ -846,6 +857,7 @@ impl TurnRoute {
             }
         });
         let _ = work.await;
+        lock(&self.working_tasks).clear();
         let mut state = self.state();
         state.probe = Probe::default();
         state.kept_answers.clear();
@@ -1014,6 +1026,11 @@ impl TurnRoute {
         self.state().probe.ended.contains(turn_id)
     }
 
+    /// The turn ended and does not wait for a finish check any more.
+    pub fn is_over(&self, turn_id: &str) -> bool {
+        self.state().probe.is_over(turn_id)
+    }
+
     /// `runsAgainAfterEmptyAnswer(deliveryId)`.
     pub fn runs_again_after_empty_answer(&self, delivery_id: &str) -> bool {
         self.state().probe.empty_answers.contains(delivery_id)
@@ -1070,6 +1087,33 @@ impl TurnRoute {
             .filter(|process| process.get("agentId").and_then(Value::as_str).is_some_and(|agent| agent_ids.contains(agent)))
             .cloned()
             .collect()
+    }
+
+    /// `#taskForThread(agentId, externalThreadId)`.
+    fn task_of(&self, host: &Arc<AgentHost>, agent_id: &str, thread: &str) -> Option<String> {
+        let found = host.conversation().with(host, |runtime| {
+            let public = runtime.public_thread_id(agent_id, thread);
+            runtime.is_task_thread(Some(&public)).then_some(public)
+        });
+        self.task_for_thread.get()?(host, &found.ok()??)
+    }
+
+    fn note_working_tasks(&self, host: &Arc<AgentHost>) {
+        let threads: Vec<(String, String)> = {
+            let state = self.state();
+            let text = |work: &Value, key: &str| work.get(key).and_then(Value::as_str).map(str::to_string);
+            let running = state.probe.running.values().filter_map(|turn| Some((text(turn, "agentId")?, text(turn, "threadId")?)));
+            let waiting = state.probe.waiting.iter().filter_map(|(thread, work)| Some((text(work, "agentId")?, thread.clone())));
+            running.chain(waiting).collect()
+        };
+        let tasks = threads.into_iter().filter_map(|(agent, thread)| Some((agent.clone(), self.task_of(host, &agent, &thread)?))).collect();
+        *lock(&self.working_tasks) = tasks;
+    }
+
+    /// A thread of the task runs a turn or waits for background work. It reads only the last known state, so the
+    /// mailbox can ask it while the mailbox is held.
+    pub fn runs_task(&self, agent_id: &str, task_id: &str) -> bool {
+        lock(&self.working_tasks).contains(&(agent_id.to_string(), task_id.to_string()))
     }
 
     /// `backgroundWork(agentIds)`: `{agentId, taskId, since}` of each waiting thread of these agents that is a task
@@ -1238,6 +1282,17 @@ mod tests {
         assert_eq!(route.turn_started_at("t1"), Some(5.0), "a null section is not taken");
         assert!(route.has_ended("t1"));
         assert_eq!(route.earliest_running_turn_started_at(), Some(5.0));
+    }
+
+    #[test]
+    fn a_turn_is_over_after_its_finish_check() {
+        let route = TurnRoute::default();
+        let take = |probe: Value| route.take_probe(&json!({ "probe": probe }));
+        assert!(take(json!({ "running": { "t1": { "agentId": "a", "startedAt": 5 } } })).is_empty());
+        assert!(take(json!({ "running": {}, "ended": ["t1"], "completing": ["t1"] })).is_empty());
+        assert_eq!(take(json!({ "completing": [] })), ["t1"]);
+        assert!(take(json!({ "completing": [] })).is_empty());
+        assert_eq!(take(json!({ "ended": ["t1", "t2"] })), ["t2"]);
     }
 
     #[test]

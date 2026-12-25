@@ -1,6 +1,8 @@
 use crate::agent_groups::mcp_access::McpAccessStore;
 use crate::agent_groups::mcp_owners::McpServerOwnersStore;
 use crate::channels::Context;
+use crate::prefs::Prefs;
+use crate::prefs::fail::Outcome;
 use codebot_agent_host::member_rules::MemberRules;
 use codebot_host_admin::access::{AgentAccessStore, Levels};
 use codebot_team::auth::can_administer_server;
@@ -37,7 +39,7 @@ impl AppMemberRules {
     fn parts(&self) -> &Parts {
         self.parts.get_or_init(|| Parts {
             agents: Arc::clone(crate::channels::host_admin::host_admin(&self.context).access()),
-            team: crate::channels::host::app_host(&self.context).team_api().store(),
+            team: crate::channels::host::host_core(&self.context).team_api().store(),
             mcp_owners: crate::channels::host::team_api_routes::mcp_server_owners(&self.context),
             mcp_access: crate::channels::mcp_servers::mcp_access_store(&self.context),
         })
@@ -52,8 +54,11 @@ impl AppMemberRules {
         state.owners?.get(agent_id).and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned)
     }
 
-    pub fn browser_profile(&self, agent_id: &str) -> Value {
-        json!({ "kind": if self.member_of_agent(agent_id).is_some() { "agent" } else { "shared" } })
+    pub fn browser_profile(&self, agent_id: &str) -> Outcome<Value> {
+        if self.member_of_agent(agent_id).is_some() {
+            return Ok(json!({ "kind": "agent" }));
+        }
+        Prefs::shared(&self.context).agent_browser_profile_of(agent_id)
     }
 
     fn people(&self) -> Option<People> {

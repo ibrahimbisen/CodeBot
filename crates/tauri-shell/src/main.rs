@@ -53,6 +53,9 @@ mod native_guard;
 // Dynamic Island, agent dock and Picture in Picture windows (on; CODEBOT_TAURI_OVERLAYS=0 turns them off).
 mod overlays;
 mod page_preview;
+// The rule that lets a window run only the files of the app, and the log of what it stopped.
+mod page_rule;
+mod page_save;
 mod prefs;
 // The quit steps of Tauri's exit requests and of the system's quit on macOS (Dock, log out, shut down).
 mod quit;
@@ -65,13 +68,19 @@ mod remote_screen;
 mod remote_screen_windows;
 // The deep links that go to a service of the core (Slack and Discord installs).
 mod service_links;
+mod session_environment;
 mod shell;
 // The hidden page of the team WebRTC transport and its two commands (off unless CODEBOT_RUST_TEAM_WEBRTC=1).
 mod team_webrtc;
 mod terminal;
+// The parts of the test mode (`codebot_os::test_mode`). A release has no command and no switch of them; what is left
+// there answers "not in the test mode".
 // TAURI-COMPAT's test hooks for the screen walk in the shell: test drags, the appearance and the test colour.
+#[cfg_attr(not(any(debug_assertions, feature = "test-mode")), allow(dead_code, unused_imports, unused_macros))]
 mod test_compat;
+#[cfg_attr(not(any(debug_assertions, feature = "test-mode")), allow(dead_code, unused_imports, unused_macros))]
 mod test_input;
+#[cfg_attr(not(any(debug_assertions, feature = "test-mode")), allow(dead_code, unused_imports, unused_macros))]
 mod test_render;
 mod title_bar;
 mod update;
@@ -102,7 +111,7 @@ async fn ipc_invoke(
     channel: String,
     args: Vec<Value>,
 ) -> Result<Value, String> {
-    if std::env::var_os("SPIKE_TRACE").is_some() {
+    if shell::TEST_BUILD && std::env::var_os("SPIKE_TRACE").is_some() {
         eprintln!("[ipc] {channel}");
     }
     if !shell::test_mode() {
@@ -131,8 +140,8 @@ async fn dispatch(
     }
     let first = args.first().cloned().unwrap_or(Value::Null);
     match channel.as_str() {
-        "spike:ping" => return Ok(json!({ "pong": first })),
-        "spike:emit" => {
+        test if shell::TEST_BUILD && test == "spike:ping" => return Ok(json!({ "pong": first })),
+        test if shell::TEST_BUILD && test == "spike:emit" => {
             shell::emit_to_app_windows(&app, "spike:event", json!({ "hello": "from rust" }))
                 .map_err(|e| e.to_string())?;
             return Ok(Value::Null);
@@ -249,8 +258,8 @@ async fn velm_save_file(
     Ok(json!({ "saved": saved }))
 }
 
-/// `agent:import-attachment-data` of big files (`attachment_import.rs`): the bytes are the raw body of the request, the
-/// list of the files and the server a header (the shim sends imports over `attachment_import::THRESHOLD_BYTES` so).
+/// An import of big files (`attachment_import.rs`): the bytes are the raw body of the request, the list of the files and
+/// the server a header (the shim sends imports over `attachment_import::THRESHOLD_BYTES` so).
 /// The shell stages the files in a private folder of its own and asks the core to import them by path; the answer is
 /// the core's, the same `DraftAttachment[]` as the app call. The checks of the app call (server scope) apply.
 #[tauri::command]
@@ -267,16 +276,10 @@ async fn attachment_import_data(
     let root = user_data_dir(&app).join("attachment-imports");
     // The bytes are the request's own (no copy); writing them is short next to the import that copies them again.
     let staged = attachment_import::stage(&root, &import.files).map_err(|error| error.to_string())?;
-    let params = attachment_import::import_params(&import.server_id, &staged);
+    let params = attachment_import::import_params(&import.server_id, import.request_id.as_deref(), &staged);
     let answer = core.request(attachment_import::IMPORT_METHOD, params).await.map_err(contract::rejection);
     drop(staged);
     answer
-}
-
-/// The probe reports of the pages (`spike_report`) are a tool of development and test runs: a debug build, or the
-/// test mode (`CODEBOT_SHELL_TEST`). A release build outside the test mode refuses them (W-17 item 6).
-fn spike_report_allowed(debug_build: bool, test_mode: bool) -> bool {
-    debug_build || test_mode
 }
 
 /// The file of the report `kind` in `dir`: the page names it, so a plain name only (no folder, no `/` or `\`, no
@@ -286,12 +289,12 @@ fn spike_report_file(dir: &std::path::Path, kind: &str) -> Result<PathBuf, Strin
     Ok(dir.join(format!("{kind}.json")))
 }
 
-/// Renderer reports probe results / first paint. Writes JSON next to `SPIKE_REPORT_DIR` when set. Debug builds and the
-/// test mode only ([`spike_report_allowed`]); elsewhere it does nothing and answers null, because the page awaits its
+/// Renderer reports probe results / first paint. Writes JSON next to `SPIKE_REPORT_DIR` when set. Test builds only
+/// ([`shell::TEST_BUILD`], W-17 item 6); a release does nothing and answers null, because the page awaits its
 /// first-paint report and an error there would replace the whole page.
 #[tauri::command]
 fn spike_report(kind: String, data: String) -> Result<Value, String> {
-    if !spike_report_allowed(cfg!(debug_assertions), shell::test_mode()) {
+    if !shell::TEST_BUILD {
         return Ok(Value::Null);
     }
     let since_start_ms = STARTED.get().map_or(0, |t| t.elapsed().as_millis());
@@ -309,6 +312,10 @@ fn spike_report(kind: String, data: String) -> Result<Value, String> {
 
 /// [`start`]; a start that fails is a failed start attempt (Electron `startAttempts.failed("error")`).
 fn tracked_start(handle: &AppHandle) -> tauri::Result<()> {
+    let version = handle.package_info().version.to_string();
+    if let Err(error) = codebot_db::store::CodeBotDb::open_for_app(&user_data_dir(handle), &version) {
+        return features::start_recovery::data_did_not_open(handle, &error, tracked_start);
+    }
     let started = start(handle);
     if started.is_err() {
         features::start_attempts::failed(features::start_attempts::Failure::Error);
@@ -357,6 +364,9 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
             if channel == codebot_core::appearance::APPEARANCE_EVENT {
                 shell::apply_appearance(&events, &value);
             }
+            if channel == codebot_core::app_prefs::LOGO_COLOR_EVENT {
+                features::app_icon::apply(&events, &value);
+            }
             overlays::app_event(&events, &channel, &value);
             // An event for one window (`explorer:changed` to the watching window), without the field that names it.
             let mut value = value;
@@ -376,12 +386,16 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
     if let Err(error) = core.configure_velm(velm::configure(user_data_dir(handle), resources, cfg!(debug_assertions))) {
         tracing::warn!(%error, "velm: the app's folders were refused; the host keeps its defaults");
     }
-    // The system look of the saved appearance (`setWindowAppearance` at the start of the Electron app).
+    // The system look of the saved appearance (`setWindowAppearance` at the start of the Electron app) and the app icon
+    // in the saved logo color.
     if let Some(preferences) = core.app_preferences() {
         let handle = handle.clone();
         tauri::async_runtime::spawn(async move {
             let preference = preferences.appearance.preference().await;
             shell::apply_appearance(&handle, &preference);
+            if let Ok(color) = preferences.logo_color.get() {
+                features::app_icon::apply(&handle, &color);
+            }
         });
     }
     // The link opener and the shell's effects, before the renderer or a group can ask for them.
@@ -427,17 +441,7 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
     windows::main_window_opened(handle);
     // The overlay windows (on; CODEBOT_TAURI_OVERLAYS=0 turns them off).
     overlays::setup(handle, user_data_dir(handle));
-    // Test hook (debug measurements and screenshots): run a script file in the main window after a delay. In
-    // the test mode the main window runs it when its page has finished loading (`shell::open_main_window`).
-    if let Some(path) = std::env::var_os("SPIKE_EVAL_FILE").filter(|_| !shell::test_mode()) {
-        let target = handle.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(8));
-            if let Some(window) = target.get_webview_window(shell::MAIN_LABEL) {
-                shell::run_eval_file(&window, std::path::Path::new(&path));
-            }
-        });
-    }
+    shell::start_test_script(handle);
     Ok(())
 }
 
@@ -453,7 +457,8 @@ fn init_logging() {
 }
 
 /// The local server child (`startLocalServerChild` of `src/main/local-server-child.ts`): one per data folder, the
-/// in-process core with the child's settings, the lines with the desktop app on the control input. Gives the exit code.
+/// in-process core with the child's settings, the lines with the desktop app on the control input. Its connections run
+/// in a page that the desktop app lends (`codebot_team_webrtc::relay`). Gives the exit code.
 fn run_local_server_child(child: codebot_local_server::Child, package: &tauri::PackageInfo) -> i32 {
     init_logging();
     // Another app or child has the folder: Electron's child ends with exit 0 too.
@@ -467,6 +472,9 @@ fn run_local_server_child(child: codebot_local_server::Child, package: &tauri::P
     } else {
         Some(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.codebot-build")))
     };
+    if codebot_team_webrtc::enabled() {
+        codebot_team_webrtc::relay::install_server_bridge();
+    }
     let core = Core::start(
         codebot_core::ServicesConfig::from_env()
             .with_user_data(user_data)
@@ -477,12 +485,28 @@ fn run_local_server_child(child: codebot_local_server::Child, package: &tauri::P
             .with_local_server_child(Some(child.local_server())),
         Arc::new(|_, _| {}),
     );
+    features::core_watch::start_in_server(&core, child.user_data());
+    let browser = browser::server::start(&core, child.user_data().to_path_buf(), &child.local_server());
     let code = child.serve(&core.runtime_handle(), core.app_services());
+    // At the same time: the app waits only some seconds for the end of this process.
+    let stopping = browser.map(|browser| std::thread::spawn(move || browser.stop()));
     core.shutdown();
+    if let Some(stopping) = stopping {
+        let _ = stopping.join();
+    }
     code
 }
 
 fn main() {
+    session_environment::remove();
+    if let Some(refusal) = codebot_os::test_mode::refusal() {
+        eprintln!("{refusal}");
+        std::process::exit(2);
+    }
+    #[cfg(all(target_os = "macos", any(debug_assertions, feature = "test-mode")))]
+    if shell::test_mode() {
+        test_input::use_private_pasteboard();
+    }
     // The packaged release turns its switches on (nothing in development, tests or e2e), before anything reads one.
     release_defaults::apply();
     features::health::raise_file_limit();
@@ -495,7 +519,8 @@ fn main() {
     // the system key store (the Keychain item "OpenBot Code Safe Storage"); the test mode and a development build
     // (`shell::uses_test_keys`) use the test keys of `CODEBOT_SAFE_STORAGE_TEST_PASSWORD` and never open a key store.
     if shell::uses_test_keys() {
-        codebot_core::channels::use_test_keys(std::env::var("CODEBOT_SAFE_STORAGE_TEST_PASSWORD").ok());
+        let password = if shell::TEST_BUILD { std::env::var("CODEBOT_SAFE_STORAGE_TEST_PASSWORD").ok() } else { None };
+        codebot_core::channels::use_test_keys(password);
     } else {
         codebot_core::channels::use_system_keys();
     }
@@ -538,7 +563,7 @@ fn main() {
     builder = builder.plugin(features::single_instance::plugin());
     builder = builder.plugin(tauri_plugin_deep_link::init());
     builder = builder.plugin(tauri_plugin_dialog::init());
-    builder = builder.plugin(tauri_plugin_opener::init());
+    builder = builder.plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build());
     // The app's `codebot-*://` schemes for files, pictures and logos (SHELL-FEAT; on with CODEBOT_TAURI_PROTOCOLS=1).
     builder = features::protocols::register(builder);
     // The `codebot-live` scheme of the live pages (off unless CODEBOT_TAURI_LIVE_PAGES=1).
@@ -564,6 +589,7 @@ fn main() {
             windows::on_window_event(window, event);
             features::remote_fullscreen::on_window_event(window, event);
         })
+        .on_webview_event(drops::on_webview_event)
         // The link receiver of the main page (`features`) and the web permissions of the pages (Electron's session
         // permission handler).
         .on_page_load(|webview, payload| {
@@ -601,17 +627,34 @@ fn main() {
             team_webrtc::team_webrtc_post,
             team_webrtc::team_webrtc_read,
             velm_save_file,
+            page_save::page_save_file,
+            page_rule::page_rule_blocked,
             attachment_import_data,
             spike_report,
+            #[cfg(any(debug_assertions, feature = "test-mode"))]
             test_render::shell_test_snapshot,
+            #[cfg(any(debug_assertions, feature = "test-mode"))]
+            test_render::shell_test_collect,
+            #[cfg(any(debug_assertions, feature = "test-mode"))]
             test_render::shell_test_window_behavior,
+            #[cfg(any(debug_assertions, feature = "test-mode"))]
             test_input::shell_test_input,
+            #[cfg(any(debug_assertions, feature = "test-mode"))]
             test_input::shell_test_processes,
+            #[cfg(any(debug_assertions, feature = "test-mode"))]
             test_input::shell_test_menu,
+            #[cfg(any(debug_assertions, feature = "test-mode"))]
             test_input::shell_test_window,
+            #[cfg(any(debug_assertions, feature = "test-mode"))]
+            test_input::shell_test_clipboard,
+            #[cfg(any(debug_assertions, feature = "test-mode"))]
             test_compat::shell_test_drag,
+            #[cfg(any(debug_assertions, feature = "test-mode"))]
             test_compat::shell_test_appearance,
-            drops::shell_drop_path_kinds,
+            #[cfg(any(debug_assertions, feature = "test-mode"))]
+            test_compat::shell_test_eval,
+            drops::shell_drop_entries,
+            drops::shell_drop_read,
             drops::shell_drop_mint,
             color_pick::shell_pick_color,
             contacts::shell_contacts_status,
@@ -711,11 +754,63 @@ mod tests {
         }
     }
 
-    /// W-17 item 6: a release build outside the test mode refuses the reports.
+    /// The commands of the tests stand in the list of the commands only for a test build.
     #[test]
-    fn spike_reports_only_in_debug_builds_and_the_test_mode() {
-        assert!(spike_report_allowed(true, false));
-        assert!(spike_report_allowed(false, true));
-        assert!(!spike_report_allowed(false, false));
+    fn a_release_has_no_command_of_the_tests() {
+        let list = include_str!("main.rs").split("generate_handler![").nth(1).expect("the commands");
+        let lines: Vec<&str> = list.split("])").next().expect("the end").lines().map(str::trim).collect();
+        let commands: Vec<usize> = (0..lines.len()).filter(|line| lines[*line].contains("::shell_test_")).collect();
+        let sources = [include_str!("test_compat.rs"), include_str!("test_input.rs"), include_str!("test_render.rs")];
+        let made: usize = sources.iter().map(|source| source.matches("fn shell_test_").count()).sum();
+        assert_eq!(commands.len(), made);
+        for line in commands {
+            assert_eq!(lines[line - 1], "#[cfg(any(debug_assertions, feature = \"test-mode\"))]", "{}", lines[line]);
+        }
+    }
+
+    /// `scripts/release/check-no-test-mode.sh` looks for the switches of the tests in the program of a release: it knows
+    /// every one of the source.
+    #[test]
+    fn the_check_of_a_release_knows_every_switch_of_the_tests() {
+        fn read(folder: &std::path::Path, text: &mut String) {
+            for entry in std::fs::read_dir(folder).expect("a folder").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    read(&path, text);
+                } else if path.extension().is_some_and(|end| end == "rs") {
+                    text.push_str(&std::fs::read_to_string(&path).expect("a source"));
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let script = std::fs::read_to_string(root.join("scripts/release/check-no-test-mode.sh")).expect("the check");
+        let known = script.lines().find_map(|line| line.strip_prefix("names='")?.strip_suffix('\'')).expect("the names");
+        let mut source = String::new();
+        for entry in std::fs::read_dir(root.join("crates")).expect("the crates").flatten() {
+            let folder = entry.path().join("src");
+            if folder.is_dir() {
+                read(&folder, &mut source);
+            }
+        }
+        let elsewhere = [
+            shell::TEST_MODE_ENV,
+            "SPIKE_MODE",
+            "CODEBOT_DB_TEST_OUT",
+            "CODEBOT_LOCK_SCREEN_TEST_KEY",
+            "CODEBOT_OS_KEYRING_TESTS",
+            "CODEBOT_VELM_TEST_REQUIRE",
+            "CODEBOT_VELM_TEST_VELMD",
+            "CODEBOT_WORKSPACE_TEST_CHILD",
+        ];
+        let named = |text: &str| text.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_');
+        let switches: std::collections::BTreeSet<&str> = source
+            .split('"')
+            .filter(|text| text.starts_with("SPIKE_") || (text.starts_with("CODEBOT_") && text.contains("TEST")))
+            .filter(|text| named(text) && !text.ends_with('_') && !elsewhere.contains(text))
+            .collect();
+        assert!(switches.len() > 15, "{switches:?}");
+        for switch in switches {
+            assert!(known.split('|').any(|name| switch.starts_with(name)), "add {switch} to the check");
+        }
     }
 }

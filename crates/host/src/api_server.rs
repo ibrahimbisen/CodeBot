@@ -23,7 +23,9 @@
 //! Answers go through the same codecs as `#json` (the side route codec, else `teamHttpCodec(protocol)`), with a
 //! trailing newline and the headers of `#handle`.
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::time::Duration;
 
 use codebot_team::auth::{MSG_AUTHENTICATION_REQUIRED, TeamRole, bearer_token};
 use codebot_team::error::HttpError;
@@ -39,7 +41,7 @@ use codebot_team::v4_adapter::ResponseOptions;
 use codebot_team::webrtc_adapter::{HttpCodecOptions, team_http_codec};
 use serde_json::{Map, Value, json};
 
-use crate::api_routes::{RouteAnswer, RouteServices};
+use crate::api_routes::{RouteAnswer, RouteServices, service_error};
 use crate::error::HostError;
 use crate::guest_door::GuestGate;
 
@@ -47,12 +49,13 @@ use crate::guest_door::GuestGate;
 mod api_events;
 use api_events::{EventClients, encode_for};
 use crate::chat::TeamChatStore;
+use crate::api_routes::browser::TabHolder;
 use crate::ports::{
     BoxFuture, BrowserControl, ControlHolder, HostResult, RemoteScreen, TeamApi, direct_messages_unavailable,
     presence_snapshot,
 };
 use crate::service::HostService;
-use crate::texts::{is_fixed_source_text, text};
+use crate::texts::text;
 
 /// Called with every presence snapshot (`onPresence`: the host sends it as `presence` on `host_events()`).
 pub type PresenceListener = Arc<dyn Fn(&Value) + Send + Sync>;
@@ -68,6 +71,11 @@ const WEBSOCKET_PROTOCOL: &str = "codebot-team-v1";
 const TEST_LEGACY_PROTOCOLS: [&str; 2] = ["codebot-events-snapshot", "codebot-events"];
 const EVENTS_ROUTE: &str = "/v1/events";
 const REMOTE_DESKTOP_UPGRADE_ROUTE: &str = "/v1/remote-desktop";
+/// The longest reason of a failure that goes to an owner or an admin.
+const REASON_LENGTH: usize = 600;
+/// The route groups that answer when the agent service does not, with the restart that ends its silence.
+const ROUTES_WITHOUT_AGENTS: [&str; 5] =
+    ["/v1/admin/host/", "/v1/host/", "/v1/client/", "/v1/live-activity/", "/v1/push-notifications/"];
 
 /// `DIRECT_MESSAGES_CAPABILITY` (served when the host has the chat store).
 pub const DIRECT_MESSAGES_CAPABILITY: &str = "direct-messages";
@@ -137,11 +145,15 @@ struct Inner {
     /// The owner agent of each tab, from the last display state.
     browser_owners: Mutex<std::collections::HashMap<String, String>>,
     browser_private: Mutex<HashSet<String>>,
+    /// The last display state, for a change of the access between two changes of the browser.
+    browser_display: Mutex<Option<Value>>,
     /// The last `host-restart` event (`#hostRestart`): a client that declares the update capabilities later gets it.
     host_restart: Mutex<Option<Value>>,
     /// The services of the route groups (`options.vault`, ...).
     routes: RouteServices,
     guests: Option<Arc<GuestGate>>,
+    /// The agent service gives no answer ([`LoopbackTeamApi::set_agents_silent`]).
+    agents_silent: AtomicBool,
 }
 
 #[derive(Default)]
@@ -197,9 +209,11 @@ impl LoopbackTeamApi {
                 browser_events: Mutex::default(),
                 browser_owners: Mutex::default(),
                 browser_private: Mutex::default(),
+                browser_display: Mutex::default(),
                 host_restart: Mutex::default(),
                 routes: RouteServices::default(),
                 guests,
+                agents_silent: AtomicBool::new(false),
             }),
             server: tokio::sync::Mutex::new(None),
             port: Mutex::new(None),
@@ -211,6 +225,11 @@ impl LoopbackTeamApi {
     /// An event of the agent service (`agents.on("event", (event, memberId) => ...)`): to the event sockets.
     pub fn agent_event(&self, event: &Value, member_id: Option<&str>) {
         self.inner.broadcast_agent_event(event, member_id);
+    }
+
+    /// `liveVoice.subscribe((event, memberId) => ...)`: an event of a voice call, to the member who started it.
+    pub fn live_voice_event(&self, event: &Value, member_id: Option<&str>) {
+        self.inner.send_live_voice(event, member_id);
     }
 
     pub fn attach(&self, host: &Arc<HostService>) {
@@ -245,6 +264,18 @@ impl LoopbackTeamApi {
         self.inner.announce_host_restart(state, version);
     }
 
+    /// Whether the agent service of this computer stands still. Then the routes that need it refuse at once, because a
+    /// request that never ends shows as endless loading on the other computers.
+    pub fn set_agents_silent(&self, silent: bool) {
+        self.inner.agents_silent.store(silent, Ordering::SeqCst);
+    }
+
+    /// A break of a link shows after this time (tests).
+    #[doc(hidden)]
+    pub fn show_breaks_after(&self, time: Duration) {
+        self.inner.events.show_breaks_after(time);
+    }
+
     pub fn install_routes(&self, install: impl FnOnce(&RouteServices)) {
         let inner = Arc::downgrade(&self.inner);
         self.inner.routes.set_events(Arc::new(move |target, event| {
@@ -258,6 +289,11 @@ impl LoopbackTeamApi {
                 inner.events.send_to_session(member_id, session_id, crate::api_routes::client_browser::CAPABILITY, &codebot_team::js::stringify(event))
             })
         });
+        let inner = Arc::downgrade(&self.inner);
+        self.inner.routes.live_voice().set_connected(move |member_id, session_id| {
+            let capability = crate::api_routes::live_voice::CAPABILITY;
+            inner.upgrade().is_some_and(|inner| inner.events.has_session(member_id, session_id, capability))
+        });
         install(&self.inner.routes);
         self.inner.refresh_front_config();
     }
@@ -265,6 +301,7 @@ impl LoopbackTeamApi {
     /// `browser.on("changed")`: the display state (`{ tabs, activeTabId }`) goes to each event socket as
     /// `browser-changed`, without the tabs of agents hidden from its member (`#peerView`).
     pub fn browser_changed(&self, display: &Value) {
+        *self.inner.browser_display.lock().unwrap_or_else(PoisonError::into_inner) = Some(display.clone());
         self.inner.publish_browser_changed(display);
         if let (Some(gateway), Ok(runtime)) = (self.inner.routes.browser_view(), tokio::runtime::Handle::try_current()) {
             let port = Arc::clone(gateway.port());
@@ -435,6 +472,24 @@ impl Inner {
         self.publish_browser_tab_states(display, &owners, &private);
     }
 
+    /// `#endClosedAgentTabs` after a change of the access: each member gets the tabs that they see now, and loses the
+    /// live view and the control of the other tabs.
+    async fn refresh_browser_access(&self) {
+        let Some(display) = self.browser_display.lock().unwrap_or_else(PoisonError::into_inner).clone() else { return };
+        self.browser_events.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.publish_browser_changed(&display);
+        let Some(gateway) = self.routes.browser_view() else { return };
+        let hidden: std::collections::HashMap<String, HashSet<String>> = {
+            let owners = self.browser_owners.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let private = self.browser_private.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let hidden_for = self.hidden_tabs_for(&owners, &private);
+            let members = self.store.lock().list_members().unwrap_or_default();
+            members.into_iter().filter(|member| !member.disabled).map(|member| (member.id.clone(), hidden_for(&member.id))).collect()
+        };
+        let refused = move |tab: &str, holder: &TabHolder| hidden.get(&holder.member_id).is_none_or(|hidden| hidden.contains(tab));
+        gateway.port().release_member_control(Box::new(refused)).await;
+    }
+
     /// The tabs that each member does not see (`hiddenTabTest`): the tabs of the agents hidden from the member, and the
     /// private tabs for a member who is not an owner or admin.
     fn hidden_tabs_for(
@@ -570,7 +625,8 @@ impl Inner {
         self.host.get().and_then(Weak::upgrade)
     }
 
-    /// `getPresence()`: a member is online with an open event socket (the owner also while the server runs).
+    /// `getPresence()`: a member is online with an open event socket whose link works (the owner also while the server
+    /// runs).
     fn presence(&self) -> Value {
         let store = self.store.lock();
         let identity = store.identity();
@@ -589,9 +645,9 @@ impl Inner {
         snapshot
     }
 
-    /// The members with an open event socket are online; their typing agent shows when the owner's is not set.
+    /// The connected members are online; their typing agent shows when the owner's is not set.
     fn mark_connections(&self, snapshot: &mut Value) {
-        let online = self.events.online_members();
+        let online = self.events.present_members();
         if let Some(list) = snapshot.get_mut("members").and_then(Value::as_array_mut) {
             for entry in list {
                 let id = entry.get("id").and_then(Value::as_str).map(str::to_string);
@@ -754,6 +810,18 @@ impl TeamApi for LoopbackTeamApi {
         self.inner.refresh_appearance();
     }
 
+    fn agent_access_changed(&self) {
+        self.inner.routes.access_changed();
+    }
+
+    fn session_path_changed(&self, session_id: &str, lost: bool) {
+        self.inner.session_path_changed(session_id, lost);
+    }
+
+    fn session_closed(&self, session_id: &str) {
+        self.inner.forget_phone(session_id);
+    }
+
     fn set_local_typing(&self, agent_id: Option<String>, typing: bool) -> bool {
         let mut live = self.inner.live();
         let next = if typing && live.running { agent_id } else { None };
@@ -888,7 +956,7 @@ impl Inner {
             Ok(Answer::Json(status, value)) => encode(&route, status, &value),
             Ok(Answer::Empty(status)) => HttpResponse { status, headers: base_headers(), body: Vec::new(), accept: None },
             Ok(Answer::Raw(response)) => response,
-            Err(error) => encode(&route, error.status, &json!({ "error": error.message })),
+            Err(error) => encode(&route, error.status, &json!({ "error": self.failure_text(&request, error) })),
         }
     }
 
@@ -964,6 +1032,7 @@ impl Inner {
             target: request.target.clone(),
             headers: request.headers.clone(),
             body: Some(body_of(request)),
+            too_large: request.body.is_none(),
             remote_address: request.remote_address.clone(),
             presence: None,
             session: None,
@@ -985,12 +1054,22 @@ impl Inner {
         guests.answer(&request, &|_| self.presence()).await.map(Into::into)
     }
 
-    async fn sync_members_for_admin(&self, request: &HttpRequest) {
+    /// The host, when an owner or an admin asks: only they change who is a member.
+    fn host_for_admin(&self, request: &HttpRequest) -> Option<Arc<HostService>> {
+        self.host().filter(|_| self.from_admin(request))
+    }
+
+    fn from_admin(&self, request: &HttpRequest) -> bool {
         let token = bearer_token(first_header_value(&request.headers, "authorization").as_deref());
-        let member = token.as_deref().and_then(|token| self.store.lock().authenticate(token));
-        let Some(host) = self.host().filter(|_| member.is_some_and(|member| codebot_team::auth::can_administer_server(Some(member.role)))) else { return };
-        if let Err(error) = host.list_members().await {
-            tracing::warn!(error = %error.message, "The members were not read from the account.");
+        let member = token.and_then(|token| self.store.lock().authenticate(&token));
+        member.is_some_and(|member| codebot_team::auth::can_administer_server(Some(member.role)))
+    }
+
+    /// The text of a failure for the person who asked: an owner or an admin of the host also reads the reason.
+    fn failure_text(&self, request: &HttpRequest, error: HttpError) -> String {
+        match error.reason {
+            Some(reason) if self.from_admin(request) => reason.chars().take(REASON_LENGTH).collect(),
+            _ => error.message,
         }
     }
 
@@ -1001,6 +1080,7 @@ impl Inner {
             target: request.target.clone(),
             headers: request.headers.clone(),
             body: None,
+            too_large: request.body.is_none(),
             remote_address: request.remote_address.clone(),
             presence: None,
             session: None,
@@ -1018,8 +1098,21 @@ impl Inner {
                 None => Some(snapshot),
             };
         }
-        if request.method == "GET" && split_target(&request.target).is_some_and(|(path, _)| path == "/v1/team/members") {
-            self.sync_members_for_admin(request).await;
+        let path = split_target(&request.target).map(|(path, _)| path);
+        match (request.method.as_str(), path.as_deref()) {
+            ("GET", Some("/v1/team/members")) => {
+                if let Some(host) = self.host_for_admin(request)
+                    && let Err(error) = host.list_members().await
+                {
+                    tracing::warn!(error = %error.message, "The members were not read from the account.");
+                }
+            }
+            ("POST", Some("/v1/team/people")) => {
+                if let Some(host) = self.host_for_admin(request) {
+                    host.refresh_members().await;
+                }
+            }
+            _ => {}
         }
         let mut outcome = self.front.handle(&front_request);
         if outcome == Outcome::NeedBody {
@@ -1043,6 +1136,28 @@ impl Inner {
         }
     }
 
+    /// The phone of a session whose link broke gets its notifications as pushes, until the link works again, and the
+    /// person shows as offline a little later. The Signal service keeps the place of a device for 10 minutes, so the end
+    /// of its event socket comes too late for that.
+    fn session_path_changed(self: &Arc<Self>, session_id: &str, lost: bool) {
+        self.link_changed(session_id, lost);
+        if let Some(live) = self.routes.live_activity() {
+            if lost { live.disconnected(session_id) } else { live.reconnected(session_id) }
+        }
+        if let Some(push) = self.routes.push() {
+            if lost { push.disconnected(session_id) } else { push.reconnected(session_id) }
+        }
+    }
+
+    fn forget_phone(&self, session_id: &str) {
+        if let Some(live) = self.routes.live_activity() {
+            live.remove(session_id);
+        }
+        if let Some(push) = self.routes.push() {
+            push.remove(session_id);
+        }
+    }
+
     /// `applyRustEffects`.
     async fn apply(&self, effects: Vec<Effect>) {
         for effect in effects {
@@ -1053,12 +1168,7 @@ impl Inner {
                 }
                 Effect::RevokeRemoteScreenMember { member_id } => self.screen.revoke_member(member_id).await,
                 Effect::RevokeRemoteScreenSession { session_id } => {
-                    if let Some(live) = self.routes.live_activity() {
-                        live.remove(&session_id);
-                    }
-                    if let Some(push) = self.routes.push() {
-                        push.remove(&session_id);
-                    }
+                    self.forget_phone(&session_id);
                     self.screen.revoke_team_session(session_id).await
                 }
                 Effect::ReleaseBrowserControlMember { member_id } => {
@@ -1171,6 +1281,9 @@ impl Inner {
             && let Some(answer) = self.remote_screen_routes(request, &path, protocol, member, &session.session_id).await?
         {
             return Ok(answer);
+        }
+        if self.agents_silent.load(Ordering::SeqCst) && !ROUTES_WITHOUT_AGENTS.iter().any(|group| path.starts_with(group)) {
+            return Err(HttpError::new(503, text("error.host.agentsSilent")));
         }
         if let Some(answer) = self.routes.route(&self.front, request, &path, &query, member, Some(session.session_id.as_str())).await? {
             return Ok(answer.into());
@@ -1458,7 +1571,7 @@ fn body_of(request: &HttpRequest) -> Vec<u8> {
 }
 
 /// The catch block of `#handle`: a `TeamStoreError` is 400, an error with an HTTP status keeps it, and any other
-/// error is 500 with its text when it is a fixed source text (else `error.team.requestFailed`).
+/// error is a [`service_error`].
 fn http_error(error: HostError) -> HttpError {
     if error.tag.as_deref() == Some("TeamStoreError") {
         return HttpError::new(400, error.message);
@@ -1467,11 +1580,7 @@ fn http_error(error: HostError) -> HttpError {
     if let Some(status) = error.status.filter(|_| error.name != "AuthApiError") {
         return HttpError::new(status, error.message);
     }
-    if is_fixed_source_text(&error.message) {
-        return HttpError::new(500, error.message);
-    }
-    tracing::error!(error = %error.message, "Team API request failed:");
-    HttpError::new(500, text("error.team.requestFailed"))
+    service_error(500, error.message)
 }
 
 /// `#json(response, status, value)`: the route codec of the peer, a trailing newline, and the headers of `#handle`.
@@ -1518,7 +1627,10 @@ fn encode(route: &RouteInfo, status: u16, value: &Value) -> HttpResponse {
     // A value the codec refuses is a failed request (`#json` throws inside the catch of `#handle`).
     let (status, body) = match encoded {
         Some(body) => (status, body),
-        None => (500, codebot_team::js::stringify(&json!({ "error": text("error.team.requestFailed") }))),
+        None => {
+            tracing::error!(method = %route.method, path = %route.path, "The answer of a Team API route has a wrong shape");
+            (500, codebot_team::js::stringify(&json!({ "error": text("error.team.requestFailed") })))
+        }
     };
     let mut headers = base_headers();
     headers.push(("content-type".into(), "application/json; charset=utf-8".into()));

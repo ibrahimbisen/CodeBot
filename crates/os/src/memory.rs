@@ -46,6 +46,16 @@ pub fn app_processes(root: u32, known: &HashSet<u32>) -> Vec<ProcessMemory> {
         .collect()
 }
 
+pub fn all_processes() -> Vec<ProcessMemory> {
+    let (all, bytes_of) = system::read();
+    all.into_iter()
+        .filter_map(|process| {
+            let bytes = bytes_of(process.pid)?;
+            Some(ProcessMemory { pid: process.pid, parent: process.parent, started: process.started, name: process.name, bytes })
+        })
+        .collect()
+}
+
 fn members(all: &[Process], root: u32, belongs: impl Fn(u32, u32) -> bool) -> Vec<bool> {
     let mut members: Vec<bool> = all.iter().map(|process| process.pid == root || belongs(process.pid, root)).collect();
     let mut known: HashSet<u32> =

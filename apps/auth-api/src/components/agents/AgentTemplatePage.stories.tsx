@@ -1,9 +1,12 @@
 import type { AgentTemplateDetail } from "@codebot/contracts/ipc";
+import { translateFor } from "@codebot/i18n";
 import type { JSX } from "@solidjs/web";
 import { createRootRoute, createRoute, createRouter, RouterContextProvider } from "@tanstack/solid-router";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import "../../styles.css";
 import samplePhoto from "../../../public/icon-512x512.png";
+import { siteText } from "../../lib/site-text";
+import { SiteTextProvider } from "../landing/SiteText";
 import { AgentTemplateNotSharedPage } from "./AgentTemplateNotSharedPage";
 import { AgentTemplatePage } from "./AgentTemplatePage";
 
@@ -63,7 +66,15 @@ rootRoute.addChildren([
 const router = createRouter({ routeTree: rootRoute });
 
 function WithRouter(props: { children: () => JSX.Element }) {
-  return <RouterContextProvider router={router}>{props.children}</RouterContextProvider>;
+  return (
+    <RouterContextProvider router={router}>
+      {() => (
+        <SiteTextProvider chrome={{ lang: "en", dir: "ltr", text: siteText(translateFor("en")) }}>
+          {props.children()}
+        </SiteTextProvider>
+      )}
+    </RouterContextProvider>
+  );
 }
 
 const meta = {

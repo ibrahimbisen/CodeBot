@@ -644,6 +644,9 @@ handoff) shows in "Needs you". When the server level is "all" and the user set n
 agent, a hidden agent notifies at "needs-me" (`agentNotificationLevel`), on the desktop, the web
 client and the host's push to a phone. A failed turn does not notify at that level.
 
+A list that chooses an agent for new work (a thread, a routine, a workflow step or a leftover job)
+puts the hidden agents last (`agentsShownFirst`), so the first choice is an agent of the left bar.
+
 Up to version 0.68.0 a hide stopped the agent: the host refused its messages with
 `error.backend.recipientHidden`, held its queue and did not run its routines. The first start of a
 later version turns off, one time, each active routine of an agent that is hidden then
@@ -1011,6 +1014,56 @@ before it. Earlier events of the thread lose the message (`scrubDeletedMessageEv
 log and a replay keep no copy of its text. The record keeps the message out of each later write,
 provider history import, mailbox sync, replay and live publish. The record goes with its thread. The
 provider session, the thread summary text, the event `detail` and usage records are not changed.
+
+## Going back to an earlier message
+
+A person can take an agent's own chat back to one of their messages ("Go back to here"). That message
+and all later ones leave the chat for the screen and for the model. `crates/agent-host/src/rewind.rs`
+owns the steps, and `thread_rewinds` (migration 70) keeps the removed rows for Undo. Nothing is deleted.
+
+1. The queue of the chat is held. Waiting messages of the removed part are taken back, a running Checker
+   pauses and an active goal stops, so that nothing sends by itself.
+2. Only the main turn stops. Claude gets `interrupt` with `spare_background_tasks` (CLI 2.1.358 or later).
+3. The provider session is left, not closed: a Claude process with background helpers goes on
+   (`crates/claude/src/agent/rewind.rs`). It takes no new turn, sends each result as
+   `codebot/background-result`, and closes after the last one. The result goes into the chat, and the
+   agent reads it with the next message.
+4. The next message starts another provider session. Claude makes a copy of the old session up to the
+   chosen message (`--resume`, `--resume-session-at`, `--fork-session`). Codex uses `thread/fork` with
+   `lastTurnId`. When there is no copy, and for all other providers, the new session gets the kept
+   messages as a handoff, as after a change of provider.
+
+Undo is possible until the next message. It puts the rows back and uses the old session again. An app
+restart keeps an open rewind (`rewind::recover`). `/clear` ends it. The confirmation names the number of
+helpers that stop: helpers of a provider other than Claude, a subagent that the main turn waits for, and
+all helpers of an older Claude CLI. Files on disk, sent messages, memories and usage records stay.
+
+The action is in the agent's own chat only: not in side threads, group chats or view-only chats.
+A person without `manage` can go back only when all removed requests are their own.
+
+## Background work and a new Claude process
+
+The background subagents and commands of a Claude agent end with the Claude process that started them. So a
+new process waits for them when it can:
+
+- New instructions and tools wait until the background work ends (`Runtime.pending_config` in
+  `crates/claude/src/agent/mod.rs`). The next message then starts the new process on the same session. The
+  chat goes on in that time, with the old instructions. A new model or effort applies at once, without a
+  new process.
+- A new program version, the end of an idle process (15 minutes) and a move in the account pool wait too,
+  also the return to the first account (`pool_move_waits`). A move at a usage limit does not wait.
+- After a change of the folder, the old process finishes its work and the results go into the chat. The next
+  message starts a session in the new folder.
+
+A usage limit with another account, a change of the account by the user, a restart of Claude and a crash end
+the work. `stopped_work.rs` keeps its names until the next message. Then the chat shows one line with the
+names, and the agent gets a note (`<codebot_lost_background_work>`) with the ID of each subagent. Claude looks
+for a subagent only in the folder of its own session, so CodeBot copies the transcripts of the subagents to
+the session that goes on. `SendMessage` to the ID then resumes the subagent. The end of an idle process adds
+nothing to this list, because nothing runs in it.
+
+`scripts/claude-background-work-e2e.ts` checks this in the app with a stand-in for Claude.
+`CODEBOT_E2E_IDLE=1` checks only the idle time, in real time (19 minutes).
 
 ## Agent communication policy
 

@@ -4,11 +4,9 @@
 //! (`#usageLimitReady`, `#modelChoiceReady`). The turn engine asks them through the `hooks.*` ports of
 //! [`super::ports::register_ports`].
 //!
-//! Sources that other owners keep:
-//! - the usage-limit gate (`host.usage_limits()`, RT-WIRE3);
-//! - the person accounts (`personPoolOn`, RT-WIRE3) and the provider account pools (`ProviderAccounts`, not in the Rust
-//!   runtime yet). Until they are, no agent is in a pool (`#pooled` is false), as in TS with no account pool;
-//! - the project of an agent (`agentProjectContext`, RT-WIRE3): none yet, so `lockEnforced` is the agent's own access.
+//! Sources that other modules keep: the usage-limit gate (`host.usage_limits()`), the person accounts
+//! (`personPoolOn`), the provider account pools ([`super::accounts`]) and the folder lock of the agent or its project
+//! ([`crate::engine_routes::workspace::lock_enforced`]).
 //!
 //! Each function runs on the agent thread.
 use crate::host::AgentHost;
@@ -125,9 +123,10 @@ pub fn workspace_only_unavailable(provider: &str) -> bool {
     crate::status::workspace_only_unavailable(provider)
 }
 
-/// `lockEnforced(agent)`: with no project for the agent, its own workspace access.
-pub fn lock_enforced(agent: &Value) -> bool {
-    text(agent, "access") == Some("workspace")
+/// The provider cannot hold the folder lock of the agent or its project on this computer.
+fn cannot_hold_lock(host: &AgentHost, agent: &Value, choice: &Value) -> bool {
+    crate::engine_routes::workspace::lock_enforced(host, agent)
+        && workspace_only_unavailable(text(choice, "provider").unwrap_or_default())
 }
 
 /// `#agentModels(choice)`: the available models and the models of the choice's account.
@@ -202,7 +201,7 @@ pub(crate) fn ready_backup(host: &AgentHost, agent: &Value, order: &[Value]) -> 
         .find(|choice| {
             !same_model_choice(choice, &current)
                 && usage_limit_ready(host, choice)
-                && !(lock_enforced(agent) && workspace_only_unavailable(text(choice, "provider").unwrap_or_default()))
+                && !cannot_hold_lock(host, agent, choice)
         })
         .cloned()
 }
@@ -238,14 +237,21 @@ pub fn pooled(host: &AgentHost, choice: &Value, agent_id: &str) -> bool {
     person_pool_on(agent_id, provider).unwrap_or_else(|| host.providers().account_pool(provider).is_some())
 }
 
-fn ready_pool_readings(host: &AgentHost, provider: &str, model: Option<&str>, agent_id: &str) -> Vec<(String, Option<Value>)> {
+/// The accounts of the agent's pool, also those that are held at a limit, with the windows that count for the model.
+fn pool_readings(host: &AgentHost, provider: &str, model: Option<&str>, agent_id: &str) -> Vec<(String, Option<Value>)> {
     let agent = agent_of_id(agent_id);
     let personal = person_pool_on(agent_id, provider) == Some(true);
     host.providers()
-        .pool_readings(provider, personal)
+        .pool_readings(provider, model, personal)
         .into_iter()
         .filter(|(account, _)| crate::providers::person_accounts::account_allowed(agent, Some(account)))
         .filter(|(account, _)| agent.is_none_or(|agent| crate::providers::project_use::account_on(agent, provider, account)))
+        .collect()
+}
+
+fn ready_pool_readings(host: &AgentHost, provider: &str, model: Option<&str>, agent_id: &str) -> Vec<(String, Option<Value>)> {
+    pool_readings(host, provider, model, agent_id)
+        .into_iter()
         .filter(|(account, _)| {
             let Some(model) = model else { return true };
             let mut choice = json!({ "provider": provider, "model": model });
@@ -344,6 +350,100 @@ pub fn pick_pool_account(candidates: &[(String, Option<Value>)], current: Option
     Some(best.0.clone())
 }
 
+/// The set order of the agent's pool. `None`: the pool keeps its rule without an order (no order is set, or the agent
+/// pools the accounts of its own person, which have no order).
+fn order_of(host: &AgentHost, provider: &str, agent_id: &str) -> Option<Vec<String>> {
+    if person_pool_on(agent_id, provider) == Some(true) {
+        return None;
+    }
+    host.providers().account_pool(provider)?;
+    host.providers().pool_order(provider)
+}
+
+const ALL_MODELS_GROUP: &str = "All models";
+
+/// The windows of a reading that count for `model`: those of all models and of the model's own group (Fable, for
+/// example), else the windows of the limit.
+fn windows_for(reading: &Value, model: Option<&str>) -> Vec<Value> {
+    let lower = model.unwrap_or_default().to_lowercase();
+    let applies = |group: &&Value| {
+        let name = text(group, "name").unwrap_or_default();
+        let listed = group.get("models").and_then(Value::as_array);
+        name == ALL_MODELS_GROUP
+            || model.is_some_and(|model| listed.is_some_and(|models| models.iter().any(|entry| entry.as_str() == Some(model))))
+            || (listed.is_none_or(Vec::is_empty) && !name.is_empty() && lower.contains(&name.to_lowercase()))
+    };
+    let windows = |limit: &Value| {
+        ["primary", "secondary"].iter().filter_map(|key| limit.get(*key).filter(|window| window.is_object()).cloned()).collect::<Vec<_>>()
+    };
+    let grouped: Vec<Value> =
+        reading.get("groups").and_then(Value::as_array).into_iter().flatten().filter(applies).flat_map(windows).collect();
+    if grouped.is_empty() { windows(reading) } else { grouped }
+}
+
+/// When the last used-up window of the reading starts new (seconds); `None` while nothing in it is used up. A limit
+/// counts as used up at 100%: the turn that hits it goes on with the next account. A provider whose limit errors are
+/// not always recognized keeps the room of the rule without an order, so that no turn ends there.
+pub(crate) fn used_up_until(provider: &str, model: Option<&str>, reading: &Option<Value>, now: f64) -> Option<f64> {
+    let reading = reading.as_ref()?;
+    windows_for(reading, model)
+        .iter()
+        .filter(|window| {
+            let room = if provider == "antigravity" { buffer_percent(window) } else { 0.0 };
+            used_now(window, now) >= 100.0 - room
+        })
+        .map(|window| window_number(window, "resetsAt").unwrap_or(f64::INFINITY))
+        .reduce(f64::max)
+}
+
+/// The first account in the order that still has room for the model. With none, the account in use (else the first in
+/// the order) is tried, as a reading can be old; `open_only` gives `None` then.
+pub fn pick_ordered_account(
+    candidates: &[(String, Option<Value>)],
+    order: &[String],
+    provider: &str,
+    model: Option<&str>,
+    current: Option<&str>,
+    now: f64,
+    open_only: bool,
+) -> Option<String> {
+    let rank = |account: &str| order.iter().position(|listed| listed == account).unwrap_or(usize::MAX);
+    let mut sorted: Vec<&(String, Option<Value>)> = candidates.iter().collect();
+    sorted.sort_by_key(|(account, _)| rank(account));
+    if let Some((account, _)) = sorted.iter().find(|(_, reading)| used_up_until(provider, model, reading, now).is_none()) {
+        return Some(account.clone());
+    }
+    if open_only {
+        return None;
+    }
+    let stays = sorted.iter().find(|(account, _)| Some(account.as_str()) == current);
+    stays.or(sorted.first()).map(|(account, _)| account.clone())
+}
+
+/// The earliest time at which an account of the agent's ordered pool has room for its model again, while the agent is
+/// held at a limit. `None` without an order, or when no account names a time.
+pub fn first_pool_reset(host: &AgentHost, agent_id: &str) -> Option<f64> {
+    let agent = agent_of(host, agent_id)?;
+    if !moves_in_pool(host, &agent, agent_id) {
+        return None;
+    }
+    let choice = agent_model_choice(&agent);
+    let provider = text(&choice, "provider").unwrap_or_default();
+    let model = text(&choice, "model");
+    order_of(host, provider, agent_id)?;
+    let now = codebot_db::schema::now_millis() as f64 / 1000.0;
+    pool_readings(host, provider, model, agent_id)
+        .iter()
+        .filter_map(|(account, reading)| {
+            let account = Some(account.as_str()).filter(|account| *account != DEFAULT_PROVIDER_ACCOUNT_ID);
+            let limit = LimitKey::new(provider, account, model.unwrap_or_default());
+            let held = gate(host).limit_reset(&limit);
+            let read = used_up_until(provider, model, reading, now).filter(|resets| resets.is_finite());
+            held.into_iter().chain(read).reduce(f64::max).filter(|resets| *resets > now)
+        })
+        .reduce(f64::min)
+}
+
 pub fn pool_pick(
     host: &AgentHost,
     provider: &str,
@@ -359,7 +459,33 @@ pub fn pool_pick(
         &ready_pool_readings(host, provider, model, agent_id),
         now,
     );
-    pick_pool_account(&members, current, now, open_only)
+    match order_of(host, provider, agent_id) {
+        Some(order) => pick_ordered_account(&members, &order, provider, model, current, now, open_only),
+        None => pick_pool_account(&members, current, now, open_only),
+    }
+}
+
+/// The account of the pool on which an agent waits that would go on with a paid one: the person pays for each request of
+/// its account and did not add it to the pool, and no account of the pool has room. The first one of the pool, also
+/// when it is not connected: its turn then says what is wrong. `None` when the pool has no other account.
+pub fn account_to_wait_on(host: &AgentHost, provider: &str, model: Option<&str>, current: &str, agent_id: &str) -> Option<String> {
+    let runtime = host.providers();
+    if !runtime.is_paid_and_not_in_pool(provider, current) {
+        return None;
+    }
+    let order = order_of(host, provider, agent_id).unwrap_or_default();
+    let place = |account: &String| order.iter().position(|listed| listed == account).unwrap_or(usize::MAX);
+    let connected = pool_readings(host, provider, model, agent_id).into_iter().map(|(account, _)| account);
+    connected.min_by_key(place).or_else(|| {
+        if person_pool_on(agent_id, provider) == Some(true) {
+            return None;
+        }
+        let agent = agent_of_id(agent_id);
+        runtime.unready_pool_accounts(provider).into_iter().find(|account| {
+            crate::providers::person_accounts::account_allowed(agent, Some(account))
+                && agent.is_none_or(|agent| crate::providers::project_use::account_on(agent, provider, account))
+        })
+    })
 }
 
 /// `#keepsPinnedAccount(agent)`.
@@ -382,7 +508,17 @@ pub fn pool_backup(host: &AgentHost, agent_id: &str) -> bool {
     let choice = agent_model_choice(&agent);
     let current = account_or_default(&choice);
     let provider = text(&choice, "provider").unwrap_or_default();
-    pool_pick(host, provider, text(&choice, "model"), Some(&current), false, agent_id).is_some_and(|pick| pick != current)
+    let model = text(&choice, "model");
+    if pool_pick(host, provider, model, Some(&current), false, agent_id).is_some_and(|pick| pick != current) {
+        return true;
+    }
+    // With an order the pick can still be the account in use, whose last reading is older than the limit that the
+    // running turn just hit. Another account with room takes that turn.
+    let now = codebot_db::schema::now_millis() as f64 / 1000.0;
+    order_of(host, provider, agent_id).is_some()
+        && ready_pool_readings(host, provider, model, agent_id)
+            .iter()
+            .any(|(account, reading)| *account != current && used_up_until(provider, model, reading, now).is_none())
 }
 
 /// `#poolHasOtherAccount(agentId)`.
@@ -427,7 +563,7 @@ pub fn backup_ready_at(host: &AgentHost, agent_id: &str) -> Option<f64> {
             !same_model_choice(choice, &current)
                 && (Some(*index) == return_index || !is_haiku_model(text(choice, "model").unwrap_or_default()))
                 && model_choice_ready(host, choice)
-                && !(lock_enforced(&agent) && workspace_only_unavailable(text(choice, "provider").unwrap_or_default()))
+                && !cannot_hold_lock(host, &agent, choice)
         })
         .map(|(_, choice)| usage_limit_of(choice))
         .collect();
@@ -515,6 +651,27 @@ pub fn refresh_pool_in_use(host: &AgentHost, provider: &str) {
     runtime.set_pool_in_use(provider, pick.as_deref());
 }
 
+/// `#emit`: a new reading of the usage can change the account that the agents of a pool use.
+pub(crate) fn observe(host: &Arc<AgentHost>, event: &Value) {
+    if event["type"] == "usage-changed" {
+        // Later, because the sender of the event can hold the state of the providers.
+        host.spawn(|host| async move {
+            for provider in crate::contracts::AGENT_PROVIDERS {
+                refresh_pool_in_use(&host, provider);
+            }
+        });
+    }
+}
+
+/// `setProviderAccountPool`: the pool of the provider has other members now, whose usage is read at once.
+pub(crate) fn pool_changed(host: &Arc<AgentHost>, provider: &str, enabled: bool) {
+    host.providers().failover_state().pool_reads.remove(provider);
+    refresh_pool_in_use(host, provider);
+    if enabled {
+        read_pool_when_stale(host, provider);
+    }
+}
+
 /// `#readPoolWhenStale(provider)`: reads the usage of the pool when the last read is older than
 /// [`POOL_READ_INTERVAL_MS`], then sets the account in use and wakes the agents of the provider that have work.
 pub fn read_pool_when_stale(host: &Arc<AgentHost>, provider: &str) {
@@ -560,15 +717,13 @@ fn mailbox_has_waiting_work(host: &AgentHost, agent_id: &str) -> bool {
     })
 }
 
-/// `channels.ownsWaitingWork(agentId)`: the channel tasks that wait for the agent. The channels
-/// (`crate::channels`, AGENT-TASKS) keep no tasks yet, so none waits.
-fn channel_owns_waiting_work(_host: &AgentHost, _agent_id: &str) -> bool {
-    false
+/// `channels.ownsWaitingWork(agentId)`: the channel tasks that wait for the agent.
+fn channel_owns_waiting_work(host: &AgentHost, agent_id: &str) -> bool {
+    crate::channels::owns_waiting_work(host, agent_id).unwrap_or_else(|error| {
+        tracing::warn!(error = %error.message, agent_id, "The waiting channel work of the agent was not read.");
+        false
+    })
 }
-
-/// `channels.noteModelSwitch(agentId, text, itemType)`: a note in each channel task that waits for the agent. The
-/// channels (AGENT-TASKS) keep no tasks yet, so there is no task to note.
-fn note_channel_model_switch(_host: &AgentHost, _agent_id: &str, _text: &str, _item_type: &str) {}
 
 fn haiku_key(agent_id: &str, provider: Option<&str>, model: Option<&str>) -> String {
     json!([agent_id, provider, model]).to_string()
@@ -579,7 +734,8 @@ fn haiku_key(agent_id: &str, provider: Option<&str>, model: Option<&str>) -> Str
 pub fn note_haiku_skipped(host: &Arc<AgentHost>, agent_id: &str) {
     let Some(agent) = agent_of(host, agent_id) else { return };
     let key = haiku_key(agent_id, text(&agent, "provider"), text(&agent, "model"));
-    if host.providers().failover_state().haiku_skipped.contains(&key) || !has_waiting_work(host, agent_id) {
+    let noted = host.providers().failover_state().haiku_skipped.contains(&key);
+    if noted || !has_waiting_work(host, agent_id) {
         return;
     }
     if backups_at_limit(host, agent_id) != Some("haiku") {
@@ -587,7 +743,7 @@ pub fn note_haiku_skipped(host: &Arc<AgentHost>, agent_id: &str) {
     }
     host.providers().failover_state().haiku_skipped.insert(key);
     let note = crate::texts::text("error.agent.backupModelsOnlyHaiku");
-    note_channel_model_switch(host, agent_id, &note, HAIKU_SKIPPED_ITEM_TYPE);
+    crate::channels::note_model_switch(host, agent_id, &note, HAIKU_SKIPPED_ITEM_TYPE);
     let message = json!({
         "id": format!("model-switch-{}", uuid::Uuid::new_v4()),
         "author": "system",

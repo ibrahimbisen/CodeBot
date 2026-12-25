@@ -1,4 +1,4 @@
-import type { ProjectDetail, ProjectShareLevel, ProjectSummary } from "@codebot/contracts/ipc";
+import type { AgentAccessLevel, ProjectDetail, ProjectShareLevel, ProjectSummary } from "@codebot/contracts/ipc";
 import { createSignal } from "solid-js";
 
 export interface ProjectScopeSource {
@@ -30,6 +30,25 @@ export function publishProjectScope(next: ProjectScopeSource): () => void {
     published = null;
     setSource(null);
   };
+}
+
+export type MemberAgentLevels = (agentId: string) => AgentAccessLevel | undefined;
+
+const [memberLevels, setMemberLevels] = createSignal<MemberAgentLevels | null>(null, { ownedWrite: true });
+let publishedLevels: MemberAgentLevels | null = null;
+
+export function publishMemberLevels(next: MemberAgentLevels): () => void {
+  publishedLevels = next;
+  setMemberLevels(() => next);
+  return () => {
+    if (publishedLevels !== next) return;
+    publishedLevels = null;
+    setMemberLevels(null);
+  };
+}
+
+export function memberAgentLevel(agentId: string | null | undefined): AgentAccessLevel | undefined {
+  return agentId ? memberLevels()?.(agentId) : undefined;
 }
 
 /** The sharing view of the project that holds an agent, for a member who is not its owner. `null`: no limit. */
@@ -72,7 +91,7 @@ export function mainChatReadable(agentId: string | null | undefined): boolean {
 
 /** True when this member may read, but not write, in the project of the agent. */
 export function viewOnlyAgent(agentId: string | null | undefined): boolean {
-  return agentProjectScope(agentId)?.level === "view";
+  return agentProjectScope(agentId)?.level === "view" || memberAgentLevel(agentId) === "view";
 }
 
 /**

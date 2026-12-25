@@ -169,6 +169,7 @@ mod tests {
         let cwd_text = cwd.to_string_lossy().to_string();
         let git = root.join("pf");
         let git_bash = format!("{}\\Git\\bin\\bash.exe", git.to_string_lossy());
+        std::fs::create_dir_all(std::path::Path::new(&git_bash).parent().unwrap()).unwrap();
         std::fs::write(&git_bash, "").unwrap();
         let environment = vec![("ProgramFiles".to_string(), git.to_string_lossy().to_string())];
         assert!(pi_windows_shell_arguments(&cwd_text, &environment, &home).await.is_empty());

@@ -56,8 +56,12 @@ pub struct Stripe {
 impl Stripe {
     /// `apiBase`: `CODEBOT_DEV_STRIPE_API_BASE` in a development app, else `https://api.stripe.com`.
     pub fn new(api_base: Option<String>, clock: Clock, stopped: Arc<AtomicBool>) -> Self {
-        let agent: ureq::Agent =
-            ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(TIMEOUT)).build().into();
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .tls_config(codebot_tls::for_ureq())
+            .timeout_global(Some(TIMEOUT))
+            .build()
+            .into();
         Self { api_base: api_base.unwrap_or_else(|| DEFAULT_API_BASE.to_owned()), agent, clock, stopped }
     }
 

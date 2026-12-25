@@ -28,9 +28,10 @@ use codebot_remote::cua;
 use codebot_remote::daemon::DaemonClient;
 use codebot_remote::highlight::{self, Target, TargetChoice};
 use codebot_remote::mcp::{McpPermissionReader, PermissionReader};
-use codebot_remote::permissions::ComputerUseState;
+use codebot_remote::permissions::{ComputerUseState, MacPermissionId};
 use codebot_remote::process::{RealSpawner, Spawner};
 use codebot_remote::supervisor::{Event, Options, Supervisor};
+use codebot_runtime::tools::net::mcp::McpServerConfig;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::io::Write as _;
@@ -62,6 +63,7 @@ const TEARDOWN_ORDER: f64 = 110.5;
 const PACKAGED_BUNDLE_IDENTIFIER: &str = "app.codebot.desktop";
 /// `DEVELOPMENT_BUNDLE_IDENTIFIER` of `application-services.ts` (Electron's own id in a development run).
 const DEVELOPMENT_BUNDLE_IDENTIFIER: &str = "com.github.Electron";
+const DISPLAY_HOLD_MS: f64 = 600_000.0;
 /// `MAX_LOG_BYTES` of `remote-diagnostics.ts`.
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 
@@ -100,7 +102,11 @@ pub struct ComputerUse {
     reads: DaemonClient,
     /// `computerUseWindows`: the last `list_windows` answer (for the pointer).
     windows: Mutex<Value>,
+    server_listeners: ServerListeners,
+    tool_called_at: Arc<Mutex<Option<f64>>>,
 }
+
+type ServerListeners = Arc<Mutex<Vec<Arc<dyn Fn() + Send + Sync>>>>;
 
 impl ComputerUse {
     /// The one driver of the core (`Context::shared`), with the app's options.
@@ -126,7 +132,26 @@ impl ComputerUse {
             supervisor: OnceCell::new(),
             reads: DaemonClient::new(move || Some(socket.clone())),
             windows: Mutex::new(Value::Null),
+            server_listeners: ServerListeners::default(),
+            tool_called_at: Arc::default(),
         }
+    }
+
+    pub fn mcp_server(&self) -> Option<McpServerConfig> {
+        let server = self.supervisor.get()?.mcp_server_for_providers()?;
+        McpServerConfig::from_json(&serde_json::to_value(server).ok()?)
+    }
+
+    pub fn missing_permissions(&self) -> Vec<MacPermissionId> {
+        self.supervisor.get().map(Supervisor::missing_permissions).unwrap_or_default()
+    }
+
+    pub async fn warm_up(&self) {
+        self.supervisor().await.warm_up().await;
+    }
+
+    pub fn on_mcp_server_changed(&self, listener: Arc<dyn Fn() + Send + Sync>) {
+        self.server_listeners.lock().unwrap_or_else(PoisonError::into_inner).push(listener);
     }
 
     /// The supervisor, made at the first call (its diagnostics go to `logs/remote/cua-driver.log`).
@@ -135,14 +160,26 @@ impl ComputerUse {
             .get_or_init(|| async {
                 let (events, mut received) = mpsc::channel::<Event>(256);
                 let directory = self.log_directory.clone();
+                let listeners = Arc::clone(&self.server_listeners);
+                let tool_called_at = Arc::clone(&self.tool_called_at);
                 tokio::spawn(async move {
                     while let Some(event) = received.recv().await {
-                        if let Event::Diagnostic(message) = event {
-                            let directory = directory.clone();
-                            let write = move || append_diagnostic(&directory, "cua-driver", &message);
-                            if let Ok(Err(error)) = tokio::task::spawn_blocking(write).await {
-                                tracing::debug!(%error, "The Computer Use diagnostics were not written.");
+                        match event {
+                            Event::Diagnostic(message) => {
+                                let directory = directory.clone();
+                                let write = move || append_diagnostic(&directory, "cua-driver", &message);
+                                if let Ok(Err(error)) = tokio::task::spawn_blocking(write).await {
+                                    tracing::debug!(%error, "The Computer Use diagnostics were not written.");
+                                }
                             }
+                            Event::McpServer(_) => {
+                                let listeners = listeners.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                                listeners.iter().for_each(|listener| listener());
+                            }
+                            Event::ToolCall => {
+                                *tool_called_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(now_ms());
+                            }
+                            _ => {}
                         }
                     }
                 });
@@ -172,8 +209,9 @@ impl ComputerUse {
 
     /// One tick of the highlight (`application-services.ts`): `active` is `cuaDriver.mcpServerForProviders()` (the
     /// highlight runs only then; when it goes, the reads are closed as `computerUseReads.close()`), `idle` is "no
-    /// turn runs", `target` is `readTarget(previous)` and `pointer` is `readPointer()` on the desktop. Never starts the
-    /// driver. A failed read of the driver fails the tick (the controller hides).
+    /// turn runs", `target` is `readTarget(previous)` and `pointer` is `readPointer()` on the desktop. `holdDisplay` is
+    /// `ComputerUseDisplayAwake`: the display stays on while a running turn uses the computer. Never starts the driver.
+    /// A failed read of the driver fails the tick (the controller hides).
     pub async fn highlight_read(
         &self,
         turn_started_at: Option<f64>,
@@ -184,7 +222,7 @@ impl ComputerUse {
         let supervisor = self.supervisor.get().filter(|supervisor| supervisor.mcp_server_for_providers().is_some());
         let Some(supervisor) = supervisor else {
             self.reads.close().await;
-            return Ok(json!({ "active": false, "idle": idle, "target": null, "pointer": null }));
+            return Ok(json!({ "active": false, "idle": idle, "target": null, "pointer": null, "holdDisplay": false }));
         };
         let target = match turn_started_at {
             Some(started_at) => {
@@ -195,7 +233,9 @@ impl ComputerUse {
         let pointer = supervisor.last_pointer(highlight::CURSOR_MAX_AGE_MS).and_then(|pointer| {
             highlight::pointer_on_desktop(&pointer, &self.windows.lock().unwrap_or_else(PoisonError::into_inner))
         });
-        Ok(json!({ "active": true, "idle": idle, "target": target, "pointer": pointer }))
+        let called_at = *self.tool_called_at.lock().unwrap_or_else(PoisonError::into_inner);
+        let hold = holds_display(turn_started_at, called_at, now_ms());
+        Ok(json!({ "active": true, "idle": idle, "target": target, "pointer": pointer, "holdDisplay": hold }))
     }
 
     /// `readTarget(previous)`: the live session of the running turn, then the window to frame.
@@ -206,8 +246,7 @@ impl ComputerUse {
         previous: Option<&Target>,
         own_covering_window_ids: &HashSet<u64>,
     ) -> Result<Option<Target>, String> {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        let age_seconds = (now.as_millis() as f64 - turn_started_at) / 1000.0;
+        let age_seconds = (now_ms() - turn_started_at) / 1000.0;
         let sessions = self.reads.sessions().await.map_err(|e| e.to_string())?;
         let Some(session) = highlight::live_session(&sessions, age_seconds) else { return Ok(None) };
         let windows = self.reads.list_windows().await.map_err(|e| e.to_string())?;
@@ -225,6 +264,14 @@ impl ComputerUse {
             to_desktop: None,
         }))
     }
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as f64
+}
+
+fn holds_display(turn_started_at: Option<f64>, called_at: Option<f64>, now: f64) -> bool {
+    turn_started_at.zip(called_at).is_some_and(|(started, called)| called >= started && now - called < DISPLAY_HOLD_MS)
 }
 
 /// A `Target` the shell sends back as `previous` (only its window id is read).
@@ -417,7 +464,7 @@ pub fn append_diagnostic(directory: &Path, name: &str, message: &str) -> std::io
 mod tests {
     use super::*;
     use codebot_remote::mcp::PermissionRead;
-    use codebot_remote::permissions::{ComputerUsePermission, ComputerUseStatus, MacPermissionId};
+    use codebot_remote::permissions::{ComputerUsePermission, ComputerUseStatus};
     use codebot_remote::process::SpawnSpec;
     use serde_json::json;
     use std::future::Future;
@@ -431,6 +478,16 @@ mod tests {
         for (key, text) in STATUS_TEXTS {
             assert!(flat.contains(&format!("\"{key}\": \"{text}\"")), "{key}");
         }
+    }
+
+    #[test]
+    fn the_display_stays_on_while_a_running_turn_uses_the_computer() {
+        let minute = 60_000.0;
+        assert!(holds_display(Some(minute), Some(2.0 * minute), 11.0 * minute));
+        assert!(!holds_display(Some(minute), Some(2.0 * minute), 12.0 * minute), "no call for 10 minutes");
+        assert!(!holds_display(None, Some(2.0 * minute), 3.0 * minute), "no turn runs");
+        assert!(!holds_display(Some(minute), None, 3.0 * minute), "no Computer Use call");
+        assert!(!holds_display(Some(3.0 * minute), Some(2.0 * minute), 4.0 * minute), "a call of an earlier turn");
     }
 
     #[test]
@@ -541,14 +598,14 @@ mod tests {
         // Never made: the highlight does not start the driver.
         assert_eq!(
             driver.highlight_read(Some(1.0), None, &none).await,
-            Ok(json!({ "active": false, "idle": false, "target": null, "pointer": null }))
+            Ok(json!({ "active": false, "idle": false, "target": null, "pointer": null, "holdDisplay": false }))
         );
         assert!(driver.supervisor.get().is_none());
         // Made, but with no driver to run: no MCP server for the providers.
         driver.state().await;
         assert_eq!(
             driver.highlight_read(None, None, &none).await,
-            Ok(json!({ "active": false, "idle": true, "target": null, "pointer": null }))
+            Ok(json!({ "active": false, "idle": true, "target": null, "pointer": null, "holdDisplay": false }))
         );
         assert_eq!(read_target(&json!({ "windowId": 7, "title": "x" })).map(|target| target.window_id), Some(7.0));
         assert_eq!(read_target(&json!(null)), None);

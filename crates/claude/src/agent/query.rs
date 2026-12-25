@@ -19,6 +19,11 @@ pub enum QueryOutput {
 
 type Started = Option<Result<Arc<ClaudeSession>, String>>;
 
+enum CloudStart {
+    Check,
+    Prepared { refuse_downloads: bool },
+}
+
 pub struct Query {
     started: watch::Receiver<Started>,
     input: mpsc::UnboundedSender<Value>,
@@ -35,19 +40,33 @@ pub fn process_exit_error(exit: &ProcessExit) -> Option<String> {
 
 impl Query {
     pub fn start(plan: SpawnPlan, launch: Launch) -> (Arc<Query>, mpsc::UnboundedReceiver<QueryOutput>) {
+        Self::open(plan, launch, CloudStart::Check)
+    }
+
+    pub fn start_prepared(plan: SpawnPlan, launch: Launch, refuse_downloads: bool) -> (Arc<Query>, mpsc::UnboundedReceiver<QueryOutput>) {
+        Self::open(plan, launch, CloudStart::Prepared { refuse_downloads })
+    }
+
+    fn open(plan: SpawnPlan, launch: Launch, cloud: CloudStart) -> (Arc<Query>, mpsc::UnboundedReceiver<QueryOutput>) {
         let (started_tx, started) = watch::channel::<Started>(None);
         let (input, mut input_rx) = mpsc::unbounded_channel::<Value>();
         let (out, out_rx) = mpsc::unbounded_channel::<QueryOutput>();
         let query = Arc::new(Query { started, input, closed: AtomicBool::new(false), stderr: Mutex::new(String::new()) });
         let owner = query.clone();
         tokio::spawn(async move {
-            // A setup file that is only in the cloud blocks the CLI's start: fail at once and name the folder.
-            if let Err(text) = crate::cloud_config::check_plan(&plan).await {
-                let _ = started_tx.send(Some(Err(text.clone())));
-                let _ = out.send(QueryOutput::Failed(text));
-                return;
-            }
-            let process = client::plan_process(&plan, &launch);
+            let refuse_downloads = match cloud {
+                CloudStart::Prepared { refuse_downloads } => refuse_downloads,
+                CloudStart::Check => match crate::cloud_config::prepare_plan(&plan, &launch).await {
+                    Ok(skipped) => !skipped.is_empty(),
+                    Err(text) => {
+                        let _ = started_tx.send(Some(Err(text.clone())));
+                        let _ = out.send(QueryOutput::Failed(text));
+                        return;
+                    }
+                },
+            };
+            let mut process = client::plan_process(&plan, &launch);
+            process.refuse_cloud_downloads = refuse_downloads;
             let mut session = match ClaudeSession::start_plan_ordered(&plan, process, None).await {
                 Ok(session) => session,
                 Err(error) => {
@@ -153,8 +172,12 @@ impl Query {
         }
     }
 
-    pub async fn interrupt(&self) -> Result<Value, String> {
-        self.control(json!({"subtype": "interrupt"}), Duration::from_secs(60)).await
+    pub async fn interrupt(&self, spares_background_work: bool) -> Result<Value, String> {
+        let mut request = json!({"subtype": "interrupt"});
+        if spares_background_work {
+            request["spare_background_tasks"] = json!(true);
+        }
+        self.control(request, Duration::from_secs(60)).await
     }
 
     pub fn close(&self) {

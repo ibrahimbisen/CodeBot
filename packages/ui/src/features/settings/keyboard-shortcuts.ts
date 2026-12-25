@@ -21,9 +21,7 @@ export const SHORTCUT_COMMANDS = [
   "toggleSidebar",
   "showShortcuts",
   "newChat",
-  "switchProject",
-  "splitPanel",
-  "closePanel",
+  "nextUnread",
   "openCommandMenu",
   "toggleTerminal",
   "stashDraft",
@@ -76,9 +74,7 @@ const DEFAULTS: Record<ShortcutCommand, ShortcutDefaults | null> = {
   toggleSidebar: both("KeyB", { primary: true }),
   showShortcuts: both("Slash", { primary: true }),
   newChat: both("KeyN", { primary: true, shift: true }),
-  switchProject: both("KeyJ", { primary: true, shift: true }),
-  splitPanel: both("KeyD", { primary: true, shift: true }),
-  closePanel: both("KeyX", { primary: true, shift: true }),
+  nextUnread: both("KeyJ", { primary: true }),
   openCommandMenu: both("KeyP", { primary: true, shift: true }),
   toggleTerminal: both("Backquote", { ctrl: true }),
   stashDraft: null,
@@ -97,9 +93,7 @@ export const SHORTCUT_TITLES: Record<ShortcutCommand, AppTextKey> = {
   toggleSidebar: "settings.shortcuts.command.toggleSidebar",
   showShortcuts: "settings.shortcuts.command.showShortcuts",
   newChat: "shortcut.command.newChat",
-  switchProject: "shortcut.command.switchProject",
-  splitPanel: "shortcut.command.splitPanel",
-  closePanel: "shortcut.command.closePanel",
+  nextUnread: "shortcut.command.nextUnread",
   openCommandMenu: "shortcut.command.openCommandMenu",
   toggleTerminal: "shortcut.command.toggleTerminal",
   stashDraft: "shortcut.command.stashDraft",
@@ -109,14 +103,7 @@ export const SHORTCUT_DESCRIPTIONS: Partial<Record<ShortcutCommand, AppTextKey>>
   stashDraft: "shortcut.command.stashDraft.description",
 };
 
-const DESKTOP_ONLY_COMMANDS: ReadonlySet<ShortcutCommand> = new Set([
-  "newChat",
-  "switchProject",
-  "splitPanel",
-  "closePanel",
-  "openCommandMenu",
-  "toggleTerminal",
-]);
+const DESKTOP_ONLY_COMMANDS: ReadonlySet<ShortcutCommand> = new Set(["newChat", "openCommandMenu", "toggleTerminal"]);
 
 export function shortcutCommands(environment: ShortcutEnvironment): readonly ShortcutCommand[] {
   return environment.browser

@@ -151,6 +151,10 @@
   opacity: 0.7;
 }
 
+.side-panel-tab-icon:has(.browser-site-icon) {
+  opacity: 1;
+}
+
 .side-panel-tab-icon svg,
 .side-panel-tab-x {
   width: var(--codebot-icon-sm);
@@ -428,7 +432,7 @@
   display: none;
 }
 
-.side-panel-maximized > :is(.conversation-header, .conversation-scroll, .composer-wrap) {
+.side-panel-maximized > :is(.conversation-header, .conversation-scroll, .composer-wrap, .chat-search) {
   visibility: hidden;
 }
 
@@ -454,6 +458,10 @@
 
 .side-panel-docked .file-preview-header > h2 {
   visibility: hidden;
+}
+
+.side-panel-docked .file-preview-content {
+  background: transparent;
 }
 
 .side-panel-docked > .file-preview-panel.t-panel-slide {

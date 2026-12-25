@@ -35,6 +35,18 @@ pub fn account_principal(services: &AppServices) -> PrincipalSource {
     })
 }
 
+/// `webhookPrincipal()` in a server on this computer: it has no signed-in user, its machine token stands for the account.
+pub fn server_principal(services: &AppServices) -> PrincipalSource {
+    let services = services.clone();
+    Arc::new(move || {
+        let services = services.clone();
+        Box::pin(async move {
+            let server_id = services.host().team_server_id().await?;
+            services.account().host_site_credential(&server_id).await.map(|_| server_id)
+        })
+    })
+}
+
 /// What the app gives the host events.
 pub struct EventsParts {
     pub services: AppServices,
@@ -224,5 +236,48 @@ impl EventsApp {
     pub fn shutdown(&self) {
         self.relay.stop();
         self.runtime.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codebot_app_services::{CentralAuth, HostService as SharedHost, HostSiteCredential};
+
+    #[derive(Default)]
+    struct Fake(Mutex<Option<String>>);
+
+    #[async_trait::async_trait]
+    impl SharedHost for Fake {
+        async fn team_server_id(&self) -> Option<String> {
+            Some("server-1".to_string())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl CentralAuth for Fake {
+        async fn host_site_credential(&self, host_id: &str) -> Option<HostSiteCredential> {
+            let machine_token = self.0.lock().unwrap().clone()?;
+            Some(HostSiteCredential { host_id: host_id.to_string(), machine_token })
+        }
+
+        async fn use_host_credential(&self, _host_id: &str, machine_token: Option<String>) {
+            *self.0.lock().unwrap() = machine_token;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_on_this_computer_has_an_account_while_it_has_a_machine_token() {
+        let services = AppServices::default();
+        let fake = Arc::new(Fake::default());
+        services.install_host(Arc::clone(&fake) as Arc<dyn SharedHost>);
+        services.install_account(Arc::clone(&fake) as Arc<dyn CentralAuth>);
+        let principal = server_principal(&services);
+        assert_eq!(principal().await, None);
+        services.account().use_host_credential("server-1", Some("token".into())).await;
+        assert_eq!(principal().await.as_deref(), Some("server-1"));
+        assert_eq!(account_principal(&services)().await, None);
+        services.account().use_host_credential("server-1", None).await;
+        assert_eq!(principal().await, None);
     }
 }

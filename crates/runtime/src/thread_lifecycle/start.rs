@@ -4,9 +4,9 @@
 //! session (`#hasCurrentSessionTools`, `hasCurrentTools`, the tool manifests).
 use super::ctx::{Client, Res, arr, as_failure, effect, error_of, failure, get_record, get_string, gs, is_defect, js_json, missing_file, same_client, sync, text_of, truthy};
 use super::decode::{decode_record_response, decode_thread_response, decode_turn_response};
-use super::handoff_history::{append_routine_digest, read_handoff_history, render_routine_handoff};
+use super::handoff_history::{append_digest, routine_digest, read_handoff_history, render_routine_handoff};
 use super::params::{session_name, session_name_prefix};
-use super::{PortDatabase, ThreadLifecycle};
+use super::{HANDOFF_WRITES, PortDatabase, ThreadLifecycle, idle_release};
 use crate::provider_errors::{is_archived_thread_error, is_missing_provider_session_error};
 use crate::redaction::Redactor;
 use crate::turn_lifecycle::{PortError, TurnError, TurnPorts};
@@ -82,18 +82,18 @@ impl ThreadLifecycle {
     /// `#rememberTurnContext(client, externalThreadId, key)`.
     fn remember_turn_context(&mut self, client: &Client, external_thread_id: &str, key: String) {
         if client.turn_context {
-            self.given_turn_context.insert(external_thread_id.to_string(), key);
+            self.state().given_turn_context.insert(external_thread_id.to_string(), key);
         }
     }
 
     /// `#turnContextChanged(client, externalThreadId, current)`.
     fn turn_context_changed(&self, client: &Client, external_thread_id: &str, current: &str) -> bool {
-        client.turn_context && self.given_turn_context.get(external_thread_id).is_some_and(|given| given != current)
+        client.turn_context && self.state().given_turn_context.get(external_thread_id).is_some_and(|given| given != current)
     }
 
     /// `#rulesChanged(agent, client, externalThreadId, publicThreadId)`.
     fn rules_changed(&self, ports: &mut dyn TurnPorts, redactor: &Redactor, agent: &Value, client: &Client, external_thread_id: &str, public: &str) -> Res<bool> {
-        let Some(given) = self.given_rules.get(external_thread_id).cloned() else { return Ok(false) };
+        let Some(given) = self.state().given_rules.get(external_thread_id).cloned() else { return Ok(false) };
         Ok(given != self.rules_key(ports, redactor, agent, client, public)?)
     }
 
@@ -124,7 +124,7 @@ impl ThreadLifecycle {
         sync(ports, "conversation.bindThread", &[json!(external), agent_id.clone(), json!(public)])?;
         match effect(ports, "fs.readFile", &[json!(self.handoff_path(&external)), json!("utf8")]) {
             Ok(handoff) => {
-                self.pending_handoffs.insert(external.clone(), text_of(Some(&handoff)));
+                self.state().pending_handoffs.insert(external.clone(), text_of(Some(&handoff)));
             }
             Err(e) if is_defect(&e) || !missing_file(&e) => return Err(e),
             Err(_) => {}
@@ -179,7 +179,7 @@ impl ThreadLifecycle {
         let mcp_set = self.mcp_set_fingerprint(ports, &start.mcp_servers, &start.tool_runtimes)?;
         let mut params = start.params.clone();
         params.insert("ephemeral".into(), json!(false));
-        let response = decode_thread_response(&request(ports, client, "thread/start", Value::Object(params))?)?;
+        let started = self.start_or_fork(ports, client, public, params)?;
         let sessions = sync(ports, "store.database.listProviderSessions", &[json!(public)])?;
         let sessions = arr(&sessions);
         let start_reason = match reason {
@@ -191,8 +191,9 @@ impl ThreadLifecycle {
             },
         };
         let replaced = if start_reason == "missing-session" { None } else { sessions.iter().rev().find(|one| gs(one, "provider") == Some(client.provider.as_str())).cloned() };
-        let external = text_of(response["thread"].get("id"));
+        let external = text_of(started.thread.get("id"));
         let agent = &start.agent;
+        let mut told_digests = 0;
         let prepared = (|| -> Res<()> {
             if client.provider == "codex" {
                 let approvals = Self::tool_approvals(&start.mcp_servers, &start.own);
@@ -201,11 +202,13 @@ impl ThreadLifecycle {
             } else if client.has("mcpToolsFixedAtStart") && truthy(Some(&sync(ports, "client.mcpToolsFixedAtStart", &[client.arg(), json!(external)])?)) {
                 self.write_tool_manifest(ports, &external, &mcp_set, &json!([]))?;
             }
-            let handoff = self.build_provider_handoff(ports, redactor, &text_of(agent.get("id")), public).map_err(as_failure)?;
+            let handoff = if started.forked { None } else { self.build_provider_handoff(ports, redactor, &text_of(agent.get("id")), public).map_err(as_failure)? };
+            let (handoff, told) = self.rewind_handoff_of(public, handoff, started.forked);
+            told_digests = told;
             if let Some(handoff) = handoff.filter(|h| !h.is_empty()) {
                 effect(ports, "fs.mkdir", &[json!(self.handoff_directory()), json!({ "recursive": true, "mode": 0o700 })])?;
                 effect(ports, "fs.writeFile", &[json!(self.handoff_path(&external)), json!(handoff), json!({ "mode": 0o600 })])?;
-                self.pending_handoffs.insert(external.clone(), handoff);
+                self.state().pending_handoffs.insert(external.clone(), handoff);
             }
             (|| -> Res<()> {
                 if agent.get("threadId") == Some(&json!(public)) {
@@ -238,11 +241,12 @@ impl ThreadLifecycle {
             };
         }
         self.remember_turn_context(client, &external, given_context);
-        self.given_rules.insert(external.clone(), rules);
+        self.state().given_rules.insert(external.clone(), rules);
         let agent_id = agent.get("id").cloned().unwrap_or(Value::Null);
         sync(ports, "conversation.bindThread", &[json!(external), agent_id.clone(), json!(public)])?;
         sync(ports, "conversation.markThreadLoaded", &[json!(external), client.arg()])?;
         sync(ports, "conversation.ensureSnapshot", &[agent_id, json!(public)])?;
+        self.finish_rewind(ports, public, &external, told_digests)?;
         self.name_session(ports, client, &external, agent, None)?;
         self.retry_archives(ports, client)?;
         if let Some(replaced) = replaced {
@@ -305,17 +309,20 @@ impl ThreadLifecycle {
         sync(ports, "conversation.markThreadLoaded", &[json!(external), client.arg()])?;
         sync(ports, "conversation.registerRoutineSession", &[owner_id, json!(external)])?;
         if let Some(handoff) = handoff.filter(|h| !h.is_empty()) {
-            self.pending_handoffs.insert(external.clone(), handoff);
+            self.state().pending_handoffs.insert(external.clone(), handoff);
         }
         Ok(external)
     }
 
-    /// `closeRoutineThread(externalThreadId, archive = false)`.
-    pub fn close_routine_thread(&mut self, ports: &mut dyn TurnPorts, external_thread_id: &str, archive: bool) -> Res<()> {
-        if !truthy(Some(&sync(ports, "conversation.isRoutineSession", &[json!(external_thread_id)])?)) {
-            return Ok(());
+    /// `closeRoutineThread(externalThreadId, archive = false)`. With `forgotten` the caller took the thread out of the
+    /// routine sessions itself.
+    pub fn close_routine_thread(&mut self, ports: &mut dyn TurnPorts, external_thread_id: &str, archive: bool, forgotten: bool) -> Res<()> {
+        if !forgotten {
+            if !truthy(Some(&sync(ports, "conversation.isRoutineSession", &[json!(external_thread_id)])?)) {
+                return Ok(());
+            }
+            sync(ports, "conversation.forgetRoutineSession", &[json!(external_thread_id)])?;
         }
-        sync(ports, "conversation.forgetRoutineSession", &[json!(external_thread_id)])?;
         let client = Self::open_client_for(ports, external_thread_id)?;
         self.release_provider_session(ports, external_thread_id, client.as_ref(), false)?;
         if archive && let Some(client) = &client {
@@ -323,9 +330,9 @@ impl ThreadLifecycle {
         }
         sync(ports, "conversation.unbindThread", &[json!(external_thread_id)])?;
         sync(ports, "conversation.unloadThread", &[json!(external_thread_id)])?;
-        self.given_turn_context.remove(external_thread_id);
+        self.state().given_turn_context.remove(external_thread_id);
         effect(ports, "compaction.forgetThread", &[json!(external_thread_id)])?;
-        self.pending_handoffs.remove(external_thread_id);
+        self.state().pending_handoffs.remove(external_thread_id);
         Ok(())
     }
 
@@ -344,10 +351,16 @@ impl ThreadLifecycle {
     fn add_routine_digest_to(&mut self, ports: &mut dyn TurnPorts, redactor: &Redactor, thread_id: &str, provider: &Value, routine_name: &str, answer: &str) -> Res<()> {
         let session = sync(ports, "store.database.activeProviderSession", &[json!(thread_id), provider.clone()])?;
         if !truthy(Some(&session)) {
+            self.keep_digest(thread_id, &routine_digest(redactor, routine_name, answer));
             return Ok(());
         }
         let id = text_of(session.get("externalSessionId"));
-        let mut existing = self.pending_handoffs.get(&id).cloned();
+        self.change_handoff(ports, id, |existing| append_digest(existing, routine_digest(redactor, routine_name, answer)))
+    }
+
+    pub(super) fn change_handoff(&mut self, ports: &mut dyn TurnPorts, id: String, change: impl FnOnce(Option<&str>) -> String) -> Res<()> {
+        let _writes = self.enter(ports, HANDOFF_WRITES);
+        let mut existing = self.consume_pending_handoff(&id);
         if existing.is_none() {
             match effect(ports, "fs.readFile", &[json!(self.handoff_path(&id)), json!("utf8")]) {
                 Ok(text) => existing = Some(text_of(Some(&text))),
@@ -355,10 +368,10 @@ impl ThreadLifecycle {
                 Err(_) => {}
             }
         }
-        let handoff = append_routine_digest(redactor, existing.as_deref(), routine_name, answer);
+        let handoff = change(existing.as_deref());
         effect(ports, "fs.mkdir", &[json!(self.handoff_directory()), json!({ "recursive": true, "mode": 0o700 })])?;
         effect(ports, "fs.writeFile", &[json!(self.handoff_path(&id)), json!(handoff), json!({ "mode": 0o600 })])?;
-        self.pending_handoffs.insert(id, handoff);
+        self.state().pending_handoffs.insert(id, handoff);
         Ok(())
     }
 
@@ -384,6 +397,7 @@ impl ThreadLifecycle {
     /// `resumeThread(agent, client, externalThreadId)`: loads an existing session with the current parameters. An
     /// archived Codex session is unarchived first.
     pub fn resume_thread(&mut self, ports: &mut dyn TurnPorts, redactor: &Redactor, agent: &Value, client: &Client, external_thread_id: &str) -> Res<()> {
+        self.wait_for_section(ports, &idle_release(external_thread_id));
         let agent_id = agent.get("id").cloned().unwrap_or(Value::Null);
         sync(ports, "conversation.bindThread", &[json!(external_thread_id), agent_id.clone()])?;
         let given_context = self.turn_context_key(ports, agent, client)?;
@@ -406,7 +420,7 @@ impl ThreadLifecycle {
             }
         };
         self.remember_turn_context(client, external_thread_id, given_context);
-        self.given_rules.insert(external_thread_id.to_string(), rules);
+        self.state().given_rules.insert(external_thread_id.to_string(), rules);
         sync(ports, "conversation.markThreadLoaded", &[json!(external_thread_id), client.arg()])?;
         let name = get_string(get_record(Some(&response), "thread"), "name").map(str::to_string);
         self.name_session(ports, client, external_thread_id, agent, name.as_deref())?;

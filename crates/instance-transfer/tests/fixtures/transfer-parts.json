@@ -1,0 +1,1813 @@
+{
+  "workflows": {
+    "stored": [
+      {
+        "summary": {
+          "id": "workflow-Plain",
+          "title": "Plain",
+          "steps": 1,
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "lastRun": null
+        },
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "manual"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "alpha",
+                "instruction": "Check the text."
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "gone",
+                "instruction": "Nobody."
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "asset",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "fileId": "file-1"
+              }
+            },
+            {
+              "id": "n5",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "channel",
+                "channelId": "Bad Id!"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n2",
+              "to": "n5",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        }
+      },
+      {
+        "summary": {
+          "id": "workflow-Linked",
+          "title": "Linked",
+          "steps": 1,
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "lastRun": null
+        },
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "message",
+                "connectionId": "conn-1",
+                "placeId": "place-1",
+                "agentId": "Odd Id!",
+                "channelId": "chan-one",
+                "roles": "role-1"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "trigger",
+                "placeId": "trigger"
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "conn-1",
+                "placeId": "trigger"
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "unlinked",
+                "placeId": "place-2"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n1",
+              "to": "n3",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        }
+      },
+      {
+        "summary": {
+          "id": "workflow-Newer",
+          "title": "Newer",
+          "steps": 1,
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "lastRun": null
+        },
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "manual"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "alpha",
+                "instruction": "Check the text."
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "gone",
+                "instruction": "Nobody."
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "asset",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "fileId": "file-1"
+              }
+            },
+            {
+              "id": "n5",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "channel",
+                "channelId": "Bad Id!"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n2",
+              "to": "n5",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        },
+        "needsNewerApp": true
+      },
+      {
+        "summary": {
+          "id": "workflow-Hook",
+          "title": "Hook",
+          "steps": 1,
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "lastRun": null
+        },
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "webhook"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "alpha",
+                "instruction": "Read it."
+              }
+            }
+          ],
+          "edges": [],
+          "strokes": []
+        }
+      },
+      {
+        "summary": {
+          "id": "workflow-Follows",
+          "title": "Follows",
+          "steps": 1,
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "lastRun": null
+        },
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "trigger",
+                "placeId": "trigger"
+              }
+            }
+          ],
+          "edges": [],
+          "strokes": []
+        }
+      }
+    ],
+    "agentKeys": {
+      "alpha": "alpha",
+      "Odd Id!": "agent-2"
+    },
+    "channelKeys": {
+      "chan-one": "chan-one",
+      "Bad Id!": "channel-2"
+    },
+    "exported": [
+      {
+        "title": "Plain",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "manual"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "alpha",
+                "instruction": "Check the text."
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "",
+                "instruction": "Nobody."
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "asset",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "fileId": ""
+              }
+            },
+            {
+              "id": "n5",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "channel",
+                "channelId": "channel-2"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n2",
+              "to": "n5",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        },
+        "format": 1
+      },
+      {
+        "title": "Linked",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "message",
+                "connectionId": "unlinked",
+                "placeId": "",
+                "agentId": "agent-2",
+                "channelId": "chan-one",
+                "roles": ""
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "trigger",
+                "placeId": "trigger"
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "unlinked",
+                "placeId": "trigger"
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "unlinked",
+                "placeId": "place-2"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n1",
+              "to": "n3",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        },
+        "format": 1,
+        "relink": true
+      },
+      {
+        "title": "Hook",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "webhook"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "alpha",
+                "instruction": "Read it."
+              }
+            }
+          ],
+          "edges": [],
+          "strokes": []
+        },
+        "format": 1
+      },
+      {
+        "title": "Follows",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "trigger",
+                "placeId": "trigger"
+              }
+            }
+          ],
+          "edges": [],
+          "strokes": []
+        },
+        "format": 1
+      }
+    ],
+    "exportWarnings": [
+      "Newer is not imported. This workflow has steps from a newer CodeBot. Update CodeBot to change it."
+    ],
+    "values": [
+      {
+        "title": "Plain",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "manual"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "alpha",
+                "instruction": "Check the text."
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "",
+                "instruction": "Nobody."
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "asset",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "fileId": ""
+              }
+            },
+            {
+              "id": "n5",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "channel",
+                "channelId": "channel-2"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n2",
+              "to": "n5",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        },
+        "format": 1
+      },
+      {
+        "title": "Linked",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "message",
+                "connectionId": "unlinked",
+                "placeId": "",
+                "agentId": "agent-2",
+                "channelId": "chan-one",
+                "roles": ""
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "trigger",
+                "placeId": "trigger"
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "unlinked",
+                "placeId": "trigger"
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "unlinked",
+                "placeId": "place-2"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n1",
+              "to": "n3",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        },
+        "format": 1,
+        "relink": true
+      },
+      {
+        "title": "Hook",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "webhook"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "alpha",
+                "instruction": "Read it."
+              }
+            }
+          ],
+          "edges": [],
+          "strokes": []
+        },
+        "format": 1
+      },
+      {
+        "title": "Follows",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "trigger",
+                "placeId": "trigger"
+              }
+            }
+          ],
+          "edges": [],
+          "strokes": []
+        },
+        "format": 1
+      },
+      "not a workflow",
+      {
+        "title": " ",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "manual"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "alpha",
+                "instruction": "Check the text."
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "gone",
+                "instruction": "Nobody."
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "asset",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "fileId": "file-1"
+              }
+            },
+            {
+              "id": "n5",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "channel",
+                "channelId": "Bad Id!"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n2",
+              "to": "n5",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        }
+      },
+      {
+        "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "manual"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "alpha",
+                "instruction": "Check the text."
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "gone",
+                "instruction": "Nobody."
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "asset",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "fileId": "file-1"
+              }
+            },
+            {
+              "id": "n5",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "channel",
+                "channelId": "Bad Id!"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n2",
+              "to": "n5",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        }
+      },
+      {
+        "title": "No graph"
+      },
+      {
+        "title": "Two same ids",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "text",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "text": "a"
+              }
+            },
+            {
+              "id": "n1",
+              "kind": "text",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "text": "b"
+              }
+            }
+          ],
+          "edges": [],
+          "strokes": []
+        }
+      },
+      {
+        "title": "Fails",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "manual"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "alpha",
+                "instruction": "Check the text."
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "gone",
+                "instruction": "Nobody."
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "asset",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "fileId": "file-1"
+              }
+            },
+            {
+              "id": "n5",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "channel",
+                "channelId": "Bad Id!"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n2",
+              "to": "n5",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        }
+      },
+      {
+        "title": "Unknown step",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "teleport",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "stepName": "Beam",
+                "other": 1
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "teleport",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "text": "Kept text"
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "teleport",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {}
+            },
+            {
+              "id": "n4",
+              "kind": "text",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "text": "Known"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n4",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n4",
+              "to": "n3",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        }
+      },
+      {
+        "title": "Unknown value",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "moonrise"
+              }
+            }
+          ],
+          "edges": [],
+          "strokes": []
+        }
+      },
+      {
+        "title": "Newer format",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "manual"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "alpha",
+                "instruction": "Check the text."
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "gone",
+                "instruction": "Nobody."
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "asset",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "fileId": "file-1"
+              }
+            },
+            {
+              "id": "n5",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "channel",
+                "channelId": "Bad Id!"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n2",
+              "to": "n5",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        },
+        "format": 99
+      }
+    ],
+    "agentIds": {
+      "alpha": "new-alpha",
+      "agent-2": "new-odd"
+    },
+    "channelIds": {
+      "channel-2": "new-channel"
+    },
+    "created": [
+      {
+        "title": "Plain",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "manual"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "new-alpha",
+                "instruction": "Check the text."
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "",
+                "instruction": "Nobody."
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "asset",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "fileId": ""
+              }
+            },
+            {
+              "id": "n5",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "channel",
+                "channelId": "new-channel"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n2",
+              "to": "n5",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        },
+        "paused": true
+      },
+      {
+        "title": "Linked",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "message",
+                "connectionId": "unlinked",
+                "placeId": "",
+                "agentId": "new-odd",
+                "channelId": "",
+                "roles": ""
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "trigger",
+                "placeId": "trigger"
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "unlinked",
+                "placeId": "trigger"
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "unlinked",
+                "placeId": "place-2"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n1",
+              "to": "n3",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        },
+        "paused": true
+      },
+      {
+        "title": "Hook",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "webhook"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "new-alpha",
+                "instruction": "Read it."
+              }
+            }
+          ],
+          "edges": [],
+          "strokes": []
+        },
+        "paused": true
+      },
+      {
+        "title": "Follows",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "message",
+                "connectionId": "trigger",
+                "placeId": "trigger"
+              }
+            }
+          ],
+          "edges": [],
+          "strokes": []
+        },
+        "paused": true
+      },
+      {
+        "title": "Unknown step",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "note",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "locked": true,
+              "fields": {
+                "stepName": "Beam",
+                "other": 1,
+                "text": "Beam"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "note",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "locked": true,
+              "fields": {
+                "text": "Kept text"
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "note",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "locked": true,
+              "fields": {
+                "text": "teleport"
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "text",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "text": "Known"
+              }
+            }
+          ],
+          "edges": [],
+          "strokes": []
+        },
+        "paused": true
+      },
+      {
+        "title": "Unknown value",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "moonrise"
+              }
+            }
+          ],
+          "edges": [],
+          "strokes": []
+        },
+        "paused": true
+      },
+      {
+        "title": "Newer format",
+        "graph": {
+          "nodes": [
+            {
+              "id": "n1",
+              "kind": "trigger",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "trigger": "manual"
+              }
+            },
+            {
+              "id": "n2",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "new-alpha",
+                "instruction": "Check the text."
+              }
+            },
+            {
+              "id": "n3",
+              "kind": "agent",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "agentId": "",
+                "instruction": "Nobody."
+              }
+            },
+            {
+              "id": "n4",
+              "kind": "asset",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "fileId": ""
+              }
+            },
+            {
+              "id": "n5",
+              "kind": "output",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "fields": {
+                "output": "channel",
+                "channelId": ""
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "e1",
+              "from": "n1",
+              "to": "n2",
+              "type": "text"
+            },
+            {
+              "id": "e2",
+              "from": "n2",
+              "to": "n5",
+              "type": "text"
+            }
+          ],
+          "strokes": []
+        },
+        "paused": true
+      }
+    ],
+    "importWarnings": [
+      "Linked: choose the Slack, Discord, or Telegram connection of the workflow again after you connect it here.",
+      "Hook: the workflow needs a new webhook address. Open it, make the address again, and give it to the sender.",
+      "A workflow in the file is invalid, so it is skipped.",
+      "A workflow in the file is invalid, so it is skipped.",
+      "A workflow in the file is invalid, so it is skipped.",
+      "A workflow in the file is invalid, so it is skipped.",
+      "A workflow in the file is invalid, so it is skipped.",
+      "Fails is not imported. The store is full.",
+      "Unknown step: some steps need a newer version of CodeBot. They are kept as locked notes.",
+      "Unknown value: some settings need a newer version of CodeBot. Open the workflow and examine its steps.",
+      "Newer format: some settings need a newer version of CodeBot. Open the workflow and examine its steps.",
+      "The imported workflows are paused. Examine each workflow, then resume it."
+    ]
+  },
+  "members": {
+    "stored": [
+      {
+        "accountId": "user-1",
+        "server": "needs-me",
+        "agents": [
+          {
+            "agentId": "alpha",
+            "level": "nothing"
+          },
+          {
+            "agentId": "gone",
+            "level": "all"
+          }
+        ],
+        "pins": [
+          {
+            "kind": "agent",
+            "id": "alpha"
+          },
+          {
+            "kind": "channel",
+            "id": "gone"
+          }
+        ]
+      },
+      {
+        "accountId": "user-2",
+        "server": null,
+        "agents": [],
+        "pins": []
+      }
+    ],
+    "exported": [
+      {
+        "accountId": "user-1",
+        "server": "needs-me",
+        "agents": [
+          {
+            "agentId": "alpha",
+            "level": "nothing"
+          }
+        ],
+        "pins": [
+          {
+            "kind": "agent",
+            "id": "alpha"
+          }
+        ]
+      },
+      {
+        "accountId": "user-2",
+        "server": null,
+        "agents": [],
+        "pins": []
+      }
+    ],
+    "values": [
+      {
+        "accountId": "user-1",
+        "server": "needs-me",
+        "agents": [
+          {
+            "agentId": "alpha",
+            "level": "nothing"
+          }
+        ],
+        "pins": [
+          {
+            "kind": "agent",
+            "id": "alpha"
+          }
+        ]
+      },
+      {
+        "accountId": "user-2",
+        "server": null,
+        "agents": [],
+        "pins": []
+      },
+      "not a member",
+      {
+        "accountId": 4,
+        "server": null,
+        "agents": [],
+        "pins": []
+      },
+      {
+        "accountId": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+        "server": null,
+        "agents": [],
+        "pins": []
+      },
+      {
+        "accountId": "user-3",
+        "server": "sometimes",
+        "agents": [
+          {
+            "agentId": "alpha",
+            "level": "sometimes"
+          },
+          {
+            "agentId": "Bad Key!",
+            "level": "all"
+          },
+          "x"
+        ],
+        "pins": [
+          {
+            "kind": "task",
+            "id": "alpha"
+          },
+          {
+            "kind": "agent",
+            "id": "unknown"
+          },
+          {
+            "kind": "agent",
+            "id": "alpha"
+          }
+        ]
+      },
+      {
+        "accountId": "user-fails",
+        "server": "all",
+        "agents": [],
+        "pins": []
+      },
+      {
+        "accountId": "user-fails"
+      }
+    ],
+    "applied": [
+      {
+        "preferences": {
+          "accountId": "user-1",
+          "server": "needs-me",
+          "agents": [
+            {
+              "agentId": "new-alpha",
+              "level": "nothing"
+            }
+          ],
+          "pins": [
+            {
+              "kind": "agent",
+              "id": "new-alpha"
+            }
+          ]
+        },
+        "owner": true
+      },
+      {
+        "preferences": {
+          "accountId": "user-2",
+          "server": null,
+          "agents": [],
+          "pins": []
+        },
+        "owner": true
+      },
+      {
+        "preferences": {
+          "accountId": "user-3",
+          "server": null,
+          "agents": [],
+          "pins": [
+            {
+              "kind": "agent",
+              "id": "new-alpha"
+            }
+          ]
+        },
+        "owner": true
+      },
+      {
+        "preferences": {
+          "accountId": "user-fails",
+          "server": "all",
+          "agents": [],
+          "pins": []
+        },
+        "owner": true
+      },
+      {
+        "preferences": {
+          "accountId": "user-fails",
+          "server": null,
+          "agents": [],
+          "pins": []
+        },
+        "owner": true
+      }
+    ],
+    "warnings": [
+      "The choices of 2 members could not be saved."
+    ]
+  }
+}

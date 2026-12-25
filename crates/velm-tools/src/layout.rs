@@ -65,6 +65,18 @@ pub fn point(spec: &Obj<'_>, x: &str, y: &str) -> Outcome<Option<(f64, f64)>> {
     }
 }
 
+pub fn centred(sizes: &[(f64, f64)], kind: Kind, centres: &mut [(f64, f64)]) {
+    let widest = sizes.iter().map(|size| size.0).fold(0.0, f64::max);
+    let highest = sizes.iter().map(|size| size.1).fold(0.0, f64::max);
+    for (centre, size) in centres.iter_mut().zip(sizes) {
+        match kind {
+            Kind::Row => centre.1 += (highest - size.1) / 2.0,
+            Kind::Column => centre.0 += (widest - size.0) / 2.0,
+            _ => {}
+        }
+    }
+}
+
 /// The centres of `sizes` laid out from `origin` (top-left), in order.
 pub fn place(sizes: &[(f64, f64)], kind: Kind, gap: f64, origin: (f64, f64)) -> Vec<(f64, f64)> {
     let (ox, oy) = origin;

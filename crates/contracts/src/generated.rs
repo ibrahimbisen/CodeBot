@@ -452,6 +452,8 @@ pub struct AgentProviderStatus {
     pub accounts: Option<Vec<ProviderAccountStatus>>,
     #[serde(rename = "accountPool", default, skip_serializing_if = "Option::is_none")]
     pub account_pool: Option<ProviderAccountPool>,
+    #[serde(rename = "accountUse", default, skip_serializing_if = "Option::is_none")]
+    pub account_use: Option<ProviderAccountUse>,
     #[serde(rename = "liveVoiceAccount", default, skip_serializing_if = "Option::is_none")]
     pub live_voice_account: Option<String>,
     #[serde(rename = "modelSource", default, skip_serializing_if = "Option::is_none")]
@@ -1819,6 +1821,27 @@ pub enum PartialPickAppearance {
     Dark,
 }
 
+/// TS: ProviderAccountBlock
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderAccountBlock {
+    #[serde(rename = "accountId")]
+    pub account_id: String,
+    pub reason: ProviderAccountBlockReason,
+    #[serde(rename = "resetsAt")]
+    pub resets_at: Option<f64>,
+}
+
+/// TS: ProviderAccountBlockReason
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ProviderAccountBlockReason {
+    #[serde(rename = "signed-out")]
+    SignedOut,
+    #[serde(rename = "limit")]
+    Limit,
+    #[serde(rename = "not-ready")]
+    NotReady,
+}
+
 /// TS: ProviderAccountPool
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderAccountPool {
@@ -1826,6 +1849,12 @@ pub struct ProviderAccountPool {
     pub left_out: Vec<String>,
     #[serde(rename = "inUse")]
     pub in_use: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<bool>,
+    #[serde(rename = "payPerUse", default, skip_serializing_if = "Option::is_none")]
+    pub pay_per_use: Option<Vec<String>>,
 }
 
 /// TS: ProviderAccountStatus
@@ -1853,6 +1882,18 @@ pub enum ProviderAccountStatusState {
     Connecting,
     #[serde(rename = "connected")]
     Connected,
+}
+
+/// TS: ProviderAccountUse
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderAccountUse {
+    #[serde(rename = "inUse")]
+    pub in_use: Option<String>,
+    pub waiting: Vec<String>,
+    pub blocked: Vec<ProviderAccountBlock>,
+    pub paid: Vec<String>,
+    pub moved: f64,
+    pub fixed: f64,
 }
 
 /// TS: ProviderApiKeyState
@@ -2154,6 +2195,8 @@ pub struct SetProviderAccountPoolInput {
     pub enabled: bool,
     #[serde(rename = "leftOut")]
     pub left_out: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<Vec<String>>,
 }
 
 /// TS: SetProviderApiKeyInput
@@ -2161,6 +2204,16 @@ pub struct SetProviderAccountPoolInput {
 pub struct SetProviderApiKeyInput {
     pub provider: ProvidersSetProviderOnPayloadProvider,
     pub key: String,
+}
+
+/// TS: UseProviderAccountInput
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UseProviderAccountInput {
+    pub provider: ProvidersSetProviderOnPayloadProvider,
+    #[serde(rename = "accountId")]
+    pub account_id: String,
+    #[serde(rename = "acceptCost", default, skip_serializing_if = "Option::is_none")]
+    pub accept_cost: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2203,6 +2256,7 @@ pub const ENDPOINTS: &[EndpointInfo] = &[
     EndpointInfo { group: "providers", name: "renameProviderAccount", channel: "app:rename-provider-account", kind: EndpointKind::Request, scoped: false, payload: "RenameProviderAccountInput", result: "AgentStatus" },
     EndpointInfo { group: "providers", name: "removeProviderAccount", channel: "app:remove-provider-account", kind: EndpointKind::Request, scoped: false, payload: "RemoveProviderAccountInput", result: "AgentStatus" },
     EndpointInfo { group: "providers", name: "setProviderAccountPool", channel: "app:set-provider-account-pool", kind: EndpointKind::Request, scoped: false, payload: "SetProviderAccountPoolInput", result: "AgentStatus" },
+    EndpointInfo { group: "providers", name: "useProviderAccount", channel: "app:use-provider-account", kind: EndpointKind::Request, scoped: false, payload: "UseProviderAccountInput", result: "AgentStatus" },
     EndpointInfo { group: "providers", name: "setLiveVoiceAccount", channel: "app:set-live-voice-account", kind: EndpointKind::Request, scoped: false, payload: "SetLiveVoiceAccountInput", result: "AgentStatus" },
     EndpointInfo { group: "providers", name: "signOutProvider", channel: "app:sign-out-provider", kind: EndpointKind::Request, scoped: false, payload: "ProvidersSetProviderOnPayloadProvider", result: "AgentStatus" },
     EndpointInfo { group: "providers", name: "providerUsageResets", channel: "app:provider-usage-resets", kind: EndpointKind::Request, scoped: false, payload: "ProvidersSetProviderOnPayloadProvider", result: "Vec<ProviderUsageResets>" },
@@ -2325,6 +2379,8 @@ pub fn check_endpoint_json(channel: &str, result: bool, value: &serde_json::Valu
         ("app:remove-provider-account", true) => parse::<AgentStatus>(value),
         ("app:set-provider-account-pool", false) => parse::<SetProviderAccountPoolInput>(value),
         ("app:set-provider-account-pool", true) => parse::<AgentStatus>(value),
+        ("app:use-provider-account", false) => parse::<UseProviderAccountInput>(value),
+        ("app:use-provider-account", true) => parse::<AgentStatus>(value),
         ("app:set-live-voice-account", false) => parse::<SetLiveVoiceAccountInput>(value),
         ("app:set-live-voice-account", true) => parse::<AgentStatus>(value),
         ("app:sign-out-provider", false) => parse::<ProvidersSetProviderOnPayloadProvider>(value),

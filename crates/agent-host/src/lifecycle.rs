@@ -87,6 +87,8 @@ pub struct Lifecycle {
     pending_releases: Mutex<std::collections::HashMap<String, tokio::sync::OwnedMutexGuard<()>>>,
     /// `DuplicationGate.#commitQueue`: one duplication at a time from its start to its commit, in order.
     commit_lock: Arc<tokio::sync::Mutex<()>>,
+    /// `#duplicateRequests` (`src/main/team-api-server.ts`): one duplication with an operation id at a time.
+    duplicate_requests: tokio::sync::Mutex<()>,
     /// `ProfileSave.#pendingAgents`: new agents whose profile save runs.
     profile_pending: Mutex<HashSet<String>>,
     /// `ProfileSave.#queue`: one profile save at a time.
@@ -199,6 +201,12 @@ impl Lifecycle {
         }
     }
 
+    /// `heldFoldersReleased()` without its `folderHeld` hook: the agents whose delete waits for their folder.
+    pub fn held_folders(&self) -> Vec<String> {
+        let deleting = self.deleting();
+        lock(&self.held_folders).iter().filter(|agent_id| !deleting.contains(*agent_id)).cloned().collect()
+    }
+
     /// The sidebar layout and pins.
     pub fn admin(&self) -> &crate::admin::Admin {
         &self.admin
@@ -210,9 +218,9 @@ impl Lifecycle {
     }
 }
 
-/// `AgentService.sidebarChatIds()`: the channels (`channels.store.ids()`), then the agents of `listAgents()`, each once.
+/// `AgentService.sidebarChatIds()`: every channel that exists, then the agents of `listAgents()`, each once.
 pub fn sidebar_chat_ids(host: &AgentHost) -> AgentResult<Vec<String>> {
-    let channels: Vec<String> = crate::channels::store::store(host).ids()?;
+    let channels: Vec<String> = crate::channels::store::store(host).stored_ids()?;
     let mut seen: HashSet<String> = HashSet::new();
     let mut ids = Vec::new();
     let agents = list_agents(host)?;
@@ -239,6 +247,7 @@ pub fn list_agents_value(host: &AgentHost) -> AgentResult<Value> {
 pub fn emit_agents_changed(host: &Arc<AgentHost>) -> AgentResult<()> {
     let agents = list_agents_value(host)?;
     host.emit(json!({ "type": "agents-changed", "agents": agents }));
+    crate::local_scripts::request_sync(host);
     Ok(())
 }
 
@@ -332,8 +341,8 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         Box::pin(async move { context::compact_agent_context(&host, &agent_id).await.map(|()| Value::Null) })
     });
     // `duplicateAgentIntoLayout(service, sidebarLayout, agentId, undefined, copyAgentAccess)`.
-    channel(registry, host, DUPLICATE, crate::request::agent_id, |host, agent_id| {
-        Box::pin(async move { duplicate::duplicate_into_layout(&host, &agent_id).await })
+    channel(registry, host, DUPLICATE, duplicate::parse, |host, request| {
+        Box::pin(async move { duplicate::duplicate_requested(&host, &request).await })
     });
     // `service.saveProfile(input, sidebarLayout, host.conversationSender())`: a new agent gets its first message, so
     // it waits for a running start first, as `agent:send-message`.

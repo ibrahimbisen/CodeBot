@@ -192,6 +192,7 @@
     "test:api": "bun run --cwd apps/auth-api test",
     "test:backend": "vitest run src/backend",
     "test:browser": "bun scripts/browser-smoke.ts",
+    "test:edit-keys": "bun scripts/edit-keys-e2e.ts",
     "test:project-shell": "bun scripts/fake-codex-app-run.ts scripts/project-shell-e2e.ts",
     "test:shell-integration": "bun scripts/shell-integration-e2e.ts --allow-mutations",
     "test:project-layout": "bun scripts/fake-codex-app-run.ts scripts/project-layout-e2e.ts",

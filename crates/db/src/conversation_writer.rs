@@ -6,9 +6,11 @@
 //! `randomUUID()` of the activity row). Messages and snapshots are `serde_json::Value`s with `preserve_order`, so the
 //! JSON stored is the text `JSON.stringify` makes in TypeScript, including the key order of the JS spreads.
 
+use crate::line_json::parse_stored;
 use crate::schema::{DbError, Result};
 use crate::store::{CodeBotDb, DispatchOutcome, EventInput};
 use crate::thread_messages as tm;
+use crate::unreadable_messages::{is_unreadable_line, readable_message};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -20,7 +22,7 @@ fn err(text: impl Into<String>) -> DbError {
     DbError::Message(text.into())
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
@@ -37,7 +39,7 @@ fn to_text(value: &Value) -> Result<String> {
     serde_json::to_string(value).map_err(|e| err(e.to_string()))
 }
 
-fn object(pairs: Vec<(&str, Value)>) -> Value {
+pub(crate) fn object(pairs: Vec<(&str, Value)>) -> Value {
     let mut map = Map::new();
     for (key, value) in pairs {
         map.insert(key.to_string(), value);
@@ -87,7 +89,7 @@ fn agent_of(conn: &Connection, agent_id: &str) -> Result<Option<(Value, String)>
     let json: Option<String> = conn.query_row("SELECT agent_json FROM projection_agents WHERE agent_id = ?", [agent_id], |r| r.get(0)).optional()?;
     match json {
         None => Ok(None),
-        Some(json) => Ok(Some((serde_json::from_str(&json).map_err(|e| err(e.to_string()))?, json))),
+        Some(json) => Ok(Some((parse_stored(&json)?, json))),
     }
 }
 
@@ -130,7 +132,7 @@ const UPSERT_MESSAGE: &str = "
             last_event_sequence = excluded.last_event_sequence
         ";
 
-fn upsert_message(conn: &Connection, thread_id: &str, message: &Value, ordinal: i64, sequence: i64) -> Result<()> {
+pub(crate) fn upsert_message(conn: &Connection, thread_id: &str, message: &Value, ordinal: i64, sequence: i64) -> Result<()> {
     conn.prepare_cached(UPSERT_MESSAGE)?.execute(params![
         thread_id,
         text(message, "id"),
@@ -146,7 +148,7 @@ fn upsert_message(conn: &Connection, thread_id: &str, message: &Value, ordinal: 
     Ok(())
 }
 
-fn insert_attachments(conn: &Connection, thread_id: &str, message: &Value, sequence: i64, or_replace: bool) -> Result<()> {
+pub(crate) fn insert_attachments(conn: &Connection, thread_id: &str, message: &Value, sequence: i64, or_replace: bool) -> Result<()> {
     let sql = if or_replace {
         "INSERT OR REPLACE INTO projection_attachments
             (attachment_id, owner_kind, owner_id, name, path, metadata_json, created_at, last_event_sequence)
@@ -179,7 +181,7 @@ fn next_ordinal(conn: &Connection, thread_id: &str) -> Result<i64> {
 }
 
 #[allow(clippy::too_many_arguments)] // the columns of one row
-fn insert_activity(conn: &Connection, id: &str, thread_id: &str, turn: &Value, event_type: &str, payload: &Value, created_at: &str, sequence: i64) -> Result<()> {
+pub(crate) fn insert_activity(conn: &Connection, id: &str, thread_id: &str, turn: &Value, event_type: &str, payload: &Value, created_at: &str, sequence: i64) -> Result<()> {
     conn.prepare_cached(
         "INSERT INTO projection_thread_activities
             (activity_id, thread_id, turn_id, activity_type, payload_json, created_at, last_event_sequence)
@@ -273,7 +275,7 @@ fn prune_conversation_snapshots(conn: &Connection, thread_id: &str, retained: i6
     delete_receipts_of(conn, &commands)
 }
 
-fn event(thread_id: &str, event_type: &str, payload: &Value, occurred_at: Option<String>) -> Result<EventInput> {
+pub(crate) fn event(thread_id: &str, event_type: &str, payload: &Value, occurred_at: Option<String>) -> Result<EventInput> {
     Ok(EventInput {
         aggregate_type: "thread".into(),
         aggregate_id: thread_id.into(),
@@ -313,8 +315,10 @@ pub fn persist_conversation(db: &CodeBotDb, input: &Value) -> Result<Value> {
             params![active.as_str(), now, sequence, thread_id],
         )?;
         let kept: BTreeSet<&str> = messages.iter().filter_map(|m| text(m, "id")).collect();
-        let stale: Vec<String> = tm::thread_message_ids(conn, thread_id)?.into_iter().filter(|id| !kept.contains(id.as_str())).collect();
-        for id in &stale {
+        for id in tm::thread_message_ids(conn, thread_id)?.iter().filter(|id| !kept.contains(id.as_str())) {
+            if stored_message(conn, thread_id, id)?.is_some_and(|(_, message)| message.is_none()) {
+                continue;
+            }
             conn.execute("DELETE FROM projection_attachments WHERE owner_kind = 'thread-message' AND owner_id = ?", [format!("{thread_id}:{id}")])?;
             conn.execute("DELETE FROM projection_thread_messages WHERE thread_id = ? AND message_id = ?", params![thread_id, id])?;
         }
@@ -385,7 +389,8 @@ pub fn persist_streaming_message(db: &CodeBotDb, input: &Value) -> Result<i64> {
         return thread_revision(conn, thread);
     }
     let Some(thread_id) = thread_id else { return Ok(snapshot["revision"].as_i64().unwrap_or(0)) };
-    let Some(message) = snapshot.get("messages").and_then(Value::as_array).and_then(|m| m.iter().find(|c| text(c, "id") == Some(message_id))) else {
+    let messages = snapshot.get("messages").and_then(Value::as_array);
+    let Some(message) = messages.and_then(|m| m.iter().find(|c| text(c, "id") == Some(message_id) && !is_unreadable_line(c))) else {
         return thread_revision(conn, thread_id);
     };
     let (event_type, now) = (text(input, "eventType").unwrap_or(""), now_of(input));
@@ -688,8 +693,7 @@ fn stored_message(conn: &Connection, thread_id: &str, message_id: &str) -> Resul
         .query_row(params![thread_id, message_id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
     row.map(|(ordinal, json)| {
-        let value: Value = serde_json::from_str(&json).map_err(|e| err(e.to_string()))?;
-        Ok((ordinal, tm::current_conversation_message(&value)))
+        Ok((ordinal, readable_message(thread_id, message_id, &json)))
     })
     .transpose()
 }
@@ -765,7 +769,7 @@ fn supersede_previous_update(conn: &Connection, thread_id: &str, sequence: i64, 
     }
     let payload: Option<String> = conn.query_row("SELECT payload_json FROM orchestration_events WHERE sequence = ?", [previous_sequence], |r| r.get(0)).optional()?;
     let Some(payload) = payload else { return Ok(()) };
-    let parsed: Value = serde_json::from_str(&payload).map_err(|e| err(e.to_string()))?;
+    let parsed = parse_stored(&payload)?;
     if !replaced_update(&parsed, changed, active) {
         return Ok(());
     }
@@ -799,7 +803,7 @@ pub fn persist_conversation_changes(db: &CodeBotDb, input: &Value) -> Result<i64
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|m| !text(m, "id").is_some_and(|id| deleted.contains(id)))
+        .filter(|m| !is_unreadable_line(m) && !text(m, "id").is_some_and(|id| deleted.contains(id)))
         .cloned()
         .collect();
     let detail = input.get("detail").filter(|d| !d.is_null()).cloned().unwrap_or_else(|| json!({}));
@@ -913,6 +917,7 @@ pub fn delete_thread_history(db: &CodeBotDb, input: &Value) -> Result<i64> {
         )?;
         conn.execute("DELETE FROM projection_thread_messages WHERE thread_id = ?", [thread_id])?;
         conn.execute("DELETE FROM projection_thread_summaries WHERE thread_id = ?", [thread_id])?;
+        crate::thread_rewinds::delete_of_thread(conn, thread_id)?;
         let summary_events = "FROM orchestration_events WHERE aggregate_type = 'thread' AND aggregate_id = ? AND event_type = 'thread.summary-created'";
         let commands: Vec<String> = {
             let mut statement = conn.prepare(&format!("SELECT DISTINCT command_id {summary_events}"))?;

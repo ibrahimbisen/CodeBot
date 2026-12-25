@@ -3,7 +3,7 @@
 //! on a runtime whose workers have `STACK` bytes (`APP_STACK_KB` overrides it, to measure).
 mod common;
 use codebot_browser::app::inputs::{self, ViewTarget};
-use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, WindowMetrics};
+use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, FilePick, WindowMetrics};
 use codebot_browser::screencast::Frame;
 use common::*;
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ impl AppShell for Quiet {
     fn display_state(&self, _: Value) {}
     fn live_view(&self, _: &str, _: Value) {}
     fn live_frame(&self, _: &str, _: &str, _: u64, _: Arc<Frame>) {}
-    fn pick_files(&self, _: &str, _: bool) -> BoxFuture<Option<Vec<String>>> {
+    fn pick_files(&self, _: &str, _: FilePick) -> BoxFuture<Option<Vec<String>>> {
         Box::pin(async { None })
     }
     fn ask_browser_download(&self) -> BoxFuture<bool> {

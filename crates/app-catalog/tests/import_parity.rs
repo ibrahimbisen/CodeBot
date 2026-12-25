@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use base64::Engine;
-use codebot_app_catalog::import::service::AgentImportService;
+use codebot_app_catalog::import::service::{AgentImportService, Caller};
 use codebot_app_services::{AgentService, AppServices, AvatarImage, HostService, ServiceError, SkillService};
 use serde_json::{Value, json};
 
@@ -186,14 +186,13 @@ fn normalize(value: &Value, root: &Path) -> Value {
     serde_json::from_str(&uuid.replace_all(&text, "uuid")).unwrap()
 }
 
-#[tokio::test]
-async fn the_import_answers_as_the_typescript_service() {
-    let fixture: Value = serde_json::from_str(
-        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agent-import.json")).unwrap(),
-    )
-    .unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    let root = folder.path().to_path_buf();
+fn fixture() -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agent-import.json");
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// The import over fake agents and a fake library, with the exports of the fixture as files.
+fn import_in(root: &Path, fixture: &Value) -> (Arc<World>, AgentImportService) {
     let user_data = root.join("data");
     std::fs::create_dir_all(&user_data).unwrap();
     std::fs::write(
@@ -206,7 +205,7 @@ async fn the_import_answers_as_the_typescript_service() {
         std::fs::write(root.join(format!("{name}.zip")), bytes).unwrap();
     }
     let world = Arc::new(World {
-        root: root.clone(),
+        root: root.to_owned(),
         log: Arc::default(),
         agents: Mutex::new(0),
         workspaces: Mutex::default(),
@@ -216,7 +215,68 @@ async fn the_import_answers_as_the_typescript_service() {
     services.install_agents(Arc::new(Agents(Arc::clone(&world))));
     services.install_skills(Arc::new(Skills(Arc::clone(&world))));
     services.install_host(Arc::new(Host));
-    let service = AgentImportService::new(services, user_data);
+    (world, AgentImportService::new(services, user_data))
+}
+
+/// A person of another computer: the export comes over the network, its file goes away with the import, and the result
+/// has the name and the time zone of the person. A person who is not an admin changes no skill of this computer.
+#[tokio::test]
+async fn a_person_of_another_computer_imports_in_their_own_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let (world, service) = import_in(root, &fixture());
+    let zip = std::fs::read(root.join("main.zip")).unwrap();
+    let files = || std::fs::read_dir(root.join("data").join("agent-import-uploads")).map_or(0, |files| files.count());
+    let whole = service.stage_whole(zip.clone(), "ann").await.unwrap();
+    assert_eq!(files(), 1);
+
+    let upload = service.open_upload(zip.len() as u64, "ann").await.unwrap();
+    assert_eq!(files(), 1, "the new export takes the place of the earlier one");
+    let (first, second) = zip.split_at(1_000);
+    assert_eq!(service.write_upload(&upload, 0, first.to_vec(), "ann").await.unwrap(), 1_000);
+    assert_eq!(service.write_upload(&upload, 1_000, second.to_vec(), "ann").await.unwrap(), zip.len() as u64);
+    let preview = service.stage_parts(&upload, "ann").await.unwrap();
+    assert_eq!(preview["agents"], whole["agents"]);
+
+    let caller = |id: &str| Caller {
+        id: id.to_owned(),
+        name: "Ann".to_owned(),
+        timezone: Some("America/Lima".to_owned()),
+        revise_skills: false,
+    };
+    let (token, keys, channels) = (preview["token"].as_str().unwrap(), ["alpha".to_owned()], ["team".to_owned()]);
+    let closed = "The export is no longer open. Choose it again.";
+    assert_eq!(service.apply(token, &keys, &channels).await.unwrap_err().message, closed);
+    assert_eq!(service.apply_of(token, &keys, &channels, caller("ben")).await.unwrap_err().message, closed);
+    world.library.lock().unwrap().push(json!({ "id": "skill-7", "slug": "web", "name": "Web", "version": 4 }));
+    world.log.lock().unwrap().clear();
+    let result = service.apply_of(token, &keys, &channels, caller("ann")).await.unwrap();
+    assert_eq!((&result["agents"][0]["id"], &result["channels"][0]["name"]), (&json!("agent-1"), &json!("Team")));
+    let log = world.log.lock().unwrap().clone();
+    let calls = |name: &str| -> Vec<&Value> { log.iter().filter(|call| call[0] == name).collect() };
+    assert_eq!(calls("channelCommand")[0][2], json!({ "id": "ann", "name": "Ann" }));
+    assert_eq!(calls("createRoutine")[1][1]["timezone"], "America/Lima", "a routine without a time zone of its own");
+    let kept = json!({ "agentId": "agent-1", "skillId": "skill-7", "revision": 4 });
+    assert_eq!((calls("installLocal")[0][1].clone(), calls("libraryCreate").len(), calls("libraryRevise").len()), (kept, 0, 0));
+    assert_eq!(files(), 0, "the file goes away with the import");
+    assert_eq!(service.apply_of(token, &keys, &channels, caller("ann")).await.unwrap_err().message, closed);
+
+    assert!(service.stage_whole(b"not a zip".to_vec(), "ann").await.is_err());
+    assert_eq!(files(), 0, "an export that cannot be read leaves no file");
+    let preview = service.stage_whole(zip, "ann").await.unwrap();
+    service.discard(preview["token"].as_str().unwrap());
+    assert_eq!(files(), 1, "only the person closes their export");
+    service.discard_of(preview["token"].as_str().unwrap(), "ann");
+    assert_eq!(files(), 0);
+}
+
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
+#[tokio::test]
+async fn the_import_answers_as_the_typescript_service() {
+    let fixture = fixture();
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_path_buf();
+    let (world, service) = import_in(&root, &fixture);
 
     let mut steps = Vec::new();
     let mut token = String::new();

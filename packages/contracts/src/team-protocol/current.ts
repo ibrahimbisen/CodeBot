@@ -11,6 +11,7 @@ import { AGENT_ARCHIVED_THREADS_CAPABILITY } from "./agent-archived-threads-v1";
 import { AGENT_BACKGROUND_WORK_CAPABILITY } from "./agent-background-work-v1";
 import { AGENT_BACKUP_MODELS_CAPABILITY } from "./agent-backup-models-v1";
 import { AGENT_BUILTIN_MEMORY_CAPABILITY } from "./agent-builtin-memory-v1";
+import { AGENT_CHECKER_CAPABILITY } from "./agent-checker-v1";
 import { AGENT_COLORS_CAPABILITY } from "./agent-colors-v1";
 import { AGENT_CREATE_OPERATION_CAPABILITY } from "./agent-create-operation-v1";
 import { AGENT_DEFAULTS_CAPABILITY } from "./agent-defaults-v1";
@@ -69,6 +70,7 @@ import { BROWSER_TAB_LIMIT_CAPABILITY } from "./browser-tab-limit-v1";
 import { BROWSER_TEACH_CAPABILITY } from "./browser-teach-v1";
 import { BROWSER_USER_CONTROL_CAPABILITY } from "./browser-user-control-v1";
 import { BROWSER_VAULT_SKIP_CAPABILITY } from "./browser-vault-skip-v1";
+import { BROWSER_VIEW_FILES_CAPABILITY } from "./browser-view-files-v1";
 import {
   TEAM_BROWSER_VIEW_CAPABILITY,
   TEAM_BROWSER_VIEW_CLIPBOARD_CAPABILITY,
@@ -97,6 +99,7 @@ import { CHAT_EMAIL_INVITES_CAPABILITY } from "./chat-email-invites-v1";
 import { CHAT_GUEST_VIEW_CAPABILITY, CHAT_GUESTS_CAPABILITY } from "./chat-guests-v1";
 import { CHAT_HISTORY_CAPABILITY } from "./chat-history-v1";
 import { CHAT_INVITATIONS_CAPABILITY } from "./chat-invitations-v1";
+import { CHAT_REWIND_CAPABILITY } from "./chat-rewind-v1";
 import { CLAUDE_API_KEY_CAPABILITY } from "./claude-api-key-v1";
 import { CLAUDE_CHROME_CAPABILITY } from "./claude-chrome-v1";
 import { CLAUDE_COMPACT_WINDOW_CAPABILITY } from "./claude-compact-window-v1";
@@ -190,10 +193,11 @@ import { TEAM_PROMPT_MULTI_SELECT_CAPABILITY } from "./prompt-multi-select-v1";
 import { PROVIDER_ACCOUNT_CODE_CAPABILITY } from "./provider-account-code-v1";
 import { PROVIDER_ACCOUNT_KEYS_CAPABILITY } from "./provider-account-keys-v1";
 import { PROVIDER_ACCOUNT_MODELS_CAPABILITY } from "./provider-account-models-v1";
-import { PROVIDER_ACCOUNT_POOL_CAPABILITY } from "./provider-account-pool-v1";
+import { PROVIDER_ACCOUNT_ORDER_CAPABILITY, PROVIDER_ACCOUNT_POOL_CAPABILITY } from "./provider-account-pool-v1";
 import { PROVIDER_ACCOUNT_RELAY_CAPABILITY } from "./provider-account-relay-v1";
 import { PROVIDER_ACCOUNT_RELAY_V2_CAPABILITY } from "./provider-account-relay-v2";
 import { PROVIDER_ACCOUNT_USAGE_DETAILS_CAPABILITY } from "./provider-account-usage-details-v1";
+import { PROVIDER_ACCOUNT_USE_CAPABILITY } from "./provider-account-use-v1";
 import { PROVIDER_ACCOUNTS_CAPABILITY } from "./provider-accounts-v1";
 import { PROVIDER_DEFAULT_CAPABILITY } from "./provider-default-v1";
 import { PROVIDER_DETECTION_CAPABILITY } from "./provider-detection-v1";
@@ -351,6 +355,7 @@ export {
   AGENT_BACKGROUND_WORK_CAPABILITY,
   AGENT_BACKUP_MODELS_CAPABILITY,
   AGENT_BUILTIN_MEMORY_CAPABILITY,
+  AGENT_CHECKER_CAPABILITY,
   AGENT_COLORS_CAPABILITY,
   AGENT_CREATE_OPERATION_CAPABILITY,
   AGENT_DEFAULTS_CAPABILITY,
@@ -406,6 +411,7 @@ export {
   BROWSER_TEACH_CAPABILITY,
   BROWSER_USER_CONTROL_CAPABILITY,
   BROWSER_VAULT_SKIP_CAPABILITY,
+  BROWSER_VIEW_FILES_CAPABILITY,
   BROWSING_MEMORY_CAPABILITY,
   CACHE_EXPIRY_COMPACTION_CAPABILITY,
   CHANNEL_BROWSER_CAPABILITY,
@@ -420,6 +426,7 @@ export {
   CHANNEL_TASK_WAITS_CAPABILITY,
   CHAT_COLORS_CAPABILITY,
   CHAT_HISTORY_CAPABILITY,
+  CHAT_REWIND_CAPABILITY,
   CODEBOT_CREDITS_EVENTS_CAPABILITY,
   COMPUTER_ACTIVITY_CAPABILITY,
   CONNECTORS_CAPABILITY,
@@ -960,6 +967,11 @@ const TEAM_CAPABILITY_REGISTRY = [
   [PROJECT_SHARING_CAPABILITY, V10],
   [CHAT_COMMANDS_CAPABILITY, V10],
   [PEER_AGENTS_CAPABILITY, V10],
+  [AGENT_CHECKER_CAPABILITY, V10],
+  [PROVIDER_ACCOUNT_ORDER_CAPABILITY, V10],
+  [CHAT_REWIND_CAPABILITY, V10],
+  [BROWSER_VIEW_FILES_CAPABILITY, V10],
+  [PROVIDER_ACCOUNT_USE_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

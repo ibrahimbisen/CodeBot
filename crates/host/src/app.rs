@@ -15,7 +15,7 @@ use crate::error::HostError;
 use crate::events::EventsApp;
 use crate::guest_chats::{GuestChats, GuestChatsConfig};
 use crate::api_server::LoopbackTeamApi;
-use crate::ports::{AppLockedAccess, NoBrowser, NoMemberStores, app_platform};
+use crate::ports::{AppLockedAccess, NoMemberStores, app_platform};
 use crate::service::{HostConfig, HostOptions, HostPorts, HostService, StatusListener, central_user};
 
 /// A host error as the shared services give it: the text and the reference the renderer reads.
@@ -56,6 +56,8 @@ pub struct HostApp {
     gate: tokio::sync::Mutex<()>,
     /// `centralAuthGeneration`.
     generation: AtomicU64,
+    /// `activeRemotePrincipalId`: the account that the connections to the joined servers belong to.
+    remote_principal: std::sync::Mutex<Option<String>>,
     /// The host events of the app, once the `events` group made them (the local server child's hooks).
     events: Arc<OnceLock<Arc<EventsApp>>>,
     /// The Team API server of the host (the app installs the route groups' services on it).
@@ -96,7 +98,7 @@ impl HostApp {
         // The remote screen serves when the app gives it the screen and the input (`install_team_screen`).
         let remote_screen = crate::remote_screen::RemoteScreenGateway::new(platform, Some(Arc::clone(&locked)));
         let screen: Arc<dyn crate::ports::RemoteScreen> = Arc::clone(&remote_screen) as Arc<dyn crate::ports::RemoteScreen>;
-        let browser: Arc<dyn crate::ports::BrowserControl> = Arc::new(NoBrowser);
+        let browser = Arc::new(crate::browser_view::TeamBrowserControl::default());
         let store = open_team_store(user_data);
         // `onPresence: (snapshot) => this.emit("presence", snapshot)`: the core sends it as `servers:presence` of
         // the local server.
@@ -106,24 +108,21 @@ impl HostApp {
         let api = Arc::new(LoopbackTeamApi::new(
             store.clone(),
             Arc::clone(&screen),
-            Arc::clone(&browser),
+            Arc::clone(&browser) as Arc<dyn crate::ports::BrowserControl>,
             options.app_version.clone(),
             Some(on_presence),
         ));
-        // The WebRTC gateway of the phones and desktop clients, over the shell's bridge (none in a local server child or
-        // a process without the hidden page).
-        let gateway = if options.local_server_child {
-            None
-        } else {
-            crate::webrtc::AppGateway::of_app(
-                user_data,
-                &services,
-                &store,
-                options.app_version.as_deref(),
-                options.private_network.clone(),
-                options.signal_home.clone(),
-            )
-        };
+        browser.attach(&api);
+        // The WebRTC gateway of the phones and desktop clients, over the bridge of the process (none without a bridge).
+        // A local server child has one too: its page comes from the app (`codebot_team_webrtc::relay`).
+        let gateway = crate::webrtc::AppGateway::of_app(
+            user_data,
+            &services,
+            &store,
+            options.app_version.as_deref(),
+            options.private_network.clone(),
+            options.signal_home.clone(),
+        );
         let guests = GuestChats::new(GuestChatsConfig {
             user_data: user_data.to_path_buf(),
             services: services.clone(),
@@ -184,15 +183,18 @@ impl HostApp {
         services
             .agent_events()
             .subscribe(move |name, args| {
-                if name != "event" {
-                    return;
+                let (Some(api), Some(event)) = (listening.upgrade(), args.get(0)) else { return };
+                let member_id = args.get(1).and_then(Value::as_str);
+                match name {
+                    "event" => {
+                        if let Some(guests) = guest_events.upgrade() {
+                            guests.agent_event(event);
+                        }
+                        api.agent_event(event, member_id);
+                    }
+                    "liveVoice" => api.live_voice_event(event, member_id),
+                    _ => {}
                 }
-                let Some(api) = listening.upgrade() else { return };
-                let Some(event) = args.get(0) else { return };
-                if let Some(guests) = guest_events.upgrade() {
-                    guests.agent_event(event);
-                }
-                api.agent_event(event, args.get(1).and_then(Value::as_str));
             })
             .keep();
         if let Some(db) = options.db {
@@ -208,6 +210,7 @@ impl HostApp {
             services,
             gate: tokio::sync::Mutex::new(()),
             generation: AtomicU64::new(0),
+            remote_principal: std::sync::Mutex::new(None),
             events: Arc::new(OnceLock::new()),
             api,
             access_levels: Arc::new(OnceLock::new()),
@@ -268,6 +271,7 @@ impl HostApp {
     async fn startup(self: Arc<Self>) {
         let _gate = self.gate.lock().await;
         let state = self.services.account().get_state().await.unwrap_or(Value::Null);
+        self.end_connections_of_another_account(&state).await;
         let applied = match state.get("status").and_then(Value::as_str) {
             Some("signed_in") => {
                 let user = state.get("user").and_then(central_user);
@@ -306,6 +310,7 @@ impl HostApp {
                 return;
             }
             let service = &this.service;
+            this.end_connections_of_another_account(&state).await;
             if status.as_deref() != Some("signed_in") {
                 if status.as_deref() == Some("signed_out") {
                     this.guests.apply_account(None).await;
@@ -338,6 +343,28 @@ impl HostApp {
                 tracing::error!(error = %error.message, "Unable to publish this computer for the signed-in account");
             }
         });
+    }
+
+    /// `disconnectRemoteSessionsOnAccountChange` and `forgetSavedPictures`. While the account state is loaded again, or
+    /// the account service does not answer, the account of the connections stays.
+    async fn end_connections_of_another_account(&self, state: &Value) {
+        let status = state.get("status").and_then(Value::as_str);
+        let next = match status {
+            Some("signed_in") => state.pointer("/user/id").and_then(Value::as_str).map(str::to_string),
+            Some("signed_out") => None,
+            _ => return,
+        };
+        let previous = {
+            let mut principal = self.remote_principal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::replace(&mut *principal, next.clone())
+        };
+        let servers = self.services.servers();
+        if previous.is_some() && previous != next {
+            servers.disconnect_remote_sessions().await;
+        }
+        if status == Some("signed_out") {
+            servers.forget_saved_pictures().await;
+        }
     }
 
     /// `host.shutdown()` (`TEARDOWN_ORDER.host`).
@@ -564,6 +591,10 @@ impl codebot_app_services::HostService for SharedHost {
 
     async fn team_members(&self) -> Vec<Value> {
         self.service.team_members()
+    }
+
+    async fn refresh_members(&self) {
+        self.service.refresh_members().await;
     }
 
     async fn list_invites(&self) -> Result<Value, ServiceError> {

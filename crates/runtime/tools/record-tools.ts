@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect, Result } from "effect";
 import { z } from "zod";
+import { INPUT_LIMITS } from "../../../packages/contracts/src/input-limits";
 import { checkAgentParameters, checkAgentSql, schemaChange } from "../../../src/backend/agent-data/agent-database-rules";
 import { handleDataTool } from "../../../src/backend/agent/data-tools";
 import { profileAgentToolErrorMessage } from "../../../src/backend/agent/profile-tools";
@@ -140,7 +141,7 @@ for (let i = 0; i < 900; i++) {
   const sql = chance(0.8) ? pick(CLEAN.slice(0, 20)) : sqlText();
   let args: any;
   if (tool === "list_tables") args = chance(0.8) ? {} : fuzz({}, {});
-  else if (tool === "delete_table") args = fuzz({ name: "people" }, { name: stringPool(64) });
+  else if (tool === "delete_table") args = fuzz({ name: "people" }, { name: stringPool(INPUT_LIMITS.sharedTableName) });
   else {
     const params = paramsFor(sql);
     args = fuzz({ sql, ...(params === undefined ? {} : { params }) }, { sql: [...stringPool(20_000).filter((s) => typeof s !== "string" || s.length < 100), sqlText()], params: [null, "x", 5, {}, [{}], [[1]], [1, "a", null, true], ...BAD] });

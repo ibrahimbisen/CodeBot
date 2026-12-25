@@ -129,13 +129,18 @@ fn update(app: &AppHandle, state: &State) {
     }
 }
 
-/// `host.on("remoteControlChanged", ...)`: the tray follows the members who control this computer.
+/// `host.on("remoteControlChanged", ...)` and `host.on("remoteControlStarted", ...)`: the tray follows the members who
+/// control this computer, and a notification tells when one starts.
 pub fn watch_remote_control(app: &AppHandle) {
     let Some(core) = app.try_state::<std::sync::Arc<crate::core::Core>>() else { return };
     let handle = app.clone();
     core.app_services()
         .host_events()
         .subscribe(move |name, args| {
+            if name == "remoteControlStarted" {
+                super::remote_control::announce(args.get(0).and_then(|name| name.as_str()).unwrap_or_default());
+                return;
+            }
             if name != "remoteControlChanged" {
                 return;
             }
@@ -149,6 +154,18 @@ pub fn watch_remote_control(app: &AppHandle) {
             }
         })
         .keep();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn icon_changed(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(tray) = handle.tray_by_id(TRAY_ID)
+            && let Ok(icon) = app_icon(&handle)
+        {
+            let _ = tray.set_icon(Some(icon));
+        }
+    });
 }
 
 fn build_menu(app: &AppHandle, lines: &[Line]) -> tauri::Result<Menu<tauri::Wry>> {
@@ -196,8 +213,8 @@ fn create(app: &AppHandle, menu: Menu<tauri::Wry>, tooltip: &str) -> tauri::Resu
     Ok(())
 }
 
-/// `trayIcon`: the app icon of this variant at 16 points on Windows (at the scale of the primary display) and 32 on
-/// Linux.
+/// `trayIcon`: the app icon of this variant, in the chosen logo color, at 16 points on Windows (at the scale of the
+/// primary display) and 32 on Linux.
 #[cfg(not(target_os = "macos"))]
 fn app_icon(app: &AppHandle) -> tauri::Result<tauri::image::Image<'static>> {
     let source = match super::app_variant().as_str() {
@@ -205,7 +222,10 @@ fn app_icon(app: &AppHandle) -> tauri::Result<tauri::image::Image<'static>> {
         "preview" => &include_bytes!("../../../../build/icon-preview.png")[..],
         _ => &include_bytes!("../../../../build/icon-production.png")[..],
     };
-    let image = tauri::image::Image::from_bytes(source)?;
+    let image = match super::app_icon::chosen() {
+        Some(image) => image,
+        None => tauri::image::Image::from_bytes(source)?,
+    };
     let size = if cfg!(windows) {
         let scale = app.primary_monitor().ok().flatten().map_or(1.0, |monitor| monitor.scale_factor());
         (16.0 * scale).round().max(16.0) as u32

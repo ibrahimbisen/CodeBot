@@ -16,6 +16,8 @@ export interface AppFormat {
   diskSize: (bytes: number) => string;
 }
 
+const WHOLE_SIZE_FROM = 99.95;
+
 function fileSizeExponent(bytes: number, base = 1024): number {
   let exponent = 0;
   while (exponent < 4 && bytes >= base ** (exponent + 1)) exponent += 1;
@@ -64,6 +66,11 @@ function usesHour12(locale: string | undefined): boolean {
   }
 }
 
+function withoutLeadingZero(options: Intl.DateTimeFormatOptions | undefined): Intl.DateTimeFormatOptions | undefined {
+  if (options?.hour !== "2-digit" || options.hour12 === false || options.hourCycle) return options;
+  return { ...options, hour: "numeric" };
+}
+
 const formats = new Map<string, AppFormat>();
 
 export function createFormat(locale: TranslatedLocale, intlLocale: string | null = locale): AppFormat {
@@ -71,13 +78,14 @@ export function createFormat(locale: TranslatedLocale, intlLocale: string | null
   const cached = formats.get(cacheKey);
   if (cached) return cached;
   const tag = intlLocale ?? undefined;
+  const hour12 = usesHour12(tag);
   const t = createTranslate({ source: en, locale });
   const oneDecimal = (value: number) =>
     numberFormat(tag, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false }).format(value);
   const fileSizeAmount = (bytes: number, exponent: number, base = 1024) => {
     if (exponent === 0) return String(bytes);
-    if (exponent === 1) return String(Math.round(bytes / base));
-    return oneDecimal(bytes / base ** exponent);
+    const amount = bytes / base ** exponent;
+    return exponent === 1 || amount >= WHOLE_SIZE_FROM ? String(Math.round(amount)) : oneDecimal(amount);
   };
   const sizeText = (bytes: number, base: number) => {
     const exponent = fileSizeExponent(bytes, base);
@@ -96,8 +104,8 @@ export function createFormat(locale: TranslatedLocale, intlLocale: string | null
     percent: (value, options) => numberFormat(tag, { style: "percent", ...options }).format(value),
     currencyUsd: (value, options) =>
       numberFormat(tag, { style: "currency", currency: "USD", ...options }).format(value),
-    date: (value, options) => dateFormat(tag, options).format(value),
-    hour12: usesHour12(tag),
+    date: (value, options) => dateFormat(tag, hour12 ? withoutLeadingZero(options) : options).format(value),
+    hour12,
     list: (items) => {
       if (typeof Intl.ListFormat === "function") {
         return new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(items);

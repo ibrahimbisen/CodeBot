@@ -68,6 +68,12 @@ pub const RENDERER_METHODS: &[&str] = &[
     "github-connector:host-open-install",
 ];
 
+/// The main-only methods for a person on another computer (`connectors-v1`, `onepassword-connector-v1`).
+pub const FOR_ANOTHER_COMPUTER: [&str; 5] = {
+    let [status, connect, cancel, disconnect] = crate::github::ipc::FOR_ANOTHER_COMPUTER;
+    [status, connect, cancel, disconnect, crate::onepassword::ipc::STATUS_FOR_ANOTHER_COMPUTER]
+};
+
 pub const RENDERER_EVENTS: &[&str] = &["vault:changed", "bitwarden-connector:changed", "password-managers:changed", "onepassword-connector:changed", "github-connector:changed"];
 
 pub fn scoped_target(params: &Value) -> Result<(String, Value), ConnError> {

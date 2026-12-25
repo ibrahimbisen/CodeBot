@@ -3,20 +3,24 @@
 //! lifecycle's MCP options and ports, and the MCP redaction of the host.
 //!
 //! Owner: AGENT-ATTN. The gateway is made on first use ([`gateway`]); the app's values come in through the setters
-//! ([`set_agent_access`], [`set_tool_runtimes`], [`set_computer_use_server`]), and until a setter runs the answer is
-//! the one of an app without that value (every agent may use every server, no tool runtimes, no computer use).
+//! ([`set_agent_access`], [`set_tool_runtimes`], [`set_computer_use_server`], [`set_github_connector`]), and until a
+//! setter runs the answer is the one of an app without that value (every agent may use every server, no tool runtimes,
+//! no computer use, no GitHub tools).
 use crate::error::{AgentError, AgentResult};
 use crate::host::{AgentHost, ReportedError};
 use crate::ports::{Answer, PortRequest};
 use codebot_db::endpoints::MainDb;
-use codebot_mcp::gateway::{GatewayHooks, GatewayOptions, McpGateway, McpServerDrop, RefreshTiming, TestOptions};
+use codebot_mcp::gateway::{
+    GITHUB_CONNECTOR_MCP_SERVER_NAME, GatewayHooks, GatewayOptions, GitHubConnectorSource, McpGateway, McpServerDrop,
+    RefreshTiming, TestOptions,
+};
 use codebot_mcp::oauth::{MCP_OAUTH_DEEP_LINK, MCP_OAUTH_FILE, McpOAuth, Opener, RecordCipher};
 use codebot_mcp::oauth_proxy::{MCP_OAUTH_PROXY_FILE, ProxySettingsFile, ProxySettingsStore};
 use codebot_mcp::probe::{ProbeEnv, SignInPlace};
 use codebot_mcp::shapes::{EndpointSource, McpToolRuntimes, Platform, usable_mcp_servers};
 use codebot_mcp::store::{McpRows, McpServerStore};
 use codebot_mcp::{BoxFuture, Failure};
-use codebot_runtime::tools::net::mcp::McpServerConfig;
+use codebot_runtime::tools::net::mcp::{COMPUTER_USE_MCP_SERVER_ID, COMPUTER_USE_MCP_SERVER_NAME, McpServerConfig};
 use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock, Weak};
 
@@ -25,8 +29,12 @@ use std::sync::{Arc, OnceLock, PoisonError, RwLock, Weak};
 pub type AgentAccess = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
 /// `credentials.mcpToolRuntimes()`: the app's tool runtimes (bin folders, command aliases, catalog command).
 pub type ToolRuntimesSource = Arc<dyn Fn() -> McpToolRuntimes + Send + Sync>;
+/// `options.prepareMcpTest(config)`: waits until the app's own runner is ready when the server needs it.
+pub type TestPreparation = Arc<dyn Fn(&McpServerConfig) -> BoxFuture<'static, ()> + Send + Sync>;
 /// `computerUseMcpServer()`: the built-in computer use server, when it is on.
 pub type ComputerUseSource = Arc<dyn Fn() -> Option<McpServerConfig> + Send + Sync>;
+
+pub type GitHubSource = Arc<dyn GitHubConnectorSource>;
 
 /// The MCP state of the host ([`crate::service_parts::Parts::mcp`]).
 #[derive(Default)]
@@ -34,7 +42,9 @@ pub struct McpPart {
     gateway: OnceLock<McpGateway>,
     agent_access: RwLock<Option<AgentAccess>>,
     tool_runtimes: Arc<RwLock<Option<ToolRuntimesSource>>>,
+    test_preparation: RwLock<Option<TestPreparation>>,
     computer_use: Arc<RwLock<Option<ComputerUseSource>>>,
+    github: Arc<RwLock<Option<GitHubSource>>>,
     /// The app's secret cipher for the MCP sign-in file (`codebot-mcp-oauth-v1.json`).
     oauth_cipher: Arc<RwLock<Option<Arc<dyn RecordCipher>>>>,
 }
@@ -45,6 +55,29 @@ struct Rows(Arc<MainDb>);
 impl McpRows for Rows {
     fn call(&self, method: &str, input: &Value) -> Result<Value, Failure> {
         self.0.call(method, input).map_err(|error| Failure::error(error.message))
+    }
+}
+
+struct AppGitHub(Arc<RwLock<Option<GitHubSource>>>);
+
+impl AppGitHub {
+    fn source(&self) -> Option<GitHubSource> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl GitHubConnectorSource for AppGitHub {
+    fn mcp_server(&self) -> Option<McpServerConfig> {
+        self.source()?.mcp_server()
+    }
+
+    fn mcp_authorization(&self) -> BoxFuture<'_, Result<Option<String>, Failure>> {
+        Box::pin(async move {
+            match self.source() {
+                Some(source) => source.mcp_authorization().await,
+                None => Ok(None),
+            }
+        })
     }
 }
 
@@ -99,6 +132,7 @@ pub fn gateway(host: &AgentHost) -> McpGateway {
             let me = host.arc().map(|host| Arc::downgrade(&host)).unwrap_or_default();
             let runtimes = Arc::clone(&part.tool_runtimes);
             let computer_use = Arc::clone(&part.computer_use);
+            let github = AppGitHub(Arc::clone(&part.github));
             let cipher = Arc::clone(&part.oauth_cipher);
             let proxy_cipher = Arc::clone(&part.oauth_cipher);
             let browser = me.clone();
@@ -133,7 +167,7 @@ pub fn gateway(host: &AgentHost) -> McpGateway {
                     let source = computer_use.read().unwrap_or_else(PoisonError::into_inner).clone();
                     source.and_then(|source| source())
                 }),
-                github_connector: None,
+                github_connector: Some(Arc::new(github)),
                 hooks: Arc::new(Hooks(me)),
                 probe: ProbeEnv { fetch: codebot_mcp::fetch::global(), platform: platform(host) },
                 now: Arc::new(now_iso),
@@ -172,6 +206,19 @@ pub fn set_tool_runtimes(host: &AgentHost, source: ToolRuntimesSource) {
     *host.parts().mcp.tool_runtimes.write().unwrap_or_else(PoisonError::into_inner) = Some(source);
 }
 
+/// Sets `prepareMcpTest` (the provider runtimes' install of the app's own runner).
+pub fn set_test_preparation(host: &AgentHost, preparation: TestPreparation) {
+    *host.parts().mcp.test_preparation.write().unwrap_or_else(PoisonError::into_inner) = Some(preparation);
+}
+
+/// `prepareTest?.(config)` of `mcpServersFromGateway`.
+pub(crate) async fn prepare_test(host: &AgentHost, config: &McpServerConfig) {
+    let preparation = host.parts().mcp.test_preparation.read().unwrap_or_else(PoisonError::into_inner).clone();
+    if let Some(preparation) = preparation {
+        preparation(config).await;
+    }
+}
+
 /// Sets the app's secret cipher of the MCP sign-in file (the core's host builder). Until it is set, no MCP sign-in is
 /// kept.
 pub fn set_oauth_cipher(host: &AgentHost, cipher: Arc<dyn RecordCipher>) {
@@ -181,6 +228,25 @@ pub fn set_oauth_cipher(host: &AgentHost, cipher: Arc<dyn RecordCipher>) {
 /// Sets `computerUseMcpServer` (the computer use feature).
 pub fn set_computer_use_server(host: &AgentHost, source: ComputerUseSource) {
     *host.parts().mcp.computer_use.write().unwrap_or_else(PoisonError::into_inner) = Some(source);
+}
+
+pub fn set_github_connector(host: &AgentHost, source: GitHubSource) {
+    *host.parts().mcp.github.write().unwrap_or_else(PoisonError::into_inner) = Some(source);
+}
+
+pub async fn computer_use_changed(host: &AgentHost) -> AgentResult<()> {
+    built_in_changed(host, COMPUTER_USE_MCP_SERVER_NAME).await
+}
+
+pub async fn github_connector_changed(host: &AgentHost) -> AgentResult<()> {
+    built_in_changed(host, GITHUB_CONNECTOR_MCP_SERVER_NAME).await?;
+    host.providers().reload_agent_environment().await;
+    Ok(())
+}
+
+async fn built_in_changed(host: &AgentHost, name: &str) -> AgentResult<()> {
+    gateway(host).changed(RefreshTiming::Now, &[Some(name.to_owned())]).await.map_err(failed)?;
+    Ok(())
 }
 
 /// The error of a failed MCP call, as `runCauseEffect` throws the cause of `AgentLifecycleFailed`.
@@ -489,6 +555,7 @@ async fn usable(
 /// `engine_routes::install` (a later port answer replaces the earlier one).
 pub fn install(host: &Arc<AgentHost>) {
     use crate::engine_routes::thread_ports::set_option_source;
+    codebot_mcp::shapes::set_process_launch_path(Arc::new(|| Box::pin(crate::providers::cli::agent_launch_path())));
     let weak = Arc::downgrade(host);
     let me = weak.clone();
     set_option_source(
@@ -576,7 +643,7 @@ pub async fn provider_usable_servers(
     let configs: Vec<McpServerConfig> = gateway(&host)
         .record(&configs)
         .into_iter()
-        .filter(|config| computer_use || config.id != codebot_runtime::tools::net::mcp::COMPUTER_USE_MCP_SERVER_ID)
+        .filter(|config| computer_use || config.id != COMPUTER_USE_MCP_SERVER_ID)
         .collect();
     match usable(host, configs, true, agent_id).await? {
         Value::Array(list) => Ok(list),

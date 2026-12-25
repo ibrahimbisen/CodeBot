@@ -1,13 +1,13 @@
-//! Big pasted files (`agent:import-attachment-data` over [`THRESHOLD_BYTES`]) in the shell.
+//! Big files that the page holds as bytes (`agent:import-attachments` and `agent:import-attachment-data` over
+//! [`THRESHOLD_BYTES`]: pasted files, and files of the composer's file picker) in the shell.
 //!
-//! Every app call goes to the in-process core as one JSON frame of at most `codebot_bridge::protocol::MAX_FRAME_BYTES`
-//! (16 MiB), and the bytes of a pasted file travel in it as base64 (a third larger). So a pasted picture of about 12 MiB
-//! or more failed with "The frame is ... bytes, over the 16777216 byte limit." The shim (`web/src/electron-shim.ts`)
-//! sends such an import to the command `attachment_import_data` (`main.rs`) instead: the files' bytes, one after the
-//! other, as the raw body of the request, and the list of the files (name, MIME type, size) with the server in the
-//! header [`FILES_HEADER`] (percent-encoded JSON). The shell writes each file into a new private folder of its own
-//! ([`stage`]), asks the core for `agent:import-attachments` with those paths (the core copies each file into its
-//! draft folder, or uploads it to the server), and removes the folder again.
+//! Every app call goes to the in-process core as one JSON frame, and the bytes of a file travel in it as base64 (a
+//! third larger), which is slow for a big file. The shim (`web/src/electron-shim.ts`) sends such an import to the
+//! command `attachment_import_data` (`main.rs`) instead: the files' bytes, one after the other, as the raw body of the
+//! request, and the list of the files (name, MIME type, size) with the server and the request id (for the progress of
+//! an upload) in the header [`FILES_HEADER`] (percent-encoded JSON). The shell writes each file into a new private
+//! folder of its own ([`stage`]), asks the core for `agent:import-attachments` with those paths (the core copies each
+//! file into its draft folder, or uploads it to the server), and removes the folder again.
 //!
 //! The renderer gives nothing here that it could not give before: bytes, a name and a MIME type, as in
 //! `agent:import-attachment-data`, under the same limits. It never names a path: the paths are the shell's own, made
@@ -20,14 +20,15 @@ use serde_json::Value;
 use tauri::http::HeaderMap;
 use tauri::ipc::InvokeBody;
 
-/// The app channel whose big imports come this way; its checks (server scope) are the ones of this command.
+/// An app channel whose big imports come this way; its checks (server scope) are the ones of this command.
 pub const CHANNEL: &str = "agent:import-attachment-data";
 /// The core method that imports files by path.
 pub const IMPORT_METHOD: &str = "agent:import-attachments";
-/// The files and the server, percent-encoded JSON: `{"serverId": "...", "files": [{"name", "mimeType", "size"}]}`.
+/// The files and the server, percent-encoded JSON: `{"serverId", "files": [{"name", "mimeType", "size"}], "requestId"}`
+/// (`requestId` only when the import has one).
 pub const FILES_HEADER: &str = "x-codebot-import";
-/// The shim uses this command when the files hold more than this many bytes together (well below the frame limit with
-/// base64 and JSON around it); smaller imports stay one app call as before.
+/// The shim uses this command when the files hold more than this many bytes together; smaller imports stay one app
+/// call as before.
 pub const THRESHOLD_BYTES: usize = 8 * 1024 * 1024;
 /// `INPUT_LIMITS.attachments`.
 pub const MAX_FILES: usize = 10;
@@ -37,6 +38,8 @@ pub const MAX_TOTAL_BYTES: usize = 250 * 1024 * 1024;
 /// The name and MIME type limits of `parseAttachmentData` (UTF-16 units).
 const MAX_NAME: usize = 255;
 const MAX_MIME: usize = 255;
+/// `INPUT_LIMITS.identifier`.
+const MAX_REQUEST_ID: usize = 128;
 /// The longest staged file name in bytes (file systems allow 255); the extension is kept.
 const MAX_NAME_BYTES: usize = 200;
 /// The answer to a request that breaks a rule (the words of `parseAttachmentData`).
@@ -53,6 +56,7 @@ pub struct File<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Import<'a> {
     pub server_id: String,
+    pub request_id: Option<String>,
     pub files: Vec<File<'a>>,
 }
 
@@ -69,6 +73,10 @@ pub fn parse<'a>(headers: &HeaderMap, body: &'a InvokeBody) -> Result<Import<'a>
         .ok_or(INVALID)?;
     let list: Value = serde_json::from_str(&header).map_err(|_| INVALID)?;
     let server_id = list.get("serverId").and_then(Value::as_str).filter(|id| !id.is_empty()).ok_or(INVALID)?;
+    let request_id = match list.get("requestId") {
+        None => None,
+        Some(id) => Some(id.as_str().filter(|id| !id.is_empty() && utf16_len(id) <= MAX_REQUEST_ID).ok_or(INVALID)?.to_owned()),
+    };
     let files = list.get("files").and_then(Value::as_array).filter(|files| (1..=MAX_FILES).contains(&files.len()));
     let files = files.ok_or(INVALID)?;
     let bytes: Cow<'a, [u8]> = match body {
@@ -106,7 +114,7 @@ pub fn parse<'a>(headers: &HeaderMap, body: &'a InvokeBody) -> Result<Import<'a>
     if offset != bytes.len() {
         return Err(INVALID.into());
     }
-    Ok(Import { server_id: server_id.to_owned(), files: parsed })
+    Ok(Import { server_id: server_id.to_owned(), request_id, files: parsed })
 }
 
 /// The name a staged file gets: the page's name as one plain file name (no folder, no control character, not `.` or
@@ -114,7 +122,8 @@ pub fn parse<'a>(headers: &HeaderMap, body: &'a InvokeBody) -> Result<Import<'a>
 pub fn staged_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
-        .map(|c| if c == '/' || c == '\\' || c == ':' || c.is_control() { '_' } else { c })
+        // Windows takes none of these in a file name; a picture from a web page can have them (`photo?w=2.png`).
+        .map(|c| if "/\\:<>\"|?*".contains(c) || c.is_control() { '_' } else { c })
         .collect();
     let cleaned = cleaned.trim();
     let cleaned = match cleaned {
@@ -199,8 +208,12 @@ fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// The params of the core's `agent:import-attachments` for the staged files.
-pub fn import_params(server_id: &str, staged: &Staged) -> Value {
-    serde_json::json!({ "serverId": server_id, "payload": { "paths": staged.paths, "data": [] } })
+pub fn import_params(server_id: &str, request_id: Option<&str>, staged: &Staged) -> Value {
+    let mut payload = serde_json::json!({ "paths": staged.paths, "data": [] });
+    if let Some(id) = request_id {
+        payload["requestId"] = id.into();
+    }
+    serde_json::json!({ "serverId": server_id, "payload": payload })
 }
 
 #[cfg(test)]
@@ -225,9 +238,21 @@ mod tests {
         let body = InvokeBody::Raw(b"abcde".to_vec());
         let import = parse(&headers(&list), &body).unwrap();
         assert_eq!(import.server_id, "local");
+        assert_eq!(import.request_id, None);
         assert_eq!(import.files.len(), 2);
         assert_eq!((import.files[0].name.as_str(), &*import.files[0].bytes), ("image.png", b"abc".as_slice()));
         assert_eq!(&*import.files[1].bytes, b"de".as_slice());
+    }
+
+    #[test]
+    fn the_request_id_of_an_import_is_kept_for_its_progress() {
+        let files = serde_json::json!([{ "name": "a.png", "mimeType": "image/png", "size": 3 }]);
+        let body = InvokeBody::Raw(b"abc".to_vec());
+        let id = |id: Value| parse(&headers(&serde_json::json!({ "serverId": "s1", "files": files, "requestId": id })), &body).map(|import| import.request_id);
+        assert_eq!(id("import-1".into()), Ok(Some("import-1".into())));
+        assert_eq!(id("".into()), Err(INVALID.into()));
+        assert_eq!(id(7.into()), Err(INVALID.into()));
+        assert_eq!(id("a".repeat(MAX_REQUEST_ID + 1).into()), Err(INVALID.into()));
     }
 
     #[test]
@@ -264,6 +289,7 @@ mod tests {
         assert_eq!(staged_name("../../etc/passwd"), ".._.._etc_passwd");
         assert_eq!(staged_name(".."), "attachment");
         assert_eq!(staged_name("a\u{0}b/c\\d:e.png"), "a_b_c_d_e.png");
+        assert_eq!(staged_name("photo?w=2*<a>|\"b\".png"), "photo_w=2__a___b_.png");
         let long = format!("{}.png", "é".repeat(300));
         let staged = staged_name(&long);
         assert!(staged.len() <= MAX_NAME_BYTES && staged.ends_with(".png"), "{staged}");
@@ -287,9 +313,9 @@ mod tests {
                 assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
             }
         }
-        let params = import_params("local", &staged);
-        assert_eq!(params["payload"]["paths"].as_array().unwrap().len(), 2);
-        assert_eq!(params["payload"]["data"], serde_json::json!([]));
+        let params = import_params("local", None, &staged);
+        assert_eq!(params, serde_json::json!({ "serverId": "local", "payload": { "paths": staged.paths, "data": [] } }));
+        assert_eq!(import_params("s1", Some("import-1"), &staged)["payload"]["requestId"], "import-1");
         let first = PathBuf::from(&staged.paths[0]);
         drop(staged);
         assert!(!first.exists());

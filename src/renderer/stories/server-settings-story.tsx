@@ -2,6 +2,7 @@ import type { HostReleaseStatus, HostUpdateStatus, ServerAppearance } from "@cod
 import { createSignal, onSettled, snapshot } from "solid-js";
 import { fn } from "storybook/test";
 import { ServerSettingsModal, type ServerSettingsModalProps } from "../src/features/servers/ServerSettingsModal";
+import { ServersProvider } from "../src/features/servers/servers-context";
 import { STORY_HOST_STATUS, STORY_INVITES, STORY_PRESENCE, STORY_SERVERS } from "../src/preview/fixtures";
 import { createMockCodeBot } from "./mock-codebot";
 import { SettingsPageStory } from "./settings-page-story";
@@ -57,6 +58,7 @@ export function ServerSettingsStory(props: {
     ...(hostStatus ? { hostStatus: snapshot(hostStatus) } : {}),
     ...(props.hostUpdate ? { hostUpdate: props.hostUpdate } : {}),
     ...(props.hostRelease ? { hostRelease: props.hostRelease } : {}),
+    lockedScreenAccess: { state: "off", platform: props.settings.platform },
   });
   window.codebot = mock.api;
   onSettled(() => () => {
@@ -73,10 +75,12 @@ export function ServerSettingsStory(props: {
     setAppearance(next);
   };
   return (
-    <SettingsPageStory title="Server settings">
-      {(page) => (
-        <ServerSettingsModal {...props.settings} server={server()} onSaveAppearance={saveAppearance} page={page()} />
-      )}
-    </SettingsPageStory>
+    <ServersProvider>
+      <SettingsPageStory title="Server settings">
+        {(page) => (
+          <ServerSettingsModal {...props.settings} server={server()} onSaveAppearance={saveAppearance} page={page()} />
+        )}
+      </SettingsPageStory>
+    </ServersProvider>
   );
 }

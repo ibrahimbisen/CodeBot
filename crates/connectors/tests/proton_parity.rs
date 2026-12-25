@@ -164,6 +164,7 @@ fn answer(outcome: Result<Value, ConnError>) -> serde_json::Map<String, Value> {
     map
 }
 
+#[cfg_attr(windows, ignore = "the test runs a shell script")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_password_managers_match_the_typescript_recording() {
     let fixture: Value = serde_json::from_str(include_str!("fixtures/proton.cases.json")).unwrap();

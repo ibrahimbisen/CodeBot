@@ -3,22 +3,35 @@
 //! runtime, as the renderer's browser calls do (see [`super::call`]).
 use std::sync::Arc;
 
-use codebot_browser::app::BrowserApp;
+use codebot_browser::app::{BrowserApp, ControlHolder};
 use codebot_browser::app::inputs::{self, NavigateInput, OpenInput};
 use codebot_browser::app::remote::{RemoteViewEvent, RemoteViewOptions};
-use codebot_browser::app::text::AppError;
+use codebot_browser::app::text::{AppError, source_text};
 use codebot_host::api_routes::ServiceFailure;
-use codebot_host::api_routes::browser::{StartedView, TabAction, TeamBrowser, ViewEvent, ViewOptions};
+use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewEvent, ViewOptions};
 use codebot_host::ports::BoxFuture;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use super::Browser;
+use super::service::Service;
 
-pub(super) struct TeamPort(pub(super) Arc<Browser>);
+pub(super) struct TeamPort(pub(super) Arc<Service>);
 
+/// Why the browser refused, for the person on the other computer. That a page does not open or that a tab is gone is no
+/// fault of the host, so these reasons go out as they are.
 fn failed(error: AppError) -> ServiceFailure {
-    ServiceFailure::Failed(codebot_runtime::redaction::redact_text(&error.message))
+    let message = codebot_runtime::redaction::redact_text(&error.message);
+    if message.starts_with("Unknown browser tab: ") || message.starts_with("Browser tab was closed: ") {
+        return ServiceFailure::Input(source_text("error.backend.browserTabNotFound", &[]));
+    }
+    if message.starts_with("Navigation failed: net::") {
+        return ServiceFailure::Input(message);
+    }
+    ServiceFailure::Failed(message)
+}
+
+fn member(holder: TabHolder) -> ControlHolder {
+    ControlHolder::Member { member_id: holder.member_id, session_id: holder.session_id }
 }
 
 impl TeamPort {
@@ -31,7 +44,7 @@ impl TeamPort {
     {
         let browser = Arc::clone(&self.0);
         Box::pin(async move {
-            let task = tauri::async_runtime::spawn(async move { work(browser.service().await).await });
+            let task = tauri::async_runtime::spawn(async move { work(browser.app().await).await });
             match task.await {
                 Ok(answer) => answer.map_err(failed),
                 Err(error) => Err(ServiceFailure::Failed(error.to_string())),
@@ -106,7 +119,12 @@ impl TeamBrowser for TeamPort {
 
     fn start_view(&self, tab_id: String, options: ViewOptions) -> BoxFuture<'_, Result<StartedView, ServiceFailure>> {
         self.run(move |service| async move {
-            let asked = RemoteViewOptions { frame_box: options.frame_box, viewport: options.viewport, cursor: options.cursor };
+            let asked = RemoteViewOptions {
+                frame_box: options.frame_box,
+                viewport: options.viewport,
+                cursor: options.cursor,
+                files: options.files,
+            };
             let view = service.start_remote_view(&tab_id, asked).await?;
             let (tx, rx) = mpsc::unbounded_channel();
             if options.page_copy {
@@ -138,6 +156,7 @@ impl TeamBrowser for TeamPort {
                         RemoteViewEvent::Dialog(dialog) => ViewEvent::Dialog(dialog),
                         RemoteViewEvent::Ended(reason) => ViewEvent::Ended(reason),
                         RemoteViewEvent::Cursor(cursor) => ViewEvent::Cursor(cursor),
+                        RemoteViewEvent::FileChooser { id, multiple, folder } => ViewEvent::FileChooser { id, multiple, folder },
                     };
                     if tx.send(event).is_err() {
                         break;
@@ -174,8 +193,8 @@ impl TeamBrowser for TeamPort {
         self.run(move |service| async move { service.remote_view_context_menu(view_id, fraction, frame).await })
     }
 
-    fn take_user_control(&self, tab_id: String) -> BoxFuture<'_, Result<(), ServiceFailure>> {
-        self.run(move |service| async move { service.take_control(&tab_id).await })
+    fn take_user_control(&self, tab_id: String, holder: TabHolder) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        self.run(move |service| async move { service.take_control(&tab_id, member(holder)).await })
     }
 
     fn release_user_control(&self, tab_id: String) -> BoxFuture<'_, ()> {
@@ -188,12 +207,31 @@ impl TeamBrowser for TeamPort {
         })
     }
 
-    fn start_teach(&self, tab_id: String) -> BoxFuture<'_, Result<(), ServiceFailure>> {
-        self.run(move |service| async move { service.start_teach(&tab_id).await })
+    /// A browser that did not start yet holds nothing, so it stays off.
+    fn release_member_control(&self, ended: ControlEnded) -> BoxFuture<'_, ()> {
+        let started = self.0.started().cloned();
+        Box::pin(async move {
+            let Some(service) = started else { return };
+            let released = tauri::async_runtime::spawn(async move {
+                service
+                    .release_control_where(|tab, holder| match holder {
+                        ControlHolder::Local => false,
+                        ControlHolder::Member { member_id, session_id } => {
+                            ended(tab, &TabHolder { member_id: member_id.clone(), session_id: session_id.clone() })
+                        }
+                    })
+                    .await;
+            });
+            let _ = released.await;
+        })
     }
 
-    fn stop_teach(&self, tab_id: String, save: bool) -> BoxFuture<'_, Value> {
-        let stopped = self.run(move |service| async move { Ok(service.stop_teach(&tab_id, save).await) });
+    fn start_teach(&self, tab_id: String, holder: TabHolder) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        self.run(move |service| async move { service.start_teach(&tab_id, member(holder)).await })
+    }
+
+    fn stop_teach(&self, tab_id: String, holder: TabHolder, save: bool) -> BoxFuture<'_, Value> {
+        let stopped = self.run(move |service| async move { Ok(service.stop_teach(&tab_id, &member(holder), save).await) });
         Box::pin(async move { stopped.await.unwrap_or_else(|_| Value::Array(Vec::new())) })
     }
 
@@ -235,5 +273,42 @@ impl TeamBrowser for TeamPort {
 
     fn view_dialog(&self, view_id: u64, dialog_id: String, accept: bool) -> BoxFuture<'_, Result<(), ServiceFailure>> {
         self.run(move |service| async move { service.remote_view_dialog(view_id, &dialog_id, accept).await })
+    }
+
+    fn view_keep_file(&self, view_id: u64, name: String, bytes: Vec<u8>) -> BoxFuture<'_, Result<String, ServiceFailure>> {
+        self.run(move |service| async move { service.remote_view_keep_file(view_id, name, bytes).await })
+    }
+
+    fn view_files(&self, view_id: u64, chooser_id: String, files: Vec<String>) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        self.run(move |service| async move {
+            service.remote_view_files(view_id, &chooser_id, &files);
+            Ok(())
+        })
+    }
+
+    fn view_drop(&self, view_id: u64, fraction: (f64, f64), frame: (u32, u32), files: Vec<String>) -> BoxFuture<'_, Result<(), ServiceFailure>> {
+        self.run(move |service| async move {
+            service.remote_view_drop(view_id, fraction, frame, &files);
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_person_on_another_computer_reads_why_a_page_or_a_tab_does_not_open() {
+        let shown = |text: &str| match failed(AppError::new(text)) {
+            ServiceFailure::Input(text) => text,
+            _ => String::new(),
+        };
+        let unknown_site = "Navigation failed: net::ERR_NAME_NOT_RESOLVED";
+        assert_eq!(shown(unknown_site), unknown_site);
+        for gone in ["Unknown browser tab: t1", "Browser tab was closed: t1"] {
+            assert_eq!(shown(gone), "Browser tab not found.");
+        }
+        assert_eq!(shown("EACCES: permission denied, open '/a/b.json'"), "");
     }
 }

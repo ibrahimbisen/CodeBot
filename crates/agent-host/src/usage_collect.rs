@@ -182,7 +182,7 @@ pub fn side_session_usage_observer(
     agent_id: &str,
     provider: &str,
     model: &str,
-) -> impl Fn(&str, &Value) + Send + Sync + 'static {
+) -> impl Fn(&str, &Value) + Send + Sync + 'static + use<> {
     let host = Arc::downgrade(host);
     let agent = serde_json::json!({ "id": agent_id, "model": model });
     let session = serde_json::json!({

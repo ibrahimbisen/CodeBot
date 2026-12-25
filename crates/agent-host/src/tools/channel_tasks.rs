@@ -10,7 +10,7 @@
 //! - `personAgentLevel` is `HostService.channelPersonAgentLevel`: `manage` at this app, else the team member's level.
 use super::env::{Res, ToolEnv};
 use super::host_env::HostEnv;
-use super::routines::{Input, T, arguments, default_timezone, input, limit, policies, tool_schedule, tool_string};
+use super::routines::{Input, T, arguments, input, limit, policies, tool_schedule, tool_string};
 use crate::channels::builders::{descendants, new_task, require_member};
 use crate::channels::commands::{eligible_members, member_name, message, publish, serialize, terminal};
 use crate::channels::complete::channel_result_id;
@@ -565,7 +565,7 @@ fn routine_tool(host: &Arc<AgentHost>, channel_id: &str, tool: &str, value: &Val
             "instruction": tool_string(args.get("instruction"), "instruction", instruction_limit, "A routine instruction is required.")?,
             "active": active,
             "timezone": match args.get("timezone") {
-                None => default_timezone(),
+                None => host.tools().timezone(),
                 some => tool_string(some, "timezone", 128, "A routine timezone is required.")?,
             },
             "schedule": schedule(args.get("schedule"))?,
@@ -588,7 +588,7 @@ fn routine_tool(host: &Arc<AgentHost>, channel_id: &str, tool: &str, value: &Val
         return input(format!("This channel has no scheduled routine with routineId {routine_id}. Call channel_list_routines."));
     };
     if tool == "channel_delete_routine" {
-        crate::channel_routines::delete(host, &json!({ "channelId": channel_id, "routineId": routine_id }))?;
+        crate::channel_routines::delete(host, &json!({ "channelId": channel_id, "routineId": routine_id }), false)?;
         let note = status_text("status.agent.channelRoutineDeleted", &[("agent", agent), ("routine", s(current, "name")), ("person", person)]);
         return Ok((json!({ "deleted": true, "routineId": routine_id }), Some(note)));
     }

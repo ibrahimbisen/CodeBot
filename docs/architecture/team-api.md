@@ -41,7 +41,9 @@ fingerprint, and the peer fails at once instead of after a read timeout. A conne
 while a return checks it is replaced at once, with no countdown, as when the check fails. Signal
 closes the socket of a suspended phone after its 120 s idle timeout and drops the connection after the
 reconnect grace: 10 minutes for a host that multiplexes, 30 s for an older host or an older Signal
-(`reconnectGraceMs` in `ready`, `SIGNAL_CLIENT_RECONNECT_GRACE_MS`). After the idle timeout, the grace
+(`reconnectGraceMs` in `ready`, `SIGNAL_CLIENT_RECONNECT_GRACE_MS`). The event socket of a device that vanished stays
+open for that time, so the host shows the person as offline 60 s after the link broke (`AWAY_AFTER` in
+`crates/host/src/api_events.rs`), and as online again as soon as the link works. After the idle timeout, the grace
 and 10 s more, the peer is replaced on the same session at once, without a resume hello, and the
 first attempt connects. A move to another kind of network, such as Wi-Fi to mobile data
 (`expo-network`, `apps/mobile/src/shared/lib/network-path.ts`), ends the connection, and the recovery
@@ -389,6 +391,12 @@ serializer checks the complete prompt block during migration, mutation, and prom
 Automatic text and selection changes stay pending until the turn completes successfully. Commit
 checks ownership, revisions, user choices, and capacity again. Agent tools cannot change or delete
 a user-controlled selection. The user can release that control without changing its inclusion.
+
+The optional `chat-rewind-v1` capability (protocol 10) adds `/v1/chat-rewind/read` (`agentId`, optional
+`messageId`), `/v1/chat-rewind/run` (`agentId`, `messageId`) and `/v1/chat-rewind/undo` (`agentId`,
+`rewindId`). The member needs `chat` on the agent; without `manage`, all removed requests must be their
+own (else 403). A busy chat and an ended Undo answer 409. A client hides the action for a host without
+the capability.
 
 The optional `message-delete-v1` capability (protocol 9 only) adds three POST routes that delete one
 message and return an empty acknowledgement: `/v1/messages/delete` (`agentId`, `messageId`),
@@ -757,5 +765,11 @@ save from such a peer keeps the setting. Without the capability a client hides t
 that host.
 
 Team API failures use a JSON error envelope with `error` and a stable `code`. Compatibility codes are `client_update_required`, `host_update_required`, and `protocol_error`. Authentication and network failures are projected to `authentication_required` and `network_unavailable` in the desktop connection state. A confirmed compatibility or protocol error stops data-plane requests and automatic reconnect until the user selects `Retry`, restarts, or updates.
+
+An error of a service of the host can hold a path, a name or the words of a program. The host writes it
+to its log and answers 500 with `error.team.requestFailed`. An owner or an admin of the host reads the
+error itself, without secrets (`failure_text` in `crates/host/src/api_server.rs`). Each person reads a
+text of the app that is fixed or that names only numbers and ids (`is_open_text`), and "Agent not found."
+for an agent that is gone.
 
 Protocol support follows the support window in the root `AGENTS.md`: the releases of the last 60 days. A protocol that no release in the window speaks can be deleted. The PR that deletes it raises the minimum protocol and, when old apps must update, the minimum app version; a CI check refuses a minimum app version that is less than 60 days old. The PR also includes a changelog entry and tests for the old-client/new-host and new-client/old-host directions.

@@ -29,7 +29,6 @@ textarea:not(.ui-textarea):focus-visible {
     scroll-behavior: auto;
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
-    transition-duration: 0.01ms;
   }
 }
 
@@ -190,7 +189,7 @@ body,
 .initial-setup-error {
   border-color: var(--codebot-danger-soft);
   background: var(--codebot-danger-soft);
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .setup-route-button,
@@ -212,7 +211,10 @@ body,
   color: var(--codebot-success);
 }
 
-.account-login-development-code,
+.account-login-development-code {
+  color: var(--codebot-warning-text);
+}
+
 .provider-picker-status-sign-in-required i,
 .provider-picker-status-outdated i {
   color: var(--codebot-warning);

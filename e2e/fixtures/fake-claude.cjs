@@ -66,12 +66,13 @@ if (args.includes("--version") || args.includes("-v")) {
 if (args[0] === "auth") {
   log({ command: args.slice(0, 2).join(" ") });
   if (args[1] === "status") {
+    const folder = path.basename(process.env.CLAUDE_CONFIG_DIR || ".claude");
     process.stdout.write(
       `${JSON.stringify({
         loggedIn: true,
         authMethod: "claude.ai",
         apiProvider: "firstParty",
-        email: "e2e@example.invalid",
+        email: folder === ".claude" ? "e2e@example.invalid" : `${folder}@example.invalid`,
         orgId: null,
         orgName: null,
         subscriptionType: "pro",
@@ -93,7 +94,8 @@ const sessionId = resumed ?? option("--session-id") ?? randomUUID();
 let model = option("--model") ?? DEFAULT_MODEL;
 const cwd = process.cwd();
 const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME || "", ".claude");
-const transcript = path.join(configDir, "projects", cwd.replace(/[^A-Za-z0-9]/gu, "-"), `${sessionId}.jsonl`);
+const project = process.platform === "darwin" ? cwd.normalize("NFC") : cwd;
+const transcript = path.join(configDir, "projects", project.replace(/[^A-Za-z0-9]/gu, "-"), `${sessionId}.jsonl`);
 fs.mkdirSync(path.dirname(transcript), { recursive: true });
 
 function lastSavedUuid() {
@@ -202,6 +204,28 @@ function toolStep(id) {
   );
 }
 
+let backgroundTasks = [];
+
+// `stop_task` as Claude Code answers it: the end of this task, then the tasks that still run.
+function stopTask(id) {
+  const task = backgroundTasks.find((entry) => entry.task_id === id);
+  if (!task) return;
+  backgroundTasks = backgroundTasks.filter((entry) => entry !== task);
+  write(
+    frame({
+      type: "system",
+      subtype: "task_notification",
+      task_id: id,
+      tool_use_id: task.tool_use_id,
+      status: "stopped",
+      output_file: "",
+      summary: `${task.description} was stopped`,
+    }),
+  );
+  write(frame({ type: "system", subtype: "background_tasks_changed", tasks: backgroundTasks }));
+  log({ stoppedTask: id });
+}
+
 function backgroundStep(turnNumber) {
   const agentCall = `toolu_e2e_agent_${turnNumber}`;
   const bashCall = `toolu_e2e_bash_${turnNumber}`;
@@ -260,9 +284,171 @@ function backgroundStep(turnNumber) {
       tool_use_result: { isAsync: true, status: "async_launched", agentId: agentTask.task_id },
     }),
   );
+  backgroundTasks = [...backgroundTasks, agentTask, bashTask];
+  write(frame({ type: "system", subtype: "background_tasks_changed", tasks: backgroundTasks }));
+}
+
+const HELPER = /\[claude helper ([^\]]+)\]/gu;
+const SAME_HELPER = /\[claude continue (\w+)( [^\]]+)?\]/gu;
+const helperFile = (id, kind) => path.join(path.dirname(transcript), sessionId, "subagents", `agent-${id}.${kind}`);
+
+function newMarks(text, pattern) {
+  if (!LOG) return [];
+  const file = `${LOG}.marks`;
+  const known = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n") : [];
+  const marks = [...text.matchAll(pattern)].filter((mark) => !known.includes(mark[0]));
+  for (const mark of marks) fs.appendFileSync(file, `${mark[0]}\n`);
+  return marks;
+}
+
+function startHelper(title, id, name, input, answer) {
+  const call = `toolu_e2e_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+  const message = apiMessage([{ type: "tool_use", id: call, name, input }], "tool_use");
+  write(frame({ type: "assistant", message, parent_tool_use_id: null, uuid: save({ type: "assistant", message }) }));
+  const reply = (content, isError, outcome) => {
+    const result = {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: call, content, is_error: isError }],
+    };
+    const uuid = save({ type: "user", message: result });
+    write(frame({ type: "user", message: result, parent_tool_use_id: null, uuid, tool_use_result: outcome }));
+  };
+  if (title === null) return reply(answer, true, answer);
+  const task = { task_id: id, tool_use_id: call, task_type: "local_agent", description: title };
+  write(frame({ type: "system", subtype: "task_started", ...task }));
+  reply(answer, false, { isAsync: true, status: "async_launched", agentId: id });
+  backgroundTasks = [...backgroundTasks, task];
+  write(frame({ type: "system", subtype: "background_tasks_changed", tasks: backgroundTasks }));
+  log({ helper: id, title, session: sessionId, configDir });
+  const watch = setInterval(() => {
+    const finish = `${LOG}.finish-${id}`;
+    const works = backgroundTasks.includes(task);
+    if (works && !fs.existsSync(finish)) return;
+    clearInterval(watch);
+    if (works) finishHelper(task, fs.readFileSync(finish, "utf8").includes("silent"));
+  }, 100);
+}
+
+const readHelper = (id) => JSON.parse(fs.readFileSync(helperFile(id, "meta.json"), "utf8"));
+const saveHelper = (id, meta) => fs.writeFileSync(helperFile(id, "meta.json"), JSON.stringify(meta));
+
+function newHelper(title) {
+  const id = `a${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+  fs.mkdirSync(path.dirname(helperFile(id, "jsonl")), { recursive: true });
+  const first = { type: "user", isSidechain: true, agentId: id, message: { role: "user", content: title } };
+  fs.writeFileSync(helperFile(id, "jsonl"), `${JSON.stringify(first)}\n`);
+  saveHelper(id, { agentType: "general-purpose", description: title });
+  const input = { description: title, prompt: title, subagent_type: "general-purpose", run_in_background: true };
+  startHelper(title, id, "Agent", input, "Async agent launched successfully.");
+}
+
+function sameHelper(id) {
+  const found = fs.existsSync(helperFile(id, "jsonl")) && fs.existsSync(helperFile(id, "meta.json"));
+  const title = found ? readHelper(id).description : null;
+  if (found) saveHelper(id, { ...readHelper(id), finished: false });
+  log({ continued: id, found, session: sessionId, configDir });
+  const answer = found ? "The agent was stopped. It goes on in the background." : `No agent with the ID ${id}.`;
+  startHelper(title, id, "SendMessage", { to: id, message: "Go on." }, answer);
+}
+
+function unfinishedHelpers() {
+  const folder = path.dirname(helperFile("x", "jsonl"));
+  if (resumed === null || !fs.existsSync(folder)) return [];
+  const ids = fs.readdirSync(folder).flatMap((name) => /^agent-(\w+)\.meta\.json$/u.exec(name)?.[1] ?? []);
+  return ids.filter((id) => !readHelper(id).finished);
+}
+
+let leftHelpers = unfinishedHelpers();
+
+function reportLeftHelpers() {
+  if (leftHelpers.length === 0) return;
+  for (const id of leftHelpers) {
+    const summary = `Background agent "${readHelper(id).description}" didn't finish before the previous session ended`;
+    const end = { status: "stopped", reason: "unfinished_at_resume", task_type: "local_agent", output_file: "" };
+    write(frame({ type: "system", subtype: "task_notification", task_id: id, ...end, summary }));
+    log({ left: id, session: sessionId });
+  }
+  leftHelpers = [];
+  sendInit();
+  const origin = { kind: "task-notification" };
+  endTurn(Date.now(), { num_turns: 0, result: "", stop_reason: null, terminal_reason: undefined, origin });
+  initSent = false;
+}
+
+function finishHelper(task, silent) {
+  backgroundTasks = backgroundTasks.filter((entry) => entry !== task);
+  saveHelper(task.task_id, { ...readHelper(task.task_id), finished: true });
   write(
-    frame({ type: "system", subtype: "background_tasks_changed", tasks: [agentTask, bashTask], session_id: sessionId }),
+    frame({
+      type: "system",
+      subtype: "task_notification",
+      task_id: task.task_id,
+      tool_use_id: task.tool_use_id,
+      status: "completed",
+      output_file: "",
+      summary: `${task.description}: done`,
+    }),
   );
+  write(frame({ type: "system", subtype: "background_tasks_changed", tasks: backgroundTasks }));
+  log({ finished: task.task_id, title: task.description, silent });
+  if (silent) return;
+  turns += 1;
+  const text = `E2E claude reply: ${task.description} is finished [done s=${sessionId.slice(0, 8)} n=${turns}]`;
+  streamText(apiMessage([{ type: "text", text }], "end_turn"), text);
+  endTurn(Date.now(), { result: text, origin: { kind: "task-notification" } });
+}
+
+function endTurn(started, more) {
+  write(
+    frame({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      duration_ms: Date.now() - started,
+      duration_api_ms: 1,
+      num_turns: 1,
+      stop_reason: "end_turn",
+      total_cost_usd: 0,
+      usage: usage(),
+      modelUsage: {},
+      permission_denials: [],
+      terminal_reason: "completed",
+      ...more,
+    }),
+  );
+  write(frame({ type: "system", subtype: "session_state_changed", state: "idle", sdk_host_only: true }));
+}
+
+const usageLimits = () =>
+  LOG && fs.existsSync(`${LOG}.limits`) ? JSON.parse(fs.readFileSync(`${LOG}.limits`, "utf8")) : null;
+
+function limitedUntil() {
+  const until = usageLimits()?.[configDir] ?? 0;
+  return until * 1_000 > Date.now() ? until : 0;
+}
+
+function limitTurn(resetsAt) {
+  sendInit();
+  const text = "You've hit your limit";
+  const info = { status: "rejected", resetsAt, rateLimitType: "five_hour", utilization: 1 };
+  write(frame({ type: "rate_limit_event", rate_limit_info: info }));
+  const message = { ...apiMessage([{ type: "text", text }], "stop_sequence"), model: "<synthetic>" };
+  write(frame({ type: "assistant", message, parent_tool_use_id: null, error: "rate_limit" }));
+  endTurn(Date.now(), { is_error: true, result: text, stop_reason: "stop_sequence" });
+  log({ limited: resetsAt, session: sessionId, configDir });
+}
+
+function planUsage() {
+  if (!usageLimits()) return {};
+  const until = limitedUntil();
+  const window = (utilization, time) => ({ utilization, resets_at: new Date(time).toISOString() });
+  return {
+    rate_limits_available: true,
+    rate_limits: {
+      five_hour: until ? window(100, until * 1_000) : window(10, Date.now() + 3 * 3_600_000),
+      seven_day: window(20, Date.now() + 72 * 3_600_000),
+    },
+  };
 }
 
 function promptText(message) {
@@ -301,6 +487,8 @@ function sendInit() {
 
 const SLOW_TURN_MS = 6_000;
 const LONG_TURN_MS = 600_000;
+const HELD_TURN = /\[claude hold ([\w-]+)\]/u;
+const CURRENT_MESSAGE = "--- current message ---";
 
 const ASSIGNMENT_AGAIN = "Current assignment, again:";
 
@@ -403,6 +591,27 @@ function askHook(callbackId, tool, input) {
   });
 }
 
+function soakReport(turnNumber) {
+  const paragraph = `Step ${turnNumber} read the files, ran the checks and compared the results with the last run. `;
+  const code = Array.from({ length: 20 }, (_, line) => `const value${line} = compute(${turnNumber}, ${line});`);
+  return [
+    `## Report ${turnNumber}`,
+    "",
+    paragraph.repeat(6),
+    "",
+    "| File | State |",
+    "| --- | --- |",
+    "| app.ts | **changed** |",
+    "| server.ts | unchanged |",
+    "",
+    "```ts",
+    ...code,
+    "```",
+    "",
+    paragraph.repeat(4),
+  ].join("\n");
+}
+
 async function soakTurn(message) {
   sendInit();
   let slowest = 0;
@@ -420,13 +629,143 @@ async function soakTurn(message) {
     toolStep(`toolu_soak_${turns}_${step}`);
   }
   backgroundStep(turns + 1);
+  backgroundTasks = [];
   write(frame({ type: "system", subtype: "background_tasks_changed", tasks: [], session_id: sessionId }));
+  const report = soakReport(turns + 1);
+  streamText(apiMessage([{ type: "text", text: report }], "end_turn"), report);
   log({ soak: sessionId, asked, slowest });
   answerTurn(message);
 }
 
+const CROWD_WORDS =
+  "check the window, read each file, compare the numbers with the last run and write the result to the report".split(
+    " ",
+  );
+const crowdText = (seed, words) =>
+  Array.from({ length: words }, (_, at) => CROWD_WORDS[(seed * 7 + at * 3) % CROWD_WORDS.length]).join(" ");
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+function crowdNumber(text, name, fallback) {
+  const found = new RegExp(`${name}=(\\d+)`, "u").exec(text);
+  return found ? Number(found[1]) : fallback;
+}
+
+function startCrowdAgent(id, title) {
+  const input = {
+    description: title,
+    prompt: crowdText(3, 120),
+    subagent_type: "general-purpose",
+    run_in_background: true,
+  };
+  const message = apiMessage([{ type: "tool_use", id, name: "Agent", input }], "tool_use");
+  write(frame({ type: "assistant", message, parent_tool_use_id: null, uuid: save({ type: "assistant", message }) }));
+  const task = { task_id: `task_${id}`, tool_use_id: id, task_type: "local_agent", description: title };
+  write(frame({ type: "system", subtype: "task_started", ...task }));
+  const result = {
+    role: "user",
+    content: [{ type: "tool_result", tool_use_id: id, content: "Async agent launched", is_error: false }],
+  };
+  write(
+    frame({
+      type: "user",
+      message: result,
+      parent_tool_use_id: null,
+      uuid: save({ type: "user", message: result }),
+      tool_use_result: { isAsync: true, status: "async_launched", agentId: task.task_id },
+    }),
+  );
+  return task;
+}
+
+function crowdAgentStep(task, step) {
+  const id = `toolu_crowd_step_${randomUUID().slice(0, 12)}`;
+  const content = [
+    { type: "thinking", thinking: crowdText(step, 40) },
+    { type: "tool_use", id, name: "Bash", input: { command: `check ${crowdText(step, 30)}` } },
+    { type: "text", text: crowdText(step, 50) },
+    { type: "tool_use", id, name: "Read", input: { file_path: `/work/src/part-${step}/file-${step}.ts` } },
+  ][step % 4];
+  write(frame({ type: "assistant", message: apiMessage([content], "tool_use"), parent_tool_use_id: task.tool_use_id }));
+}
+
+async function crowdStream(text, wordsPerSecond) {
+  const message = apiMessage([{ type: "text", text }], "tool_use");
+  const event = (body) =>
+    write(frame({ type: "stream_event", event: body, parent_tool_use_id: null, api_message_id: message.id }));
+  event({ type: "message_start", message: { ...message, content: [], stop_reason: null } });
+  event({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+  for (const piece of text.match(/(?:\S+\s*){1,3}/gu) ?? [text]) {
+    event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: piece } });
+    await pause(3_000 / wordsPerSecond);
+  }
+  write(frame({ type: "assistant", message, parent_tool_use_id: null, uuid: save({ type: "assistant", message }) }));
+  event({ type: "content_block_stop", index: 0 });
+  event({ type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: usage() });
+  event({ type: "message_stop" });
+}
+
+async function crowdTurn(message, asked) {
+  sendInit();
+  const seconds = crowdNumber(asked, "seconds", 60);
+  const helpers = crowdNumber(asked, "helpers", 13);
+  const stepMs = crowdNumber(asked, "step", 150);
+  const words = crowdNumber(asked, "words", 60);
+  const said = crowdNumber(asked, "said", 0);
+  for (let at = 0; at < said; at += 1) {
+    const early = apiMessage([{ type: "text", text: crowdText(at, 200) }], "tool_use");
+    write(
+      frame({
+        type: "assistant",
+        message: early,
+        parent_tool_use_id: null,
+        uuid: save({ type: "assistant", message: early }),
+      }),
+    );
+    if (at % 20 === 19) await pause(50);
+  }
+  const end = Date.now() + seconds * 1_000;
+  const tasks = [];
+  const start = (at) => startCrowdAgent(`toolu_crowd_${randomUUID().slice(0, 12)}`, `Helper ${at + 1}`);
+  for (let at = 0; at < helpers; at += 1) tasks.push(start(at));
+  const work = async () => {
+    for (let step = 0; Date.now() < end; step += 1) {
+      const task = tasks[step % Math.max(tasks.length, 1)];
+      if (task) crowdAgentStep(task, step);
+      if (task && step % 200 === 199) {
+        write(
+          frame({
+            type: "system",
+            subtype: "task_notification",
+            ...task,
+            status: "completed",
+            summary: crowdText(step, 60),
+          }),
+        );
+      }
+      await pause(stepMs);
+    }
+  };
+  const speak = async () => {
+    for (let part = 0; words > 0 && Date.now() < end; part += 1) {
+      await crowdStream(part % 5 === 4 ? soakReport(part) : crowdText(part, 60), words);
+      for (let step = 0; step < 3; step += 1) {
+        toolStep(`toolu_crowd_main_${randomUUID().slice(0, 12)}`);
+        await pause(500);
+      }
+    }
+  };
+  await Promise.all([work(), speak()]);
+  for (const task of tasks)
+    write(frame({ type: "system", subtype: "task_notification", ...task, status: "completed", summary: "Done" }));
+  answerTurn(message);
+}
+
 function turn(message) {
+  const until = limitedUntil();
+  if (until) return limitTurn(until);
+  reportLeftHelpers();
   const asked = requestText(promptText(message));
+  if (asked.includes("[claude crowd]")) return void crowdTurn(message, asked);
   if (asked.includes("[claude soak]")) return void soakTurn(message);
   if (/^\/compact(\s|$)/u.test(promptText(message).trim())) return compactTurn(message);
   if (asked.includes("[claude ask]")) {
@@ -453,6 +792,36 @@ function turn(message) {
       },
     });
     log({ asked: requestId });
+    return;
+  }
+  if (asked.includes("[claude plan]")) {
+    sendInit();
+    const requestId = `e2e-plan-${turns + 1}`;
+    askedQuestions.set(requestId, message);
+    write({
+      type: "control_request",
+      request_id: requestId,
+      request: {
+        subtype: "can_use_tool",
+        tool_name: "ExitPlanMode",
+        input: { plan: "1. Read the data.\n2. Move the data." },
+        tool_use_id: `toolu_${requestId}`,
+      },
+    });
+    log({ asked: requestId });
+    return;
+  }
+  const held = HELD_TURN.exec(asked.slice(asked.lastIndexOf(CURRENT_MESSAGE) + 1))?.[1];
+  if (held) {
+    sendInit();
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (!fs.existsSync(`${LOG}.finish-${held}`)) return;
+      clearInterval(timer);
+      waitingTurn = null;
+      answerTurn(message);
+    }, 100);
+    waitingTurn = { timer, started };
     return;
   }
   const long = asked.includes("[claude long]");
@@ -505,7 +874,7 @@ function answerTurn(message) {
   if (LOG)
     fs.appendFileSync(
       `${LOG}.prompts`,
-      `${JSON.stringify({ turn: turns, session: sessionId, prompt: text, args: args.join(" ") })}\n`,
+      `${JSON.stringify({ turn: turns, session: sessionId, configDir, cwd, pid: process.pid, prompt: text, args: args.join(" ") })}\n`,
     );
   const userUuid = save({ type: "user", message: message.message, uuid: message.uuid });
   log({
@@ -528,6 +897,8 @@ function answerTurn(message) {
   if (withTool) toolStep(`toolu_e2e_${turns}`);
   const inBackground = asked.includes("[claude background]");
   if (inBackground) backgroundStep(turns);
+  for (const mark of newMarks(asked, HELPER)) newHelper(mark[1]);
+  for (const mark of newMarks(asked, SAME_HELPER)) sameHelper(mark[1]);
   const words = text
     .replace(/\[[^\]]*\]/gu, "")
     .trim()
@@ -674,6 +1045,7 @@ function controlAnswer(request) {
   const subtype = request?.subtype;
   if (subtype === "initialize") return { ...INIT_ANSWER, commands: listedCommands() };
   if (subtype === "mcp_status") return { mcpServers: [] };
+  if (subtype === "get_usage") return planUsage();
   if (subtype === "set_model" && typeof request.model === "string") model = request.model;
   if (subtype === "get_context_usage")
     return { totalTokens: contextTokens, maxTokens: 200_000, rawMaxTokens: 200_000, percentage: 0, categories: [] };
@@ -691,14 +1063,19 @@ process.stdin.on("data", (chunk) => {
     if (!line) continue;
     const message = JSON.parse(line);
     if (message.type === "control_request") {
-      if (message.request?.subtype === "initialize") preToolHooks = message.request.hooks?.PreToolUse ?? [];
+      if (message.request?.subtype === "initialize") {
+        preToolHooks = message.request.hooks?.PreToolUse ?? [];
+        const text = message.request.appendSystemPrompt;
+        if (LOG && text) fs.appendFileSync(`${LOG}.instructions`, `${JSON.stringify({ pid: process.pid, text })}\n`);
+      }
       const subtype = message.request ? message.request.subtype : null;
-      log({ control: subtype });
+      log({ control: subtype, ...(message.request?.mode ? { mode: message.request.mode } : {}) });
       write({
         type: "control_response",
         response: { subtype: "success", request_id: message.request_id, response: controlAnswer(message.request) },
       });
       if (subtype === "interrupt") interruptTurn();
+      if (subtype === "stop_task") stopTask(message.request.task_id);
     } else if (message.type === "control_response") {
       const id = message.response ? message.response.request_id : null;
       const hooked = hookAnswers.get(id);
@@ -709,7 +1086,7 @@ process.stdin.on("data", (chunk) => {
       const waiting = id ? askedQuestions.get(id) : undefined;
       if (waiting) {
         askedQuestions.delete(id);
-        log({ answered: id });
+        log({ answered: id, behavior: message.response.response?.behavior });
         answerTurn(waiting);
       }
     } else if (message.type === "user") turn(message);

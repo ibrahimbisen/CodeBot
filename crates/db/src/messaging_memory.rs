@@ -1,6 +1,6 @@
 //! The facts that agents keep for a connected chat workspace (`projection_messaging_memories`): the parts of
 //! `MessagingMemoryStore` (`messaging-memory-store.ts` over the base `MemoryStore` of `memory-store.ts`) that the
-//! `messaging_remember` and `messaging_forget_memory` tools use: count, get, `saveFromTool` and delete. Writes go
+//! `messaging_remember` and `messaging_forget_memory` tools and the prompt use: list, count, get, `saveFromTool` and delete. Writes go
 //! through the event log (`CodeBotDb::dispatch`, aggregate `messaging-memory`) with the same command ids, events and
 //! rows as TypeScript.
 
@@ -77,6 +77,14 @@ impl<'a> MessagingMemoryStore<'a> {
             ))?
             .query_row([connection_id, memory_id], memory_from_row)
             .optional()?)
+    }
+
+    pub fn list(&self, connection_id: &str) -> Result<Vec<MessagingMemory>> {
+        let mut statement = self.db.connection().prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM projection_messaging_memories WHERE connection_id = ? ORDER BY updated_at DESC, memory_id"
+        ))?;
+        let memories = statement.query_map([connection_id], memory_from_row)?.collect::<rusqlite::Result<_>>()?;
+        Ok(memories)
     }
 
     pub fn count(&self, connection_id: &str) -> Result<usize> {

@@ -1,5 +1,5 @@
 use super::file::Storage;
-use super::network::{RequestKind, reaches_public_network, request_kind};
+use super::network::{RequestKind, names_public_host, reaches_public_network, request_kind};
 use super::scope::within;
 use super::types::{AppPage, DocPage, TryLive};
 use super::view::{
@@ -175,6 +175,7 @@ pub struct LivePageView {
     editor: PathBuf,
     effects: EffectSlot,
     downloads: Option<PathBuf>,
+    runtime: Option<tokio::runtime::Handle>,
     content: Arc<dyn PageContent>,
     native: Mutex<Option<Arc<dyn NativeView>>>,
     state: Mutex<ViewState>,
@@ -297,7 +298,7 @@ impl LivePageView {
         }
         let effects = self.effects.get();
         let href = url.to_string();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        if let Some(runtime) = &self.runtime {
             runtime.spawn(async move {
                 if effects.open_link(&href).await.is_err() {
                     tracing::warn!("A live page link did not open.");
@@ -480,7 +481,10 @@ impl ViewEvents for ViewHandler {
             return Navigation::Allow;
         }
         if !main_frame {
-            let allowed = parsed(url).is_some_and(|url| matches!(url.scheme(), "http" | "https" | "about" | "data" | "blob"));
+            let allowed = parsed(url).is_some_and(|parsed| match parsed.scheme() {
+                "http" | "https" => names_public_host(url),
+                scheme => matches!(scheme, "about" | "data" | "blob"),
+            });
             return if allowed { Navigation::Allow } else { Navigation::Deny };
         }
         if view.is_load_address(&view.lock(), url) {
@@ -833,6 +837,7 @@ impl LivePageHost {
             editor: self.editor.clone(),
             effects: self.effects.clone(),
             downloads: views.downloads_folder(),
+            runtime: tokio::runtime::Handle::try_current().ok(),
             content,
             native: Mutex::new(None),
             state: Mutex::new(ViewState {
@@ -1041,5 +1046,170 @@ mod tests {
         assert!(parse_message(&json!({ "type": "storage", "text": "{}" })).is_some());
         assert!(parse_message(&json!({ "type": "other", "text": "" })).is_none());
         assert!(parse_message(&json!({ "type": "idle" })).is_none());
+    }
+
+    struct Links(tokio::sync::mpsc::UnboundedSender<String>);
+
+    #[async_trait]
+    impl crate::effects::Effects for Links {
+        async fn open_link(&self, url: &str) -> Result<(), String> {
+            self.0.send(url.to_owned()).map_err(|error| error.to_string())
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeNative(Mutex<String>);
+
+    #[async_trait]
+    impl NativeView for FakeNative {
+        fn navigate(&self, url: &str) {
+            *self.0.lock().unwrap() = url.to_owned();
+        }
+
+        async fn run(&self, _code: &str) -> Result<Value, String> {
+            Ok(Value::Null)
+        }
+
+        fn frame_url(&self) -> String {
+            self.0.lock().unwrap().clone()
+        }
+
+        fn set_bounds(&self, _bounds: Option<Rect>) {}
+
+        fn is_visible(&self) -> bool {
+            true
+        }
+
+        fn is_focused(&self) -> bool {
+            false
+        }
+
+        fn close(&self) {}
+    }
+
+    type ShownPage = (Arc<FakeNative>, Arc<dyn ViewEvents>);
+
+    #[derive(Default)]
+    struct FakeViews(Mutex<Option<ShownPage>>);
+
+    #[async_trait]
+    impl crate::live::view::NativeViews for FakeViews {
+        fn main_window(&self) -> Option<WindowFacts> {
+            Some(WindowFacts { zoom: 1.0, content_width: 800.0, content_height: 600.0, visible: true })
+        }
+
+        fn create_view(&self, _origin: &str, _kind: PageKind, events: Arc<dyn ViewEvents>) -> Option<Arc<dyn NativeView>> {
+            let native = Arc::new(FakeNative::default());
+            *self.0.lock().unwrap() = Some((Arc::clone(&native), events));
+            Some(native)
+        }
+
+        fn focus_main(&self) {}
+
+        fn watch_main_window(&self, _listener: crate::live::view::WindowListener) {}
+
+        async fn draw_preview(
+            &self,
+            _page: Arc<crate::live::drawing::PreviewPage>,
+        ) -> Result<Option<crate::live::drawing::Picture>, String> {
+            Ok(None)
+        }
+
+        fn encode_jpeg(&self, _picture: &crate::live::drawing::Picture, _quality: u8) -> Option<Vec<u8>> {
+            None
+        }
+
+        fn cancel_preview(&self) {}
+
+        fn downloads_folder(&self) -> Option<PathBuf> {
+            Some(PathBuf::from("/downloads"))
+        }
+    }
+
+    struct NoContent;
+
+    impl PageContent for NoContent {
+        fn message(&self, _message: Message) {}
+
+        fn reload_requested(&self) {}
+
+        fn crashed(&self) {}
+
+        fn file(&self, _path: &str) -> Option<DocFile> {
+            None
+        }
+
+        fn policy(&self) -> &'static str {
+            APP_POLICY
+        }
+    }
+
+    struct OpenPage {
+        _host: Arc<LivePageHost>,
+        _view: Arc<LivePageView>,
+        frame: String,
+        events: Arc<dyn ViewEvents>,
+        links: tokio::sync::mpsc::UnboundedReceiver<String>,
+    }
+
+    fn open_page() -> OpenPage {
+        let views = Arc::new(FakeViews::default());
+        let slot = ViewSlot::default();
+        slot.install(Arc::clone(&views) as Arc<dyn crate::live::view::NativeViews>);
+        let (sender, links) = tokio::sync::mpsc::unbounded_channel();
+        let effects = EffectSlot::default();
+        effects.set(Arc::new(Links(sender)));
+        let host = LivePageHost::new(slot, PathBuf::new(), LocalKeys::new(PathBuf::from("/none/keys.json")), effects);
+        let handle = host.open(PageKind::App, Arc::new(NoContent), |view| view).unwrap();
+        handle.page.load(Some("<p>Page</p>".into()), json!({ "kind": "app" }));
+        let (native, events) = views.0.lock().unwrap().clone().unwrap();
+        OpenPage { _host: host, _view: handle.page, frame: native.frame_url(), events, links }
+    }
+
+    fn outside_the_runtime<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+        std::thread::scope(|scope| scope.spawn(work).join().unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_clicked_link_opens_from_the_window_thread() {
+        let mut page = open_page();
+        let (events, frame) = (Arc::clone(&page.events), page.frame.clone());
+        outside_the_runtime(|| {
+            assert_eq!(events.will_navigate("https://example.com/no-click", true, false), Navigation::Deny);
+            events.input("mouseUp");
+            events.link(&frame, &json!("https://example.com/a"));
+            assert_eq!(events.will_navigate("https://example.com/a", true, false), Navigation::Deny);
+            assert_eq!(events.will_navigate("https://example.com/a", true, false), Navigation::Deny);
+            events.input("mouseUp");
+            events.new_window("mailto:somebody@example.com");
+            events.new_window("https://example.com/second-window-of-one-click");
+        });
+        let first = tokio::time::timeout(Duration::from_secs(5), page.links.recv()).await.unwrap();
+        let second = tokio::time::timeout(Duration::from_secs(5), page.links.recv()).await.unwrap();
+        assert_eq!([first, second].map(Option::unwrap), ["https://example.com/a", "mailto:somebody@example.com"]);
+        tokio::task::yield_now().await;
+        assert!(page.links.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_frame_of_a_page_loads_public_sites_only() {
+        let page = open_page();
+        for allowed in ["https://example.com/", "about:srcdoc", "about:blank", "data:text/html,a", "blob:codebot-live://x/1"] {
+            assert_eq!(page.events.will_navigate(allowed, false, false), Navigation::Allow, "{allowed}");
+        }
+        for refused in ["http://127.0.0.1:8080/", "http://localhost/", "http://printer.local/", "http://[::1]/", "file:///etc/hosts"] {
+            assert_eq!(page.events.will_navigate(refused, false, false), Navigation::Deny, "{refused}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_download_needs_a_click_and_keeps_its_name() {
+        let page = open_page();
+        assert_eq!(page.events.download("data:text/plain,a", "report.csv", 0), None);
+        page.events.input("mouseUp");
+        assert_eq!(page.events.download("data:text/plain,a", "report.csv", 0), Some(PathBuf::from("/downloads/report.csv")));
+        assert_eq!(page.events.download("data:text/plain,a", "second.csv", 0), None, "one download at a time");
+        page.events.download_done();
+        assert_eq!(page.events.download("data:text/plain,a", "", 0), Some(PathBuf::from("/downloads/download")));
     }
 }

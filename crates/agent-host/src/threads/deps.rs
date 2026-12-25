@@ -296,8 +296,9 @@ pub async fn send_message(
     sender: Value,
     timezone: Option<String>,
     from_chrome: bool,
+    from_other_device: bool,
 ) -> AgentResult<Value> {
-    let input = crate::delivery::SendMessageInput::from_value(&input);
+    let input = crate::delivery::SendMessageInput { from_other_device, ..crate::delivery::SendMessageInput::from_value(&input) };
     let sender = (!sender.is_null()).then_some(sender);
     crate::delivery::send_message(host, input, sender, timezone, from_chrome).await
 }
@@ -388,12 +389,9 @@ fn origin_link_id(host: &Arc<AgentHost>, delivery_id: &str) -> Option<String> {
     origin.get("linkId").and_then(Value::as_str).map(str::to_string)
 }
 
-/// `this.messaging.inMessagingLane(agentId, threadId)`: false until the lanes install the mailbox probe
-/// (`mailbox.useMessagingLane`, `agent-service.ts` "restore channel links": not the agent's own chat link and a
-/// provider with `concurrentTurns`). The mailbox's default probe says true for every link, so reading the link here
-/// alone would put every linked thread in a lane.
-pub fn in_messaging_lane(_host: &Arc<AgentHost>, _agent_id: &str, _thread_id: &str) -> AgentResult<bool> {
-    Ok(false)
+/// `this.messaging.inMessagingLane(agentId, threadId)`.
+pub fn in_messaging_lane(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) -> AgentResult<bool> {
+    crate::messaging_threads::in_lane(host, agent_id, thread_id)
 }
 
 /// `this.messaging.threadForDelivery(deliveryId)`: the thread of the delivery's messaging link.
@@ -401,6 +399,20 @@ pub fn lane_thread_for_delivery(host: &Arc<AgentHost>, delivery_id: &str) -> Age
     let Some(link_id) = origin_link_id(host, delivery_id) else { return Ok(None) };
     let row = messaging_query(host, "link", vec![Value::from(link_id)])?;
     Ok(row.get("thread_id").and_then(Value::as_str).map(str::to_string))
+}
+
+/// `#deliveryThreadId(deliveryId)`: the channel thread of the delivery's assignment, else its task thread, else its
+/// messaging lane.
+pub fn delivery_thread(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<Option<String>> {
+    if let Some(assignment) = channel_assignment_for_delivery(host, delivery_id)? {
+        let id = |key: &str| assignment[key].as_str().unwrap_or_default();
+        let context = crate::channels::store::store(host).context(id("channelId"), id("agentId"))?;
+        return Ok(Some(context.thread_id));
+    }
+    match super::tasks::thread_for_delivery(host, delivery_id)? {
+        Some(thread) => Ok(Some(thread)),
+        None => lane_thread_for_delivery(host, delivery_id),
+    }
 }
 
 /// `this.messaging.ownsDelivery(deliveryId)`: the delivery came from a messaging app.
@@ -419,9 +431,9 @@ pub fn lane_execution_threads(host: &Arc<AgentHost>) -> AgentResult<Vec<Value>> 
         .collect())
 }
 
-/// `this.messaging.deliverySettled(deliveryId, status)`: not yet (the lanes' turn state and their posts to the
-/// messaging app are not ported); nothing is settled.
-pub fn lane_delivery_settled(_host: &Arc<AgentHost>, _delivery_id: &str, _status: &str) -> AgentResult<()> {
+/// `this.messaging.deliverySettled(deliveryId, status)`.
+pub fn lane_delivery_settled(host: &Arc<AgentHost>, delivery_id: &str, status: &str) -> AgentResult<()> {
+    crate::messaging_threads::settled(host, delivery_id, status, None);
     Ok(())
 }
 
@@ -452,25 +464,24 @@ pub fn has_open_wait(host: &Arc<AgentHost>, agent_id: &str, delivery_ids: &[Stri
 
 // ---- the routines (REV-BD) ----
 
-/// The parts of the `changed` hook of `ChannelService` before its event: `#channelRoutines.reconcile(channelId)` and
-/// `#routineTimer.arm()` (REV-BD's channel routines) and `#returnChannelResults(channelId)` (`ChannelRequestReturns`,
-/// AGENT-TASKS, not ported yet). The channel routines settle their runs and the timer reads its due time again;
-/// `#returnChannelResults` is not ported.
+/// The parts of the `changed` hook of `ChannelService` before its event: `#channelRoutines.reconcile(channelId)`,
+/// `#returnChannelResults(channelId)` and `#routineTimer.arm()`.
 pub fn channel_changed(host: &Arc<AgentHost>, channel_id: &str) {
     crate::channel_routines::reconcile(host, channel_id);
+    crate::channels::returns::reconcile(host, channel_id);
     if let Some(timer) = host.routine_timer() {
         timer.arm();
     }
 }
 
 /// `this.#routines.getRecord(agentId, routineId) !== null`.
-pub fn owns_routine(_host: &Arc<AgentHost>, _agent_id: &str, _routine_id: &str) -> bool {
-    false
+pub fn owns_routine(host: &Arc<AgentHost>, agent_id: &str, routine_id: &str) -> bool {
+    crate::routine_crud::get_record(host, agent_id, routine_id).is_ok_and(|record| record.is_some())
 }
 
 /// `this.#routines.listRecordsFor(agentId).length > 0`.
-pub fn has_routine(_host: &Arc<AgentHost>, _agent_id: &str) -> bool {
-    false
+pub fn has_routine(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+    crate::routine_crud::list_records(host, agent_id).is_ok_and(|records| !records.is_empty())
 }
 
 /// `#forgetExecutionThread(threadId)`.
@@ -522,7 +533,13 @@ pub fn conversation_sender(_host: &Arc<AgentHost>) -> AgentResult<Value> {
 // ---- attention, memory review, browser ----
 
 /// `#attention.expireDetached(agentId, threadId)` (AGENT-ATTN).
-pub fn expire_detached(_host: &Arc<AgentHost>, _agent_id: &str, _thread_id: &str) {}
+pub fn expire_detached(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) {
+    let ended =
+        crate::attention::step(host, |registry, ports| registry.expire_detached(ports, Some(agent_id), Some(thread_id)));
+    if let Err(error) = ended {
+        tracing::warn!(agent_id, thread_id, error = %error.message, "Could not end the questions of a closed thread.");
+    }
+}
 
 /// `#memoryReview.threadClosed(agentId, threadId)`.
 pub async fn memory_thread_closed(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) -> AgentResult<()> {
@@ -537,7 +554,9 @@ pub async fn memory_forget_thread(host: &Arc<AgentHost>, agent_id: &str, thread_
 }
 
 /// `#browser.unshareThread(threadId)`.
-pub fn unshare_browser_thread(_host: &Arc<AgentHost>, _thread_id: &str) {}
+pub fn unshare_browser_thread(host: &Arc<AgentHost>, thread_id: &str) {
+    host.services().browser().unshare_thread(thread_id);
+}
 
 // ---- the host settings (HOSTADMIN) ----
 

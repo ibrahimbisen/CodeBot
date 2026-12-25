@@ -21,6 +21,12 @@ const FALLBACK_CONVERSATION_LIMIT: i64 = 1;
 /// The agents whose conversation and queue `refresh_agent_state` reads at the same time.
 const AGENT_STATE_READS_AT_ONCE: usize = 4;
 const INVALIDATED_CONVERSATION_LIMIT: i64 = 50;
+/// `CONVERSATION_SNAPSHOT_MESSAGE_LIMIT`: a window takes a snapshot with fewer messages as the whole chat, unless it has
+/// `hasOlder`.
+const CONVERSATION_MESSAGE_LIMIT: usize = 100;
+/// A host leaves the oldest messages out of a snapshot above 4 MiB, and the wire event does not say so. A snapshot with
+/// fewer messages than the limit and more text than this can have older ones.
+const LARGE_CONVERSATION_BYTES: usize = 2 * 1024 * 1024;
 /// `AGENT_USAGE_LIMIT_CAPABILITY`.
 const AGENT_USAGE_LIMIT_CAPABILITY: &str = "agent-usage-limit-v1";
 /// `PROVIDER_MODEL_SOURCE_CAPABILITY`.
@@ -63,6 +69,27 @@ pub(crate) struct RefreshState {
 
 fn key(server_id: &str, agent_id: &str) -> String {
     format!("{server_id}\0{agent_id}")
+}
+
+/// The page of a chat as the snapshot of a `conversation` event.
+fn snapshot_of(page: &Value) -> Value {
+    let mut snapshot = page.as_object().cloned().unwrap_or_default();
+    for field in ["pageInfo", "references", "readState"] {
+        snapshot.shift_remove(field);
+    }
+    if page.pointer("/pageInfo/hasOlder").is_some_and(truthy) {
+        snapshot.insert("hasOlder".into(), json!(true));
+    }
+    Value::Object(snapshot)
+}
+
+/// Says in a `conversation` event of a host that the chat can have older messages ([`LARGE_CONVERSATION_BYTES`]).
+fn mark_large_conversation(event: &mut Value) {
+    let Some(snapshot) = event.get_mut("snapshot") else { return };
+    let short = snapshot.get("messages").and_then(Value::as_array).is_some_and(|messages| messages.len() < CONVERSATION_MESSAGE_LIMIT);
+    if short && stringify(snapshot).len() > LARGE_CONVERSATION_BYTES {
+        snapshot["hasOlder"] = json!(true);
+    }
 }
 
 fn color_of<'a>(colors: &'a [(String, Value)], id: &str) -> Option<&'a Value> {
@@ -185,6 +212,7 @@ impl Inner {
                 "agents": event.get("agents").cloned().unwrap_or(Value::Null),
             });
             self.remember_levels(server_id, snapshot);
+            self.publish_attention(server_id);
         }
         if buffered_live {
             self.hub.publish("agent", &json!([server_id, event, true]));
@@ -410,6 +438,7 @@ impl Inner {
     /// `forward(serverId, event, bufferedLive)`.
     pub(crate) async fn forward_agent_event(self: &Arc<Self>, server_id: &str, event: Value, buffered_live: bool) {
         self.advance(server_id);
+        self.attention_event(server_id, &event);
         let kind = text_of(&event, "type");
         if kind == "runtime-snapshot" {
             self.hub.publish("receivedRuntimeSnapshot", &json!([server_id, event.get("snapshot").cloned().unwrap_or(Value::Null)]));
@@ -521,6 +550,9 @@ impl Inner {
                 } else {
                     event.clone()
                 };
+                if kind == "conversation" {
+                    mark_large_conversation(&mut remote);
+                }
                 urls::add_remote_preview_urls(&mut remote, server_id);
                 self.emit_agent(server_id, remote, buffered_live);
             }
@@ -564,11 +596,7 @@ impl Inner {
                 if self.refresh().generations.get(server_id) != Some(&generation) {
                     return;
                 }
-                let mut snapshot = page.as_object().cloned().unwrap_or_default();
-                for field in ["pageInfo", "references", "readState"] {
-                    snapshot.shift_remove(field);
-                }
-                self.emit_agent(server_id, json!({ "type": "conversation", "snapshot": snapshot }), false);
+                self.emit_agent(server_id, json!({ "type": "conversation", "snapshot": snapshot_of(&page) }), false);
                 self.emit_agent(server_id, json!({ "type": "queue-changed", "snapshot": queue }), false);
             }
         }).collect();
@@ -855,6 +883,30 @@ mod tests {
         assert_eq!(inner.files.kept_for_test().len(), 1);
         inner.emit_roster("host-1", vec![agent("a1"), agent("a3")], false);
         assert!(inner.files.kept_for_test().is_empty());
+    }
+
+    #[test]
+    fn a_short_snapshot_of_a_host_says_that_the_chat_has_older_messages() {
+        let snapshot = json!({ "agentId": "a", "threadId": "t", "revision": 3, "messages": [{ "id": "last", "text": "x" }] });
+        let page = |has_older: bool| {
+            let mut page = snapshot.clone();
+            page["references"] = json!({});
+            page["readState"] = json!({ "unreadCount": 0 });
+            page["pageInfo"] = json!({ "hasOlder": has_older, "olderCursor": null });
+            page
+        };
+        assert_eq!(snapshot_of(&page(false)), snapshot);
+        assert_eq!(snapshot_of(&page(true))["hasOlder"], true);
+
+        let marked = |count: usize, size: usize| {
+            let messages: Vec<Value> = (0..count).map(|id| json!({ "id": id, "text": "x".repeat(size) })).collect();
+            let mut event = json!({ "type": "conversation", "snapshot": { "agentId": "a", "messages": messages } });
+            mark_large_conversation(&mut event);
+            event["snapshot"].get("hasOlder").is_some()
+        };
+        assert!(marked(40, 100_000));
+        assert!(!marked(40, 1_000), "a short chat is whole");
+        assert!(!marked(100, 100_000), "a window knows the limit of the messages");
     }
 
     #[test]

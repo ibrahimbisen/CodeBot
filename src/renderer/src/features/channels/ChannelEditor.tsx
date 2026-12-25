@@ -54,6 +54,11 @@ import { GroupPeopleBlock } from "./GroupPeopleBlock";
 import { ClickToEdit, GroupHeading, QuickAction } from "./GroupSettingsParts";
 import { createGroupChatView } from "./group-chat-view";
 
+const AGENTS_ANSWER_LABELS = {
+  auto: "channel.settings.agentsAnswer.auto",
+  mention: "channel.settings.agentsAnswer.mention",
+} as const satisfies Record<ChannelAgentsAnswer, string>;
+
 interface ChannelEditorProps {
   memoryCount: number;
   routineCount: number;
@@ -704,16 +709,14 @@ export function ChannelEditor(props: ChannelEditorProps) {
               }}
               disabled={channel()?.archived === true}
               itemComponent={(selectProps) => (
-                <SelectItem item={selectProps.item}>
-                  {t(`channel.settings.agentsAnswer.${selectProps.item.rawValue}`)}
-                </SelectItem>
+                <SelectItem item={selectProps.item}>{t(AGENTS_ANSWER_LABELS[selectProps.item.rawValue])}</SelectItem>
               )}
             >
               <SelectTrigger aria-label={t("channel.settings.agentsAnswer")} class="gs-browser-select">
                 <SelectValue<ChannelAgentsAnswer>>
                   {(state) => {
                     const value = state.selectedOption();
-                    return value && t(`channel.settings.agentsAnswer.${value}`);
+                    return value && t(AGENTS_ANSWER_LABELS[value]);
                   }}
                 </SelectValue>
               </SelectTrigger>

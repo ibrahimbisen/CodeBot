@@ -18,6 +18,7 @@ use codebot_host::api_routes::{RouteServices, ServiceFailure};
 use std::collections::HashSet;
 use codebot_host::ports::BoxFuture;
 use codebot_host::api_routes::push::{PushViewer, TeamLiveActivity, TeamPush};
+use codebot_team::store::MemberSummary;
 use codebot_agent_host::live_activity::{LiveActivityPorts, LiveActivityPush, LiveActivityShowsOf, LiveViewer};
 use codebot_agent_host::push_notifications::{DESKTOP_USE_MS, GuestChat, GuestDoor, Later, PushNotifications, PushPorts, Sent, Viewer};
 use codebot_agent_host::reply_notifications::content::Levels;
@@ -59,9 +60,12 @@ pub fn install(
     );
     routes.set_project_sharing(Arc::clone(&sharing));
     let access_end = connect_access_end(&crate::channels::agent::host(context), &service_for_end, &sharing, admin.access());
+    let access_changed = routes.access_notifier();
+    admin.access().subscribe(Box::new(move |_, _| access_changed()));
     routes.set_agents(Arc::new(super::team_routes::AppAgents {
         services: context.services.clone(),
         access,
+        admin: Some(admin),
         store: store.clone(),
         sharing: Some(Arc::clone(&sharing)),
         host: crate::channels::agent::host(context),
@@ -151,6 +155,10 @@ pub fn install(
     }));
     routes.set_host_sign_ins(Arc::new(HostSignIns(context.services.clone())));
     routes.set_provider_accounts(Arc::new(HostProviderAccounts(context.services.clone(), crate::channels::agent::host(context))));
+    routes.live_voice().set_app(Arc::new(LiveVoice(context.services.clone(), crate::channels::agent::host(context))));
+    routes.set_agent_import(Arc::new(super::member_calls::MemberImport(crate::channels::agent_import::shared(context))));
+    let transfer = crate::channels::instance_transfer::shared(context);
+    routes.set_instance_transfer(Arc::new(super::member_calls::MemberTransfer(transfer)));
     routes.sign_in_relay().set_replay(Arc::new(RelayReplay));
     let relay = Arc::clone(routes.sign_in_relay());
     context.on_shutdown(RELAY_TEARDOWN_ORDER, "The sign-in relay", move || async move { relay.close() });
@@ -161,6 +169,7 @@ pub fn install(
     let agents = super::team_routes::AppAgents {
         services: context.services.clone(),
         access: Arc::clone(crate::channels::host_admin::host_admin(context).access()),
+        admin: None,
         store: store.clone(),
         sharing: Some(Arc::clone(&sharing)),
         host: crate::channels::agent::host(context),
@@ -239,7 +248,7 @@ pub fn app_agents(
     sharing: Arc<codebot_host::api_routes::project_sharing::ProjectSharing>,
     host: Arc<codebot_agent_host::AgentHost>,
 ) -> Arc<dyn codebot_host::api_routes::agent_view::TeamAgents> {
-    Arc::new(super::team_routes::AppAgents { services, access, store, sharing: Some(sharing), host })
+    Arc::new(super::team_routes::AppAgents { services, access, admin: None, store, sharing: Some(sharing), host })
 }
 
 /// The audit entries of the people of a group chat (`chat-person-added`, `chat-person-removed`): the agent host gives the
@@ -421,7 +430,7 @@ impl PushPorts for AppPushPorts {
                 return false;
             }
             let Some(pipeline) = self.pipeline.get().cloned() else { return false };
-            let idle = tokio::task::spawn_blocking(codebot_os::idle::idle_seconds).await;
+            let idle = tokio::task::spawn_blocking(codebot_os::idle::presence_seconds).await;
             match idle {
                 Ok(Ok(seconds)) if seconds.saturating_mul(1_000) < DESKTOP_USE_MS => {}
                 _ => return false,
@@ -446,7 +455,7 @@ impl PushPorts for AppPushPorts {
                 return false;
             }
             let Some(pipeline) = self.pipeline.get().cloned() else { return false };
-            let idle = tokio::task::spawn_blocking(codebot_os::idle::idle_seconds).await;
+            let idle = tokio::task::spawn_blocking(codebot_os::idle::presence_seconds).await;
             match idle {
                 Ok(Ok(seconds)) if seconds.saturating_mul(1_000) < DESKTOP_USE_MS => {}
                 _ => return false,
@@ -767,8 +776,23 @@ impl TeamAppCalls for AppCalls {
     fn has(&self, channel: &str) -> bool {
         // The sharing channels are Team API only: they have no renderer channel.
         matches!(channel, "projects:get-sharing" | "projects:set-sharing" | "projects:list-share-chats" | "projects:leave")
+            || codebot_messaging_app::FOR_ANOTHER_COMPUTER.contains(&channel)
+            || codebot_connectors::FOR_ANOTHER_COMPUTER.contains(&channel)
             // The explorer's channels have no group module (`routes_remote`).
             || crate::channels::renderer_may_call(channel) || codebot_workspace::handlers::SCOPED_EXPLORER.contains(&channel)
+    }
+
+    fn call_for<'a>(
+        &'a self,
+        member: &'a MemberSummary,
+        channel: &'a str,
+        payload: Value,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(super::member_calls::call(&self.context, member, channel, payload))
+    }
+
+    fn has_for_member(&self, channel: &str) -> bool {
+        super::member_calls::has(channel)
     }
 
     fn workspace_file<'a>(
@@ -784,11 +808,15 @@ impl TeamAppCalls for AppCalls {
                 if error.message == not_file { ServiceFailure::Conflict(error.message) } else { ServiceFailure::Failed(error.message) }
             })?;
             let agents_folder = agents.shared_root().await.ok().and_then(|root| root.parent().map(std::path::Path::to_path_buf));
+            // An agent in a project keeps its private folder: its skills and its older files.
+            let private = crate::channels::agent::host(&self.context).store().ok().and_then(|store| store.get(agent_id));
+            let private = private.and_then(|agent| agent.get("workspacePath").and_then(Value::as_str).map(str::to_owned));
             let (user_data, agent_id) = (self.context.user_data.clone(), agent_id.to_owned());
             tokio::task::spawn_blocking(move || {
                 let mut folders =
                     crate::app_config::load_agent_folders(&user_data.join("codebot.db")).map_err(|error| error.to_string())?;
-                let folders = folders.remove(&agent_id).unwrap_or_default();
+                let mut folders = folders.remove(&agent_id).unwrap_or_default();
+                folders.extend(private);
                 let path = file["path"].as_str().unwrap_or_default();
                 super::workspace_file::readable_file(&folders, &user_data, agents_folder.as_deref(), path)
                     .map_err(|error| codebot_bridge::protocol::RpcError::from(error).message)
@@ -796,6 +824,20 @@ impl TeamAppCalls for AppCalls {
             .await
             .map_err(|error| ServiceFailure::Failed(error.to_string()))?
             .map_err(ServiceFailure::Failed)
+        })
+    }
+
+    fn shared_file<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<std::path::PathBuf, ServiceFailure>> {
+        Box::pin(async move {
+            let not_files = ["error.backend.sharedPathIsFolder", "error.backend.sharedPathNotFile"];
+            let file = self.context.services.agents().resolve_shared_file(path, false, false).await.map_err(|error| {
+                if not_files.iter().any(|key| error.message == codebot_host::texts::text(key)) {
+                    ServiceFailure::Conflict(error.message)
+                } else {
+                    ServiceFailure::Failed(error.message)
+                }
+            })?;
+            Ok(std::path::PathBuf::from(file["path"].as_str().unwrap_or_default()))
         })
     }
 
@@ -1065,6 +1107,7 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
             let sender = caller.sender.clone();
             let owner = caller.owner();
             let from_chrome = caller.from_chrome;
+            let from_other_device = caller.other_device;
             let privileged = caller.privileged();
             fn input<T>(result: codebot_agent_host::error::AgentResult<T>) -> Result<T, ServiceFailure> {
                 result.map_err(|error| ServiceFailure::Input(error.message))
@@ -1076,7 +1119,7 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         .as_object_mut()
                         .and_then(|fields| fields.remove("timezone"))
                         .and_then(|value| value.as_str().map(str::to_string));
-                    let parsed = input(delivery::parse_send_message(&payload))?;
+                    let parsed = delivery::SendMessageInput { from_other_device, ..input(delivery::parse_send_message(&payload))? };
                     self.host
                         .run(move |host| async move {
                             codebot_agent_host::startup::ready(&host).await;
@@ -1158,6 +1201,51 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         })
                         .await
                 }
+                "agent:delete-conversation-message" => {
+                    use codebot_agent_host::reads::message_deletion;
+                    let parsed = input(message_deletion::parse(&payload))?;
+                    let delete_any = payload["deleteAny"] == Value::Bool(true);
+                    self.host
+                        .run(move |host| async move {
+                            let access = message_deletion::Access { member_id: Some(&member_id), delete_any };
+                            message_deletion::delete_conversation_message(&host, &parsed, access)
+                                .await
+                                .map(|()| Value::Null)
+                                .map_err(message_deletion::Failure::into_error)
+                        })
+                        .await
+                }
+                "agent:read-chat-rewind" | "agent:rewind-chat" | "agent:undo-chat-rewind" => {
+                    use codebot_agent_host::{reads::message_deletion::Access, rewind};
+                    let delete_any = payload["rewindAny"] == Value::Bool(true);
+                    match channel {
+                        "agent:read-chat-rewind" => {
+                            let parsed = input(rewind::parse_read(&payload))?;
+                            self.host
+                                .run(move |host| async move {
+                                    rewind::read(&host, &parsed, Access { member_id: Some(&member_id), delete_any }).await
+                                })
+                                .await
+                        }
+                        "agent:rewind-chat" => {
+                            let parsed = input(rewind::parse_rewind(&payload))?;
+                            self.host
+                                .run(move |host| async move {
+                                    rewind::rewind(&host, &parsed, Access { member_id: Some(&member_id), delete_any }).await
+                                })
+                                .await
+                        }
+                        _ => {
+                            let parsed = input(rewind::parse_undo(&payload))?;
+                            self.host
+                                .run(move |host| async move {
+                                    let access = Access { member_id: Some(&member_id), delete_any };
+                                    rewind::undo(&host, &parsed, access).await.map(|()| Value::Null)
+                                })
+                                .await
+                        }
+                    }
+                }
                 "agent:respond-to-prompt" => {
                     let parsed = input(attention::parse_prompt_response(&payload))?;
                     self.host
@@ -1171,6 +1259,14 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                     self.host
                         .run(move |host| async move {
                             attention::respond_to_approval_as(&host, &parsed, owner).map(|()| Value::Null)
+                        })
+                        .await
+                }
+                "agent:respond-to-browser-takeover" => {
+                    let parsed = input(attention::parse_browser_takeover_response(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            attention::respond_to_browser_takeover(&host, &parsed, true).map(|()| Value::Null)
                         })
                         .await
                 }
@@ -1190,7 +1286,7 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                 }
                 "agent:tasks:start" => {
                     use codebot_agent_host::threads::{inputs, service};
-                    let parsed = input(inputs::start(&payload))?;
+                    let parsed = service::StartTaskInput { from_other_device, ..input(inputs::start(&payload))? };
                     self.host
                         .run(move |host| async move {
                             service::start_task(&host, parsed, sender.unwrap_or(Value::Null), None, from_chrome).await
@@ -1213,6 +1309,25 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                     self.host
                         .run(move |host| async move {
                             service::mark_task_read(&host, &task.agent_id, &task.task_id, &through, &member_id, &exclusions)
+                        })
+                        .await
+                }
+                "agent:checker:start" => {
+                    use codebot_agent_host::checkers;
+                    let parsed = input(checkers::parse_start(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            codebot_agent_host::startup::ready(&host).await;
+                            checkers::start(&host, parsed, sender, codebot_workflows::timer::system_clock())
+                        })
+                        .await
+                }
+                "agent:checker:control" => {
+                    use codebot_agent_host::checkers;
+                    let parsed = input(checkers::parse_control(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            Ok(checkers::control(&host, &parsed, sender, codebot_workflows::timer::system_clock()))
                         })
                         .await
                 }
@@ -1289,9 +1404,10 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                 "delete-message" => {
                     let channel_id = payload["channelId"].as_str().unwrap_or_default().to_string();
                     let message_id = payload["messageId"].as_str().unwrap_or_default().to_string();
+                    let delete_any = payload["deleteAny"] == Value::Bool(true);
                     self.host
                         .run(move |host| async move {
-                            codebot_agent_host::channels::commands::delete_message(&host, &channel_id, &message_id, Some(member_id), false).await.map(|()| Value::Null)
+                            codebot_agent_host::channels::commands::delete_message(&host, &channel_id, &message_id, Some(member_id), delete_any).await.map(|()| Value::Null)
                         })
                         .await
                 }
@@ -1372,6 +1488,12 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                 "visiting" => {
                     let (channel_id, action) = codebot_agent_host::channels::visiting::parse(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
                     Ok(codebot_agent_host::channels::visiting::act(&self.host, person, &channel_id, action).await)
+                }
+                "visiting-picture" => {
+                    let agent_id = payload["agentId"].as_str().unwrap_or_default().to_string();
+                    let channel_id = payload["channelId"].as_str().map(str::to_string);
+                    let file = codebot_agent_host::channels::visiting::picture(&self.host, &person, &agent_id, channel_id.as_deref()).await;
+                    Ok(Ok(file.unwrap_or(Value::Null)))
                 }
                 "server-guests" => Ok(codebot_agent_host::channels::guests::server_guests(&self.host, &[member_id]).await),
                 "guest-ids" => {
@@ -2309,11 +2431,25 @@ impl codebot_host::api_routes::provider_accounts::TeamProviderAccounts for HostP
         Box::pin(async move { services.agents().update_agent(input, None, false).await.map(drop).map_err(account_failure) })
     }
 
-    fn set_pool(&self, provider: &str, enabled: bool, left_out: Vec<String>) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+    fn set_pool(
+        &self,
+        provider: &str,
+        enabled: bool,
+        left_out: Vec<String>,
+        order: Option<Vec<String>>,
+    ) -> BoxFuture<'static, Result<(), ServiceFailure>> {
         let services = self.0.clone();
         let provider = provider.to_owned();
         Box::pin(async move {
-            services.agents().set_provider_account_pool(&provider, enabled, left_out).await.map(drop).map_err(account_failure)
+            services.agents().set_provider_account_pool(&provider, enabled, left_out, order).await.map(drop).map_err(account_failure)
+        })
+    }
+
+    fn use_account(&self, provider: &str, account_id: &str, accept_cost: bool) -> BoxFuture<'static, Result<(), ServiceFailure>> {
+        let services = self.0.clone();
+        let (provider, account_id) = (provider.to_owned(), account_id.to_owned());
+        Box::pin(async move {
+            services.agents().use_provider_account(&provider, &account_id, accept_cost).await.map(drop).map_err(account_failure)
         })
     }
 
@@ -2369,6 +2505,31 @@ impl codebot_host::api_routes::provider_accounts::TeamProviderAccounts for HostP
         let services = self.0.clone();
         let account_id = account_id.map(str::to_owned);
         Box::pin(async move { services.agents().set_live_voice_account(account_id.as_deref()).await.map(drop).map_err(account_failure) })
+    }
+}
+
+/// The voice calls of the agent service, for the members of this server.
+struct LiveVoice(AppServices, Arc<codebot_agent_host::host::AgentHost>);
+
+impl codebot_host::api_routes::live_voice::TeamLiveVoice for LiveVoice {
+    fn ready(&self) -> bool {
+        codebot_agent_host::live_voice::service(&self.1).is_some_and(|service| service.ready())
+    }
+
+    fn start(&self, input: Value, voice: Option<String>, owner: Value) -> BoxFuture<'static, Result<Value, String>> {
+        let services = self.0.clone();
+        Box::pin(async move {
+            services.agents().start_live_voice(input, voice.as_deref(), owner).await.map_err(|error| error.message)
+        })
+    }
+
+    fn stop(&self, call: String, member_id: String) -> BoxFuture<'static, ()> {
+        let services = self.0.clone();
+        Box::pin(async move {
+            if let Err(error) = services.agents().stop_live_voice(&call, Some(&member_id)).await {
+                tracing::warn!(error = %error.message, "A voice call from another computer could not be stopped");
+            }
+        })
     }
 }
 

@@ -403,7 +403,10 @@ mod tests {
         assert!(text.ends_with(".tmp'"), "{text}");
         assert_eq!(io_failure(error).reference.as_deref(), Some("errno/ENOENT"));
         let read = read_text(folder.path()).unwrap_err();
+        #[cfg(unix)]
         assert_eq!(read.to_string(), "EISDIR: illegal operation on a directory, read");
+        #[cfg(windows)]
+        assert!(read.to_string().starts_with("EACCES"), "{read}");
     }
 
     #[test]
@@ -451,7 +454,10 @@ mod tests {
         std::fs::write(&path, "{\"version\":1}").unwrap();
         assert_eq!(read_preference(&path, |v| Some(v.clone())).unwrap(), Some(json!({ "version": 1 })));
         let error = read_preference(folder.path(), |v| Some(v.clone())).unwrap_err();
+        #[cfg(unix)]
         assert_eq!(error.message, "EISDIR: illegal operation on a directory, read");
+        #[cfg(windows)]
+        assert!(error.message.starts_with("EACCES"), "{}", error.message);
     }
 
     #[test]

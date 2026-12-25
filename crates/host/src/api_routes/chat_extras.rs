@@ -34,6 +34,8 @@ pub const SIDE_QUESTION: &str = "side-question-v1";
 pub const SIDE_QUESTION_THREADS: &str = "side-question-threads-v1";
 pub const TURN_STEP_DETAILS: &str = "turn-step-details-v1";
 pub const BACKGROUND_PROCESSES: &str = "background-processes-v1";
+pub const AGENT_CHECKER: &str = "agent-checker-v1";
+pub const CHAT_REWIND: &str = "chat-rewind-v1";
 
 /// `AGENT_WELCOME_CAPABILITY`: `POST /v1/agents` keeps the first message of a new agent out of the chat.
 const AGENT_WELCOME: &str = "agent-welcome-v1";
@@ -52,6 +54,8 @@ pub const AGENT_CAPABILITIES: &[&str] = &[
     AGENT_WAITS,
     SIDE_QUESTION,
     SIDE_QUESTION_THREADS,
+    AGENT_CHECKER,
+    CHAT_REWIND,
 ];
 
 /// `AGENT_WAITS_REQUEST_TEXT_LIMIT`.
@@ -97,6 +101,12 @@ fn unsupported(path: &str) -> Option<(&'static str, &'static str)> {
         "/v1/hidden-agents" | "/v1/hidden-agents/set" => (AGENT_HIDDEN, "error.team.agentHideUnsupported"),
         "/v1/agent-waits/list" | "/v1/agent-waits/cancel" => (AGENT_WAITS, "error.team.agentWaitsUnsupported"),
         "/v1/side-questions/ask" => (SIDE_QUESTION, "error.team.sideQuestionUnsupported"),
+        "/v1/chat-rewind/read" | "/v1/chat-rewind/run" | "/v1/chat-rewind/undo" => {
+            (CHAT_REWIND, "error.team.chatRewindUnsupported")
+        }
+        "/v1/agent-checkers/list" | "/v1/agent-checkers/start" | "/v1/agent-checkers/control" => {
+            (AGENT_CHECKER, "error.team.checkerUnsupported")
+        }
         "/v1/agents/turn-step-details" => (TURN_STEP_DETAILS, "error.project.replyUnsupported"),
         "/v1/admin/background-processes/list" | "/v1/admin/background-processes/stop" => {
             (BACKGROUND_PROCESSES, "error.team.backgroundProcessesUnsupported")
@@ -129,6 +139,34 @@ fn cut(value: &mut Value, field: &str, limit: usize) {
     if let Some(text) = value.get(field).and_then(Value::as_str) {
         let short = super::js_slice(text, limit);
         value[field] = Value::String(short);
+    }
+}
+
+/// The refusals of a message deletion keep their status (`runMessageDelete`).
+fn delete_refusal(failure: ServiceFailure) -> HttpError {
+    let message = match &failure {
+        ServiceFailure::Failed(message) | ServiceFailure::Input(message) | ServiceFailure::Conflict(message) => message,
+    };
+    let refusals = [("error.backend.messageDeleteForbidden", 403), ("error.backend.messageDeleteNotFound", 404), ("error.backend.messageDeleteBusy", 409)];
+    match refusals.iter().find(|(key, _)| *message == text(key)) {
+        Some((_, status)) => HttpError::new(*status, message.clone()),
+        None => http(failure),
+    }
+}
+
+fn rewind_refusal(failure: ServiceFailure) -> HttpError {
+    let message = match &failure {
+        ServiceFailure::Failed(message) | ServiceFailure::Input(message) | ServiceFailure::Conflict(message) => message,
+    };
+    let refusals = [
+        ("error.backend.chatRewindForbidden", 403),
+        ("error.backend.chatRewindNotFound", 404),
+        ("error.backend.chatRewindBusy", 409),
+        ("error.backend.chatRewindUndoEnded", 409),
+    ];
+    match refusals.iter().find(|(key, _)| *message == text(key)) {
+        Some((_, status)) => HttpError::new(*status, message.clone()),
+        None => http(failure),
     }
 }
 
@@ -182,14 +220,30 @@ pub async fn route_chat_extras(
             done()
         }
         "/v1/messages/delete" | "/v1/messages/delete-task" => {
-            let agent_id = agent_of(&body, view, "manage")?;
+            // A member deletes their own messages; a member who manages the agent deletes every message.
+            let agent_id = agent_of(&body, view, "chat")?;
             let message_id = string_field(&body, "messageId", false, 128)?;
-            let mut input = json!({ "agentId": agent_id, "messageId": message_id });
+            let delete_any = view.require_level(&agent_id, "manage").is_ok();
+            let mut input = json!({ "agentId": agent_id, "messageId": message_id, "deleteAny": delete_any });
             if path == "/v1/messages/delete-task" {
                 input["taskId"] = json!(string_field(&body, "taskId", false, 128)?);
             }
-            call("agent:delete-conversation-message", input).await?;
+            agents.call_as("agent:delete-conversation-message", input, &caller).await.map_err(delete_refusal)?;
             done()
+        }
+        "/v1/chat-rewind/read" | "/v1/chat-rewind/run" | "/v1/chat-rewind/undo" => {
+            let agent_id = agent_of(&body, view, "chat")?;
+            let mut input = json!({ "agentId": agent_id, "rewindAny": view.require_level(&agent_id, "manage").is_ok() });
+            let (channel, field) = match path {
+                "/v1/chat-rewind/read" => ("agent:read-chat-rewind", "messageId"),
+                "/v1/chat-rewind/run" => ("agent:rewind-chat", "messageId"),
+                _ => ("agent:undo-chat-rewind", "rewindId"),
+            };
+            if path != "/v1/chat-rewind/read" || body.contains_key(field) {
+                input[field] = json!(string_field(&body, field, false, 128)?);
+            }
+            let answer = agents.call_as(channel, input, &caller).await.map_err(rewind_refusal)?;
+            if path == "/v1/chat-rewind/undo" { done() } else { Ok(Some(RouteAnswer::Json(200, answer))) }
         }
         "/v1/channels/context/clear" | "/v1/channels/context/compact" | "/v1/channels/history/delete"
         | "/v1/channels/messages/delete" => {
@@ -210,10 +264,10 @@ pub async fn route_chat_extras(
                     call("agent:channels:delete-history", json!(channel_id)).await?;
                 }
                 _ => {
-                    require_admin(request)?;
+                    // A person deletes their own messages; the owner and the admins delete every message.
                     let message_id = string_field(&body, "messageId", false, 128)?;
-                    call("agent:channels:delete-message", json!({ "channelId": channel_id, "messageId": message_id }))
-                        .await?;
+                    let input = json!({ "channelId": channel_id, "messageId": message_id, "deleteAny": admin });
+                    agents.channels("delete-message", input, &caller).await.map_err(delete_refusal)?;
                 }
             }
             done()
@@ -306,6 +360,18 @@ pub async fn route_chat_extras(
                     other => http(other),
                 })?;
             done()
+        }
+        "/v1/agent-checkers/list" | "/v1/agent-checkers/start" | "/v1/agent-checkers/control" => {
+            let agent_id = agent_of(&body, view, "chat")?;
+            let mut input = body.clone();
+            input.insert("agentId".into(), json!(agent_id));
+            let channel = match path {
+                "/v1/agent-checkers/list" => "agent:checker:list",
+                "/v1/agent-checkers/start" => "agent:checker:start",
+                _ => "agent:checker:control",
+            };
+            let answer = agents.call_as(channel, Value::Object(input), &caller).await.map_err(http)?;
+            Ok(Some(RouteAnswer::Json(200, answer)))
         }
         "/v1/side-questions/ask" => {
             let agent_id = agent_of(&body, view, "chat")?;

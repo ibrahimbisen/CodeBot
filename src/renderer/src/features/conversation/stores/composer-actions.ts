@@ -16,6 +16,7 @@ import {
 import { TEAM_MESSAGE_CLIENT_ID_CAPABILITY } from "@codebot/contracts/team-protocol/current";
 import { isQueueEditRejected, TEAM_QUEUE_EDIT_CAPABILITY } from "@codebot/contracts/team-protocol/queue-edit-v1";
 import type { QuestionPromptComposerAnswer } from "@codebot/ui/components/QuestionPromptBubble";
+import type { AgentMessage } from "@codebot/ui/data";
 import { registerThumbnails, thumbnailOf } from "@codebot/ui/features/conversation/attachment-thumbnails";
 import {
   type ComposerPasteResult,
@@ -28,7 +29,12 @@ import { playActionSound } from "../../../action-sounds";
 import { claimDictatedSend, forgetDictatedMessage } from "../../speech/speech-replies";
 import { rememberAttachmentKinds } from "../attachment-analytics";
 import { chatModelConfirm } from "../chat-model-confirm";
-import { localImagePreviews, type PastedComposerCopy, rememberComposerFile } from "../composer-clipboard";
+import {
+  attachmentFile,
+  localImagePreviews,
+  type PastedComposerCopy,
+  rememberComposerFile,
+} from "../composer-clipboard";
 import {
   copyComposerDraft,
   draftAfterEndedEdit,
@@ -302,7 +308,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     text?: string,
   ): Promise<ComposerPasteResult | undefined> {
     const target = deps.currentTarget();
-    if (!target || deps.submitting()) return;
+    if (!target) return;
     const before = deps.currentDraft().text;
     const key = composerDraftKey(target);
     const insert = (text: string, chips = false): ComposerPasteResult | undefined => {
@@ -326,6 +332,11 @@ export function createComposerActions(deps: ComposerActionsDeps) {
         deps.setDrafts((drafts) => ({ ...drafts, [key]: { ...(drafts[key] ?? EMPTY_DRAFT), text: result.value } }));
       return result;
     };
+    if (deps.submitting()) {
+      const inserted = fallback();
+      if (!inserted) deps.setConversationError(target, t("composer.error.pasteWhileSending"));
+      return inserted;
+    }
     const requestId = crypto.randomUUID();
     const runtime = conversationRuntime(deps.props);
     deps.attachmentImports.set(requestId, target);
@@ -1013,6 +1024,125 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     return true;
   }
 
+  async function sendMessageAgain(
+    message: Pick<AgentMessage, "body" | "attachments" | "replyToMessageId">,
+  ): Promise<boolean> {
+    const target = deps.currentTarget();
+    if (!target || deps.submitting() || !deps.agentReady()) return false;
+    const confirmModel = chatModelConfirm(deps.props, target, message.body);
+    if (confirmModel && !((await confirmModel()) && targetShown(target))) return false;
+    const copy = await copyMessage(message, target, true);
+    if (copy.missing.length > 0) {
+      deps.setConversationError(target, t("composer.error.retryFilesGone", { names: copy.missing.join(", ") }));
+      return false;
+    }
+    if (copy.error !== undefined) {
+      deps.setConversationError(target, copy.error);
+      return false;
+    }
+    queueSend(
+      target,
+      { text: copy.text, attachments: copy.attachments, replyToMessageId: message.replyToMessageId ?? null },
+      copy.text,
+    );
+    return true;
+  }
+
+  interface MessageCopy {
+    text: string;
+    attachments: DraftAttachment[];
+    missing: string[];
+    error?: string;
+  }
+
+  function discardCopy(copy: MessageCopy, target: ConversationTarget): void {
+    for (const item of copy.attachments)
+      void conversationRuntime(deps.props).agent.discardDraftAttachment(item.id, target.serverId);
+  }
+
+  async function copyMessage(
+    message: Pick<AgentMessage, "body" | "attachments">,
+    target: ConversationTarget,
+    needsAll: boolean,
+  ): Promise<MessageCopy> {
+    const originals = message.attachments ?? [];
+    if (originals.length === 0) return { text: message.body, attachments: [], missing: [] };
+    const runtime = conversationRuntime(deps.props);
+    const reads = await Promise.allSettled(originals.map((item) => attachmentFile(item, runtime.previewAttachment)));
+    const readable = originals.filter((_, index) => reads[index]?.status === "fulfilled");
+    const missing = originals.filter((_, index) => reads[index]?.status === "rejected").map((item) => item.name);
+    if (needsAll && missing.length > 0) return { text: message.body, attachments: [], missing };
+    let attachments: DraftAttachment[] = [];
+    let error: string | undefined;
+    try {
+      if (readable.length > 0)
+        attachments = await importPastedFiles(
+          reads.flatMap((read) => (read.status === "fulfilled" ? [read.value] : [])),
+          () => 0,
+          (data) => runtime.agent.importAttachmentData(data, target.serverId),
+        );
+      if (attachments.length !== readable.length) throw new Error(t("composer.error.attachFailed"));
+    } catch (failure) {
+      discardCopy({ text: "", attachments, missing }, target);
+      attachments = [];
+      error = errorMessage(failure, t("composer.error.attachFailed"));
+    }
+    const replacements = new Map(readable.map((item, index) => [item.id, attachments[index]]));
+    const text = rewriteAttachmentReferences(message.body, (reference) => {
+      const attachment = replacements.get(reference.attachmentId);
+      return attachment ? { attachmentId: attachment.id, name: attachment.name } : null;
+    });
+    return error === undefined ? { text, attachments, missing } : { text, attachments, missing, error };
+  }
+
+  const rewindDrafts = new Map<string, { filled: ComposerDraft; earlier: ComposerDraft }>();
+
+  async function prepareRewindDraft(
+    message: Pick<AgentMessage, "body" | "attachments" | "replyToMessageId">,
+  ): Promise<{ apply: () => void; discard: () => void }> {
+    const target = deps.currentTarget();
+    if (!target) return { apply: () => undefined, discard: () => undefined };
+    if (deps.currentEditingDeliveryId()) await cancelQueuedMessageEdit();
+    const copy = await copyMessage(message, target, false);
+    return {
+      discard: () => discardCopy(copy, target),
+      apply: () => {
+        const key = composerDraftKey(target);
+        const earlier = copyComposerDraft(deps.drafts()[key] ?? EMPTY_DRAFT);
+        const room = Math.max(0, INPUT_LIMITS.attachments - earlier.attachments.length);
+        discardCopy({ ...copy, attachments: copy.attachments.slice(room) }, target);
+        const filled: ComposerDraft = {
+          ...earlier,
+          text: [copy.text, earlier.text].filter((text) => text.trim()).join("\n\n"),
+          attachments: [...copy.attachments.slice(0, room), ...earlier.attachments],
+          replyToMessageId: earlier.replyToMessageId ?? message.replyToMessageId ?? null,
+        };
+        rewindDrafts.set(key, { filled: copyComposerDraft(filled), earlier });
+        deps.setDrafts((drafts) => ({ ...drafts, [key]: filled }));
+        const lost = [...copy.missing, ...copy.attachments.slice(room).map((item) => item.name)];
+        if (copy.error !== undefined) deps.setConversationError(target, copy.error);
+        else if (lost.length > 0)
+          deps.setConversationError(target, t("composer.error.rewindFilesGone", { names: lost.join(", ") }));
+        deps.setComposerFocusRequest((value) => value + 1);
+      },
+    };
+  }
+
+  function takeBackRewindDraft(): void {
+    const target = deps.currentTarget();
+    if (!target) return;
+    const key = composerDraftKey(target);
+    const kept = rewindDrafts.get(key);
+    rewindDrafts.delete(key);
+    const shown = deps.drafts()[key] ?? EMPTY_DRAFT;
+    const ids = (draft: ComposerDraft) => draft.attachments.map((item) => item.id).join(" ");
+    if (!kept || shown.text !== kept.filled.text || ids(shown) !== ids(kept.filled)) return;
+    const earlierIds = new Set(kept.earlier.attachments.map((item) => item.id));
+    const added = shown.attachments.filter((item) => !earlierIds.has(item.id));
+    deps.setDrafts((drafts) => ({ ...drafts, [key]: kept.earlier }));
+    discardCopy({ text: "", attachments: added, missing: [] }, target);
+  }
+
   async function sendCardReplyNow(body: string, target = deps.currentTarget()): Promise<boolean> {
     if (!target || !targetShown(target) || sendWaits(target)) return false;
     return sendCardMessage(body, target);
@@ -1052,6 +1182,9 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     composerAnswersPrompt,
     sendSelectionInstruction,
     sendCardMessage,
+    sendMessageAgain,
+    prepareRewindDraft,
+    takeBackRewindDraft,
     sendCardReplyNow,
     sendCardFile,
     retryPendingSend,

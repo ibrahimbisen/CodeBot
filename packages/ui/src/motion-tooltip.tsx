@@ -14,18 +14,29 @@ export interface MotionTooltipProps {
   openDelay?: number;
   closeDelay?: number;
   suppressed?: boolean;
+  openOnPress?: boolean | undefined;
   children: JSX.Element;
+}
+
+function focusFirstControl(card: HTMLElement | undefined): void {
+  window.requestAnimationFrame(() =>
+    card?.querySelector<HTMLElement>("button:not(:disabled), a[href]")?.focus({ preventScroll: false }),
+  );
 }
 
 function MotionTooltipContent(props: {
   place: () => MotionPlace | undefined;
   class: string | undefined;
+  onElement: (element: HTMLElement) => void;
   children: JSX.Element;
 }) {
   const motion = useMenuMotion(props.place);
   return (
     <Tooltip.Content
-      ref={motion}
+      ref={(element: HTMLElement) => {
+        motion(element);
+        props.onElement(element);
+      }}
       class={props.class ? `ui-motion-tooltip ${props.class}` : "ui-motion-tooltip ui-motion-tooltip-label"}
     >
       {props.class ? props.children : <span>{props.children}</span>}
@@ -42,6 +53,7 @@ export function MotionTooltip(props: MotionTooltipProps) {
     },
   );
   let trigger: HTMLElement | undefined;
+  let card: HTMLElement | undefined;
   const place = (): MotionPlace | undefined => {
     const group = trigger?.parentElement;
     return trigger && group ? { trigger, group } : undefined;
@@ -49,7 +61,7 @@ export function MotionTooltip(props: MotionTooltipProps) {
   return (
     <Tooltip.Root
       open={open() && !props.suppressed}
-      onOpenChange={setOpen}
+      onOpenChange={(next: boolean) => setOpen(next && !props.suppressed)}
       placement={props.placement ?? "right"}
       gutter={10}
       openDelay={props.openDelay ?? LABEL_OPEN_DELAY}
@@ -69,12 +81,28 @@ export function MotionTooltip(props: MotionTooltipProps) {
         onFocusIn={(event: FocusEvent) => {
           if (event.target instanceof Element && event.target.matches(":focus-visible")) setOpen(true);
         }}
-        onFocusOut={() => setOpen(false)}
+        onFocusOut={(event: FocusEvent) => {
+          // A press inside the card that a press opened takes the focus from the trigger.
+          const next = event.relatedTarget;
+          if (props.openOnPress && (!(next instanceof Element) || next.closest(".ui-motion-tooltip"))) return;
+          setOpen(false);
+        }}
+        onClick={(event: MouseEvent) => {
+          if (!props.openOnPress) return;
+          setOpen(true);
+          if (event.detail === 0) window.requestAnimationFrame(() => focusFirstControl(card));
+        }}
       >
         {props.children}
       </Tooltip.Trigger>
       <Tooltip.Portal>
-        <MotionTooltipContent place={place} class={props.class}>
+        <MotionTooltipContent
+          place={place}
+          class={props.class}
+          onElement={(element) => {
+            card = element;
+          }}
+        >
           {props.content}
         </MotionTooltipContent>
       </Tooltip.Portal>

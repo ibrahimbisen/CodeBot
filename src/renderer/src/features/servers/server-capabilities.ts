@@ -87,6 +87,10 @@ export function serverSupportsCapability(
       capability === "agent-defaults-v1" ||
       capability === "browser-profiles-v1" ||
       capability === "provider-usage-reset-v1" ||
+      capability === "agent-checker-v1" ||
+      capability === "chat-rewind-v1" ||
+      capability === "provider-account-order-v1" ||
+      capability === "provider-account-use-v1" ||
       capability === "skills-admin-v1" ||
       capability === "shared-tables-v1" ||
       capability === "agent-install-v1" ||
@@ -334,6 +338,14 @@ export function olderAppSide(clientVersion: string, hostVersion: string): "clien
     if (difference !== 0) return difference > 0 ? "host" : "client";
   }
   return null;
+}
+
+/** The other computer runs an older version than this app. */
+export function hostIsOlder(server: ServerSummary): boolean {
+  const versions = server.compatibility;
+  return Boolean(
+    versions?.hostAppVersion && olderAppSide(versions.localAppVersion, versions.hostAppVersion) === "host",
+  );
 }
 
 export function remoteUpdateServer(server: ServerSummary | undefined): ServerSummary | undefined {

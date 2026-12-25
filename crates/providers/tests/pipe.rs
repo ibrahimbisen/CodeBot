@@ -50,6 +50,7 @@ fn turn_context_blocks_are_recognised() {
     assert!(!is_turn_context_block("hello"));
 }
 
+#[cfg_attr(windows, ignore = "the test runs a shell script")]
 #[tokio::test]
 async fn prepared_command_runs_as_given() {
     // The app wraps the CLI (sandbox, launcher) and passes the final command: here `env <cli>`.

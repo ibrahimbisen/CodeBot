@@ -264,6 +264,21 @@
   font-family: var(--codebot-font-mono);
 }
 
+.project-setup-command {
+  max-height: 12rem;
+  margin: 0;
+  overflow: auto;
+  border: 1px solid var(--codebot-border);
+  border-radius: var(--codebot-radius-sm);
+  background: var(--codebot-bg-canvas);
+  padding: var(--codebot-space-2);
+  color: var(--codebot-text-primary);
+  font-family: var(--codebot-font-mono);
+  font-size: var(--codebot-text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .dev-servers-page-form {
   display: flex;
   align-items: center;

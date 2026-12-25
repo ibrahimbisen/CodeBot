@@ -3,8 +3,8 @@
 //! approval requests). It is the Rust counterpart of the turn path of `AcpAgentClient`
 //! (`src/backend/acp-client.ts`).
 //!
-//! Done here: new thread, prompt turn with all mapped events, interrupt, permission and elicitation
-//! requests (the app answers with [`AcpFacade::respond`]), ordering of updates and the prompt answer,
+//! Done here: new thread, prompt turn with all mapped events, interrupt, permission requests and questions
+//! (`asks.rs`; the app answers with [`AcpFacade::respond`]), ordering of updates and the prompt answer,
 //! model discovery (probe session, effort sweep, `model/list`), resume/load of stored sessions and
 //! their history (`thread/read`), MCP servers handed to sessions, steering (by prompt, or by the
 //! agent's steering extension), and the stall clock of a turn.
@@ -19,40 +19,52 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 
 use crate::acp::{AcpClient, AcpEvent, Reply, await_reply};
-use crate::acp_callbacks::{
-    PermissionContext, approval_request, elicitation_questions, elicitation_response, permission_outcome,
-    user_input_request,
-};
+use crate::acp_callbacks::{PermissionContext, approval_accepted, approval_request, permission_outcome};
 use crate::acp_config::{
     AcpModel, EFFORT_CATEGORIES, Reasoning, model_with_efforts,
     models_from_session_setup, reasoning_from_config, sweep_plan,
 };
 use crate::acp_flavor::{
-    Flavor, FlavorError, RequestError, flavor_flag, flavor_value, no_models_after_retry, prompt_run, session_not_found,
-    still_starting, text,
+    Flavor, FlavorError, RequestError, flavor_flag, flavor_value, is_timeout_retry, mcp_server_failure, no_models_after_retry,
+    prompt_run, reply_event, retry_notice, session_not_found, still_starting, text,
 };
 use crate::acp_history::{Fragment, HistoryReplay, assemble_turns};
 use crate::acp_failure::is_authentication_error;
 use crate::acp_flavor::sign_in_unusable;
+use crate::acp_gemini::{self, GeminiOptions, TurnFacts};
 use crate::acp_prompt::{MEDIA_BASE64_BYTES, PromptMedia, prompt_blocks};
-use crate::acp_steering::{session_steers, steer_outcome, steer_request};
+use crate::acp_steering::{is_release_since, session_steers, steer_outcome, steer_request};
 use crate::acp_turn::{Notification, TurnMapper, TurnOptions};
 use crate::codex::ClientError;
+use crate::grok_account;
 use crate::rpc::RpcError;
 
 mod apply;
+mod asks;
 mod background;
+mod helper_sessions;
+mod left_out;
 mod lifecycle;
+mod lost_prompt;
+mod restore;
 mod stale;
+mod tool_lists;
+mod wake;
 
 pub use lifecycle::{RunCommand, SESSION_ID_ARGUMENT};
+pub use tool_lists::ToolLists;
 
+/// `steerByPromptSince` of the Antigravity CLI.
+const ANTIGRAVITY_STEERS_SINCE: [u64; 3] = [1, 5, 0];
+/// `ACP_STEER_ANSWER_MS`: how long the agent can refuse a message in a running turn.
+const STEER_ANSWER_WAIT: Duration = Duration::from_secs(3);
 /// Default time without any agent message before a turn is ended (`ACP_TURN_STALL_MS`).
 const DEFAULT_TURN_STALL: Duration = Duration::from_secs(5 * 60);
 /// `ACP_MODEL_RETRY_GRACE` for flavors that report model retries.
@@ -63,6 +75,8 @@ const SWEEP_REQUEST: Duration = Duration::from_millis(1_000);
 const SWEEP_CLEANUP: Duration = Duration::from_millis(1_000);
 const PROBE_START_RETRY: Duration = Duration::from_millis(1_000);
 const STEER_FIRST_UPDATE_WAIT: Duration = Duration::from_secs(10);
+/// `ACP_SESSION_PROCESS_START_TIMEOUT_MS`.
+const SESSION_PROCESS_START: Duration = Duration::from_secs(180);
 /// `String(error)` of the error the ACP SDK fails open requests with when its connection closes.
 /// `STOPPED_SESSION_PROMPTS_LIMIT`.
 const STOPPED_SESSION_PROMPTS_LIMIT: usize = 200;
@@ -75,6 +89,9 @@ type StoppedPrompts = (Option<String>, u32);
 static STOPPED_SESSION_PROMPTS: Mutex<Vec<(String, StoppedPrompts)>> = Mutex::new(Vec::new());
 
 const ACP_CONNECTION_CLOSED: &str = "Error: ACP connection closed";
+
+/// An MCP server of a session did not start in the agent: `{threadId, name, reason}`, for the app's adapter.
+pub const MCP_SERVER_FAILED_METHOD: &str = "codebot/mcpServerFailed";
 
 /// Settings of one facade.
 #[derive(Debug, Clone)]
@@ -90,8 +107,8 @@ pub struct FacadeOptions {
     pub steer_extension: bool,
     /// Time allowed for model discovery (`requestTimeoutMs`).
     pub discovery_timeout: Duration,
-    /// Longest wait for the first sign of work before a steer is refused.
-    pub steer_first_update: Duration,
+    /// `firstUpdateMs`: the longest wait for the first sign of work of a prompt.
+    pub first_update: Duration,
     /// Name shown for the provider.
     pub label: String,
     /// The provider id in `account/read` (`account.type`).
@@ -106,6 +123,8 @@ pub struct FacadeOptions {
     pub account: Option<Value>,
     /// `authenticate` with this method after `initialize` when the agent lists it (Gemini API key).
     pub authenticate: Option<String>,
+    /// The person pays for each request (an API key), and not with a plan: `account/read` says so.
+    pub pays_per_use: bool,
     /// Flavor values that differ from the flavor's own (tests with a changed TS flavor object).
     pub flavor_overrides: Vec<(String, Value)>,
     /// Emit `codebot/historyTurn` (the finished turn's items) before each `turn/completed`, so the app can
@@ -124,18 +143,36 @@ pub struct FacadeOptions {
     pub background_watch: Duration,
     pub stop_grace: Duration,
     pub lost_turns_command: Option<RunCommand>,
+    /// `readAccount`, `readRateLimits` and `steer` of the built-in Grok provider ([`crate::grok_account`]).
+    pub grok: bool,
+    /// The options of the built-in Gemini provider.
+    pub gemini: Option<GeminiOptions>,
+    /// `readRateLimits` of the built-in Cursor provider, with the sign-in of the Cursor CLI.
+    pub cursor: Option<crate::cursor_usage::CursorAccount>,
+    /// `savedKeyRefusedMessage`: the text of a refused sign-in when a saved key is used.
+    pub key_refused_message: Option<String>,
     /// `readRateLimits` and `savedSignInCheck` of the built-in Kimi provider.
     pub kimi: Option<crate::kimi::KimiAccount>,
     /// `readRateLimits` and the `turnFailure` key checks of the built-in OpenCode provider.
     pub opencode: Option<crate::opencode_usage::OpenCodeAccount>,
     /// `profileGeneration`: a client for tool-less profile turns; it cancels every permission request.
     pub profile_generation: bool,
+    /// `mediaGeneration`: a profile client whose turns make a picture or a video; it allows only the tools for that.
+    pub media_generation: bool,
+    /// `confine`: the agent process runs in a sandbox, so its commands and the app's own tools need no card.
+    pub confined: bool,
     /// `additionalModels` (Cline): models that the agent serves but does not list, added after the listed ones.
     pub additional_models: Option<crate::cline_models::ClineModels>,
     /// `encodesModelIds` (Cline): the model ids go to the app in the `encodedModelId` form.
     pub encodes_model_ids: bool,
     /// `requireHermesProvider`: an agent whose only sign-in methods have this id is signed out.
     pub signed_out_when_only_method: Option<String>,
+    /// The models that another process of this agent listed: the start then opens no probe session (`#startSessionProcess`).
+    pub known_models: Option<Vec<AcpModel>>,
+    /// `sessionProcesses`: the process serves one chat, so it can start again for that chat.
+    pub one_chat: bool,
+    /// When the agent read the tools of the app's own MCP bridge.
+    pub tool_lists: Option<ToolLists>,
     /// `OPENCODE_REMOTE_ACP_FLAVOR`: the agent is the in-process client of an OpenCode server
     /// ([`crate::opencode_remote`]); its own failures come first in `turnFailure`.
     pub opencode_remote: bool,
@@ -149,7 +186,7 @@ impl Default for FacadeOptions {
             mcp_servers: Vec::new(),
             steer_extension: true,
             discovery_timeout: Duration::from_secs(30),
-            steer_first_update: Duration::from_secs(3 * 60),
+            first_update: Duration::from_secs(3 * 60),
             label: String::new(),
             provider: "acp".into(),
             allow_no_models: true,
@@ -157,6 +194,7 @@ impl Default for FacadeOptions {
             sign_in_message: String::new(),
             account: None,
             authenticate: None,
+            pays_per_use: false,
             flavor_overrides: Vec::new(),
             record_history: false,
             idle_release: Duration::from_secs(5 * 60),
@@ -168,12 +206,21 @@ impl Default for FacadeOptions {
             background_watch: Duration::from_secs(30 * 60),
             stop_grace: Duration::from_secs(10),
             lost_turns_command: None,
+            grok: false,
+            gemini: None,
+            cursor: None,
+            key_refused_message: None,
             kimi: None,
             opencode: None,
             profile_generation: false,
+            media_generation: false,
+            confined: false,
             additional_models: None,
             encodes_model_ids: false,
             signed_out_when_only_method: None,
+            known_models: None,
+            one_chat: false,
+            tool_lists: None,
             opencode_remote: false,
         }
     }
@@ -193,12 +240,16 @@ pub struct OpenParams {
     pub dynamic_tools: Vec<Value>,
     /// MCP servers in ACP form for this thread, instead of [`FacadeOptions::mcp_servers`].
     pub mcp_servers: Option<Vec<Value>>,
+    /// `leftOutMcpServers`: the servers that stopped a turn, with that turn.
+    pub left_out: Vec<(Value, String)>,
     /// The app's own MCP bridge servers (`{type:"http", name, url, headers}`), sent after the other servers.
     pub bridge_servers: Vec<Value>,
     /// `developerInstructions`: sent in front of a prompt (see `acp_context`).
     pub developer_instructions: Option<String>,
     /// `computerUse === false`: a held thread opened with the other value is closed and opened again.
     pub computer_use_off: bool,
+    /// `ephemeral`: no chat uses the thread after this.
+    pub throwaway: bool,
 }
 
 /// What a turn needs besides its prompt blocks.
@@ -217,6 +268,8 @@ pub struct TurnParams {
     pub turn_id: Option<String>,
     /// `codebotOpenCode`: what the OpenCode `turnFailure` reads from the app (custom endpoint, saved keys).
     pub opencode: Option<crate::acp_opencode::OpenCodeTurnFacts>,
+    /// `wakeAfterCommands`: the turn does not wait for its background commands; their end starts a new turn.
+    pub wake_after_commands: bool,
 }
 
 /// What the app receives.
@@ -225,6 +278,8 @@ pub enum FacadeEvent {
     Notification(Notification),
     /// A question for the user. Answer with [`AcpFacade::respond`] using `id`.
     Request { id: String, method: String, params: Value },
+    /// The agent does not wait for the answer of a [`FacadeEvent::Request`] any more.
+    RequestCancelled { id: String, provider_stopped_waiting: bool },
     Diagnostic(String),
     /// The agent ended. `by_client`: the client ended it itself or gave up on it (`#endAgentProcess`, a refused
     /// sign-in), where the TS client emits a plain `Error` and not an `AgentProcessExitError`.
@@ -238,10 +293,12 @@ struct Thread {
     mapper: Option<TurnMapper>,
     /// When the agent last sent anything for this thread (`lastActivityAt`).
     last_activity: Instant,
+    /// Notes in a row about a model request that timed out (`modelRetries`): only the first is a sign of life.
+    model_retries: u32,
     /// Open questions for the user (`waitingOnUser`).
     waiting: usize,
     /// Answers of steering prompts still to come.
-    steer_replies: VecDeque<Reply>,
+    steer_replies: VecDeque<(u64, Reply)>,
     /// The model the session runs now (`currentModelId`).
     current_model: Option<String>,
     /// Config ids whose last write failed (`setsConfigOnlyOnChange` flavors write them again).
@@ -280,6 +337,8 @@ struct Thread {
     endpoint_stall: Option<Duration>,
     /// The model ids of the custom endpoints (`endpointModels`): the limit follows the session's current model.
     endpoint_models: Vec<String>,
+    after_prompt: wake::AfterPrompt,
+    sent: tool_lists::Sent,
 }
 
 /// A thread released while idle (`IdleThreadPool` snapshot): enough to open the session again.
@@ -288,11 +347,6 @@ struct Released {
     sent: Option<String>,
     context_used: Option<f64>,
     prompts_since: u32,
-}
-
-enum Pending {
-    Permission { acp_id: Value, options: Value, turn: Option<lifecycle::TurnRef> },
-    Elicitation { acp_id: Value, params: Value, turn: Option<lifecycle::TurnRef> },
 }
 
 struct Replay {
@@ -316,7 +370,7 @@ struct Inner {
     replays: Mutex<HashMap<String, Replay>>,
     contexts: Mutex<crate::acp_context::TurnContext>,
     redactor: crate::acp_context::Redactor,
-    pending: Mutex<HashMap<String, Pending>>,
+    pending: Mutex<HashMap<String, asks::Pending>>,
     signed_in: Mutex<bool>,
     account: Mutex<Option<Value>>,
     /// State shared by the config writes of all threads (`AcpConfiguration` fields).
@@ -327,7 +381,9 @@ struct Inner {
     next_request: AtomicU64,
     /// `#lastTurnStartedAt`: turn start times rise by at least a millisecond.
     last_turn_started: Mutex<f64>,
-    prompt_timeout: Duration,
+    /// `#promptAnswered`: this process answered a prompt, so a new process can help when it refuses the next one.
+    prompt_answered: std::sync::atomic::AtomicBool,
+    sign_in_lost: std::sync::atomic::AtomicBool,
     /// Session of `readUsageText` (`#privateSession`) and the answer text it collects (`#privateAnswer`).
     private_session: Mutex<Option<String>>,
     private_answer: Mutex<Option<Vec<String>>>,
@@ -344,6 +400,11 @@ struct Inner {
     starting: Mutex<HashMap<String, lifecycle::Started>>,
     /// `#subagents`, `#subagentThreads` and `#openCodeLaunches`.
     subagents: Arc<Mutex<crate::acp_subagents::Subagents>>,
+    steer_number: AtomicU64,
+    /// `#probing`: one check at a time whether the agent still answers.
+    probing: std::sync::atomic::AtomicBool,
+    /// `#discardedSessions`: the sessions that no chat uses, whose files go when the process ends.
+    helper_sessions: Mutex<HashSet<String>>,
 }
 
 #[derive(Clone)]
@@ -422,7 +483,8 @@ impl AcpFacade {
             barrier,
             next_request: AtomicU64::new(1),
             last_turn_started: Mutex::new(0.0),
-            prompt_timeout: Duration::from_secs(60 * 60),
+            prompt_answered: std::sync::atomic::AtomicBool::new(false),
+            sign_in_lost: std::sync::atomic::AtomicBool::new(false),
             private_session: Mutex::new(None),
             private_answer: Mutex::new(None),
             private_lock: tokio::sync::Mutex::new(()),
@@ -435,6 +497,9 @@ impl AcpFacade {
             opening_turns: Mutex::new(HashMap::new()),
             starting: Mutex::new(HashMap::new()),
             subagents: Arc::new(Mutex::new(crate::acp_subagents::Subagents::default())),
+            steer_number: AtomicU64::new(1),
+            probing: std::sync::atomic::AtomicBool::new(false),
+            helper_sessions: Mutex::new(HashSet::new()),
         });
         let facade = AcpFacade { inner };
         facade.pump(events, barrier_rx);
@@ -551,12 +616,17 @@ impl AcpFacade {
                     return;
                 };
                 let mut thread = held.lock().unwrap();
-                thread.last_activity = Instant::now();
+                Self::note_activity(&mut thread, is_timeout_retry(self.inner.flavor, &update));
+                let mut notes = self.catch_own_reply(&session_id, &held, &mut thread, &update);
                 if thread.mapper.is_some() {
-                    let notes = self.apply_update(&session_id, &held, &mut thread, &update);
+                    notes.extend(self.apply_update(&session_id, &held, &mut thread, &update));
                     let tool_loop = thread.mapper.as_mut().is_some_and(TurnMapper::take_tool_loop);
                     let serial = thread.turn_serial;
+                    let stopped = thread.mapper.as_ref().is_some_and(TurnMapper::is_stopped);
                     drop(thread);
+                    if !stopped {
+                        self.question_call_ended(&session_id, &update);
+                    }
                     self.emit_thread(&session_id, notes);
                     if tool_loop {
                         self.stop_tool_loop(&session_id, &held, serial);
@@ -587,18 +657,48 @@ impl AcpFacade {
             }
             AcpEvent::Request { id, method, params } => self.handle_request(id, &method, params),
             AcpEvent::Notification { method, params } => self.ext_notification(&method, &params),
-            AcpEvent::Diagnostic(text) => self.emit(FacadeEvent::Diagnostic(text)),
+            AcpEvent::Diagnostic(text) => {
+                if self.inner.flavor == Flavor::Antigravity
+                    && let Some(held) = acp_gemini::failed_session(&text).and_then(|session| self.thread(session))
+                    && let Some(mapper) = held.lock().unwrap().mapper.as_mut()
+                {
+                    mapper.prompt_failed();
+                }
+                self.emit(FacadeEvent::Diagnostic(text));
+            }
             AcpEvent::Exit { message, detail } => {
                 self.stop_subagents();
+                self.forget_all_work();
+                self.cancel_all_requests();
                 self.emit(FacadeEvent::Exit { message, detail, by_client: false });
             }
         }
     }
 
-    /// `#extNotification`: OpenCode `opencode/session/child_update` (flavor `childSessionUpdates`) folds into the
-    /// subagent cards of the root session's running turn. Other extension notifications are not modeled.
+    /// `#extNotification`: a retry of the agent (Grok), an answer that is only a note of the agent (Copilot), and OpenCode
+    /// `opencode/session/child_update` (flavor `childSessionUpdates`), which folds into the subagent cards of the root
+    /// session's running turn.
     fn ext_notification(&self, method: &str, params: &Value) {
+        if let Some(notice) = retry_notice(self.inner.flavor, method, params) {
+            self.retry_noticed(&notice);
+            return;
+        }
+        if let Some(event) = reply_event(self.inner.flavor, method, params) {
+            if let Some(held) = self.thread(&event.session_id)
+                && let Some(mapper) = held.lock().unwrap().mapper.as_mut()
+            {
+                mapper.expect_event_reply(event);
+            }
+            return;
+        }
         let method = method.strip_prefix('_').unwrap_or(method);
+        if let Some(failure) = mcp_server_failure(self.inner.flavor, method, params) {
+            self.emit(FacadeEvent::Notification(Notification {
+                method: MCP_SERVER_FAILED_METHOD.into(),
+                params: json!({"threadId": failure.session_id, "name": failure.name, "reason": failure.reason}),
+            }));
+            return;
+        }
         if method != crate::acp_subagents::OPENCODE_CHILD_UPDATE_METHOD || self.flag("childSessionUpdates") != json!(true) {
             return;
         }
@@ -704,52 +804,6 @@ impl AcpFacade {
         })
     }
 
-    fn handle_request(&self, acp_id: Value, method: &str, params: Value) {
-        let client = &self.inner.client;
-        match method {
-            "session/request_permission" => {
-                let session = params.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
-                if self.inner.options.profile_generation || self.inner.replays.lock().unwrap().contains_key(&session) {
-                    let _ = client.respond(acp_id, json!({"outcome": {"outcome": "cancelled"}}));
-                    return;
-                }
-                let (request, turn) = match self.permission_step(self.thread(&session).as_ref(), &params) {
-                    lifecycle::PermissionStep::Cancel => {
-                        let _ = client.respond(acp_id, json!({"outcome": {"outcome": "cancelled"}}));
-                        return;
-                    }
-                    lifecycle::PermissionStep::Allow(option_id) => {
-                        let _ = client.respond(acp_id, json!({"outcome": {"outcome": "selected", "optionId": option_id}}));
-                        return;
-                    }
-                    lifecycle::PermissionStep::Ask(request, turn) => (request, turn),
-                };
-                let id = self.new_request_id();
-                let options = params.get("options").cloned().unwrap_or(Value::Null);
-                self.inner.pending.lock().unwrap().insert(id.clone(), Pending::Permission { acp_id, options, turn });
-                self.emit(FacadeEvent::Request { id, method: request.method.to_string(), params: request.params });
-            }
-            "elicitation/create" => {
-                let session = params.get("sessionId").and_then(Value::as_str).map(str::to_string);
-                let (turn_id, turn) = session.as_deref().and_then(|s| self.thread(s)).map_or((None, None), |held| Self::question_turn(&held));
-                let mut asked = params.as_object().cloned().unwrap_or_default();
-                asked.insert("questions".into(), Value::Array(elicitation_questions(&params)));
-                let turn_id = turn_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                let request = user_input_request("session/elicitation", &Value::Object(asked), session.as_deref(), &turn_id);
-                let id = self.new_request_id();
-                self.inner.pending.lock().unwrap().insert(id.clone(), Pending::Elicitation { acp_id, params, turn });
-                self.emit(FacadeEvent::Request { id, method: "item/tool/requestUserInput".into(), params: request });
-            }
-            _ => {
-                let _ = client.respond_error(acp_id, -32601, "Method not found");
-            }
-        }
-    }
-
-    fn new_request_id(&self) -> String {
-        format!("acp-request-{}", self.inner.next_request.fetch_add(1, Ordering::Relaxed))
-    }
-
     /// A tool call of the app's own MCP bridge started or ended for the open turn `turn`: it keeps the stall
     /// clock quiet while it runs and counts as activity when it ends.
     fn bridge_call(&self, thread_id: &str, turn: &str, start: bool) {
@@ -763,26 +817,6 @@ impl AcpFacade {
         } else {
             guard.bridge_calls = guard.bridge_calls.saturating_sub(1);
             guard.last_activity = Instant::now();
-        }
-    }
-
-    /// Answer a [`FacadeEvent::Request`]. The result has the shape of the matching app answer
-    /// (`{decision}` or `{permissions}` for approvals, `{answers}` for questions).
-    pub fn respond(&self, request_id: &str, result: &Value) -> Result<(), ClientError> {
-        let Some(pending) = self.inner.pending.lock().unwrap().remove(request_id) else {
-            return Err(ClientError::NotRunning(format!("No open request {request_id}.")));
-        };
-        match pending {
-            Pending::Permission { acp_id, options, turn } => {
-                let outcome = Self::permission_answer(turn.as_ref(), &options, result);
-                self.inner.client.respond(acp_id, outcome)
-            }
-            Pending::Elicitation { acp_id, params, turn } => {
-                if let Some(turn) = &turn {
-                    turn.answered();
-                }
-                self.inner.client.respond(acp_id, elicitation_response(&params, result))
-            }
         }
     }
 
@@ -813,8 +847,13 @@ impl AcpFacade {
         (!value.is_null()).then_some(value)
     }
 
+    /// `loadInsteadOfResume` (Hermes): it resumes a session that it does not have as a new, empty one.
+    fn loads_instead_of_resume(&self) -> bool {
+        self.inner.flavor == Flavor::Hermes
+    }
+
     fn supports_session_resume(&self) -> bool {
-        self.capability(&["agentCapabilities", "sessionCapabilities", "resume"]).is_some()
+        !self.loads_instead_of_resume() && self.capability(&["agentCapabilities", "sessionCapabilities", "resume"]).is_some()
     }
 
     fn loads_sessions(&self) -> bool {
@@ -826,16 +865,22 @@ impl AcpFacade {
             || self.capability(&["agentCapabilities", "sessionCapabilities", "additionalDirectories"]).is_some()
     }
 
-    /// `#steersByPrompt`: the agent says in `initialize` that it takes a prompt in a running turn.
+    /// `#steersByPrompt`: the agent says in `initialize` that it takes a prompt in a running turn, or its release is
+    /// known for it.
     pub fn steers_by_prompt(&self) -> bool {
-        let Some(capability) = flavor_value(self.inner.flavor, "steerByPromptCapability").as_str().map(str::to_string) else {
-            return false;
-        };
-        self.capability(&["agentCapabilities", "_meta", &capability]) == Some(json!(true))
+        let capability = flavor_value(self.inner.flavor, "steerByPromptCapability").as_str().map(str::to_string);
+        capability.is_some_and(|capability| self.capability(&["agentCapabilities", "_meta", &capability]) == Some(json!(true)))
+            || self.steers_by_release()
+    }
+
+    /// `steerByPromptSince`.
+    fn steers_by_release(&self) -> bool {
+        self.inner.flavor == Flavor::Antigravity
+            && self.agent_version().is_some_and(|version| is_release_since(&version, ANTIGRAVITY_STEERS_SINCE))
     }
 
     fn steer_extension(&self) -> bool {
-        self.inner.options.steer_extension && self.initialization().is_some_and(|init| session_steers(&init))
+        self.inner.options.grok || (self.inner.options.steer_extension && self.initialization().is_some_and(|init| session_steers(&init)))
     }
 
     fn categories(&self) -> Vec<String> {
@@ -851,14 +896,34 @@ impl AcpFacade {
     /// initialized. An agent that says the user is signed out does not fail here: the facade is then
     /// signed out (`account/read` answers no account, threads cannot start).
     pub async fn initialize(&self) -> Result<(), ClientError> {
+        self.initialize_within(None).await
+    }
+
+    /// [`Self::initialize`] with the time limit of the app for the agent's answer, its sign-in and its list of models.
+    pub async fn initialize_within(&self, limit: Option<Duration>) -> Result<(), ClientError> {
         if self.initialization().is_some() {
             return Ok(());
         }
-        let meta = (self.flag("childSessionUpdates") == json!(true))
-            .then(|| Value::Object([(crate::acp_subagents::OPENCODE_CHILD_SESSION_UPDATES.to_string(), json!(true))].into_iter().collect()));
-        let init = self.inner.client.initialize_with_meta("codebot", "CodeBot", "0.1.0", meta).await?;
+        self.start_protocol(limit).await
+    }
+
+    /// `#startSessionProcess` for the chat that this process serves: the agent starts again.
+    async fn restart_agent(&self) -> Result<(), ClientError> {
+        self.forget_all_work();
+        self.inner.client.restart().await?;
+        self.start_protocol(Some(SESSION_PROCESS_START)).await
+    }
+
+    async fn start_protocol(&self, limit: Option<Duration>) -> Result<(), ClientError> {
+        let meta = if self.flag("childSessionUpdates") == json!(true) {
+            Some(json!({ crate::acp_subagents::OPENCODE_CHILD_SESSION_UPDATES: true }))
+        } else {
+            Some(flavor_value(self.inner.flavor, "clientMeta")).filter(|meta| !meta.is_null())
+        };
+        let answer_limit = limit.unwrap_or(self.inner.options.request_timeout);
+        let init = self.inner.client.initialize_with_meta("codebot", "CodeBot", "0.1.0", meta, answer_limit).await?;
         *self.inner.initialization.lock().unwrap() = Some(init.clone());
-        match self.sign_in_and_discover(&init).await {
+        match self.sign_in_and_discover(&init, limit).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 let flavor_error = request_error(&error);
@@ -868,18 +933,28 @@ impl AcpFacade {
                     None => FlavorError::Other(&text),
                 };
                 if is_authentication_error(&view) {
+                    if let Some(refused) = &self.inner.options.key_refused_message {
+                        return Err(ClientError::SignIn(refused.clone()));
+                    }
+                    if let Some(blocked) = self.sign_in_blocked() {
+                        return Err(message_error(blocked));
+                    }
                     *self.inner.signed_in.lock().unwrap() = false;
                     return Ok(());
                 }
                 if let Some(unusable) = flavor_error.as_ref().and_then(|request| sign_in_unusable(self.inner.flavor, request)) {
-                    return Err(message_error(unusable));
+                    return Err(ClientError::SignIn(unusable.into()));
                 }
                 Err(error)
             }
         }
     }
 
-    async fn sign_in_and_discover(&self, init: &Value) -> Result<(), ClientError> {
+    fn sign_in_blocked(&self) -> Option<String> {
+        self.inner.options.gemini.as_ref().and_then(GeminiOptions::sign_in_blocked)
+    }
+
+    async fn sign_in_and_discover(&self, init: &Value, limit: Option<Duration>) -> Result<(), ClientError> {
         if let Some(only) = &self.inner.options.signed_out_when_only_method
             && init.get("authMethods").and_then(Value::as_array).is_some_and(|methods| {
                 !methods.is_empty() && methods.iter().all(|m| m.get("id").and_then(Value::as_str) == Some(only.as_str()))
@@ -894,17 +969,23 @@ impl AcpFacade {
                 .and_then(Value::as_array)
                 .is_some_and(|methods| methods.iter().any(|m| m.get("id").and_then(Value::as_str) == Some(method)))
         {
-            self.inner.client.request("authenticate", json!({"methodId": method})).await?;
+            let limit = limit.unwrap_or(self.inner.options.request_timeout);
+            self.inner.client.request_with_timeout("authenticate", json!({"methodId": method}), limit).await?;
         }
-        let mut discovered = self.discover_models().await;
+        if let Some(models) = &self.inner.options.known_models {
+            *self.inner.models.lock().unwrap() = models.clone();
+            *self.inner.signed_in.lock().unwrap() = true;
+            return Ok(());
+        }
+        let mut discovered = self.discover_models_within(limit).await;
         if let Err(error) = &discovered
             && request_error(error).is_some_and(|request| sign_in_unusable(self.inner.flavor, &request).is_some())
         {
-            discovered = self.discover_models().await;
+            discovered = self.discover_models_within(limit).await;
         }
         let after_retry = no_models_after_retry(self.inner.flavor);
         if matches!(&discovered, Ok(models) if models.is_empty()) && after_retry.is_some() {
-            discovered = self.discover_models().await;
+            discovered = self.discover_models_within(limit).await;
         }
         let models = discovered?;
         let empty = models.is_empty();
@@ -940,9 +1021,13 @@ impl AcpFacade {
         }
     }
 
-    /// `readRateLimits` of the OpenCode provider (`readOpenCodeGoUsage`), within `timeout`.
-    async fn opencode_rate_limits(&self, opencode: crate::opencode_usage::OpenCodeAccount, timeout: Duration) -> Result<Value, ClientError> {
-        let read = tokio::task::spawn_blocking(move || opencode.read_rate_limits());
+    /// A blocking `readRateLimits` of the provider's own account, within `timeout`.
+    async fn own_rate_limits(
+        &self,
+        read: impl FnOnce() -> Result<Value, String> + Send + 'static,
+        timeout: Duration,
+    ) -> Result<Value, ClientError> {
+        let read = tokio::task::spawn_blocking(read);
         match tokio::time::timeout(timeout, read).await {
             Err(_) => Err(ClientError::Rpc(crate::rpc::RpcError::Timeout { provider: self.inner.label.clone(), method: "account/rateLimits/read".into() })),
             Ok(Err(stopped)) => Err(message_error(stopped.to_string())),
@@ -975,13 +1060,24 @@ impl AcpFacade {
 
     /// `#endAgentProcess`: tell the app the agent ended with `message`, then stop the client.
     fn end_agent_process(&self, message: String) {
+        self.forget_all_work();
         self.emit(FacadeEvent::Exit { message, detail: None, by_client: true });
         let facade = self.clone();
         tokio::spawn(async move { facade.stop().await });
     }
 
-    fn is_signed_in(&self) -> bool {
+    pub fn is_signed_in(&self) -> bool {
         *self.inner.signed_in.lock().unwrap()
+    }
+
+    /// The agent process ended because the agent lost its sign-in.
+    pub fn sign_in_lost(&self) -> bool {
+        self.inner.sign_in_lost.load(Ordering::SeqCst)
+    }
+
+    /// `agentInfo.version` of the agent's `initialize` answer.
+    pub fn agent_version(&self) -> Option<String> {
+        self.capability(&["agentInfo", "version"]).and_then(|version| version.as_str().map(str::to_string))
     }
 
     fn require_signed_in(&self) -> Result<(), ClientError> {
@@ -1000,7 +1096,11 @@ impl AcpFacade {
         }
         let account = self.inner.account.lock().unwrap().clone().unwrap_or(Value::Null);
         let field = |key: &str| account.get(key).filter(|v| !v.is_null()).cloned().unwrap_or(Value::Null);
-        json!({"account": {"type": self.inner.options.provider, "email": field("email"), "planType": field("planType")}, "requiresOpenaiAuth": false})
+        let mut account = json!({"type": self.inner.options.provider, "email": field("email"), "planType": field("planType")});
+        if self.inner.options.pays_per_use {
+            account["paysPerUse"] = json!(true);
+        }
+        json!({"account": account, "requiresOpenaiAuth": false})
     }
 
     /// The models of the last discovery.
@@ -1011,7 +1111,11 @@ impl AcpFacade {
     /// `AcpConfiguration.discoverModels`: a probe session, the effort sweep when the agent needs it, then
     /// the probe is closed (or deleted).
     pub async fn discover_models(&self) -> Result<Vec<AcpModel>, ClientError> {
-        let timeout = self.inner.options.discovery_timeout;
+        self.discover_models_within(None).await
+    }
+
+    async fn discover_models_within(&self, limit: Option<Duration>) -> Result<Vec<AcpModel>, ClientError> {
+        let timeout = limit.unwrap_or(self.inner.options.discovery_timeout);
         let work = self.discover_inner(timeout);
         let additional = async {
             match &self.inner.options.additional_models {
@@ -1027,20 +1131,20 @@ impl AcpFacade {
                 Ok(models)
             }
             Ok((result, _)) => result,
-            Err(_) => Err(message_error(format!(
+            Err(_) => Err(ClientError::Rpc(RpcError::TimedOut(format!(
                 "{} did not list its models within {} s. The computer may be busy.",
                 self.inner.label,
                 (timeout.as_secs_f64()).round() as u64
-            ))),
+            )))),
         }
     }
 
-    async fn open_probe(&self, deadline: Instant) -> Result<Value, ClientError> {
+    async fn open_probe(&self, deadline: Instant, limit: Duration) -> Result<Value, ClientError> {
         let params = json!({"cwd": self.inner.options.discovery_cwd, "mcpServers": []});
         let mut longest = Duration::ZERO;
         loop {
             let started = Instant::now();
-            match self.inner.client.request("session/new", params.clone()).await {
+            match self.inner.client.request_with_timeout("session/new", params.clone(), limit).await {
                 Ok(response) => return Ok(response),
                 Err(error) => {
                     longest = longest.max(started.elapsed());
@@ -1058,7 +1162,7 @@ impl AcpFacade {
 
     async fn discover_inner(&self, timeout: Duration) -> Result<Vec<AcpModel>, ClientError> {
         let deadline = Instant::now() + timeout.saturating_sub(DISCOVERY_RETURN);
-        let probe = self.open_probe(deadline).await?;
+        let probe = self.open_probe(deadline, timeout).await?;
         let session = probe.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
         let result = self.sweep(&probe, &session, deadline).await;
         self.release_probe(&session);
@@ -1105,10 +1209,10 @@ impl AcpFacade {
 
     /// Close the probe session without waiting (`#releaseProbe`).
     fn release_probe(&self, session: &str) {
+        self.note_helper_session(session);
         let client = self.inner.client.clone();
         let params = json!({"sessionId": session});
-        let deletes = self.capability(&["agentCapabilities", "sessionCapabilities", "delete"]).is_some();
-        if deletes {
+        if self.deletes_sessions() {
             if let Ok(reply) = client.send_request("session/delete", params.clone()) {
                 tokio::spawn(async move {
                     if await_reply(reply, "", "session/delete", Duration::from_secs(30)).await.is_err() {
@@ -1124,12 +1228,16 @@ impl AcpFacade {
     /// End the agent process and forget the threads (`AcpConnection.stop`: the threads are cleared, then the process
     /// ends). The running turns then end as the prompts of the TS client fail when its connection closes.
     pub async fn stop(&self) {
-        *self.inner.private_session.lock().unwrap() = None;
+        let usage = self.inner.private_session.lock().unwrap().take();
+        if let Some(session) = usage {
+            self.note_helper_session(&session);
+        }
         let open = self.open_turns();
         self.forget_threads();
         self.inner.client.stop().await;
         self.forget_threads();
         self.fail_turns(open);
+        self.remove_helper_sessions().await;
     }
 
     /// The threads with a running turn, also those the app closed during the turn.
@@ -1212,6 +1320,7 @@ impl AcpFacade {
         for (id, sent, prompts_since) in idle {
             self.keep_prompts(&id, sent.as_ref(), prompts_since);
         }
+        self.forget_all_work();
         let threads: Vec<_> = self.inner.threads.lock().unwrap().drain().map(|(_, thread)| thread).collect();
         for thread in threads {
             if let Some(timer) = thread.lock().unwrap().idle_timer.take() {
@@ -1251,6 +1360,7 @@ impl AcpFacade {
                 let session = self.inner.private_session.lock().unwrap().take();
                 *self.inner.private_answer.lock().unwrap() = None;
                 if let Some(session) = session {
+                    self.note_helper_session(&session);
                     let _ = self.inner.client.cancel(&session);
                 }
                 return Err(timeout_error().into());
@@ -1275,8 +1385,11 @@ impl AcpFacade {
         let result = self
             .inner
             .client
-            .request_with_timeout("session/prompt", json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}), self.inner.prompt_timeout)
-            .await;
+            .send_request("session/prompt", json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}));
+        let result = match result {
+            Ok(reply) => self.prompt_answer(reply).await,
+            Err(error) => Err(error),
+        };
         // Updates sent before the answer are collected first.
         self.settle().await;
         let answer = self.inner.private_answer.lock().unwrap().take().unwrap_or_default();
@@ -1287,16 +1400,20 @@ impl AcpFacade {
     /// `model/list`: a fresh discovery while signed in, then the app's model list. An agent whose flavor
     /// keeps its models on refresh failures keeps the last list when the refresh fails (not for sign-in errors).
     pub async fn model_list(&self) -> Result<Value, ClientError> {
-        self.initialize().await?;
+        self.model_list_within(None).await
+    }
+
+    async fn model_list_within(&self, limit: Option<Duration>) -> Result<Value, ClientError> {
+        self.initialize_within(limit).await?;
         if self.is_signed_in() {
-            self.refresh_models().await?;
+            self.refresh_models(limit).await?;
         }
         Ok(self.model_list_value())
     }
 
-    async fn refresh_models(&self) -> Result<(), ClientError> {
+    async fn refresh_models(&self, limit: Option<Duration>) -> Result<(), ClientError> {
         let keeps = flavor_flag(self.inner.flavor, "keepModelsOnRefreshFailure") == json!(true);
-        let outcome = match self.discover_models().await {
+        let outcome = match self.discover_models_within(limit).await {
             Ok(models) if models.is_empty() && keeps && !self.inner.options.allow_no_models => Err(message_error(text::NO_MODELS)),
             other => other,
         };
@@ -1397,6 +1514,7 @@ impl AcpFacade {
             context_used: None,
             mapper: None,
             last_activity: Instant::now(),
+            model_retries: 0,
             waiting: 0,
             steer_replies: VecDeque::new(),
             current_model: crate::acp_config::current_model_from_session_setup(response),
@@ -1424,6 +1542,8 @@ impl AcpFacade {
             unlisted_overrides: Vec::new(),
             endpoint_stall: None,
             endpoint_models: Vec::new(),
+            after_prompt: wake::AfterPrompt::default(),
+            sent: tool_lists::Sent::default(),
         }))
     }
 
@@ -1433,7 +1553,15 @@ impl AcpFacade {
         if flavor_flag(self.inner.flavor, "authRequiredSignsOut") == json!(true)
             && request_error(&error).is_some_and(|e| e.code == -32000)
         {
+            if let Some(refused) = &self.inner.options.key_refused_message {
+                return ClientError::SignIn(refused.clone());
+            }
+            if let Some(blocked) = self.sign_in_blocked() {
+                self.emit(FacadeEvent::Exit { message: blocked.clone(), detail: None, by_client: true });
+                return message_error(blocked);
+            }
             *self.inner.signed_in.lock().unwrap() = false;
+            self.inner.sign_in_lost.store(true, Ordering::SeqCst);
             self.emit(FacadeEvent::Exit { message: self.inner.options.sign_in_message.clone(), detail: None, by_client: true });
         }
         if self.initialization().is_some() && !self.is_signed_in() {
@@ -1456,11 +1584,34 @@ impl AcpFacade {
         self.open_session(None, open).await.map_err(|error| self.open_failed(error))
     }
 
-    /// New or restored session, thread record, first config writes.
+    /// `#openThreadWithModels`: a Gemini process that cannot load its models opens a session without them, and no model
+    /// works in it. A new process tries one more time.
     async fn open_session(&self, resume: Option<&str>, open: &OpenParams) -> Result<String, ClientError> {
+        if let Some(id) = self.open_session_with_models(resume, open).await? {
+            return Ok(id);
+        }
+        self.emit(FacadeEvent::Diagnostic(format!("{} opened a session without its models. The session opens again.", self.inner.label)));
+        self.restart_agent().await?;
+        let opened = self.open_session_with_models(resume, open).await?;
+        opened.ok_or_else(|| message_error(text::with_provider(text::ACP_MODELS_NOT_LOADED, &self.inner.label)))
+    }
+
+    /// `modelsLoadWithSession`: the agent has models, but this session of its process lists none.
+    fn lost_models(&self, response: &Value) -> bool {
+        let categories = self.categories();
+        let refs: Vec<&str> = categories.iter().map(String::as_str).collect();
+        self.inner.options.one_chat
+            && self.inner.flavor == Flavor::Antigravity
+            && !self.inner.models.lock().unwrap().is_empty()
+            && models_from_session_setup(response, &refs).is_empty()
+    }
+
+    /// New or restored session, thread record, first config writes. `None`: the session lists no models.
+    async fn open_session_with_models(&self, resume: Option<&str>, open: &OpenParams) -> Result<Option<String>, ClientError> {
+        let sent_at = tool_lists::now_ms();
         let (id, response) = match resume {
             None => {
-                let result = self.inner.client.request("session/new", self.session_params(None, open)).await?;
+                let result = self.while_agent_writes("session/new", self.session_params(None, open)).await?;
                 let id = result
                     .get("sessionId")
                     .and_then(Value::as_str)
@@ -1470,7 +1621,15 @@ impl AcpFacade {
             }
             Some(id) => (id.to_string(), self.restore(id, open).await?),
         };
+        let lost_models = self.lost_models(&response);
+        if resume.is_none() && (open.throwaway || lost_models) {
+            self.note_helper_session(&id);
+        }
+        if lost_models {
+            return Ok(None);
+        }
         let thread = self.build_thread(&open.cwd, &response, open);
+        thread.lock().unwrap().sent = tool_lists::Sent::opened(sent_at);
         // A session opened again after a process stop keeps what it had sent (a released one gets its own in `wake`).
         let stopped = self.take_stopped_prompts(&id);
         if resume.is_some()
@@ -1484,7 +1643,7 @@ impl AcpFacade {
         }
         self.apply_config(&thread, &id, open.model.as_deref(), open.effort.as_deref(), false).await?;
         self.add_thread(&id, thread);
-        Ok(id)
+        Ok(Some(id))
     }
 
     /// `thread/resume`: open a stored session again (`session/resume`, or `session/load` when the agent
@@ -1533,6 +1692,7 @@ impl AcpFacade {
         let removed = self.inner.threads.lock().unwrap().remove(thread_id);
         if let Some(thread) = &removed {
             self.note_idle_stop(thread_id, thread);
+            self.forget_work(thread_id, thread);
             self.stop_thread_subagents(thread_id);
             self.detach_running_turn(thread_id, thread);
         }
@@ -1591,7 +1751,7 @@ impl AcpFacade {
         if let Some(timer) = guard.idle_timer.take() {
             timer.abort();
         }
-        if !(self.loads_sessions() && self.closes_sessions()) || guard.background_until.is_some() {
+        if !(self.loads_sessions() && self.closes_sessions()) || guard.background_until.is_some() || guard.after_prompt.holds() {
             return;
         }
         let facade = self.clone();
@@ -1663,6 +1823,7 @@ impl AcpFacade {
             (guard.open.clone(), guard.instructions.sent.clone(), guard.context_used, guard.instructions.prompts_since)
         };
         self.note_idle_stop(id, &thread);
+        self.forget_work(id, &thread);
         self.stop_thread_subagents(id);
         self.inner.released.lock().unwrap().insert(id.to_string(), Released { open, sent, context_used, prompts_since });
         if self.inner.client.is_running() {
@@ -1684,10 +1845,13 @@ impl AcpFacade {
             return;
         }
         let guard = thread.lock().unwrap();
-        if guard.mapper.is_some() || guard.background_until.is_some() {
+        if guard.mapper.is_some() || guard.background_until.is_some() || guard.after_prompt.holds() {
             return;
         }
         drop(guard);
+        if self.held_by_background_subagent(id) {
+            return;
+        }
         self.inner.idle_stopped.lock().unwrap().insert(id.to_string());
     }
 
@@ -1716,19 +1880,6 @@ impl AcpFacade {
             guard.instructions.prompts_since = kept.2;
         }
         Ok(())
-    }
-
-    async fn restore(&self, thread_id: &str, open: &OpenParams) -> Result<Value, ClientError> {
-        let resumes = self.supports_session_resume();
-        if !resumes && !self.loads_sessions() {
-            return Err(message_error(format!("Unknown ACP session: {thread_id}")));
-        }
-        let method = if resumes { "session/resume" } else { "session/load" };
-        match self.inner.client.request(method, self.session_params(Some(thread_id), open)).await {
-            Ok(response) => Ok(response),
-            Err(error) if self.not_found(&error, thread_id) => Err(message_error(format!("ACP session not found: {thread_id}"))),
-            Err(error) => Err(error),
-        }
     }
 
     /// `thread/read` with `includeTurns`: the stored conversation, newest turn first. Agents that resume
@@ -1803,7 +1954,8 @@ impl AcpFacade {
         {
             let mut guard = thread.lock().unwrap();
             if let Some(mapper) = guard.mapper.as_ref() {
-                return Err(if mapper.is_unprompted() { ClientError::TurnActive(self.inner.label.clone()) } else { message_error(text::TURN_ACTIVE) });
+                let own = mapper.is_unprompted() || mapper.is_wake();
+                return Err(if own { ClientError::TurnActive(self.inner.label.clone()) } else { message_error(text::TURN_ACTIVE) });
             }
             if guard.opening {
                 return Err(message_error(text::TURN_ACTIVE));
@@ -1873,12 +2025,21 @@ impl AcpFacade {
                 facts.remote = self.inner.options.opencode_remote;
                 mapper.set_opencode_facts(facts, self.inner.options.opencode.clone());
             }
-            let start = mapper.start();
+            if let Some(facts) = self.gemini_facts(&guard.open) {
+                mapper.set_gemini_facts(facts);
+            }
+            mapper.know_commands(guard.after_prompt.commands());
+            let mut start = mapper.start();
             guard.started_at = self.next_started_at();
             let blocks = self.with_turn_context(thread_id, &mut guard, &params.blocks);
             let prompt = json!({"sessionId": thread_id, "prompt": blocks});
+            guard.sent.prompt();
             let reply = self.inner.client.send_request("session/prompt", prompt.clone())?;
             let reply = Self::tracked(&thread, &mut guard, reply);
+            guard.after_prompt.ends_with_commands = params.wake_after_commands;
+            let waited = Self::show_wait(thread_id, &mut guard, false);
+            let turn_started = start.len() - 1;
+            start.splice(turn_started..turn_started, waited);
             let serial = Self::begin_turn(&mut guard, mapper);
             Self::hold_for_turn(&mut guard);
             guard.last_activity = Instant::now();
@@ -1926,53 +2087,41 @@ impl AcpFacade {
     }
 
     async fn finish_turn(&self, session: String, turn: String, thread: Arc<Mutex<Thread>>, serial: u64, reply: Reply, resend: stale::Resend) {
-        let label = self.inner.label.clone();
-        let mut result = await_reply(reply, &label, "session/prompt", self.inner.prompt_timeout).await;
+        let mut result = self.prompt_answer_or_lost(&session, &thread, serial, reply, &resend).await;
         if self.discards_lost_turn(&result, &session, &thread, serial).await {
-            result = self.prompt_again(&thread, &resend.prompt).await;
+            result = self.prompt_again(&session, &thread, serial, &resend).await;
         }
         if self.reopens_stale_session(&result, &session, &turn) {
-            result = self.send_after_stale_session(&session, &turn, &thread, &resend).await;
+            result = self.send_after_stale_session(&session, &turn, &thread, serial, &resend).await;
+        }
+        if self.server_ended(&result).await {
+            result = Err(RpcError::Closed("closed".into()).into());
         }
         // Updates sent before the answer must be mapped first.
         self.settle().await;
         if !self.is_live(&session, &thread) {
             return;
         }
-        let Some(retried) = self.retry_unstarted(&session, &thread, serial, result, &resend.prompt).await else { return };
-        let mut result = retried;
-        // Messages sent into the running turn (steering by prompt): the turn ends with the last answer.
-        while let Ok(response) = &result {
-            let next = {
-                let mut guard = thread.lock().unwrap();
-                if guard.turn_serial != serial || !guard.mapper.as_ref().is_some_and(|m| !m.is_completing()) {
-                    return;
-                }
-                guard.steer_replies.pop_front()
-            };
-            let Some(steer) = next else { break };
-            let run = prompt_run(self.inner.flavor, response);
-            if run.is_none() {
-                self.report_usage(&thread, response);
-            }
-            let again = await_reply(steer, &label, "session/prompt", self.inner.prompt_timeout).await;
-            self.settle().await;
-            if let Some(run) = &run {
-                let same = again.as_ref().is_ok_and(|r| prompt_run(self.inner.flavor, r).as_ref() == Some(run));
-                if !same {
-                    self.report_usage(&thread, response);
-                }
-            }
-            if !Self::turn_open(&thread, serial) {
-                return;
-            }
+        while let Some(again) = self.answer_without_failed_server(&session, &thread, serial, &result, &resend).await {
             result = again;
+            self.settle().await;
         }
+        let Some(retried) = self.retry_unstarted(&session, &thread, serial, result, &resend).await else { return };
+        let Some(result) = self.last_answer(&session, &thread, serial, retried, &resend).await else { return };
+        self.end_turn(session, thread, serial, result).await;
+    }
+
+    /// `#completeTurn` with the last answer of the turn.
+    async fn end_turn(&self, session: String, thread: Arc<Mutex<Thread>>, serial: u64, result: Result<Value, ClientError>) {
         let checked = match &result {
             Ok(response) => self.check_saved_sign_in(&thread, serial, response).await,
             Err(_) => None,
         };
+        let page = self.account_page(&thread, serial, &result).await;
         let mut refused = None;
+        let mut failing = result.as_ref().err().and_then(|error| self.failing_process(error));
+        let mut lost = result.as_ref().err().is_some_and(|error| self.not_found(error, &session));
+        let current = self.is_current(&session, &thread);
         let notes = {
             let mut guard = thread.lock().unwrap();
             if guard.turn_serial != serial {
@@ -1983,6 +2132,13 @@ impl AcpFacade {
                 guard.mapper = Some(mapper);
                 return;
             }
+            failing = failing.filter(|_| !mapper.is_stopped());
+            lost &= !mapper.is_stopped();
+            mapper.set_account_page(page);
+            if self.ran_without_tools(&session, &mut guard) {
+                mapper.miss_tools();
+            }
+            let left = Self::work_left(&guard, &mapper);
             let notes = match (checked, result) {
                 (Some((failure, refusal)), _) if !mapper.is_stopped() => match refusal {
                     Some(refusal) => {
@@ -1999,22 +2155,63 @@ impl AcpFacade {
             };
             guard.config_options = mapper.config_options().to_vec();
             guard.context_used = mapper.context_used();
+            guard.needs_resume |= mapper.failed_without_tools();
+            lost |= mapper.session_lost();
             Self::note_turn_end(&mut guard, &notes);
-            let notes = self.with_history(guard.started_at, &mapper, notes);
-            (notes, mapper.sign_in_lost(), mapper.take_diagnostics())
+            let mut notes = self.with_history(guard.started_at, &mapper, notes);
+            if current {
+                self.keep_work(&session, &thread, &mut guard, &mapper, left, &mut notes);
+            }
+            (notes, mapper.sign_in_lost(), mapper.take_diagnostics(), mapper.take_failed_server())
         };
         for text in notes.2 {
             self.emit(FacadeEvent::Diagnostic(text));
         }
         self.emit_turn_end(&session, Some(&thread), notes.0);
+        if let Some((name, reason)) = notes.3 {
+            self.emit(FacadeEvent::Notification(Notification {
+                method: MCP_SERVER_FAILED_METHOD.into(),
+                params: json!({"threadId": session, "name": name, "reason": reason}),
+            }));
+        }
         if refused == Some(crate::kimi::Refusal::Lasting) {
             *self.inner.signed_in.lock().unwrap() = false;
+            self.inner.sign_in_lost.store(true, Ordering::SeqCst);
             self.end_agent_process(self.inner.options.sign_in_message.clone());
         } else if notes.1 {
+            self.inner.sign_in_lost.store(true, Ordering::SeqCst);
             self.end_agent_process(text::with_provider(text::ACP_SIGN_IN_LOST, &self.inner.label));
-        } else if self.is_current(&session, &thread) {
-            self.mark_idle(&session);
+        } else {
+            if self.is_current(&session, &thread) {
+                if lost {
+                    self.forget_missing_session(&session);
+                } else {
+                    self.mark_idle(&session);
+                }
+            }
+            if let Some((message, answered_first)) = failing {
+                self.end_failing_process(&session, message, answered_first);
+            }
         }
+    }
+
+    /// `readVerificationLink`: the page on which Google verifies the account, when that can be why the turn failed.
+    async fn account_page(&self, thread: &Arc<Mutex<Thread>>, serial: u64, result: &Result<Value, ClientError>) -> Option<String> {
+        let account = self.inner.options.gemini.as_ref()?.account.clone()?;
+        let error = result.as_ref().err().map(request_error);
+        let answer = match (result, &error) {
+            (Ok(response), _) => Ok(response),
+            (Err(_), Some(Some(error))) => Err(error),
+            _ => return None,
+        };
+        let asks = {
+            let guard = thread.lock().unwrap();
+            guard.turn_serial == serial && guard.mapper.as_ref().is_some_and(|mapper| mapper.may_need_account_page(answer))
+        };
+        if !asks {
+            return None;
+        }
+        tokio::task::spawn_blocking(move || account.read_validation_link()).await.ok().flatten()
     }
 
     fn report_usage(&self, thread: &Arc<Mutex<Thread>>, response: &Value) {
@@ -2024,8 +2221,15 @@ impl AcpFacade {
 
     /// `turn/steer`: add a message to the running turn `expected_turn`. Agents that steer through the
     /// extension use it; agents that take a prompt in a running turn get one. Refused with the
-    /// "active turn changed" text when the turn ended, was stopped, waits for the user, or is another.
-    pub async fn turn_steer(&self, thread_id: &str, expected_turn: &str, blocks: Value) -> Result<String, ClientError> {
+    /// "active turn changed" text when the turn ended, was stopped, waits for the user, or is another. A message
+    /// (`message_id`) that the agent took and did not read before the turn ends comes back in `turn.unreadSteers`.
+    pub async fn turn_steer(
+        &self,
+        thread_id: &str,
+        expected_turn: &str,
+        message_id: Option<&str>,
+        blocks: Value,
+    ) -> Result<String, ClientError> {
         let extension = self.steer_extension();
         if !extension && !self.steers_by_prompt() {
             return Err(message_error(text::STEER_UNSUPPORTED));
@@ -2046,7 +2250,7 @@ impl AcpFacade {
         };
         let answered = check(&thread)?.unwrap_or(false);
         if !extension && !answered {
-            let limit = self.inner.options.steer_first_update.min(STEER_FIRST_UPDATE_WAIT);
+            let limit = self.inner.options.first_update.min(STEER_FIRST_UPDATE_WAIT);
             let started = Instant::now();
             while started.elapsed() < limit && !thread.lock().unwrap().mapper.as_ref().is_some_and(|m| m.answered()) {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2057,16 +2261,66 @@ impl AcpFacade {
             return Err(changed());
         }
         if extension {
-            let (method, params) = steer_request(thread_id, &blocks);
-            let answer = self.inner.client.request(method, params).await?;
-            steer_outcome(&answer).map_err(message_error)?;
+            let track = |step: fn(&mut TurnMapper, &str)| {
+                let mut guard = thread.lock().unwrap();
+                if let (Some(id), Some(mapper)) = (message_id, guard.mapper.as_mut().filter(|mapper| mapper.turn_id() == expected_turn)) {
+                    step(mapper, id);
+                }
+            };
+            track(TurnMapper::steer_sent);
+            if let Err(error) = self.send_steer(thread_id, message_id, &blocks).await {
+                track(TurnMapper::steer_refused);
+                return Err(error);
+            }
             check(&thread)?;
+            track(TurnMapper::steer_taken);
         } else {
-            let reply = Self::track(&thread, self.inner.client.send_request("session/prompt", json!({"sessionId": thread_id, "prompt": blocks}))?);
-            thread.lock().unwrap().steer_replies.push_back(reply);
+            self.steer_with_prompt(thread_id, &thread, &blocks).await?;
         }
-        thread.lock().unwrap().last_activity = Instant::now();
+        let mut guard = thread.lock().unwrap();
+        guard.last_activity = Instant::now();
+        guard.model_retries = 0;
         Ok(expected_turn.to_string())
+    }
+
+    /// `#steerByPrompt`: the turn ends with the answer of the last prompt. An agent that does not say that it takes such
+    /// a prompt (`steerByPromptSince`) can refuse it at once; the message then waits in the queue.
+    async fn steer_with_prompt(&self, thread_id: &str, thread: &Arc<Mutex<Thread>>, blocks: &Value) -> Result<(), ClientError> {
+        let number = self.inner.steer_number.fetch_add(1, Ordering::SeqCst);
+        let working = thread.lock().unwrap().open_prompts > 0;
+        let prompt = json!({"sessionId": thread_id, "prompt": blocks});
+        let reply = Self::track(thread, self.inner.client.send_request("session/prompt", prompt)?);
+        if !self.steers_by_release() || !working {
+            thread.lock().unwrap().steer_replies.push_back((number, reply));
+            return Ok(());
+        }
+        let (forward, queued) = oneshot::channel();
+        let (first, refused) = oneshot::channel();
+        thread.lock().unwrap().steer_replies.push_back((number, queued));
+        tokio::spawn(async move {
+            let answer = reply.await;
+            let _ = first.send(!matches!(answer, Ok(Ok(_))));
+            if let Ok(answer) = answer {
+                let _ = forward.send(answer);
+            }
+        });
+        if !matches!(tokio::time::timeout(STEER_ANSWER_WAIT, refused).await, Ok(Ok(true))) {
+            return Ok(());
+        }
+        let mut guard = thread.lock().unwrap();
+        let waiting = guard.steer_replies.len();
+        guard.steer_replies.retain(|(queued, _)| *queued != number);
+        if guard.steer_replies.len() == waiting { Ok(()) } else { Err(message_error(text::STEER_TURN_CHANGED)) }
+    }
+
+    async fn send_steer(&self, thread_id: &str, message_id: Option<&str>, blocks: &Value) -> Result<(), ClientError> {
+        if self.inner.options.grok {
+            let (method, params) = grok_account::steer_request(thread_id, message_id, blocks);
+            return self.inner.client.request(method, params).await.map(|_| ());
+        }
+        let (method, params) = steer_request(thread_id, blocks);
+        let answer = self.inner.client.request(method, params).await?;
+        steer_outcome(&answer).map_err(message_error)
     }
 
     // ----- app-server style requests -----
@@ -2117,22 +2371,41 @@ impl AcpFacade {
                 bridge_servers: list("codebotBridgeServers").unwrap_or_default(),
                 developer_instructions: text_of("developerInstructions"),
                 computer_use_off: params.get("computerUse").and_then(Value::as_bool) == Some(false),
+                throwaway: params.get("ephemeral").and_then(Value::as_bool) == Some(true),
+                left_out: Vec::new(),
             })
         };
         let input = || params.get("input").and_then(Value::as_array).cloned().unwrap_or_default();
         match method {
             "initialize" => {
-                self.initialize().await?;
+                self.initialize_within(timeout).await?;
                 Ok(json!({}))
             }
-            "account/read" => Ok(self.account_read()),
+            "account/read" => {
+                if self.inner.options.grok && self.is_signed_in() {
+                    let limit = timeout.unwrap_or(self.inner.options.request_timeout);
+                    let read = self.inner.client.request_with_timeout(grok_account::ACCOUNT_METHOD, json!({}), limit).await;
+                    self.set_account(read.ok().map(|answer| grok_account::account(&answer)));
+                }
+                Ok(self.account_read())
+            }
             "account/rateLimits/read" => {
                 self.initialize().await?;
                 let timeout = timeout.unwrap_or(self.inner.options.request_timeout);
                 if let Some(kimi) = self.inner.options.kimi.clone().filter(|_| self.is_signed_in()) {
                     self.kimi_rate_limits(kimi, timeout).await
                 } else if let Some(opencode) = self.inner.options.opencode.clone().filter(|_| self.is_signed_in()) {
-                    self.opencode_rate_limits(opencode, timeout).await
+                    self.own_rate_limits(move || opencode.read_rate_limits(), timeout).await
+                } else if let Some(account) =
+                    self.inner.options.gemini.as_ref().and_then(|gemini| gemini.account.clone()).filter(|_| self.is_signed_in())
+                {
+                    let model = text_of("model");
+                    self.own_rate_limits(move || Ok(account.read_rate_limits(model.as_deref())), timeout).await
+                } else if let Some(cursor) = self.inner.options.cursor.clone().filter(|_| self.is_signed_in()) {
+                    self.own_rate_limits(move || cursor.read_rate_limits(), timeout).await
+                } else if self.inner.options.grok && self.is_signed_in() {
+                    let answer = self.inner.client.request_with_timeout(grok_account::LIMITS_METHOD, json!({}), timeout).await?;
+                    Ok(grok_account::rate_limits(&answer))
                 } else {
                     Ok(json!({"rateLimits": null, "rateLimitsByLimitId": null}))
                 }
@@ -2150,10 +2423,10 @@ impl AcpFacade {
             "thread/compact/start" => Ok(json!({})),
             "model/list" => {
                 if params.get("codebotStartModels").and_then(Value::as_bool) == Some(true) {
-                    self.initialize().await?;
+                    self.initialize_within(timeout).await?;
                     return Ok(self.model_list_value());
                 }
-                self.model_list().await
+                self.model_list_within(timeout).await
             }
             "thread/start" => {
                 self.initialize().await?;
@@ -2163,7 +2436,7 @@ impl AcpFacade {
             }
             "thread/resume" => {
                 let asked = required("threadId")?;
-                let id = self.thread_resume(&asked, &open()?).await?;
+                let id = self.thread_resume(&asked, &open()?).await.map_err(|error| self.lost_server(&asked, error))?;
                 self.set_turn_context(&id, params, id == asked);
                 Ok(json!({"thread": {"id": id}}))
             }
@@ -2190,13 +2463,17 @@ impl AcpFacade {
                             answer_optional: params.get("answerOptional").and_then(Value::as_bool) == Some(true),
                             turn_id: text_of("clientTurnId").or_else(|| text_of("clientUserMessageId")),
                             opencode: params.get("codebotOpenCode").map(crate::acp_opencode::OpenCodeTurnFacts::from_json),
+                            wake_after_commands: params.get("wakeAfterCommands").and_then(Value::as_bool) == Some(true),
                         },
                     )
-                    .await?;
+                    .await
+                    .map_err(|error| self.lost_session(&thread, self.lost_server(&thread, error)))?;
                 Ok(json!({"turn": {"id": id, "status": "inProgress"}}))
             }
             "turn/steer" => {
-                let id = self.turn_steer(&required("threadId")?, &required("expectedTurnId")?, self.blocks_for(&input())?).await?;
+                let message = text_of("clientUserMessageId").filter(|id| !id.is_empty());
+                let (thread, turn) = (required("threadId")?, required("expectedTurnId")?);
+                let id = self.turn_steer(&thread, &turn, message.as_deref(), self.blocks_for(&input())?).await?;
                 Ok(json!({"turnId": id}))
             }
             "turn/interrupt" => self.turn_interrupt(&required("threadId")?, text_of("turnId").as_deref()),
@@ -2317,12 +2594,36 @@ impl AcpFacade {
         let session = thread_id.to_string();
         let thread = held.clone();
         let turn = turn_id.to_string();
+        let started = std::time::SystemTime::now();
         tokio::spawn(async move {
+            let mut answered: Option<Instant> = None;
             loop {
                 if !facade.is_live(&session, &thread) {
                     return;
                 }
                 let limit = facade.stall_limit(Self::live_endpoint_stall(&thread.lock().unwrap()));
+                if facade.flag("promptOpenForBackgroundTasks") == json!(true) {
+                    let silent = {
+                        let guard = thread.lock().unwrap();
+                        if !guard.mapper.as_ref().is_some_and(|m| guard.turn_serial == serial && !m.is_completing() && !m.is_stopped()) {
+                            return;
+                        }
+                        let silent = guard.last_activity.elapsed();
+                        answered.map_or(silent, |answered| silent.min(answered.elapsed()))
+                    };
+                    if silent < limit {
+                        tokio::time::sleep(limit - silent).await;
+                        continue;
+                    }
+                    if facade.end_if_unresponsive().await {
+                        return;
+                    }
+                    answered = Some(Instant::now());
+                    if facade.end_silent_turn(&session, &thread, serial, &turn, started) {
+                        return;
+                    }
+                    continue;
+                }
                 let (silent, silence) = {
                     let guard = thread.lock().unwrap();
                     let Some(mapper) = guard.mapper.as_ref().filter(|m| guard.turn_serial == serial && !m.is_completing() && !m.is_stopped()) else {

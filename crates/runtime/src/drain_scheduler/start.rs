@@ -646,9 +646,7 @@ impl Ctx<'_> {
             }
             let mut live = self.call("conversation.ensureSnapshot", &[json!(agent_id), json!(thread_id)])?;
             let same = gs(&live, "agentId") == gs(&snapshot, "agentId") && gs(&live, "threadId") == gs(&snapshot, "threadId");
-            if same {
-                live = snapshot.clone();
-            } else if snapshot.get("activeTurnId") == Some(&turn_id) {
+            if !same && snapshot.get("activeTurnId") == Some(&turn_id) {
                 snapshot["activeTurnId"] = Value::Null;
                 self.put_snapshot(&snapshot);
             }
@@ -1454,7 +1452,7 @@ mod tests {
         let mut state = DrainState::default();
         state.busy_retries.insert("a1".into(), SessionRetry { generation: 1, refusals: u32::MAX - 1, ..SessionRetry::default() });
         let mut ports = NoPorts;
-        let mut ctx = Ctx { state: &mut state, ports: &mut ports, failure: None };
+        let mut ctx = Ctx { state: &mut state, lease: &mut None, ports: &mut ports, failure: None };
         for _ in 0..3 {
             ctx.retry_busy_session("a1").unwrap();
             // A second refusal while a retry waits changes nothing (`entry.waiting`).

@@ -260,7 +260,7 @@ export function AgentMemoriesSettings(props: AgentMemoriesSettingsProps) {
         onCancel={() => setClearConfirmation(false)}
         onConfirm={clearMemories}
         title={t("memory.clearTitle")}
-        description={t("memory.clearDescription", { total: visibleMemories().length, name: props.port.ownerLabel })}
+        description={t("memory.clearDescription", { count: visibleMemories().length, name: props.port.ownerLabel })}
         confirmLabel={t("memory.clearAll")}
         pending={savingId() === "clear"}
         error={error()}

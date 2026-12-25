@@ -4,7 +4,7 @@ import { Button, ChevronDown, ChevronRight, Text } from "@codebot/ui";
 import { createSignal, For, Show } from "solid-js";
 import { useText } from "../../text";
 import { MarkdownMessageText } from "../conversation/MarkdownMessageText";
-import { routineScheduleSummary } from "../conversation/routine-schedule-ui";
+import { routineScheduleText } from "../conversation/routine-schedule-saved";
 
 export function TemplateInstructions(props: { title: string; description: string; onOpenLink: (url: string) => void }) {
   const { t } = useText();
@@ -124,7 +124,7 @@ export function TemplateRoutines(props: { routines: readonly MarketplaceAgentRou
               <li>
                 <Text variant="body-sm">{routine.name}</Text>
                 <Text tone="muted" variant="caption">
-                  {routineScheduleSummary(routine.schedule, false, text)}
+                  {routineScheduleText(routine.schedule, text)}
                   {routine.active ? "" : ` · ${t("agentTemplate.routine.paused")}`}
                 </Text>
                 <Text tone="secondary" variant="caption" class="agent-template-prose">

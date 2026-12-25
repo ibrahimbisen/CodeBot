@@ -3,13 +3,6 @@
 //! `interrupt` / `#interruptTurn` / `#steerAfterFailedStop` (`src/backend/agent-service.ts`), in the TypeScript order
 //! and with its error texts.
 //!
-//! Not here yet (gaps of this module, listed in `69bec9a41:docs/rust-migration/status/agent-host.md`):
-//! - `#steersAfterTurnStart`: a message sent after the drain took the lane but before the turn started is not steered
-//!   when the turn starts; it waits for the end of that turn.
-//! - `#deliveryThreadId` of a channel delivery (AGENT-TASKS' channel store) and of a messaging delivery (MSG): an
-//!   interrupt of an orphaned turn finds the thread of a task delivery only.
-//! - `routines.noteDeliveryTimezone` (REV-BD): the renderer's send has no time zone anyway.
-//!
 //! Owner: RT-WIRE3. Each channel is added to [`METHODS`] when its handler is registered here (the Tauri shell passes
 //! only these names to the core).
 use crate::error::{AgentError, AgentResult};
@@ -44,6 +37,7 @@ const MESSAGE_TEXT_LIMIT: usize = 100_000;
 const USER_SEND_RETRY_WINDOW_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 /// `FROM_CHROME_LIMIT`.
 const FROM_CHROME_LIMIT: usize = 200;
+const OTHER_DEVICE_LIMIT: usize = 200;
 
 /// `SendMessageInput`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -68,6 +62,7 @@ pub struct SendMessageInput {
     /// The sender's own busy message choice (`"queue"` or `"steer"`). A remote viewer sends its app setting, so a chat
     /// on another computer acts as on this one. The agent's own setting still comes first; `None` uses the app setting.
     pub busy_message_mode: Option<String>,
+    pub from_other_device: bool,
 }
 
 impl SendMessageInput {
@@ -96,6 +91,7 @@ impl SendMessageInput {
                 .and_then(Value::as_str)
                 .filter(|mode| BUSY_MESSAGE_MODES.contains(mode))
                 .map(str::to_string),
+            from_other_device: false,
         }
     }
 }
@@ -116,8 +112,22 @@ struct State {
     stopped_turns: HashMap<String, String>,
     /// `#failedStops`: the turn whose stop failed, by `stopKey(agentId, taskId)`.
     failed_stops: HashMap<String, String>,
+    /// `#steersAfterTurnStart`: the messages sent while the turn of their chat starts, in the order they were sent.
+    late_steers: Vec<LateSteer>,
     /// `#fromChrome`: the deliveries sent from the app's browser bar (oldest first, at most [`FROM_CHROME_LIMIT`]).
     from_chrome: VecDeque<String>,
+    from_other_device: VecDeque<String>,
+    /// `#deliveryTimezones`: the time zone of the person who sent a delivery from another computer.
+    timezones: codebot_runtime::routine_scheduler::DeliveryTimezones,
+}
+
+/// A message that joins the turn of its chat when that turn runs.
+struct LateSteer {
+    delivery_id: String,
+    agent_id: String,
+    task_id: Option<String>,
+    thread_id: String,
+    sent_mode: Option<String>,
 }
 
 impl Delivery {
@@ -125,9 +135,26 @@ impl Delivery {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// `#deliveryTimezones.get(deliveryId)`.
+    pub fn timezone(&self, delivery_id: &str) -> Option<String> {
+        self.state().timezones.get(delivery_id).map(str::to_string)
+    }
+
     /// `#fromChrome.has(deliveryId)`.
     pub fn from_chrome(&self, delivery_id: &str) -> bool {
         self.state().from_chrome.iter().any(|id| id == delivery_id)
+    }
+
+    pub fn from_other_device(&self, delivery_id: &str) -> bool {
+        self.state().from_other_device.iter().any(|id| id == delivery_id)
+    }
+
+    fn note_from_other_device(&self, delivery_id: &str) {
+        let mut state = self.state();
+        state.from_other_device.push_back(delivery_id.to_string());
+        while state.from_other_device.len() > OTHER_DEVICE_LIMIT {
+            state.from_other_device.pop_front();
+        }
     }
 
     /// `#noteFromChrome(deliveryIds)`: a JavaScript `Set` that drops its oldest ids past [`FROM_CHROME_LIMIT`].
@@ -244,6 +271,7 @@ pub fn parse_send_message(value: &Value) -> AgentResult<SendMessageInput> {
             Some(Value::String(mode)) if BUSY_MESSAGE_MODES.contains(&mode.as_str()) => Some(mode.clone()),
             Some(_) => return Err(AgentError::invalid("Invalid busy message mode.")),
         },
+        from_other_device: false,
     })
 }
 
@@ -356,6 +384,21 @@ pub async fn interrupt_execution(host: &Arc<AgentHost>, agent_id: &str, turn_id:
 
 /// `#interruptTurn(agentId, turnId, executionThreadId)`.
 pub async fn interrupt_turn_in(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str, execution_thread: Option<&str>) -> AgentResult<bool> {
+    stop_turn(host, agent_id, turn_id, execution_thread, false).await
+}
+
+pub async fn stop_main_turn_only(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) -> AgentResult<bool> {
+    host.delivery().state().stopped_turns.insert(agent_id.to_string(), turn_id.to_string());
+    steer_after_failed_stop(host, agent_id, None, turn_id, stop_turn(host, agent_id, turn_id, None, true)).await
+}
+
+async fn stop_turn(
+    host: &Arc<AgentHost>,
+    agent_id: &str,
+    turn_id: &str,
+    execution_thread: Option<&str>,
+    keeps_background_work: bool,
+) -> AgentResult<bool> {
     let store = host.store()?;
     let agent = store.existing(agent_id)?;
     let turns = host.turns();
@@ -378,7 +421,7 @@ pub async fn interrupt_turn_in(host: &Arc<AgentHost>, agent_id: &str, turn_id: &
     if turns.turn_started_at(turn_id).is_none() && !turns.is_completing(turn_id) {
         let owner = host
             .conversation()
-            .with(host, |runtime| runtime.snapshot_with_turn(agent_id, turn_id))
+            .with(host, |runtime| runtime.head_with_turn(agent_id, turn_id))
             .map_err(AgentError::new)?;
         if owner.is_none() || turns.has_ended(turn_id) {
             let deliveries = host.mailbox().with(|mailbox| mailbox.find_deliveries_by_turn(agent_id, turn_id))?;
@@ -389,7 +432,7 @@ pub async fn interrupt_turn_in(host: &Arc<AgentHost>, agent_id: &str, turn_id: &
                 let thread_id = match owner_thread {
                     Some(thread) => Some(thread),
                     None => match deliveries.first().and_then(|first| first.get("delivery")?.get("id")?.as_str()) {
-                        Some(delivery_id) => tasks::thread_for_delivery(host, delivery_id)?,
+                        Some(delivery_id) => crate::threads::deps::delivery_thread(host, delivery_id)?,
                         None => None,
                     },
                 };
@@ -402,13 +445,7 @@ pub async fn interrupt_turn_in(host: &Arc<AgentHost>, agent_id: &str, turn_id: &
     let client = host.providers().require_ready_client_for_agent(&agent_value).map_err(AgentError::from)?;
     let snapshot = host
         .conversation()
-        .with(host, |runtime| {
-            runtime
-                .active_snapshots()
-                .into_iter()
-                .find(|(id, snapshot)| id == agent_id && codebot_runtime::snapshot_cache::active_turn_id(snapshot) == Some(turn_id))
-                .map(|(_, snapshot)| snapshot)
-        })
+        .with(host, |runtime| runtime.head_with_turn(agent_id, turn_id))
         .map_err(AgentError::new)?;
     if execution_thread.is_none() && snapshot.is_none() {
         return Ok(false);
@@ -418,7 +455,11 @@ pub async fn interrupt_turn_in(host: &Arc<AgentHost>, agent_id: &str, turn_id: &
         .or_else(|| snapshot.as_ref().and_then(|snapshot| snapshot.get("threadId")).and_then(Value::as_str).map(str::to_string));
     let Some(session) = running_session(host, &agent, target_thread_id.as_deref())? else { return Ok(false) };
     host.images().interrupt(host, agent_id, &session, turn_id);
-    let response = provider_request(host, &client, "turn/interrupt", json!({ "threadId": session, "turnId": turn_id })).await?;
+    let mut params = json!({ "threadId": session, "turnId": turn_id });
+    if keeps_background_work && agent.get("provider").and_then(Value::as_str) == Some("claude") {
+        params["keepsBackgroundWork"] = json!(true);
+    }
+    let response = provider_request(host, &client, "turn/interrupt", params).await?;
     if response.get("turnActive") == Some(&Value::Bool(false)) && turn_runs_only_in_snapshot(host, agent_id, turn_id)? {
         tracing::warn!(agent_id, turn_id, "Stop found a chat turn that its provider does not run. It ends as interrupted.");
         turns.settle_orphaned_turn(host, agent_id, target_thread_id.as_deref(), turn_id, "interrupted").await;
@@ -471,8 +512,30 @@ fn turn_runs_only_in_snapshot(host: &Arc<AgentHost>, agent_id: &str, turn_id: &s
         return Ok(false);
     }
     host.conversation()
-        .with(host, |runtime| runtime.snapshot_with_turn(agent_id, turn_id).is_some())
+        .with(host, |runtime| runtime.head_with_turn(agent_id, turn_id).is_some())
         .map_err(AgentError::new)
+}
+
+/// `#endDroppedTurns(provider)`: a restart of the provider waits for its turns. A turn that the app never saw start and
+/// that the provider's client does not run ends as interrupted.
+pub(crate) async fn end_dropped_turns(host: &Arc<AgentHost>, provider: &str) -> AgentResult<()> {
+    let active = host.conversation().with(host, |runtime| runtime.active_snapshots()).map_err(AgentError::new)?;
+    for (agent_id, snapshot) in active {
+        let Some(turn_id) = codebot_runtime::snapshot_cache::active_turn_id(&snapshot) else { continue };
+        let Some(agent) = host.store()?.get(&agent_id) else { continue };
+        if agent.get("provider").and_then(Value::as_str) != Some(provider) || !turn_runs_only_in_snapshot(host, &agent_id, turn_id)? {
+            continue;
+        }
+        let thread_id = snapshot.get("threadId").and_then(Value::as_str);
+        let Some(session) = running_session(host, &agent, thread_id)? else { continue };
+        let client = host.providers().client_for_agent(&Value::Object(agent)).and_then(|client| host.providers().runtime_client(&client));
+        if client.and_then(|client| client.runs_turn(&session, turn_id)) != Some(false) {
+            continue;
+        }
+        tracing::warn!(agent_id, turn_id, "A provider restart found a turn that its provider does not run. It ends as interrupted.");
+        host.turns().settle_orphaned_turn(host, &agent_id, thread_id, turn_id, "interrupted").await;
+    }
+    Ok(())
 }
 
 /// `AgentService.sendMessage(input, sender, timezone, fromChrome)`: the receipt of the queued message.
@@ -508,8 +571,18 @@ pub fn compact_command(text: &str, has_files: bool) -> bool {
     !has_files && js_trim(text).eq_ignore_ascii_case("/compact")
 }
 
+/// `#reportsCompactions(agentId)`: the app hears of each compaction of the agent's session.
+pub(crate) fn reports_compactions(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+    let Some(agent) = host.store().ok().and_then(|store| store.get(agent_id)) else { return false };
+    host.providers().client_for_agent(&Value::Object(agent)).is_some_and(|client| {
+        let guard = client.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        use ContextCompaction::{Events, Handoff, Native};
+        matches!(guard.capabilities().context_compaction, Some(Events | Handoff | Native))
+    })
+}
+
 /// False for a provider with no compaction of the app: its own `/compact` command gets the text.
-fn host_compacts(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+pub(crate) fn host_compacts(host: &Arc<AgentHost>, agent_id: &str) -> bool {
     let Some(agent) = host.store().ok().and_then(|store| store.get(agent_id)) else { return false };
     host.providers().client_for_agent(&Value::Object(agent)).is_some_and(|client| {
         let guard = client.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -602,7 +675,7 @@ async fn send_user_message(
     host: &Arc<AgentHost>,
     input: &SendMessageInput,
     sender: Option<&Value>,
-    _timezone: Option<&str>,
+    timezone: Option<&str>,
     idempotency_key: Option<&str>,
 ) -> AgentResult<Value> {
     let agent_ids = [input.agent_id.clone()];
@@ -657,8 +730,8 @@ async fn send_user_message(
     };
     let delivery_id = delivery.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
     crate::live_voice::record_relayed(host, &delivery_id, input.relayed.as_ref()); // RT-WIRE3-B
-    if input.plan_mode {
-        crate::plan_mode::mark(&delivery_id);
+    if input.plan_mode && provider == "claude" {
+        crate::plan_mode::mark(host, std::slice::from_ref(&delivery_id));
     }
     if let Some(task) = &task
         && tasks::thread_id(host, &task.task_id)?.is_none()
@@ -669,6 +742,12 @@ async fn send_user_message(
             host.mailbox().with(|mailbox| mailbox.forget_idempotency_key(key));
         }
         return Err(AgentError::text("error.backend.threadArchived"));
+    }
+    if let Some(timezone) = timezone {
+        host.delivery().state().timezones.note(&delivery_id, timezone);
+    }
+    if input.from_other_device {
+        host.delivery().note_from_other_device(&delivery_id);
     }
     let target_thread_id = match &task {
         Some(task) => Some(task.thread_id.clone()),
@@ -692,10 +771,10 @@ async fn send_user_message(
     };
     let sent_mode = input.busy_message_mode.as_deref();
     if provider == "claude" {
-        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, Some(Box::new(release))).await;
+        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, false, Some(Box::new(release))).await;
     } else {
         release();
-        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, None).await;
+        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, false, None).await;
     }
     if task.is_none() {
         crate::lifecycle::emit_agents_changed(host)?;
@@ -886,10 +965,12 @@ fn mark_steer_fallback(host: &Arc<AgentHost>, agent_id: &str, delivery_id: &str,
     }
 }
 
-/// `#steerWhenBusy(agent, task, snapshot, deliveryId, explain: true, wait: false, afterSteer)`: a message sent while a
-/// turn runs joins that turn (`#steerSentMessage`, `QueueControls.steer`) when the agent steers busy messages, its
-/// model steers and the turn is not a routine run. Else the message waits in the queue, and its row says why. The steer
-/// itself runs on the agent thread after the send answers (`Effect.forkIn`).
+/// `#steerWhenBusy(agent, task, snapshot, deliveryId, explain: true, wait, afterSteer)`: a message sent while a turn runs
+/// joins that turn (`#steerSentMessage`, `QueueControls.steer`) when the agent steers busy messages, its model steers and
+/// the turn is not a routine run. Else the message waits in the queue, and its row says why. While the turn starts, the
+/// message waits for it ([`observe`]). Without `wait` the steer itself runs on the agent thread after the send answers
+/// (`Effect.forkIn`).
+#[allow(clippy::too_many_arguments)]
 async fn steer_when_busy(
     host: &Arc<AgentHost>,
     agent: &Map<String, Value>,
@@ -897,17 +978,34 @@ async fn steer_when_busy(
     snapshot: &Value,
     delivery_id: &str,
     sent_mode: Option<&str>,
+    wait: bool,
     after_steer: AfterSteer,
 ) {
     let agent_id = crate::store::agent::id(agent).to_string();
     let task_id = task.map(|task| task.task_id.as_str());
-    let steer_turn_id = codebot_runtime::snapshot_cache::active_turn_id(snapshot)
-        .filter(|turn_id| !host.delivery().stop_holds(host, &agent_id, task_id, turn_id))
-        .map(str::to_string);
-    let Some(turn_id) = steer_turn_id else {
+    let chat = snapshot.get("threadId").and_then(Value::as_str);
+    let mut active = codebot_runtime::snapshot_cache::active_turn_id(snapshot).map(str::to_string);
+    let starting = active.is_none() && host.mailbox().with(|mailbox| mailbox.lane_active(&agent_id, task_id));
+    if active.is_none() && !starting {
+        return run_after_steer(after_steer);
+    }
+    let steers = busy_message_mode_for(host, agent, sent_mode).await == "steer";
+    if let Some(thread_id) = chat.filter(|_| starting && steers) {
+        // The turn can have started while the app answered with its setting.
+        active = running_turn(host, &agent_id, thread_id);
+        if active.is_none() {
+            host.delivery().state().late_steers.push(LateSteer {
+                delivery_id: delivery_id.to_string(),
+                agent_id: agent_id.clone(),
+                task_id: task_id.map(str::to_string),
+                thread_id: thread_id.to_string(),
+                sent_mode: sent_mode.map(str::to_string),
+            });
+        }
+    }
+    let Some(turn_id) = active.filter(|turn_id| !host.delivery().stop_holds(host, &agent_id, task_id, turn_id)) else {
         return run_after_steer(after_steer);
     };
-    let steers = busy_message_mode_for(host, agent, sent_mode).await == "steer";
     let model = crate::engine_routes::drain::model_for_turn(host, &agent_id, &turn_id)
         .ok()
         .flatten()
@@ -937,11 +1035,11 @@ async fn steer_when_busy(
     if !steers {
         return run_after_steer(after_steer);
     }
-    let thread_id = snapshot
-        .get("threadId")
-        .and_then(Value::as_str)
-        .or_else(|| agent.get("threadId").and_then(Value::as_str))
-        .map(str::to_string);
+    let thread_id = chat.or_else(|| agent.get("threadId").and_then(Value::as_str)).map(str::to_string);
+    if wait {
+        steer_sent_message(host, &agent_id, thread_id.as_deref(), delivery_id, &turn_id).await;
+        return run_after_steer(after_steer);
+    }
     let delivery_id = delivery_id.to_string();
     let pending = Arc::new(Mutex::new(after_steer));
     let later = Arc::clone(&pending);
@@ -969,6 +1067,48 @@ async fn steer_sent_message(host: &Arc<AgentHost>, agent_id: &str, thread_id: Op
     }
     mark_steer_fallback(host, agent_id, delivery_id, "steer-failed");
     crate::mailbox::sync::emit_queue(host, agent_id);
+}
+
+/// The turn that the live chat of the thread runs.
+fn running_turn(host: &Arc<AgentHost>, agent_id: &str, thread_id: &str) -> Option<String> {
+    let (_, snapshot) = live_snapshot(host, agent_id, Some(thread_id)).ok()?;
+    codebot_runtime::snapshot_cache::active_turn_id(&snapshot).map(str::to_string)
+}
+
+/// The message waits in the queue, and nothing says that it could not join a turn.
+fn may_join(host: &Arc<AgentHost>, delivery_id: &str) -> bool {
+    let context = host.mailbox().with(|mailbox| mailbox.get_delivery(delivery_id)).ok().flatten();
+    context.is_some_and(|context| context["delivery"]["status"] == "queued" && context["delivery"]["steerFallback"].is_null())
+}
+
+/// `#steerAfterTurnStart(agentId, threadId)`: the messages sent while this turn started join it, in their order.
+pub(crate) fn observe(host: &Arc<AgentHost>, event: &Value) {
+    if event["type"] != "turn-started" {
+        return;
+    }
+    let mut late = std::mem::take(&mut host.delivery().state().late_steers);
+    late.retain(|steer| may_join(host, &steer.delivery_id));
+    let (joining, later): (Vec<_>, Vec<_>) =
+        late.into_iter().partition(|steer| event["agentId"] == *steer.agent_id && event["threadId"] == *steer.thread_id);
+    host.delivery().state().late_steers = later;
+    if !joining.is_empty() {
+        host.spawn(move |host| async move {
+            for steer in joining {
+                steer_started_turn(&host, &steer).await;
+            }
+        });
+    }
+}
+
+/// `#steerStartedTurn(agentId, threadId, deliveryId, taskId)`.
+async fn steer_started_turn(host: &Arc<AgentHost>, steer: &LateSteer) {
+    let Some(agent) = host.store().ok().and_then(|store| store.get(&steer.agent_id)) else { return };
+    let task = steer.task_id.as_deref().map(|task_id| tasks::require_open(host, &steer.agent_id, task_id)).transpose();
+    let (Ok(task), Ok((_, snapshot))) = (task, live_snapshot(host, &steer.agent_id, Some(&steer.thread_id))) else { return };
+    if may_join(host, &steer.delivery_id) {
+        let sent_mode = steer.sent_mode.as_deref();
+        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &steer.delivery_id, sent_mode, true, None).await;
+    }
 }
 
 #[cfg(test)]
@@ -1026,6 +1166,7 @@ mod tests {
                 provider_starts_later: false,
                 late_answer: false,
                 busy_message_mode: None,
+                from_other_device: false,
             }
         );
         let replied = parse_send_message(&json!({ "agentId": "a", "text": "hi", "replyToMessageId": " m1 " })).unwrap();

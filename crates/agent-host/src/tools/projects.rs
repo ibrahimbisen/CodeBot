@@ -3,7 +3,8 @@
 //!
 //! The work is the app's project service: the core sets [`ProjectTools`] ([`set_project_tools`]), which answers as the
 //! `projects:*` IPC channels do (with their checks and their `projects:changed` events). A change needs the user's
-//! approval on a card, unless a person's message in the agent's own chat started the turn.
+//! approval on a card, unless a person's message in the agent's own chat started the turn. An agent with limits always
+//! needs the card for a change that can give it more folders or more access.
 use super::host_env::HostEnv;
 use super::request::ToolRequest;
 use super::env::{Res, ToolEnv};
@@ -43,7 +44,22 @@ fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 
 /// A request of the project service.
 async fn call(service: &Arc<dyn ProjectTools>, channel: &str, payload: Value) -> Result<Value, String> {
-    service.call(channel, payload).await
+    service.call(channel, payload).await.map(project_with_agents)
+}
+
+fn project_with_agents(answer: Value) -> Value {
+    let Value::Object(mut detail) = answer else { return answer };
+    match detail.remove("project") {
+        Some(Value::Object(mut project)) => {
+            project.extend(detail);
+            Value::Object(project)
+        }
+        Some(other) => {
+            detail.insert("project".into(), other);
+            Value::Object(detail)
+        }
+        None => Value::Object(detail),
+    }
 }
 
 /// The fields of `arguments` that the project payload takes.
@@ -65,6 +81,7 @@ fn shown(project: &Value) -> Value {
         "agentIds",
         "agents",
         "archivedAt",
+        "notMoved",
     ] {
         if let Some(value) = project.get(key) {
             out.insert(key.to_string(), value.clone());
@@ -113,7 +130,12 @@ pub async fn handle(env: &HostEnv, request: &ToolRequest, params: &Value, sender
                     return Ok(tool_failure(&format!("No agent has the id {agent_id}. Call list_agents for the ids.")));
                 }
             }
-            let mut summary = format!("create the project \"{name}\" in {folder}");
+            let mut folders = vec![folder];
+            folders.extend(arguments.get("additionalFolders").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str));
+            let mut summary = format!("create the project \"{name}\" in {}", folders.join(", "));
+            if let Some(level) = arguments.get("accessLevel").and_then(Value::as_str) {
+                summary.push_str(&format!(" with the access level \"{level}\""));
+            }
             if !moved.is_empty() {
                 summary.push_str(&format!(" and move {} agent(s) into it", moved.len()));
             }
@@ -128,9 +150,12 @@ pub async fn handle(env: &HostEnv, request: &ToolRequest, params: &Value, sender
             };
             let project_name = text(&project, "name").unwrap_or(project_id).to_string();
             if tool == "update_project" {
-                let changed: Vec<&str> = ["name", "mainFolder", "instructions", "replyRule", "accessLevel"]
+                let changed: Vec<String> = ["name", "mainFolder", "instructions", "replyRule", "accessLevel"]
                     .into_iter()
-                    .filter(|key| arguments.contains_key(*key))
+                    .filter_map(|key| match (key, arguments.get(key)?) {
+                        ("mainFolder" | "accessLevel", Value::String(value)) => Some(format!("{key} to \"{value}\"")),
+                        _ => Some(key.to_string()),
+                    })
                     .collect();
                 if changed.is_empty() {
                     return Ok(tool_failure("Give at least one field to change."));
@@ -160,7 +185,9 @@ pub async fn handle(env: &HostEnv, request: &ToolRequest, params: &Value, sender
         _ => return Ok(tool_failure(&format!("Unknown project tool {tool}."))),
     };
 
-    if let Some(refused) = approve(env, request, params, sender, &summary).await? {
+    let widens = tool != "update_project" || arguments.contains_key("mainFolder") || arguments.contains_key("accessLevel");
+    let limited = super::limits::of(env.host(), sender).map_err(ToolError::Failed)?.is_some();
+    if let Some(refused) = approve(env, request, params, sender, &summary, widens && limited).await? {
         return Ok(refused);
     }
 
@@ -242,11 +269,18 @@ async fn create(service: &Arc<dyn ProjectTools>, arguments: &Map<String, Value>)
 }
 
 /// The user's approval: `None` when the change may go on, else the answer of a refused or unanswered card. A person's
-/// message in the agent's own chat is the approval.
-async fn approve(env: &HostEnv, request: &ToolRequest, params: &Value, sender: &str, summary: &str) -> Res<Option<Value>> {
+/// message in the agent's own chat is the approval, but not for a change that must have a card (`always`).
+async fn approve(
+    env: &HostEnv,
+    request: &ToolRequest,
+    params: &Value,
+    sender: &str,
+    summary: &str,
+    always: bool,
+) -> Res<Option<Value>> {
     let thread_id = text(params, "threadId").unwrap_or_default();
     let turn_id = text(params, "turnId").unwrap_or_default();
-    if super::turn::requested_by_person_in(env, sender, turn_id, thread_id)? {
+    if !always && super::turn::requested_by_person_in(env, sender, turn_id, thread_id)? {
         return Ok(None);
     }
     let caller = env.store_list()?.into_iter().find(|agent| text(agent, "id") == Some(sender));
@@ -282,4 +316,49 @@ async fn approve(env: &HostEnv, request: &ToolRequest, params: &Value, sender: &
     } else {
         json!({ "status": "declined", "next": "The user selected Deny, so nothing changed. Do not try again for this request." })
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Service(Mutex<Vec<String>>);
+
+    impl ProjectTools for Service {
+        fn call(&self, channel: &str, payload: Value) -> BoxFuture<Result<Value, String>> {
+            let mut agents = self.0.lock().unwrap();
+            let agent = payload["agentId"].as_str().unwrap_or_default().to_string();
+            match channel {
+                "projects:create" => agents.push("made".into()),
+                "projects:add-agent" if agent == "busy" => return Box::pin(async { Err("The agent works.".to_string()) }),
+                "projects:add-agent" => agents.push(agent),
+                "projects:remove-agent" => agents.retain(|id| *id != agent),
+                other => panic!("{other}"),
+            }
+            let project = json!({ "id": "p1", "name": "Shop", "agentIds": *agents });
+            Box::pin(async move { Ok(json!({ "project": project, "agents": [], "folders": [] })) })
+        }
+    }
+
+    async fn created(existing: &[&str]) -> Value {
+        let service: Arc<dyn ProjectTools> = Arc::new(Service::default());
+        let arguments = json!({ "name": "Shop", "mainFolder": "/shop", "existingAgentIds": existing });
+        shown(&create(&service, arguments.as_object().unwrap()).await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_new_project_takes_the_existing_agents() {
+        let project = created(&["a1", "a2"]).await;
+        assert_eq!(project["id"], "p1");
+        assert_eq!(project["name"], "Shop");
+        assert_eq!(project["agentIds"], json!(["a1", "a2"]));
+        assert_eq!(project.get("notMoved"), None);
+        assert_eq!(created(&[]).await["agentIds"], json!(["made"]));
+        let some = created(&["busy", "a1"]).await;
+        assert_eq!(some["agentIds"], json!(["a1"]));
+        assert_eq!(some["notMoved"], json!(["busy: The agent works."]));
+        assert_eq!(created(&["busy"]).await["agentIds"], json!(["made"]));
+    }
 }

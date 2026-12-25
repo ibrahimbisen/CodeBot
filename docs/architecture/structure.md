@@ -65,6 +65,46 @@ UI to main, backend, and preload; main, backend, and preload to renderer; contra
 SolidJS, provider, Cloudflare, and application code; and the account server to desktop code.
 `noNodejsModules` keeps Node.js out of contracts and the team client.
 
+## What a window may run
+
+The windows of the desktop app load `crates/tauri-shell/web/index.html`, or `stopped.html` after a page that stopped
+several times. The `Content-Security-Policy` in these files is the page rule: a window runs only the app's own files.
+A text of an agent, a web page or a file never becomes code there, also when a part of the page shows it in a wrong way.
+
+- Do not add `'unsafe-inline'`, `'unsafe-eval'`, `data:`, `blob:` or a web address to `script-src` or `worker-src`.
+  The web addresses in the other parts are for pictures, sounds, copies of pictures and the viewer of a remote desktop.
+- A new address scheme of the app, or a new kind of frame, needs its entry in the rule. The tests in `page_rule.rs`
+  compare the rule with the schemes of `features/protocols.rs`.
+- Pages of agents (`codebot-visual:`), live pages, Velm and the hidden Team WebRTC page have rules of their own. An agent
+  page runs its scripts in a frame that cannot reach the window.
+- What the rule stops is one line in the log: `The page rule stopped a part of the page`, with the part of the rule and
+  the kind of address (`web/src/page-rule.ts`).
+- Page scripts of the end-to-end tests ask the shell to run their steps (`shell_test_eval`, only in the test mode). A
+  script from before the page rule gets a helper that does this for it (`old_test_script.js`).
+- A release has no test mode (`crates/os/src/test_mode.rs`). Only a debug build, or a build with the feature `test-mode`,
+  has the switches and the commands of the tests. A release that is started with `CODEBOT_SHELL_TEST=1` ends at once with
+  a message, so a test never goes on with real windows and real keys. A new part of the test mode asks
+  `shell::test_mode()` or `shell::TEST_BUILD`; a new test command needs the condition in `main.rs`.
+  `scripts/release/check-no-test-mode.sh` looks for these parts in the program of each release and stops the release when
+  it finds one.
+- A release also drops the variables that open the web view to another program, such as a port for a debugger
+  (`session_environment.rs`).
+
+`scripts/page-rule-e2e.ts` opens the first start, the sign-in and each kind of content in a hidden app, and then tries to
+run code in every way that a page knows. The tests that open the other pages (`joined-pages-e2e.ts`, `agent-dock-e2e.ts`,
+`joined-browser-e2e.ts`, `remote-desktop-window-e2e.ts`, `page-recovery-e2e.ts`) end with a check that the rule stopped
+nothing (`stoppedByPageRule` in `chat-e2e-support.ts`).
+
+The three systems show the pages with three different web views, so a test on the Mac says nothing about Windows and
+Linux. The workflow `platform-app-tests.yml` builds the app of a branch on machines of GitHub and runs these tests and
+the checks of the test mode there. Somebody starts it by hand; it makes no release:
+`gh workflow run platform-app-tests.yml -R ibrahimbisen/CodeBot --ref <branch>`. What is different there:
+
+- Windows has other addresses: the pages are at `http://tauri.localhost`, and an address of the app such as
+  `codebot-attachment://file/<id>` is `http://codebot-attachment.localhost/file/<id>` (`web/src/app-schemes.ts`).
+- On Linux a player does not play an address of the app, so it gets a copy of its file, at most 64 MB
+  (`web/src/player-copies.ts`). A frame with a PDF file never tells that it is loaded.
+
 ## State ownership
 
 - `codebot.db` is the source of truth for CodeBot agents, conversations, queues, reactions,
@@ -130,6 +170,11 @@ SolidJS, provider, Cloudflare, and application code; and the account server to d
   Nothing copies it first, so `src/backend/browser-state.ts` re-validates every bound it reads rather
   than trusting it: a tab whose environment fails validation is still returned, without that
   environment, because losing the user's open tab is worse than losing an emulated viewport.
+- `codebot-remote-servers-v1.json` is the list of joined servers (`crates/servers/src/store.rs`). Each write goes to
+  the good copy `<file>.last-good` too. When the list is damaged or gone at the start, the damaged file is kept as
+  `<file>.corrupt-<time>`, the good copy takes its place, and the main window tells the user (`servers:list-problem`,
+  `server-list-banner.ts`). Without a good copy the list starts empty, and the servers of the account come back from
+  the directory. A list of a newer version stays unchanged: it does not show, and no write replaces it.
 - `~/CodeBot/Shared/Data/agent-data.db` is one SQLite file that holds every table the agents create
   for themselves, outside `codebot.db` and outside the migration runner. One file gives the agents
   one namespace and lets them join across each other's tables. Every agent can read and write every

@@ -399,6 +399,24 @@ async fn a_duplicate_is_placed_after_its_source_and_committed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_duplicate_request_that_comes_again_gets_the_first_copy() {
+    let folder = tempfile::tempdir().unwrap();
+    let world = open(folder.path());
+    agent(&world).await;
+    let ask = || {
+        let payload = json!({ "agentId": AGENT, "operationId": "9b2fca2e-7a7e-4f0b-9f5f-1f3c1d0f5a11" });
+        let request = duplicate::parse(&payload).unwrap();
+        world.host.run(|host| async move { duplicate::duplicate_requested(&host, &request).await })
+    };
+    let (first, second) = tokio::join!(ask(), ask());
+    let (first, second, third) = (first.unwrap().unwrap(), second.unwrap().unwrap(), ask().await.unwrap().unwrap());
+    let copy = first["agent"]["id"].as_str().unwrap();
+    assert_eq!((second["agent"]["id"].as_str(), third["agent"]["id"].as_str()), (Some(copy), Some(copy)));
+    assert!(third["layout"].to_string().contains(copy));
+    assert_eq!(world.host.store().unwrap().list().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unknown_agent_is_not_duplicated() {
     let folder = tempfile::tempdir().unwrap();
     let world = open(folder.path());
@@ -566,6 +584,52 @@ async fn a_reviewed_profile_is_saved_once_per_operation() {
     assert_eq!(other, Err(text("error.agent.saveOtherAgent")));
     let gone = json!({ "operationId": "0e5b7d3c-1a2b-4c3d-8e4f-5a6b7c8d9e0f", "agentId": "agent-other", "draft": draft });
     assert_eq!(save_profile(&world, gone).await, Err(text("error.agent.gone")));
+}
+
+// ---------- the sidebar at the start ----------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_sidebar_keeps_the_place_of_each_chat_that_still_exists() {
+    use codebot_agent_host::admin::sidebar_layout::{Action, SidebarLayoutStore};
+    const HIDDEN: &str = "agent-22222222-2222-4222-8222-222222222222";
+    let folder = tempfile::tempdir().unwrap();
+    let world = open(folder.path());
+    agent(&world).await;
+    let agents = world.host.store().unwrap();
+    agents.get_or_create(HIDDEN, Some("Eve"), None).await.unwrap();
+    agents.set_hidden(HIDDEN, Some("2026-01-01T00:00:00.000Z")).unwrap();
+    let owner = || json!({ "kind": "member", "id": "pat", "name": "Pat" });
+    for room in ["room-open", "room-archived"] {
+        let draft = json!({
+            "name": room, "title": room, "instructions": "", "members": [], "leadAgentId": null,
+            "people": [{ "memberId": "pat", "since": "start" }], "talk": "people"
+        });
+        let save = json!({ "type": "save", "operationId": format!("save-{room}"), "channelId": room, "draft": draft });
+        codebot_agent_host::channels::apply::apply(&world.host, save, owner(), vec![]).await.unwrap();
+    }
+    let archive = json!({ "type": "archive", "operationId": "archive", "channelId": "room-archived" });
+    codebot_agent_host::channels::apply::apply(&world.host, archive, owner(), vec![]).await.unwrap();
+
+    let user_data = folder.path().join("userData");
+    let chats = [AGENT, "agent-gone", "room-archived", HIDDEN, "room-gone", "room-open"].map(str::to_string);
+    let mut saved = SidebarLayoutStore::open(&user_data).unwrap();
+    saved.mutate(&Action::Create { name: "Work".into(), agent_id: None, parent_id: None }, &chats).unwrap();
+    let section = saved.layout().sections[0].id.clone();
+    for chat in &chats {
+        let place = Action::MoveAgent { agent_id: chat.clone(), section_id: Some(section.clone()), before_agent_id: None };
+        saved.mutate(&place, &chats).unwrap();
+    }
+    let before = saved.snapshot();
+    assert_eq!(before["agentOrder"], json!(chats));
+
+    let after = codebot_agent_host::admin::sidebar_layout_snapshot(&world.host).unwrap();
+    assert_eq!(after["agentOrder"], json!([AGENT, "room-archived", HIDDEN, "room-open"]));
+    assert_eq!(after["agentAssignments"], json!({ AGENT: section, "room-archived": section, HIDDEN: section, "room-open": section }));
+    assert_eq!((&after["sections"], &after["order"]), (&before["sections"], &before["order"]));
+
+    // A list without any chat is a list that the app could not read.
+    let mut stored = SidebarLayoutStore::open(&user_data).unwrap();
+    assert_eq!(stored.reconcile_agents(&[]).unwrap(), (after, false));
 }
 
 // ---------- agent:list-installed-skills ----------

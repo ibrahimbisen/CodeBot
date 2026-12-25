@@ -426,6 +426,15 @@ pub async fn login_search_path() -> Vec<String> {
     folders
 }
 
+pub async fn agent_launch_path() -> Option<String> {
+    if cfg!(windows) {
+        return None;
+    }
+    let folders: Vec<String> =
+        login_search_path().await.into_iter().filter(|folder| Path::new(folder).is_absolute()).collect();
+    (!folders.is_empty()).then(|| folders.join(":"))
+}
+
 /// `cliLaunchPath(executable, source)`: the login shell folders, with the CLI's own folder for an installed CLI.
 pub async fn cli_launch_path(executable: &str, source: CliSource) -> Option<String> {
     if cfg!(windows) {

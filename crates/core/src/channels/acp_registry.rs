@@ -230,6 +230,9 @@ fn accept_empty(_: &Value) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
+/// An installation downloads a program: the usual limit of 15 seconds shows an error while the other computer goes on.
+const INSTALL_TIMEOUT_MS: u64 = 10 * 60_000;
+
 async fn remote_with(
     context: &Context,
     server: &str,
@@ -241,7 +244,9 @@ async fn remote_with(
     if !servers.supports_capability(server, CAPABILITY).await {
         return Err(plain(text::UNAVAILABLE));
     }
-    servers.request_decoded(server, route, RemoteRequestInit::post(body), decode).await.map_err(RpcError::from)
+    let timeout_ms = (route == ROUTE_INSTALL).then_some(INSTALL_TIMEOUT_MS);
+    let init = RemoteRequestInit { timeout_ms, ..RemoteRequestInit::post(body) };
+    servers.request_decoded(server, route, init, decode).await.map_err(RpcError::from)
 }
 
 async fn handle(context: &Context, channel: &str, params: &Value) -> Result<Value, RpcError> {
@@ -262,7 +267,7 @@ async fn handle(context: &Context, channel: &str, params: &Value) -> Result<Valu
             if server != LOCAL_SERVER_ID {
                 return remote(context, &server, ROUTE_STATUS, decode_operations).await;
             }
-            Ok(json!([]))
+            Ok(service(context).status())
         }
         "acp-registry:search" => {
             let (server, query) = inputs::agent_request(params, service::parse_registry_query).map_err(plain)?;
@@ -397,6 +402,16 @@ mod tests {
         let bad = json!([{ "registryId": "a", "customAgentId": "x", "version": "1", "distribution": "pip",
             "generation": GENERATION, "command": "c" }]);
         assert_eq!(super::records(Text::Read(bad.to_string())).unwrap_err(), text::INVALID);
+    }
+
+    #[tokio::test]
+    async fn the_state_of_an_installation_reaches_the_page() {
+        let (context, _folder) = crate::channels::host::capability_guard::test_context();
+        let request = json!({ "serverId": "local" });
+        assert_eq!(handle(&context, "acp-registry:status", &request).await.expect("a list"), json!([]));
+        service(&context).set_status("one", "installing", None);
+        let shown = handle(&context, "acp-registry:status", &request).await.expect("a list");
+        assert_eq!(shown, json!([{ "registryId": "one", "state": "installing", "message": null }]));
     }
 
     #[test]

@@ -51,6 +51,12 @@ import type {
 } from "./ipc-agent-admin";
 import type { AgentAnalytics, AgentAnalyticsInput } from "./ipc-agent-analytics";
 import type {
+  AgentCheckerList,
+  AgentCheckerListInput,
+  ControlAgentCheckerInput,
+  StartAgentCheckerInput,
+} from "./ipc-agent-checkers";
+import type {
   AgentDockAction,
   AgentDockDisplayInfo,
   AgentDockDragPhase,
@@ -133,6 +139,7 @@ import type {
   SetProviderApiKeyInput,
   SubmitProviderAccountCodeLoginInput,
   SubmitProviderCodeLoginInput,
+  UseProviderAccountInput,
 } from "./ipc-agent-status";
 import type {
   AgentTask,
@@ -318,6 +325,13 @@ import type {
   SetChannelPeopleInput,
   TeamPerson,
 } from "./ipc-chat-channels";
+import type {
+  ChatRewindState,
+  ChatRewindUndo,
+  ReadChatRewindInput,
+  RewindChatInput,
+  UndoChatRewindInput,
+} from "./ipc-chat-rewind";
 import type { ClaudeChromeSetting } from "./ipc-claude-chrome";
 import type { ClaudeCompactWindowSetting } from "./ipc-claude-compact-window";
 import type {
@@ -791,6 +805,7 @@ import type {
   ScopedDirectTypingEvent,
   ScopedTeamPresenceSnapshot,
   SendDirectMessageInput,
+  ServerListProblem,
   ServerSummary,
   SetLockedScreenAccessInput,
   SetServerHiddenInput,
@@ -808,6 +823,7 @@ import type {
 import type {
   OpenTerminalInput,
   ResizeTerminalInput,
+  ShownTerminalInput,
   TerminalData,
   TerminalExit,
   TerminalSession,
@@ -1065,6 +1081,7 @@ export const IPC_ENDPOINTS = {
     renameProviderAccount: request<RenameProviderAccountInput, AgentStatus>()("app:rename-provider-account"),
     removeProviderAccount: request<RemoveProviderAccountInput, AgentStatus>()("app:remove-provider-account"),
     setProviderAccountPool: request<SetProviderAccountPoolInput, AgentStatus>()("app:set-provider-account-pool"),
+    useProviderAccount: request<UseProviderAccountInput, AgentStatus>()("app:use-provider-account"),
     setLiveVoiceAccount: request<SetLiveVoiceAccountInput, AgentStatus>()("app:set-live-voice-account"),
     signOutProvider: request<AgentProviderId, AgentStatus>()("app:sign-out-provider"),
     providerUsageResets: request<AgentProviderId, ProviderUsageResets[]>()("app:provider-usage-resets"),
@@ -1303,6 +1320,7 @@ export const IPC_ENDPOINTS = {
     renameAccount: scopedRequest<RenameProviderAccountInput, void, "required">()("provider-admin:rename-account"),
     removeAccount: scopedRequest<RemoveProviderAccountInput, void, "required">()("provider-admin:remove-account"),
     setAccountPool: scopedRequest<SetProviderAccountPoolInput, void, "required">()("provider-admin:set-account-pool"),
+    useAccount: scopedRequest<UseProviderAccountInput, void, "required">()("provider-admin:use-account"),
     setLiveVoiceAccount: scopedRequest<SetLiveVoiceAccountInput, void, "required">()(
       "provider-admin:set-live-voice-account",
     ),
@@ -1855,6 +1873,9 @@ export const IPC_ENDPOINTS = {
     deleteConversationMessage: scopedRequest<DeleteConversationMessageInput, void>()(
       "agent:delete-conversation-message",
     ),
+    readChatRewind: scopedRequest<ReadChatRewindInput, ChatRewindState>()("agent:read-chat-rewind"),
+    rewindChat: scopedRequest<RewindChatInput, ChatRewindUndo>()("agent:rewind-chat"),
+    undoChatRewind: scopedRequest<UndoChatRewindInput, void>()("agent:undo-chat-rewind"),
     withdrawFeedback: scopedRequest<WithdrawFeedbackInput, WithdrawFeedbackResult>()("agent:withdraw-feedback"),
     listQueue: scopedRequest<string, QueueSnapshot>()("agent:list-queue"),
     listActiveQueues: scopedRequest<string[], AgentActiveQueues | null>()("agent:list-active-queues"),
@@ -1882,6 +1903,9 @@ export const IPC_ENDPOINTS = {
     acknowledgeFailedTurn: scopedRequest<AcknowledgeFailedTurnInput, void>()("agent:acknowledge-failed-turn"),
     cancelQueuedMessage: scopedRequest<CancelQueuedMessageInput, void>()("agent:cancel-queued-message"),
     steerQueuedMessage: scopedRequest<SteerQueuedMessageInput, void>()("agent:steer-queued-message"),
+    listCheckers: scopedRequest<AgentCheckerListInput, AgentCheckerList>()("agent:checker:list"),
+    startChecker: scopedRequest<StartAgentCheckerInput, AgentCheckerList>()("agent:checker:start"),
+    controlChecker: scopedRequest<ControlAgentCheckerInput, AgentCheckerList>()("agent:checker:control"),
     getGoal: scopedRequest<AgentGoalInput, AgentGoal | null>()("agent:goal:get"),
     setGoal: scopedRequest<SetAgentGoalInput, AgentGoal | null>()("agent:goal:set"),
     updateGoal: scopedRequest<UpdateAgentGoalInput, AgentGoal | null>()("agent:goal:update"),
@@ -2144,6 +2168,7 @@ export const IPC_ENDPOINTS = {
   },
   servers: {
     list: request<undefined, ServerSummary[]>()("servers:list"),
+    listProblem: request<undefined, ServerListProblem | null>()("servers:list-problem"),
     select: request<string, ServerSummary[]>()("servers:select"),
     reorder: request<ReorderServersInput, ServerSummary[]>()("servers:reorder"),
     setMuted: request<SetServerMutedInput, ServerSummary[]>()("servers:set-muted"),
@@ -2446,6 +2471,7 @@ export const IPC_ENDPOINTS = {
   terminal: {
     open: request<OpenTerminalInput, TerminalSession>()("terminal:open"),
     write: request<WriteTerminalInput, void>()("terminal:write"),
+    shown: request<ShownTerminalInput, void>()("terminal:shown"),
     resize: request<ResizeTerminalInput, void>()("terminal:resize"),
     kill: request<TerminalSessionRef, void>()("terminal:kill"),
     reset: request<undefined, void>()("terminal:reset"),

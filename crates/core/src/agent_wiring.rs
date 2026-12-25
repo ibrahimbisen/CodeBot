@@ -2,27 +2,26 @@
 //! AGENT-ENGINES), owner CORE3. Electron passes them to the agent service in `src/main/application-services.ts`:
 //! `replyRule: () => replyRule.rule()`, `workingStyle: () => workingStyle.get().style` (PREFS's stores, `crate::prefs`),
 //! and to the agent store `agentDefaults: () => agentDefaults.get()` (the app's agent defaults preference).
-//! RT-WIRE3's `channels::agent::host` calls [`connect`] once the host is made.
-//!
-//! Not set here yet (the host answers as an app without a value): `skillLearning` (the skill learning store) and `computerUseInputRefused` (the Wayland computer-use driver)
-//! have no Rust store; the other names of `OPTION_SOURCES` belong to other streams (AGENT-ATTN, CONN, AGENT-PROV, RT-WIRE3).
+//! RT-WIRE3's `channels::agent::host` calls [`connect`] once the host is made. The switches of the server settings and
+//! the parts that give the agents their tools are in `crate::agent_features`.
 use std::sync::Arc;
 
 use codebot_agent_host::AgentHost;
 use codebot_agent_host::engine_routes::thread_ports::set_option_source;
 use codebot_agent_host::engine_routes::workspace::{ProjectContextSource, set_project_context_source};
-use codebot_agent_host::providers::ProviderContext;
+use codebot_agent_host::providers::{AgentGitConfig, EnvironmentSource, ProviderContext};
 use codebot_agent_host::service_parts::mcp::set_agent_access;
 use codebot_connectors::github::tools::GitConfigForm;
 use codebot_workspace_app::ports::ProjectContexts;
 use serde_json::Value;
 
+use crate::agent_certificates::AgentCertificates;
 use crate::channels::Context;
 use crate::prefs::Prefs;
 use crate::prefs::fail::Outcome;
 
 /// Sets the option sources that come from the app's preference stores.
-pub fn connect(host: &AgentHost, context: &Context) {
+pub fn connect(host: &Arc<AgentHost>, context: &Context) {
     let prefs = Prefs::shared(context);
     let reply = Arc::clone(&prefs);
     set_option_source(host, "replyRule", Arc::new(move |_| value(reply.reply_rule(), "replyRule")));
@@ -89,6 +88,7 @@ pub fn connect(host: &AgentHost, context: &Context) {
     // The agents' project tools (`codebot.list_projects`, `create_project`, ...) use the project service as the
     // `projects:*` channels do, and send the same events.
     codebot_agent_host::tools::projects::set_project_tools(host, Some(Arc::new(AppProjectTools(context.clone()))));
+    codebot_agent_host::tools::library::set_library(host, Some(crate::channels::storage::agent_library(context)));
     codebot_agent_host::tools::app::set_app_calls(host, Some(Arc::new(AppRequests(context.clone()))));
     crate::channels::workflows::connect_agent_tools(host, context);
     // `feedback: feedbackSender(centralAuth)` and `feedbackFacts` of the agent service (the feedback tools).
@@ -96,6 +96,7 @@ pub fn connect(host: &AgentHost, context: &Context) {
     // The Vault and the password managers for the agents' saved logins.
     crate::agent_vault::connect(host, context);
     crate::channels::crm::connect_agent_tools(host, context);
+    crate::agent_features::connect(host, context);
 }
 
 /// The app's channel handlers, kept for the agents' tools ([`AppRequests`]).
@@ -179,6 +180,20 @@ impl ProjectContextSource for AppProjectContexts {
     }
 }
 
+/// `context.agentEnvironment(process.env, git)`: `{ ...agentDisplayEnvironment(process.platform),
+/// ...githubConnector.agentEnvironment(process.env, git) }` (CONN, `codebot_connectors::agent_environment`), read at each
+/// call as TS does, and the certificates of this computer.
+pub(crate) fn agent_environment(context: &Context, git: AgentGitConfig) -> Vec<(String, String)> {
+    let form = match git {
+        AgentGitConfig::Parameters => GitConfigForm::Parameters,
+        AgentGitConfig::Count => GitConfigForm::Count,
+    };
+    let certificates = context.shared(|context| AgentCertificates::read(&context.user_data));
+    let mut environment = crate::channels::vault::connectors(context).agent_environment(None, form);
+    environment.extend(certificates.environment());
+    environment
+}
+
 /// The app's side of the provider runtime (`ProviderContext`): what Electron's agent service gets from
 /// `application-services.ts`. The methods this app has no value for yet keep the trait's defaults (as `EmptyContext`).
 struct AppProviderContext(Context);
@@ -213,9 +228,6 @@ impl ProviderContext for AppProviderContext {
         })
     }
 
-    /// `context.agentEnvironment()`: `{ ...agentDisplayEnvironment(process.platform),
-    /// ...githubConnector.agentEnvironment(process.env, "parameters") }` (CONN, `codebot_connectors::agent_environment`),
-    /// read at each call as TS does.
     /// `customProviderChanges.save(input)`, create-only: an id that is saved already is refused, so an import never
     /// writes over a provider of the user.
     fn save_custom_provider(&self, input: Value) -> codebot_agent_host::providers::BoxFuture<Result<Value, String>> {
@@ -239,7 +251,7 @@ impl ProviderContext for AppProviderContext {
 
     fn claude_user_mcp(&self) -> codebot_agent_host::providers::ClaudeUserMcpSource {
         let claude = crate::channels::mcp_servers::claude_mcp(&self.0);
-        Arc::new(move || {
+        Arc::new(move |_| {
             let claude = Arc::clone(&claude);
             Box::pin(async move { Some(claude.choice().await) })
         })
@@ -251,13 +263,34 @@ impl ProviderContext for AppProviderContext {
         Arc::new(move || switch(&admin.stores().claude_chrome, true))
     }
 
+    /// `context.agentEnvironment()`.
     fn agent_environment(&self) -> Vec<(String, String)> {
-        crate::channels::vault::connectors(&self.0).agent_environment(None, GitConfigForm::Parameters)
+        agent_environment(&self.0, AgentGitConfig::Parameters)
     }
 
     /// `providerEnvironment.resolve(provider)`: the variables of Settings > Providers, read at each provider start.
     fn provider_environment(&self, provider: &str) -> Vec<(String, String)> {
         crate::channels::host_admin::host_admin(&self.0).resolve_provider_environment(provider)
+    }
+
+    /// `providerInstances.resolve(provider, accountId)`: the setup of an added account, read at each start of its CLI.
+    fn account_setup(&self, provider: &str, account_id: &str) -> Option<codebot_agent_host::providers::AccountSetup> {
+        let setup = crate::channels::host_admin::host_admin(&self.0).resolve_provider_instance(provider, account_id)?;
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        let variables = setup["variables"].as_object().into_iter().flatten();
+        Some(codebot_agent_host::providers::AccountSetup {
+            variables: variables.filter_map(|(name, value)| Some((name.clone(), text(value)?))).collect(),
+            cli_path: text(&setup["cliPath"]),
+            launch_arguments: setup["launchArguments"].as_array().into_iter().flatten().filter_map(text).collect(),
+            revision: text(&setup["revision"]).unwrap_or_default(),
+        })
+    }
+
+    /// `providerInstances.remove(provider, accountId)`.
+    fn account_removed(&self, provider: &str, account_id: &str) -> codebot_agent_host::providers::BoxFuture<()> {
+        let admin = crate::channels::host_admin::host_admin(&self.0);
+        let (provider, account_id) = (provider.to_owned(), account_id.to_owned());
+        Box::pin(async move { admin.remove_provider_instance(&provider, &account_id).await })
     }
 
     fn bundled_executable(&self, cli_provider: &str) -> Option<String> {
@@ -276,10 +309,10 @@ impl ProviderContext for AppProviderContext {
         admin.credentials().get(provider).ok().flatten().filter(|key| !key.is_empty())
     }
 
-    /// `() => context.agentEnvironment()`, read at each call.
-    fn agent_environment_reader(&self) -> Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync> {
+    /// `() => context.agentEnvironment(process.env, git)`, read at each call.
+    fn agent_environment_reader(&self, git: AgentGitConfig) -> EnvironmentSource {
         let context = self.0.clone();
-        Arc::new(move || AppProviderContext(context.clone()).agent_environment())
+        Arc::new(move || agent_environment(&context, git))
     }
 
     /// `() => context.apiKey(provider)`, read at each call.
@@ -410,7 +443,7 @@ pub fn user_instructions(config: &std::path::Path) -> String {
 }
 
 /// The `enabled` flag of a host switch store; `fallback` when the file cannot be read.
-fn switch(store: &codebot_host_admin::store::Store, fallback: bool) -> bool {
+pub(crate) fn switch(store: &codebot_host_admin::store::Store, fallback: bool) -> bool {
     store.get().ok().and_then(|value| value["enabled"].as_bool()).unwrap_or(fallback)
 }
 
@@ -472,6 +505,38 @@ mod tests {
     use codebot_agent_host::engine_routes::thread_ports::{DEFAULT_WORKING_STYLE, reply_rule, working_style};
     use codebot_db::endpoints::MainDb;
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_added_account_has_the_setup_of_the_settings_until_it_is_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = folder.path().to_path_buf();
+        let account = "a0123456789abcdef";
+        let file = data.join("codebot-provider-instances-v1.json");
+        let setup = serde_json::json!({
+            "variables": [{ "name": "TEAM", "value": "blue", "sensitive": false }],
+            "cliPath": "/own/claude", "launchArguments": ["--own"],
+        });
+        std::fs::write(&file, serde_json::json!({ "version": 1, "instances": { format!("claude:{account}"): setup } }).to_string()).unwrap();
+        let services =
+            Services::register_with(ServicesConfig::with_shared_folders(Vec::new()).with_user_data(data.clone()));
+        let context = Context::new(
+            App { user_data: data.clone(), ..App::default() },
+            Arc::new(MainDb::new(Some(data))),
+            services.background.app.clone().expect("the app's preference files"),
+            services.background.clone(),
+            Renderer::default(),
+        );
+        let provider = AppProviderContext(context);
+        let given = provider.account_setup("claude", account).expect("the setup");
+        assert_eq!(given.variables, [("TEAM".to_owned(), "blue".to_owned())]);
+        assert_eq!((given.cli_path.as_deref(), given.launch_arguments), (Some("/own/claude"), vec!["--own".to_owned()]));
+        assert_eq!(provider.account_setup("claude", "a1111111111111111"), None);
+
+        provider.account_removed("claude", account).await;
+        assert_eq!(provider.account_setup("claude", account), None);
+        assert!(!std::fs::read_to_string(&file).unwrap().contains(account));
+        tokio::time::timeout(std::time::Duration::from_secs(10), services.background.shutdown()).await.unwrap();
+    }
+
     /// `options.replyRule` and `options.workingStyle` of the thread lifecycle read the app's two preference files once
     /// connected, as Electron's `replyRule.rule()` and `workingStyle.get().style`.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -496,8 +561,9 @@ mod tests {
         // The provider runtime's context (installed by `connect`) gives the connectors' agent environment: no GitHub
         // connection here, so no GitHub variable.
         let environment = AppProviderContext(context.clone()).agent_environment();
-        let expected =
+        let mut expected =
             crate::channels::vault::connectors(&context).agent_environment(None, GitConfigForm::Parameters);
+        expected.extend(AgentCertificates::read(folder.path()).environment());
         assert_eq!(environment, expected);
         assert!(environment.iter().all(|(name, _)| !name.starts_with("GIT_CONFIG")), "{environment:?}");
         assert_eq!(reply_rule(&host, "agent-1"), "Reply in French.");
@@ -556,6 +622,31 @@ mod tests {
         assert!((app.claude_user_setup())());
         let saved = std::fs::read_to_string(data.join("codebot-claude-user-setup-v1.json")).unwrap();
         assert!(saved.contains("\"enabled\": true") || saved.contains("\"enabled\":true"), "{saved}");
+        tokio::time::timeout(std::time::Duration::from_secs(10), services.background.shutdown()).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_feature_switches_show_and_hide_the_tools_of_the_agents() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = folder.path().to_path_buf();
+        let services =
+            Services::register_with(ServicesConfig::with_shared_folders(Vec::new()).with_user_data(data.clone()));
+        let context = Context::new(
+            App { user_data: data.clone(), ..App::default() },
+            Arc::new(MainDb::new(Some(data))),
+            services.background.app.clone().expect("the app's preference files"),
+            services.background.clone(),
+            Renderer::default(),
+        );
+        let host = crate::channels::agent::host(&context);
+        let hidden = |tool: &str| codebot_runtime::tool_catalog::tool_hidden(tool, &host.tools().gate());
+        assert!(hidden("list_channels") && hidden("list_routine_flows"));
+        assert!(host.tools().gate().browser);
+        let admin = crate::channels::host_admin::host_admin(&context);
+        admin.stores().advanced_features.set(serde_json::json!({ "channels": true })).unwrap();
+        assert!(!hidden("list_channels") && hidden("list_routine_flows"));
+        admin.stores().browser_switch.set(serde_json::json!({ "enabled": false })).unwrap();
+        assert!(!host.tools().gate().browser);
         tokio::time::timeout(std::time::Duration::from_secs(10), services.background.shutdown()).await.unwrap();
     }
 

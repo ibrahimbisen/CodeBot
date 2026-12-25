@@ -87,7 +87,7 @@ pub fn auto_approves(host: &AgentHost, agent_id: &str) -> bool {
 }
 
 /// The answer of the source of an option, `None` when no source is set.
-pub(super) fn option(host: &AgentHost, name: &str, args: &[Value]) -> Option<Value> {
+pub(crate) fn option(host: &AgentHost, name: &str, args: &[Value]) -> Option<Value> {
     source(host, name, args)
 }
 
@@ -422,9 +422,11 @@ pub(super) fn register_ports(host: &Arc<AgentHost>) {
         let Some(host) = close_host.upgrade() else { return Answer::Now(Err(AgentError::text("error.app.notReady").message)) };
         let thread_id = arg_text(request, 0);
         let archive = request.arg(1).as_bool().unwrap_or(false);
-        Answer::Later(Box::pin(async move {
-            thread_calls::close_routine_thread(&host, &thread_id, archive).await.map_err(|error| error.message)
-        }))
+        match thread_calls::close_routine_thread(&host, &thread_id, archive) {
+            Ok(Some(closing)) => Answer::Later(Box::pin(async move { closing.await.map_err(|error| error.message) })),
+            Ok(None) => Answer::Now(Ok(Value::Null)),
+            Err(error) => Answer::Now(Err(error.message)),
+        }
     });
 
     // ---- `CodexIdleSessions.release`: `#threads.releaseIdleSession(threadId, client, held)` ----
@@ -451,6 +453,7 @@ mod tests {
         assert_eq!(encode_uri_component("a b/c?d=é!*'()~"), "a%20b%2Fc%3Fd%3D%C3%A9!*'()~");
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn the_automation_command_of_a_routine_run() {
         let command = automation_run_command("/data/automation", "agent 1", "<routineId>", "<what happened>", Some("<waitId>"), "darwin");

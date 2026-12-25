@@ -1,0 +1,34 @@
+.credit-icon {
+  display: inline-flex;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
+}
+
+.credit-star {
+  width: 100%;
+  height: 100%;
+  fill: var(--codebot-credit-star-fill);
+}
+
+.credit-icon[data-tile] {
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--codebot-radius-logo);
+  background: var(--codebot-credit-star);
+}
+
+.credit-icon[data-tile] .credit-star {
+  width: 64%;
+  height: 64%;
+  fill: var(--codebot-credit-tile-ink);
+}
+
+.credit-amount {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

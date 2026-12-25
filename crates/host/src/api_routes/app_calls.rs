@@ -7,6 +7,7 @@
 //! `#sendProjectEvent`, ...).
 use std::collections::HashSet;
 
+use codebot_team::store::MemberSummary;
 use serde_json::Value;
 
 use super::ServiceFailure;
@@ -19,6 +20,20 @@ pub trait TeamAppCalls: Send + Sync {
     fn call<'a>(&'a self, channel: &'a str, payload: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
     /// True when the app answers `channel`.
     fn has(&self, channel: &str) -> bool;
+    /// Runs a channel for a member of the server (the leftover limits, the customer list): the answer is what this
+    /// person sees, and the change has the name of the person.
+    fn call_for<'a>(
+        &'a self,
+        _member: &'a MemberSummary,
+        channel: &'a str,
+        _payload: Value,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move { Err(ServiceFailure::Failed(format!("The app does not answer {channel} for a member."))) })
+    }
+    /// True when [`TeamAppCalls::call_for`] answers `channel`.
+    fn has_for_member(&self, _channel: &str) -> bool {
+        false
+    }
     /// `agents.resolveLocalWorkspaceFile(agentId, path, { exactPath })` for an owner or admin: the real path of a file in the
     /// folders of the agent. [`ServiceFailure::Conflict`] is a folder or another thing that is not a file.
     fn workspace_file<'a>(
@@ -28,6 +43,9 @@ pub trait TeamAppCalls: Send + Sync {
         _exact_path: bool,
     ) -> BoxFuture<'a, Result<std::path::PathBuf, ServiceFailure>> {
         Box::pin(async { Err(ServiceFailure::Failed("Workspace files are not served.".into())) })
+    }
+    fn shared_file<'a>(&'a self, _path: &'a str) -> BoxFuture<'a, Result<std::path::PathBuf, ServiceFailure>> {
+        Box::pin(async { Err(ServiceFailure::Failed("Shared files are not served.".into())) })
     }
     /// `memberProjectsRoot`: `<shared root>/../Member projects` (`None` when the shared root is not known).
     fn member_projects_root(&self) -> BoxFuture<'_, Option<std::path::PathBuf>>;

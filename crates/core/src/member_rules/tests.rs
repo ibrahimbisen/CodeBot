@@ -2,6 +2,7 @@ use super::*;
 use crate::channels::host::app_host;
 use crate::{Services, ServicesConfig};
 use codebot_agent_host::host::AgentHost;
+use codebot_agent_host::store::NewAgentInput;
 use codebot_agent_host::service_parts::mcp::{allows_agent, enabled_mcp_servers, save_mcp_server};
 use codebot_host::api_server::LoopbackTeamApi;
 use codebot_host::ports::TeamApi;
@@ -114,8 +115,14 @@ fn address(id: &str, name: &str, url: &str) -> Value {
         "envPassthrough": [], "workingDirectory": "", "url": url, "headers": [] })
 }
 
+const SHELL: &str = if cfg!(windows) { "C:\\Windows\\System32\\cmd.exe" } else { "/bin/sh" };
+
 fn touch(path: &Path) -> Value {
-    json!(["-c", format!("touch '{}'", path.display())])
+    if cfg!(windows) {
+        json!(["/d", "/c", "type", "nul", ">", path.display().to_string()])
+    } else {
+        json!(["-c", format!("touch '{}'", path.display())])
+    }
 }
 
 fn ids(host: &AgentHost, agent: Option<&str>) -> Vec<String> {
@@ -129,15 +136,15 @@ async fn a_member_cannot_start_a_program_with_an_mcp_server() {
     let outside = tempfile::tempdir().unwrap();
     let mark = outside.path().join("mark");
     let refused = text("error.team.mcpLocalNotForMembers");
-    let body = json!({ "config": program("x1", "x1", "/bin/sh", touch(&mark)) });
-    let new = json!({ "config": program("", "x2", "/bin/sh", touch(&mark)) });
+    let body = json!({ "config": program("x1", "x1", SHELL, touch(&mark)) });
+    let new = json!({ "config": program("", "x2", SHELL, touch(&mark)) });
     for (path, body) in [("test", &body), ("save", &new)] {
         let (status, answer) = world.as_member("POST", &format!("/v1/mcp-servers/{path}"), Some(body.clone())).await;
         assert_eq!((status, answer["error"].as_str()), (403, Some(refused.as_str())), "{path}: {answer}");
     }
     let (status, answer) = world.as_member("POST", "/v1/mcp-servers/sign-in", Some(body.clone())).await;
     assert!(status >= 400, "{answer}");
-    let old = world.save_as_host(program("", "old", "/bin/sh", touch(&mark))).await;
+    let old = world.save_as_host(program("", "old", SHELL, touch(&mark))).await;
     crate::channels::host::team_api_routes::mcp_server_owners(&world.context).add(&old, &world.member_id).unwrap();
     let toggle = |enabled: bool| json!({ "mcpServerId": old, "enabled": enabled });
     let (status, answer) = world.as_member("POST", "/v1/mcp-servers/toggle", Some(toggle(false))).await;
@@ -438,13 +445,148 @@ async fn the_agent_of_a_member_gets_no_login_for_every_agent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_can_fill_a_login_with_the_id_that_the_vault_tools_give() {
+    let world = World::new().await;
+    world.host();
+    world.claim("agent-of-member");
+    let connectors = crate::channels::vault::connectors(&world.context);
+    connectors.vault().load();
+    let vault = crate::agent_vault::for_test(&world.context);
+    let agent = json!({ "id": "agent-1", "name": "One" });
+    let saved = vault.save_login(&json!({ "origin": "https://example.com", "username": "ada", "password": "own" }), &agent).unwrap();
+    let id = saved["id"].as_str().unwrap();
+    assert_eq!(vault.list_for_agent("agent-1").unwrap()["logins"][0]["id"], id);
+    let fill = |id: &str, page: &str, agent: &str| vault.secret_for(id, page, "password", Some(agent)).unwrap();
+    assert_eq!(fill(id, "https://example.com", "agent-1").as_deref(), Some("own"));
+    assert_eq!(fill(id, "https://other.example", "agent-1"), None);
+    assert_eq!(fill(id, "https://example.com", "agent-of-member"), None);
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_saved_card_goes_to_its_agents_and_remembers_the_allowed_page() {
+    use codebot_connectors::vault::inputs::{SaveInput, SaveItem, SaveScope};
+    let world = World::new().await;
+    world.host();
+    world.claim("agent-of-member");
+    let connectors = crate::channels::vault::connectors(&world.context);
+    connectors.vault().load();
+    let card = |scope: SaveScope| SaveInput {
+        item: SaveItem::Card {
+            id: None,
+            label: "Main".into(),
+            name_on_card: "Ada Lovelace".into(),
+            exp_month: 4,
+            exp_year: 2031,
+            billing_contact_id: None,
+            number: Some("4242424242424242".into()),
+            security_code: Some("987".into()),
+            fill_sites: None,
+        },
+        scope,
+    };
+    connectors.vault().save(card(SaveScope::Everyone)).await.unwrap();
+    connectors.vault().save(card(SaveScope::Agents(vec!["agent-of-owner".into()]))).await.unwrap();
+    let cards = connectors.vault().record().cards.clone();
+    let id = |own: bool| cards.iter().find(|card| card.agents.is_some() == own).unwrap().id.clone();
+    let (shared, own) = (id(false), id(true));
+    let vault = crate::agent_vault::for_test(&world.context);
+    let expected = json!({ "number": "4242424242424242", "securityCode": "987", "expMonth": 4, "expYear": 2031, "nameOnCard": "Ada Lovelace" });
+    for card in [&shared, &own] {
+        assert_eq!(vault.card_secret(card, "agent-of-owner"), Some(expected.clone()));
+        assert_eq!(vault.card_secret(card, "agent-of-member"), None);
+    }
+    assert_eq!((vault.card_secret(&shared, "agent-3").is_some(), vault.card_secret(&own, "agent-3")), (true, None));
+
+    let (page, frame) = ("https://shop.example.com", "https://pay.example.com".to_string());
+    let both = [page.to_string(), frame.clone()];
+    assert!(!vault.card_fill_approved(&own, page, &both[..1]));
+    vault.approve_card_fill(&own, page, &both[..1]).unwrap();
+    assert!(vault.card_fill_approved(&own, page, &both[..1]));
+    assert!(!vault.card_fill_approved(&own, page, &both));
+    assert!(!vault.card_fill_approved(&own, "https://other.example.com", &both[..1]));
+    assert!(!vault.card_fill_approved(&shared, page, &both[..1]));
+    vault.approve_card_fill(&own, page, &[frame]).unwrap();
+    assert!(vault.card_fill_approved(&own, page, &both));
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agents_read_the_vault_keys_and_the_agent_of_a_member_does_not() {
+    use codebot_agent_host::tools::api_keys;
+    let world = World::new().await;
+    let host = world.host();
+    world.claim("agent-of-member");
+    let vault = Arc::clone(crate::channels::vault::connectors(&world.context).vault());
+    vault.load();
+    let save = |value: &str| vault.agent_save_api_key(json!({ "name": "MAIL_KEY", "key": value }), "agent-of-owner".into(), None, false);
+    save("one").await.unwrap();
+    let listed = api_keys::list(&host, "agent-of-owner").unwrap();
+    let path = std::path::PathBuf::from(listed[0]["path"].as_str().unwrap());
+    assert_eq!(listed, [json!({ "name": "MAIL_KEY", "path": path, "source": "vault" })]);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "one");
+    assert!(api_keys::list(&host, "agent-of-member").unwrap().is_empty());
+
+    let copy_is = async |value: Option<&str>| {
+        for _ in 0..200 {
+            if std::fs::read_to_string(&path).ok().as_deref() == value {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the copy of the key is not {value:?}");
+    };
+    save("two").await.unwrap();
+    copy_is(Some("two")).await;
+    let id = vault.state()["items"][0]["id"].as_str().unwrap().to_owned();
+    vault.delete(id).await.unwrap();
+    copy_is(None).await;
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_agent_of_a_member_has_its_own_browser_profile() {
     let world = World::new().await;
     world.host();
     world.claim("agent-of-member");
     let rules = member_rules(&world.context);
-    assert_eq!(rules.browser_profile("agent-of-member"), json!({ "kind": "agent" }));
-    assert_eq!(rules.browser_profile("agent-of-owner"), json!({ "kind": "shared" }));
+    assert_eq!(rules.browser_profile("agent-of-member").unwrap(), json!({ "kind": "agent" }));
+    assert_eq!(rules.browser_profile("agent-of-owner").unwrap(), json!({ "kind": "shared" }));
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_agent_of_the_owner_has_the_browser_profile_of_its_settings() {
+    let world = World::new().await;
+    let input = NewAgentInput {
+        name: "Nova".into(),
+        description: String::new(),
+        avatar_seed: json!("seed-1"),
+        avatar_hue: Some(Value::Null),
+        avatar_color: None,
+        project_id: None,
+    };
+    let agent = world.host().run(move |host| async move { host.store()?.create_agent(&input, None).await }).await.unwrap().unwrap();
+    let agent = agent["id"].as_str().unwrap().to_owned();
+    let (rules, prefs) = (member_rules(&world.context), Prefs::shared(&world.context));
+    let ask = |channel: &str, value: Value| {
+        let params = json!({ "serverId": "local", "payload": value });
+        prefs.answer(channel, &params, &|_, _| {}).unwrap().unwrap_or_else(|failure| panic!("{channel}: {}", failure.message))
+    };
+    assert_eq!(rules.browser_profile(&agent).unwrap(), json!({ "kind": "shared" }));
+    ask("agent:admin:update-browser-profile", json!({ "agentId": agent, "profile": { "kind": "agent" } }));
+    assert_eq!(rules.browser_profile(&agent).unwrap(), json!({ "kind": "agent" }));
+
+    let profile = ask("agent:admin:create-browser-profile", json!("Work"))["id"].clone();
+    ask("agent:admin:update-browser-profile", json!({ "agentId": agent, "profile": { "kind": "profile", "profileId": profile } }));
+    assert_eq!(rules.browser_profile(&agent).unwrap(), json!({ "kind": "profile", "profileId": profile }));
+    let profile = profile.as_str().unwrap();
+    assert!(prefs.browser_profile_exists(profile).unwrap());
+    assert_eq!(prefs.browser_profile_proxy(profile).unwrap(), None);
+    let proxy = ask("agent:admin:save-browser-proxy", json!({ "address": "socks5://ada:secret@127.0.0.1:1080" }))["id"].clone();
+    ask("agent:admin:set-browser-profile-proxy", json!({ "profileId": profile, "proxyId": proxy }));
+    let used = prefs.browser_profile_proxy(profile).unwrap().unwrap();
+    assert_eq!((used["host"].as_str(), used["port"].as_u64(), used["password"].as_str()), (Some("127.0.0.1"), Some(1080), Some("secret")));
     world.stop().await;
 }
 

@@ -13,6 +13,7 @@ use super::lines::{self, ChildSettings};
 use super::registry::{self, IdentityChange, LocalServerRegistry, StoredLocalServer};
 use base64::Engine;
 use codebot_local_server::protocol::{self as protocol, MEMBERS_REQUEST, OWNER_USERNAME, Ready};
+use codebot_team_webrtc::relay::RelayAddress;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -37,6 +38,9 @@ const RESTART_LIMIT: usize = 3;
 const SESSION_RENEW_AFTER: Duration = Duration::from_millis(7 * 24 * 60 * 60_000);
 const SESSION_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const DELETE_TIMEOUT: Duration = Duration::from_secs(60);
+/// The times between two tries to register the servers when the account does not answer.
+const PUBLISH_RETRIES: [Duration; 4] =
+    [Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(5 * 60), Duration::from_secs(15 * 60)];
 pub const PROVIDER_HOMES_FOLDER: &str = "provider-homes";
 
 /// `error.remote.localServerNotStarted`.
@@ -123,7 +127,7 @@ pub trait LogPort: Send + Sync {
     /// `registerSecretValue(value)` of `@codebot/logging`: the app's process-wide redaction (the shell:
     /// `codebot_runtime::redaction::register_secret_value(value, false)`). Called with the server secret at each start
     /// and the machine token before it is published (`local-servers.ts:644`, `:587`).
-    fn register_secret(&self, _value: &str) {}
+    fn register_secret(&self, value: &str);
 }
 
 /// The trash, the ids, the secret and the clock of the dates.
@@ -136,6 +140,9 @@ pub trait SystemPort: Send + Sync {
     /// `new Date().toISOString()`.
     fn now_iso(&self) -> String;
 }
+
+/// Where a child reaches the page of this app for its connections (`codebot_team_webrtc::relay::app_address`).
+pub type PagesPort = Arc<dyn Fn() -> Fut<'static, Option<RelayAddress>> + Send + Sync>;
 
 /// `LocalServersOptions`.
 pub struct LocalServersOptions {
@@ -155,6 +162,7 @@ pub struct LocalServersOptions {
     pub spawn: Arc<dyn SpawnPort>,
     pub log: Arc<dyn LogPort>,
     pub system: Arc<dyn SystemPort>,
+    pub pages: PagesPort,
 }
 
 /// `RunningChild`.
@@ -178,6 +186,9 @@ struct State {
     /// In the order they were published (a JS `Set`).
     published: Vec<String>,
     published_account_id: Option<String>,
+    /// How many tries to register failed in a row, and whether the next one waits.
+    publish_failures: usize,
+    publish_waits: bool,
     member_reads: HashMap<String, bool>,
     stopped: bool,
     background: Vec<AbortHandle>,
@@ -608,16 +619,24 @@ impl LocalServers {
             self.options
                 .log
                 .warn("A server on this computer was not registered for the account.", error_detail(&error));
+            self.publish_again_later();
             return;
         }
+        self.state().publish_failures = 0;
         let Some(machine_token) = self.options.account.credential(ready.server_id.clone()).await else { return };
+        let pages = (self.options.pages)().await;
         if self.options.account.account_id().await.as_deref() != Some(account_id.as_str())
             || !self.is_current(&entry.id, running)
         {
             return;
         }
         self.options.log.register_secret(&machine_token);
-        self.send(&entry.id, &json!({ "type": "publish", "machineToken": machine_token }));
+        let mut command = json!({ "type": "publish", "machineToken": machine_token });
+        if let Some(pages) = pages {
+            self.options.log.register_secret(&pages.secret);
+            command["pages"] = pages.to_value();
+        }
+        self.send(&entry.id, &command);
         {
             let mut state = self.state();
             if !state.published.contains(&entry.id) {
@@ -626,6 +645,26 @@ impl LocalServers {
             state.published_account_id = Some(account_id);
         }
         self.announce_published();
+    }
+
+    /// The account did not take a server (no network at the start, a service that is away): tries again later.
+    fn publish_again_later(self: &Arc<Self>) {
+        let delay = {
+            let mut state = self.state();
+            if state.publish_waits {
+                return;
+            }
+            state.publish_waits = true;
+            state.publish_failures += 1;
+            PUBLISH_RETRIES[(state.publish_failures - 1).min(PUBLISH_RETRIES.len() - 1)]
+        };
+        let this = Arc::clone(self);
+        self.background(async move {
+            tokio::time::sleep(delay).await;
+            this.state().publish_waits = false;
+            this.account_changed().await;
+            Ok(())
+        });
     }
 
     /// `#removeDeletedHosts()`: the hosts deleted here are removed from the account, then from the list.
@@ -1015,6 +1054,7 @@ impl LocalServers {
                 let was_current = same(state.running.get(&entry.id), running);
                 if was_current {
                     state.running.remove(&entry.id);
+                    state.working.retain(|(known, _)| *known != entry.id);
                     Self::unpublish_locked(&mut state, &entry.id);
                 }
                 was_current

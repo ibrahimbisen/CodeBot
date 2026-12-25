@@ -185,6 +185,7 @@ mod tests {
         Value::Object(files.into_iter().map(|name| (name.clone(), json!(std::fs::read_to_string(folder.join(&name)).unwrap()))).collect())
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[tokio::test]
     async fn open_file_matches_ts() {
         let root = tempfile::tempdir().unwrap();

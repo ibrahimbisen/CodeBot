@@ -11,6 +11,12 @@ pub const INSTRUCTIONS_REFRESH_PROMPTS: u32 = 10;
 
 pub const SESSION_RELOAD_NOTE: &str = "<codebot_session_reload>\nCodeBot stopped the idle process of this session and loaded the session again. No server restarted. If a notice says that your subagents and background tasks stopped because of a server restart: CodeBot, your teammates and the tasks that you gave them with CodeBot tools still run, and their replies still come to you. Do not send those tasks again. Start again only your own background work that you still need and that no longer runs.\n</codebot_session_reload>";
 
+/// `BACKGROUND_WAKE_NOTE`: the prompt for a command that ended after the last prompt.
+pub const BACKGROUND_WAKE_NOTE: &str = "<codebot_background_wake>\nThe session changed while a command that you moved to the background ran. If the command finished, read its result and continue the task. If it still runs, end your turn.\n</codebot_background_wake>";
+
+/// `SELF_WAKE_NOTE`: the same for a subagent or a timer.
+pub const SELF_WAKE_NOTE: &str = "<codebot_background_wake>\nWork that you started in the background, such as a subagent or a timer, may have finished. The user did not see what you wrote after your last turn ended. If it finished, give its result and continue the task. If it still runs, or nothing changed since your last reply, end your turn without text.\n</codebot_background_wake>";
+
 /// What the instruction block of the thread needs between prompts (`thread.developerInstructions`,
 /// `instructionsSent`, `promptsSinceInstructions`).
 #[derive(Debug, Default, Clone)]

@@ -41,6 +41,11 @@ pub fn js_trim(text: &str) -> &str {
     text.trim_matches(is_js_space)
 }
 
+/// `String.prototype.trimStart`.
+pub fn js_trim_start(text: &str) -> &str {
+    text.trim_start_matches(is_js_space)
+}
+
 fn str_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }

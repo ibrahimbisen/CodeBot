@@ -1611,7 +1611,13 @@ async fn show_pages(
         staged,
     )?;
     chat["revision"] = stored.get("revision").cloned().unwrap_or(Value::Null);
-    conversation(host, |runtime| runtime.publish_conversation(&mut chat, None))?.map_err(AgentError::new)
+    conversation(host, |runtime| {
+        let target = crate::conversation::live_target(runtime, &task.agent_id, Some(main_thread));
+        let live = chat.clone();
+        runtime.edit_snapshot(&target, |current| *current = live);
+        runtime.publish_conversation(&mut chat, None)
+    })?
+    .map_err(AgentError::new)
 }
 
 fn unfinished_tasks(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<usize> {

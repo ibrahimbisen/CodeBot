@@ -217,6 +217,11 @@ impl Workflows {
         work(&self.store(db, &zone, &problem))
     }
 
+    /// `workflowStore.workflowsOfAgent(agentId)` (blocking).
+    pub fn workflows_of_agent(&self, agent_id: &str) -> Outcome<Vec<String>> {
+        self.db.run(|db| self.with_store(db, |store| store.workflows_of_agent(agent_id)))
+    }
+
     pub(super) fn runs<'a>(db: &'a CodeBotDb) -> Runs<'a> {
         Runs::new(db, &new_id)
     }
@@ -273,6 +278,17 @@ impl Workflows {
         match self.watched_repositories(db) {
             Ok(repositories) => github.watch(repositories),
             Err(error) => tracing::warn!(cause = %error.message, "The GitHub triggers could not be read for the GitHub route."),
+        }
+    }
+
+    /// `watchGitHub()` at the start: the relay watches the triggers that are there already.
+    pub async fn watch_github_now(self: &Arc<Self>) {
+        let watched = self.blocking(|this, db| {
+            this.watch_github(db);
+            Ok(())
+        });
+        if let Err(failure) = watched.await {
+            tracing::warn!(cause = %failure.message, "The GitHub triggers were not read.");
         }
     }
 
@@ -370,6 +386,14 @@ impl Workflows {
 
     /// `create(input)`: `{ title, graph?, paused? }`.
     pub async fn create(self: &Arc<Self>, input: Value) -> Outcome<Value> {
+        self.create_with(input, true).await
+    }
+
+    pub async fn create_copy(self: &Arc<Self>, input: Value) -> Outcome<Value> {
+        self.create_with(input, false).await
+    }
+
+    async fn create_with(self: &Arc<Self>, input: Value, new_values: bool) -> Outcome<Value> {
         self.blocking(move |this, db| {
             let graph = match input.get("graph") {
                 Some(graph) => Some(this.prepare_graph(graph, js::now_ms())?),
@@ -377,7 +401,7 @@ impl Workflows {
             };
             let title = input["title"].as_str().unwrap_or_default();
             let paused = input.get("paused") == Some(&Value::Bool(true));
-            let detail = this.with_store(db, |store| store.create(title, graph.as_ref(), paused, js::now_ms(), true))?;
+            let detail = this.with_store(db, |store| store.create(title, graph.as_ref(), paused, js::now_ms(), new_values))?;
             let workflow_id = detail["summary"]["id"].as_str().unwrap_or_default().to_owned();
             this.announce(db, &workflow_id, None);
             Ok(detail)

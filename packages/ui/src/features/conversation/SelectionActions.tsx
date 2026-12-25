@@ -170,7 +170,7 @@ export function MessageSelectionActions(props: {
 
   onSettled(() => {
     const onPointerDown = (event: PointerEvent) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || event.ctrlKey) return;
       if (event.target instanceof Element && event.target.closest(".selection-actions-layer")) return;
       if (selection()) dismiss();
     };
@@ -336,7 +336,20 @@ export function SelectionActionsBar(props: {
     },
   );
 
+  const fieldHasSelection = (event: Event) =>
+    event.target instanceof HTMLInputElement && event.target.selectionStart !== event.target.selectionEnd;
+  const allowCopy = (event: Event) => {
+    if (!fieldHasSelection(event)) event.preventDefault();
+  };
+  const copySelection = (event: ClipboardEvent) => {
+    if (fieldHasSelection(event) || !event.clipboardData) return;
+    event.clipboardData.setData("text/plain", props.selection.text);
+    event.preventDefault();
+  };
+
   onSettled(() => {
+    bar?.addEventListener("beforecopy", allowCopy);
+    bar?.addEventListener("copy", copySelection);
     const observer = new ResizeObserver(() => {
       updateWidth();
       schedulePosition();

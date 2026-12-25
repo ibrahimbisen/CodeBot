@@ -35,6 +35,7 @@ import {
   requiredString,
 } from "@codebot/contracts/ipc-decoding";
 import { type DynamicRecord, isBoolean, isNumber, isOneOf, isString } from "@codebot/contracts/runtime-values";
+import { BROWSER_VIEW_CONTEXT_MENU_ITEMS } from "@codebot/contracts/team-protocol/browser-view-v1";
 
 const CONTROL_PHASES = ["acting", "waiting"] as const;
 const DIALOG_TYPES = ["alert", "confirm"] as const;
@@ -109,6 +110,24 @@ export function decodeBrowserLiveViewEvent(value: unknown): BrowserLiveViewEvent
         type: "dialog",
         tabId,
         dialog: { id: requiredString(dialog, "id"), type: dialog.type, message: requiredString(dialog, "message") },
+      };
+    }
+    case "files": {
+      const { state, reference } = event;
+      if (state === "sending" || state === "sent") return { type: "files", tabId, state };
+      if (state !== "failed") throw new Error("Invalid browser live view files event.");
+      const message = requiredString(event, "message");
+      return { type: "files", tabId, state, message, ...(isString(reference) ? { reference } : {}) };
+    }
+    case "contextMenu": {
+      const { items } = event;
+      if (!Array.isArray(items)) throw new Error("Invalid browser context menu.");
+      return {
+        type: "contextMenu",
+        tabId,
+        items: BROWSER_VIEW_CONTEXT_MENU_ITEMS.filter((item) => items.includes(item)),
+        ...(isString(event.link) ? { link: event.link } : {}),
+        ...(isString(event.image) ? { image: event.image } : {}),
       };
     }
     default:
@@ -269,6 +288,7 @@ export function decodeBrowserTeachSteps(value: unknown): BrowserTeachStep[] {
 
 function browserTab(tab: DynamicRecord): BrowserTab {
   const {
+    icon,
     environment,
     recording,
     diagnosticErrorCount,
@@ -285,6 +305,7 @@ function browserTab(tab: DynamicRecord): BrowserTab {
     userOpened,
     hosted,
   } = tab;
+  if (icon !== undefined && !(isString(icon) && icon.startsWith("data:image/"))) throw new Error("Invalid icon.");
   if (lastUsedAt !== undefined && !isNumber(lastUsedAt)) throw new Error("Invalid lastUsedAt.");
   if (recording !== undefined && !isBoolean(recording)) throw new Error("Invalid recording.");
   if (canGoBack !== undefined && !isBoolean(canGoBack)) throw new Error("Invalid canGoBack.");
@@ -300,6 +321,7 @@ function browserTab(tab: DynamicRecord): BrowserTab {
     loading: requiredBoolean(tab, "loading"),
     ownerThreadId: nullableString(tab, "ownerThreadId"),
     ownerAgentId: nullableString(tab, "ownerAgentId"),
+    ...(icon === undefined ? {} : { icon }),
     ...(environment === undefined ? {} : { environment: browserEnvironment(environment) }),
     ...(recording === undefined ? {} : { recording }),
     ...(diagnosticErrorCount === undefined ? {} : { diagnosticErrorCount }),

@@ -2,22 +2,22 @@
 //! `src/backend/agent/drain-scheduler.ts`) over the Rust drain engine (`runtime:drain.*`), and the hooks of its
 //! constructor in `agent-service.ts` that are AgentService code.
 //!
-//! - One queue ([`DrainRoute`]): the drain requests run one after another, in the order they were sent, from the agent
-//!   thread. A method that TypeScript calls and does not wait for (`scheduleDrain`, `scheduleDrains`, ...) is sent and
-//!   not waited for; a failure is logged (TypeScript throws the synchronous part into the caller and keeps the failure
-//!   of a lane in the lane's completion).
+//! - One queue ([`DrainRoute`]): the drain requests start one after another, in the order they were sent, from the
+//!   agent thread. A request that waits for the app (or for a provider) holds back no later one. A method that
+//!   TypeScript calls and does not wait for (`scheduleDrain`, `scheduleDrains`, ...) is sent and not waited for; a
+//!   failure is logged (TypeScript throws the synchronous part into the caller).
 //! - The first request starts the engines ([`super::start_engines`]): the thread lifecycle config, then
-//!   `runtime:drain.init {nativeThreads: true}`, so the drain's `threads.*` ports run on the thread lifecycle.
+//!   `runtime:drain.init {nativeThreads: true, ownLanes: true}`, so the drain's `threads.*` ports run on the thread
+//!   lifecycle, and each lane runs on its own, as a fiber of TypeScript: the start of one agent holds back no other.
 //! - The reads that TypeScript makes at once (`ownChatHold`, `taskHold`, `modelForTurn`, ...) read the scheduler at
 //!   once ([`codebot_runtime::host_ports::engines::Engines::drain_read`]) with the ports answered on the agent thread.
-//!   Known difference: while a drain request runs (its port calls come back to the agent thread), they read the
+//!   Known difference: while a drain request works (its port calls come back to the agent thread), they read the
 //!   scheduler as the last request left it.
 //! - The effects that TypeScript forks come as the reply's `actions`: `settleStaleTurn` runs `#settleStaleTurn` and
 //!   then `finishSettlingTurn`, `recoverOrphans` runs `#recoverOrphanedDeliveries` and then `finishRecovery`. A due
-//!   timer of the engine sends its reply as the event `runtime:drain.changed`; its actions run the same way.
-//! - `taskFor(agentId)` / `pendingTasks()`: the lanes run inside the drain requests, so the drain work of an agent is
-//!   done when the queue has run every request sent before. Known difference: [`task_for`] waits for the queue, not
-//!   for the lanes of one agent.
+//!   timer and a lane of the engine send their reply as the event `runtime:drain.changed`; its actions run the same way
+//!   (TypeScript keeps the failure of a lane in the lane's completion; here it is logged).
+//! - `taskFor(agentId)` / `pendingTasks()`: [`task_for`].
 //!
 //! Owner: AGENT-ENGINES.
 use super::{InlinePorts, boot, port_now, reply_result, start_engines};
@@ -26,10 +26,11 @@ use crate::host::{AgentHost, ReportedError};
 use crate::ports::PortRequest;
 use codebot_runtime::drain_scheduler::DrainScheduler;
 use codebot_runtime::host_ports::HostCall;
-use codebot_runtime::host_ports::engines::DRAIN_CHANGED_EVENT;
+use codebot_runtime::host_ports::engines::{DRAIN_CHANGED_EVENT, EngineError};
 use codebot_runtime::turn_lifecycle::TurnPorts;
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use tokio::sync::{mpsc, oneshot};
@@ -46,9 +47,8 @@ pub struct DrainRoute {
     queue: OnceLock<mpsc::UnboundedSender<Job>>,
     /// Requests sent and not yet ended.
     pending: AtomicUsize,
-    /// The drain and boot requests that run now (they hold the agent engine of the runtime; their port answers may
-    /// run meanwhile).
-    running: AtomicUsize,
+    /// The boot requests that run now: they hold the agent engine of the runtime also while they wait for a port.
+    boot_requests: AtomicUsize,
     /// `#settlingStaleTaskTurns`.
     settling_stale_task_turns: Mutex<HashSet<String>>,
 }
@@ -58,7 +58,7 @@ impl Default for DrainRoute {
         Self {
             queue: OnceLock::new(),
             pending: AtomicUsize::new(0),
-            running: AtomicUsize::new(0),
+            boot_requests: AtomicUsize::new(0),
             settling_stale_task_turns: Mutex::default(),
         }
     }
@@ -94,14 +94,14 @@ pub(super) fn install(host: &Arc<AgentHost>) {
     let weak = Arc::downgrade(host);
     host.ports().on_event(DRAIN_CHANGED_EVENT, move |payload| {
         let Some(host) = weak.upgrade() else { return };
-        match payload.get("reply") {
-            Some(reply) => {
-                let _ = take_reply(&host, "fireTimer", reply);
-            }
-            None => {
-                let error = payload.get("error").and_then(|error| error.as_str()).unwrap_or_default();
-                tracing::warn!(error, "A timer of the Rust drain scheduler failed.");
-            }
+        let text = |key: &str| payload.get(key).and_then(Value::as_str).unwrap_or_default();
+        let ended = match payload.get("reply") {
+            Some(reply) => take_reply(&host, text("cause"), reply).map(drop),
+            None => Err(AgentError::new(text("error"))),
+        };
+        if let Err(error) = ended {
+            let (cause, agent_id) = (text("cause"), text("agentId"));
+            tracing::warn!(cause, agent_id, error = %error.message, "Work of the drain scheduler failed.");
         }
     });
     host.set_schedule_drain(Arc::new(schedule_drain));
@@ -111,39 +111,43 @@ pub(super) fn install(host: &Arc<AgentHost>) {
     register_turn_ports(host);
 }
 
-/// The queue: one request after the other, on the agent thread.
+/// The queue: a request starts when the one before it has worked until its first wait. The rest of a request runs on
+/// the agent thread beside the queue.
 async fn run_queue(host: Weak<AgentHost>, mut jobs: mpsc::UnboundedReceiver<Job>) {
-    while let Some(job) = jobs.recv().await {
+    while let Some(Job { method, params, reply }) = jobs.recv().await {
         let Some(host) = host.upgrade() else { break };
-        let result = {
-            let _engine = agent_engine_busy(&host);
-            request(&host, job.method, job.params).await
-        };
-        match job.reply {
-            Some(reply) => {
-                let _ = reply.send(result);
-            }
-            None => {
-                if let Err(error) = result {
-                    tracing::warn!(method = job.method, error = %error.message, "A drain request failed.");
+        let started = start(&host, method, params).await;
+        host.spawn(move |host| async move {
+            let result = match started {
+                Ok(running) => match running.await {
+                    Ok(reply) => take_reply(&host, method, &reply),
+                    Err(error) => Err(AgentError::new(error.message)),
+                },
+                Err(error) => Err(error),
+            };
+            match reply {
+                Some(reply) => {
+                    let _ = reply.send(result);
+                }
+                None => {
+                    if let Err(error) = result {
+                        tracing::warn!(method, error = %error.message, "A drain request failed.");
+                    }
                 }
             }
-        }
-        host.engine_routes().drain().ended();
+            host.engine_routes().drain().ended();
+        });
     }
 }
 
-/// One `runtime:drain.<method>` request (no request: the queue mark of [`task_for`]).
-async fn request(host: &Arc<AgentHost>, method: &'static str, params: Value) -> AgentResult<Value> {
-    if method.is_empty() {
-        return Ok(Value::Null);
-    }
+/// Starts one `runtime:drain.<method>` request: it has the engine when this ends.
+async fn start(
+    host: &Arc<AgentHost>,
+    method: &'static str,
+    params: Value,
+) -> AgentResult<impl Future<Output = Result<Value, EngineError>> + Send + use<>> {
     start_engines(host).await?;
-    let reply = host
-        .engine_call(&format!("runtime:drain.{method}"), params)
-        .await
-        .map_err(|error| AgentError::new(error.message))?;
-    take_reply(host, method, &reply)
+    host.start_drain(method, params).await.map_err(|error| AgentError::new(error.message))
 }
 
 /// The result of a drain reply; runs its actions.
@@ -186,58 +190,45 @@ fn tell(host: &Arc<AgentHost>, method: &'static str, params: Value) {
     }
 }
 
-/// Counts a drain or boot request as running until it is dropped.
-pub(super) struct AgentEngineBusy(Arc<AgentHost>);
+/// Counts a boot request as running until it is dropped.
+pub(super) struct BootRuns(Arc<AgentHost>);
 
-impl Drop for AgentEngineBusy {
+impl Drop for BootRuns {
     fn drop(&mut self) {
-        self.0.engine_routes().drain().running.fetch_sub(1, Ordering::SeqCst);
+        self.0.engine_routes().drain().boot_requests.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-/// Marks a drain or boot request as running (see [`ask`]).
-pub(super) fn agent_engine_busy(host: &Arc<AgentHost>) -> AgentEngineBusy {
-    host.engine_routes().drain().running.fetch_add(1, Ordering::SeqCst);
-    AgentEngineBusy(Arc::clone(host))
+/// Marks a boot request as running (see [`ask`]).
+pub(super) fn boot_runs(host: &Arc<AgentHost>) -> BootRuns {
+    host.engine_routes().drain().boot_requests.fetch_add(1, Ordering::SeqCst);
+    BootRuns(Arc::clone(host))
 }
 
-tokio::task_local! {
-    /// Set while an answer of a drain port of this module runs (see [`in_drain_answer`]).
-    static IN_DRAIN_ANSWER: ();
-}
-
-/// Runs the future of a drain port answer: a drain request from inside it does not wait (see [`ask`]), also when the
-/// drain request is a due timer of the engine, which the count of running requests does not see.
-pub(super) async fn in_drain_answer<T>(work: impl std::future::Future<Output = T>) -> T {
-    IN_DRAIN_ANSWER.scope((), work).await
-}
-
-/// True when a wait for the queue could wait for itself: inside a drain port answer of this module, or a port answer
-/// that waits while a drain or boot request runs (the request may be the one that waits for this answer and holds
-/// the agent engine until it ends). Known gap: another part's port answer for a due timer of the drain engine (the
-/// runtime runs that request itself; the scope of the port answer, RT-WIRE3's `ports::answering`, would tell it).
+/// True when a wait for the queue could wait for itself: inside a port answer that waits while a boot request runs. That
+/// request holds the agent engine until it ends, and it may be the one that waits for this answer. (A drain request
+/// gives the engine back while it waits, so an answer of a drain port may ask the scheduler, as in TypeScript.)
 fn waits_for_itself(host: &Arc<AgentHost>) -> bool {
-    IN_DRAIN_ANSWER.try_with(|()| ()).is_ok()
-        || (crate::ports::answering() && host.engine_routes().drain().running.load(Ordering::SeqCst) > 0)
+    crate::ports::answering().is_some() && host.engine_routes().drain().boot_requests.load(Ordering::SeqCst) > 0
 }
 
-/// A request whose result the caller waits for. From a port answer that waits while a drain or boot request runs,
-/// a request with no result (`map(drop)` callers) is sent and not waited for (known difference: TypeScript runs it at
-/// once; here it runs after the request that waits for the answer).
+/// A request whose result the caller waits for. From a port answer that waits while a boot request runs, a request with
+/// no result (`map(drop)` callers) is sent and not waited for (known difference: TypeScript runs it at once; here it
+/// runs after the boot request).
 async fn ask(host: &Arc<AgentHost>, method: &'static str, params: Value) -> AgentResult<Value> {
     if waits_for_itself(host) {
-        tracing::debug!(method, "A drain request from a port answer runs after the drain request that waits for it.");
+        tracing::debug!(method, "A drain request from a port answer runs after the boot request that may wait for it.");
         tell(host, method, params);
         return Ok(Value::Null);
     }
     ask_now(host, method, params).await
 }
 
-/// A request whose result the caller reads: from a port answer of a running drain or boot request it fails at once
+/// A request whose result the caller reads: from a port answer that waits while a boot request runs it fails at once
 /// (waiting would wait for itself).
 async fn ask_result(host: &Arc<AgentHost>, method: &'static str, params: Value) -> AgentResult<Value> {
     if waits_for_itself(host) {
-        return Err(AgentError::new(format!("The drain request {method} cannot run inside a running drain request.")));
+        return Err(AgentError::new(format!("The drain request {method} cannot run inside a running boot request.")));
     }
     ask_now(host, method, params).await
 }
@@ -321,18 +312,27 @@ pub async fn release_session_settings(host: &Arc<AgentHost>, hold: SettingsHold)
     ask(host, "releaseSessionSettings", json!({ "hold": hold.0 })).await.map(drop)
 }
 
-/// `taskFor(agentId)` and `pendingTasks()`: a wait for the drain requests sent so far, `None` when none runs (or when
-/// the caller is a port answer of a running request, which the wait would wait for).
-pub fn task_for(host: &Arc<AgentHost>) -> Option<impl std::future::Future<Output = ()> + 'static> {
+/// `taskFor(agentId)`, or `pendingTasks()` without an agent: the end of the lanes that the requests sent so far
+/// scheduled, `None` when there is no request and no lane. A port answer of a lane gets `None`: the wait could wait for
+/// itself.
+pub fn task_for(host: &Arc<AgentHost>, agent_id: Option<&str>) -> Option<impl Future<Output = ()> + 'static + use<>> {
+    let engines = host.engines().ok()?;
     let route = host.engine_routes().drain();
-    if route.pending.load(Ordering::SeqCst) == 0 || waits_for_itself(host) {
+    if matches!(crate::ports::answering(), Some("drain" | "threads")) || waits_for_itself(host) {
+        return None;
+    }
+    if route.pending.load(Ordering::SeqCst) == 0 && engines.drain_tasks(agent_id).is_none() {
         return None;
     }
     let (reply, result) = oneshot::channel();
-    let sent = route.send(Job { method: "", params: Value::Null, reply: Some(reply) });
+    let sent = route.send(Job { method: "runScheduled", params: json!({}), reply: Some(reply) });
+    let agent_id = agent_id.map(str::to_string);
     Some(async move {
         if sent {
             let _ = result.await;
+        }
+        if let Some(lanes) = engines.drain_tasks(agent_id.as_deref()) {
+            lanes.await;
         }
     })
 }
@@ -432,8 +432,9 @@ pub fn drain_calls(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<u64> {
 /// `hooks.queueHold(agentId)` of `MailboxSync` (`agent-service.ts`): the channel hold of an agent that runs one turn at
 /// a time, else `#providerRestartHold`, else `#signInHold`.
 fn queue_hold(host: &Arc<AgentHost>, agent_id: &str) -> Option<Value> {
-    // `this.channels.queueHold(agentId)` when `#tasks.oneTurnAtATime(agentId)`: the channel coordinator is not in the
-    // host yet (AGENT-TASKS), so no channel holds a queue.
+    if let Some(hold) = channel_hold(host, agent_id) {
+        return Some(hold);
+    }
     let store = host.store().ok()?;
     let agent = Value::Object(store.get(agent_id)?);
     let provider = crate::providers::runtime::provider_for_agent(&agent);
@@ -449,6 +450,20 @@ fn queue_hold(host: &Arc<AgentHost>, agent_id: &str) -> Option<Value> {
         Ok(_) => None,
         Err(error) => {
             tracing::debug!(agent_id, error = %error.message, "The hold of an agent's chat could not be read.");
+            None
+        }
+    }
+}
+
+/// `this.#tasks.oneTurnAtATime(agentId) ? this.channels.queueHold(agentId) : null`.
+fn channel_hold(host: &Arc<AgentHost>, agent_id: &str) -> Option<Value> {
+    if !crate::threads::tasks::one_turn_at_a_time(host, agent_id).unwrap_or(false) {
+        return None;
+    }
+    match crate::channels::queue_hold(host, agent_id) {
+        Ok(hold) => hold.is_object().then_some(hold),
+        Err(error) => {
+            tracing::debug!(agent_id, error = %error.message, "The channel work of an agent could not be read.");
             None
         }
     }
@@ -478,6 +493,10 @@ fn turn_runs_nowhere(
         || turns.turn_started_at(turn_id).is_some()
         || turns.is_completing(turn_id)
     {
+        return Ok(false);
+    }
+    let shown = host.conversation().with(host, |runtime| runtime.targets_with_turn(&[turn_id.to_string()]))?;
+    if shown.is_empty() {
         return Ok(false);
     }
     if !is_empty_list(&port(host, "mailbox.findDeliveriesByTurn", vec![json!(agent_id), json!(turn_id)])?) {
@@ -642,6 +661,7 @@ fn register_hooks(host: &Arc<AgentHost>) {
         let start = request.arg(1);
         let picked_at = start.get("pickedAt").and_then(Value::as_f64).unwrap_or(0.0) as i64;
         let provider_start_ms = start.get("providerStartMs").and_then(Value::as_f64).map(|ms| ms as i64);
+        crate::plan_mode::turn_starts(host, &ids);
         host.turns().deliveries_starting(host, &ids, picked_at, provider_start_ms);
         Ok(Value::Null)
     }));
@@ -677,24 +697,30 @@ fn register_turn_ports(host: &Arc<AgentHost>) {
 mod tests {
     use super::*;
 
-    /// The re-entry guard of [`ask`]: inside a drain answer a request is sent after the running one and not waited
-    /// for, a request whose result is read fails at once; a running request alone (no port answer) does not count.
+    /// The re-entry guard of [`ask`]: a port answer waits for its request, except while a boot request runs: then the
+    /// request is sent and not waited for, and one whose result is read fails at once. The answer of a lane does not
+    /// wait for the lanes.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_drain_request_from_a_drain_answer_does_not_wait_for_itself() {
+    async fn a_drain_request_from_a_port_answer_does_not_wait_for_a_boot_request() {
         let host = super::super::tests::host();
-        assert!(!waits_for_itself(&host));
-        let busy = agent_engine_busy(&host);
+        let hold = || ask_result(&host, "holdSessionSettings", json!({ "agentId": "a1" }));
+        let boot = boot_runs(&host);
         assert!(!waits_for_itself(&host), "a running request without a port answer is no re-entry");
-        drop(busy);
-        assert_eq!(host.engine_routes().drain().running.load(Ordering::SeqCst), 0);
-        in_drain_answer(async {
+        crate::ports::in_answer("turns", async {
             assert!(waits_for_itself(&host));
             let sent = tokio::time::timeout(std::time::Duration::from_secs(5), ask(&host, "scheduleDrain", json!({ "agentId": "a1" })));
             assert_eq!(sent.await.expect("no wait").expect("sent"), Value::Null);
-            let error = ask_result(&host, "holdSessionSettings", json!({ "agentId": "a1" })).await.expect_err("fails at once");
-            assert_eq!(error.message, "The drain request holdSessionSettings cannot run inside a running drain request.");
+            let error = hold().await.expect_err("fails at once");
+            assert_eq!(error.message, "The drain request holdSessionSettings cannot run inside a running boot request.");
         })
         .await;
-        assert!(!waits_for_itself(&host));
+        drop(boot);
+        assert_eq!(host.engine_routes().drain().boot_requests.load(Ordering::SeqCst), 0);
+        crate::ports::in_answer("drain", async {
+            assert!(!waits_for_itself(&host));
+            tell(&host, "scheduleDrain", json!({ "agentId": "a1" }));
+            assert!(task_for(&host, Some("a1")).is_none());
+        })
+        .await;
     }
 }

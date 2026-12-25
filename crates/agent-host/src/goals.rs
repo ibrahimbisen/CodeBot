@@ -1,6 +1,6 @@
 use crate::delivery::{SendMessageInput, send_message};
 use crate::error::{AgentError, AgentResult};
-use crate::host::{AgentHost, LOCAL_SERVER_ID};
+use crate::host::AgentHost;
 use crate::request::{IDENTIFIER_LIMIT, object, require_string, scoped_payload};
 use codebot_bridge::server::Registry;
 use codebot_runtime::js_text::js_trim;
@@ -22,7 +22,6 @@ pub const GOAL_TEXT_LIMIT: usize = 4_000;
 pub const DEFAULT_MAX_TURNS: u32 = 20;
 pub const MAX_TURNS_LIMIT: u32 = 200;
 const DETAIL_LIMIT: usize = 300;
-const ANSWER_LOOKUP_LIMIT: u32 = 20;
 const GOALS_FILE: &str = "agent-goals.json";
 const MET_MARKER: &str = "GOAL_MET";
 const BLOCKED_MARKER: &str = "GOAL_BLOCKED";
@@ -102,6 +101,10 @@ impl Goal {
             value.get("stopReason").and_then(Value::as_str).and_then(|reason| STOP_REASONS.iter().copied().find(|known| *known == reason));
         let detail = value.get("detail").and_then(Value::as_str).map(str::to_owned);
         Some(Self { text, status, max_turns, turns_used, stop_reason, detail })
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.status == GoalStatus::Active
     }
 
     fn stop(&mut self, reason: &'static str, detail: Option<String>) {
@@ -232,7 +235,7 @@ pub fn verdict(answer: &str) -> Verdict {
     if last_line.trim_end_matches(['*', '_', ')']).ends_with('?') { Verdict::Question } else { Verdict::Continue }
 }
 
-fn turn_answer(messages: &[Value], turn_id: &str) -> Option<String> {
+pub(crate) fn turn_answer(messages: &[Value], turn_id: &str) -> Option<String> {
     messages.iter().rev().find_map(|message| {
         let field = |name: &str| message.get(name).and_then(Value::as_str);
         let text = field("text").unwrap_or_default();
@@ -244,17 +247,13 @@ fn turn_answer(messages: &[Value], turn_id: &str) -> Option<String> {
     })
 }
 
-async fn read_turn_answer(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) -> Option<String> {
-    let page = host
-        .services()
-        .servers()
-        .read_agent_conversation_page(agent_id, json!({ "type": "latest" }), ANSWER_LOOKUP_LIMIT, LOCAL_SERVER_ID)
-        .await
-        .ok()?;
-    turn_answer(page.get("messages")?.as_array()?, turn_id)
+fn read_turn_answer(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) -> Option<String> {
+    let thread_id = main_thread_of(host, agent_id)?;
+    let snapshot = crate::routines::ensure_snapshot(host, agent_id, Some(&thread_id)).ok()?;
+    turn_answer(snapshot.get("messages")?.as_array()?, turn_id)
 }
 
-fn main_thread_of(host: &Arc<AgentHost>, agent_id: &str) -> Option<String> {
+pub(crate) fn main_thread_of(host: &Arc<AgentHost>, agent_id: &str) -> Option<String> {
     let agent = host.store().ok()?.get(agent_id)?;
     agent.get("threadId").and_then(Value::as_str).map(str::to_owned)
 }
@@ -267,7 +266,7 @@ fn has_queued_message(host: &Arc<AgentHost>, agent_id: &str) -> bool {
         .is_some_and(|deliveries| deliveries.iter().any(|delivery| delivery.get("status").and_then(Value::as_str) == Some("queued")))
 }
 
-fn waiting_for_user(host: &Arc<AgentHost>, agent_id: &str) -> Option<&'static str> {
+pub(crate) fn waiting_for_user(host: &Arc<AgentHost>, agent_id: &str) -> Option<&'static str> {
     let waits = crate::attention::waits_for(host, agent_id).unwrap_or_default();
     if waits.contains(&"approval") {
         Some("approval")
@@ -304,7 +303,7 @@ async fn turn_ended(host: Arc<AgentHost>, agent_id: String, turn_id: String, sta
         stop_active(&host, &agent_id, reason, None);
         return;
     }
-    let answer = read_turn_answer(&host, &agent_id, &turn_id).await.unwrap_or_default();
+    let answer = read_turn_answer(&host, &agent_id, &turn_id).unwrap_or_default();
     match verdict(&answer) {
         Verdict::Met => {
             change_goal(&host, &agent_id, |goal| {
@@ -382,8 +381,7 @@ fn observe(host: &Arc<AgentHost>, event: &Value) {
             }
         }
         _ => {
-            let flag = |key: &str| event.get(key).and_then(Value::as_bool) == Some(true);
-            if flag("continues") || flag("quiet") || event.get("origin").and_then(Value::as_str) == Some("agent") {
+            if event.get("continues").and_then(Value::as_bool) == Some(true) {
                 return;
             }
             if thread_id.is_none() || thread_id != main_thread_of(host, &agent_id) {
@@ -398,6 +396,24 @@ fn observe(host: &Arc<AgentHost>, event: &Value) {
 
 pub fn install(host: &Arc<AgentHost>) {
     host.observe_events_after(observe);
+}
+
+/// The goals after a start of the app: the turn that worked on a goal ended with the app, and a turn that nobody asked
+/// for does not start. A goal with a message in the queue goes on with the turn of that message.
+pub fn recover(host: &Arc<AgentHost>) -> AgentResult<()> {
+    let store = host.store()?;
+    let agents = with_goals(host, |goals| {
+        let before = goals.len();
+        goals.retain(|agent_id, _| store.get(agent_id).is_some());
+        let active = goals.iter().filter(|(_, goal)| goal.status == GoalStatus::Active);
+        (active.map(|(agent_id, _)| agent_id.clone()).collect::<Vec<_>>(), goals.len() != before)
+    });
+    for agent_id in agents {
+        if !has_queued_message(host, &agent_id) {
+            stop_active(host, &agent_id, "interrupted", None);
+        }
+    }
+    Ok(())
 }
 
 fn agent_id_of(payload: &Value) -> AgentResult<String> {
@@ -470,7 +486,7 @@ fn stop_goal(host: &Arc<AgentHost>, agent_id: &str) -> Value {
     goal_json(agent_id, goal(host, agent_id).as_ref())
 }
 
-fn clear_goal(host: &Arc<AgentHost>, agent_id: &str) {
+pub fn clear_goal(host: &Arc<AgentHost>, agent_id: &str) {
     let removed = with_goals(host, |goals| {
         let removed = goals.remove(agent_id).is_some();
         (removed, removed)

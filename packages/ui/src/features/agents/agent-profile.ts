@@ -3,6 +3,7 @@ import { markdownImageNames, markdownPreviewText } from "@codebot/contracts/mark
 import { cleanAgentMessageText } from "@codebot/team-client/agent-message-text";
 import type { AgentProfile } from "../../data";
 import { currentText } from "../../text";
+import { sidebarMessageLine } from "../sidebar/sidebar-attention";
 
 export function toAgentProfile(stored: ClientAgentSummary): AgentProfile {
   return {
@@ -49,7 +50,7 @@ export function toAgentProfile(stored: ClientAgentSummary): AgentProfile {
 function cleanPreview(preview: string): string {
   if (!preview.trim()) return currentText().t("app.agent.noMessages");
   const text = cleanAgentMessageText(preview);
-  const cleaned = markdownPreviewText(text)
+  const cleaned = (sidebarMessageLine(preview) || markdownPreviewText(text))
     .replace(/\binbox\s+at\s+zero\b[:,]?\s*/gi, "")
     .replace(/\s{2,}/g, " ")
     .trim();

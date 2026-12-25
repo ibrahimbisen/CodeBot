@@ -21,6 +21,7 @@ import {
   AGENT_WELCOME_ITEM_TYPE,
   type AgentAccessChange,
   type AgentBrowserProfile,
+  type AgentChecker,
   type AgentDefaults,
   type AgentEvent,
   type AgentExclusionChange,
@@ -262,6 +263,7 @@ import {
   type MockGroupChatEvent,
 } from "./mock-channels";
 import { createMockChatInvitations } from "./mock-chat-invitations";
+import { controlMockCheckers, mockChecker } from "./mock-checkers";
 import { createMockClaudeSettings } from "./mock-claude-settings";
 import { createMockCloudSync } from "./mock-cloud-sync";
 import { type MockCrmSeed, mockCrm } from "./mock-crm";
@@ -765,6 +767,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     redirectUrl: "http://127.0.0.1:28417/mcp-auth",
     app: mcpSignInApps[mcpServerId] ?? null,
   });
+  let mockCheckers: AgentChecker[] = [];
   let sidebarPins: SidebarPinsSnapshot = { items: [], updatedAt: null };
   let sidebarPlacements: SidebarPlacementsSnapshot = { placements: {}, updatedAt: null };
   let sidebarArchive: SidebarArchiveSnapshot = { agents: [], channels: [], updatedAt: null };
@@ -1078,6 +1081,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     for (const listener of taskChangeListeners) listener(agentId);
   }
 
+  const rewoundChats = new Map<string, { rewindId: string; removed: ConversationSnapshot["messages"] }>();
   const messagePins = new Map<string, { messageId: string; pinnedAt: string; pinnedBy: MessagePinner }[]>(
     Object.entries(clone(options.pinnedMessages ?? {})).map(([key, entries]) => [
       key,
@@ -1769,15 +1773,53 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
         changeProviderAccounts(provider, (accounts) => accounts.filter((account) => account.id !== accountId)),
       );
     },
-    setProviderAccountPool: async ({ provider, enabled, leftOut }) => {
+    useProviderAccount: async ({ provider, accountId }) => {
+      agentStatus = {
+        ...agentStatus,
+        providers: agentStatus.providers?.map((row) => {
+          if (row.id !== provider || !row.accounts) return row;
+          const pool = row.accountPool;
+          const order = [accountId, ...row.accounts.map((account) => account.id).filter((id) => id !== accountId)];
+          return {
+            ...row,
+            ...(pool
+              ? {
+                  accountPool: {
+                    ...pool,
+                    leftOut: pool.leftOut.filter((id) => id !== accountId),
+                    order,
+                    inUse: accountId,
+                  },
+                }
+              : {}),
+            accountUse: { inUse: accountId, waiting: [], blocked: [], paid: [], moved: 0, fixed: 0 },
+          };
+        }),
+      };
+      return clone(agentStatus);
+    },
+    setProviderAccountPool: async ({ provider, enabled, leftOut, order }) => {
       agentStatus = {
         ...agentStatus,
         providers: agentStatus.providers?.map((row) => {
           if (row.id !== provider) return row;
           const { accountPool: _old, ...rest } = row;
           if (!enabled) return rest;
-          const inUse = row.accounts?.find((account) => !leftOut.includes(account.id))?.id ?? null;
-          return { ...rest, accountPool: { leftOut: [...leftOut], inUse } };
+          const next = order?.length ? [...order] : row.accountPool?.order;
+          const ids = next ?? row.accounts?.map((account) => account.id) ?? [];
+          const inUse = ids.find((id) => !leftOut.includes(id)) ?? null;
+          const ask = order === undefined ? row.accountPool?.ask : false;
+          const payPerUse = row.accountPool?.payPerUse;
+          return {
+            ...rest,
+            accountPool: {
+              leftOut: [...leftOut],
+              inUse,
+              ...(next ? { order: next } : {}),
+              ...(ask ? { ask } : {}),
+              ...(payPerUse ? { payPerUse } : {}),
+            },
+          };
         }),
       };
       return clone(agentStatus);
@@ -2023,6 +2065,9 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
           row.accounts && row.accountPool ? [{ provider: row.id, pool: clone(row.accountPool) }] : [],
         ),
         liveVoiceAccount: agentStatus.providers?.find((row) => row.id === "codex")?.liveVoiceAccount ?? null,
+        uses: (agentStatus.providers ?? []).flatMap((row) =>
+          row.accountUse ? [{ provider: row.id, use: clone(row.accountUse) }] : [],
+        ),
         agents: [],
       }),
       accountUsage: async () => ({ limits: [] }),
@@ -2056,6 +2101,9 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
       },
       setAccountPool: async (input) => {
         await api.setProviderAccountPool(input);
+      },
+      useAccount: async (input) => {
+        await api.useProviderAccount(input);
       },
       setLiveVoiceAccount: async (input) => {
         await api.setLiveVoiceAccount(input);
@@ -2804,6 +2852,15 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
         sectionId: input.draft?.sectionId ?? null,
       }),
       askSideQuestion: async (input) => `You asked: ${input.question}`,
+      listCheckers: async (input) => ({ checkers: mockCheckers.filter((item) => item.agentId === input.agentId) }),
+      startChecker: async (input) => {
+        mockCheckers = [mockChecker(input, mockCheckers.length + 1, Date.now()), ...mockCheckers];
+        return { checkers: mockCheckers.filter((item) => item.agentId === input.agentId) };
+      },
+      controlChecker: async (input) => {
+        mockCheckers = controlMockCheckers(mockCheckers, input);
+        return { checkers: mockCheckers.filter((item) => item.agentId === input.agentId) };
+      },
       getGoal: async () => null,
       setGoal: async (input) => ({
         agentId: input.agentId,
@@ -3258,6 +3315,37 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
           snapshot.messages = snapshot.messages.filter((message) => message.id !== input.messageId);
         });
         emitAgentEvent({ type: "message-pins-changed", agentId: input.agentId });
+      },
+      readChatRewind: async (input) => {
+        const undo = rewoundChats.get(input.agentId);
+        const messages = getSnapshot(input.agentId).messages;
+        const start = messages.findIndex((message) => message.id === input.messageId);
+        return {
+          offer:
+            start === -1
+              ? null
+              : { laterMessages: messages.length - start - 1, stoppingHelpers: 0, working: false, pausesWork: false },
+          undo: undo ? { rewindId: undo.rewindId, messageCount: undo.removed.length } : null,
+        };
+      },
+      rewindChat: async (input) => {
+        const messages = getSnapshot(input.agentId).messages;
+        const start = messages.findIndex((message) => message.id === input.messageId);
+        if (start === -1) throw new Error(sourceText("error.backend.chatRewindNotFound"));
+        const undo = { rewindId: crypto.randomUUID(), removed: messages.slice(start) };
+        rewoundChats.set(input.agentId, undo);
+        updateSnapshot(input.agentId, (snapshot) => {
+          snapshot.messages = snapshot.messages.slice(0, start);
+        });
+        return { rewindId: undo.rewindId, messageCount: undo.removed.length };
+      },
+      undoChatRewind: async (input) => {
+        const undo = rewoundChats.get(input.agentId);
+        if (undo?.rewindId !== input.rewindId) throw new Error(sourceText("error.backend.chatRewindUndoEnded"));
+        rewoundChats.delete(input.agentId);
+        updateSnapshot(input.agentId, (snapshot) => {
+          snapshot.messages = [...snapshot.messages, ...undo.removed];
+        });
       },
       withdrawFeedback: async (input) => {
         const card = getSnapshot(input.agentId).messages.find((message) => message.id === input.messageId);

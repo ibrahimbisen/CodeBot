@@ -8,10 +8,6 @@
 //! - the module sources that other parts set in TypeScript: `projectContext.chatRuntimeOverride` and
 //!   `projectProviderUse.block` (`providers::project_use`, set by the projects). The owner of such a source answers the port itself with
 //!   `host.ports().answer("drain", name, ..)`: a later answer replaces this one.
-//!
-//! Not yet the same as TypeScript:
-//! - Tags: a browser tab tag reads as a closed tab (no browser part in the host yet).
-//! - `pendingSkillSuggestionNote` (`skill-suggestion.ts`) has no "chat cleared after the suggestion" blocks.
 use crate::host::AgentHost;
 use crate::threads::tasks;
 use codebot_runtime::display_references::{
@@ -102,14 +98,14 @@ pub fn session_settings_overrides(agent: &Value) -> Value {
 struct HostTags {
     host: Weak<AgentHost>,
     agent_id: String,
+    thread_id: Option<String>,
 }
 
 impl TagSource for HostTags {
     fn tab(&self, tab_id: &str) -> Option<TabInfo> {
         let host = self.host.upgrade()?;
-        let tab = host.services().browser().list_tabs().into_iter().find(|tab| tab.get("id").and_then(Value::as_str) == Some(tab_id))?;
-        let text = |key: &str| tab.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
-        Some(TabInfo { title: text("title"), url: text("url") })
+        let (title, url) = host.services().browser().tagged_tab(tab_id, &self.agent_id, self.thread_id.as_deref())?;
+        Some(TabInfo { title, url })
     }
 
     fn thread(&self, task_id: &str) -> Option<ThreadInfo> {
@@ -177,11 +173,25 @@ pub fn delivery_prompt_input(host: &Arc<AgentHost>, context: &Value, sources: &V
     let redactor = host.parts().redactor();
     let sources = &with_peer_names(host, context, sources);
     let resolved = resolved_pieces(host, &redactor, context, sources);
-    codebot_runtime::delivery::delivery_prompt_input(&json!({
+    let mut input = codebot_runtime::delivery::delivery_prompt_input(&json!({
         "context": context,
         "sources": sources,
         "resolved": resolved,
-    }))
+    }));
+    note_other_device(host, context, &mut input);
+    input
+}
+
+const OTHER_DEVICE_NOTE: &str = "[Sent from another device, not from this computer.]";
+
+fn note_other_device(host: &Arc<AgentHost>, context: &Value, input: &mut Value) {
+    let field = |key: &str| context.pointer(key).and_then(Value::as_str).unwrap_or_default();
+    if field("/delivery/sender/kind") == "user"
+        && host.delivery().from_other_device(field("/delivery/id"))
+        && let Some(items) = input.as_array_mut()
+    {
+        items.push(json!({ "type": "text", "text": OTHER_DEVICE_NOTE }));
+    }
 }
 
 fn with_peer_names(host: &Arc<AgentHost>, context: &Value, sources: &Value) -> Value {
@@ -238,10 +248,8 @@ fn resolved_pieces(host: &Arc<AgentHost>, redactor: &Redactor, context: &Value, 
         .and_then(Value::as_object)
         .map(|names| names.iter().map(|(id, name)| (id.clone(), name.as_str().unwrap_or_default().to_string())).collect())
         .unwrap_or_default();
-    let tags = sources.get("tags").and_then(|tags| tags.get("agentId")).and_then(Value::as_str).map(|agent_id| HostTags {
-        host: Arc::downgrade(host),
-        agent_id: agent_id.to_string(),
-    });
+    let tagged = |key: &str| sources.get("tags").and_then(|tags| tags.get(key)).and_then(Value::as_str).map(str::to_string);
+    let tags = tagged("agentId").map(|agent_id| HostTags { host: Arc::downgrade(host), agent_id, thread_id: tagged("threadId") });
     let with_tags = DisplayOptions { file_headings: true, tags: tags.as_ref().map(|tags| tags as &dyn TagSource), home_skills: None };
     let without_tags = DisplayOptions::default();
     let message_text = text(delivery, "text").unwrap_or_default();
@@ -288,7 +296,8 @@ fn resolved_pieces(host: &Arc<AgentHost>, redactor: &Redactor, context: &Value, 
         .pointer("/snapshot/messages")
         .and_then(Value::as_array)
         .and_then(|messages| {
-            crate::skill_suggestion::pending_note(&text(delivery, "id").unwrap_or_default(), &sender_kind, messages)
+            let agent_name = names.get(&recipient).map_or("Agent", String::as_str);
+            crate::skill_suggestion::pending_note(&text(delivery, "id").unwrap_or_default(), &sender_kind, messages, agent_name)
         });
     resolved.insert("skillSuggestion".into(), skill_suggestion.map_or(Value::Null, Value::String));
     let tagged: Vec<String> =

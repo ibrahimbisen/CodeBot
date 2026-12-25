@@ -256,7 +256,7 @@ jobs:
         env:
           VELM_REF_OVERRIDE: ${{ vars.VELM_REF }}
         run: |
-          ref="${VELM_REF_OVERRIDE:-5c8f72173f018799bfaf9cf62f72fef5ac2069b2}"
+          ref="${VELM_REF_OVERRIDE:-15c338c24168d97aba82ec7fa0e8ef074d8681f6}"
           if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "::error::VELM_REF must be a full 40-character commit SHA (lowercase hex). A branch or tag name is not accepted."
             exit 1
@@ -553,6 +553,7 @@ jobs:
           done
           test -f "$resources/Assets.car"
           grep -aq "The updater is on." "$exe"
+          bash scripts/release/check-no-test-mode.sh "$exe"
           driver="$resources/cua-driver/darwin/arm64/cua-driver"
           test -x "$driver"
           codesign --verify --strict "$driver"
@@ -623,7 +624,7 @@ jobs:
         env:
           VELM_REF_OVERRIDE: ${{ vars.VELM_REF }}
         run: |
-          ref="${VELM_REF_OVERRIDE:-5c8f72173f018799bfaf9cf62f72fef5ac2069b2}"
+          ref="${VELM_REF_OVERRIDE:-15c338c24168d97aba82ec7fa0e8ef074d8681f6}"
           if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "::error::VELM_REF must be a full 40-character commit SHA (lowercase hex). A branch or tag name is not accepted."
             exit 1
@@ -807,6 +808,9 @@ jobs:
 
       - name: Check that the app opens no terminal window
         run: bash scripts/release/check-windows-subsystem.sh target/release/codebot-tauri-shell.exe
+
+      - name: Check that the app has no test mode
+        run: bash scripts/release/check-no-test-mode.sh target/release/codebot-tauri-shell.exe
 
       - name: Package the update files
         env:

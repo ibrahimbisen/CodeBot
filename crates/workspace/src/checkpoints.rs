@@ -421,6 +421,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         git(root, &["init", "-q"]);
+        git(root, &["config", "core.autocrlf", "false"]);
         git(root, &["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "init"]);
         std::fs::write(root.join("a.txt"), "one\n").unwrap();
         std::fs::write(root.join("staged.txt"), "staged\n").unwrap();

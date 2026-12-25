@@ -1,4 +1,4 @@
-import { ErrorReference, IconButton, X } from "@codebot/ui";
+import { ErrorReference, escapeBelongsToLayer, IconButton, X } from "@codebot/ui";
 import { createScrollFades } from "@codebot/ui/components/createScrollFades";
 import { PageHeader, type PageHeaderParent } from "@codebot/ui/features/window/PageHeader";
 import { useText } from "@codebot/ui/text";
@@ -248,9 +248,8 @@ function MarketplacePage(props: MarketplaceProps) {
   onSettled(() => {
     root.querySelector<HTMLElement>(".marketplace-nav-title")?.focus({ preventScroll: true });
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || escapeBelongsToLayer(event)) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) return;
       if (target && !root.contains(target) && target.closest("input, textarea, select, [contenteditable]")) return;
       event.preventDefault();
       if (nav.state.stack.length > 1) nav.back();

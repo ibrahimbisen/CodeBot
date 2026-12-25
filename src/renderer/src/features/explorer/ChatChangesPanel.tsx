@@ -244,7 +244,10 @@ export function ChatChangesPanel(props: ChatChangesPanelProps): JSX.Element {
     <section
       class="explorer-git explorer-chat-changes"
       aria-label={t("explorer.changes.title")}
-      hidden={session.state.status === "ready" && session.state.gitLoaded && !gitAvailable()}
+      hidden={
+        session.state.status === "error" ||
+        (session.state.status === "ready" && session.state.gitLoaded && !gitAvailable())
+      }
     >
       <header class="explorer-git-header">
         <FileDiff class="explorer-git-branch-icon" aria-hidden="true" />
@@ -262,6 +265,7 @@ export function ChatChangesPanel(props: ChatChangesPanelProps): JSX.Element {
           </SlidingTabs.Root>
         </Show>
       </header>
+      <GitActionsBar serverId={props.serverId} scope={props.scope} target={waiting() ? null : actionTarget()} />
       <Switch>
         <Match when={waiting()}>
           <div class="explorer-git-state">
@@ -275,7 +279,6 @@ export function ChatChangesPanel(props: ChatChangesPanelProps): JSX.Element {
           </div>
         </Match>
         <Match when={true}>
-          <GitActionsBar serverId={props.serverId} scope={props.scope} target={actionTarget()} />
           <Show when={mode() === "chat"}>
             <p class="explorer-git-note">{t("explorer.chat.note")}</p>
           </Show>

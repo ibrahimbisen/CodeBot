@@ -46,6 +46,7 @@ pub struct CustomEndpoints {
 
 struct SavedEndpoint {
     id: String,
+    name: String,
     harness: String,
     model_ids: Vec<String>,
 }
@@ -126,8 +127,25 @@ fn saved_endpoints(host: &AgentHost) -> Vec<SavedEndpoint> {
                 .flatten()
                 .filter_map(|model| text(model, "id").map(str::to_owned))
                 .collect();
-            Some(SavedEndpoint { id, harness, model_ids })
+            let name = text(&endpoint, "name").unwrap_or(&id).to_owned();
+            Some(SavedEndpoint { id, name, harness, model_ids })
         })
+        .collect()
+}
+
+/// An endpoint as `customEndpoints()` of the tool router lists it; `loading`: its harness still has to read the last change.
+pub(crate) struct ListedEndpoint {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) harness: String,
+    pub(crate) loading: bool,
+}
+
+pub(crate) fn listed(host: &AgentHost) -> Vec<ListedEndpoint> {
+    let endpoints = host.endpoints();
+    saved_endpoints(host)
+        .into_iter()
+        .map(|saved| ListedEndpoint { loading: endpoints.waits(&saved.harness, &saved.id), id: saved.id, name: saved.name, harness: saved.harness })
         .collect()
 }
 

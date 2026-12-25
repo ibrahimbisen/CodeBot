@@ -149,7 +149,11 @@ export function SidebarNav() {
         }
       >
         <ContextMenu.Root modal={false}>
-          <ContextMenu.Trigger class="sidebar-list-context-trigger" aria-label={t("sidebar.nav.freeArea")} />
+          <ContextMenu.Trigger
+            class="sidebar-list-context-trigger"
+            role="group"
+            aria-label={t("sidebar.nav.freeArea")}
+          />
           <ContextMenu.Portal>
             <ContextMenu.Content class="agent-context-menu" aria-label={t("sidebar.nav.actions")}>
               <Show when={props.onCreateProject}>

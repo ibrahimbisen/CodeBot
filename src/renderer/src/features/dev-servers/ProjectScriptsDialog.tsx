@@ -80,6 +80,7 @@ function scriptsOf(draft: ScriptsDraft): ProjectScripts {
 }
 
 export function ProjectScriptsDialog(props: {
+  scope: string;
   folder: string;
   scripts: ProjectScripts;
   onClose: () => void;
@@ -98,7 +99,7 @@ export function ProjectScriptsDialog(props: {
     setSaving(true);
     setError(null);
     try {
-      await saveProjectScripts(props.folder, scriptsOf(draft));
+      await saveProjectScripts(props.scope, props.folder, scriptsOf(draft));
       props.onClose();
     } catch (failure) {
       setError(failure);

@@ -54,14 +54,16 @@ pub fn apply() {
         // SAFETY: `main` calls this while the process has one thread.
         unsafe { std::env::set_var(name, "1") };
     }
-    if let Some(mode) = page_mode(packaged, test_mode, std::env::var_os(PAGE_MODE_ENV).is_some()) {
+    if crate::shell::TEST_BUILD
+        && let Some(mode) = page_mode(packaged, test_mode, std::env::var_os(PAGE_MODE_ENV).is_some())
+    {
         // SAFETY: as above.
         unsafe { std::env::set_var(PAGE_MODE_ENV, mode) };
     }
 }
 
-/// The page entry mode (`shell::render_mode`). Its development default is the mock playground; a release opens the
-/// real app.
+/// The page entry mode (`shell::render_mode`). Its development default is the mock playground; a packaged test build
+/// opens the real app, and a release knows no other page.
 const PAGE_MODE_ENV: &str = "SPIKE_MODE";
 
 fn page_mode(packaged: bool, test_mode: bool, set: bool) -> Option<&'static str> {
@@ -71,6 +73,16 @@ fn page_mode(packaged: bool, test_mode: bool, set: bool) -> Option<&'static str>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_of_an_agent_gets_none_of_these_variables() {
+        let own = codebot_bridge::process::OWN_VARIABLES;
+        let set_here = RELEASE_ON.iter().copied().chain([VELM_ENV, PAGE_MODE_ENV]);
+        let elsewhere = [crate::migration::USER_DATA_ENV, crate::features::lifecycle::RELAUNCHED_ENV];
+        for name in set_here.chain(elsewhere) {
+            assert!(own.contains(&name), "add {name} to OWN_VARIABLES");
+        }
+    }
 
     fn unset(_: &str) -> bool {
         false

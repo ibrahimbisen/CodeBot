@@ -19,7 +19,7 @@ interface Page {
   settle: () => Promise<void>;
 }
 
-function page(mac: boolean, body = ""): Page {
+function page(mac: boolean, body = "", reportsInput = false): Page {
   expect(SOURCE).toContain(TRUST);
   expect(SOURCE).toContain(TOP);
   const frame = document.createElement("iframe");
@@ -39,12 +39,13 @@ function page(mac: boolean, body = ""): Page {
       invoke: (command: string, payload: { channel: string; args: Array<Record<string, unknown>> }) => {
         expect(command).toBe("ipc_invoke");
         expect(payload.channel).toBe("shell:app-input");
-        sent.push(payload.args[0]);
+        if (payload.args[0].kind !== "focus") sent.push(payload.args[0]);
         return Promise.resolve(null);
       },
     },
   });
   const script = SOURCE.replace("__CODEBOT_MAC__", String(mac))
+    .replace("__CODEBOT_REPORTS_INPUT__", String(reportsInput))
     .replace(TRUST, "const trusted = (event) => event.__trusted === true;")
     .replace(TOP, "");
   window.eval(script);
@@ -73,12 +74,55 @@ function page(mac: boolean, body = ""): Page {
 }
 
 describe("the app input script", () => {
+  it("tells the shell of the user's input, at most once in a while", () => {
+    const app = page(false, "", true);
+    app.key("keydown", { key: "a" });
+    app.key("keydown", { key: "b" });
+    expect(app.sent.filter((value) => value.kind === "input")).toHaveLength(1);
+  });
+
   it("runs once and only in the top frame", () => {
     const app = page(true);
-    app.window.eval(SOURCE.replace("__CODEBOT_MAC__", "true").replace(TOP, ""));
+    app.window.eval(
+      SOURCE.replace("__CODEBOT_MAC__", "true").replace("__CODEBOT_REPORTS_INPUT__", "true").replace(TOP, ""),
+    );
     const event = app.key("keydown", { key: "F12" });
     expect(event.defaultPrevented).toBe(true);
     expect(app.sent).toEqual([{ kind: "devtools" }]);
+  });
+
+  it("undoes and redoes in a text field on a Mac, after the page had its chance", () => {
+    const app = page(true, '<textarea></textarea><textarea id="own"></textarea><button>x</button>');
+    const run: string[] = [];
+    app.document.execCommand = (command: string) => run.push(command) > 0;
+    const field = app.document.querySelector("textarea");
+    field?.focus();
+    expect(app.key("keydown", { key: "z", code: "KeyZ", metaKey: true }).defaultPrevented).toBe(true);
+    app.key("keydown", { key: "z", code: "KeyZ", metaKey: true, shiftKey: true });
+    app.key("keydown", { key: "y", code: "KeyY", metaKey: true });
+    app.key("keydown", { key: "я", code: "KeyZ", metaKey: true });
+    expect(run).toEqual(["undo", "redo", "redo", "undo"]);
+    const own = app.document.querySelector("#own");
+    own?.addEventListener("keydown", (event) => event.preventDefault());
+    app.key("keydown", { key: "z", code: "KeyZ", metaKey: true }, own ?? undefined);
+    app.document.querySelector("button")?.focus();
+    app.key("keydown", { key: "z", code: "KeyZ", metaKey: true });
+    expect(run).toHaveLength(4);
+  });
+
+  it("selects all of a terminal with its own command, on a Mac only", () => {
+    const body = '<div class="terminal-host"><textarea></textarea></div>';
+    for (const mac of [true, false]) {
+      const app = page(mac, body);
+      const asked: unknown[] = [];
+      app.document.querySelector(".terminal-host")?.addEventListener("codebot-terminal-command", (event) => {
+        asked.push((event as CustomEvent).detail);
+      });
+      app.document.querySelector("textarea")?.focus();
+      const event = app.key("keydown", { key: "a", code: "KeyA", metaKey: mac, ctrlKey: !mac });
+      expect(event.defaultPrevented).toBe(mac);
+      expect(asked).toEqual(mac ? ["selectAll"] : []);
+    }
   });
 
   it("takes the developer tools keys before the page", () => {
@@ -262,10 +306,10 @@ describe("the app input script", () => {
   it("copies the image of the menu and replaces a misspelled word", async () => {
     const app = page(true, '<img id="image" alt=""><input id="field" value="teh cat">');
     const scope = app.window as unknown as {
-      __codebotCopyContextImage: () => void;
+      __codebotCopyContextImage: () => Promise<void>;
       __codebotReplaceMisspelling: (word: string) => void;
     };
-    scope.__codebotCopyContextImage();
+    await scope.__codebotCopyContextImage();
     expect(app.sent).toEqual([]);
     const image = app.document.getElementById("image") as HTMLImageElement;
     Object.defineProperty(image, "complete", { value: true });
@@ -274,7 +318,7 @@ describe("the app input script", () => {
     app.rightClick(image);
     await app.settle();
     app.sent.length = 0;
-    scope.__codebotCopyContextImage();
+    await scope.__codebotCopyContextImage();
     expect(app.sent).toHaveLength(1);
     expect(app.sent[0].kind).toBe("context-image");
     const commands: unknown[][] = [];

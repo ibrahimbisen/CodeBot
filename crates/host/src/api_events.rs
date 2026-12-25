@@ -9,7 +9,7 @@
 //!
 //! Not served yet (no agent service in the host): the runtime snapshot, agent events, agent colors, host restart,
 //! browser and machine alert events. A refused or invalid client event closes the socket with 1003, as in TS.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
@@ -26,7 +26,9 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::{IDENTIFIER_LIMIT, Inner};
+use crate::api_routes::agent_view::rank;
 use crate::api_routes::chat_more::color_rows;
+use crate::api_routes::live_voice;
 use crate::api_routes::markers::snapshot_for;
 use crate::api_routes::threads::{TASKS_CAPABILITY, tasks_wire};
 use crate::ports::ControlHolder;
@@ -53,6 +55,9 @@ const INVALID_PAYLOAD: &str = "Invalid team event payload";
 /// The heartbeat of `#start`: revoked tokens are closed, the others pinged.
 pub(super) const HEARTBEAT: Duration = Duration::from_secs(15);
 const ACCESS_REVOKED: &str = "Team access was revoked";
+/// A person whose link broke shows as offline after this time. The host sees a broken link after about 30 s, so a break
+/// of about one minute does not show. The Signal service keeps the event socket of the person open for 10 minutes.
+const AWAY_AFTER: Duration = Duration::from_secs(60);
 
 /// `EventClientState` (the parts the Rust host uses).
 struct Client {
@@ -73,11 +78,20 @@ struct Client {
     sender: SocketSender,
 }
 
+/// The broken link of a session.
+struct Break {
+    number: u64,
+    away: bool,
+}
+
 /// `#eventClients`.
 #[derive(Default)]
 pub(super) struct EventClients {
     clients: Mutex<Vec<Client>>,
     next_id: AtomicU64,
+    /// The sessions with an open event socket whose link is broken.
+    breaks: Mutex<HashMap<String, Break>>,
+    away_after: OnceLock<Duration>,
     /// The channel events for the members who do not see every agent, in order ([`Inner::start_channel_events`]).
     channel_events: OnceLock<UnboundedSender<(Value, Option<String>)>>,
     /// The people of each group chat that an event named last (the chat may be gone when its last event comes).
@@ -90,9 +104,55 @@ impl EventClients {
         self.clients.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The members with an open event socket (`online` in the presence).
+    /// The members with an open event socket.
     pub(super) fn online_members(&self) -> HashSet<String> {
         self.lock().iter().map(|client| client.member_id.clone()).collect()
+    }
+
+    fn breaks(&self) -> MutexGuard<'_, HashMap<String, Break>> {
+        self.breaks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The members whom a device with a link reaches (`online` in the presence).
+    pub(super) fn present_members(&self) -> HashSet<String> {
+        let away: HashSet<String> =
+            self.breaks().iter().filter(|(_, link)| link.away).map(|(session, _)| session.clone()).collect();
+        let present = |client: &&Client| client.session_id.as_ref().is_none_or(|session| !away.contains(session));
+        self.lock().iter().filter(present).map(|client| client.member_id.clone()).collect()
+    }
+
+    pub(super) fn show_breaks_after(&self, time: Duration) {
+        let _ = self.away_after.set(time);
+    }
+
+    /// The number of a new break; `None` when the session has no event socket, or its link is broken already.
+    fn link_broke(&self, session_id: &str) -> Option<u64> {
+        if !self.lock().iter().any(|client| client.session_id.as_deref() == Some(session_id)) {
+            return None;
+        }
+        let mut breaks = self.breaks();
+        if breaks.contains_key(session_id) {
+            return None;
+        }
+        let number = self.next_id.fetch_add(1, Ordering::Relaxed);
+        breaks.insert(session_id.to_string(), Break { number, away: false });
+        Some(number)
+    }
+
+    /// Whether this break still lasts; then it shows from now on.
+    fn show_break(&self, session_id: &str, number: u64) -> bool {
+        match self.breaks().get_mut(session_id).filter(|link| link.number == number) {
+            Some(link) => {
+                link.away = true;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The break of the session ends; says whether it showed.
+    fn link_works(&self, session_id: &str) -> bool {
+        self.breaks().remove(session_id).is_some_and(|link| link.away)
     }
 
     /// Each member with an open event socket, once for each answer to "can the client handle a closed chat".
@@ -147,6 +207,16 @@ impl EventClients {
         sent
     }
 
+    /// A socket of one session of a member whose client has `capability` is open.
+    pub(super) fn has_session(&self, member_id: &str, session_id: &str, capability: &str) -> bool {
+        self.lock().iter().any(|client| {
+            client.member_id == member_id
+                && client.session_id.as_deref() == Some(session_id)
+                && client.capabilities.contains(capability)
+                && client.sender.is_open()
+        })
+    }
+
     /// Closes every socket (`#stop`).
     pub(super) fn close_all(&self) {
         for client in self.lock().drain(..) {
@@ -197,10 +267,12 @@ fn optional_event_capability(kind: &str) -> Option<&'static str> {
         "host-turn-limits-changed" => "host-turn-limits-events-v1",
         "leftover-reminder" => "leftover-limits-v1",
         "library-folders-changed" => "library-folders-events-v1",
+        live_voice::EVENT => live_voice::CAPABILITY,
         "message-pins-changed" => "message-pins-v1",
         "routine-flows-changed" => "routine-flows-v1",
         "skills-changed" => "skills-events-v1",
         "usage-credits-changed" => "usage-credits-v1",
+        "vault-changed" => "vault-v1",
         "workflows-changed" => "workflows-v1",
         "workflow-folders-changed" => "workflow-folders-v1",
         _ => return None,
@@ -346,17 +418,25 @@ impl Inner {
         tokio::spawn(async move { inner.run_events(socket, token, member_id, protocol).await });
     }
 
-    /// A change of a share, of a project or of the agents of a project: each member gets the agents that they may see now
-    /// and a new runtime snapshot. The filters read the shares at each event, so nothing is cached per connection; this
-    /// is what tells a client who showed more before.
+    /// A change of a share, of a project or of the agents of a project: each member gets the agents and the browser tabs
+    /// that they may see now and a new runtime snapshot. The filters read the shares at each event, so nothing is cached
+    /// per connection; this is what tells a client who showed more before.
     fn start_access_refresh(self: &Arc<Self>) {
         let inner = Arc::downgrade(self);
         self.routes.on_access_change(Box::new(move || {
-            let Some(inner) = inner.upgrade() else { return };
-            if inner.events.is_empty() {
-                return;
-            }
-            tokio::spawn(async move {
+            let (Some(inner), Ok(runtime)) = (inner.upgrade(), tokio::runtime::Handle::try_current()) else { return };
+            runtime.spawn(async move {
+                inner.refresh_browser_access().await;
+                inner.end_calls_without_access();
+                if inner.events.is_empty() {
+                    return;
+                }
+                if let Some(event) = inner.routes.access_event() {
+                    let capability = crate::api_routes::agent_access::CAPABILITY;
+                    let everyone = |_: &str, _: bool, _: &HashSet<String>| Some(event.clone());
+                    let target = crate::api_routes::app_calls::EventTarget::Members { capability, event_for: &everyone };
+                    inner.send_route_event(&target, &event);
+                }
                 let agents = inner.routes.learn_agents().await;
                 inner.broadcast_agent_event(&json!({ "type": "agents-changed", "agents": agents }), None);
                 let ids: Vec<u64> = inner.events.lock().iter().map(|client| client.id).collect();
@@ -405,6 +485,9 @@ impl Inner {
             agent_colors_sent: None,
             sender: sender.clone(),
         });
+        if let Some(session_id) = session_id.as_deref() {
+            self.events.link_works(session_id);
+        }
         // `#sendRuntimeSnapshot`: a client that has `agent-runtime-snapshots` from the start gets one now.
         if let (Some(session_id), Some(push)) = (session_id.as_deref(), self.routes.push()) {
             push.reconnected(session_id);
@@ -436,6 +519,7 @@ impl Inner {
         if let Some(session_id) = session_id
             && !session_elsewhere
         {
+            self.events.link_works(&session_id);
             if let Some(live) = self.routes.live_activity() {
                 live.disconnected(&session_id);
             }
@@ -443,6 +527,7 @@ impl Inner {
                 push.disconnected(&session_id);
             }
             self.routes.client_browser().session_ended(&session_id);
+            self.routes.live_voice().session_ended(&session_id);
             self.browser.release_user_control_held_by(ControlHolder::Session(session_id));
         }
         if let Some(recipient) = removed.and_then(|client| client.direct_typing_recipient)
@@ -485,6 +570,26 @@ impl Inner {
                 }
             }
         });
+    }
+
+    /// A voice call ends when its person may not write to the agent any more.
+    fn end_calls_without_access(&self) {
+        let members = self.store.lock().list_members().unwrap_or_default();
+        self.routes.live_voice().access_changed(|member_id, agent_id| {
+            let member = members.iter().find(|member| member.id == member_id && !member.disabled);
+            member.is_none_or(|member| {
+                rank(&self.routes.agent_level(member, agent_id)) < rank("chat")
+                    || self.routes.event_member(member).is_some_and(|access| access.hidden(agent_id))
+            })
+        });
+    }
+
+    /// `#sendLiveVoice(memberId, event)`: the text and the end of a voice call, to the person who started it.
+    pub(super) fn send_live_voice(&self, event: &Value, member_id: Option<&str>) {
+        self.routes.live_voice().observe(event);
+        let Some(member_id) = member_id else { return };
+        let event = live_voice::wire_event(event);
+        self.events.send_each(|capabilities, member| (member == member_id).then(|| encode_for(&event, capabilities)).flatten());
     }
 
     /// `#broadcastAgentEvent(event, memberId)`: an event of the agent service to the clients that take it.
@@ -890,6 +995,28 @@ impl Inner {
         }
     }
 
+    /// The link of a session broke or works again: the person shows as offline when the break lasts [`AWAY_AFTER`], and
+    /// as online at once when the link works.
+    pub(super) fn link_changed(self: &Arc<Self>, session_id: &str, lost: bool) {
+        if !lost {
+            if self.events.link_works(session_id) {
+                self.publish_presence();
+            }
+            return;
+        }
+        let (Some(number), Ok(runtime)) = (self.events.link_broke(session_id), tokio::runtime::Handle::try_current()) else { return };
+        let (inner, session_id) = (Arc::downgrade(self), session_id.to_string());
+        let wait = self.events.away_after.get().copied().unwrap_or(AWAY_AFTER);
+        runtime.spawn(async move {
+            tokio::time::sleep(wait).await;
+            if let Some(inner) = inner.upgrade()
+                && inner.events.show_break(&session_id, number)
+            {
+                inner.publish_presence();
+            }
+        });
+    }
+
     /// `refreshPresence()`.
     pub(super) fn refresh_presence(&self) {
         self.close_revoked(false);
@@ -1097,6 +1224,13 @@ mod tests {
     }
 
     #[test]
+    fn a_joined_computer_that_reads_the_vault_hears_its_changes() {
+        let changed = json!({ "type": "vault-changed" });
+        assert_eq!(sent(&changed, &["vault-v1"]), Some(changed.clone()));
+        assert_eq!(sent(&changed, &[]), None);
+    }
+
+    #[test]
     fn a_joined_client_gets_the_state_of_a_thread() {
         let running = sent(&tasks_changed("running", Value::Null), &["open-providers-v1", TASKS_CAPABILITY]).expect("an event");
         assert_eq!(running["type"], json!("agent-tasks-changed"));
@@ -1135,10 +1269,11 @@ mod tests {
             "threadId": "th1", "activeTurnId": null, "revision": 1, "messages": [{ "id": "m1", "turnId": "u1",
             "author": "assistant", "text": "", "createdAt": AT, "status": "completed", "itemType": "subagents",
             "subagents": [{ "id": "s1", "title": "Look", "agentType": null, "prompt": null, "status": "running",
-                "startedAt": AT, "endedAt": null, "steps": [], "error": null, "model": "claude-sonnet-5-6" }] }] } });
+                "startedAt": AT, "endedAt": null, "steps": [], "error": null, "model": "claude-sonnet-5-6", "effort": "max" }] }] } });
         let card = |names: &[&str]| sent(&talk, names).expect("an event")["snapshot"]["messages"][0]["subagents"].clone();
         assert_eq!(card(&[TASKS_CAPABILITY, "subagents-v1"])[0]["title"], json!("Look"));
         assert_eq!(card(&[TASKS_CAPABILITY, "subagents-v1"])[0]["model"], json!("claude-sonnet-5-6"));
+        assert_eq!(card(&[TASKS_CAPABILITY, "subagents-v1"])[0]["effort"], json!("max"));
         assert_eq!(card(&[TASKS_CAPABILITY]), Value::Null);
     }
 
@@ -1238,7 +1373,6 @@ mod tests {
             "codebot-credits-changed",
             "sidebar-pins-changed",
             "subagent-failed",
-            "vault-changed",
         ];
         assert_eq!(dropped, by_design, "an event type of the scope rules that the encoder drops, and that no route sends by itself");
     }

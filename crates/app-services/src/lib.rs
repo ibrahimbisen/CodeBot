@@ -39,14 +39,14 @@ pub mod shell;
 pub mod skills;
 
 pub use account::{AuthRequest, CentralAuth, FormField, FormValue, HostSiteCredential, SignedOutAccount};
-pub use browser::{AgentBrowser, AgentBrowserCall, AgentSecretPrepared, NoAgentBrowser, StepParser};
-pub use agents::{AgentService, RoutineTimerControl, AvatarImage, Cancelled, NotReadyAgents, OpenExternal, Persist, ProviderCliInstall};
+pub use browser::{AgentBrowser, AgentBrowserCall, AgentCard, AgentCards, AgentSecretPrepared, NoAgentBrowser, SiteMemories, StepParser};
+pub use agents::{AgentChat, AgentService, RoutineTimerControl, AvatarImage, Cancelled, NotReadyAgents, OpenExternal, Persist, ProviderCliInstall};
 pub use error::ServiceError;
 pub use events::{Events, Subscription};
 pub use host::{HostService, NotReadyHost};
 pub use parent::{AccountSession, LocalServerChild, MarketplaceAccount, ParentApp, ParentSession, marketplace_account};
 pub use servers::{Decoder, NoRemoteServers, RemoteDesktopFailure, RemoteRequestInit, RemoteServers};
-pub use shell::{MAIN_WINDOW_FOCUS, NoShell, ShellEffects};
+pub use shell::{APP_FOCUS, CHAT_WINDOWS, MAIN_WINDOW_FOCUS, NoShell, ShellEffects};
 pub use skills::{NotReadySkills, SkillService};
 
 use std::sync::{Arc, PoisonError, RwLock};
@@ -216,8 +216,8 @@ impl AppServices {
         &self.0.server_events
     }
 
-    /// The events of the app windows that the shell publishes (owner CORE3): `mainWindowFocus` with `[focused]`
-    /// (Electron's `mainWindow.on("focus")` / `on("blur")`, and once at the start when the main window has the focus).
+    /// The events that the shell publishes (owner CORE3): `mainWindowFocus` with `[focused]` (Electron's
+    /// `mainWindow.on("focus")` / `on("blur")`, and once at the start when the main window has the focus).
     pub fn shell_events(&self) -> &Arc<Events> {
         &self.0.shell_events
     }

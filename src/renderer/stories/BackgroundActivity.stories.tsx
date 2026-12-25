@@ -216,6 +216,7 @@ function helper(
 const TREE_SUBAGENTS: ConversationSubagent[] = [
   helper("live", "Fix iPhone Live Activity updates", "running", 530, {
     model: "claude-sonnet-5-5",
+    effort: "medium",
     taskId: "task-live",
     steps: [{ id: "live:0", kind: "text", text: "Two helpers read the docs and write the tests." }],
   }),
@@ -231,6 +232,7 @@ const TREE_SUBAGENTS: ConversationSubagent[] = [
   helper("tests", "Write widget tests", "running", 450, {
     parentId: "live",
     model: "claude-sonnet-5-5",
+    effort: "max",
     taskId: "task-tests",
     prompt:
       "Write tests for the Live Activity update path. Cover start, update and end. Use the mock client in tests/support. Do not change app code.",
@@ -254,11 +256,12 @@ const TREE_SUBAGENTS: ConversationSubagent[] = [
   }),
   helper("invite", "Simple invite inside the group chat", "failed", 65, {
     model: "claude-sonnet-5-5",
+    effort: "xhigh",
     error: "Test invite_roundtrip failed: the guest never joins.",
   }),
   helper("invite-a", "Write the invite test", "failed", 60, { parentId: "invite", error: "The test did not compile." }),
   helper("invite-b", "Read the join route", "completed", 55, { parentId: "invite" }),
-  helper("push", "Turn on iPhone push on server", "stopped", 180, { model: "claude-sonnet-5-5" }),
+  helper("push", "Turn on iPhone push on server", "stopped", 180, { model: "claude-sonnet-5-5", effort: "low" }),
   helper("push-a", "Check the push key", "stopped", 170, { parentId: "push" }),
 ];
 
@@ -290,7 +293,7 @@ export const Tree: Story = {
 };
 
 export const OneSubagent: Story = {
-  args: { subagents: RUNNING_SUBAGENTS.map((subagent) => ({ ...subagent, model: "claude-haiku-5-5" })) },
+  args: { subagents: RUNNING_SUBAGENTS.map((subagent) => ({ ...subagent, model: "claude-haiku-5-5", effort: "max" })) },
 };
 
 export const SixteenSubagents: Story = {
@@ -303,6 +306,7 @@ export const JoinedServer: Story = {
     subagents: [
       helper("live", "Remote control in its own window", "running", 43, {
         model: "claude-sonnet-5-6",
+        effort: "medium",
         steps: [{ id: "live:0", kind: "command", text: "cargo check -p codebot-remote" }],
       }),
       helper("child", "Read the window code", "running", 30, {

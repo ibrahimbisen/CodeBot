@@ -36,6 +36,7 @@ import {
   untrack,
 } from "solid-js";
 import { actionToast } from "../../action-toast";
+import { copyText as writeText } from "../../clipboard";
 import { explorerGitLetter, explorerGitMark, explorerGitMarks } from "./explorer-git-marks";
 import { explorerIconUrl, loadExplorerIcons } from "./explorer-icons";
 import type { ExplorerPort } from "./explorer-port";
@@ -116,6 +117,7 @@ function ExplorerTreeView(props: ExplorerTreeProps): JSX.Element {
   let typed = "";
   let typedAt = 0;
   let committing = false;
+  let openEdit: ExplorerEdit | null = null;
 
   const rows = createMemo(() => explorerRows(session.state, edit()));
   const indexByKey = createMemo(() => new Map(rows().map((row, index) => [row.key, index])));
@@ -183,24 +185,29 @@ function ExplorerTreeView(props: ExplorerTreeProps): JSX.Element {
     return row.directory ? row.path : session.parentOf(row.path);
   }
 
+  function showEdit(next: ExplorerEdit | null): void {
+    openEdit = next;
+    setEdit(next);
+  }
+
   function startCreate(kind: ExplorerEntryKind, row: ExplorerEntryRow | null): void {
     const parent = folderFor(row);
     if (parent === null) return;
-    void session.expand(parent).then(() => setEdit({ mode: "create", kind, parent }));
+    void session.expand(parent).then(() => showEdit({ mode: "create", kind, parent }));
   }
 
   function startRename(row: ExplorerEntryRow): void {
     const parent = session.parentOf(row.path);
     if (row.root || parent === null) return;
-    setEdit({ mode: "rename", kind: row.directory ? "directory" : "file", parent, path: row.path, name: row.name });
+    showEdit({ mode: "rename", kind: row.directory ? "directory" : "file", parent, path: row.path, name: row.name });
   }
 
   async function commitEdit(value: string): Promise<void> {
-    const current = edit();
+    const current = openEdit;
     if (!current || committing) return;
     const name = value.trim();
     if (name === "" || (current.mode === "rename" && name === current.name)) {
-      setEdit(null);
+      showEdit(null);
       return;
     }
     committing = true;
@@ -209,11 +216,11 @@ function ExplorerTreeView(props: ExplorerTreeProps): JSX.Element {
         current.mode === "create"
           ? await session.createEntry(current.parent, name, current.kind)
           : await session.renameEntry(current.path, name);
-      setEdit(null);
+      showEdit(null);
       setFocusedKey(entry.path);
       if (current.mode === "create" && entry.kind === "file") props.onOpenFile({ path: entry.path, name: entry.name });
     } catch (error) {
-      setEdit(null);
+      showEdit(null);
       fail(error);
     } finally {
       committing = false;
@@ -222,12 +229,7 @@ function ExplorerTreeView(props: ExplorerTreeProps): JSX.Element {
   }
 
   async function copyText(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      actionToast.success(t("explorer.tree.copied"));
-    } catch (error) {
-      fail(error);
-    }
+    if (await writeText(text)) actionToast.success(t("explorer.tree.copied"));
   }
 
   function collapseAll(): void {
@@ -490,7 +492,7 @@ function ExplorerTreeView(props: ExplorerTreeProps): JSX.Element {
               void commitEdit(event.currentTarget.value);
             } else if (event.key === "Escape") {
               event.preventDefault();
-              setEdit(null);
+              showEdit(null);
               focusTree();
             }
           }}

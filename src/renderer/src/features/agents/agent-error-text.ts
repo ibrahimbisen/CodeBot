@@ -10,10 +10,35 @@ const RETRY_NOTICE_KEYS: ReadonlySet<string> = new Set([
   "error.backend.providerRetryingLargeContext",
   "error.backend.providerModelAtCapacity",
   "error.backend.turnStartUnconfirmed",
+  "status.provider.claudeCloudFilesDownloading",
+]);
+
+const QUIET_NOTE_KEYS: ReadonlySet<string> = new Set([
+  ...RETRY_NOTICE_KEYS,
+  "status.provider.claudeCloudFilesSkipped",
+  "status.provider.claudeBackgroundWorkStopped",
+]);
+
+const CLOUD_FILE_KEYS: ReadonlySet<string> = new Set([
+  "error.provider.claudeCloudFiles",
+  "status.provider.claudeCloudFilesDownloading",
+  "status.provider.claudeCloudFilesSkipped",
 ]);
 
 export function isRetryNotice(message: string): boolean {
-  return matchingSourceKeys(message.trim()).some((sourceKey) => RETRY_NOTICE_KEYS.has(sourceKey));
+  return hasSourceKey(message, RETRY_NOTICE_KEYS);
+}
+
+export function isQuietNote(message: string): boolean {
+  return hasSourceKey(message, QUIET_NOTE_KEYS);
+}
+
+export function isCloudFilesError(message: string | null | undefined): boolean {
+  return Boolean(message) && matchingSourceKeys(message?.trim() ?? "").includes("error.provider.claudeCloudFiles");
+}
+
+function hasSourceKey(message: string, keys: ReadonlySet<string>): boolean {
+  return matchingSourceKeys(message.trim()).some((sourceKey) => keys.has(sourceKey));
 }
 
 export function createTurnErrorBanners() {
@@ -87,7 +112,7 @@ export function remoteAgentError(message: string): string {
 export function readableAgentError(message: string): string {
   const { t, errorMessage } = currentText();
   // The folder texts name a path and the fix; the generic copy of a file permission error would hide both.
-  if (folderAccessError(message)) return message.trim();
+  if (folderAccessError(message) || hasSourceKey(message, CLOUD_FILE_KEYS)) return message.trim();
   const readable = errorMessage(message, t("agent.error.continueFailed"));
   if (readable.length <= ERROR_DESCRIPTION_LIMIT) return readable;
   return `${readable.slice(0, ERROR_DESCRIPTION_LIMIT - 1).trimEnd()}…`;

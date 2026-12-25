@@ -57,7 +57,7 @@ fn histories() -> &'static Histories {
 }
 
 fn error_json(error: &ClientError) -> Value {
-    let timeout = matches!(error, ClientError::Rpc(RpcError::Timeout { .. }));
+    let timeout = matches!(error, ClientError::Rpc(RpcError::Timeout { .. } | RpcError::TimedOut(_)));
     let code = match error {
         ClientError::Rpc(RpcError::Remote { code, .. }) => json!(code),
         _ => Value::Null,
@@ -246,6 +246,9 @@ fn open(params: &Value, clients: &Clients, out: &Out) -> Result<Value, Value> {
                         FacadeEvent::Request { id, method, params } => {
                             json!({ "event": "request", "client": name, "id": id, "method": method, "params": params })
                         }
+                        FacadeEvent::RequestCancelled { id, provider_stopped_waiting } => {
+                            json!({ "event": "requestCancelled", "client": name, "id": id, "providerStoppedWaiting": provider_stopped_waiting })
+                        }
                         FacadeEvent::Diagnostic(message) => json!({ "event": "diagnostic", "client": name, "message": message }),
                         FacadeEvent::Exit { message, detail, by_client } => {
                             json!({ "event": "exit", "client": name, "message": message, "detail": detail, "byClient": by_client })
@@ -415,7 +418,7 @@ async fn handle(op: &str, params: Value, clients: Clients, out: Out) -> Result<V
 }
 
 fn read_error(error: &ClientError) -> ReadError {
-    ReadError { message: error.to_string(), timeout: matches!(error, ClientError::Rpc(RpcError::Timeout { .. })) }
+    ReadError { message: error.to_string(), timeout: matches!(error, ClientError::Rpc(RpcError::Timeout { .. } | RpcError::TimedOut(_))) }
 }
 
 async fn models<F, Fut>(provider: &str, fetch: F) -> Result<Value, Value>

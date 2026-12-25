@@ -8,7 +8,8 @@
 //!
 //! The commands: `marketplace` and `members-unavailable` answer the relays; `members` answers an open members request,
 //! or else the host applies the account directory; `publish` and `unpublish` run one at a time, in the order they came.
-//! A failed command is logged ("The server on this computer did not ...").
+//! A failed command is logged ("The server on this computer did not ..."). A failed `publish` runs again later, unless
+//! the account refused it or a newer command came (Electron did not try again).
 use crate::marketplace::ChildMarketplace;
 use crate::members::ChildMembers;
 use crate::protocol::{
@@ -17,10 +18,15 @@ use crate::protocol::{
 };
 use async_trait::async_trait;
 use codebot_app_services::{AppServices, AuthRequest, ParentApp, ServiceError};
+use codebot_team_webrtc::relay::{RelayAddress, server_pages};
 use serde_json::Value;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::mpsc;
+
+/// The times between two tries of a publish that failed (the network or a service was away).
+const PUBLISH_RETRIES: [Duration; 4] =
+    [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(60), Duration::from_secs(5 * 60)];
 
 /// Writes one line to the desktop app (the child's stdout).
 pub type Write = Arc<dyn Fn(String) + Send + Sync>;
@@ -154,25 +160,50 @@ async fn read_commands(services: AppServices, relays: Relays, mut lines: mpsc::U
 
 /// `commands.withPermit(...)`: one publish or unpublish at a time, in order.
 async fn publish_in_order(services: AppServices, mut queue: mpsc::UnboundedReceiver<Command>) {
-    while let Some(command) = queue.recv().await {
-        let kind = command.kind();
-        let outcome = match command {
-            Command::Publish { machine_token } => publish(&services, machine_token).await,
-            Command::Unpublish => unpublish(&services).await,
-            _ => continue,
+    let mut failures = 0;
+    let mut next = queue.recv().await;
+    while let Some(command) = next {
+        let outcome = match &command {
+            Command::Publish { machine_token, pages } => publish(&services, machine_token.clone(), pages.clone()).await,
+            _ => unpublish(&services).await,
         };
-        if let Err(error) = outcome {
-            tracing::warn!(%error, "The server on this computer did not {kind}.");
+        let error = outcome.err();
+        if let Some(error) = &error {
+            tracing::warn!(%error, "The server on this computer did not {}.", command.kind());
         }
+        next = if error.is_some_and(|error| !refused(&error)) && matches!(command, Command::Publish { .. }) {
+            let delay = PUBLISH_RETRIES[failures.min(PUBLISH_RETRIES.len() - 1)];
+            failures += 1;
+            tokio::select! {
+                newer = queue.recv() => newer,
+                () = tokio::time::sleep(delay) => Some(command),
+            }
+        } else {
+            failures = 0;
+            queue.recv().await
+        };
     }
 }
 
-/// `publisher.publish(machineToken)`. Electron also registers the token as a secret of its log redaction
-/// (`registerSecretValue`); the Rust logs have no such list, and nothing here logs the token.
-pub async fn publish(services: &AppServices, machine_token: String) -> Result<(), ServiceError> {
+/// The account refused the server (a 4xx answer other than 408 and 429): the same request would fail again.
+fn refused(error: &ServiceError) -> bool {
+    let status = error.reference.as_deref().and_then(|reference| reference.strip_prefix("http/"));
+    let status = status.and_then(|rest| rest.split('/').next()).and_then(|status| status.parse::<u16>().ok());
+    status.is_some_and(|status| (400..500).contains(&status) && status != 408 && status != 429)
+}
+
+/// `publisher.publish(machineToken)`, with the page of the app for the connections. Electron also registers the token
+/// as a secret of its log redaction (`registerSecretValue`); the Rust logs have no such list, and nothing here logs the
+/// token.
+pub async fn publish(
+    services: &AppServices,
+    machine_token: String,
+    pages: Option<RelayAddress>,
+) -> Result<(), ServiceError> {
     let Some(server_id) = services.host().team_server_id().await else {
         return Err(ServiceError::new(TEXT_IDENTITY_UNAVAILABLE));
     };
+    server_pages().set_address(pages);
     services.account().use_host_credential(&server_id, Some(machine_token)).await;
     services.host().reconnect_signal_ingress().await;
     services.host().refresh_webhook_principal(true).await;
@@ -188,4 +219,64 @@ pub async fn unpublish(services: &AppServices) -> Result<(), ServiceError> {
     services.host().refresh_webhook_principal(false).await;
     services.host().reconnect_signal_ingress().await;
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codebot_app_services::{CentralAuth, HostService};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Fake {
+        tries: AtomicUsize,
+        works_at: usize,
+        refused: bool,
+    }
+
+    #[async_trait]
+    impl HostService for Fake {
+        async fn team_server_id(&self) -> Option<String> {
+            Some("server-1".to_owned())
+        }
+
+        async fn publish_local_server(&self) -> Result<(), ServiceError> {
+            match self.tries.fetch_add(1, Ordering::SeqCst) + 1 {
+                attempt if attempt >= self.works_at => Ok(()),
+                _ if self.refused => Err(ServiceError::with_reference("no", "http/409/host_removed")),
+                _ => Err(ServiceError::with_reference("no", "http/503/unavailable")),
+            }
+        }
+
+        async fn unpublish_local_server(&self) -> Result<(), ServiceError> {
+            Ok(())
+        }
+    }
+
+    struct Account;
+
+    impl CentralAuth for Account {}
+
+    async fn tries(works_at: usize, refused: bool, unpublish: bool) -> usize {
+        let services = AppServices::not_ready();
+        let host = Arc::new(Fake { tries: AtomicUsize::new(0), works_at, refused });
+        services.install_host(Arc::clone(&host) as Arc<dyn HostService>);
+        services.install_account(Arc::new(Account));
+        let (sender, queue) = mpsc::unbounded_channel();
+        tokio::spawn(publish_in_order(services, queue));
+        sender.send(Command::Publish { machine_token: "t".to_owned(), pages: None }).unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if unpublish {
+            sender.send(Command::Unpublish).unwrap();
+        }
+        tokio::time::sleep(Duration::from_secs(24 * 60 * 60)).await;
+        host.tries.load(Ordering::SeqCst)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_publish_runs_again_until_it_works() {
+        assert_eq!(tries(1, false, false).await, 1);
+        assert_eq!(tries(8, false, false).await, 8);
+        assert_eq!(tries(8, true, false).await, 1, "the account refused the server");
+        assert_eq!(tries(8, false, true).await, 1, "the desktop app took the server back");
+    }
 }

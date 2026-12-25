@@ -17,6 +17,20 @@
   const headers = { "content-type": "application/json", "x-e2e-token": token };
   const post = (path, body) => fetch(`${origin}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // The page makes no code from text (its Content-Security-Policy): the shell runs the source of a step. A shell from
+  // before that rule has no such command, and its page may do it.
+  const compile = (source) =>
+    new Promise((resolve, reject) => {
+      const invoke = window.__TAURI__?.core.invoke ?? (() => Promise.reject(new Error("no shell")));
+      window.__e2eStep = resolve;
+      invoke("shell_test_eval", { script: `window.__e2eStep(${source});` }).catch(() => {
+        try {
+          resolve(new Function(`return (${source});`)());
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
   const end = performance.now() + 30_000;
   while (!window.codebot && performance.now() < end) await pause(50);
   for (let attempt = 0; attempt < 50; attempt += 1) {
@@ -49,7 +63,7 @@
     if (!step || step.stop) break;
     let reply;
     try {
-      const run = new Function(`return (${step.source});`)();
+      const run = await compile(step.source);
       const value = await run(JSON.parse(step.arg));
       reply = {
         id: step.id,

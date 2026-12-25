@@ -33,6 +33,7 @@ pub mod relay;
 pub mod screencast;
 pub mod scrub;
 pub mod settle;
+mod shots;
 pub mod signin;
 pub mod snapshot;
 pub mod stores;

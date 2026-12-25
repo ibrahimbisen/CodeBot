@@ -87,6 +87,13 @@ fn fit(file: &[u8]) -> Fit {
     Fit::Fitted { data_url: data_url(mime, &bytes), width: fitted.width(), height: fitted.height(), source_width, source_height }
 }
 
+/// `fitImageForAgent` for a picture in a message: its type and its data in base64. None for another file.
+pub(crate) fn fitted_picture(file: &[u8]) -> Option<(String, String)> {
+    let Fit::Fitted { data_url, .. } = fit(file) else { return None };
+    let (mime, data) = data_url.strip_prefix("data:")?.split_once(";base64,")?;
+    Some((mime.to_string(), data.to_string()))
+}
+
 fn read_opened(mut file: std::fs::File) -> Result<Vec<u8>, String> {
     let size = file.metadata().map_err(|error| error.to_string())?.len();
     if size == 0 {
@@ -117,6 +124,7 @@ fn read_file(env: &HostEnv, sender: &str, path: &str) -> Result<Vec<u8>, String>
     if !metadata.is_file() {
         return Err(unreadable("the path is not a regular file"));
     }
+    super::limits::readable(env.host(), sender, &resolved.display().to_string())?;
     if metadata.len() == 0 {
         return Err("The image file is empty. Ask the user to attach the image again.".into());
     }

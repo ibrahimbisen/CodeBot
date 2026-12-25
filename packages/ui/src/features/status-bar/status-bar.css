@@ -281,9 +281,9 @@
 }
 
 .status-gpu {
-  display: flex;
-  flex-direction: column;
-  gap: var(--codebot-space-1);
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr) auto;
+  gap: var(--codebot-space-1) var(--codebot-space-3);
 }
 
 .status-subheading {
@@ -292,11 +292,15 @@
   font-weight: var(--codebot-weight-medium);
 }
 
+.status-gpu > .status-subheading {
+  grid-column: 1 / -1;
+}
+
 .status-gauge {
   display: grid;
-  grid-template-columns: 5rem minmax(0, 1fr) minmax(0, auto);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  column-gap: var(--codebot-space-3);
   font-size: var(--codebot-text-sm);
 }
 
@@ -443,6 +447,21 @@
 .local-servers-facts {
   color: var(--codebot-text-secondary);
   font-size: var(--codebot-text-xs);
+}
+
+.local-servers-row:has(.local-servers-status) {
+  align-items: flex-start;
+}
+
+.local-servers-row:has(.local-servers-status) .local-servers-dot {
+  margin-top: var(--codebot-space-1-5);
+}
+
+.local-servers-status {
+  display: grid;
+  min-width: 0;
+  gap: var(--codebot-space-1-5);
+  margin-top: var(--codebot-space-1-5);
 }
 
 .local-servers-scan {

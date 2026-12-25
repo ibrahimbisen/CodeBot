@@ -3,7 +3,7 @@
 # CI jobs `build-velm-macos` and `build-macos-tauri` of .github/workflows/release.yml do, then packages with
 # scripts/package-tauri-mac.ts (the same script as CI).
 #
-#   scripts/release/mac-local.sh --publish [--push] [--commit <sha>]
+#   scripts/release/mac-local.sh --publish --notes <file> [--push] [--commit <sha>]
 #       The whole release in one command: pick the next version, build, sign, check, make the GitHub release with the
 #       Mac files, set it as Latest and wait until the update feed answers with it. The commit (default: HEAD) must be
 #       on main of the remote `codebot`; --push puts it there (fast-forward only) after the checks pass.
@@ -16,6 +16,9 @@
 #       Add the Mac files to a draft release that GitHub made (release.yml started by hand, with the repository variable
 #       CODEBOT_MAC_BUILD=local), then publish it. tauri-latest.json is merged, not replaced, so the Windows job can add
 #       its entry before or after.
+#   --notes <file>    The news of this version, in Markdown. The app shows them in "What's new", and they are the text of
+#       the release page. A new release needs them: without them it stops at once and shows an example. --no-notes
+#       releases without news. Give a --dry-run the same file, or --publish builds again.
 #   --full-optimize   Use the slower compiler settings of Cargo.toml (smaller app, slower build). See "Compiler settings".
 #   scripts/release/mac-local.sh --clean [--all]
 #       Delete the worktrees, the cargo target dirs and the temp files in $OBC/build. --all also deletes build/out.
@@ -36,7 +39,7 @@ OBC="${OBC:-$HOME/OBC-Dev/release}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REPOSITORY="ibrahimbisen/CodeBot"
 REMOTE="codebot"
-VELM_DEFAULT_REF="5c8f72173f018799bfaf9cf62f72fef5ac2069b2"   # keep equal to build-velm-macos in release.yml
+VELM_DEFAULT_REF="15c338c24168d97aba82ec7fa0e8ef074d8681f6"
 SIGNING_IDENTITY="${CODEBOT_SIGNING_IDENTITY:-E8F7BB41EE6B60F8B9812E30831D9770344D7EFD}"
 TEAM_ID="PBF542K4U3"
 TAURI_CLI_VERSION="2.13.0"
@@ -52,7 +55,7 @@ VELM_URL="https://github.com/ibrahimbisen/Velm.git"
 TARGET="$BUILD/target"
 WORK="$BUILD/tmp"
 
-mode=""; version=""; commit=""; tag=""; clean_all=0; push=0; new_release=0; full_optimize=0
+mode=""; version=""; commit=""; tag=""; clean_all=0; push=0; new_release=0; full_optimize=0; notes=""; no_notes=0
 usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -64,6 +67,8 @@ while [ $# -gt 0 ]; do
     --all) clean_all=1 ;;
     --version) version="${2:-}"; shift ;;
     --commit) commit="${2:-}"; shift ;;
+    --notes) notes="${2:-}"; [ -n "$notes" ] || usage; shift ;;
+    --no-notes) no_notes=1 ;;
     -h|--help) usage ;;
     *) echo "Unknown option: $1" >&2; usage ;;
   esac
@@ -72,6 +77,40 @@ done
 [ -n "$mode" ] || [ -n "${MAC_LOCAL_LOCK_TEST:-}" ] || usage
 
 die() { echo "mac-local: $*" >&2; exit 1; }
+
+WHATS_NEW="$REPO_ROOT/scripts/release/whats-new.ts"
+WHATS_NEW_FILE="src/renderer/src/features/updates/whats-new-releases.json"
+NOTES_ARGS=(); NOTES_KEY=""
+if [ -n "$notes" ]; then
+  [ -r "$notes" ] || die "Cannot read the notes file $notes."
+  notes="$(cd "$(dirname "$notes")" && pwd)/$(basename "$notes")"
+  PATH="$HOME/.bun/bin:$PATH" bun "$WHATS_NEW" check --notes "$notes" || die "Correct $notes and run again."
+  NOTES_ARGS=(--notes "$notes")
+  NOTES_KEY=" notes $(shasum -a 256 "$notes" | cut -c1-16)"
+elif [ "$mode" = publish ] && [ -z "$tag" ] && [ "$no_notes" = 0 ]; then
+  cat >&2 <<'NOTES'
+mac-local: This release has no news. Write them to a file and add --notes <file>. The app shows them in "What's new"
+after the update, and they are the text of the release page. Write short, plain sentences; the first sentence of an
+item is its title. Leave out the parts that you do not need:
+
+New:
+- Checker keeps an agent at work. Open the side panel of an agent chat and choose Open Checker.
+
+Improved:
+- The usage pop-up has two columns.
+
+Fixed:
+- Copy and paste work each time.
+
+After the update:
+- Update CodeBot on your other computers too.
+
+To release without news: --no-notes.
+NOTES
+  exit 1
+elif [ "$mode" = dry ]; then
+  echo "This dry run has no --notes. A --publish with --notes builds again."
+fi
 
 # ---- lock: one run at a time ------------------------------------------------------------------------------------
 # All runs share $BUILD/src/app, $BUILD/target and $BUILD/tmp. On 2026-12-12 a release build checked out the shared
@@ -283,7 +322,7 @@ T0="$(date +%s)"
 
 # ---- build (skipped in publish mode when the same commit was already built and checked) -------------------------------
 MARK="$OUT/.checked"
-BUILD_KEY="$commit $velm_ref $SETTINGS"
+BUILD_KEY="$commit $velm_ref $SETTINGS$NOTES_KEY"
 if [ "$mode" = publish ] && [ -f "$MARK" ] && [ "$(cat "$MARK")" = "$BUILD_KEY" ]; then
   echo "Reusing the checked files in $OUT (commit $commit)."
 else
@@ -363,6 +402,7 @@ else
   (
     cd "$APP_SRC"
     test "$(bun scripts/codebot/ci-version.ts "$build_number" --write)" = "$version"
+    bun "$WHATS_NEW" write --version "$version" --file "$WHATS_NEW_FILE" ${NOTES_ARGS[@]+"${NOTES_ARGS[@]}"}
     "${NICE[@]}" bun scripts/prepare-voice.ts --runtime-only
     # The app has the hardened runtime: dlopen refuses a library that is not signed by the app's team, and the voice
     # host then answers "runtime-unavailable" (v0.80.170: the mic said "Run bun run voice:prepare"). Tauri does not sign
@@ -441,9 +481,9 @@ else
 
   check "codesign --verify --deep --strict" codesign --verify --deep --strict --verbose=2 "$APP"
   details="$(codesign -dvv "$APP" 2>&1)"
-  echo "$details" | grep -q "Identifier=app.codebot.desktop" && ok "Identifier=app.codebot.desktop" || bad "bundle identifier"
-  echo "$details" | grep -q "TeamIdentifier=$TEAM_ID" && ok "TeamIdentifier=$TEAM_ID" || bad "team id"
-  echo "$details" | grep -q "Authority=Developer ID Application" && ok "Authority=Developer ID Application" || bad "authority"
+  grep -q "Identifier=app.codebot.desktop" <<<"$details" && ok "Identifier=app.codebot.desktop" || bad "bundle identifier"
+  grep -q "TeamIdentifier=$TEAM_ID" <<<"$details" && ok "TeamIdentifier=$TEAM_ID" || bad "team id"
+  grep -q "Authority=Developer ID Application" <<<"$details" && ok "Authority=Developer ID Application" || bad "authority"
   # The SHA-1 of the certificate that signed the app (read from the signed app, not from the Keychain).
   certdir="$WORK/cert"; rm -rf "$certdir"; mkdir -p "$certdir"
   (cd "$certdir" && codesign -d --extract-certificates=cert "$APP" >/dev/null 2>&1) || true
@@ -469,12 +509,15 @@ else
     && [ "$(ls "$WORK/icon-check.iconset" | wc -l | tr -d ' ')" = "10" ] && ok "icon.icns has 10 sizes (16 to 1024)" \
     || bad "icon.icns does not have the 10 sizes of the macOS icon"
   rm -rf "$WORK/icon-check.iconset"
+  for part in plugin-catalog/catalog.json agent-import/hermes-agent/SKILL.md agent-import/grok-bot/SKILL.md provider-runtime-blocklist.json cli/codebot-cli.mjs; do
+    [ -f "$APP/Contents/Resources/$part" ] && ok "$part present" || bad "$part missing in Contents/Resources"
+  done
   cua="$APP/Contents/Resources/cua-driver/darwin/arm64/cua-driver"
   [ -x "$cua" ] && ok "Computer Use driver present" || bad "Computer Use driver missing in Contents/Resources/cua-driver"
   # It must keep the Cua AI signature (its own entitlements and hardened runtime), as in the Electron build.
   # Read the details into a variable first: with pipefail, `codesign | grep -q` fails when grep stops early (SIGPIPE).
   cua_details="$(codesign -dvv "$cua" 2>&1 || true)"
-  if echo "$cua_details" | grep -q "TeamIdentifier=YCK386LBJ7" && codesign --verify --strict "$cua" >/dev/null 2>&1; then
+  if grep -q "TeamIdentifier=YCK386LBJ7" <<<"$cua_details" && codesign --verify --strict "$cua" >/dev/null 2>&1; then
     ok "Computer Use driver keeps the Cua signature"
   else
     bad "Computer Use driver was re-signed or is unsigned"
@@ -495,7 +538,7 @@ else
   contacts_text="$(/usr/libexec/PlistBuddy -c 'Print :NSContactsUsageDescription' "$plist" 2>/dev/null || true)"
   [ -n "$contacts_text" ] && ok "NSContactsUsageDescription is set" || bad "NSContactsUsageDescription is missing"
   entitlements_text="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null || true)"
-  echo "$entitlements_text" | grep -q "com.apple.security.personal-information.addressbook" \
+  grep -q "com.apple.security.personal-information.addressbook" <<<"$entitlements_text" \
     && ok "entitlement personal-information.addressbook is signed in" || bad "entitlement personal-information.addressbook is missing"
   v1="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
   v2="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
@@ -507,12 +550,13 @@ else
   grep -qsF "\\\"version\\\":\\\"$version\\\"" "$APP_TARGET"/aarch64-apple-darwin/release/.fingerprint/codebot-tauri-shell-*/run-build-script-*.json \
     && ok "the program was compiled as version $version" || bad "the program was compiled as another version (stale build cache)"
   grep -aq "The updater is on." "$exe" && ok "updater compiled in (\"The updater is on.\")" || bad "updater not compiled in"
+  test_mode="$(bash "$APP_SRC/scripts/release/check-no-test-mode.sh" "$exe" 2>&1)" && ok "no part of the test mode in the program" || bad "$test_mode"
   # The voice libraries must carry the app's team signature, and the app's own voice host must load them: the speech
   # detector of the bundled runtime then hears no speech in one second of silence (a load failure answers true).
   voice_rt="$APP/Contents/Resources/voice/runtime"
   for lib in libsherpa-onnx-c-api.dylib libonnxruntime.dylib; do
     lib_details="$(codesign -dvv "$voice_rt/$lib" 2>&1 || true)"
-    if echo "$lib_details" | grep -q "TeamIdentifier=$TEAM_ID" && codesign --verify --strict "$voice_rt/$lib" >/dev/null 2>&1; then
+    if grep -q "TeamIdentifier=$TEAM_ID" <<<"$lib_details" && codesign --verify --strict "$voice_rt/$lib" >/dev/null 2>&1; then
       ok "voice library $lib signed by $TEAM_ID"
     else
       bad "voice library $lib is not signed by $TEAM_ID (the mic and spoken replies will fail)"
@@ -558,8 +602,10 @@ if [ "$new_release" = 1 ]; then
   carried="$WORK/carried"; rm -rf "$carried"
   "${FEED[@]}" carry-manifests --out "$carried" --repository "$REPOSITORY" || die "Cannot carry the Windows and Linux files forward."
   if [ "$push" = 1 ]; then git -C "$REPO_ROOT" push "$REMOTE" "$commit:refs/heads/main" || die "The push to main failed. Nothing is published."; fi
+  release_text=(--generate-notes)
+  [ -z "$notes" ] || release_text=(--notes-file "$notes")
   gh release create "$tag" "${files[@]}" "$OUT/tauri-latest.json" "$carried"/*.yml --repo "$REPOSITORY" --draft \
-    --target "$commit" --title "CodeBot $tag" --generate-notes
+    --target "$commit" --title "CodeBot $tag" "${release_text[@]}"
   "${FEED[@]}" check --tag "$tag" --require darwin-aarch64 --repository "$REPOSITORY" || die "The draft $tag has no correct feed. It stays a draft."
   step "Publish the release"
   gh release edit "$tag" --repo "$REPOSITORY" --draft=false --latest
@@ -597,6 +643,8 @@ step "Publish the release"
 # The Mac entry must be in the feed; the Windows entry comes later from CI (the Windows app sees no update until then).
 "${FEED[@]}" check --tag "$tag" --require darwin-aarch64 --repository "$REPOSITORY" \
   || die "tauri-latest.json of $tag lacks the Mac entry. The draft stays unpublished."
-gh release edit "$tag" --repo "$REPOSITORY" --draft=false --latest
+release_text=()
+[ -z "$notes" ] || release_text=(--notes-file "$notes")
+gh release edit "$tag" --repo "$REPOSITORY" --draft=false --latest ${release_text[@]+"${release_text[@]}"}
 report
 echo "Published $tag."

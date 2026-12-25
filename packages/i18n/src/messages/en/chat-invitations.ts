@@ -12,8 +12,6 @@ export const messages = defineMessages("chat-invitations", {
   "chat-invitations.add.invited": "Invited",
   "chat-invitations.add.added": "Added",
   "chat-invitations.add.newEmail.email": "Gets an email.",
-  "chat-invitations.add.newEmail.link": "Gets a link.",
-  "chat-invitations.add.newEmail.owner": "Not on CodeBot yet. Gets an email.",
   "chat-invitations.add.unconfirmed": "Has not confirmed this email yet.",
   "chat-invitations.add.notAllowed":
     "Not allowed on your CodeBot yet. To allow them, open Settings and go to “People on your CodeBot”.",
@@ -24,7 +22,6 @@ export const messages = defineMessages("chat-invitations", {
   "chat-invitations.add.failed": "Could not send. Try again.",
   "chat-invitations.add.limit": "You sent many invitations today. Try again tomorrow.",
   "chat-invitations.add.declined": "{name} does not want this invitation.",
-  "chat-invitations.add.hostOffline": "{name}’s Mac is offline. Try again when it is on.",
   "chat-invitations.add.inviteName": "Invite {name}",
   "chat-invitations.add.addName": "Add {name}",
   "chat-invitations.add.invitedName": "Invited {name}",
@@ -57,7 +54,6 @@ export const messages = defineMessages("chat-invitations", {
   "chat-invitations.notice.hiddenBody": "You have an invitation to a chat",
   "chat-invitations.notice.serverBody": "invites you to the whole server {chat}",
   "chat-invitations.notice.serverHiddenBody": "You have an invitation to a server",
-  "chat-invitations.card.title": "{chat}",
   "chat-invitations.card.from": "Invitation from {name}",
   "chat-invitations.card.accept": "Accept",
   "chat-invitations.card.decline": "Decline",
@@ -81,8 +77,6 @@ export const messages = defineMessages("chat-invitations", {
   "chat-invitations.server.tab": "In the app",
   "chat-invitations.server.hint":
     "They get the invitation in their CodeBot app. It is for the whole server, with the role you choose. They can accept or decline.",
-  "chat-invitations.server.hintLink": "Or send a link: choose the Invite link tab.",
-  "chat-invitations.server.search": "Name or email",
   "chat-invitations.server.sentTitle": "Invitations in the app",
   "chat-invitations.server.invited": "Invited {time}",
   "chat-invitations.server.seen": "Seen {time}",
@@ -95,9 +89,6 @@ export const messages = defineMessages("chat-invitations", {
   "chat-invitations.server.cancel": "Cancel the invitation for {name}",
   "chat-invitations.server.failed": "Could not send. Try again.",
   "chat-invitations.server.alreadyIn": "Already in this server",
-  "chat-invitations.chat.connecting": "Opening the chat…",
-  "chat-invitations.chat.slow": "Could not connect. Trying again…",
-  "chat-invitations.chat.offline": "{name}’s Mac is offline. New messages show when it is back.",
   "chat-invitations.chat.header": "{name}’s chat",
   "chat-invitations.access.title": "People on your CodeBot",
   "chat-invitations.access.description":
@@ -136,9 +127,4 @@ export const messages = defineMessages("chat-invitations", {
   "chat-invitations.page.comeBack": "Then come back to this page and press Open in CodeBot.",
   "chat-invitations.page.phone": "Open this link on your Mac.",
   "chat-invitations.page.dead": "This invitation does not work any more. Ask for a new one.",
-  "chat-invitations.page.otherAccount": "This invitation is for another email.",
-  "chat-invitations.email.subject": "{name} invites you to {chat}",
-  "chat-invitations.email.body": "{name} invites you to a chat in CodeBot.",
-  "chat-invitations.email.button": "Open the invitation",
-  "chat-invitations.email.validity": "Works for 30 days, only for this email address.",
 });

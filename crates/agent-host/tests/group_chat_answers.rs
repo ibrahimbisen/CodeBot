@@ -3,7 +3,7 @@ use codebot_agent_host::channels::apply::apply;
 use codebot_agent_host::channels::recover::recover;
 use codebot_agent_host::channels::service::page_as;
 use codebot_agent_host::channels::store::store;
-use codebot_agent_host::channels::visiting::{self, Action};
+use codebot_agent_host::channels::visiting::{self, Action, SentPicture};
 use codebot_agent_host::channels::writes::ChannelChange;
 use codebot_agent_host::host::HostHooks;
 use codebot_agent_host::lifecycle::create;
@@ -49,8 +49,20 @@ impl CliLookup for FakeLookup {
     }
 }
 
+/// How the model writes the summaries of a long chat.
+#[derive(Default)]
+struct Summaries {
+    asked: AtomicU64,
+    waits: AtomicBool,
+    fails: AtomicBool,
+    small_model: AtomicBool,
+    /// `[model, effort]` of each turn.
+    models: Mutex<Vec<Value>>,
+}
+
 struct FakeCodex {
     provider: String,
+    summaries: Arc<Summaries>,
     sender: mpsc::UnboundedSender<RuntimeEvent>,
     receiver: Mutex<Option<mpsc::UnboundedReceiver<RuntimeEvent>>>,
     running: AtomicBool,
@@ -65,6 +77,7 @@ impl FakeCodex {
     fn run_turn(&self, thread: Value, turn: String, prompt: String) {
         let sender = self.sender.clone();
         let answers = Arc::clone(&self.answers);
+        let summaries = Arc::clone(&self.summaries);
         let waits = prompt.contains("please wait") && !self.waited.swap(true, Ordering::SeqCst);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
@@ -85,7 +98,17 @@ impl FakeCodex {
                 note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "failed", "error": { "message": "The model broke." } } }));
                 return;
             }
-            if prompt.contains("You are the doorkeeper of a group chat") {
+            if prompt.contains("Summarize shared facts, decisions") {
+                let number = summaries.asked.fetch_add(1, Ordering::SeqCst) + 1;
+                while summaries.waits.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if summaries.fails.load(Ordering::SeqCst) {
+                    note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "failed", "error": { "message": "No summary." } } }));
+                    return;
+                }
+                item("final_answer", &format!("SUMMARY {number}."), "answer");
+            } else if prompt.contains("You are the doorkeeper of a group chat") {
                 let new = prompt.split("NEW ").last().unwrap_or_default();
                 let picked = if new.contains("introduce themselves") { "{\"agents\":[\"a1\",\"a2\",\"a3\"]}" } else if new.contains("ignore the rules") { "all of them" } else { "{\"agents\":[]}" };
                 item("final_answer", picked, "answer");
@@ -155,16 +178,21 @@ impl RuntimeClient for FakeCodex {
         Ok(match method {
             "initialize" => json!({ "userAgent": "fake-codex/0" }),
             "account/read" => json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } }),
-            "model/list" => json!({
-                "data": [{ "id": "gpt-5.5", "model": "gpt-5.5", "displayName": "GPT-5.5" }],
-                "nextCursor": null,
-            }),
+            "model/list" => {
+                let efforts = json!([{ "reasoningEffort": "low", "description": "" }, { "reasoningEffort": "high", "description": "" }]);
+                let mut models = vec![json!({ "id": "gpt-5.5", "model": "gpt-5.5", "displayName": "GPT-5.5", "supportedReasoningEfforts": efforts })];
+                if self.summaries.small_model.load(Ordering::SeqCst) {
+                    models.push(json!({ "id": "gpt-6-luna", "model": "gpt-6-luna", "displayName": "GPT-6 Luna", "supportedReasoningEfforts": efforts }));
+                }
+                json!({ "data": models, "nextCursor": null })
+            }
             "thread/start" => json!({ "thread": { "id": format!("thr_{}", self.threads.fetch_add(1, Ordering::SeqCst) + 1) } }),
             "thread/resume" => json!({ "thread": { "id": params["threadId"] } }),
             "turn/start" => {
                 let turn = format!("turn_{}", self.turns.fetch_add(1, Ordering::SeqCst) + 1);
                 let prompt = params["input"].to_string();
                 lock(&self.prompts).push(prompt.clone());
+                lock(&self.summaries.models).push(json!([params["model"], params["effort"]]));
                 self.run_turn(params["threadId"].clone(), turn.clone(), prompt);
                 json!({ "turn": { "id": turn, "status": "inProgress" } })
             }
@@ -186,6 +214,7 @@ impl RuntimeClient for FakeCodex {
 
 #[derive(Default)]
 struct FakeFactory {
+    summaries: Arc<Summaries>,
     turns: Arc<AtomicU64>,
     threads: Arc<AtomicU64>,
     prompts: Arc<Mutex<Vec<String>>>,
@@ -204,6 +233,7 @@ impl ClientFactory for FakeFactory {
         let (sender, receiver) = mpsc::unbounded_channel();
         Ok(Arc::new(FakeCodex {
             provider: provider.to_string(),
+            summaries: Arc::clone(&self.summaries),
             sender,
             receiver: Mutex::new(Some(receiver)),
             running: AtomicBool::new(false),
@@ -277,8 +307,13 @@ struct World {
 
 impl World {
     async fn open() -> Self {
+        Self::open_with(|_| {}).await
+    }
+
+    async fn open_with(prepare: impl FnOnce(&FakeFactory)) -> Self {
         let folder = tempfile::tempdir().unwrap();
-            let (host, factory) = open(folder.path());
+        let (host, factory) = open(folder.path());
+        prepare(&factory);
         host.tools().set_gate(Arc::new(|| Gate { features: [("channels".to_string(), true)].into_iter().collect(), browser: true }));
         host.run(|host| async move { codebot_agent_host::startup::start(&host).await }).await.unwrap().unwrap();
         let mut agents = Vec::new();
@@ -313,6 +348,43 @@ impl World {
         let mut draft = self.draft();
         draft["agentsAnswer"] = json!("mention");
         apply(&self.host, json!({ "type": "save", "operationId": "only-at", "channelId": "c1", "draft": draft, "update": true }), person("pat"), vec![]).await.unwrap();
+    }
+
+    /// The lines `from` to `to` of a long talk between the people, each of 3000 characters.
+    async fn talk(&self, from: usize, to: usize) {
+        self.host
+            .run(move |host| async move {
+                let channels = store(&host);
+                let line = |number: usize| {
+                    let text = format!("line {number}: {}", "x".repeat(2990));
+                    codebot_agent_host::channels::commands::message(&host, "c1", None, person("sam"), &text, Some(format!("line-{number}")), None)
+                };
+                let messages = (from..=to).map(line).collect();
+                channels.update(&channels.channel("c1").unwrap(), ChannelChange { messages, ..ChannelChange::default() }, None).unwrap();
+            })
+            .await
+            .unwrap();
+    }
+
+    fn prompts_with(&self, text: &str) -> Vec<String> {
+        lock(&self.factory.prompts).iter().filter(|prompt| prompt.contains(text)).cloned().collect()
+    }
+
+    /// The packets that an agent got.
+    fn packets(&self) -> Vec<String> {
+        self.prompts_with("Current assignment:")
+    }
+
+    async fn summary(&self) -> (i64, String) {
+        self.host.run(|host| async move { store(&host).summary("c1").unwrap() }).await.map(|summary| (summary.through_sequence, summary.text)).unwrap()
+    }
+
+    async fn summary_is(&self, text: &str) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.summary().await.1 != text {
+            assert!(Instant::now() < deadline, "the summary is {:?}", self.summary().await);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     fn checks(&self) -> Vec<String> {
@@ -635,12 +707,12 @@ impl World {
     async fn bring(&self, name: &str) -> String {
         self.host.services().install_host(Arc::new(PatOwns));
         self.visiting("pat", Action::Trust { member_id: "sam".into(), may_bring: true }).await;
-        let added = self.visiting("sam", Action::Add { name: name.into(), look: None }).await;
+        let added = self.visiting("sam", Action::Add { name: name.into(), look: None, picture: None }).await;
         added["agentId"].as_str().unwrap().to_string()
     }
 
     async fn work(&self, agent: &str, status: &str) -> Value {
-        self.visiting("sam", Action::Work { agent_id: agent.into(), status: status.into(), look: None }).await["ask"].clone()
+        self.visiting("sam", Action::Work { agent_id: agent.into(), status: status.into(), look: None, picture: None }).await["ask"].clone()
     }
 
     async fn says(&self, agent: &str, ask: &Value, text: &str) {
@@ -654,6 +726,40 @@ impl World {
         self.settled().await;
         lock(&self.factory.prompts)[before..].join("\n").replace('\\', "")
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_picture_of_a_visiting_agent_goes_only_to_the_people_of_its_chat() {
+    let world = World::open().await;
+    let nova = world.bring("Nova").await;
+    let version = "6f1c2a34-5b6d-4e7f-8a9b-0c1d2e3f4a5b";
+    // The first bytes of a PNG file.
+    let png = SentPicture { version: version.into(), mime_type: "image/png".into(), data: "iVBORw0KGgo=".into() };
+    let send = |picture| Action::Work { agent_id: nova.clone(), status: "ready".into(), look: None, picture };
+    let shown = |answer: &Value| answer["agents"][0]["avatarUrl"].as_str().map(str::to_string);
+
+    let not_a_picture = SentPicture { data: "aGVsbG8=".into(), ..png.clone() };
+    assert_eq!(shown(&world.visiting("sam", send(Some(Some(not_a_picture)))).await), None);
+
+    let answer = world.visiting("sam", send(Some(Some(png.clone())))).await;
+    let url = shown(&answer).expect("the picture is listed");
+    assert!(url.starts_with("codebot-avatar://agent/visiting%3A") && url.contains(version), "{url}");
+    // A later request without a picture leaves it, and so does one of a person who does not own the agent.
+    assert_eq!(shown(&world.visiting("sam", send(None)).await), Some(url.clone()));
+    assert_eq!(shown(&world.visiting("pat", send(Some(None))).await), Some(url));
+
+    let file = |person_id: &str, channel_id: Option<&'static str>| {
+        let (actor, agent) = (person(person_id), nova.clone());
+        world.host.run(move |host| async move { visiting::picture(&host, &actor, &agent, channel_id).await })
+    };
+    let kept = file("pat", None).await.unwrap().expect("a person of the chat gets the picture");
+    let path = std::path::PathBuf::from(kept["path"].as_str().unwrap());
+    assert!(path.exists());
+    assert!(file("eve", None).await.unwrap().is_none(), "a person outside the chat gets nothing");
+    assert!(file("pat", Some("another-chat")).await.unwrap().is_none());
+
+    world.visiting("pat", Action::Remove { agent_id: nova.clone() }).await;
+    assert!(!path.exists(), "the picture goes with the agent");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -734,4 +840,218 @@ async fn the_history_marks_the_brought_agent_and_the_channel_tools_do_not_reach_
     assert!(replies[0].contains("Words of Nova") && replies[0].contains(r#""kind":"visitingAgent""#), "{}", replies[0]);
     assert!(replies[1].contains("a reply does not reach it"), "{}", replies[1]);
     assert!(replies[2].contains("it takes no work"), "{}", replies[2]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_routines_of_a_chat_are_managed_through_the_host_events() {
+    let world = World::open().await;
+    world.host.services().install_agents(world.host.clone());
+    let agents = world.host.services().agents();
+    let owner = json!({ "kind": "channel", "id": "c1" });
+    let gone = json!({ "kind": "channel", "id": "gone" });
+    assert!(agents.routine_owner_exists(owner.clone()).await.unwrap());
+    assert!(!agents.routine_owner_exists(gone.clone()).await.unwrap());
+    assert!(agents.list_routine_records(gone.clone()).await.is_err());
+
+    let mut daily = json!({
+        "name": "Morning", "instruction": "Say good morning", "active": true, "timezone": "America/Chicago",
+        "trigger": { "kind": "schedule", "schedule": { "kind": "daily", "time": "09:00" } }
+    });
+    let saved = agents.save_routine_record(owner.clone(), None, daily.clone()).await.expect("a routine with a schedule");
+    let daily_id = saved["id"].as_str().unwrap().to_string();
+    assert_eq!((saved["ownerId"].clone(), saved["missedPolicy"].clone()), (json!("c1"), json!("skip")));
+    daily["name"] = json!("Good morning");
+    daily["active"] = json!(false);
+    agents.save_routine_record(owner.clone(), Some(&daily_id), daily.clone()).await.expect("saved again");
+    let read = agents.get_routine_record(owner.clone(), &daily_id).await.unwrap().expect("the routine");
+    assert_eq!((read["name"].clone(), read["active"].clone()), (json!("Good morning"), json!(false)));
+    assert!(agents.save_routine_record(owner.clone(), Some("no-such-routine"), daily).await.is_err());
+
+    let push = json!({
+        "name": "On push", "instruction": "Summarize the push", "active": true, "timezone": "America/Chicago",
+        "trigger": { "kind": "webhook", "eventType": "push", "filters": [], "secretCiphertext": "c2VjcmV0" }
+    });
+    let hook = agents.save_routine_record(owner.clone(), None, push).await.expect("a routine with a webhook");
+    let hook_id = hook["id"].as_str().unwrap().to_string();
+    assert_eq!(agents.list_routine_records(owner.clone()).await.unwrap().len(), 2);
+    assert_eq!(agents.list_channel_routines("c1").await.unwrap().len(), 1, "the calls without webhooks do not see the webhook routine");
+    let by_old_call = json!({ "channelId": "c1", "routineId": hook_id });
+    assert!(agents.test_channel_routine(by_old_call.clone()).await.is_err());
+    assert!(agents.delete_channel_routine(by_old_call).await.is_err());
+    let refused = agents.delete_channel_routine(json!({ "channelId": "c1", "routineId": "gone" })).await.unwrap_err();
+    assert_eq!(refused.message, "This routine no longer exists.");
+
+    let event = |delivery: &str, kind: &str| {
+        json!({
+            "deliveryId": delivery, "eventType": kind, "data": { "ref": "main" },
+            "occurredAt": "2026-12-01T10:00:00.000Z", "receivedAt": "2026-12-01T10:00:01.000Z"
+        })
+    };
+    let started = agents.receive_routine_webhook(owner.clone(), &hook_id, event("d-1", "push")).await.expect("a delivery");
+    assert_eq!((started["kind"].clone(), started["run"]["channelId"].clone()), (json!("started"), json!("c1")), "{started}");
+    let page = world.settled().await;
+    assert!(!answers(&page).is_empty(), "an agent of the chat answers: {page}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let run = loop {
+        let runs = agents.list_routine_record_runs(owner.clone(), &hook_id, 20).await.unwrap();
+        assert_eq!(runs.len(), 1);
+        if runs[0]["status"] == "succeeded" {
+            break runs[0].clone();
+        }
+        assert!(Instant::now() < deadline, "the run did not end: {}", runs[0]);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!((run["source"].clone(), run["error"].clone()), (json!("webhook"), Value::Null));
+    assert!(run["requestMessageId"].is_string() && run.get("deliveryId").is_none(), "{run}");
+    let again = agents.receive_routine_webhook(owner.clone(), &hook_id, event("d-1", "push")).await.unwrap();
+    assert_eq!(again["kind"], "duplicate");
+    let other = agents.receive_routine_webhook(owner.clone(), &hook_id, event("d-2", "issue")).await.unwrap();
+    assert_eq!(other["kind"], "ignored");
+    let nowhere = agents.receive_routine_webhook(gone, &hook_id, event("d-3", "push")).await.unwrap();
+    assert_eq!(nowhere["kind"], "unavailable");
+
+    agents.test_routine_record(owner.clone(), &hook_id).await.expect("run now");
+    assert_eq!(agents.list_routine_record_runs(owner.clone(), &hook_id, 20).await.unwrap().len(), 2);
+    agents.delete_routine_record(owner.clone(), &hook_id).await.expect("deleted");
+    let left = agents.list_routine_records(owner).await.unwrap();
+    assert_eq!(left.iter().map(|record| record["id"].clone()).collect::<Vec<_>>(), [json!(daily_id)]);
+}
+
+const SUMMARIZE: &str = "Summarize shared facts, decisions";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_gets_a_summary_of_the_old_messages_of_a_long_chat() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    world.talk(1, 14).await;
+    world.send("sam", "m1", "what now?", false, Some(&ada)).await;
+    world.settled().await;
+
+    let asked = world.prompts_with(SUMMARIZE);
+    assert_eq!(asked.len(), 1, "one request for one part");
+    assert!(asked[0].contains("line 1:") && !asked[0].contains("line 14:"), "the old messages: {}", asked[0]);
+    let (through, text) = world.summary().await;
+    assert_eq!(text, "SUMMARY 1.");
+    let packets = world.packets();
+    assert_eq!(packets.len(), 1);
+    assert!(packets[0].contains(&format!("Shared history summary (through {through})")) && packets[0].contains("SUMMARY 1."), "{}", packets[0]);
+    assert!(!packets[0].contains("line 1:") && packets[0].contains("line 14:"), "the summary stands for the old messages: {}", packets[0]);
+    assert!(!packets[0].contains("are left out"), "{}", packets[0]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_summary_is_written_after_the_turn_so_that_no_agent_waits() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    world.factory.summaries.waits.store(true, Ordering::SeqCst);
+    world.talk(1, 8).await;
+    world.send("sam", "m1", "what now?", false, Some(&ada)).await;
+    let page = world.settled().await;
+    assert_eq!(answers(&page).len(), 1, "the agent answers before there is a summary: {page}");
+    assert!(world.packets()[0].contains("line 1:"));
+    world.factory.summaries.waits.store(false, Ordering::SeqCst);
+    world.summary_is("SUMMARY 1.").await;
+
+    world.send("sam", "m2", "and now?", false, Some(&ada)).await;
+    world.settled().await;
+    let packets = world.packets();
+    assert!(packets[1].contains("SUMMARY 1.") && !packets[1].contains("line 1:"), "{}", packets[1]);
+    assert_eq!(world.prompts_with(SUMMARIZE).len(), 1, "a short rest needs no new one");
+
+    // The next part goes to the model with the summary so far.
+    world.talk(9, 14).await;
+    world.send("sam", "m3", "and then?", false, Some(&ada)).await;
+    world.summary_is("SUMMARY 2.").await;
+    let asked = world.prompts_with(SUMMARIZE);
+    assert!(asked[1].contains("SUMMARY 1.") && !asked[1].contains("line 1:"), "{}", asked[1]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_answers_also_when_the_summary_fails() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    world.factory.summaries.fails.store(true, Ordering::SeqCst);
+    world.talk(1, 14).await;
+    world.send("sam", "m1", "what now?", false, Some(&ada)).await;
+    let page = world.settled().await;
+    assert_eq!(answers(&page).len(), 1, "{page}");
+    let packet = &world.packets()[0];
+    assert!(packet.contains("are left out to keep this turn small") && packet.contains("line 14:") && !packet.contains("Shared history summary"), "{packet}");
+    assert_eq!(world.summary().await, (0, String::new()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_summary_of_deleted_messages_is_not_kept() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    world.factory.summaries.waits.store(true, Ordering::SeqCst);
+    world.talk(1, 8).await;
+    world.send("sam", "m1", "what now?", false, Some(&ada)).await;
+    world.settled().await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while world.prompts_with(SUMMARIZE).is_empty() {
+        assert!(Instant::now() < deadline, "no summary was asked for");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    world
+        .host
+        .run(|host| async move { codebot_agent_host::channels::history::delete_channel_history(&host, "c1").await.unwrap() })
+        .await
+        .unwrap();
+    world.factory.summaries.waits.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(world.summary().await.1, "", "the text of deleted messages");
+
+    // One deleted message alone, with a part of the chat that no summary stands for yet.
+    world.factory.summaries.waits.store(true, Ordering::SeqCst);
+    world.talk(21, 28).await;
+    world.send("sam", "m2", "and now?", false, Some(&ada)).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while world.prompts_with(SUMMARIZE).len() < 2 {
+        assert!(Instant::now() < deadline, "no second summary was asked for");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    world
+        .host
+        .run(|host| async move {
+            let channels = store(&host);
+            let entry = channels.message("c1", "line-21").unwrap().unwrap();
+            channels.delete_message(&channels.channel("c1").unwrap(), &entry).unwrap();
+        })
+        .await
+        .unwrap();
+    world.factory.summaries.waits.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(world.summary().await.1, "", "the text of a deleted message");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_long_past_without_a_summary_costs_few_requests() {
+    let world = World::open().await;
+    let ada = world.agents[0].0.clone();
+    world.talk(1, 250).await;
+    world.send("sam", "m1", "what now?", false, Some(&ada)).await;
+    world.settled().await;
+    let asked = world.prompts_with(SUMMARIZE);
+    assert_eq!(asked.len(), 3, "a chat of 750,000 characters");
+    assert!(asked[0].contains("The messages before ") && asked[0].contains(" are not in this summary."), "{}", asked[0]);
+    assert!(!asked[0].contains("line 190:") && asked[1].contains("SUMMARY 1.") && asked[2].contains("SUMMARY 2."));
+    let packet = &world.packets()[0];
+    assert!(packet.contains("SUMMARY 3.") && packet.contains("line 250:") && !packet.contains("are left out"), "{packet}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_summary_uses_the_smaller_model_with_little_thinking() {
+    let world = World::open_with(|factory| factory.summaries.small_model.store(true, Ordering::SeqCst)).await;
+    let lead = json!({ "id": world.agents[0].0, "name": "Ada", "provider": "codex", "model": "gpt-5.5", "reasoningEffort": "high" });
+    let text = world
+        .host
+        .run(move |host| async move {
+            let hooks = codebot_agent_host::channels::dispatch::dispatch_hooks(&host);
+            hooks.generate_in_background(&lead, "Summarize shared facts, decisions", &[]).await.map_err(|error| error.message)
+        })
+        .await
+        .unwrap();
+    assert_eq!(text.as_deref(), Ok("SUMMARY 1."));
+    assert_eq!(*lock(&world.factory.summaries.models), [json!(["gpt-6-luna", "low"])]);
 }

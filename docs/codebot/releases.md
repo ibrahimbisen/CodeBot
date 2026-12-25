@@ -6,8 +6,8 @@ from the GitHub Releases of that repository. The releases are made on the owner'
 ## Release from the Mac
 
 ```sh
-scripts/release/mac-local.sh --publish --push   # the committed HEAD of this clone
-scripts/release/mac-local.sh --dry-run          # the same build and checks, uploads nothing
+scripts/release/mac-local.sh --publish --push --notes news.md   # the committed HEAD of this clone
+scripts/release/mac-local.sh --dry-run --notes news.md          # the same build and checks, uploads nothing
 ```
 
 `--publish` picks the next version (one more than the highest build number of all releases, drafts and tags), builds,
@@ -15,8 +15,36 @@ signs and checks the app, pushes the commit to `main` (`--push`, fast-forward on
 files, sets it as Latest and waits until the update feed answers with the new version. Then Settings > Updates >
 Check for updates finds it. The app is signed, not notarized, as before.
 
+`--notes` is the news of the version. A new release does not start without it. The script puts the text into
+"What's new" of the app and uses it as the text of the release page:
+
+```md
+New:
+- Checker keeps an agent at work. Open the side panel of an agent chat and choose Open Checker.
+
+Improved:
+- The usage pop-up has two columns.
+
+Fixed:
+- Copy and paste work each time.
+
+After the update:
+- Update CodeBot on your other computers too.
+```
+
+- Write short, plain sentences for a user. The first sentence of an item is its title. Leave out the parts that you do
+  not need. A line without a part counts as "Improved".
+- `bun scripts/release/whats-new.ts check --notes news.md` shows what the window will say.
+- `--no-notes` releases a version without news. The window then stays closed after the update.
+- The build also adds the texts of the published releases that `whats-new-releases.json` lacks, so a user who skips
+  versions sees all news. The Windows and Linux builds read the texts from the release pages. To save the texts in the
+  repository, run `bun scripts/release/whats-new.ts write --version <newest version>` and commit the file.
+
 - Everything is in `~/OBC-Dev/release` (`OBC`). Keep that folder: its cargo cache makes a small release fast. Velm is
   built again only when its pinned commit or the toolchain changes.
+- The pinned Velm commit is `VELM_DEFAULT_REF` in the script. Keep it equal in `release.yml` (two jobs),
+  `platform-builds.yml` and `windows-remote-host.yml`. The commit must be on GitHub (branch `velm-embed` of
+  `ibrahimbisen/Velm`) before a build. The script takes the pin from the folder that it runs in, not from `--commit`.
 - The default compiler settings are for a fast rebuild. `--full-optimize` uses the settings of `Cargo.toml` (smaller
   program, some minutes slower). The comment "Compiler settings" in the script has the measured numbers.
 - The Mac needs the Developer ID certificate in the keychain, the updater key in `~/.tauri`, `gh` with a login, `jq`,
@@ -44,6 +72,17 @@ release, each with its entry (`windows-x86_64`, `linux-x86_64`) in `tauri-latest
   one before. Start it by hand in the Actions tab (`tag`, `platforms`, `force`) to build again.
 - The release event only dispatches the workflow on `main`, so all builds share the Rust and Bun caches of `main`.
 - Not code-signed. The release text gets one line: SmartScreen may warn, More info > Run anyway.
+- `scripts/release/prepare-appimage.sh` runs before the Linux build. The AppImage sets variables such as
+  `LD_LIBRARY_PATH` and `PYTHONHOME`. The app removes them at its start (`crates/bridge/src/app_image.rs`), so agents,
+  terminals and other programs get the variables of the computer. Only the two WebKit programs need the libraries: in the
+  AppImage a start script (`build/linux/webkit-program.sh`) gives them to `WebKitWebProcess.program` and
+  `WebKitNetworkProcess.program`. The same script selects the GStreamer plugins that go into the AppImage. All have LGPL
+  or BSD licenses. FFmpeg is not in the list, so H.264 and AAC do not play in the AppImage.
+- A restart in the app gives the variables of the old AppImage to the new one, and the old AppImage stays mounted. So
+  the app removes the folders of all mounted AppImages.
+- To test a Linux package, build it without `--release` (the test mode must be in it), then run
+  `CODEBOT_E2E_SHELL_BIN=<AppImage or /usr/bin/codebot-tauri-shell> bun scripts/linux-package-e2e.ts`. With
+  `CODEBOT_E2E_UPDATE_FROM=<older AppImage>`, the test starts the older AppImage and replaces it before the restart.
 
 ## What the GitHub workflow does
 

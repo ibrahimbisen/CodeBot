@@ -16,6 +16,7 @@ use crate::screencast::Frame;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// `PAGE_COPY_SCRIPT` of `browser-cdp.ts`: resolves with the text of the person's next copy in the page.
@@ -76,7 +77,7 @@ const MENU_SCRIPT: &str = r#"(x, y) => {
 const MENU_URL_LIMIT: usize = 2_048;
 
 /// `browserContextMenuItems` and `viewContextMenu`: the items of the menu, with the link and the image address.
-fn context_menu(found: &Value) -> Value {
+pub(super) fn context_menu(found: &Value) -> Value {
     let address = |name: &str| found[name].as_str().filter(|url| !url.is_empty() && js_len(url) <= MENU_URL_LIMIT).map(str::to_string);
     let (link, image) = (address("link"), address("image"));
     let selection = found["selection"] == json!(true);
@@ -114,6 +115,10 @@ fn context_menu(found: &Value) -> Value {
 const DEFAULT_BOX: (u32, u32) = (1_280, 800);
 const MAX_BOX: (u32, u32) = (2_560, 1_600);
 
+/// How long a view waits for its first frame, and how often the screencast starts again for it.
+const FRAME_WAIT: Duration = Duration::from_secs(1);
+const FRAME_TRIES: u32 = 3;
+
 /// What a remote view gets.
 #[derive(Clone)]
 pub enum RemoteViewEvent {
@@ -124,6 +129,9 @@ pub enum RemoteViewEvent {
     Ended(String),
     /// The CSS cursor under the pointer of the view changed (only for a view that asked for it).
     Cursor(String),
+    /// A press of the view opened the file window of the page (only for a view that takes files): the answer is
+    /// [`BrowserApp::remote_view_files`] with this id.
+    FileChooser { id: String, multiple: bool, folder: bool },
 }
 
 /// What a remote view asks for.
@@ -135,6 +143,8 @@ pub struct RemoteViewOptions {
     pub viewport: Option<(u32, u32)>,
     /// The peer shows the page's cursor.
     pub cursor: bool,
+    /// The peer can send files of its computer to the page.
+    pub files: bool,
 }
 
 /// A started remote view: its id and its events.
@@ -148,6 +158,18 @@ struct Watch {
     host_tab_id: String,
     tx: mpsc::UnboundedSender<RemoteViewEvent>,
     cursor: bool,
+    files: bool,
+    /// The file input of the page that waits for the files of this view.
+    chooser: Option<Chooser>,
+    /// The view got a frame.
+    drawn: bool,
+}
+
+/// A file input of a page that waits for files, as the host names it.
+struct Chooser {
+    id: String,
+    session: Value,
+    input: Value,
 }
 
 /// The page sizes that remote views of one tab asked for (TS `ViewerViewports`): the newest one applies; the page
@@ -171,6 +193,7 @@ struct State {
     /// The open dialog of each host tab, as the remote views see it.
     dialogs: HashMap<String, Dialog>,
     dialog_seq: u64,
+    chooser_seq: u64,
     viewports: HashMap<String, HeldViewports>,
 }
 
@@ -188,10 +211,16 @@ impl RemoteViews {
 
     /// A pane frame of the host: to every view of its tab.
     pub(crate) fn frame(&self, f: &PaneFrame) {
-        let s = lock(&self.state);
-        for watch in s.views.values().filter(|w| w.host_tab_id == f.tab_id) {
+        let mut s = lock(&self.state);
+        for watch in s.views.values_mut().filter(|w| w.host_tab_id == f.tab_id) {
+            watch.drawn = true;
             let _ = watch.tx.send(RemoteViewEvent::Frame(f.frame.clone()));
         }
+    }
+
+    /// The view is open and got no frame yet.
+    fn waits_for_frame(&self, view_id: u64) -> bool {
+        lock(&self.state).views.get(&view_id).is_some_and(|watch| !watch.drawn)
     }
 
     /// `cursor` of the host: to the views of the tab that asked for the cursor.
@@ -208,6 +237,27 @@ impl RemoteViews {
     /// The host tab of a view and its app tab.
     fn target(&self, view_id: u64) -> Option<(String, String)> {
         lock(&self.state).views.get(&view_id).map(|w| (w.tab_id.clone(), w.host_tab_id.clone()))
+    }
+
+    fn takes_files(&self, view_id: u64) -> bool {
+        lock(&self.state).views.get(&view_id).is_some_and(|watch| watch.files)
+    }
+
+    /// `file.chooser` of the host: the view asks its person. The answer is the input that gets no files now: the one that
+    /// waited before, or this one when the view is gone.
+    fn chooser_opened(&self, view_id: u64, payload: &Value) -> Option<Chooser> {
+        let mut s = lock(&self.state);
+        s.chooser_seq += 1;
+        let id = format!("f{}", s.chooser_seq);
+        let chooser = Chooser { id: id.clone(), session: payload["session"].clone(), input: payload["input"].clone() };
+        let Some(watch) = s.views.get_mut(&view_id) else { return Some(chooser) };
+        let (multiple, folder) = (payload["multiple"] == json!(true), payload["folder"] == json!(true));
+        let _ = watch.tx.send(RemoteViewEvent::FileChooser { id, multiple, folder });
+        watch.chooser.replace(chooser)
+    }
+
+    fn take_chooser(&self, view_id: u64, id: &str) -> Option<Chooser> {
+        lock(&self.state).views.get_mut(&view_id)?.chooser.take_if(|chooser| chooser.id == id)
     }
 
     fn send_tab(&self, host_tab_id: &str, event: &RemoteViewEvent) {
@@ -237,6 +287,10 @@ impl RemoteViews {
         if lock(&self.state).dialogs.remove(host_tab_id).is_some() {
             self.send_tab(host_tab_id, &RemoteViewEvent::Dialog(None));
         }
+    }
+
+    fn views_of(&self, host_tab_id: &str) -> Vec<(u64, mpsc::UnboundedSender<RemoteViewEvent>)> {
+        lock(&self.state).views.iter().filter(|(_, watch)| watch.host_tab_id == host_tab_id).map(|(id, watch)| (*id, watch.tx.clone())).collect()
     }
 
     /// `tab.closed` / `tab.crashed` of the host: the views of the tab end.
@@ -276,21 +330,21 @@ impl BrowserApp {
             return Err(AppError::text("error.backend.browserTabNotFound", &[]));
         }
         self.wake(tab_id).await;
-        let queue = lock(&self.state).tab(tab_id).map(|t| t.queue.clone());
-        if let Some(queue) = queue {
-            drop(queue.lock().await);
-        }
-        let host_id = lock(&self.state).tab(tab_id).and_then(|t| t.host_id.clone());
-        let Some(host_id) = host_id else { return Err(AppError::new("This tab is not shown by the Rust browser.")) };
+        let Some(host_id) = self.page_of(tab_id).await else { return Err(AppError::text("error.backend.browserViewFailed", &[])) };
+        self.require_no_shown_secret(tab_id, "Browser view").map_err(|_| AppError::text("error.backend.browserViewHidden", &[]))?;
         let (tx, events) = mpsc::unbounded_channel();
         let id = {
             let mut s = lock(&self.remote.state);
             s.next += 1;
             let id = s.next;
-            let watch = Watch { tab_id: tab_id.to_string(), host_tab_id: host_id.clone(), tx, cursor: options.cursor };
+            let (tab_id, host_tab_id, cursor, files) = (tab_id.to_string(), host_id.clone(), options.cursor, options.files);
+            let watch = Watch { tab_id, host_tab_id, tx, cursor, files, chooser: None, drawn: false };
             s.views.insert(id, watch);
             id
         };
+        if let Some((kind, message)) = self.open_dialog_text(tab_id) {
+            self.remote_dialog_opened(&host_id, &kind, &message).await;
+        }
         if options.cursor {
             let _ = self.host_call("cursorWatch", json!({"tabId": host_id, "enabled": true})).await;
         }
@@ -309,13 +363,29 @@ impl BrowserApp {
         });
         match self.host_call("screencastStart", params).await {
             Ok(_) => {}
-            Err(error) if already_running(&error) => {}
+            Err(error) if already_running(&error) => {
+                let _ = self.host_call("screencastRefresh", json!({"tabId": host_id})).await;
+            }
             Err(error) => {
                 self.stop_remote_view(id).await;
                 return Err(error);
             }
         }
+        self.watch_first_frame(id, host_id);
         Ok(RemoteView { id, events })
+    }
+
+    /// A view without a frame after a while gets the screencast started again (as the pane does): a page that does not
+    /// change sends only the first frame, and that one can be lost.
+    fn watch_first_frame(&self, view_id: u64, host_tab_id: String) {
+        let me = self.me.clone();
+        self.rt.spawn(async move {
+            for _ in 0..FRAME_TRIES {
+                tokio::time::sleep(FRAME_WAIT).await;
+                let Some(app) = me.upgrade().filter(|app| app.remote.waits_for_frame(view_id)) else { return };
+                let _ = app.host_call("screencastRefresh", json!({"tabId": host_tab_id})).await;
+            }
+        });
     }
 
     /// The page of the tab gets the view's size (the first view keeps the size the page had).
@@ -367,7 +437,10 @@ impl BrowserApp {
 
     /// The view ended (its socket closed or the host revoked it): the screencast stops when nobody reads it.
     pub async fn stop_remote_view(&self, view_id: u64) {
-        let Some(watch) = lock(&self.remote.state).views.remove(&view_id) else { return };
+        let Some(mut watch) = lock(&self.remote.state).views.remove(&view_id) else { return };
+        if let Some(chooser) = watch.chooser.take() {
+            self.answer_chooser(&watch.host_tab_id, chooser, &[]);
+        }
         self.release_viewport(&watch.host_tab_id, view_id).await;
         if watch.cursor && !self.remote.wants_cursor(&watch.host_tab_id) {
             let _ = self.host_call("cursorWatch", json!({"tabId": watch.host_tab_id, "enabled": false})).await;
@@ -376,6 +449,18 @@ impl BrowserApp {
             return;
         }
         let _ = self.host_call("screencastStop", json!({"tabId": watch.host_tab_id})).await;
+    }
+
+    pub(super) fn end_remote_views(&self, host_tab_id: &str, reason: &str) {
+        for (id, events) in self.remote.views_of(host_tab_id) {
+            let _ = events.send(RemoteViewEvent::Ended(reason.to_string()));
+            let me = self.me.clone();
+            self.rt.spawn(async move {
+                if let Some(app) = me.upgrade() {
+                    app.stop_remote_view(id).await;
+                }
+            });
+        }
     }
 
     /// `dispatchViewInput`: a `BrowserViewInput` (pointer, key, paste, cut, ime) of the view; a pointer's fractions are
@@ -390,9 +475,67 @@ impl BrowserApp {
         };
         let Some(value) = pane_input_value(&input, frame) else { return Ok(()) };
         if user_action {
-            self.note_use(&tab_id);
+            self.note_person_input(&tab_id);
         }
-        self.host_call("paneInput", json!({"tabId": host_tab_id, "input": value})).await.map(|_| ())
+        let mut request = json!({"tabId": host_tab_id, "input": value});
+        if self.remote.takes_files(view_id) {
+            request["view"] = json!(view_id);
+        }
+        self.host_call("paneInput", request).await.map(|_| ())
+    }
+
+    pub(super) fn remote_file_chooser(&self, host_tab_id: &str, view_id: u64, payload: &Value) {
+        if let Some(chooser) = self.remote.chooser_opened(view_id, payload) {
+            self.answer_chooser(host_tab_id, chooser, &[]);
+        }
+    }
+
+    /// The input gets the files; without files the page hears that the person chose none.
+    fn answer_chooser(&self, host_tab_id: &str, chooser: Chooser, paths: &[String]) {
+        let answer = json!({"tabId": host_tab_id, "session": chooser.session, "input": chooser.input, "paths": paths});
+        self.give_files("chooseFiles", answer);
+    }
+
+    /// Nobody waits for this call: a page that shows a dialog for its new files answers only after the dialog.
+    fn give_files(&self, method: &'static str, params: Value) {
+        let me = self.me.clone();
+        self.rt.spawn(async move {
+            let Some(app) = me.upgrade() else { return };
+            if let Err(error) = app.host_call(method, params).await {
+                app.shell.log(method, &error.message);
+            }
+        });
+    }
+
+    /// Keeps a file that the person of the view sent for the page. The answer is the word for it in
+    /// [`Self::remote_view_files`] and [`Self::remote_view_drop`].
+    pub async fn remote_view_keep_file(&self, view_id: u64, name: String, bytes: Vec<u8>) -> AppResult<String> {
+        let ended = || AppError::new("The view ended.");
+        let (tab_id, _) = self.remote.target(view_id).filter(|_| self.remote.takes_files(view_id)).ok_or_else(ended)?;
+        let (files, kept_for) = (self.sent_files.clone(), tab_id.clone());
+        let kept = self.rt.spawn_blocking(move || files.keep(&kept_for, &name, &bytes)).await;
+        if lock(&self.state).tab(&tab_id).is_none() {
+            self.sent_files.forget(&tab_id);
+            return Err(ended());
+        }
+        kept.map_err(|error| AppError::new(error.to_string()))?.map_err(|error| AppError::new(error.to_string()))
+    }
+
+    /// The person of the view answered the file window `chooser_id`; without files they chose none.
+    pub fn remote_view_files(&self, view_id: u64, chooser_id: &str, files: &[String]) {
+        let Some((tab_id, host_tab_id)) = self.remote.target(view_id) else { return };
+        let Some(chooser) = self.remote.take_chooser(view_id, chooser_id) else { return };
+        self.note_person_input(&tab_id);
+        self.answer_chooser(&host_tab_id, chooser, &self.sent_files.paths(&tab_id, files).unwrap_or_default());
+    }
+
+    /// The person of the view dropped files at `fraction` of the frame that they saw: the page gets a real drag of them.
+    pub fn remote_view_drop(&self, view_id: u64, fraction: (f64, f64), frame: (u32, u32), files: &[String]) {
+        let Some((tab_id, host_tab_id)) = self.remote.target(view_id) else { return };
+        let Some(paths) = self.sent_files.paths(&tab_id, files).filter(|paths| !paths.is_empty()) else { return };
+        self.note_person_input(&tab_id);
+        let (x, y) = (fraction.0 * f64::from(frame.0), fraction.1 * f64::from(frame.1));
+        self.give_files("dropFiles", json!({"tabId": host_tab_id, "x": x, "y": y, "paths": paths}));
     }
 
     /// `copyViewSelection`: the selected text of the page, `None` when it is longer than `max`.

@@ -343,13 +343,10 @@ CodeBot unloads a session that has no turn, keeps its identity, and resumes it a
 
 - Claude closes the `claude` process of an idle thread, and each ACP client closes an idle session
   (`IdleThreadPool` in `src/backend/idle-thread-pool.ts`). The client opens it again from the session.
-  Claude closes the process 1 minute after a turn ends (`CLAUDE_THREAD_IDLE_RELEASE_MS`), to free
-  memory sooner. It keeps 5 minutes (`CLAUDE_OWN_TURN_RELEASE_MS`) for a thread that has had no turn
-  yet, and for a process that can start a turn of its own: it ran background work, took a steer, or
-  ran such a turn (`takesOwnTurns`). Claude's own turn can stay silent for longer than 1 minute
-  before its first text. A process with running background work or a running turn has no idle
-  timer. When another Claude thread goes idle, the idle limit (1) still closes the older idle
-  thread at once. `bun scripts/claude-idle-release-e2e.ts` checks these times with a fake clock.
+  Claude closes the process after 15 minutes with no turn and no output (`IdleRelease` in
+  `crates/claude/src/agent/idle_release.rs`). A process with running background work or a running
+  turn has no idle timer, and the number of idle threads has no limit.
+  `crates/claude/tests/idle_release.rs` checks this.
   An Antigravity turn that ends while one of its tool calls still runs, such as a daemon command, holds
   the session's process (`AcpThread.workHold`, #9551). No idle release closes it, and the provider
   process stays, until the session does not change for 30 minutes, or for 4 hours at most. When memory
@@ -1110,8 +1107,8 @@ does not keep the CLI's client secret. An expired token, an API key sign-in, or 
 reading. Only a new CLI session refreshes the token, so an idle sign-in loses it after an hour. The
 driver sets `usageLeavesSession`: an account after the first and the own sign-in keep their last
 reading when a read gives none, so the account stays in the usage popover. A sign-out, a sign-in or a
-key change clears it (`#forgetUsage`). `CODEBOT_DEV_ANTIGRAVITY_CODE_ASSIST_URL` points the read at a loopback test server
-(`scripts/antigravity-usage-e2e.ts`); any other URL is ignored, because the token goes to it.
+key change clears it (`#forgetUsage`). In a debug build, `CODEBOT_DEV_ANTIGRAVITY_CODE_ASSIST_URL` points the read at a
+loopback test server (`scripts/antigravity-usage-e2e.ts`); any other URL is ignored, because the token goes to it.
 Google can give a model a group of its own, such as Gemini 4
 Argon, so a read for a model takes the group whose "Models within this group" list names it (#3055),
 and a model that no group names has no reading. Google lists no models for the Argon group (its
@@ -1768,6 +1765,15 @@ Because an instance is an account, agents choose it with `providerAccountId`, th
 work between all instances with room, the model lists and usage are per instance, and a project can
 leave out one instance.
 
+### Use this account
+
+`app:use-provider-account` (`providers/account_use.rs`) moves every agent of a provider on the computer to one
+account. With a pool, the account becomes the first of the pool order. The choice and the agents that still wait are
+saved as `uses` in the accounts file, so a restart keeps them. An agent waits while it has a turn, a task or
+background work, because a new account starts a new session. `accountUse` in the provider status gives the account
+in use, the waiting agents and why an account cannot be taken. Joined computers use the capability
+`provider-account-use-v1`.
+
 ### Backup models and failover
 
 An agent keeps an ordered list of backup models (`AgentBackupModels`, at most 8) in `agent_json`.
@@ -1908,6 +1914,24 @@ keep their frozen shapes.
 | Older app on the same computer | Does not delete or change an account file with more than 10 accounts: its store reads the `accounts` list without a limit, and opens the file read-only if a pool leaves out more than 10 accounts. But its preload decoder refuses an agent status with more than 10 accounts of one provider ("Invalid agent status response."), so that app cannot show agent status until it is updated again. |
 
 Run `bun run test:provider-many-accounts` to check the limits through the Team API and the account store.
+
+### Accounts that you pay for by use, and the account pool
+
+An own sign-in can be one that costs money for each request: Codex with an OpenAI key, Claude Code with a key, a
+key helper or a cloud provider in its settings, Gemini or Grok with a key. `drivers::pays_per_use` reads it from
+the answer to `account/read` (`paysPerUse`, or the account type of Codex). No agent spends money without a
+question, so such an account is not in the pool until the person adds it in the provider settings, where a dialog
+says that each request costs money.
+
+- `accountPool.payPerUse` names these accounts. `accountPool.leftOut` has them too until the person adds them.
+- The account file keeps the added ones as `paidIn`. In a file from before this rule, such an account counts as
+  added only when the saved order is not the automatic one.
+- A new order or another change of the pool does not add one. Only a change that takes this one account from
+  `leftOut` does.
+- An agent whose account is not in the pool goes to the first account of the pool, also when that one is used up
+  or needs a sign-in. The agent waits there, or says what is wrong.
+
+The saved Claude API key account is never in the pool. An agent uses it only when it is the agent's account.
 
 ### Account code sign-in
 

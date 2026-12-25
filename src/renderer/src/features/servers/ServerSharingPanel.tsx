@@ -9,6 +9,7 @@ import {
   type HostBorrowSettings,
   type HostBorrowStatus,
   isAgentProvider,
+  type McpSignInRelayPage,
   PERSON_POOL_RULE_DEFAULT,
 } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
@@ -32,15 +33,27 @@ import {
   SelectValue,
   SettingsSection,
   Switch,
+  Text,
 } from "@codebot/ui";
+import { ProviderCodeLoginDialog } from "@codebot/ui/components/ProviderCodeLoginDialog";
 import { useText } from "@codebot/ui/text";
-import { createEffect, createSignal, For, onSettled, Show, untrack } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js";
 
 export type ServerSharingCalls = CodeBotDesktopApi["hostBorrow"];
 export type ServerSharingSignIn = Pick<
   CodeBotDesktopApi["providerAdmin"],
-  "startOwnAccountRelaySignIn" | "relaySignInStatus" | "openRelaySignIn" | "cancelRelaySignIn"
+  "startOwnAccountRelaySignIn" | "relaySignInStatus" | "openRelaySignIn" | "pasteRelaySignIn" | "cancelRelaySignIn"
 >;
+export interface ServerSharingOptions {
+  calls: ServerSharingCalls;
+  signIn: ServerSharingSignIn;
+}
+
+interface OwnAccountSignIn {
+  provider: AgentProviderId;
+  serverId: string;
+  page: McpSignInRelayPage | null;
+}
 
 const MODES: HostBorrowMode[] = ["always", "idle", "never"];
 const MODE_LABEL = {
@@ -70,21 +83,26 @@ function hourLabel(hour: number): string {
 
 export function ServerSharingPanel(props: {
   serverId: string;
+  serverName: string;
   admin: boolean;
   disabled: boolean;
   menuMount: HTMLElement | undefined;
   run: (key: string, action: () => Promise<void>) => Promise<boolean>;
-  calls?: ServerSharingCalls;
-  signIn?: ServerSharingSignIn;
+  options?: ServerSharingOptions | undefined;
 }) {
   const { t, errorMessage } = useText();
-  const calls = (): ServerSharingCalls => props.calls ?? window.codebot.hostBorrow;
-  const signIn = (): ServerSharingSignIn => props.signIn ?? window.codebot.providerAdmin;
+  const calls = (): ServerSharingCalls => props.options?.calls ?? window.codebot.hostBorrow;
+  const signIn = (): ServerSharingSignIn => props.options?.signIn ?? window.codebot.providerAdmin;
   const [overview, setOverview] = createSignal<HostBorrowOverview | null>(null);
   const [status, setStatus] = createSignal<HostBorrowStatus | null>(null);
   const [loadError, setLoadError] = createSignal<string | null>(null);
-  const [signingIn, setSigningIn] = createSignal<AgentProviderId | null>(null);
+  const [signingIn, setSigningIn] = createSignal<OwnAccountSignIn | null>(null);
   const [signInError, setSignInError] = createSignal<string | null>(null);
+
+  const noMembersText = (): AppTextKey => {
+    if (overview()) return "server.sharing.noMembers";
+    return loadError() ? "server.members.loadFailed" : "common.loading";
+  };
 
   function load(serverId: string, admin: boolean): void {
     const request = admin ? untrack(calls).getOverview(serverId) : untrack(calls).getStatus(serverId);
@@ -162,34 +180,51 @@ export function ServerSharingPanel(props: {
     });
   }
 
-  async function followSignIn(provider: AgentProviderId, serverId: string): Promise<void> {
-    let opened = false;
-    for (;;) {
+  let attempt = 0;
+  onCleanup(() => {
+    attempt += 1;
+  });
+
+  function stopSignIn(provider: AgentProviderId, serverId: string): void {
+    void signIn()
+      .cancelRelaySignIn(provider, serverId)
+      .catch(() => undefined);
+  }
+
+  async function followSignIn(provider: AgentProviderId, serverId: string, own: number): Promise<string | null> {
+    await signIn().startOwnAccountRelaySignIn(provider, serverId);
+    if (own !== attempt) stopSignIn(provider, serverId);
+    while (own === attempt) {
       const progress = await signIn().relaySignInStatus(provider, serverId);
-      if (progress.result) {
-        setSignInError(progress.result.error);
-        return;
-      }
-      if (progress.page && !opened) {
-        opened = true;
-        await signIn().openRelaySignIn(provider, serverId);
-      }
+      if (progress.result) return progress.result.error;
+      if (own === attempt) setSigningIn({ provider, serverId, page: progress.page });
       await new Promise((resolve) => window.setTimeout(resolve, 1_000));
     }
+    return null;
   }
 
   function startSignIn(provider: AgentProviderId): void {
     const serverId = props.serverId;
+    attempt += 1;
+    const own = attempt;
     setSignInError(null);
-    setSigningIn(provider);
-    void signIn()
-      .startOwnAccountRelaySignIn(provider, serverId)
-      .then(() => followSignIn(provider, serverId))
-      .catch((error: unknown) => setSignInError(errorMessage(error, t("server.sharing.signInFailed"))))
-      .finally(() => {
+    setSigningIn({ provider, serverId, page: null });
+    void followSignIn(provider, serverId, own)
+      .catch((error: unknown) => errorMessage(error, t("server.sharing.signInFailed")))
+      .then((error) => {
+        if (own !== attempt) return;
+        setSignInError(error);
         setSigningIn(null);
         load(serverId, false);
       });
+  }
+
+  function cancelSignIn(): void {
+    const current = signingIn();
+    if (!current) return;
+    attempt += 1;
+    setSigningIn(null);
+    stopSignIn(current.provider, current.serverId);
   }
 
   const memberLine = (member: HostBorrowMember) => {
@@ -366,7 +401,7 @@ export function ServerSharingPanel(props: {
               fallback={
                 <Item>
                   <ItemContent>
-                    <ItemDescription>{t("server.sharing.noMembers")}</ItemDescription>
+                    <ItemDescription>{t(noMembersText())}</ItemDescription>
                   </ItemContent>
                 </Item>
               }
@@ -378,11 +413,14 @@ export function ServerSharingPanel(props: {
                     <ItemDescription>{memberLine(member)}</ItemDescription>
                   </ItemContent>
                   <ItemActions>
+                    <Text as="span" variant="caption" tone="muted" id={`server-sharing-fallback-${member.memberId}`}>
+                      {t("server.sharing.fallback", { name: member.name })}
+                    </Text>
                     <Switch
                       checked={member.fallback}
                       disabled={props.disabled}
                       onChange={(allowed) => setFallback(member, allowed)}
-                      aria-label={t("server.sharing.fallback", { name: member.name })}
+                      aria-labelledby={`server-sharing-fallback-${member.memberId}`}
                     />
                   </ItemActions>
                 </Item>
@@ -413,17 +451,33 @@ export function ServerSharingPanel(props: {
           <ItemGroup class="settings-modal-card">
             <Item>
               <ItemContent>
-                <ItemTitle>{t(MODE_LABEL[status()?.mode ?? "always"])}</ItemTitle>
-                <ItemDescription>{loadError() ?? t(REASON_TEXT[status()?.reason ?? "allowed"])}</ItemDescription>
-              </ItemContent>
-            </Item>
-            <Item>
-              <ItemContent>
+                <ItemTitle>{t("server.sharing.mode")}</ItemTitle>
                 <ItemDescription>
-                  {t(status()?.fallback ? "server.sharing.fallbackOn" : "server.sharing.fallbackOff")}
+                  {loadError() ??
+                    (status() ? t(REASON_TEXT[status()?.reason ?? "allowed"]) : t("server.sharing.modeDescription"))}
                 </ItemDescription>
               </ItemContent>
+              <Show when={status()}>
+                {(current) => (
+                  <ItemActions>
+                    <Text as="span" class="server-settings-readonly-value" variant="body">
+                      {t(MODE_LABEL[current().mode])}
+                    </Text>
+                  </ItemActions>
+                )}
+              </Show>
             </Item>
+            <Show when={status()}>
+              {(current) => (
+                <Item>
+                  <ItemContent>
+                    <ItemDescription>
+                      {t(current().fallback ? "server.sharing.fallbackOn" : "server.sharing.fallbackOff")}
+                    </ItemDescription>
+                  </ItemContent>
+                </Item>
+              )}
+            </Show>
           </ItemGroup>
         </SettingsSection>
         <SettingsSection title={t("server.sharing.myAccountsTitle")}>
@@ -435,7 +489,7 @@ export function ServerSharingPanel(props: {
                     <ItemContent>
                       <ItemTitle>{providerName(provider)}</ItemTitle>
                       <ItemDescription>
-                        {signingIn() === provider
+                        {signingIn()?.provider === provider
                           ? t("server.sharing.signingIn")
                           : t("server.sharing.accountCount", { count: ownAccounts(provider).length })}
                       </ItemDescription>
@@ -511,6 +565,21 @@ export function ServerSharingPanel(props: {
             </Show>
           </ItemGroup>
         </SettingsSection>
+        <Show when={signingIn()}>
+          {(current) => (
+            <ProviderCodeLoginDialog
+              open={true}
+              providerName={providerName(current().provider)}
+              state={{ phase: "relay", hostName: props.serverName, page: current().page }}
+              onOpenVerificationUrl={() => undefined}
+              onOpenRelayPage={() => signIn().openRelaySignIn(current().provider, current().serverId)}
+              onPasteRelayAddress={(address) =>
+                signIn().pasteRelaySignIn({ provider: current().provider, address }, current().serverId)
+              }
+              onCancel={cancelSignIn}
+            />
+          )}
+        </Show>
       </Show>
     </>
   );

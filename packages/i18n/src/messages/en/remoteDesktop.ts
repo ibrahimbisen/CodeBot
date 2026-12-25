@@ -15,10 +15,9 @@ export const messages = defineMessages("remoteDesktop", {
   "remoteDesktop.fullscreen.exit": "Exit full screen",
   "remoteDesktop.fullscreen.hint": "Move the mouse to the top to exit, or press {shortcut}.",
   "remoteDesktop.disconnect": "Disconnect",
-  "remoteDesktop.viewerTitle": "Sunshine remote desktop",
-  "remoteDesktop.viewerLoadFailed": "The Moonlight viewer could not load.",
-  "remoteDesktop.streamNotReady":
-    "The server did not start the stream. Sunshine may have stopped on the server. Try again.",
+  "remoteDesktop.viewerTitle": "Remote desktop",
+  "remoteDesktop.viewerLoadFailed": "The remote desktop viewer could not load.",
+  "remoteDesktop.streamNotReady": "The server did not send a picture. Try again.",
   "remoteDesktop.hostOfflineTitle": "Server is offline",
   "remoteDesktop.hostOfflineMessage": "Reconnect to the server before you open its desktop.",
   "remoteDesktop.openFailed": "Could not open the desktop",
@@ -34,6 +33,8 @@ export const messages = defineMessages("remoteDesktop", {
   "remoteDesktop.reconnectingMessage": "CodeBot connects again when {name} is back.",
   "remoteDesktop.reconnectFailed": "{name} did not come back within 2 minutes.",
   "remoteDesktop.declined": "{name} declined remote control.",
+  "remoteDesktop.notAllowed":
+    "The owner of {name} does not let your role control it. An owner can change this in Server Settings > Remote desktop.",
   "remoteDesktop.lockedTitle": "The screen on {name} is locked",
   "remoteDesktop.lockedMessage": "The screen shows again when someone unlocks it. CodeBot does not unlock it.",
   "remoteDesktop.notSharingTitle": "{name} is not sharing its screen",
@@ -41,7 +42,7 @@ export const messages = defineMessages("remoteDesktop", {
     "The server blocks CodeBot from recording its screen. On that server, open System Settings → Privacy & Security → Screen Recording, turn on CodeBot, then try again here.",
   "remoteDesktop.setup.check.screenRecording": "Screen Recording",
   "remoteDesktop.setup.check.accessibility": "Accessibility",
-  "remoteDesktop.setup.check.service": "Sunshine service",
+  "remoteDesktop.setup.check.service": "Remote desktop service",
   "remoteDesktop.setup.check.displays": "Display availability",
   "remoteDesktop.setup.check.guiSession": "macOS user session",
   "remoteDesktop.setup.state.notChecked": "Not checked",
@@ -64,15 +65,17 @@ export const messages = defineMessages("remoteDesktop", {
   "remoteDesktop.setup.checkAgain": "Check again",
   "remoteDesktop.setup.grantAccess": "Grant {name} access",
   "remoteDesktop.setup.grant": "Grant",
-  "remoteDesktop.setup.grantHelp":
-    "Keep the Sunshine account logged in on the Mac. In that account, grant access in System Settings → Privacy & Security. Grant opens a helper window. Drag Sunshine.app into the permission list.",
+  "remoteDesktop.setup.grantHelpLocal":
+    "Grant opens the list in System Settings → Privacy & Security. Turn on CodeBot there. If CodeBot is not in the list, add it with the + button. macOS can ask you to open CodeBot again. Keep this Mac logged in.",
+  "remoteDesktop.setup.grantHelpRemote":
+    "To grant access, go to that Mac: open System Settings → Privacy & Security, and turn on CodeBot in the lists Screen Recording and Accessibility. Keep that Mac logged in.",
   "remoteDesktop.setup.restartRequired":
-    "Sunshine needs a restart. End active remote desktop sessions, then check again. Active sessions will not be restarted.",
-  "remoteDesktop.setup.showInFinder": "Show Sunshine in Finder",
+    "The remote desktop service needs a restart. End active remote desktop sessions, then check again. Active sessions will not be restarted.",
+  "remoteDesktop.setup.showInFinder": "Show CodeBot in Finder",
   "remoteDesktop.setup.liveTest": "Live connection test",
   "remoteDesktop.setup.liveTestLocal": "Test the picture, mouse, and keyboard on this Mac.",
   "remoteDesktop.setup.liveTestRemote":
-    "The test opens a temporary panel on the server. Other remote sessions must end first. Input stays inside the panel.",
+    "Test the picture, mouse, and keyboard of that computer. Other remote sessions must end first.",
   "remoteDesktop.setup.testSummary": "Video: {video} · Picture: {picture} · Mouse: {mouse} · Keyboard: {keyboard}",
   "remoteDesktop.setup.received": "received",
   "remoteDesktop.setup.notReceived": "not received",
@@ -84,11 +87,12 @@ export const messages = defineMessages("remoteDesktop", {
   "remoteDesktop.setup.testRemote": "Test remote desktop",
   "remoteDesktop.setup.videoFailed": "The test video connection failed.",
   "remoteDesktop.setup.inputInstructions":
-    "Click the target in the test panel, then type {code}. Mouse: {mouse}. Keyboard: {keyboard}.",
-  "remoteDesktop.setup.videoOnly": "Video test only. Mouse and keyboard testing needs the updated Sunshine runtime.",
+    "Click in the picture, then type {code}. Mouse: {mouse}. Keyboard: {keyboard}.",
+  "remoteDesktop.setup.videoOnly":
+    "Picture test only. To test the mouse and the keyboard, all the checks above must be good.",
   "remoteDesktop.setup.pictureConfirmed": "Picture confirmed",
   "remoteDesktop.setup.seeDesktop": "I can see my desktop",
-  "remoteDesktop.setup.seeTestPanel": "I can see the test panel",
+  "remoteDesktop.setup.seeOtherDesktop": "I can see that desktop",
   "remoteDesktop.setup.finishTest": "Finish test",
   "remoteDesktop.host.questionTitle": "{name} wants to control this computer",
   "remoteDesktop.host.questionDetail":
@@ -186,6 +190,7 @@ export const messages = defineMessages("remoteDesktop", {
   "remoteDesktop.computers.block.offline": "The computer is offline.",
   "remoteDesktop.computers.block.signIn": "Sign in to this computer again.",
   "remoteDesktop.computers.block.update": "Update CodeBot on both computers.",
+  "remoteDesktop.computers.block.notOffered": "This computer does not offer remote desktop.",
   "remoteDesktop.computers.block.notReady": "Remote desktop is not set up there yet.",
   "remoteDesktop.computers.off.title": "Remote desktop is off",
   "remoteDesktop.computers.off.description":

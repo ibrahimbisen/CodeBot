@@ -6,7 +6,10 @@ export const messages = defineMessages("server", {
   "server.connection.connecting": "Connecting to {name}",
   "server.connection.reconnecting": "Reconnecting to {name}",
   "server.connection.blocked": "{name} needs your attention",
-  "server.connection.nextRetry": "Next attempt in {seconds} seconds.",
+  "server.connection.nextRetry": {
+    one: "Next attempt in {count} second.",
+    other: "Next attempt in {count} seconds.",
+  },
   "server.connection.loadingHint": "You can select another server while this one loads.",
   "server.connection.cachedHint": "Loaded content and drafts are kept. Server actions will resume after reconnection.",
   "server.connection.computerOffline":
@@ -30,7 +33,7 @@ export const messages = defineMessages("server", {
 
   "server.status.steps": "Connection steps",
   "server.status.updateCause": "{name} restarts to install CodeBot {version}.",
-  "server.status.updateCauseNoVersion": "{name} restarts to install an CodeBot update.",
+  "server.status.updateCauseNoVersion": "{name} restarts to install a CodeBot update.",
   "server.status.connectCause": "This app connects to {name}.",
   "server.status.connectionCause": "This app lost its connection to {name}. It connects again automatically.",
   "server.status.stepUpdate": "Install the update",
@@ -90,7 +93,7 @@ export const messages = defineMessages("server", {
   "server.install.description":
     "Run this command on a Linux computer or VPS that you own. It installs CodeBot and adds the server to this account.",
   "server.install.requirements":
-    "Works on Ubuntu or Debian with systemd, on an x86-64 processor. A Mac, a Windows computer or an ARM computer cannot be added this way yet.",
+    "Works on Ubuntu or Debian with systemd, on an x86-64 processor. A Mac, a Windows computer or an ARM computer cannot be added this way yet. The server runs the last version of CodeBot for Linux servers and gets no newer versions for now.",
   "server.install.making": "Making a command for this account…",
   "server.install.failed":
     "CodeBot could not make a command. Make sure that you are signed in to your CodeBot account (Settings > Profile), then try again.",
@@ -145,6 +148,12 @@ export const messages = defineMessages("server", {
   "server.menu.layoutMenu": "Server menu",
   "server.rail.moved": "Moved server to position {position} of {total}.",
   "server.rail.label": "Servers",
+  "server.rail.newAnswers": { one: "{count} new answer", other: "{count} new answers" },
+  "server.rail.needsYou": { one: "{count} needs you", other: "{count} need you" },
+  "server.rail.agentsWork": "agents work",
+  "server.rail.waitsForAnswer": "Waits for your answer",
+  "server.rail.newAnswer": "New answer",
+  "server.rail.more": "+{count} more",
   "server.rail.addRemote": "Add remote server",
   "server.rail.add": "Add a server",
   "server.rail.buttonLabel": "{name} server",
@@ -165,6 +174,17 @@ export const messages = defineMessages("server", {
   "server.rail.hiddenServers": "Hidden servers",
   "server.rail.hideFailed": "Could not hide {name}",
   "server.rail.showFailed": "Could not show {name}",
+  "server.listProblem.damagedTitle": "Your server list was damaged",
+  "server.listProblem.goneTitle": "Your server list was gone",
+  "server.listProblem.unreadableTitle": "CodeBot cannot read your server list",
+  "server.listProblem.restored": "CodeBot uses the last good copy of the list. If a server is missing, join it again.",
+  "server.listProblem.lost":
+    "There is no good copy of the list. The servers of your account come back when you are signed in. Join other servers again.",
+  "server.listProblem.kept": "The damaged file is kept: {file}",
+  "server.listProblem.newer":
+    "A newer version of CodeBot wrote the list. Update CodeBot to see your servers. The file does not change.",
+  "server.listProblem.unreadable":
+    "Your servers do not show until CodeBot can read this file: {file}. Restart CodeBot to try again. The file does not change.",
   "server.select.failedTitle": "Could not select the server",
   "server.select.failedDescription": "Could not switch servers. Try again.",
   "server.select.openNotificationFailed": "Could not switch to that computer. Open it from the server list.",
@@ -348,6 +368,7 @@ export const messages = defineMessages("server", {
   "server.settings.machinePickManual": "Manual only",
   "server.settings.machinePickLoad": "Now: CPU {cpu}% used, memory {memory}% used.",
   "server.settings.machinePickLoadGpu": "Now: CPU {cpu}% used, memory {memory}% used, GPU {gpu}% used.",
+  "server.settings.machinePickReading": "Reading the load of this computer…",
   "server.settings.machinePickNoLoad":
     "This computer does not send its load to you. Auto uses it only when no other computer sends its load.",
   "server.settings.connectionTitle": "Connection",
@@ -514,6 +535,7 @@ export const messages = defineMessages("server", {
   "server.members.limitCount": { other: "{count} of {limit} members" },
   "server.members.search": "Search members",
   "server.members.noMatch": "No members match this search.",
+  "server.members.loadFailed": "The members could not load.",
   "server.members.inactiveTitle": "Inactive members",
   "server.members.inactiveDescription": "Remove an inactive member before inviting them again.",
   "server.members.actionsFor": "Actions for {name}",
@@ -631,6 +653,7 @@ export const messages = defineMessages("server", {
   "server.desktop.clientUpdateRequired": "Client update required",
   "server.desktop.hostUpdateRequired": "Host update required",
   "server.desktop.connectionUnavailable": "Connection unavailable",
+  "server.desktop.notOffered": "Not available",
   "server.desktop.hostOffline": "Host is offline",
   "server.desktop.hostOfflineDescription": "Reconnect to the host before you open its desktop.",
   "server.desktop.hostUpdateDescription": "Update CodeBot on the host to use remote control.",
@@ -641,7 +664,8 @@ export const messages = defineMessages("server", {
   "server.desktop.serviceNotReadyDescription":
     "Start Remote Control to check the host components and permissions. The host will report any setup error.",
   "server.desktop.remoteControl": "Remote control",
-  "server.desktop.startHint": "Start Remote Control from the monitor button in the server header.",
+  "server.desktop.startHint":
+    "To control it, use the monitor button at the top of a chat of this server, or open My computers.",
   "server.desktop.accessLabel": "Who can control this computer",
   "server.desktop.accessDescription": "The members who can open the desktop of this computer from another device.",
   "server.desktop.accessOwner": "Only the owner",
@@ -649,7 +673,7 @@ export const messages = defineMessages("server", {
   "server.desktop.accessMembers": "All members",
   "server.desktop.askLabel": "Ask on this computer",
   "server.desktop.askDescription":
-    "Each session waits until a person at this computer allows it. With no answer in 30 seconds, CodeBot refuses it.",
+    "A session of another person waits until somebody at this computer allows it. With no answer in 30 seconds, CodeBot refuses it. The owner is not asked.",
   "server.desktop.activeTitle": "Active remote desktop sessions: {active}",
   "server.desktop.activeDescription": "Ends each session now. Members can ask again.",
   "server.desktop.stopAll": "Stop all remote control",

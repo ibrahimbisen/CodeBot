@@ -67,3 +67,6 @@ export const MultipleCards: Story = {};
 export const Loading: Story = { args: { suspended: true } };
 export const FailedCapture: Story = { args: { tabs: [tabs[1]] } };
 export const Empty: Story = { args: { tabs: [] } };
+export const Refused: Story = {
+  args: { tabs: [], refusal: "You can open a browser tab only for an agent that you made." },
+};

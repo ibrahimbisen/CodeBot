@@ -7,7 +7,8 @@ import {
   taskSections,
   taskTone,
 } from "@codebot/team-client/agent-tasks";
-import { ArrowUp, Button, LoaderCircle, Mic, X } from "@codebot/ui";
+import { ArrowUp, Button, escapeBelongsToLayer, LoaderCircle, Mic, X } from "@codebot/ui";
+import { LoadFailed } from "@codebot/ui/components/LoadFailed";
 import { PanelResizer } from "@codebot/ui/components/PanelResizer";
 import type { AgentProfile } from "@codebot/ui/data";
 import { AgentAvatar } from "@codebot/ui/features/agents/AgentAvatar";
@@ -60,8 +61,11 @@ interface TasksPageProps {
   onBack?: (() => void) | undefined;
   frame?: PageHeaderFrame | undefined;
   agents: AgentProfile[];
+  startAgents: AgentProfile[];
   tasks: readonly AgentTask[];
   loaded?: boolean | undefined;
+  loadError?: string | null | undefined;
+  onRetryLoad?: (() => void) | undefined;
   agentId: string;
   onAgentChange: (agentId: string) => void;
   draft: string;
@@ -168,7 +172,7 @@ function TasksComposer(props: TasksPageProps) {
         <div class="composer-toolbar">
           <div class="tasks-page-composer-agent">
             <AgentSearchSelect
-              agents={props.agents}
+              agents={props.startAgents}
               agentId={props.agentId}
               label={t("conversation.tasks.page.agent", {
                 name: agentOf(props.agents, props.agentId)?.name ?? props.agentId,
@@ -232,7 +236,7 @@ function TaskTookLine(props: TasksPageProps & { took: TasksTook }) {
         }
       >
         <AgentSearchSelect
-          agents={props.agents}
+          agents={props.startAgents}
           agentId={props.took.task.agentId}
           label={t("conversation.tasks.page.reassign", {
             title: props.took.task.title,
@@ -434,8 +438,8 @@ function TasksSidePanel(props: {
         onSettled(() => {
           const closeOnEscape = (event: KeyboardEvent) => {
             if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+            if (escapeBelongsToLayer(event)) return;
             const target = event.target instanceof Element ? event.target : null;
-            if (target?.closest("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) return;
             if (
               target &&
               !target.closest(".tasks-page") &&
@@ -518,11 +522,22 @@ export function TasksPage(props: TasksPageProps) {
           <Show when={empty()}>
             <TasksEmptyPitch />
           </Show>
-          <TasksComposer {...props} />
+          <Show when={props.startAgents.length > 0}>
+            <TasksComposer {...props} />
+          </Show>
           <div class="tasks-page-took-slot" aria-live="polite">
             <Show when={props.took}>{(took) => <TaskTookLine {...props} took={took()} />}</Show>
           </div>
           <TasksList {...props} />
+          <Show when={props.loadError}>
+            {(message) => (
+              <LoadFailed
+                title={t("conversation.tasks.error.loadTitle")}
+                description={message()}
+                onRetry={props.onRetryLoad}
+              />
+            )}
+          </Show>
           <Show when={empty()}>
             <TasksEmptyBoard agents={props.agents} />
           </Show>

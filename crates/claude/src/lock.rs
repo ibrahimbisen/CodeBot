@@ -459,6 +459,7 @@ mod tests {
         assert_eq!(v["failIfUnavailable"], json!(true));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_private_temporary_folder_replaces_the_shared_ones() {
         let facts = Facts { platform: Platform::Darwin, env: &[], home: "/Users/ann" };
@@ -482,6 +483,17 @@ mod tests {
         assert_eq!(strict_hidden_folders(&facts), ["/home", "/mnt", "/media", "/run/media"]);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn normal_hides_the_personal_folders_of_windows() {
+        let facts = Facts { platform: Platform::Windows, env: &[], home: "C:\\Users\\ann" };
+        let hidden = personal_folders(&facts);
+        for name in ["Desktop", "Documents", "Downloads"] {
+            assert!(hidden.contains(&format!("C:\\Users\\ann\\{name}")), "{name}: {hidden:?}");
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn normal_hides_personal_folders_outside_the_allowed_ones() {
         let h = "/Users/ann";

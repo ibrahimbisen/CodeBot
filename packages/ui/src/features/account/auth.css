@@ -81,7 +81,7 @@
 
 .account-login-error {
   margin: 0;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
   line-height: 17px;
   text-align: start;
@@ -220,7 +220,7 @@
   height: 16px;
   overflow: hidden;
   margin: 8px 0 0;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
   line-height: 16px;
   text-align: start;
@@ -292,7 +292,7 @@
 
 .account-login-development-code {
   margin: 0;
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--codebot-text-sm);
   line-height: 16px;
@@ -433,6 +433,7 @@
 
 .setup-route-button {
   width: 100%;
+  height: auto;
   min-height: 96px;
   display: grid;
   grid-template-columns: 48px minmax(0, 1fr) 20px;
@@ -444,6 +445,7 @@
   padding: 15px 17px;
   color: var(--codebot-text-primary);
   text-align: start;
+  white-space: normal;
   transition:
     border-color var(--codebot-duration-hover) ease,
     background-color var(--codebot-duration-hover) ease,
@@ -646,6 +648,7 @@
 }
 
 .provider-picker-list {
+  container: provider-list / inline-size;
   overflow: hidden;
   border: 1px solid var(--codebot-border-strong);
   border-radius: var(--codebot-radius-md);
@@ -678,6 +681,22 @@
   border-top: 1px solid var(--codebot-border);
 }
 
+@container provider-list (width < 380px) {
+  .provider-picker-option-custom {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+
+  .provider-picker-option-custom .provider-picker-actions {
+    padding-block-end: 8px;
+    padding-inline-start: 56px;
+  }
+
+  .provider-picker-option-custom .provider-picker-actions > :first-child {
+    margin-inline-start: 10px;
+  }
+}
+
 .provider-picker-option:hover:not(.provider-picker-option-unavailable),
 .provider-picker-option:focus-within {
   background: var(--codebot-hover);
@@ -707,7 +726,24 @@
   width: 14px;
   height: 14px;
   margin: 0;
-  accent-color: var(--codebot-text-primary);
+  padding: 0;
+  appearance: none;
+  border: 1px solid var(--codebot-text-dim);
+  border-radius: var(--codebot-radius-pill);
+  background: transparent;
+}
+
+.provider-picker-option input:checked {
+  border: 4px solid var(--codebot-surface-light);
+  background: var(--codebot-text-on-light);
+}
+
+.provider-picker-option input:focus-visible {
+  box-shadow: var(--codebot-focus-ring);
+}
+
+.provider-picker-option input:disabled {
+  opacity: 0.44;
 }
 
 .provider-picker-actions {
@@ -725,7 +761,7 @@
 
 .ui-button.provider-picker-connect {
   background: var(--codebot-accent);
-  color: var(--codebot-text-primary);
+  color: var(--codebot-text-on-accent);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -787,26 +823,31 @@
 }
 
 .provider-picker-check-error {
-  overflow: hidden;
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
   font-size: var(--codebot-text-sm);
   line-height: 15px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-.provider-picker-status-message {
+.provider-picker-check-error[title] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.provider-picker-option .provider-picker-email {
   overflow: visible;
+  overflow-wrap: anywhere;
   white-space: normal;
 }
 
 .provider-picker-check-error.provider-picker-used-by {
   grid-column: 1 / -1;
-  overflow: visible;
   margin-top: -6px;
   padding-block: 0 8px;
   padding-inline: 66px 0;
-  white-space: normal;
 }
 
 .provider-picker-option-selected .provider-picker-email {
@@ -852,10 +893,6 @@
   flex: 1 1 auto;
   display: grid;
   gap: 2px;
-}
-
-.provider-picker-account .provider-picker-check-error {
-  white-space: normal;
 }
 
 .provider-picker-account-rename {
@@ -910,25 +947,25 @@
 }
 
 .provider-picker-status-available {
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 .provider-picker-status-sign-in-required,
 .provider-picker-status-outdated,
 .provider-picker-status-update-available {
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 .provider-picker-status-ready {
-  color: var(--codebot-success);
+  color: var(--codebot-success-text);
 }
 
 .provider-picker-status-download-error {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .provider-picker-status-finishing {
-  color: var(--codebot-warning);
+  color: var(--codebot-warning-text);
 }
 
 .provider-picker-status-not-installed,
@@ -1097,7 +1134,7 @@
 
 .initial-setup-error {
   margin: 12px 2px 0;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-md);
   line-height: 1.45;
 }
@@ -1313,7 +1350,7 @@
 
 .account-password-field-error {
   margin: 0;
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
   font-size: var(--codebot-text-sm);
   line-height: 16px;
   text-align: start;

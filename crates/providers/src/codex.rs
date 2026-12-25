@@ -1,11 +1,12 @@
 //! Client for `codex app-server` (JSON-RPC over stdio). Port of `CodexAppServerClient` in
 //! `src/backend/app-server-client.ts`: request/notification/server-request flow, turn
 //! tracking, interrupt stop-watch with abandoned turns, subagent stopping, tool-call
-//! cancellation, crash explanation and restart, and paged history reads.
+//! cancellation, crash explanation and restart, paged history reads, and the end of a turn that
+//! went silent ([`stall`]).
 //!
-//! Left to the app layer (not ported here): the Linux sandbox probe process and the 15/60
-//! minute stall clock. `TurnContext` block injection runs in the TS adapter (`RustCodexClient`),
-//! which reuses the app's `TurnContext` class; history stripping uses [`is_turn_context_block`].
+//! Not ported: the Linux sandbox probe process. The adapter of the app puts the `TurnContext` blocks
+//! in front of a turn (`CodexRuntimeClient` of `codebot-agent-host`); history stripping uses
+//! [`is_turn_context_block`].
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -14,17 +15,23 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::process::{ExitInfo, ProviderProcess, SpawnSpec, codex_environment, forward_then_exit, spawn_provider};
 use crate::rpc::{Incoming, RpcError, RpcPeer};
 
+pub mod stall;
+
 pub const STOP_GRACE: Duration = Duration::from_secs(10);
 pub const ABANDONED_BACKGROUND_HOLD: Duration = Duration::from_secs(10 * 60);
 pub const HISTORY_PAGE_SIZE: u32 = 50;
 const SUBAGENT_OWNER_TOOLS: [&str; 3] = ["spawnAgent", "resumeAgent", "sendInput"];
+/// `error.provider.codexUnresponsive`.
+const UNRESPONSIVE_TEXT: &str = "Codex stopped answering, so CodeBot ended its process.";
+/// `error.agent.codexSandboxUnavailable`.
+const SANDBOX_TEXT: &str = "Workspace only needs the Codex sandbox, which Codex cannot start on this computer, so the agent's commands fail. Choose Ask first or Full access in the agent settings.";
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum ClientError {
@@ -40,6 +47,15 @@ pub enum ClientError {
     TurnActive(String),
     #[error("{0} still finishes a stopped turn. Try again in a moment.")]
     AcpSessionBusy(String),
+    /// `ProviderSettingsConflictError`: the agent changed the session while its settings were set.
+    #[error("{0}")]
+    SettingsConflict(String),
+    /// `ProviderModelNotOfferedError`: the agent does not offer the model.
+    #[error("{0}")]
+    ModelNotOffered(String),
+    /// `ProviderSignInError`: the saved sign-in or key does not work.
+    #[error("{0}")]
+    SignIn(String),
 }
 
 /// What the app layer sees. Same four streams as the TS `ClientEvents`.
@@ -141,6 +157,9 @@ struct State {
     server_ids: HashMap<String, Value>,
     sandbox_warnings: HashMap<String, String>,
     probing: bool,
+    turn_clocks: HashMap<String, stall::TurnClock>,
+    host_requests: HashMap<String, stall::HostRequest>,
+    stall_check: Option<JoinHandle<()>>,
 }
 
 struct Inner {
@@ -193,7 +212,7 @@ pub fn wire_params(method: &str, params: &Value) -> Value {
     };
     match method {
         "thread/start" => Value::Object(stripped()),
-        "thread/resume" => {
+        "thread/resume" | "thread/fork" => {
             let mut map = stripped();
             map.insert("excludeTurns".into(), Value::Bool(true));
             Value::Object(map)
@@ -347,6 +366,7 @@ impl CodexClient {
         state.subagent_parents.clear();
         state.stopped_parents.clear();
         state.server_ids.clear();
+        state.forget_clocks();
     }
 
     /// Ends the CLI and every process it started. No `Exit` event is sent.
@@ -400,13 +420,18 @@ impl CodexClient {
         result
     }
 
-    async fn send_and_wait(&self, peer: &RpcPeer, method: &str, params: &Value, timeout: Duration) -> Result<Value, ClientError> {
+    fn send(&self, peer: &RpcPeer, method: &str, params: &Value) -> Result<(i64, oneshot::Receiver<Result<Value, RpcError>>), ClientError> {
         let (id, receiver) = peer.send_request(method, wire_params(method, params))?;
         if method == "turn/interrupt"
             && let (Some(thread), Some(turn)) = (str_at(params, "threadId"), str_at(params, "turnId"))
         {
             self.note_interrupt(thread, turn, id);
         }
+        Ok((id, receiver))
+    }
+
+    async fn send_and_wait(&self, peer: &RpcPeer, method: &str, params: &Value, timeout: Duration) -> Result<Value, ClientError> {
+        let (id, receiver) = self.send(peer, method, params)?;
         match tokio::time::timeout(timeout, receiver).await {
             Ok(Ok(result)) => result.map_err(ClientError::Rpc),
             Ok(Err(_)) => Err(ClientError::Rpc(RpcError::Closed("closed".into()))),
@@ -439,6 +464,7 @@ impl CodexClient {
     fn take_server_id(&self, id: &str) -> Option<Value> {
         let mut state = self.inner.state.lock().unwrap();
         state.tool_requests.remove(id);
+        state.host_answered(id);
         state.server_ids.remove(id)
     }
 
@@ -708,6 +734,7 @@ impl CodexClient {
             }
             let id = uuid::Uuid::new_v4().to_string();
             state.server_ids.insert(id.clone(), wire_id);
+            state.host_asked(&id, &params);
             let mut cancel = None;
             if method == "item/tool/call"
                 && let (Some(thread), Some(turn)) = (str_at(&params, "threadId"), str_at(&params, "turnId"))
@@ -754,6 +781,7 @@ impl CodexClient {
                     }
                 }
             }
+            self.observe_turn_clock(&mut state, &method, &params);
             self.observe_subagents(&mut state, &method, &params);
             if method == "turn/completed"
                 && let (Some(thread), Some(turn)) = (str_at(&params, "threadId"), params.get("turn").and_then(|turn| str_at(turn, "id")))
@@ -795,7 +823,7 @@ impl CodexClient {
             method: "warning".into(),
             params: json!({
                 "threadId": thread_id, "turnId": turn_id,
-                "message": "The Codex sandbox is not available on this computer.",
+                "message": SANDBOX_TEXT,
             }),
         })
     }
@@ -906,7 +934,7 @@ impl CodexClient {
             let probe = peer.request("config/read", json!({ "includeLayers": false }), client.inner.config.request_timeout).await;
             client.inner.state.lock().unwrap().probing = false;
             if matches!(probe, Err(RpcError::Timeout { .. })) {
-                client.fail(generation, RpcError::Closed("Codex is not responding. It was stopped.".into()));
+                client.fail(generation, RpcError::Closed(UNRESPONSIVE_TEXT.into()));
             }
         });
     }

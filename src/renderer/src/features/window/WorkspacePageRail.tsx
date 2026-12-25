@@ -1,8 +1,9 @@
 import { agentProviderName, isUpdateActivePhase } from "@codebot/contracts/ipc";
 import { AGENT_TASKS_CAPABILITY } from "@codebot/contracts/team-protocol/agent-tasks-v1";
 import { CRM_CAPABILITY } from "@codebot/contracts/team-protocol/crm-v1";
-import { LogIn, Plus } from "@codebot/ui";
-import type { AccountUsageProviderRow } from "@codebot/ui/features/account/account-usage-view";
+import { PROVIDER_ACCOUNTS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-accounts-v1";
+import { LogIn, Plus, toast } from "@codebot/ui";
+import { type AccountUsageProviderRow, accountUsageCardRows } from "@codebot/ui/features/account/account-usage-view";
 import { ServerMenu } from "@codebot/ui/features/servers/ServerMenu";
 import { ServerRail, serverStackRows } from "@codebot/ui/features/servers/ServerRail";
 import { PageRail, type PageRailPage, type RailMenuItem } from "@codebot/ui/features/window/PageRail";
@@ -32,7 +33,10 @@ import { useUpdates } from "../updates/updates-context";
 import { useWhatsNew } from "../updates/whats-new-context";
 import { createComputersUsage } from "../usage/computers-usage";
 import { usePlanLimitRows } from "../usage/plan-limit-rows";
+import { createSwitchAccount } from "../usage/switch-account";
+import { signInUsageRow, withAccountSignIn } from "../usage/usage-account-sign-in";
 import { useUsage } from "../usage/usage-context";
+import { usageMenuSignIns } from "../usage/usage-menu-sign-ins";
 import { useVelmActions } from "../velm/velm-actions";
 import { createWorkflowMediaCredits } from "../workflows/workflow-media-credits";
 import { desktopMediaCredits } from "../workflows/workflows-port";
@@ -58,6 +62,14 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
   };
   const usageRows = usePlanLimitRows();
   const computersUsage = createComputersUsage();
+  // A member who may not see the accounts of a server keeps the rows of the rings.
+  const usageAccounts = () =>
+    serverCanAdminister(activeServer(), PROVIDER_ACCOUNTS_CAPABILITY)
+      ? withAccountSignIn(
+          accountUsageCardRows(usageRows(), agentStatus().providers, text),
+          providers.providerAccounts(),
+        )
+      : undefined;
   const mediaCredits = createWorkflowMediaCredits(
     () => (windowPage.page() === "workflows" ? usage.state.serverId : null),
     desktopMediaCredits,
@@ -78,25 +90,41 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
     if (!server || !activeServerHasProviderSettings(server)) return undefined;
     return (button: HTMLElement) => openServerSettings(server.id, button, "providers");
   };
-  const { agentStatus } = useAgents();
+  const { agentStatus, agentList } = useAgents();
   const velm = useVelmActions();
   const browserTabs = useBrowserTabs();
   const browsersAvailable = () => browserTabs.supportsBrowser(activeServer()) && platform.chatWindow === null;
   const providers = useProviders();
+  const signInFromUsage = (row: AccountUsageProviderRow) =>
+    void signInUsageRow(row, {
+      connectProvider: providers.connectProvider,
+      accounts: providers.providerAccounts(),
+      showHostSignIn: (provider) => {
+        const server = activeServer();
+        if (server) openServerSettings(server.id, null, "providers", provider);
+      },
+    }).catch((error: unknown) =>
+      toast.error(text.errorMessage(error, text.t("provider.account.actionFailed", { name: row.name }))),
+    );
+  const switchAccount = createSwitchAccount(async (input, computerId) => {
+    if (computerId !== undefined) return computersUsage.useAccount(computerId, input);
+    await providers.providerAccounts()?.use?.(input.provider, input.accountId, input.acceptCost);
+    return agentStatus().providers?.find((row) => row.id === input.provider)?.accountUse;
+  });
   const usageMenu = (row: AccountUsageProviderRow): RailMenuItem[] => {
-    const signIns = (agentStatus().providers ?? [])
-      .filter(
-        (provider) =>
-          provider.off !== true &&
-          (provider.state === "sign-in-required" || (row.signInRequired && provider.id === row.provider)),
-      )
-      .map(
-        (provider): RailMenuItem => ({
-          label: text.t("app.rail.signIn", { name: provider.displayName ?? agentProviderName(provider.id) }),
-          icon: LogIn,
-          open: () => void providers.connectProvider(provider.id),
-        }),
-      );
+    const signIns = usageMenuSignIns({
+      row,
+      rows: usageRows(),
+      providers: agentStatus().providers ?? [],
+      agentProviders: agentList().map((agent) => agent.provider),
+      canConnect: (provider) => providers.connection.connectKind(provider) !== null,
+    }).map(
+      (provider): RailMenuItem => ({
+        label: text.t("app.rail.signIn", { name: provider.displayName ?? agentProviderName(provider.id) }),
+        icon: LogIn,
+        open: () => void providers.connection.connect(provider.id),
+      }),
+    );
     const open = openProviders();
     return [...signIns, ...(open ? [{ label: text.t("app.rail.addProvider"), icon: Plus, open }] : [])];
   };
@@ -119,15 +147,17 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
     }
     return page === "pricing" ? null : page;
   };
-  return (
+  const rail = (
     <PageRail
       hidden={props.hidden}
       current={current()}
       pinned={layout.railPinned()}
       onPinChange={layout.setRailPinned}
       usageRows={usageRows()}
+      usageAccounts={usageAccounts()}
       usageMenu={usageMenu}
-      onUsageSignIn={(row) => void providers.connectProvider(row.provider)}
+      onUsageSignIn={signInFromUsage}
+      onUsageUse={switchAccount.choose}
       computersUsage={computersUsage.usage()}
       onUsageCardOpen={computersUsage.opened}
       customAgentUsage={localAgentUsage()}
@@ -201,6 +231,7 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
               stacked={{ view: layout.serverView(), onViewChange: layout.setServerView }}
               servers={serverActions.orderedServers()}
               onSelect={serverActions.select}
+              onOpenChat={serverActions.openServerChat}
               onReorder={serverActions.reorder}
               onAdd={serverActions.add}
               addCreatesServer={serverActions.addCreatesServer()}
@@ -212,12 +243,18 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
       }
       help={
         <RailHelpMenu
-          version={whatsNew.state.version}
+          version={whatsNew.state.current}
           onOpenWhatsNew={whatsNew.reopen}
           onOpenLink={(destination) => void appPort().openExternal(destination)}
           onOpenUrl={appPort().openUrl}
         />
       }
     />
+  );
+  return (
+    <>
+      {rail}
+      {switchAccount.dialog()}
+    </>
   );
 }

@@ -7,6 +7,7 @@
 //!   `agent-session-settings-changed`; a streaming delta goes to `handleStreamingDelta`, every other notification to
 //!   `handleNotification` of the turn route.
 //! - A request: after the earlier events (`afterEarlierEvents`), the tool router handles it ([`RequestHandler`]).
+//! - The abort of a request (`request.signal`): at once, also before its request runs ([`CancelHandler`]).
 //! - One reader thread per client waits for events ([`crate::providers::runtime::ProviderRuntime::wait_client_event`])
 //!   and hands each batch to the agent thread, where the events are handled one after the other. The reader ends when
 //!   the client's stream ends or the host is gone.
@@ -14,8 +15,8 @@
 //! Owner: RT-WIRE3.
 use crate::host::AgentHost;
 use crate::ports::SharedClient;
-use crate::providers::client::ClientWait;
-use codebot_runtime::agent_client::{ClientEvent, Notification, ServerRequest};
+use crate::providers::client::{ClientWait, ReaderEvent};
+use codebot_runtime::agent_client::{ClientEvent, Notification, RequestId, ServerRequest};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
@@ -25,6 +26,8 @@ const WAIT: Duration = Duration::from_millis(500);
 
 /// `#tools.handle(client, request)`: the tool router (AGENT-TOOLS).
 pub type RequestHandler = Arc<dyn Fn(&Arc<AgentHost>, &SharedClient, ServerRequest) + Send + Sync>;
+/// The `abort` listener of a request: its id, and whether the provider stopped waiting (`PROVIDER_STOPPED_WAITING`).
+pub type CancelHandler = Arc<dyn Fn(&Arc<AgentHost>, &SharedClient, &RequestId, bool) + Send + Sync>;
 /// `#slashCommands.handleNotification(client, notification)`: true when the slash commands took the notification.
 pub type NotificationTaker = Arc<dyn Fn(&Arc<AgentHost>, &SharedClient, &Notification) -> bool + Send + Sync>;
 
@@ -32,6 +35,7 @@ pub type NotificationTaker = Arc<dyn Fn(&Arc<AgentHost>, &SharedClient, &Notific
 #[derive(Default)]
 pub struct ClientReaders {
     requests: OnceLock<RequestHandler>,
+    cancellations: OnceLock<CancelHandler>,
     slash_commands: OnceLock<NotificationTaker>,
 }
 
@@ -40,6 +44,13 @@ impl ClientReaders {
     pub fn set_request_handler(&self, handler: RequestHandler) {
         if self.requests.set(handler).is_err() {
             tracing::warn!("The request handler of the client readers was already set.");
+        }
+    }
+
+    /// Sets the abort listener of the tool router.
+    pub fn set_cancel_handler(&self, handler: CancelHandler) {
+        if self.cancellations.set(handler).is_err() {
+            tracing::warn!("The cancel handler of the client readers was already set.");
         }
     }
 
@@ -84,11 +95,18 @@ fn read(host: &Weak<AgentHost>, client: &SharedClient) {
 
 /// Handles every event that is in the client's stream now, in order, on the agent thread.
 fn take_events(host: &Arc<AgentHost>, client: &SharedClient) {
-    loop {
-        let event = lock(client).next_event();
-        let Some(event) = event else { return };
-        handle(host, client, &event);
-        host.providers().client_event(client, &event);
+    while let Some(item) = host.providers().next_reader_event(client) {
+        match item {
+            ReaderEvent::Event(event) => {
+                handle(host, client, &event);
+                host.providers().client_event(client, &event);
+            }
+            ReaderEvent::RequestCancelled { id, provider_stopped_waiting } => {
+                if let Some(cancel) = host.client_readers().cancellations.get().cloned() {
+                    cancel(host, client, &id, provider_stopped_waiting);
+                }
+            }
+        }
     }
 }
 
@@ -125,6 +143,10 @@ fn notify(host: &Arc<AgentHost>, client: &SharedClient, notification: &Notificat
     if let Some(taker) = host.client_readers().slash_commands.get().cloned()
         && taker(host, client, notification)
     {
+        return;
+    }
+    if notification.method == crate::rewind::BACKGROUND_RESULT_METHOD {
+        crate::rewind::take_background_result(host, &notification.params);
         return;
     }
     if notification.method == "codebot/sessionSettings/updated" {

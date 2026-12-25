@@ -552,7 +552,7 @@ function NameExistsHint(props: { name: string }) {
   const text = () => t("import.review.nameExists", { name: props.name });
   return (
     <LabelTooltip content={text()}>
-      <LabelTooltipTrigger as="span" tabindex={0} class="agent-import-name-hint" aria-label={text()}>
+      <LabelTooltipTrigger as="span" role="img" tabindex={0} class="agent-import-name-hint" aria-label={text()}>
         <Info aria-hidden="true" />
       </LabelTooltipTrigger>
     </LabelTooltip>

@@ -215,8 +215,12 @@ fn roots_of(host: &Arc<AgentHost>, agent_id: &str) -> Result<(Value, String, Roo
     let agent = Value::Object(store.existing(agent_id).map_err(|error| error.message)?);
     let shared_root = store.shared_root().display().to_string();
     let workspace = realpath(text(&agent, "workspacePath")).map_err(|error| reason(&error, "realpath"))?;
+    let hides_files = super::limits::of(host, agent_id)?.is_some_and(|limits| limits.hides_files());
     let shared = if host.member_of_agent(agent_id).is_some() {
         workspace.clone()
+    } else if hides_files {
+        // The agent of a locked project has no shared folder, only the files that somebody sent.
+        realpath(&store.shared_root().join("Transfers").display().to_string()).unwrap_or_else(|_| workspace.clone())
     } else {
         realpath(&shared_root).map_err(|error| reason(&error, "realpath"))?
     };
@@ -246,6 +250,9 @@ pub(super) fn open_sources_in(
     let mut sources = Vec::new();
     for path in paths {
         let source = open_source(host, &agent, &shared_root, &roots, path, any_readable)?;
+        if any_readable {
+            super::limits::readable(host, agent_id, &source.path)?;
+        }
         if of_member && has_other_names(&source.file) {
             return Err("The file has more than one name (a hard link). Make a copy of it first.".to_string());
         }
@@ -256,6 +263,29 @@ pub(super) fn open_sources_in(
         return Err("Duplicate attachment paths are not allowed.".to_string());
     }
     Ok(sources)
+}
+
+/// The files that an agent sends to another agent or to a group chat, as the app may open them. The app has no limits,
+/// so an agent of a locked project sends copies of the files that it may read. The files of a member's agent are such
+/// copies already (`member_tools::check`).
+pub(super) async fn sent_files(host: &Arc<AgentHost>, agent_id: &str, paths: Vec<String>) -> Result<Vec<String>, String> {
+    if paths.is_empty() || host.member_of_agent(agent_id).is_some() {
+        return Ok(paths);
+    }
+    let (host, agent_id) = (Arc::clone(host), agent_id.to_string());
+    tokio::task::spawn_blocking(move || {
+        let locked = super::limits::of(&host, &agent_id)?.is_some_and(|limits| limits.hides_files());
+        if !locked && paths.iter().all(|path| Path::new(path).is_absolute()) {
+            return Ok(paths);
+        }
+        let sources = open_sources_in(&host, &agent_id, &paths, true)?;
+        if locked {
+            return super::member_tools::stage(&host, sources);
+        }
+        Ok(sources.into_iter().map(|source| source.path).collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// `#withoutTurnCopies(snapshot, turnId, staged)`: the new attachments and the ones the turn showed already.
@@ -295,6 +325,13 @@ fn id_and_name(attachment: &Value) -> Value {
     json!({ "id": attachment.get("id"), "name": attachment.get("name") })
 }
 
+/// The files of the message `message_id` when the chat has it already.
+fn attached_before(snapshot: &Value, message_id: &str) -> Option<Vec<Value>> {
+    let messages = snapshot.get("messages").and_then(Value::as_array)?;
+    let message = messages.iter().find(|message| text(message, "id") == message_id)?;
+    Some(message.get("attachments").and_then(Value::as_array).cloned().unwrap_or_default())
+}
+
 /// `#attachedResult(...)`.
 async fn attached_result(
     env: &HostEnv,
@@ -328,13 +365,7 @@ pub async fn attach_files(env: &HostEnv, agent_id: &str, params: &Value, paths: 
     let turn_id = text(params, "turnId");
     let message_id = response_attachment_message_id(thread_id, turn_id, text(params, "callId"));
     let public = host.conversation().with(host, |runtime| runtime.public_thread_id(agent_id, thread_id)).map_err(ToolError::Failed)?;
-    let snapshot = env.sender_snapshot(agent_id, &public)?;
-    if let Some(existing) = snapshot
-        .get("messages")
-        .and_then(Value::as_array)
-        .and_then(|messages| messages.iter().find(|message| text(message, "id") == message_id))
-    {
-        let attachments: Vec<Value> = existing.get("attachments").and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(attachments) = attached_before(&env.sender_snapshot(agent_id, &public)?, &message_id) {
         return Ok(attached_result(env, agent_id, Some(&message_id), &attachments, &[], folder).await);
     }
 
@@ -350,13 +381,18 @@ pub async fn attach_files(env: &HostEnv, agent_id: &str, params: &Value, paths: 
         .stage_generated_attachments(sources, Some(agent_id.to_string()), Some(Some(public.clone())), Io::Spawn)
         .await
         .map_err(|error| ToolError::Failed(error.message))?;
-    let (attachments, shown) = without_turn_copies(host, &snapshot, turn_id, staged).await;
+    let current = env.sender_snapshot(agent_id, &public)?;
+    let (attachments, shown) = without_turn_copies(host, &current, turn_id, staged).await;
     let already_shown: Vec<Value> = shown.iter().map(id_and_name).collect();
     if attachments.is_empty() {
         return Ok(attached_result(env, agent_id, None, &[], &already_shown, folder).await);
     }
     let ids: Vec<String> = attachments.iter().map(|attachment| text(attachment, "id").to_string()).collect();
-    let mut changed = snapshot.clone();
+    let mut changed = env.sender_snapshot(agent_id, &public)?;
+    if let Some(attachments) = attached_before(&changed, &message_id) {
+        let _ = host.mailbox().discard_staged_generated_attachments(&ids, Io::Spawn).await;
+        return Ok(attached_result(env, agent_id, Some(&message_id), &attachments, &[], folder).await);
+    }
     let message = json!({
         "id": message_id,
         "turnId": turn_id,
@@ -470,8 +506,9 @@ pub async fn attach_answer_files(
         .stage_generated_attachments(sources, Some(agent_id.to_string()), Some(thread_id), Io::Spawn)
         .await
         .map_err(|error| error.message)?;
+    let current = live(host)?.unwrap_or_else(|| snapshot.clone());
     let attachments = match turn_id.as_deref() {
-        Some(turn) => without_turn_copies(host, &snapshot, turn, staged).await.0,
+        Some(turn) => without_turn_copies(host, &current, turn, staged).await.0,
         None => staged,
     };
     if attachments.is_empty() {

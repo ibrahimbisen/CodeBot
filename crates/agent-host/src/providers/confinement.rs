@@ -5,17 +5,21 @@
 //! each root are read-only. A Strict folder lock also hides the home area and the external volumes from reads.
 //!
 //! Owner: AGENT-PROV.
+use crate::engine_routes::workspace as folders;
+use crate::host::AgentHost;
 use crate::texts::{Param, text, text_with};
 use codebot_claude::container::Policy;
 use codebot_claude::launch::ContainerPlan;
 use codebot_claude::lock::{Facts, Platform, shared_temporary_folders, strict_hidden_folders, temporary_paths};
 use codebot_providers::process::SpawnTarget;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
 /// `ProcessConfinement`: the folders of one agent.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ProcessConfinement {
     pub writable_roots: Vec<String>,
     pub excluded_folders: Vec<String>,
@@ -23,11 +27,30 @@ pub struct ProcessConfinement {
     pub strict: bool,
     pub readable_folders: Vec<String>,
     /// The project's lock container (`container`): the process starts in it with `exec`.
+    #[serde(skip)]
     pub container: Option<ContainerPlan>,
     pub private_temporary_folder: Option<String>,
 }
 
+fn strings(value: Option<&Value>) -> Vec<String> {
+    value.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string).collect()
+}
+
 impl ProcessConfinement {
+    /// The folders of `agent`, without a container: `workspaceWritableRoots`, `workspaceExcludedFolders` and the level
+    /// and read-only folders of its folder lock.
+    pub fn of_agent(host: &AgentHost, agent: &Value, shared_root: &Value) -> Self {
+        let lock = folders::agent_folder_lock(host, agent, shared_root).unwrap_or(Value::Null);
+        ProcessConfinement {
+            writable_roots: strings(Some(&Value::Array(folders::workspace_writable_roots(host, agent, shared_root)))),
+            excluded_folders: strings(Some(&Value::Array(folders::workspace_excluded_folders(host, agent)))),
+            strict: lock["level"] == "strict",
+            readable_folders: strings(lock.get("readOnlyFolders")),
+            container: None,
+            private_temporary_folder: lock["privateTemporaryFolder"].as_str().map(str::to_string),
+        }
+    }
+
     /// The part of `#confinedKey` that this confinement gives.
     pub fn key(&self) -> String {
         format!(
@@ -181,7 +204,7 @@ pub struct StatePaths {
 pub struct Env<'a>(pub &'a [(String, String)]);
 
 impl Env<'_> {
-    fn var(&self, name: &str) -> Option<String> {
+    pub(super) fn var(&self, name: &str) -> Option<String> {
         self.0
             .iter()
             .rev()

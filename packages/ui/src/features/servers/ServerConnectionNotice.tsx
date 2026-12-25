@@ -111,7 +111,7 @@ export function ServerConnectionNotice(props: ServerConnectionNoticeProps) {
   const detail = () =>
     props.detail ??
     (props.remainingSeconds
-      ? t("server.connection.nextRetry", { seconds: props.remainingSeconds })
+      ? t("server.connection.nextRetry", { count: props.remainingSeconds })
       : props.initial
         ? props.fullWindow
           ? undefined

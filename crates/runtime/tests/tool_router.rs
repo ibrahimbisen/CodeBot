@@ -237,7 +237,7 @@ fn a_sidebar_failure_is_worded_for_the_model_and_redacted() {
     };
     assert_eq!(
         unknown_key,
-        tool_failure("Remove unsupported profile fields. Correct the arguments and retry.")
+        tool_failure("Unrecognized key: \"extra\". Remove it. Correct the arguments and retry.")
     );
     // the store fails: its message, redacted
     let Outcome::Answer(failed) = router.call(&call("create_section", json!({ "name": "Work" })))

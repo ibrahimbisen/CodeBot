@@ -14,6 +14,7 @@ import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { saveSidePanelWidth } from "../src/components/side-panel-width";
 import AgentSettingsPanel from "../src/features/conversation/AgentSettingsPanel";
+import { StoryAppProviders } from "./conversation-story-support";
 import { STORY_AGENT, STORY_AGENT_STATUS, STORY_AGENTS, STORY_MODELS, storyRuntimeSettings } from "./fixtures";
 import { createMockCodeBot } from "./mock-codebot";
 
@@ -101,22 +102,24 @@ function AgentPanelStory() {
     window.codebot = previousApi;
   });
   return (
-    <main class="conversation-panel agent-memories-story-stage" style="--settings-panel-width: 296px">
-      <AgentSettingsPanel
-        onOpenUsage={fn()}
-        agent={STORY_AGENT}
-        runtimeSettings={storyRuntimeSettings(STORY_AGENT)}
-        agentStatus={STORY_AGENT_STATUS}
-        modelOptions={STORY_MODELS}
-        working={false}
-        maxWidth={() => 640}
-        onClose={fn()}
-        onWidthChange={fn()}
-        onUpdateAgent={async () => {}}
-        onUpdateRuntimeSettings={async () => true}
-        onSetAgentAvatar={async () => {}}
-      />
-    </main>
+    <StoryAppProviders>
+      <main class="conversation-panel agent-memories-story-stage" style="--settings-panel-width: 296px">
+        <AgentSettingsPanel
+          onOpenUsage={fn()}
+          agent={STORY_AGENT}
+          runtimeSettings={storyRuntimeSettings(STORY_AGENT)}
+          agentStatus={STORY_AGENT_STATUS}
+          modelOptions={STORY_MODELS}
+          working={false}
+          maxWidth={() => 640}
+          onClose={fn()}
+          onWidthChange={fn()}
+          onUpdateAgent={async () => {}}
+          onUpdateRuntimeSettings={async () => true}
+          onSetAgentAvatar={async () => {}}
+        />
+      </main>
+    </StoryAppProviders>
   );
 }
 

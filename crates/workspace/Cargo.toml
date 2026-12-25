@@ -15,6 +15,10 @@ workspace = true
 
 [dependencies]
 codebot-bridge = { path = "../bridge" }
+# The test mode (desktop.rs). Windows: the processes of the servers on this computer get their control pipe as
+# descriptor 3 like Node passes it (children.rs). The CRT handle table needs Win32 calls, which live in codebot-os so
+# that this crate has no `unsafe`.
+codebot-os = { path = "../os" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "fs", "net"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 serde = { version = "1", features = ["derive"] }
@@ -29,11 +33,6 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", features = ["signal"] }
-
-# Windows: the processes of the servers on this computer get their control pipe as descriptor 3 like Node passes it
-# (children.rs). The CRT handle table needs Win32 calls, which live in codebot-os so that this crate has no `unsafe`.
-[target.'cfg(windows)'.dependencies]
-codebot-os = { path = "../os" }
 
 [dev-dependencies]
 codebot-contracts = { path = "../contracts" }

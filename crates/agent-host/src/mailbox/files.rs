@@ -319,11 +319,24 @@ fn is_held_target(error: &AgentError) -> bool {
 pub struct AttachmentFiles {
     drafts_root: PathBuf,
     transfers_root: PathBuf,
+    /// The transfers folder that this app used before `transfers_root`, see [`AttachmentFiles::with_earlier`].
+    earlier_root: Option<PathBuf>,
 }
 
 impl AttachmentFiles {
     pub fn new(user_data: &Path, shared_root: &Path) -> Self {
-        Self { drafts_root: user_data.join("attachment-drafts"), transfers_root: shared_root.join("Transfers") }
+        Self { drafts_root: user_data.join("attachment-drafts"), transfers_root: shared_root.join("Transfers"), earlier_root: None }
+    }
+
+    /// The files of messages that were sent from `shared_root` stay there: they are read and removed there. New files
+    /// never go there.
+    pub fn with_earlier(mut self, shared_root: Option<&Path>) -> Self {
+        self.earlier_root = shared_root.map(|root| root.join("Transfers"));
+        self
+    }
+
+    fn transfer_roots(&self) -> impl Iterator<Item = &PathBuf> {
+        std::iter::once(&self.transfers_root).chain(&self.earlier_root)
     }
 
     pub fn drafts_root(&self) -> &Path {
@@ -363,33 +376,36 @@ impl AttachmentFiles {
 
     /// `transferRootForPath(path)`: the transfer folder that holds `path`.
     pub fn transfer_root_for_path(&self, path: &str) -> Option<String> {
-        let candidate = node_relative(&self.transfers_root, Path::new(path));
-        if candidate.is_empty() || candidate.starts_with("..") || candidate.starts_with('/') {
-            return None;
-        }
-        let segment = candidate.split(['\\', '/']).next().unwrap_or("");
-        (!segment.is_empty() && !segment.starts_with('.')).then(|| shown(&self.transfers_root.join(segment)))
+        self.transfer_roots().find_map(|root| {
+            let candidate = node_relative(root, Path::new(path));
+            if candidate.is_empty() || candidate.starts_with("..") || candidate.starts_with('/') {
+                return None;
+            }
+            let segment = candidate.split(['\\', '/']).next().unwrap_or("");
+            (!segment.is_empty() && !segment.starts_with('.')).then(|| shown(&root.join(segment)))
+        })
     }
 
     /// `generatedRootForPath(path)`: the folder of a generated file.
     pub fn generated_root_for_path(&self, path: &str) -> Option<String> {
-        let candidate = node_relative(&self.transfers_root, Path::new(path));
-        if candidate.is_empty() || candidate.starts_with("..") || candidate.starts_with('/') {
-            return None;
-        }
-        let segments: Vec<&str> = candidate.split(['\\', '/']).collect();
-        let id = segments.get(1).copied().unwrap_or("");
-        if segments[0] != "generated" || id.is_empty() || id.starts_with('.') {
-            return None;
-        }
-        Some(shown(&self.transfers_root.join("generated").join(id)))
+        self.transfer_roots().find_map(|root| {
+            let candidate = node_relative(root, Path::new(path));
+            if candidate.is_empty() || candidate.starts_with("..") || candidate.starts_with('/') {
+                return None;
+            }
+            let segments: Vec<&str> = candidate.split(['\\', '/']).collect();
+            let id = segments.get(1).copied().unwrap_or("");
+            if segments[0] != "generated" || id.is_empty() || id.starts_with('.') {
+                return None;
+            }
+            Some(shown(&root.join("generated").join(id)))
+        })
     }
 
     /// `managedTransferFile(path)`: the real path of a file in the transfers folder, else None (never fails).
     pub fn managed_transfer_file(&self, path: &str) -> Option<String> {
-        let root = std::fs::canonicalize(&self.transfers_root).ok()?;
         let candidate = std::fs::canonicalize(path).ok()?;
-        if !is_within(&root, &candidate) {
+        if !self.transfer_roots().any(|root| std::fs::canonicalize(root).is_ok_and(|root| is_within(&root, &candidate))) {
             return None;
         }
         std::fs::symlink_metadata(&candidate).ok().filter(std::fs::Metadata::is_file).map(|_| shown(&candidate))
@@ -428,7 +444,7 @@ impl AttachmentFiles {
 
     /// `resolveTransfer(attachment)`.
     pub fn resolve_transfer(&self, attachment: &Value) -> Option<ResolvedFile> {
-        resolve_managed(&self.transfers_root, attachment)
+        self.transfer_roots().find_map(|root| resolve_managed(root, attachment))
     }
 
     /// `prepareDrafts(paths, data, { voiceRecording })`: a draft per file, copied into its own folder.
@@ -813,6 +829,7 @@ fn read_at(file: &std::fs::File, buffer: &mut [u8], position: u64) -> io::Result
 mod tests {
     use super::*;
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn relative_and_roots() {
         assert_eq!(node_relative(Path::new("/a/b"), Path::new("/a/b/c/d")), "c/d");
@@ -889,5 +906,27 @@ mod tests {
         assert!(files.generated_root_for_path(generated["path"].as_str().unwrap()).is_some());
         files.reset_drafts(&[]).unwrap();
         assert!(files.resolve_draft(&drafts[0]).is_none());
+    }
+
+    #[test]
+    fn the_files_of_an_earlier_folder_are_read_and_removed_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (user, earlier, own) = (dir.path().join("user"), dir.path().join("Shared"), dir.path().join("Servers/s1/Shared"));
+        let source = dir.path().join("note.txt");
+        std::fs::write(&source, b"hello").unwrap();
+        let send = |files: &AttachmentFiles, id: &str| {
+            files.initialize().unwrap();
+            files.commit_message_transfer(id, &json!({ "kind": "user" }), &["a".into()], id, "t", &[shown(&source)]).unwrap()[0].clone()
+        };
+        let before = send(&AttachmentFiles::new(&user, &earlier), "m1");
+        let files = AttachmentFiles::new(&user, &own).with_earlier(Some(&earlier));
+        let after = send(&files, "m2");
+        let path = |attachment: &Value| attachment["path"].as_str().unwrap().to_string();
+        assert!(Path::new(&path(&after)).starts_with(&own), "{after}");
+        assert!(files.resolve_transfer(&before).is_some() && files.resolve_transfer(&after).is_some());
+        assert_eq!(files.transfer_root_for_path(&path(&before)), Some(shown(&earlier.join("Transfers/m1"))));
+        assert!(files.managed_transfer_file(&path(&before)).is_some());
+        assert!(files.managed_transfer_file(&shown(&source)).is_none());
+        assert!(AttachmentFiles::new(&user, &own).resolve_transfer(&before).is_none());
     }
 }

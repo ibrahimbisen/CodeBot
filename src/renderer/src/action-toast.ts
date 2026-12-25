@@ -6,8 +6,10 @@ type Outcome = "success" | "warning" | "error";
 
 function showOutcome(outcome: Outcome) {
   return (message: ToastMessage, data?: ExternalToast): string | number => {
-    playActionSound(outcome, { emphasis: "subtle" });
-    return toast[outcome](message, data);
+    const open = new Set(toast.getToasts().map((item) => item.id));
+    const id = toast[outcome](message, data);
+    if (data?.id !== undefined || !open.has(id)) playActionSound(outcome, { emphasis: "subtle" });
+    return id;
   };
 }
 

@@ -7,6 +7,8 @@ use crate::channels::contract::{
 };
 use crate::channels::store::{ChannelStore, ChannelSummaryText};
 use crate::error::{AgentError, AgentResult};
+use crate::host::AgentHost;
+use codebot_db::unreadable_messages::is_unreadable_line;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -28,6 +30,13 @@ impl ChannelChange {
     fn to_json(&self) -> Value {
         json!({ "channel": self.channel, "messages": self.messages, "tasks": self.tasks, "assignments": self.assignments })
     }
+}
+
+struct ReadyCommit {
+    channel: Value,
+    channel_id: String,
+    completed: i64,
+    input: Value,
 }
 
 /// `memberFoldersChanged(agentIds)` of the store's owner.
@@ -179,7 +188,7 @@ impl ChannelStore<'_> {
                 None => match self.get("chExistingMessage", vec![json!(channel_id), json!(id)])? {
                     Some(row) => {
                         let text = row["message_json"].as_str().unwrap_or("null");
-                        let before = serde_json::from_str::<Value>(text).map_err(|error| AgentError::new(error.to_string()))?;
+                        let before = crate::files::js_json_parse(text).map_err(|error| AgentError::new(error.to_string()))?;
                         (Some(before), row["status"].clone(), row["deleted"].as_i64() == Some(1))
                     }
                     None => (None, Value::Null, false),
@@ -209,6 +218,13 @@ impl ChannelStore<'_> {
         if let Some(previous) = self.db(|db| db.command_result(&command_id))? {
             return decode_channel(&previous).map_err(AgentError::new);
         }
+        let ready = self.prepare_commit(&command_id, change, supersede)?;
+        self.write("commit", ready.input)?;
+        self.host.channels().writes.count_completed(&ready.channel_id, ready.completed);
+        Ok(ready.channel)
+    }
+
+    fn prepare_commit(&self, command_id: &str, change: ChannelChange, supersede: Option<&str>) -> AgentResult<ReadyCommit> {
         if !change.tasks.iter().all(is_channel_task) {
             return Err(AgentError::new("Invalid channel task."));
         }
@@ -217,7 +233,9 @@ impl ChannelStore<'_> {
         let channel_id = channel["id"].as_str().unwrap_or_default().to_string();
         let mut messages = Vec::with_capacity(change.messages.len());
         for message in change.messages {
-            if is_deleted_message(&message) || !self.is_deleted_row(&channel_id, message["id"].as_str().unwrap_or_default())? {
+            if is_deleted_message(&message)
+                || !is_unreadable_line(&message["message"]) && !self.is_deleted_row(&channel_id, message["id"].as_str().unwrap_or_default())?
+            {
                 messages.push(message);
             }
         }
@@ -228,9 +246,18 @@ impl ChannelStore<'_> {
         if let Some(prefix) = supersede {
             input["supersede"] = json!({ "prefix": prefix });
         }
-        self.write("commit", input)?;
-        self.host.channels().writes.count_completed(&channel_id, completed);
-        Ok(channel)
+        Ok(ReadyCommit { channel, channel_id, completed, input })
+    }
+
+    pub fn import_messages(&self, host: &Arc<AgentHost>, channel_id: &str, messages: Vec<Value>, staged: &[String]) -> AgentResult<()> {
+        let mut change = ChannelChange::of(self.channel(channel_id)?);
+        change.messages = messages;
+        let ready = self.prepare_commit(&format!("channels:{}", self.uuid()), change, None)?;
+        crate::threads::deps::persist_generated_attachments_with(host, staged, "attachment.history-imported", |db| {
+            codebot_db::channels::call(db, "commit", &ready.input)
+        })?;
+        self.host.channels().writes.count_completed(&ready.channel_id, ready.completed);
+        Ok(())
     }
 
     /// `update(channel, changes, operationId)`.

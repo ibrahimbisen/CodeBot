@@ -6,7 +6,7 @@
 //! are hidden from the member, or a private tab (404 `error.backend.browserTabNotFound`).
 //!
 //! Also served: user control, teach, page state, permissions, HTTP sign-in and sign-in import (cookies and local
-//! storage), the panel's visibility, and the cursor, context menu, page copy, viewport and frame size of the live
+//! storage), the panel's visibility, and the cursor, context menu, page copy, viewport, frame size and files of the live
 //! view.
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -18,16 +18,17 @@ use serde_json::{Value, json};
 use super::agent_view::AgentView;
 use super::{RouteAnswer, RouteRequest, ServiceFailure};
 use crate::browser_view::BrowserViewGateway;
-use crate::ports::BoxFuture;
+use crate::ports::{BoxFuture, ControlHolder};
 use crate::texts::text;
 
 /// `INPUT_LIMITS.browserUrl`.
 const URL_LIMIT: usize = 8_192;
+const FILE_NAME_LIMIT: usize = 1_024;
 
 /// The capabilities of the served routes: the base browser routes (`browser-control`), `browser-navigation`
 /// (`/v1/browser/display`, `/v1/browser/load`) and the live view with frame acknowledgements, the clipboard and page
 /// dialogs.
-pub const CAPABILITIES: [&str; 18] = [
+pub const CAPABILITIES: [&str; 19] = [
     "browser-control",
     "browser-navigation",
     "browser-view",
@@ -39,6 +40,7 @@ pub const CAPABILITIES: [&str; 18] = [
     "browser-view-page-copy-v1",
     "browser-view-viewport",
     "browser-view-frame-size",
+    "browser-view-files-v1",
     USER_CONTROL,
     TEACH,
     PAGE_STATE,
@@ -69,6 +71,8 @@ pub struct ViewOptions {
     pub cursor: bool,
     /// `pageCopy=1`.
     pub page_copy: bool,
+    /// `files=1`: the peer can send files of its computer to the page.
+    pub files: bool,
 }
 
 /// What the live view of a tab gives.
@@ -83,6 +87,8 @@ pub enum ViewEvent {
     Cursor(String),
     /// The person copied this text in the page.
     PageCopied(String),
+    /// The person opened the file window of the page; [`TeamBrowser::view_files`] answers it with this id.
+    FileChooser { id: String, multiple: bool, folder: bool },
 }
 
 /// A started view: its id and its events.
@@ -100,6 +106,26 @@ pub enum TabAction {
     /// `capturePreview`: `{ dataUrl, width, height }`.
     Preview,
 }
+
+/// The member and the team session that control a tab (`BrowserUserControlHolder` of kind `member`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabHolder {
+    pub member_id: String,
+    pub session_id: String,
+}
+
+impl TabHolder {
+    /// The holder is the member, or the session, whose access or connection ended.
+    pub fn is(&self, ended: &ControlHolder) -> bool {
+        match ended {
+            ControlHolder::Member(member_id) => self.member_id == *member_id,
+            ControlHolder::Session(session_id) => self.session_id == *session_id,
+        }
+    }
+}
+
+/// `true` for a tab and its holder when the control ends.
+pub type ControlEnded = Box<dyn Fn(&str, &TabHolder) -> bool + Send + Sync>;
 
 /// The app's browser (`TeamApiBrowser` and the `browser` of `BrowserViewGatewayOptions`). Errors are redacted
 /// texts.
@@ -132,14 +158,16 @@ pub trait TeamBrowser: Send + Sync {
     fn start_view(&self, tab_id: String, options: ViewOptions) -> BoxFuture<'_, Result<StartedView, ServiceFailure>>;
     /// The context menu (`BrowserViewContextMenu`) of a right click at `fraction` of the frame the peer saw.
     fn view_context_menu(&self, view_id: u64, fraction: (f64, f64), frame: (u32, u32)) -> BoxFuture<'_, Result<Value, ServiceFailure>>;
-    /// `takeUserControl(tabId)`.
-    fn take_user_control(&self, tab_id: String) -> BoxFuture<'_, Result<(), ServiceFailure>>;
+    /// `takeUserControl(tabId, holder)`.
+    fn take_user_control(&self, tab_id: String, holder: TabHolder) -> BoxFuture<'_, Result<(), ServiceFailure>>;
     /// `releaseUserControl(tabId)`.
     fn release_user_control(&self, tab_id: String) -> BoxFuture<'_, ()>;
-    /// `startTeach(tabId)`.
-    fn start_teach(&self, tab_id: String) -> BoxFuture<'_, Result<(), ServiceFailure>>;
-    /// `stopTeach(tabId, save)`: the saved steps.
-    fn stop_teach(&self, tab_id: String, save: bool) -> BoxFuture<'_, Value>;
+    /// `releaseUserControlHeldBy` and `releaseUserControlRefused`: the agents get back the tabs that `ended` names.
+    fn release_member_control(&self, ended: ControlEnded) -> BoxFuture<'_, ()>;
+    /// `startTeach(tabId, holder)`.
+    fn start_teach(&self, tab_id: String, holder: TabHolder) -> BoxFuture<'_, Result<(), ServiceFailure>>;
+    /// `stopTeach(tabId, holder, save)`: the saved steps.
+    fn stop_teach(&self, tab_id: String, holder: TabHolder, save: bool) -> BoxFuture<'_, Value>;
     /// `stop(tabId)`: the page stops loading.
     fn stop_loading(&self, tab_id: String) -> BoxFuture<'_, Result<(), ServiceFailure>>;
     /// `answerPermission(answer)` (`BrowserPermissionAnswer` JSON, checked by the browser).
@@ -160,6 +188,12 @@ pub trait TeamBrowser: Send + Sync {
     fn view_copy(&self, view_id: u64, max: usize) -> BoxFuture<'_, Result<Option<String>, ServiceFailure>>;
     /// `answerViewDialog(tabId, id, accept)`.
     fn view_dialog(&self, view_id: u64, dialog_id: String, accept: bool) -> BoxFuture<'_, Result<(), ServiceFailure>>;
+    /// Keeps a file that the peer sent for the page; the word for it.
+    fn view_keep_file(&self, view_id: u64, name: String, bytes: Vec<u8>) -> BoxFuture<'_, Result<String, ServiceFailure>>;
+    /// The answer of the file window `chooser_id`: the words of the sent files, none when the person chose no file.
+    fn view_files(&self, view_id: u64, chooser_id: String, files: Vec<String>) -> BoxFuture<'_, Result<(), ServiceFailure>>;
+    /// The person dropped sent files at `fraction` of `frame`.
+    fn view_drop(&self, view_id: u64, fraction: (f64, f64), frame: (u32, u32), files: Vec<String>) -> BoxFuture<'_, Result<(), ServiceFailure>>;
 }
 
 /// `hiddenTabTest`: the tabs the member does not see (the agents hidden from the member own them).
@@ -234,7 +268,7 @@ fn visible_control(state: Value, hidden: &dyn Fn(&str) -> bool) -> Value {
 }
 
 fn failure(error: ServiceFailure) -> HttpError {
-    error.into_http_unhandled()
+    error.own_text(500)
 }
 
 /// `routeBrowser`. `None`: not a browser route (or no browser in this app).
@@ -264,6 +298,7 @@ pub async fn route_browser(
                     | "/v1/browser/preview"
                     | "/v1/browser/visible"
                     | "/v1/browser/view/sessions"
+                    | "/v1/browser/view/files"
                     | "/v1/browser/user-control"
                     | "/v1/browser/user-control/take"
                     | "/v1/browser/user-control/release"
@@ -288,6 +323,7 @@ pub async fn route_browser(
         hidden_ids.extend(browser.private_tabs().await);
     }
     let hidden = |id: &str| hidden_ids.iter().any(|hidden| hidden == id);
+    let holder = || TabHolder { member_id: request.member.id.clone(), session_id: request.session_id().unwrap_or_default().to_string() };
     let tab_id = |body: &serde_json::Map<String, Value>| -> Result<String, HttpError> {
         let id = string_field(body, "tabId", false, IDENTIFIER_LIMIT)?;
         if hidden(&id) {
@@ -386,7 +422,7 @@ pub async fn route_browser(
             }
             let body = request.body()?;
             match path {
-                "/v1/browser/user-control/take" => browser.take_user_control(tab_id(&body)?).await.map_err(failure)?,
+                "/v1/browser/user-control/take" => browser.take_user_control(tab_id(&body)?, holder()).await.map_err(failure)?,
                 "/v1/browser/user-control/release" => browser.release_user_control(tab_id(&body)?).await,
                 _ => {}
             }
@@ -399,13 +435,13 @@ pub async fn route_browser(
             }
             let body = request.body()?;
             if path.ends_with("start") {
-                browser.start_teach(tab_id(&body)?).await.map_err(failure)?;
+                browser.start_teach(tab_id(&body)?, holder()).await.map_err(failure)?;
                 return Ok(Some(RouteAnswer::Json(200, json!({}))));
             }
             let Some(save) = body.get("save").and_then(Value::as_bool) else {
                 return Err(HttpError::new(400, "save is required."));
             };
-            let steps = browser.stop_teach(tab_id(&body)?, save).await;
+            let steps = browser.stop_teach(tab_id(&body)?, holder(), save).await;
             let steps: Vec<Value> = steps.as_array().map(|steps| steps.iter().take(TEACH_MAX_STEPS).cloned().collect()).unwrap_or_default();
             Ok(Some(RouteAnswer::Json(200, json!({ "steps": steps }))))
         }
@@ -479,6 +515,18 @@ pub async fn route_browser(
             let session = request.session_id().unwrap_or_default();
             let created = gateway.create_session(&request.member.id, session, &id).map_err(failure)?;
             Ok(Some(RouteAnswer::Json(201, created)))
+        }
+        // `?session=<id>&name=<name>`; the body is the file.
+        ("POST", "/v1/browser/view/files") => {
+            let query = |key: &str| request.query.iter().find(|(name, _)| name == key).map(|(_, value)| value.trim()).unwrap_or_default();
+            let name = query("name");
+            if name.is_empty() || name.len() > FILE_NAME_LIMIT {
+                return Err(HttpError::new(400, text("error.team.attachmentNameRequired")));
+            }
+            let bytes = request.raw_body().ok_or_else(|| HttpError::new(413, text("error.remote.fileTooLarge")))?;
+            let kept = gateway.keep_file(query("session"), &request.member.id, name, bytes).await.map_err(failure)?;
+            let file = kept.ok_or_else(|| HttpError::new(404, text("error.team.browserSessionNotFound")))?;
+            Ok(Some(RouteAnswer::Json(201, json!({ "id": file }))))
         }
         ("DELETE", _) => {
             let raw = session_path(path).unwrap_or_default();

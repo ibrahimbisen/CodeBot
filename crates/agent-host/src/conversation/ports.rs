@@ -1,17 +1,21 @@
 //! The `conversation.*` ports of the engines: `ConversationRuntime` of `conversation-runtime.ts` as the TypeScript port
 //! server answers it (a path into `deps.conversation`), with the special ports of the turn route
 //! (`rust-turn-route.ts`: `conversation.$putSnapshot`, `conversation.$currentSnapshot`,
-//! `conversation.emitConversation`, `conversation.publishConversation`).
+//! `conversation.emitConversation`, `conversation.publishConversation`) and `conversation.$appendText`, which adds
+//! streamed text to the live snapshot itself.
 //!
 //! - A snapshot argument is already written into its live snapshot when a port runs ([`crate::ports`]); a port that
 //!   works on that snapshot uses its place in the cache ([`PortRequest::live_target`]).
 //! - A client crosses as `{ "$client", provider, readsHistory }`; the registry of the runtime keeps the client's id.
 //! - `undefined` answers are `null`; a `Map` iterator (`activeSnapshots`, `openAgentThreads`) is a list of pairs.
+//! - The lists of the working chats (`activeSnapshots`, `workingSnapshot`, `workingTaskSnapshots`,
+//!   `workingChannelSnapshots`) carry no messages: the engines ask for them at each lane and read the thread and the turn.
 //!
 //! Owner: RT-WIRE3.
 use crate::host::AgentHost;
 use crate::ports::{PortRequest, PortResult, SharedClient, is_snapshot_json};
 use codebot_runtime::conversation_runtime::{ConversationRuntime, Target};
+use codebot_runtime::turn_lifecycle::TextPiece;
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, Weak};
 
@@ -80,6 +84,16 @@ pub fn register_ports(host: &Arc<AgentHost>, scope: &'static str) {
         let agent = text(request, 0)?;
         let thread = optional_text(request, 1);
         Ok(option(request.live_snapshot(&agent, thread.as_deref())?.map(|(_, snapshot)| snapshot)))
+    });
+    // `$appendText(agentId, threadId, {messageId, text, reasoning, newPart})`: the message that took the text, or null.
+    answer("conversation.$appendText", |host, request| {
+        let (agent, thread) = (text(request, 0)?, text(request, 1)?);
+        let part = request.arg(2).clone();
+        let field = |key: &str| part.get(key).and_then(Value::as_str).unwrap_or_default();
+        let flag = |key: &str| part.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let piece = TextPiece { message_id: field("messageId"), text: field("text"), reasoning: flag("reasoning"), new_part: flag("newPart") };
+        let message = with(host, |runtime| runtime.append_text(&agent, &thread, &piece))?;
+        Ok(option(message.map(|message| json!({ "commentary": message.commentary, "createdAt": message.created_at }))))
     });
     answer("conversation.emitConversation", |host, request| {
         let copy = request.arg(0).clone();

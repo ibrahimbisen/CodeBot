@@ -23,6 +23,14 @@ pub fn parse_request(line: &str) -> Result<Value, (Value, String)> {
     }
 }
 
+/// Stored JSON as `JSON.parse` reads it: older versions wrote text that was cut inside an emoji as a lone surrogate.
+pub fn parse_stored(text: &str) -> crate::schema::Result<Value> {
+    let failed = |error: serde_json::Error| crate::schema::DbError::Message(error.to_string());
+    serde_json::from_str(text)
+        .or_else(|first| replace_lone_surrogates(text).and_then(|fixed| serde_json::from_str(&fixed).ok()).ok_or(first))
+        .map_err(failed)
+}
+
 fn hex4(bytes: &[u8], at: usize) -> Option<u32> {
     let digits = bytes.get(at..at + 4)?;
     let mut unit = 0;

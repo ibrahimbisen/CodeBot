@@ -184,6 +184,28 @@ pub fn undo_profile_assignment(host: &AgentHost, previous: sidebar_layout::Layou
     Ok(())
 }
 
+pub fn install(host: &Arc<AgentHost>) {
+    let weak = Arc::downgrade(host);
+    crate::engine_routes::thread_ports::set_option_source(
+        host,
+        "sectionTeammates",
+        Arc::new(move |args: &[Value]| {
+            let Some(host) = weak.upgrade() else { return Value::Null };
+            let agent_id = args.first().and_then(Value::as_str).unwrap_or_default();
+            section_teammates(&host, agent_id).unwrap_or_else(|error| {
+                tracing::warn!(error = %error.message, "The sidebar section of an agent was not read.");
+                Value::Null
+            })
+        }),
+    );
+}
+
+fn section_teammates(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<Value> {
+    let agents = crate::lifecycle::list_agents_value(host)?;
+    let agents = agents.as_array().map(Vec::as_slice).unwrap_or_default();
+    with_layout(host, |store| Ok(store.layout().section_teammates(agent_id, agents)))
+}
+
 /// `sidebarLayout.getSnapshot()`.
 pub fn sidebar_layout_snapshot(host: &AgentHost) -> AgentResult<Value> {
     with_layout(host, |store| Ok(store.snapshot()))
@@ -206,7 +228,7 @@ fn pins_changed(host: &AgentHost, key: &str) -> AgentResult<()> {
 }
 
 /// `sidebarPins.set(OWNER_PIN_KEY, items)` (`seed` when `seed`): the owner's pins.
-fn save_owner_pins(host: &AgentHost, items: &[sidebar_pins::Pin], seed: bool) -> AgentResult<Value> {
+pub fn save_owner_pins(host: &AgentHost, items: &[sidebar_pins::Pin], seed: bool) -> AgentResult<Value> {
     let none = HashSet::new();
     let changed = with_pins(host, |pins| if seed { pins.seed(OWNER_PIN_KEY, items, &none) } else { pins.set(OWNER_PIN_KEY, items, &none) })?;
     if changed {

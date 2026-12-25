@@ -8,10 +8,12 @@ import type {
 import { ADVANCED_FEATURES_CAPABILITY } from "@codebot/contracts/team-protocol/advanced-features-v1";
 import { BROWSER_SWITCH_CAPABILITY } from "@codebot/contracts/team-protocol/browser-switch-v1";
 import { BROWSER_TAB_LIMIT_CAPABILITY } from "@codebot/contracts/team-protocol/browser-tab-limit-v1";
-import { createEffect, createMemo, createSignal } from "solid-js";
+import { createMemo, type ParentProps } from "solid-js";
 import { createSimpleContext } from "../../simple-context";
 import { serverCanAdminister, serverSupportsCapability } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
+import { FeatureSwitchesProvider } from "./feature-switches-context";
+import { hostSwitch } from "./host-switch";
 
 type SwitchCapability =
   | typeof ADVANCED_FEATURES_CAPABILITY
@@ -25,60 +27,31 @@ function readable(server: ServerSummary | undefined, capability: SwitchCapabilit
 }
 
 function hostBrowserSettings(server: () => ServerSummary | undefined) {
-  const [browser, setBrowser] = createSignal<HostBrowserSwitch | undefined>(undefined);
-  const browserKey = createMemo(() => {
-    const current = server();
-    return readable(current, BROWSER_SWITCH_CAPABILITY) ? current.id : undefined;
-  });
-  let browserGeneration = 0;
-  createEffect(browserKey, (serverId) => {
-    const request = ++browserGeneration;
-    setBrowser(undefined);
-    if (serverId === undefined) return;
-    window.codebot.hostAdmin.getBrowserSwitch(serverId).then(
-      (next) => {
-        if (request === browserGeneration) setBrowser(next);
-      },
-      () => undefined,
-    );
-  });
-  const [tabLimit, setTabLimit] = createSignal<HostBrowserTabLimit | undefined>(undefined);
-  const tabLimitKey = createMemo(() => {
-    const current = server();
-    return readable(current, BROWSER_TAB_LIMIT_CAPABILITY) ? current.id : undefined;
-  });
-  let tabLimitGeneration = 0;
-  createEffect(tabLimitKey, (serverId) => {
-    const request = ++tabLimitGeneration;
-    setTabLimit(undefined);
-    if (serverId === undefined) return;
-    window.codebot.hostAdmin.getBrowserTabLimit(serverId).then(
-      (next) => {
-        if (request === tabLimitGeneration) setTabLimit(next);
-      },
-      () => undefined,
-    );
-  });
+  const keyFor = (capability: SwitchCapability) =>
+    createMemo(() => {
+      const current = server();
+      return readable(current, capability) ? current.id : undefined;
+    });
+  const browser = hostSwitch<HostBrowserSwitch, boolean>(
+    keyFor(BROWSER_SWITCH_CAPABILITY),
+    (serverId) => window.codebot.hostAdmin.getBrowserSwitch(serverId),
+    (enabled, serverId) => window.codebot.hostAdmin.setBrowserSwitch(enabled, serverId),
+  );
+  const tabLimit = hostSwitch<HostBrowserTabLimit, number>(
+    keyFor(BROWSER_TAB_LIMIT_CAPABILITY),
+    (serverId) => window.codebot.hostAdmin.getBrowserTabLimit(serverId),
+    (limit, serverId) => window.codebot.hostAdmin.setBrowserTabLimit(limit, serverId),
+  );
   return {
-    browserReadable: (): boolean => browser() !== undefined,
-    browserEnabled: (): boolean => browser()?.enabled !== false,
+    browserReadable: (): boolean => browser.value() !== undefined,
+    browserEnabled: (): boolean => browser.value()?.enabled !== false,
     browserCanChange: (): boolean =>
-      browser() !== undefined && serverCanAdminister(server(), BROWSER_SWITCH_CAPABILITY),
-    async changeBrowser(enabled: boolean): Promise<void> {
-      const serverId = browserKey();
-      if (serverId === undefined) return;
-      const next = await window.codebot.hostAdmin.setBrowserSwitch(enabled, serverId);
-      if (browserKey() === serverId) setBrowser(next);
-    },
-    browserTabLimit: (): number | undefined => tabLimit()?.limit,
+      browser.value() !== undefined && serverCanAdminister(server(), BROWSER_SWITCH_CAPABILITY),
+    changeBrowser: browser.change,
+    browserTabLimit: (): number | undefined => tabLimit.value()?.limit,
     browserTabLimitCanChange: (): boolean =>
-      tabLimit() !== undefined && serverCanAdminister(server(), BROWSER_TAB_LIMIT_CAPABILITY),
-    async changeBrowserTabLimit(limit: number): Promise<void> {
-      const serverId = tabLimitKey();
-      if (serverId === undefined) return;
-      const next = await window.codebot.hostAdmin.setBrowserTabLimit(limit, serverId);
-      if (tabLimitKey() === serverId) setTabLimit(next);
-    },
+      tabLimit.value() !== undefined && serverCanAdminister(server(), BROWSER_TAB_LIMIT_CAPABILITY),
+    changeBrowserTabLimit: tabLimit.change,
   };
 }
 
@@ -88,8 +61,6 @@ const context = createSimpleContext({
   name: "AdvancedFeatures",
   init: () => {
     const { activeServer, servers } = useServers();
-    const [settings, setSettings] = createSignal<AdvancedFeatureSettings | undefined>(undefined);
-    const [loadFailed, setLoadFailed] = createSignal(false);
     const readKey = createMemo(() => {
       const server = activeServer();
       return readable(server, ADVANCED_FEATURES_CAPABILITY) ? server.id : undefined;
@@ -100,25 +71,15 @@ const context = createSimpleContext({
       return server?.kind === "local" ? undefined : server;
     });
     const active = (): HostBrowserSettings => (activeServer()?.kind === "local" ? thisComputer : joined);
-    let generation = 0;
-    createEffect(readKey, (serverId) => {
-      const request = ++generation;
-      setSettings(undefined);
-      setLoadFailed(false);
-      if (serverId === undefined) return;
-      window.codebot.hostAdmin.getAdvancedFeatures(serverId).then(
-        (next) => {
-          if (request === generation) setSettings(next);
-        },
-        () => {
-          if (request === generation) setLoadFailed(true);
-        },
-      );
-    });
+    const features = hostSwitch<AdvancedFeatureSettings, { feature: AdvancedFeatureId; enabled: boolean }>(
+      readKey,
+      (serverId) => window.codebot.hostAdmin.getAdvancedFeatures(serverId),
+      (change, serverId) => window.codebot.hostAdmin.setAdvancedFeature(change, serverId),
+    );
     return {
-      settings,
-      loadFailed,
-      enabled: (feature: AdvancedFeatureId): boolean => settings()?.[feature] === true,
+      settings: features.value,
+      loadFailed: features.failed,
+      enabled: (feature: AdvancedFeatureId): boolean => features.value()?.[feature] === true,
       canChange: (): boolean => {
         const server = activeServer();
         return readKey() !== undefined && serverCanAdminister(server, ADVANCED_FEATURES_CAPABILITY);
@@ -131,15 +92,22 @@ const context = createSimpleContext({
       browserTabLimit: (): number | undefined => active().browserTabLimit(),
       browserTabLimitCanChange: (): boolean => active().browserTabLimitCanChange(),
       changeBrowserTabLimit: (limit: number): Promise<void> => active().changeBrowserTabLimit(limit),
-      async change(feature: AdvancedFeatureId, enabled: boolean): Promise<void> {
-        const serverId = readKey();
-        if (serverId === undefined) return;
-        const next = await window.codebot.hostAdmin.setAdvancedFeature({ feature, enabled }, serverId);
-        if (readKey() === serverId) setSettings(next);
-      },
+      change: (feature: AdvancedFeatureId, enabled: boolean): Promise<void> => features.change({ feature, enabled }),
     };
   },
 });
 
-export const AdvancedFeaturesProvider = context.provider;
 export const useAdvancedFeatures = context.use;
+
+function ActiveFeatureSwitches(props: ParentProps) {
+  const { enabled } = useAdvancedFeatures();
+  return <FeatureSwitchesProvider enabled={enabled}>{props.children}</FeatureSwitchesProvider>;
+}
+
+export function AdvancedFeaturesProvider(props: ParentProps) {
+  return (
+    <context.provider>
+      <ActiveFeatureSwitches>{props.children}</ActiveFeatureSwitches>
+    </context.provider>
+  );
+}

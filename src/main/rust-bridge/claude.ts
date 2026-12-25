@@ -359,9 +359,9 @@ const SPAWN_PATH_ERRORS = new Set(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "ELOO
 type ClaudeProcessError = Error & {
   telemetryMessage?: string;
   errorClass?: string;
-  exitCode?: number;
+  exitCode?: number | undefined;
   signal?: string;
-  code?: string;
+  code?: string | undefined;
 };
 
 function withFields(error: Error, fields: Omit<ClaudeProcessError, keyof Error>): ClaudeProcessError {

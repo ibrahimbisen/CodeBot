@@ -10,7 +10,7 @@ use codebot_app_services::host::SharedChat;
 use codebot_runtime::attention_approvals::registry::SurfacedUiBlock;
 use codebot_runtime::conversation_runtime::ConversationRuntime;
 use codebot_runtime::tool_catalog::Gate;
-use codebot_runtime::tools::ToolError;
+use codebot_runtime::tools::{ToolError, tool_failure};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -68,6 +68,18 @@ impl HostEnv {
     }
 }
 
+/// The call of a board tool with the files that the limits of its agent allow; every other call as it is.
+fn board_call(host: &AgentHost, agent_id: Option<&str>, params: &Value) -> Result<Value, String> {
+    let mut params = params.clone();
+    let board = params.get("tool").and_then(Value::as_str).is_some_and(|tool| tool.starts_with("velm_"));
+    if let (true, Some(agent_id), Some(arguments)) = (board, agent_id, params.get_mut("arguments"))
+        && let Some(limits) = super::limits::of(host, agent_id)?
+    {
+        limits.check_board_files(arguments)?;
+    }
+    Ok(params)
+}
+
 /// A failure of the attention registry: the text of what the TS threw.
 fn thrown(message: String) -> ToolError {
     ToolError::Failed(message)
@@ -75,7 +87,7 @@ fn thrown(message: String) -> ToolError {
 
 /// A failure of a host part: its message, as the TS error.
 /// `decodeLink(row)` of `messaging-store.ts`: `None` for no row; a row without a required column fails.
-pub(super) fn decode_link(row: &Value) -> Result<Option<Value>, String> {
+pub(crate) fn decode_link(row: &Value) -> Result<Option<Value>, String> {
     if row.is_null() {
         return Ok(None);
     }
@@ -118,8 +130,16 @@ impl ToolEnv for HostEnv {
         super::member_tools::check(self, agent_id, params)
     }
 
+    fn sent_files<'a>(&'a self, agent_id: &'a str, paths: Vec<String>) -> Fut<'a, Vec<String>> {
+        Box::pin(async move { super::attachments::sent_files(&self.host, agent_id, paths).await.map_err(ToolError::Failed) })
+    }
+
     fn browser_allowed(&self) -> bool {
         self.gate().browser
+    }
+
+    fn delivery_from_chrome(&self, delivery_id: &str) -> Res<bool> {
+        Ok(self.host.delivery().from_chrome(delivery_id))
     }
 
     /// The `codebot_browser` namespace: the runtime's browser router over the app's browser
@@ -463,8 +483,14 @@ impl ToolEnv for HostEnv {
         Ok(())
     }
 
-    fn turn_sender_timezone(&self, _agent_id: &str, _turn_id: &str) -> Res<Option<String>> {
-        Ok(None)
+    fn chosen_timezone(&self) -> Res<Option<String>> {
+        Ok(self.host.tools().chosen_timezone())
+    }
+
+    fn turn_sender_timezone(&self, agent_id: &str, turn_id: &str) -> Res<Option<String>> {
+        let deliveries = self.find_deliveries_by_turn(agent_id, turn_id)?;
+        let of_people = deliveries.iter().map(|context| &context["delivery"]).filter(|delivery| delivery["sender"]["kind"] == "user");
+        Ok(of_people.filter_map(|delivery| delivery["id"].as_str()).find_map(|id| self.host.delivery().timezone(id)))
     }
 
     // ------------------------------------------------------------------ the mailbox (AGENT-MAILBOX)
@@ -813,12 +839,13 @@ impl ToolEnv for HostEnv {
                     if let Some(refused) = super::profile::refused_model_choice(self, request, params, sender).await? {
                         return Ok(refused);
                     }
-                    self.create_agent_tool(request, params, sender).await
+                    super::profile::create_agent(self, request, params, sender).await
                 }
                 Some(tool @ ("list_models" | "read_agent" | "update_profile" | "update_agents")) => {
                     super::profile::handle(self, request, params, sender, tool).await
                 }
                 Some(tool) if super::projects::is_project_tool(tool) => super::projects::handle(self, request, params, sender).await,
+                Some(tool) if super::dev_server_tools::owns(tool) => super::dev_server_tools::handle(self, request, params, sender).await,
                 Some("attach_files_to_response") => {
                     let args = params.get("arguments").cloned().unwrap_or(Value::Null);
                     let paths: Vec<String> = args
@@ -856,12 +883,8 @@ impl ToolEnv for HostEnv {
                 Some("set_commit_co_author") => super::owner_settings::set_commit_co_author(self, request, params, sender).await,
                 Some("set_browser_profile") => super::owner_settings::set_browser_profile(self, request, params, sender).await,
                 Some("html_preview") => super::html_preview::handle(self, params).await,
-                Some("list_library_folders") => {
-                    Ok(super::library::list(self, sender, params.get("arguments").unwrap_or(&Value::Null)).await)
-                }
-                Some("organize_library") => {
-                    Ok(super::library::organize(self, sender, params.get("arguments").unwrap_or(&Value::Null)).await)
-                }
+                Some("list_library_folders") => super::library::list(self, sender, params.get("arguments")).await,
+                Some("organize_library") => super::library::organize(self, sender, params.get("arguments")).await,
                 Some(tool) if super::names::WORKFLOW_TOOL_NAMES.contains(&tool) => super::workflows::handle(self, request, params, sender).await,
                 Some(super::names::WORKFLOW_ANSWER_TOOL) => super::workflows::answer(self, params, sender).await,
                 Some(tool) if super::names::CRM_TOOL_NAMES.contains(&tool) => super::crm::handle(self, params, sender).await,
@@ -907,6 +930,10 @@ impl ToolEnv for HostEnv {
             let id = format!("tool-{}", SEQ.fetch_add(1, Ordering::Relaxed) + 1);
             let thread_id = params.get("threadId").and_then(Value::as_str).unwrap_or_default();
             let agent_id = self.agent_for_thread(thread_id)?;
+            let params = match board_call(&self.host, agent_id.as_deref(), params) {
+                Ok(params) => params,
+                Err(refused) => return Ok(RustOutcome::Answer { answer: tool_failure(&refused), remembered: Vec::new() }),
+            };
             let gate = self.gate();
             let features: serde_json::Map<String, Value> =
                 gate.features.iter().map(|(name, on)| (name.clone(), Value::Bool(*on))).collect();
@@ -939,107 +966,5 @@ impl ToolEnv for HostEnv {
                 }
             }
         })
-    }
-}
-
-impl HostEnv {
-    /// `codebot.create_agent`: an agent makes a new agent after the user accepts the card
-    /// (`#createAgent` of the TS, with an owner approval before it).
-    async fn create_agent_tool(&self, request: &ToolRequest, params: &Value, sender: &str) -> Res<Value> {
-        use codebot_runtime::tools::{tool_failure, tool_result};
-        let args = params.get("arguments").and_then(Value::as_object).cloned().unwrap_or_default();
-        let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
-        let Some(name) = text("name") else {
-            return Ok(tool_failure("Give the new agent a name (name) and its first task (initialMessage)."));
-        };
-        let Some(initial_message) = text("initialMessage") else {
-            return Ok(tool_failure("Give the new agent its first task in initialMessage."));
-        };
-        let description = text("description").unwrap_or_default();
-        let caller = self.list_agents()?.into_iter().find(|agent| agent.get("id").and_then(Value::as_str) == Some(sender));
-        let mut input = serde_json::Map::new();
-        input.insert("name".into(), json!(name));
-        input.insert("description".into(), json!(description));
-        input.insert("initialMessage".into(), json!(initial_message));
-        input.insert(
-            "avatarSeed".into(),
-            args.get("avatarSeed").filter(|seed| seed.is_string()).cloned().unwrap_or_else(|| json!(self.random_uuid())),
-        );
-        input.insert("avatarHue".into(), args.get("avatarHue").filter(|hue| hue.is_number()).cloned().unwrap_or(Value::Null));
-        if text("provider").is_some() || text("model").is_some() {
-            for key in ["provider", "model", "reasoningEffort"] {
-                if let Some(value) = text(key) {
-                    input.insert(key.into(), json!(value));
-                }
-            }
-        } else if let Some(caller) = &caller {
-            for key in ["provider", "model", "reasoningEffort"] {
-                if let Some(value) = caller.get(key).and_then(Value::as_str).filter(|value| !value.is_empty()) {
-                    input.insert(key.into(), json!(value));
-                }
-            }
-            if let Some(effort) = text("reasoningEffort") {
-                input.insert("reasoningEffort".into(), json!(effort));
-            }
-        }
-        let input = match crate::lifecycle::inputs::parse_create_agent(&Value::Object(input)) {
-            Ok(input) => input,
-            Err(error) => return Ok(tool_failure(&error.message)),
-        };
-
-        // The user accepts or denies the new agent on a card before anything is made.
-        let thread_id = params.get("threadId").and_then(Value::as_str).unwrap_or_default();
-        let caller_name = caller.as_ref().and_then(|agent| agent.get("name")).and_then(Value::as_str).unwrap_or("An agent");
-        let mut reason = format!("{caller_name} wants to create a new agent \"{name}\".");
-        if !description.is_empty() {
-            reason.push_str(&format!(" Description: {description}"));
-        }
-        reason.push_str(&format!(" First task: {initial_message}"));
-        let approval = json!({
-            "requestId": request.id_json(),
-            "agentId": sender,
-            "threadId": self.public_thread_id(sender, thread_id)?,
-            "turnId": params.get("turnId").cloned().unwrap_or(Value::Null),
-            "kind": "permissions",
-            "command": null,
-            "cwd": null,
-            "reason": reason,
-            "grantRoot": null,
-            "permissions": null,
-        });
-        let decision = crate::attention::await_tool_approval(
-            &self.host,
-            self.shared_client()?,
-            &request.to_json(),
-            request.signal.is_cancelled(),
-            &approval,
-            true,
-            true,
-        )
-        .await
-        .map_err(failed)?;
-        if decision != "accept" && decision != "acceptForSession" {
-            return Ok(tool_result(&if decision == "cancel" {
-                json!({ "status": "cancelled", "next": "Nobody answered the card, so no agent was made." })
-            } else {
-                json!({ "status": "declined", "next": "The user selected Deny, so no agent was made. Do not try again for this request." })
-            }));
-        }
-
-        let member = self.host.member_of_agent(sender);
-        let configure = member.map(|member| crate::lifecycle::create::for_member(Arc::clone(&self.host), member));
-        let created = crate::lifecycle::create::create_agent(&self.host, &input, configure, None, None, false).await.map_err(failed)?;
-        let agent_id = crate::store::agent::id(&created).to_string();
-        let mut agent = Value::Object(created);
-        if let Some(title) = text("title") {
-            let mut update = serde_json::Map::new();
-            update.insert("agentId".into(), json!(agent_id));
-            update.insert("title".into(), json!(title));
-            if let Ok(updated) = self.host.store().and_then(|store| store.update_agent(&update, Some(sender))) {
-                agent = Value::Object(updated);
-            }
-            let _ = crate::lifecycle::emit_agents_changed(&self.host);
-        }
-        Ok(tool_result(&agent))
     }
 }

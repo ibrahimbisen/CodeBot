@@ -56,7 +56,9 @@ pub fn app_history() -> Option<Arc<dyn MessagingHistoryStore>> {
 pub fn app_messaging_host(
     history: Option<Arc<dyn MessagingHistoryStore>>,
 ) -> (Arc<MessagingHost>, mpsc::Receiver<HostEvent>) {
-    app_messaging_host_with(std::env::var(TEST_ORIGIN_ENV).ok().as_deref(), cfg!(debug_assertions), history)
+    let test_build = codebot_os::test_mode::BUILT_IN;
+    let origin = test_build.then(|| std::env::var(TEST_ORIGIN_ENV).ok()).flatten();
+    app_messaging_host_with(origin.as_deref(), test_build, history)
 }
 
 /// [`app_messaging_host`] with the value of [`TEST_ORIGIN_ENV`] given (read only when `debug_build`).
@@ -80,7 +82,7 @@ pub fn app_messaging_host_with(
 /// `http://[::1]:<port>` (nothing else is accepted). With it, every direct-mode platform talks to that mock (Telegram
 /// and Slack at its root, Discord's REST API at `/api/v10` and its gateway at `ws://<host>:<port>/`), and the tokens
 /// stay in memory (`MemoryVault`): a test never reaches a real platform and never writes the OS secret store. Only
-/// debug builds read it; a release build ignores it with a warning.
+/// test builds read it (`codebot_os::test_mode::BUILT_IN`); a release build does not know it.
 pub const TEST_ORIGIN_ENV: &str = "CODEBOT_MESSAGING_TEST_ORIGIN";
 
 /// The direct-mode origins for a mock at `origin`, or `None` when it is not a loopback HTTP origin with a port.
@@ -102,6 +104,9 @@ pub fn test_origins(origin: &str) -> Option<codebot_messaging::direct::DirectOri
 /// [`TEST_ORIGIN_ENV`] as read at start: `None` when it is not set. A value that is not a loopback origin, or any
 /// value in a release build, is refused with a warning, and the app's settings stay.
 fn test_settings(value: Option<&str>, debug_build: bool) -> Option<codebot_messaging::direct::DirectOrigins> {
+    if !codebot_os::test_mode::BUILT_IN {
+        return None;
+    }
     let value = value.map(str::trim).filter(|value| !value.is_empty())?;
     if !debug_build {
         tracing::warn!("{TEST_ORIGIN_ENV} is ignored: only debug builds read it");

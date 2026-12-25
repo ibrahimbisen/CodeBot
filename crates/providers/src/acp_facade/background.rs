@@ -7,6 +7,9 @@ use crate::acp_flavor::kimi_starts_task;
 
 const STOPPED_OUTPUT: Duration = Duration::from_secs(30);
 
+/// `ACP_WORK_HOLD_MAX_MS`.
+const WORK_HOLD_MAX_MS: f64 = 4.0 * 60.0 * 60_000.0;
+
 pub(super) struct OpeningTurn {
     facade: AcpFacade,
     thread_id: String,
@@ -67,7 +70,7 @@ impl AcpFacade {
         OpeningTurn { facade: self.clone(), thread_id: thread_id.to_string() }
     }
 
-    fn turn_opening(&self, thread_id: &str) -> bool {
+    pub(super) fn turn_opening(&self, thread_id: &str) -> bool {
         self.inner.opening_turns.lock().unwrap().contains_key(thread_id)
     }
 
@@ -102,6 +105,7 @@ impl AcpFacade {
         });
         if stopped {
             guard.background_skip_until = Some(Instant::now() + STOPPED_OUTPUT);
+            Self::forget_wake(guard);
         }
     }
 
@@ -153,15 +157,44 @@ impl AcpFacade {
         tokio::spawn(async move { facade.watch_background_turns(session, held).await });
     }
 
+    /// `#runningBackgroundSubagents`: the start times of the background subagents that run in the chat.
+    fn background_subagents(&self, thread_id: &str) -> Vec<String> {
+        self.inner.subagents.lock().unwrap().running_background_starts(thread_id)
+    }
+
+    /// `#heldByBackgroundSubagent`: a background subagent keeps the chat open, for [`WORK_HOLD_MAX_MS`] at most.
+    pub(super) fn held_by_background_subagent(&self, thread_id: &str) -> bool {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0);
+        let since = codebot_runtime::routine_timer::iso_ms(now - WORK_HOLD_MAX_MS);
+        self.background_subagents(thread_id).into_iter().any(|started| started > since)
+    }
+
+    /// `runsBackgroundWork()`: work of a chat goes on after its turn. The app does not stop the agent process then.
+    pub fn runs_background_work(&self) -> bool {
+        let threads: Vec<_> = self.inner.threads.lock().unwrap().iter().map(|(id, thread)| (id.clone(), thread.clone())).collect();
+        let holds = |thread: &Arc<Mutex<Thread>>| {
+            let guard = thread.lock().unwrap();
+            guard.background_until.is_some() || guard.after_prompt.holds()
+        };
+        threads.iter().any(|(id, thread)| holds(thread) || self.held_by_background_subagent(id))
+    }
+
     async fn watch_background_turns(self, session: String, held: Arc<Mutex<Thread>>) {
         let stall = self.inner.options.turn_stall.unwrap_or(DEFAULT_TURN_STALL);
         loop {
-            let watching = self.is_current(&session, &held) && {
-                let guard = held.lock().unwrap();
-                guard.background_until.is_some_and(|until| Instant::now() < until) || guard.mapper.as_ref().is_some_and(TurnMapper::is_unprompted)
-            };
-            if !watching {
-                break;
+            let kept = self.is_current(&session, &held);
+            let subagent = kept && self.held_by_background_subagent(&session);
+            {
+                let mut guard = held.lock().unwrap();
+                let watching = kept
+                    && (subagent
+                        || guard.background_until.is_some_and(|until| Instant::now() < until)
+                        || guard.mapper.as_ref().is_some_and(TurnMapper::is_unprompted));
+                if !watching {
+                    guard.background_until = None;
+                    guard.background_updated_at = None;
+                    break;
+                }
             }
             tokio::time::sleep(self.inner.options.background_poll).await;
             let (prompted, cwd) = {
@@ -171,7 +204,9 @@ impl AcpFacade {
             if prompted || self.turn_opening(&session) {
                 continue;
             }
-            if let Some(updated_at) = self.session_updated_at(&session, &cwd).await {
+            let subagent_runs = !self.background_subagents(&session).is_empty();
+            let updated_at = if subagent_runs { None } else { self.read_updated_at(&session, &cwd).await.ok().flatten() };
+            if let Some(updated_at) = updated_at {
                 let changed = held.lock().unwrap().background_updated_at.as_ref().is_none_or(|seen| !same_js_value(&updated_at, seen));
                 if changed {
                     match self.replay_background(&session, &held).await {
@@ -187,11 +222,6 @@ impl AcpFacade {
                 }
             }
             self.end_quiet_background_turn(&session, &held, stall);
-        }
-        {
-            let mut guard = held.lock().unwrap();
-            guard.background_until = None;
-            guard.background_updated_at = None;
         }
         if self.is_current(&session, &held) && held.lock().unwrap().mapper.is_none() {
             self.mark_idle(&session);
@@ -224,23 +254,6 @@ impl AcpFacade {
         guard.steer_replies.clear();
         Self::note_turn_end(guard, &notes);
         self.with_history(guard.started_at, &mapper, notes)
-    }
-
-    async fn session_updated_at(&self, session: &str, cwd: &str) -> Option<Value> {
-        let response = self
-            .inner
-            .client
-            .request_with_timeout("session/list", json!({"cwd": cwd}), self.inner.options.request_timeout)
-            .await
-            .ok()?;
-        response
-            .get("sessions")?
-            .as_array()?
-            .iter()
-            .find(|entry| entry.get("sessionId").and_then(Value::as_str) == Some(session))?
-            .get("updatedAt")
-            .filter(|value| !value.is_null())
-            .cloned()
     }
 
     async fn replay_background(&self, session: &str, held: &Arc<Mutex<Thread>>) -> Result<bool, String> {
@@ -372,14 +385,24 @@ impl AcpFacade {
         if !mapper.is_unprompted() {
             let serial = guard.turn_serial;
             drop(guard);
-            self.abandon_after_grace(thread_id, &thread, serial);
-            self.inner.client.cancel(thread_id)?;
+            let at_once = self.flag("cancelLocallyThenResume") == json!(true);
+            if !at_once {
+                self.abandon_after_grace(thread_id, &thread, serial);
+            }
+            let cancelled = self.inner.client.cancel(thread_id);
+            self.cancel_requests(&thread, serial);
+            if at_once {
+                self.abandon_turn(thread_id, &thread, serial, "interrupted", None, None);
+            }
+            cancelled?;
             return Ok(json!({}));
         }
         mapper.abandon();
+        let serial = guard.turn_serial;
         let _ = self.inner.client.cancel(thread_id);
         let notes = self.complete_unprompted(&mut guard, "interrupted");
         drop(guard);
+        self.cancel_requests(&thread, serial);
         self.emit_thread(thread_id, notes);
         self.mark_idle(thread_id);
         Ok(json!({}))

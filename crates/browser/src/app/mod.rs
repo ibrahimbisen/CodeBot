@@ -8,13 +8,23 @@
 //! history in a blank Electron view; here they come from the page itself (`Page.frameStartedLoading`,
 //! `Page.frameStoppedLoading`, `Page.getNavigationHistory`), as the Electron view reports them for its own pages.
 pub mod agent;
+mod agent_snapshot;
 mod agent_tabs;
+mod chats;
+mod downloads;
+mod environment;
+pub mod forms;
+mod page_dialogs;
+mod page_log;
+mod protection;
 pub mod secret;
 pub mod inputs;
 pub mod pane;
 pub mod remote;
 pub mod script;
+mod sent_files;
 pub mod sessions;
+mod site_icon;
 pub mod state;
 pub mod text;
 
@@ -23,7 +33,7 @@ use crate::profiles::TabSession;
 use sessions::{Hosts, TabSessionOptions};
 use crate::screencast::Frame;
 use inputs::{Bounds, HttpSignInInput, LiveViewDrop, NavigateInput, OpenInput, PermissionAnswer, ViewInput, ViewTarget, VisibilityInput};
-use pane::{Geometry, Pane, PaneHooks};
+use pane::{Geometry, Pane, PaneHooks, clamp_geometry};
 use serde_json::{Value, json};
 use state::{BROWSER_STATE_FILE, StoredState, StoredTab, default_environment};
 use std::collections::{HashMap, HashSet};
@@ -32,6 +42,8 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
+pub use chats::ThreadChat;
+pub use pane::FilePick;
 use text::{AppError, AppResult, BROWSER_TABS_LIMIT, hostname, is_persistable_browser_url, js_slice, normalize_browser_url, persistent_browser_url, random_uuid, source_text, step_place, step_text};
 use tokio::sync::mpsc;
 
@@ -55,8 +67,8 @@ pub trait AppShell: Send + Sync + 'static {
     fn live_view(&self, owner: &str, event: Value);
     /// A frame of `browser:live-view-event` to the window `owner`.
     fn live_frame(&self, owner: &str, tab_id: &str, sequence: u64, frame: Arc<Frame>);
-    /// The app's file picker over the window `owner` (`openFile`, with `multiSelections` when `multiple`).
-    fn pick_files(&self, owner: &str, multiple: bool) -> BoxFuture<Option<Vec<String>>>;
+    /// The app's file picker over the window `owner`: files, or the one folder a page asked for.
+    fn pick_files(&self, owner: &str, pick: FilePick) -> BoxFuture<Option<Vec<String>>>;
     /// The question before the download of Chrome Headless Shell: true = download.
     fn ask_browser_download(&self) -> BoxFuture<bool>;
     /// The window that shows the panel of `target`, if there is one.
@@ -67,6 +79,9 @@ pub trait AppShell: Send + Sync + 'static {
     }
     /// `userBrowsing.record(agentId, step)`: a step of the person on a tab of this agent.
     fn record_user_step(&self, _agent_id: &str, _step: Value) {}
+    fn agent_chat(&self, _thread_id: &str) -> Option<ThreadChat> {
+        None
+    }
     /// The threads that have a running turn: the idle close keeps the tabs of these threads.
     fn running_agent_threads(&self) -> BoxFuture<Vec<String>> {
         Box::pin(async { Vec::new() })
@@ -83,6 +98,8 @@ pub struct AppConfig {
     pub user_data: PathBuf,
     /// `<CodeBot>/Downloads` of the agents' downloads.
     pub downloads_root: Option<PathBuf>,
+    /// The folder of the downloaded browser, when it is not in `user_data` (`CODEBOT_CHROME_ROOT` comes first).
+    pub chrome_root: Option<PathBuf>,
     pub languages: Vec<String>,
     pub system_version: Option<String>,
     /// The `CODEBOT_*` variables that the launch reads (`std::env` by default).
@@ -92,7 +109,7 @@ pub struct AppConfig {
 impl AppConfig {
     pub fn new(user_data: PathBuf) -> AppConfig {
         let env = std::env::vars().filter(|(k, _)| k.starts_with("CODEBOT_")).collect();
-        AppConfig { user_data, downloads_root: None, languages: vec![], system_version: None, env }
+        AppConfig { user_data, downloads_root: None, chrome_root: None, languages: vec![], system_version: None, env }
     }
 
     fn var(&self, name: &str) -> Option<&str> {
@@ -114,6 +131,12 @@ const TEACH_MAX_STEPS: usize = 200;
 const TEACH_MAX_DURATION_MS: u64 = 10 * 60 * 1000;
 const BROWSER_PAGE_CRASH_RELOADED: &str = "The page crashed and CodeBot loaded it again. Refs from before the crash are stale.";
 const BROWSER_PAGE_CRASH_KEPT: &str = "The page crashed. CodeBot did not reload it.";
+const CRASH_WINDOW_MS: u64 = 60_000;
+const CRASH_RELOADS: usize = 3;
+const PAGE_POLL: Duration = Duration::from_millis(50);
+const QUEUE_WAITS: &str = "An earlier action on this tab did not finish, so this call did not run. Open the page in a new tab, or try again later.";
+/// `TOOL_QUEUE_WAIT_MS`: how long an agent tool waits for the actions before it on the same tab.
+const TOOL_QUEUE_WAIT: Duration = Duration::from_secs(120);
 const LOAD_TIMEOUT_TEXT: &str = "Navigation timed out waiting for the page to load.";
 
 /// `systemBrowsersAllowed`.
@@ -161,7 +184,8 @@ fn profile_dir(config: &AppConfig) -> PathBuf {
 }
 
 fn chrome_root(config: &AppConfig) -> PathBuf {
-    config.var("CODEBOT_CHROME_ROOT").map(PathBuf::from).unwrap_or_else(|| config.user_data.join("chrome-for-testing"))
+    let chosen = config.var("CODEBOT_CHROME_ROOT").map(PathBuf::from).or_else(|| config.chrome_root.clone());
+    chosen.unwrap_or_else(|| config.user_data.join("chrome-for-testing"))
 }
 
 /// `rustBrowserLaunchParams` with the pages in this browser (`siteSignIn`).
@@ -208,6 +232,13 @@ struct HttpPrompt {
     refused: bool,
 }
 
+/// Who controls a tab (`BrowserUserControlHolder`): the person at this computer, or a member over the Team API.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ControlHolder {
+    Local,
+    Member { member_id: String, session_id: String },
+}
+
 struct Teach {
     started_at: u64,
     steps: Vec<Value>,
@@ -223,6 +254,7 @@ struct AppTab {
     agent_session: Option<String>,
     profile: Option<String>,
     shared_thread_ids: Vec<String>,
+    last_tool: Option<(String, u64)>,
     user_opened: bool,
     /// A private tab (`openPrivate`): the id of the private tab that its group started with (popups share it).
     private: Option<String>,
@@ -238,10 +270,28 @@ struct AppTab {
     permission_request: Option<Value>,
     http_sign_in: Option<HttpPrompt>,
     documents: u64,
-    /// Agent code (`evaluate`, `run_script`) ran in this document: its origin and the document count.
-    agent_code: Option<(String, u64)>,
+    /// The origins where agent code (`evaluate`, `run_script`) ran since the document started.
+    scripted: HashSet<String>,
+    worker_exposed: HashSet<String>,
     load_generation: u64,
-    diagnostic_errors: u64,
+    crashes: u64,
+    crashed_at: Vec<u64>,
+    crash_kept: bool,
+    recording: bool,
+    log: page_log::PageLog,
+    error_count_due: bool,
+    dialog: Option<page_dialogs::PageDialog>,
+    dialog_watches: Vec<page_dialogs::DialogOwner>,
+    person_input_at: u64,
+    secret_running: bool,
+    secret_document: bool,
+    secret_shown: bool,
+    secret_blocked: bool,
+    filled_card: bool,
+    operations: u64,
+    image: Option<agent_snapshot::TakenImage>,
+    site_icon: Option<site_icon::SiteIcon>,
+    site_recall: Option<(String, String)>,
     pending_operations: usize,
     preview: Option<((String, u64), Value)>,
     queue: Arc<tokio::sync::Mutex<()>>,
@@ -260,6 +310,7 @@ impl AppTab {
             agent_session: None,
             profile: None,
             shared_thread_ids: vec![],
+            last_tool: None,
             user_opened: false,
             private: None,
             info: None,
@@ -274,9 +325,27 @@ impl AppTab {
             permission_request: None,
             http_sign_in: None,
             documents: 0,
-            agent_code: None,
+            scripted: HashSet::new(),
+            worker_exposed: HashSet::new(),
             load_generation: 0,
-            diagnostic_errors: 0,
+            crashes: 0,
+            crashed_at: vec![],
+            crash_kept: false,
+            recording: false,
+            log: Default::default(),
+            error_count_due: false,
+            dialog: None,
+            dialog_watches: vec![],
+            person_input_at: 0,
+            secret_running: false,
+            secret_document: false,
+            secret_shown: false,
+            secret_blocked: false,
+            filled_card: false,
+            operations: 0,
+            image: None,
+            site_icon: None,
+            site_recall: None,
             pending_operations: 0,
             preview: None,
             queue: Arc::default(),
@@ -295,6 +364,35 @@ impl AppTab {
     fn page(&self) -> (String, u64) {
         (self.current_url(), self.documents)
     }
+
+    fn page_crashed(&mut self, now: u64) -> bool {
+        self.host_id = None;
+        if let Some(watcher) = self.watcher.take() {
+            watcher.abort();
+        }
+        self.crashes += 1;
+        self.dialog = None;
+        self.loading = false;
+        self.recording = false;
+        self.document_ended();
+        self.crashed_at.retain(|at| now.saturating_sub(*at) < CRASH_WINDOW_MS);
+        self.crashed_at.push(now);
+        self.crashed_at.len() <= CRASH_RELOADS
+    }
+
+    fn crash_text(&self) -> &'static str {
+        if self.crash_kept { BROWSER_PAGE_CRASH_KEPT } else { BROWSER_PAGE_CRASH_RELOADED }
+    }
+
+    fn hides_agent_text(&self) -> bool {
+        self.secret_running || self.secret_shown || self.filled_card
+    }
+
+    fn document_ended(&mut self) {
+        self.secret_document = false;
+        self.secret_shown = false;
+        self.filled_card = false;
+    }
 }
 
 struct State {
@@ -304,9 +402,10 @@ struct State {
     bounds: Option<Bounds>,
     target: ViewTarget,
     shown: Option<String>,
-    user_control: HashSet<String>,
-    /// The tabs of an agent takeover: the person signs in or solves a check; the agent's tools wait.
-    takeover: HashSet<String>,
+    user_control: HashMap<String, ControlHolder>,
+    /// The tabs of an agent takeover: the person signs in or solves a check; the agent's tools wait. The value: a
+    /// sign-in came into the tab since then.
+    takeover: HashMap<String, bool>,
     teach: HashMap<String, Teach>,
     write_path: PathBuf,
     crashes: Vec<u64>,
@@ -320,6 +419,19 @@ impl State {
 
     fn tab_mut(&mut self, id: &str) -> Option<&mut AppTab> {
         self.tabs.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Why no agent tool can use this tab now.
+    fn held_from_agents(&self, tab_id: &str) -> Option<String> {
+        if self.tab(tab_id)?.secret_running {
+            return Some(agent::PROTECTED.to_string());
+        }
+        if self.takeover.contains_key(tab_id) {
+            return Some(format!("Browser tab is under user takeover: {tab_id}"));
+        }
+        self.user_control
+            .contains_key(tab_id)
+            .then(|| format!("A person controls the browser tab {tab_id} now. Wait until they give it back, then take a fresh snapshot."))
     }
 
     fn by_host(&self, host_id: &str) -> Option<&AppTab> {
@@ -354,6 +466,7 @@ pub struct BrowserApp {
     pane: Arc<Pane>,
     /// The live views of Team API peers (`remote`).
     remote: Arc<remote::RemoteViews>,
+    sent_files: Arc<sent_files::SentFiles>,
     config: AppConfig,
     state: Mutex<State>,
     persist_lock: tokio::sync::Mutex<()>,
@@ -371,8 +484,12 @@ pub struct BrowserApp {
     held_turns: Mutex<Vec<agent_tabs::HeldTurn>>,
     /// Wakes the agent calls that wait for the person to give a tab back.
     control_released: tokio::sync::Notify,
+    dialog_changed: tokio::sync::Notify,
     /// The secure inputs that the agents prepared and have not used yet, by handle.
     secrets: secret::Secrets,
+    agent_code_origins: Mutex<HashMap<Option<String>, HashSet<String>>>,
+    downloads: Mutex<downloads::Downloads>,
+    site_icons: site_icon::SiteIcons,
     /// The runtime of the app: sync methods (`apply_view`, `schedule_persist`, ...) can come from a thread without a Tokio runtime.
     rt: tokio::runtime::Handle,
 }
@@ -393,7 +510,7 @@ impl PaneHooks for Hooks {
 
     fn user_input(&self, tab_id: &str) {
         if let Some(app) = self.app.upgrade() {
-            app.note_use(tab_id);
+            app.note_person_input(tab_id);
         }
     }
 
@@ -416,12 +533,26 @@ impl PaneHooks for Hooks {
         })
     }
 
-    fn pick_files(&self, owner: &str, multiple: bool, _accept: &str) -> BoxFuture<Option<Vec<String>>> {
-        self.shell.pick_files(owner, multiple)
+    fn pick_files(&self, owner: &str, pick: FilePick) -> BoxFuture<Option<Vec<String>>> {
+        self.shell.pick_files(owner, pick)
     }
 
     fn error(&self, what: &str, error: &str) {
         self.shell.log(what, error);
+    }
+}
+
+struct PendingOperation {
+    app: Weak<BrowserApp>,
+    tab_id: String,
+}
+
+impl Drop for PendingOperation {
+    fn drop(&mut self) {
+        let Some(app) = self.app.upgrade() else { return };
+        if let Some(t) = lock(&app.state).tab_mut(&self.tab_id) {
+            t.pending_operations = t.pending_operations.saturating_sub(1);
+        }
     }
 }
 
@@ -442,6 +573,9 @@ impl BrowserApp {
         let frames = host.pane_frames();
         let hosts = Hosts::new(host);
         let write_path = config.user_data.join(BROWSER_STATE_FILE);
+        let sent_files = Arc::new(sent_files::SentFiles::new(&config.user_data));
+        let left = sent_files.clone();
+        let _ = tokio::task::spawn_blocking(move || left.clear()).await;
         let rt = tokio::runtime::Handle::current();
         let app = Arc::new_cyclic(|me: &Weak<BrowserApp>| {
             let remote = Arc::new(remote::RemoteViews::default());
@@ -455,6 +589,7 @@ impl BrowserApp {
                 shell: shell.clone(),
                 pane,
                 remote,
+                sent_files: sent_files.clone(),
                 config,
                 state: Mutex::new(State {
                     tabs: vec![],
@@ -463,8 +598,8 @@ impl BrowserApp {
                     bounds: None,
                     target: ViewTarget::Main,
                     shown: None,
-                    user_control: HashSet::new(),
-                    takeover: HashSet::new(),
+                    user_control: HashMap::new(),
+                    takeover: HashMap::new(),
                     teach: HashMap::new(),
                     write_path,
                     crashes: vec![],
@@ -479,7 +614,11 @@ impl BrowserApp {
                 calls: Mutex::new(Vec::new()),
                 held_turns: Mutex::new(Vec::new()),
                 control_released: tokio::sync::Notify::new(),
+                dialog_changed: tokio::sync::Notify::new(),
                 secrets: Default::default(),
+                agent_code_origins: Mutex::default(),
+                downloads: Mutex::default(),
+                site_icons: Default::default(),
                 rt,
             }
         });
@@ -504,7 +643,7 @@ impl BrowserApp {
                     Ok(f) => match me.upgrade() {
                         Some(app) => {
                             app.pane.frame(&f);
-                            app.remote.frame(&f);
+                            app.remote_frame(&f);
                         }
                         None => break,
                     },
@@ -671,7 +810,7 @@ impl BrowserApp {
             "ownerThreadId": tab.owner_thread_id,
             "ownerAgentId": tab.owner_agent_id,
             "environment": environment,
-            "diagnosticErrorCount": tab.diagnostic_errors,
+            "diagnosticErrorCount": tab.log.errors(),
             "canGoBack": tab.can_go_back,
             "canGoForward": tab.can_go_forward,
         });
@@ -684,10 +823,16 @@ impl BrowserApp {
         if let Some(r) = &tab.permission_request {
             v["permissionRequest"] = r.clone();
         }
+        if tab.recording {
+            v["recording"] = json!(true);
+        }
         if let Some(prompt) = &tab.http_sign_in {
             v["httpSignIn"] = if prompt.refused { json!({"origin": prompt.origin, "refused": true}) } else { json!({"origin": prompt.origin}) };
         }
         if listed {
+            if let Some(icon) = site_icon::shown_icon(tab, v["url"].as_str().unwrap_or_default()) {
+                v["icon"] = json!(icon);
+            }
             v["hosted"] = json!(true);
             v["lastUsedAt"] = json!(tab.last_used_at);
             if s.shown.as_deref() == Some(tab.id.as_str()) {
@@ -699,7 +844,7 @@ impl BrowserApp {
             if tab.user_opened {
                 v["userOpened"] = json!(true);
             }
-            if s.user_control.contains(&tab.id) {
+            if s.user_control.contains_key(&tab.id) {
                 v["userControl"] = json!(true);
             }
         }
@@ -741,7 +886,7 @@ impl BrowserApp {
 
     /// `getControlState`: the agents' running browser actions.
     pub fn control_state(&self) -> Value {
-        json!({"sessions": agent_tabs::sessions_json(&lock(&self.held_turns), &lock(&self.calls))})
+        json!({"sessions": self.all_sessions()})
     }
 
     /// `#emitChanged`: `browser:display-state-event` to every window. `privateTabIds` is for the Team API only; the
@@ -763,11 +908,12 @@ impl BrowserApp {
         let (shown, wake) = {
             let mut s = lock(&self.state);
             let window = if s.target == target { window } else { self.shell.view_window(s.target) };
-            let active = s.active.clone().and_then(|id| s.tab(&id).map(|t| (t.id.clone(), t.host_id.is_none())));
+            let active = s.active.clone().and_then(|id| s.tab(&id).map(|t| (t.id.clone(), t.pending_restore, environment::own_size(&t.environment))));
             match (s.visible, s.bounds, active, window) {
-                (true, Some(b), Some((id, sleeping)), Some(w)) => {
+                (true, Some(b), Some((id, sleeping, own_size)), Some(w)) => {
                     s.shown = Some(id.clone());
-                    (Some((id.clone(), Geometry { width: b.width * w.zoom, height: b.height * w.zoom, scale: w.scale })), sleeping.then_some(id))
+                    let panel = || clamp_geometry(Geometry { width: b.width * w.zoom, height: b.height * w.zoom, scale: w.scale });
+                    (Some((id.clone(), own_size.unwrap_or_else(panel))), sleeping.then_some(id))
                 }
                 _ => {
                     s.shown = None;
@@ -940,8 +1086,10 @@ impl BrowserApp {
                 host_id
             }
         };
-        let _ = self.hosts.handle("navigate", json!({"tabId": host_id, "url": url, "waitUntil": "load", "timeoutMs": NAVIGATION_MS})).await;
+        self.apply_environment(tab_id, &host_id).await;
+        let loaded = self.hosts.handle("navigate", json!({"tabId": host_id, "url": url, "waitUntil": "load", "timeoutMs": NAVIGATION_MS})).await;
         let _ = self.hosts.handle("historyClear", json!({"tabId": host_id})).await;
+        self.load_ended(tab_id, loaded.err().map(|e| e.to_string()).as_deref()).await;
         self.refresh_history(tab_id).await;
         Ok(())
     }
@@ -964,6 +1112,7 @@ impl BrowserApp {
             let Some(page) = page else { return };
             let mut events = page.cdp().subscribe();
             let session = page.session().to_string();
+            let _ = page.cdp().send("Log.enable", json!({}), Some(&session)).await;
             loop {
                 let event = match events.recv().await {
                     Ok(e) => e,
@@ -981,13 +1130,18 @@ impl BrowserApp {
                         app.set_loading(&tab_id, false);
                         app.refresh_history(&tab_id).await;
                         app.record_page(&tab_id);
+                        app.read_site_icon(&tab_id);
                     }
                     "Page.navigatedWithinDocument" if top(&event.params) => {
                         app.refresh_history(&tab_id).await;
                         app.record_page(&tab_id);
                     }
                     "Page.frameNavigated" if event.params["frame"]["parentId"].is_null() => app.refresh_history(&tab_id).await,
-                    _ => {}
+                    method => {
+                        if let Some(message) = page_log::page_message(method, &event.params) {
+                            app.page_said(&tab_id, message);
+                        }
+                    }
                 }
             }
         }));
@@ -1057,22 +1211,75 @@ impl BrowserApp {
         F: FnOnce(String) -> Fut,
         Fut: Future<Output = AppResult<T>>,
     {
+        self.queued(tab_id, None, operation).await
+    }
+
+    /// `#enqueue` of an agent tool: its wait has a limit, and a person who took the tab meanwhile keeps it.
+    async fn enqueue_tool<T, F, Fut>(&self, tab_id: &str, operation: F) -> AppResult<T>
+    where
+        F: FnOnce(String) -> Fut,
+        Fut: Future<Output = AppResult<T>>,
+    {
+        self.queued(tab_id, Some(TOOL_QUEUE_WAIT), operation).await
+    }
+
+    async fn queued<T, F, Fut>(&self, tab_id: &str, tool_wait: Option<Duration>, operation: F) -> AppResult<T>
+    where
+        F: FnOnce(String) -> Fut,
+        Fut: Future<Output = AppResult<T>>,
+    {
         self.require_tab(tab_id).await?;
         let queue = lock(&self.state).tab(tab_id).map(|t| t.queue.clone()).ok_or_else(|| unknown_tab(tab_id))?;
+        let _pending = self.pending_operation(tab_id);
+        let _turn = match tool_wait {
+            Some(wait) => tokio::time::timeout(wait, queue.lock()).await.map_err(|_| AppError::new(QUEUE_WAITS))?,
+            None => queue.lock().await,
+        };
+        let host_id = {
+            let mut s = lock(&self.state);
+            if let Some(held) = s.held_from_agents(tab_id).filter(|_| tool_wait.is_some()) {
+                return Err(AppError::new(held));
+            }
+            s.tab_mut(tab_id).and_then(|t| {
+                t.operations += 1;
+                t.host_id.clone()
+            })
+        };
+        match host_id {
+            Some(h) => Box::pin(operation(h)).await,
+            None if lock(&self.state).tab(tab_id).is_some_and(|tab| tab.crash_kept) => Err(AppError::new(BROWSER_PAGE_CRASH_KEPT)),
+            None => Err(AppError::new(format!("Browser tab was closed: {tab_id}"))),
+        }
+    }
+
+    fn pending_operation(&self, tab_id: &str) -> PendingOperation {
         if let Some(t) = lock(&self.state).tab_mut(tab_id) {
             t.pending_operations += 1;
         }
-        let guard = queue.lock().await;
-        let host_id = lock(&self.state).tab(tab_id).and_then(|t| t.host_id.clone());
-        let outcome = match host_id {
-            Some(h) => operation(h).await,
-            None => Err(AppError::new(format!("Browser tab was closed: {tab_id}"))),
-        };
-        drop(guard);
-        if let Some(t) = lock(&self.state).tab_mut(tab_id) {
-            t.pending_operations = t.pending_operations.saturating_sub(1);
+        PendingOperation { app: self.me.clone(), tab_id: tab_id.to_string() }
+    }
+
+    async fn page_of(&self, tab_id: &str) -> Option<String> {
+        let queue = lock(&self.state).tab(tab_id).map(|t| t.queue.clone())?;
+        let page = || lock(&self.state).tab(tab_id).and_then(|t| t.host_id.clone());
+        let idle = queue.lock();
+        tokio::pin!(idle);
+        loop {
+            if let Some(host_id) = page() {
+                return Some(host_id);
+            }
+            tokio::select! {
+                _ = &mut idle => return page(),
+                _ = tokio::time::sleep(PAGE_POLL) => {}
+            }
         }
-        outcome
+    }
+
+    fn note_person_input(&self, tab_id: &str) {
+        self.note_use(tab_id);
+        if let Some(t) = lock(&self.state).tab_mut(tab_id) {
+            t.person_input_at = now_ms();
+        }
     }
 
     fn note_use(&self, tab_id: &str) {
@@ -1136,6 +1343,7 @@ impl BrowserApp {
             }
             None => Ok(Value::Null),
         };
+        let failure = self.load_ended(&tab_id, navigated.as_ref().err().map(|e| e.to_string()).as_deref()).await;
         self.refresh_history(&tab_id).await;
         match navigated {
             Ok(_) => {
@@ -1152,6 +1360,9 @@ impl BrowserApp {
                 }
                 self.emit_changed();
                 self.persist().await?;
+                if let Some(failure) = failure {
+                    return Err(failure);
+                }
                 let reason = AppError::new(e.to_string()).as_reason();
                 return Err(AppError::text("error.backend.browserOpenFailed", &[("url", &url), ("reason", &reason)]));
             }
@@ -1162,7 +1373,6 @@ impl BrowserApp {
     /// `openPrivate`: a tab with its own private browser context (a sign-in page of the host). It has no owner, is not
     /// saved, and closes when its page does not load.
     pub async fn open_private(&self, url: &str) -> AppResult<Value> {
-        self.require_enabled()?;
         let url = normalize_browser_url(url)?;
         let mut tab = AppTab::new(random_uuid(), url.clone(), None, None);
         tab.private = Some(tab.id.clone());
@@ -1245,20 +1455,29 @@ impl BrowserApp {
 
     /// `navigate` (back, forward) and `loadUrl` (an address).
     pub async fn navigate(&self, input: NavigateInput) -> AppResult<()> {
+        self.navigate_within(input, NAVIGATION_MS, None).await
+    }
+
+    /// A navigation with a time limit; `tool_wait` is the queue limit of an agent tool.
+    async fn navigate_within(&self, input: NavigateInput, limit_ms: u64, tool_wait: Option<Duration>) -> AppResult<()> {
         match input {
             NavigateInput::Url { tab_id, url } => {
                 let url = normalize_browser_url(&url)?;
-                self.load(&tab_id, move |t| {
+                self.load(&tab_id, tool_wait, move |t| {
                     t.requested_url = url.clone();
-                    ("navigate", json!({"url": url, "waitUntil": "load", "timeoutMs": NAVIGATION_MS}))
+                    ("navigate", json!({"url": url, "waitUntil": "load", "timeoutMs": limit_ms}))
                 })
                 .await
             }
             NavigateInput::Direction { tab_id, back } => {
                 let method = if back { "back" } else { "forward" };
                 let id = tab_id.clone();
-                self.enqueue(&tab_id, |host_id| async move {
-                    self.host_call(method, json!({"tabId": host_id})).await?;
+                let entry = lock(&self.state).tab(&tab_id).is_some_and(|t| if back { t.can_go_back } else { t.can_go_forward });
+                if entry {
+                    self.leave_silent_page(&tab_id).await;
+                }
+                self.queued(&tab_id, tool_wait, |host_id| async move {
+                    self.host_call(method, json!({"tabId": host_id, "timeoutMs": limit_ms})).await?;
                     if let Some(t) = lock(&self.state).tab_mut(&id) {
                         t.documents += 1;
                     }
@@ -1269,11 +1488,27 @@ impl BrowserApp {
         }
     }
 
+    /// `#leaveSilentPage`: a page whose script keeps running takes no navigation, so its process ends first. The page
+    /// ends before the load waits in the queue: an action on that page can hold the queue.
+    async fn leave_silent_page(&self, tab_id: &str) {
+        let host_id = lock(&self.state).tab(tab_id).filter(|t| !t.secret_running && !t.pending_restore).and_then(|t| t.host_id.clone());
+        let Some(host_id) = host_id else { return };
+        let left = self.host_call("leaveSilentPage", json!({"tabId": host_id})).await;
+        if left.is_ok_and(|left| left["left"] == json!(true)) {
+            self.shell.log("browser", "The page did not answer, so its process ended before the navigation.");
+        }
+    }
+
     /// A load in the tab's queue; a load that the person stopped (`stop`) ends without an error (`untilStopped`).
-    async fn load(&self, tab_id: &str, prepare: impl FnOnce(&mut AppTab) -> (&'static str, Value)) -> AppResult<()> {
+    async fn load(&self, tab_id: &str, tool_wait: Option<Duration>, prepare: impl FnOnce(&mut AppTab) -> (&'static str, Value)) -> AppResult<()> {
+        if let Some(tab) = lock(&self.state).tab_mut(tab_id).filter(|tab| tab.crash_kept) {
+            tab.crash_kept = false;
+            tab.pending_restore = true;
+        }
+        self.leave_silent_page(tab_id).await;
         self.require_tab(tab_id).await?;
         let mut prepare = Some(prepare);
-        self.enqueue(tab_id, |host_id| async move {
+        self.queued(tab_id, tool_wait, |host_id| async move {
             let (generation, method, mut params) = {
                 let mut s = lock(&self.state);
                 let t = s.tab_mut(tab_id).ok_or_else(|| unknown_tab(tab_id))?;
@@ -1283,10 +1518,11 @@ impl BrowserApp {
             };
             params["tabId"] = json!(host_id);
             let outcome = self.host_call(method, params).await;
+            let failure = self.load_ended(tab_id, outcome.as_ref().err().map(|e| e.message.as_str())).await;
             let stopped = lock(&self.state).tab(tab_id).is_none_or(|t| t.load_generation != generation);
             match outcome {
                 Err(_) if stopped => Ok(()),
-                Err(e) => Err(e),
+                Err(e) => Err(failure.unwrap_or(e)),
                 Ok(_) => {
                     if let Some(t) = lock(&self.state).tab_mut(tab_id) {
                         t.documents += 1;
@@ -1300,7 +1536,11 @@ impl BrowserApp {
 
     /// `reload`.
     pub async fn reload(&self, tab_id: &str) -> AppResult<()> {
-        self.load(tab_id, |_| ("reload", json!({"waitUntil": "load"}))).await
+        self.reload_within(tab_id, NAVIGATION_MS, None).await
+    }
+
+    async fn reload_within(&self, tab_id: &str, limit_ms: u64, tool_wait: Option<Duration>) -> AppResult<()> {
+        self.load(tab_id, tool_wait, |_| ("reload", json!({"waitUntil": "load", "timeoutMs": limit_ms}))).await
     }
 
     /// `stop`: ends the load of a loading page.
@@ -1371,33 +1611,52 @@ impl BrowserApp {
                     self.shell.log("closeTab", &e.to_string());
                 }
             }
+            self.sent_files.forget(tab_id);
             self.persist().await
         })
     }
 
-    /// Every tab closes (the browser switch was turned off).
+    /// Every tab closes, but not a private one (the browser switch was turned off).
     pub async fn close_all(&self) -> AppResult<()> {
-        let ids: Vec<String> = lock(&self.state).tabs.iter().map(|t| t.id.clone()).collect();
+        let ids: Vec<String> = {
+            let mut s = lock(&self.state);
+            s.tabs
+                .iter_mut()
+                .filter(|t| t.private.is_none())
+                .map(|t| {
+                    t.pending_restore = false;
+                    t.id.clone()
+                })
+                .collect()
+        };
+        let mut closed = Ok(());
         for id in ids {
-            self.close(&id).await?;
+            closed = closed.and(self.close(&id).await);
         }
-        Ok(())
+        closed
     }
 
     // ---------- the person controls a tab ----------
 
-    /// `takeUserControl` with the local holder.
-    pub async fn take_control(&self, tab_id: &str) -> AppResult<()> {
+    /// `takeUserControl`: a tab that someone controls stays with that person.
+    pub async fn take_control(&self, tab_id: &str, holder: ControlHolder) -> AppResult<()> {
         let host_id = {
             let mut s = lock(&self.state);
-            let Some(host_id) = s.tab(tab_id).map(|t| t.host_id.clone()) else {
+            let Some(tab) = s.tab_mut(tab_id) else {
                 return Err(AppError::text("error.backend.browserTabNotFound", &[]));
             };
-            if !s.user_control.insert(tab_id.to_string()) {
+            if tab.secret_running {
+                return Err(AppError::text("error.backend.browserUserControlBusy", &[]));
+            }
+            let host_id = tab.host_id.clone();
+            tab.log.clear();
+            if s.user_control.contains_key(tab_id) {
                 return Ok(());
             }
+            s.user_control.insert(tab_id.to_string(), holder);
             host_id
         };
+        self.drop_recording(tab_id);
         self.emit_changed();
         if let Some(h) = host_id {
             let _ = self.hosts.handle("tabsFlags", json!({"tabId": h, "userControl": true})).await;
@@ -1409,11 +1668,14 @@ impl BrowserApp {
     pub async fn release_control(&self, tab_id: &str) {
         let host_id = {
             let mut s = lock(&self.state);
-            if !s.user_control.remove(tab_id) {
+            if s.user_control.remove(tab_id).is_none() {
                 return;
             }
             s.teach.remove(tab_id);
-            s.tab(tab_id).and_then(|t| t.host_id.clone())
+            s.tab_mut(tab_id).and_then(|tab| {
+                tab.log.clear();
+                tab.host_id.clone()
+            })
         };
         self.control_released.notify_waiters();
         self.emit_changed();
@@ -1422,19 +1684,33 @@ impl BrowserApp {
         }
     }
 
+    /// `releaseUserControlHeldBy` and `releaseUserControlRefused`: the agents get back each tab whose holder `ended`.
+    pub async fn release_control_where(&self, ended: impl Fn(&str, &ControlHolder) -> bool) {
+        let tabs: Vec<String> = {
+            let s = lock(&self.state);
+            s.user_control.iter().filter(|(tab, holder)| ended(tab, holder)).map(|(tab, _)| tab.clone()).collect()
+        };
+        for tab in tabs {
+            self.release_control(&tab).await;
+        }
+    }
+
     /// `startTeach`: the person shows the tab's agent a task; the steps are recorded until `stopTeach`.
-    pub async fn start_teach(&self, tab_id: &str) -> AppResult<()> {
+    pub async fn start_teach(&self, tab_id: &str, holder: ControlHolder) -> AppResult<()> {
         {
             let s = lock(&self.state);
             let tab = s.tab(tab_id).ok_or_else(|| AppError::text("error.backend.browserTabNotFound", &[]))?;
             if tab.owner_agent_id.is_none() || tab.private.is_some() {
                 return Err(AppError::text("error.backend.browserTeachUnavailable", &[]));
             }
+            if s.user_control.get(tab_id).is_some_and(|current| *current != holder) {
+                return Err(AppError::text("error.backend.browserTeachBusy", &[]));
+            }
         }
-        self.take_control(tab_id).await?;
+        self.take_control(tab_id, holder.clone()).await?;
         let (url, title, host_id) = {
             let mut s = lock(&self.state);
-            if s.tab(tab_id).is_none() || !s.user_control.contains(tab_id) {
+            if s.tab(tab_id).is_none() || s.user_control.get(tab_id) != Some(&holder) {
                 return Err(AppError::text("error.backend.browserTabNotFound", &[]));
             }
             s.teach.insert(tab_id.to_string(), Teach { started_at: now_ms(), steps: vec![] });
@@ -1451,9 +1727,16 @@ impl BrowserApp {
         Ok(())
     }
 
-    /// `stopTeach`: the steps (when saved) and the end of the person's control.
-    pub async fn stop_teach(&self, tab_id: &str, save: bool) -> Value {
-        let Some(teach) = lock(&self.state).teach.remove(tab_id) else { return json!([]) };
+    /// `stopTeach`: the steps (when saved) and the end of the person's control. Only the person who teaches ends it.
+    pub async fn stop_teach(&self, tab_id: &str, holder: &ControlHolder, save: bool) -> Value {
+        let teach = {
+            let mut s = lock(&self.state);
+            if s.user_control.get(tab_id) != Some(holder) {
+                return json!([]);
+            }
+            s.teach.remove(tab_id)
+        };
+        let Some(teach) = teach else { return json!([]) };
         self.release_control(tab_id).await;
         if save { Value::Array(teach.steps) } else { json!([]) }
     }
@@ -1491,7 +1774,7 @@ impl BrowserApp {
     /// is off, the tab has no agent, is private, or the person does not hold it.
     fn user_browsing_agent(&self, s: &State, tab: &AppTab) -> Option<String> {
         let agent = tab.owner_agent_id.clone()?;
-        if tab.private.is_some() || !s.user_control.contains(&tab.id) {
+        if tab.private.is_some() || !s.user_control.contains_key(&tab.id) {
             return None;
         }
         self.shell.user_browsing_enabled().then_some(agent)
@@ -1610,6 +1893,7 @@ impl BrowserApp {
             _ => 0,
         };
         if set > 0 || stored > 0 {
+            self.note_sign_in(tab_id);
             let _ = self.reload(tab_id).await;
         }
         Ok((set, stored))
@@ -1641,8 +1925,16 @@ impl BrowserApp {
             t.http_sign_in = None;
         }
         self.emit_changed();
+        self.note_sign_in(&tab_id);
         let _ = self.reload(&tab_id).await;
         Ok(())
+    }
+
+    /// `#takeoverSignInTabIds.add(tabId)`: only while the person has the tab in a takeover.
+    fn note_sign_in(&self, tab_id: &str) {
+        if let Some(arrived) = lock(&self.state).takeover.get_mut(tab_id) {
+            *arrived = true;
+        }
     }
 
     async fn dialog_text(&self, tab_id: &str, text: &str) -> String {
@@ -1690,6 +1982,9 @@ impl BrowserApp {
         {
             let s = lock(&self.state);
             let tab = s.tab(tab_id).ok_or_else(|| unknown_tab(tab_id))?;
+            if tab.hides_agent_text() {
+                return Err(AppError::text("error.backend.browserViewProtected", &[]));
+            }
             let busy = tab.pending_operations > 0;
             if let Some((page, frame)) = &tab.preview
                 && busy
@@ -1767,16 +2062,12 @@ impl BrowserApp {
     pub async fn start_live_view(&self, tab_id: &str, owner: &str) -> AppResult<()> {
         if lock(&self.state).tab(tab_id).is_none() {
             self.pane.stop(Some(owner)).await;
-            return Err(AppError::text("error.backend.browserViewUnsupported", &[]));
+            self.emit_changed();
+            return Err(AppError::text("error.backend.browserTabNotFound", &[]));
         }
         self.wake(tab_id).await;
-        let queue = lock(&self.state).tab(tab_id).map(|t| t.queue.clone());
-        if let Some(queue) = queue {
-            drop(queue.lock().await);
-        }
-        let host_id = lock(&self.state).tab(tab_id).and_then(|t| t.host_id.clone());
-        let Some(host_id) = host_id else { return Err(AppError::new("This tab is not shown by the Rust browser.")) };
-        self.pane.start(tab_id, &host_id, owner).await
+        let Some(host_id) = self.page_of(tab_id).await else { return Err(AppError::text("error.backend.browserViewFailed", &[])) };
+        self.pane.start(tab_id, &host_id, owner, self.open_dialog_text(tab_id)).await
     }
 
     /// `stopLiveView` of the window `owner` (also when the window closes).
@@ -1792,10 +2083,11 @@ impl BrowserApp {
     }
 
     /// `dropLiveViewFiles`.
-    pub async fn drop_live_view_files(&self, drop: LiveViewDrop) {
+    pub async fn drop_live_view_files(&self, drop: LiveViewDrop) -> AppResult<()> {
         if self.pane.active() {
-            self.pane.drop_files(drop).await;
+            self.pane.drop_files(drop).await?;
         }
+        Ok(())
     }
 
     // ---------- host events ----------
@@ -1851,11 +2143,16 @@ impl BrowserApp {
             "tab.navigated" => {
                 let found = {
                     let mut s = lock(&self.state);
-                    s.by_host_mut(&host_id).map(|t| {
+                    let id = s.by_host_mut(&host_id).map(|t| {
                         t.documents += 1;
                         t.http_sign_in = None;
+                        t.document_ended();
                         t.id.clone()
-                    })
+                    });
+                    if let Some(id) = &id {
+                        s.end_agent_code(id);
+                    }
+                    id
                 };
                 if found.is_some() {
                     let _ = self.hosts.handle("endDocument", json!({"tabId": host_id})).await;
@@ -1878,20 +2175,33 @@ impl BrowserApp {
             }
             "dialog.opened" => {
                 let (kind, message) = (payload["type"].as_str().unwrap_or(""), payload["message"].as_str().unwrap_or(""));
-                self.pane.dialog_opened(&host_id, kind, message).await;
-                self.remote_dialog_opened(&host_id, kind, message).await;
+                self.page_dialog_opened(&host_id, kind, message).await;
             }
+            "file.chooser" => match payload["view"].as_u64() {
+                Some(view) => self.remote_file_chooser(&host_id, view, payload),
+                None => self.pane.file_chooser(&host_id, payload.clone()),
+            },
             "cursor" => {
                 self.remote.cursor(&host_id, payload["cursor"].as_str().unwrap_or("default"));
             }
-            "dialog.closed" => {
-                self.pane.dialog_closed(&host_id);
-                self.remote.dialog_closed(&host_id);
+            "dialog.closed" => self.page_dialog_closed(&host_id),
+            "download" => self.download_event(payload).await,
+            "secret.blocked" => {
+                if let Some(tab) = lock(&self.state).by_host_mut(&host_id) {
+                    tab.secret_blocked = true;
+                }
+            }
+            "recording.state" => {
+                let recording = payload["recording"] == json!(true);
+                if let Some(tab) = lock(&self.state).by_host_mut(&host_id) {
+                    tab.recording = recording;
+                }
+                self.emit_changed();
             }
             "tab.crashed" => {
                 self.pane.tab_gone(&host_id, true);
                 self.remote.tab_gone(&host_id, true);
-                self.page_crashed(&host_id).await;
+                self.page_crashed(&host_id);
             }
             "tab.closed" => {
                 self.pane.tab_gone(&host_id, false);
@@ -1911,17 +2221,29 @@ impl BrowserApp {
     }
 
     /// A page of one tab crashed: as `reloadCrashedPage`, the tab gets its address again.
-    async fn page_crashed(&self, host_id: &str) {
+    fn page_crashed(&self, host_id: &str) {
         let found = {
             let mut s = lock(&self.state);
-            s.by_host_mut(host_id).map(|t| {
-                t.diagnostic_errors += 1;
-                t.id.clone()
+            let s = &mut *s;
+            let (user_control, takeover) = (&s.user_control, &s.takeover);
+            s.tabs.iter_mut().find(|t| t.host_id.as_deref() == Some(host_id)).map(|t| {
+                let held = user_control.contains_key(&t.id) || takeover.contains_key(&t.id) || t.secret_running || t.filled_card;
+                let reload = t.page_crashed(now_ms()) && !held;
+                t.pending_restore = reload;
+                t.crash_kept = !reload;
+                (t.id.clone(), t.crash_text())
             })
         };
-        let Some(tab_id) = found else { return };
+        let Some((tab_id, text)) = found else { return };
+        let (me, dead) = (self.me.clone(), host_id.to_string());
+        self.rt.spawn(async move {
+            if let Some(app) = me.upgrade() {
+                let _ = app.hosts.handle("closeTab", json!({"tabId": dead})).await;
+            }
+        });
+        self.note_page(&tab_id, crash_message(text));
+        self.apply_view();
         self.emit_changed();
-        let _ = self.reload(&tab_id).await;
     }
 
     /// `#hostedBrowserLost`: the browser ended on its own; each tab gets a new page when it is used (at most 3 times in
@@ -1934,24 +2256,26 @@ impl BrowserApp {
             s.crashes.retain(|at| now.saturating_sub(*at) < 60_000);
             s.crashes.push(now);
             let reopen = s.crashes.len() <= 3;
-            let controlled = s.user_control.clone();
+            let controlled: HashSet<String> = s.user_control.keys().cloned().collect();
             let in_lost = |t: &AppTab| Self::tab_session(t).map(|x| crate::profiles::browser_tab_partition(&x)).as_deref() == partition;
             let mut lost = Vec::new();
+            let mut notes = Vec::new();
             for t in s.tabs.iter_mut().filter(|t| t.host_id.is_some() && in_lost(t)) {
-                lost.extend(t.host_id.take());
-                if let Some(w) = t.watcher.take() {
-                    w.abort();
-                }
-                t.loading = false;
-                t.diagnostic_errors += 1;
+                lost.extend(t.host_id.clone());
+                t.page_crashed(now);
                 let reload = reopen && !controlled.contains(&t.id);
                 if reload {
                     t.pending_restore = true;
                 }
+                t.crash_kept = !reload;
+                notes.push((t.id.clone(), t.crash_text()));
             }
-            (reopen, lost)
+            (reopen, lost, notes)
         };
-        let (reopen, lost) = reopen;
+        let (reopen, lost, notes) = reopen;
+        for (tab_id, note) in notes {
+            self.note_page(&tab_id, crash_message(note));
+        }
         for host_id in lost {
             self.remote.tab_gone(&host_id, true);
         }
@@ -1974,12 +2298,14 @@ impl BrowserApp {
             }
             s.by_host(opener_host_id).map(|o| {
                 let session = (o.agent_session.clone(), o.profile.clone(), o.private.clone());
-                (o.id.clone(), o.owner_thread_id.clone(), o.owner_agent_id.clone(), o.environment.clone(), o.shared_thread_ids.clone(), o.user_opened, s.owned(&o.owner_thread_id, &o.owner_agent_id) < BROWSER_TABS_LIMIT, session)
+                (o.id.clone(), o.owner_thread_id.clone(), o.owner_agent_id.clone(), o.environment.clone(), o.shared_thread_ids.clone(), o.user_opened, s.owned(&o.owner_thread_id, &o.owner_agent_id) < BROWSER_TABS_LIMIT, o.secret_running, session)
             })
         };
-        let Some((opener_id, thread, agent, environment, shared, user_opened, has_capacity, (agent_session, profile, private))) = opener else { return };
+        let Some((opener_id, thread, agent, environment, shared, user_opened, has_capacity, opener_secret, (agent_session, profile, private))) = opener else { return };
         let allowed = url::Url::parse(url).is_ok_and(|u| u.scheme() == "http" || u.scheme() == "https");
-        let refusal = if !blank && !allowed {
+        let refusal = if opener_secret {
+            Some("error.backend.popupSecureInput")
+        } else if !blank && !allowed {
             Some("error.backend.popupUnsupportedAddress")
         } else if !self.enabled() {
             Some("error.advanced.browserOff")
@@ -2014,6 +2340,7 @@ impl BrowserApp {
             s.active = Some(popup_id.clone());
         }
         self.attach(&popup_id, host_id);
+        self.apply_environment(&popup_id, host_id).await;
         self.apply_view();
         self.emit_changed();
         self.schedule_persist();
@@ -2034,10 +2361,15 @@ impl BrowserApp {
             session.host.shutdown().await;
         }
         self.hosts.main().shutdown().await;
+        self.sent_files.clear();
         for task in lock(&self.tasks).drain(..) {
             task.abort();
         }
     }
+}
+
+fn crash_message(text: &str) -> page_log::PageMessage {
+    page_log::PageMessage { kind: "load", level: "error", text: text.to_string(), url: None }
 }
 
 fn page_step(host: String, path: String, title: String) -> Value {
@@ -2060,9 +2392,10 @@ mod tests {
     use super::*;
 
     fn config(env: &[(&str, &str)]) -> AppConfig {
-        AppConfig { user_data: PathBuf::from("/data"), downloads_root: None, languages: vec![], system_version: None, env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
+        AppConfig { user_data: PathBuf::from("/data"), downloads_root: None, chrome_root: None, languages: vec![], system_version: None, env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn launch_parameters_follow_rust_browser_launch_params() {
         let p = launch_params(&config(&[]));
@@ -2085,6 +2418,16 @@ mod tests {
         assert_eq!(browser_idle_close_ms(&config(&[("CODEBOT_BROWSER_IDLE_MINUTES", ".5e1")])), Some(300_000));
         assert_eq!(browser_idle_close_ms(&config(&[("CODEBOT_BROWSER_IDLE_MINUTES", "-1")])), Some(300_000));
         assert!(system_browsers_allowed(&config(&[("CODEBOT_CHROME_ROOT", "/r"), ("CODEBOT_BROWSER_SYSTEM", "on")])));
+    }
+
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
+    #[test]
+    fn a_second_server_shares_the_program_and_not_the_profile() {
+        let server = |env: &[(&str, &str)]| launch_params(&AppConfig { chrome_root: Some("/app/chrome-for-testing".into()), ..config(env) });
+        let p = server(&[]);
+        assert_eq!((&p["profile"], &p["chromeRoot"]), (&json!("/data/codebot-rust-browser"), &json!("/app/chrome-for-testing")));
+        assert_eq!(p["systemChrome"], json!(true));
+        assert_eq!(server(&[("CODEBOT_CHROME_ROOT", "/root")])["chromeRoot"], json!("/root"));
     }
 
     #[test]

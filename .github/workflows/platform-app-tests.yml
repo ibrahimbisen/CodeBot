@@ -1,0 +1,143 @@
+name: Windows and Linux app tests
+
+# Started by hand only. It makes no release and keeps no program: it builds the app of the chosen branch, opens it on the
+# screen of the runner and runs the end-to-end tests of its pages. The logs and pictures of a run stay for some days.
+# - app: the app of the tests (a debug build), with the page rule, all pages of the main window and the test mode.
+# - release: the program as a release has it, and a check that it has no test mode. Slow, so only when asked for.
+on:
+  workflow_dispatch:
+    inputs:
+      system:
+        description: The system
+        type: choice
+        options: [windows and linux, windows, linux, macos, all]
+        default: windows and linux
+      release_program:
+        description: Also build the program of a release and check that it has no test mode (slow)
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: platform-app-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  app:
+    name: ${{ matrix.system }}, ${{ matrix.build }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(inputs.system == 'all' && '["windows", "linux", "macos"]' || inputs.system == 'windows and linux' && '["windows", "linux"]' || format('["{0}"]', inputs.system)) }}
+        build: ${{ fromJSON(inputs.release_program && '["app", "release"]' || '["app"]') }}
+    runs-on: ${{ matrix.system == 'windows' && 'windows-latest' || matrix.system == 'macos' && 'macos-15' || 'ubuntu-22.04' }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXE: ${{ matrix.system == 'windows' && '.exe' || '' }}
+      # The Windows runner has a desktop that nobody uses. Linux gets a screen and a message bus for each test.
+      SCREEN: ${{ matrix.system == 'linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 2400x1500x24"' || '' }}
+    steps:
+      - name: Allow long paths
+        if: matrix.system == 'windows'
+        run: git config --global core.longpaths true
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install the Linux packages
+        if: matrix.system == 'linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libssl-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+            libxdo-dev libxss-dev libx11-dev libxtst-dev libxrandr-dev libdbus-1-dev libasound2-dev libpipewire-0.3-dev \
+            libclang-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good xvfb imagemagick dbus-x11
+
+      - name: Install the Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Set up Bun and Node
+        uses: ./.github/actions/setup-bun
+        with:
+          install: none
+
+      - name: Install the packages
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      # The packaged address of the pages: `tauri://localhost`, on Windows `http://tauri.localhost`.
+      - name: Build the page of the shell
+        run: bun x vite build --config crates/tauri-shell/web/vite.config.ts
+
+      - name: Prepare the test
+        run: |
+          folder="$RUNNER_TEMP/app-tests"
+          target="$PWD/target"
+          mkdir -p "$folder"
+          if [ "$RUNNER_OS" = Windows ]; then folder="$(cygpath -m "$folder")"; target="$(cygpath -m "$target")"; fi
+          {
+            echo "CODEBOT_E2E_RUN_ROOT=$folder"
+            echo "CODEBOT_E2E_SHELL_BIN=$target/debug/codebot-tauri-shell$EXE"
+            echo "RELEASE_PROGRAM=$target/release/codebot-tauri-shell$EXE"
+            if [ "$RUNNER_OS" != macOS ]; then echo "CODEBOT_SHELL_TEST_SHOW=1"; fi
+          } >> "$GITHUB_ENV"
+
+      - name: Build the app of the tests
+        if: matrix.build == 'app'
+        run: cargo build --locked -p codebot-tauri-shell --features tauri/custom-protocol
+
+      - name: The page rule
+        if: matrix.build == 'app'
+        run: eval "$SCREEN bun scripts/page-rule-e2e.ts"
+
+      # The keys of the Edit menu in a text field, the chat and a terminal (a Mac only).
+      - name: The edit keys
+        if: ${{ !cancelled() && matrix.build == 'app' && matrix.system == 'macos' }}
+        run: bun scripts/edit-keys-e2e.ts
+
+      - name: All pages of the main window
+        if: ${{ !cancelled() && matrix.build == 'app' }}
+        env:
+          JP_OWN_ONLY: "1"
+        run: eval "$SCREEN bun scripts/joined-pages-e2e.ts"
+
+      # The same checks as for a release, but here they must find the test mode: else they prove nothing.
+      - name: The checks of a release see the test mode
+        if: ${{ !cancelled() && matrix.build == 'app' }}
+        run: |
+          bash scripts/release/check-no-test-mode.sh --test-build "$CODEBOT_E2E_SHELL_BIN"
+          eval "$SCREEN bun scripts/no-test-mode-e2e.ts --test-build '$CODEBOT_E2E_SHELL_BIN'"
+
+      - name: Build the program of a release
+        if: matrix.build == 'release'
+        run: cargo build --locked --release -p codebot-tauri-shell --features tauri/custom-protocol,updater
+
+      - name: A release has no test mode
+        if: matrix.build == 'release'
+        run: |
+          bash scripts/release/check-no-test-mode.sh "$RELEASE_PROGRAM"
+          eval "$SCREEN bun scripts/no-test-mode-e2e.ts '$RELEASE_PROGRAM'"
+
+      - name: Keep the logs and pictures
+        if: ${{ !cancelled() && env.CODEBOT_E2E_RUN_ROOT != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: results-${{ matrix.system }}-${{ matrix.build }}
+          path: |
+            ${{ env.CODEBOT_E2E_RUN_ROOT }}/**/*.log
+            ${{ env.CODEBOT_E2E_RUN_ROOT }}/**/reports/**
+            .codebot-build/*/report.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 5

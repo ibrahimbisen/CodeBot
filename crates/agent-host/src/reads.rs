@@ -13,6 +13,7 @@ pub mod read_store;
 
 use crate::error::{AgentError, AgentResult};
 use crate::host::{AgentHost, NotificationChat};
+use crate::rewind;
 use crate::request::{object, require_string, scoped_payload};
 use codebot_bridge::server::Registry;
 use codebot_db::store::CodeBotDb;
@@ -30,6 +31,10 @@ const LIST_CONVERSATION_READS: &str = "agent:list-conversation-reads";
 const MARK_CONVERSATION_READ: &str = "agent:mark-conversation-read";
 const MARK_CONVERSATION_UNREAD: &str = "agent:mark-conversation-unread";
 const DELETE_CONVERSATION_MESSAGE: &str = "agent:delete-conversation-message";
+const READ_CHAT_REWIND: &str = "agent:read-chat-rewind";
+const REWIND_CHAT: &str = "agent:rewind-chat";
+const UNDO_CHAT_REWIND: &str = "agent:undo-chat-rewind";
+const HOST_OWNER: message_deletion::Access<'static> = message_deletion::Access { member_id: None, delete_any: true };
 
 pub const METHODS: &[&str] = &[
     READ_CONVERSATION_PAGE,
@@ -42,6 +47,9 @@ pub const METHODS: &[&str] = &[
     MARK_CONVERSATION_READ,
     MARK_CONVERSATION_UNREAD,
     DELETE_CONVERSATION_MESSAGE,
+    READ_CHAT_REWIND,
+    REWIND_CHAT,
+    UNDO_CHAT_REWIND,
 ];
 
 /// `LOCAL_SERVER_ID`.
@@ -99,6 +107,18 @@ pub fn list_reads(host: &AgentHost, member_id: &str, options: &Value) -> AgentRe
         })
         .collect();
     with_db(host, |db| read_store::list_states(db, member_id, &agents, options))
+}
+
+pub async fn own_chats(host: &Arc<AgentHost>) -> AgentResult<Value> {
+    let reader = crate::identity::current_reader_id(host).await?;
+    let ids = crate::identity::reader_ids(host).await?;
+    let channels = host.run(move |host| async move { crate::channels::store::store(&host).list_for(&ids, true) }).await??;
+    Ok(json!({
+        "agents": crate::lifecycle::list_agents_value(host)?,
+        "reads": list_reads(host, &reader, &json!({}))?,
+        "channels": channels,
+        "snapshot": crate::status::runtime_snapshot(host)?,
+    }))
 }
 
 /// `AgentService.adoptConversationReads(sourceMemberId, targetMemberId)`.
@@ -516,6 +536,15 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         })
     });
     // `runMessageDelete(service.deleteConversationMessage(input, { memberId: null, deleteAny: true }))`.
+    channel(registry, host, READ_CHAT_REWIND, rewind::parse_read, |host, input| {
+        Box::pin(async move { rewind::read(&host, &input, HOST_OWNER).await })
+    });
+    channel(registry, host, REWIND_CHAT, rewind::parse_rewind, |host, input| {
+        Box::pin(async move { rewind::rewind(&host, &input, HOST_OWNER).await })
+    });
+    channel(registry, host, UNDO_CHAT_REWIND, rewind::parse_undo, |host, input| {
+        Box::pin(async move { rewind::undo(&host, &input, HOST_OWNER).await.map(|()| Value::Null) })
+    });
     channel(registry, host, DELETE_CONVERSATION_MESSAGE, message_deletion::parse, |host, input| {
         Box::pin(async move {
             let access = message_deletion::Access { member_id: None, delete_any: true };

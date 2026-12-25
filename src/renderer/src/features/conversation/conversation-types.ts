@@ -114,7 +114,7 @@ export interface ConversationChannelSettingsPaneProps {
   onWidthChange: (width: number) => void;
   onClose: () => void;
   /** Opens the search box of the chat. */
-  onSearch?: () => void;
+  onSearch?: (() => void) | undefined;
 }
 
 export type ConversationFolderProject = Omit<AgentFolderProject, "onResetWorkspace"> & {
@@ -171,6 +171,7 @@ export interface ConversationProps {
   hasOlder?: boolean | undefined;
   unloadedHistory?: UnloadedHistory | undefined;
   discontinuous?: boolean | undefined;
+  newerMessageCount?: number | undefined;
   loadingOlder?: boolean | undefined;
   olderError?: string | null | undefined;
   activeTurnId: string | null | undefined;
@@ -199,6 +200,7 @@ export interface ConversationProps {
   workspaceCovered?: boolean | undefined;
   browserControlState: BrowserControlState;
   browserRuntime?: BrowserViewRuntime | undefined;
+  onOpenServerUpdates?: (() => void) | undefined;
   server: ServerSummary | undefined;
   responseStyle?: ResponseStyle | undefined;
   presence: TeamPresenceSnapshot;
@@ -241,6 +243,7 @@ export interface ConversationProps {
     | undefined;
   onLoadOlder?: (() => void) | undefined;
   onLoadLatest?: (() => Promise<void>) | undefined;
+  onFreeOlder?: ((firstDrawnMessageId: string) => void) | undefined;
   onSearchMessages?: ((query: string) => Promise<{ messageIds: string[]; total: number }>) | undefined;
   onSearchThreads?: ((query: string) => Promise<ComposerThreadMessageMatch[]>) | undefined;
   onOpenSearchMessage?: ((messageId: string) => Promise<void>) | undefined;

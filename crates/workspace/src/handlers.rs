@@ -37,7 +37,9 @@ const WATCH_SUBSCRIBER: &str = "main";
 /// `INPUT_LIMITS.identifier`: the longest `subscriber` (UTF-16 code units).
 const MAX_SUBSCRIBER: usize = 128;
 
-pub type FolderSource = Arc<dyn Fn(&str) -> Option<Vec<String>> + Send + Sync>;
+/// The folders of an agent. `true`: read them now, because the agent or a folder can be new; `false`: an earlier read
+/// is good enough.
+pub type FolderSource = Arc<dyn Fn(&str, bool) -> Option<Vec<String>> + Send + Sync>;
 
 /// The answer of a scoped explorer call for another server (the `remote` branches of `explorer-handlers.ts`), given the
 /// method and the renderer's params. The app without a TypeScript main process installs it
@@ -227,10 +229,10 @@ impl Workspace {
 
     /// The folders of an agent: the core's own when it has a folder source (a page's `folders` are never read), else
     /// the `folders` that the TypeScript main process sends.
-    fn folders_for(&self, params: &Value, agent_id: &str) -> Result<Vec<String>> {
+    fn folders_for(&self, params: &Value, agent_id: &str, fresh: bool) -> Result<Vec<String>> {
         let unknown = || Error::Other(text::UNKNOWN_AGENT.to_owned());
         if let Some(source) = &self.config_folders {
-            return source(agent_id).ok_or_else(unknown);
+            return source(agent_id, fresh).ok_or_else(unknown);
         }
         match params.get("folders").and_then(Value::as_array) {
             Some(list) => Ok(list.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
@@ -239,7 +241,7 @@ impl Workspace {
     }
 
     async fn roots_of(&self, params: &Value, agent_id: &str) -> Result<Vec<Root>> {
-        let folders = self.folders_for(params, agent_id)?;
+        let folders = self.folders_for(params, agent_id, false)?;
         blocking(move || Ok(resolve_roots(&folders))).await
     }
 
@@ -284,7 +286,7 @@ impl Workspace {
         thread_id: Option<String>,
     ) -> Result<Option<crate::checkpoints::Checkpoint>> {
         let Some(source) = &self.config_folders else { return Ok(None) };
-        let Some(folder) = source(&agent_id).and_then(|folders| folders.into_iter().next()) else { return Ok(None) };
+        let Some(folder) = source(&agent_id, true).and_then(|folders| folders.into_iter().next()) else { return Ok(None) };
         let checkpoints = crate::checkpoints::Checkpoints::new(self.git_command_for(&agent_id), None);
         blocking(move || checkpoints.capture(Some(&folder), &agent_id, kind, turn_id.as_deref(), thread_id.as_deref())).await
     }
@@ -294,7 +296,8 @@ impl Workspace {
         match call.method.as_str() {
             "explorer:roots" => {
                 let scope: Scope = payload(&params)?;
-                let roots = self.roots_of(&params, &scope.agent_id).await?;
+                let folders = self.folders_for(&params, &scope.agent_id, true)?;
+                let roots = blocking(move || Ok(resolve_roots(&folders))).await?;
                 out(self.files.roots(roots))
             }
             "explorer:list" => self.scoped(&params, |files, roots, input: ListInput, _| files.list(roots, &input)).await,
@@ -369,7 +372,7 @@ impl Workspace {
             }
             "explorer:checkpoints" => {
                 let scope: Scope = payload(&params)?;
-                let folder = self.folders_for(&params, &scope.agent_id)?.into_iter().next();
+                let folder = self.folders_for(&params, &scope.agent_id, false)?.into_iter().next();
                 let checkpoints = self.checkpoints(&params, &scope.agent_id);
                 out(blocking(move || checkpoints.list(folder.as_deref(), &scope.agent_id)).await?)
             }
@@ -383,7 +386,7 @@ impl Workspace {
                 if !crate::checkpoints::is_checkpoint_id(&input.id) {
                     return Err(Error::InvalidParams("Invalid explorer checkpoint input.".into()));
                 }
-                let folder = self.folders_for(&params, &input.scope.agent_id)?.into_iter().next();
+                let folder = self.folders_for(&params, &input.scope.agent_id, false)?.into_iter().next();
                 let checkpoints = self.checkpoints(&params, &input.scope.agent_id);
                 out(blocking(move || checkpoints.restore(folder.as_deref(), &input.scope.agent_id, &input.id)).await?)
             }

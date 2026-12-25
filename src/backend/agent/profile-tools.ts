@@ -229,15 +229,22 @@ export function restrictionInput(
   return { ...(access === "workspace" ? { access } : {}), ...(computerUse === false ? { computerUse } : {}) };
 }
 
-const UNSUPPORTED_PROFILE_FIELDS = "Remove unsupported profile fields.";
+function unsupportedFields({ keys, path }: Pick<z.core.$ZodIssueUnrecognizedKeys, "keys" | "path">): string {
+  const place = path.length === 0 ? "" : ` in ${path.map(String).join(".")}`;
+  const names = keys.map((key) => `"${key}"`).join(", ");
+  return keys.length === 1
+    ? `Unrecognized key${place}: ${names}. Remove it.`
+    : `Unrecognized keys${place}: ${names}. Remove them.`;
+}
 
 export function profileToolErrorMessage(
   error: unknown,
-  unsupportedFields: (path: readonly PropertyKey[]) => string = () => UNSUPPORTED_PROFILE_FIELDS,
+  takes: (path: readonly PropertyKey[]) => string | null = () => null,
 ): string {
   if (!(error instanceof z.ZodError)) return error instanceof Error ? error.message : String(error);
   const details = error.issues.map((issue) => {
-    if (issue.code === "unrecognized_keys") return unsupportedFields(issue.path);
+    if (issue.code === "unrecognized_keys")
+      return [unsupportedFields(issue), takes(issue.path)].filter((text) => text !== null).join(" ");
     const field = issue.path.join(".") || "arguments";
     if (issue.code === "too_big" && issue.origin === "string" && typeof issue.input === "string") {
       return `${field} must have at most ${issue.maximum} characters; received ${issue.input.length}. Shorten it and retry.`;
@@ -258,13 +265,10 @@ const BACKUP_MODEL_FIELDS = Object.keys(backupModelToolSchema.shape).join(", ");
 export function profileAgentToolErrorMessage(tool: string, error: unknown): string {
   return profileToolErrorMessage(error, (path) => {
     const toolFields = path.length === 0 ? PROFILE_TOOL_FIELDS.get(tool) : undefined;
-    if (toolFields) return `${UNSUPPORTED_PROFILE_FIELDS} ${tool} takes only: ${toolFields.join(", ")}.`;
-    if (tool !== "update_profile" || path[0] !== "backupModels") return UNSUPPORTED_PROFILE_FIELDS;
+    if (toolFields) return `${tool} takes only: ${toolFields.join(", ")}.`;
+    if (tool !== "update_profile" || path[0] !== "backupModels") return null;
     const entryFields = `Each backupModels.order entry takes only: ${BACKUP_MODEL_FIELDS}.`;
-    if (path.length === 1)
-      return `${UNSUPPORTED_PROFILE_FIELDS} backupModels takes only: ${BACKUP_MODELS_FIELDS}. ${entryFields}`;
-    if (path.length === 3 && path[1] === "order" && typeof path[2] === "number")
-      return `${UNSUPPORTED_PROFILE_FIELDS} ${entryFields}`;
-    return UNSUPPORTED_PROFILE_FIELDS;
+    if (path.length === 1) return `backupModels takes only: ${BACKUP_MODELS_FIELDS}. ${entryFields}`;
+    return path.length === 3 && path[1] === "order" && typeof path[2] === "number" ? entryFields : null;
   });
 }

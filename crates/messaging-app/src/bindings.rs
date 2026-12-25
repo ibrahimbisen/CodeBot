@@ -2,13 +2,9 @@
 //! the shared registry (`codebot_app_services`), read at each call (their owners install them later than this
 //! group registers).
 //!
-//! The registry has no method yet for some calls of the TypeScript service (asked in
-//! `69bec9a41:docs/rust-migration/status/integration-health.md`, MSG3). Until the owner adds them, these calls answer what the
-//! registry answers for a service that is not ready: the agent calls fail with `error.app.notReady`, and there is no
-//! sidebar layout store (as a TypeScript service without one: an orchestrator is not placed in a section). Each such
-//! call is marked "Not in the registry yet". The account's relay calls (routes, unlinks, the Telegram link) are
-//! `CentralAuth` methods: signed out (`error.auth.hostCredentialUnavailable`) until AUTH implements them. Unit tests
-//! set their answers with [`Bindings::test`].
+//! The account's relay calls (routes, unlinks, the Telegram link) are `CentralAuth` methods: signed out
+//! (`error.auth.hostCredentialUnavailable`) until AUTH implements them. Unit tests set their answers with
+//! [`Bindings::test`].
 use codebot_app_services::{AppServices, AuthRequest, ServiceError};
 use codebot_messaging::service::ports::AgentInfo;
 use serde_json::{Value, json};
@@ -108,14 +104,29 @@ impl Bindings {
         Ok(self.services.agents().sidebar_chat_ids().await.map_err(service_error)?.into_iter().collect())
     }
 
-    /// The sidebar layout store (`getSnapshot`, `mutate`, `removeAgent` of `sidebar-layout-store.ts`). Not in the
-    /// registry yet: none, as a TypeScript service without `sidebar`.
-    pub(crate) fn sidebar(&self) -> Option<std::sync::Arc<SidebarStore>> {
+    pub(crate) async fn sidebar_layout(&self) -> AppResult<Value> {
         #[cfg(test)]
-        if let Some(sidebar) = self.test.sidebar.lock().unwrap().clone() {
-            return Some(sidebar);
+        if let Some(sidebar) = self.test.sidebar() {
+            return Ok(sidebar.snapshot());
         }
-        None
+        self.services.agents().sidebar_layout().await.map_err(service_error)
+    }
+
+    pub(crate) async fn mutate_sidebar(&self, action: Value) -> AppResult<Value> {
+        #[cfg(test)]
+        if let Some(sidebar) = self.test.sidebar() {
+            return sidebar.mutate(action);
+        }
+        self.services.agents().mutate_sidebar_layout(action).await.map_err(service_error)
+    }
+
+    pub(crate) async fn sidebar_without_deleted_agent(&self, agent_id: &str) -> AppResult<Value> {
+        #[cfg(test)]
+        if let Some(sidebar) = self.test.sidebar() {
+            return sidebar.remove_agent(agent_id);
+        }
+        let _ = agent_id;
+        self.sidebar_layout().await
     }
 
     /// `agents.respondToApproval(input, { owner: false })`.
@@ -151,15 +162,13 @@ impl Bindings {
 
     /// A call of the agent service's messaging threads (`service.messaging`): `receive`, `stop`, `mention`,
     /// `received`, `isPending`, `runningOrigin`, `teammateRequest`, `awaitsTeammate` or `noteUndelivered`, with the
-    /// arguments as one JSON object (the names of `codebot_messaging::service::bridge`). Not in the registry yet: not
-    /// ready.
+    /// arguments as one JSON object (the names of `codebot_messaging::service::bridge`).
     pub(crate) async fn threads(&self, call: &str, input: Value) -> AppResult<Value> {
         #[cfg(test)]
         if let Some(answer) = self.test.threads(call, &input) {
             return answer;
         }
-        let _ = (call, input);
-        Err(AppError::not_ready())
+        self.services.agents().messaging_threads(call, input).await.map_err(service_error)
     }
 
     // The host and the account.
@@ -273,28 +282,6 @@ impl Bindings {
     }
 }
 
-/// The sidebar layout store as messaging uses it (`Pick<SidebarLayoutStore, "getSnapshot" | "mutate" |
-/// "removeAgent">`; snapshots are `SidebarLayoutSnapshot` as JSON). The app has none in Rust yet, so there is no value
-/// of this type outside the unit tests.
-#[cfg(not(test))]
-pub(crate) enum SidebarStore {}
-
-#[cfg(not(test))]
-impl SidebarStore {
-    pub(crate) fn snapshot(&self) -> Value {
-        match *self {}
-    }
-    pub(crate) fn mutate(&self, _action: Value, _agent_ids: &HashSet<String>) -> AppResult<Value> {
-        match *self {}
-    }
-    pub(crate) fn remove_agent(&self, _agent_id: &str) -> AppResult<Value> {
-        match *self {}
-    }
-}
-
-#[cfg(test)]
-pub(crate) use test::FakeSidebar as SidebarStore;
-
 #[cfg(test)]
 pub(crate) mod test {
     //! The answers of the calls that the registry has no method for yet, for unit tests.
@@ -337,7 +324,7 @@ pub(crate) mod test {
             self.layout.lock().unwrap().clone()
         }
 
-        pub(crate) fn mutate(&self, action: Value, _agent_ids: &HashSet<String>) -> AppResult<Value> {
+        pub(crate) fn mutate(&self, action: Value) -> AppResult<Value> {
             self.actions.lock().unwrap().push(action.clone());
             if let Some(error) = self.fails.lock().unwrap().clone() {
                 return Err(error);
@@ -384,6 +371,9 @@ pub(crate) mod test {
         }
         pub(crate) fn sidebar_chat_ids(&self) -> Option<HashSet<String>> {
             self.chat_ids.lock().unwrap().clone()
+        }
+        pub(crate) fn sidebar(&self) -> Option<Arc<FakeSidebar>> {
+            self.sidebar.lock().unwrap().clone()
         }
         pub(crate) fn authorize(&self, path: &str, body: &Value) -> Option<AppResult<String>> {
             let answer = self.authorize.lock().unwrap().clone()?;

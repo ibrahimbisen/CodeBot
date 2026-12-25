@@ -11,7 +11,7 @@ use crate::js_text::utf16_len;
 use crate::thread_registry::OrderedMap;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Byte and message limits of the cache.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,7 +63,7 @@ pub fn has_active_delivery(message: &Value) -> bool {
     })
 }
 
-fn is_mailbox_message(message: &Value) -> bool {
+pub fn is_mailbox_message(message: &Value) -> bool {
     message.get("delivery").is_some() || message.get("exchange").is_some()
 }
 
@@ -125,9 +125,39 @@ fn sha(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// `digests.signature(message)`: what the store would hold for the message.
+/// `digests.signature(message)`: what the store would hold for the message. The order of the keys does not count: a
+/// message that was read from the store and its copy from the mailbox can differ only there, and TS compares them by
+/// value (`changedConversationMessages`).
 pub fn message_signature(message: &Value) -> String {
-    sha(&json_text(&without_queue_positions(message)))
+    let mut text = String::new();
+    write_in_key_order(&without_queue_positions(message), &mut text);
+    sha(&text)
+}
+
+fn write_in_key_order(value: &Value, out: &mut String) {
+    match value {
+        Value::Object(fields) => {
+            let mut fields: Vec<(&String, &Value)> = fields.iter().collect();
+            fields.sort_unstable_by_key(|(key, _)| *key);
+            out.push('{');
+            for (key, value) in fields {
+                out.push_str(&serde_json::to_string(key).unwrap_or_default());
+                out.push(':');
+                write_in_key_order(value, out);
+                out.push(',');
+            }
+            out.push('}');
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for item in items {
+                write_in_key_order(item, out);
+                out.push(',');
+            }
+            out.push(']');
+        }
+        other => out.push_str(&json_text(other)),
+    }
 }
 
 /// `conversationContentSignature(snapshot)` (hex here, base64 in the TS; only equality matters).
@@ -198,6 +228,26 @@ pub struct Cached {
     pub active_turn_id: Option<String>,
     pub message_signatures: OrderedMap<String>,
     pub omitted_ids: HashSet<String>,
+    /// The snapshot was kept with changes that nobody saved yet ([`SnapshotCache::put_agent`]).
+    pub unsaved: bool,
+}
+
+impl Cached {
+    /// The saved messages that `snapshot` no longer has.
+    pub fn removed_from(&self, snapshot: &Value) -> Vec<String> {
+        let current: HashSet<&str> = messages_of(snapshot).iter().filter_map(|m| text_of(m, "id")).collect();
+        self.message_signatures.iter().map(|(id, _)| id).filter(|id| !current.contains(id) && !self.omitted_ids.contains(*id)).map(str::to_string).collect()
+    }
+
+    /// What the store does not have yet of `snapshot`: `None` when it has all, else the messages that must leave it
+    /// (`deleted`: the store itself deleted this message).
+    pub fn unsaved_in(&self, snapshot: &Value, deleted: impl Fn(&str) -> bool) -> Option<Vec<String>> {
+        let removed: Vec<String> = self.removed_from(snapshot).into_iter().filter(|id| !deleted(id)).collect();
+        let changed = !removed.is_empty()
+            || self.active_turn_id.as_deref() != active_turn_id(snapshot)
+            || messages_of(snapshot).iter().any(|m| self.message_signatures.get(text_of(m, "id").unwrap_or("")) != Some(&message_signature(m)));
+        changed.then_some(removed)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -244,8 +294,86 @@ pub fn bounded_conversation_snapshot(snapshot: &Value, limits: &Limits, now: u64
         active_turn_id: turn.map(str::to_string),
         message_signatures,
         omitted_ids,
+        unsaved: false,
     };
     Bounded { snapshot: bounded, cached }
+}
+
+/// The messages of a snapshot with the stored ones before them ([`with_stored_before`]).
+pub struct WithStored {
+    pub messages: Vec<Value>,
+    /// The messages that the snapshot did not have.
+    pub added: usize,
+    /// Older messages did not fit into the byte limit.
+    pub cut: bool,
+}
+
+/// The messages of `snapshot` with `stored`, the ones that the store has before its message `at`. When they do not all fit
+/// into the byte limit, the messages have no gap: the old messages that still wait, which the cache keeps before a gap,
+/// stay away.
+pub fn with_stored_before(snapshot: &Value, at: usize, stored: Vec<Value>, limits: &Limits) -> WithStored {
+    let (waiting, rest) = messages_of(snapshot).split_at(at);
+    let newer: HashSet<&str> = rest.iter().filter_map(|m| text_of(m, "id")).collect();
+    let mut live: HashMap<&str, &Value> = waiting.iter().filter_map(|m| Some((text_of(m, "id")?, m))).collect();
+    let mut room = limits.snapshot_bytes.saturating_sub(json_text(snapshot).len());
+    let (mut messages, mut added, mut cut) = (Vec::new(), 0, false);
+    for message in stored.into_iter().rev() {
+        let id = text_of(&message, "id").unwrap_or("");
+        if newer.contains(id) {
+            continue;
+        }
+        if let Some(own) = live.remove(id) {
+            messages.push(own.clone());
+            continue;
+        }
+        let size = message_bytes(&message);
+        if size > room {
+            cut = true;
+            break;
+        }
+        room -= size;
+        added += 1;
+        messages.push(message);
+    }
+    if !cut {
+        messages.extend(waiting.iter().rev().filter(|m| text_of(m, "id").is_some_and(|id| live.contains_key(id))).cloned());
+    }
+    messages.reverse();
+    messages.extend_from_slice(rest);
+    WithStored { messages, added, cut }
+}
+
+/// `next` takes the place of the snapshot `live`, but nobody saved all of it: what `live` had not saved yet stays
+/// unsaved, so the next emit saves it. An engine changes a chat in one step and saves it in a later one, and another
+/// part of the app may store the chat between the two.
+fn carry_unsaved(live: &Value, saved: &Cached, next: &mut Bounded) {
+    let Bounded { snapshot, cached } = next;
+    let live_message = |id: &str| messages_of(live).iter().find(|m| text_of(m, "id") == Some(id));
+    let mut kept: HashSet<&str> = HashSet::new();
+    for message in messages_of(snapshot) {
+        let Some(id) = text_of(message, "id") else { continue };
+        kept.insert(id);
+        let before = saved.message_signatures.get(id);
+        if before == cached.message_signatures.get(id) || live_message(id) != Some(message) {
+            continue;
+        }
+        match before {
+            Some(signature) => cached.message_signatures.set(id, signature.clone()),
+            None => cached.message_signatures.delete(id),
+        }
+        cached.unsaved = true;
+    }
+    for (id, signature) in saved.message_signatures.iter() {
+        if live_message(id).is_none() && !kept.contains(id) && !saved.omitted_ids.contains(id) && !cached.omitted_ids.contains(id) {
+            cached.message_signatures.set(id, signature.clone());
+            cached.unsaved = true;
+        }
+    }
+    let turn = active_turn_id(live);
+    if saved.active_turn_id.as_deref() != turn && cached.active_turn_id.as_deref() == turn {
+        cached.active_turn_id = saved.active_turn_id.clone();
+        cached.unsaved = true;
+    }
 }
 
 /// `completedCacheBytes(snapshot)`.
@@ -327,6 +455,15 @@ impl SnapshotCache {
         self.execution.iter().map(|(k, _)| k.to_string()).collect()
     }
 
+    /// The live snapshots of the agents, then those of the execution threads, each with its agent.
+    pub fn snapshots(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.agents.iter().map(|(id, e)| (id, &e.snapshot)).chain(self.execution_snapshots().map(|s| (text_of(s, "agentId").unwrap_or(""), s)))
+    }
+
+    pub fn execution_snapshots(&self) -> impl Iterator<Item = &Value> {
+        self.execution.iter().map(|(_, e)| &e.snapshot)
+    }
+
     pub fn clear_evicted(&mut self, agent_id: &str) {
         self.evicted.delete(agent_id);
     }
@@ -361,24 +498,34 @@ impl SnapshotCache {
         self.evict();
     }
 
-    /// Replaces the stored snapshot of an agent without touching the accounting (the caller edited the live value).
-    pub fn replace_agent_snapshot(&mut self, agent_id: &str, snapshot: Value) {
-        if let Some(e) = self.agents.get_mut(agent_id) {
-            e.snapshot = snapshot;
-        }
+    /// The live value of an agent for an edit in place, which does not touch the accounting.
+    pub fn agent_snapshot_mut(&mut self, agent_id: &str) -> Option<&mut Value> {
+        self.agents.get_mut(agent_id).map(|e| &mut e.snapshot)
     }
 
-    pub fn replace_execution_snapshot(&mut self, thread_id: &str, snapshot: Value) {
-        if let Some(e) = self.execution.get_mut(thread_id) {
-            e.snapshot = snapshot;
-        }
+    pub fn execution_snapshot_mut(&mut self, thread_id: &str) -> Option<&mut Value> {
+        self.execution.get_mut(thread_id).map(|e| &mut e.snapshot)
     }
 
-    /// `#keepSnapshot`: stores the bounded snapshot for the agent, then evicts what is over the total limit.
+    /// `#keepSnapshot`: stores the bounded snapshot for the agent, then evicts what is over the total limit. The store
+    /// has all of the snapshot; [`Self::put_agent`] is for one that it may not have.
     pub fn keep_agent(&mut self, agent_id: &str, snapshot: &Value, signature: Option<&str>) {
+        let b = bounded_conversation_snapshot(snapshot, &self.limits, self.now, signature);
+        self.place_agent(agent_id, b);
+    }
+
+    /// `#keepSnapshot` for a snapshot that was made from the live one: what was not saved before stays unsaved.
+    pub fn put_agent(&mut self, agent_id: &str, snapshot: &Value) {
+        let mut b = bounded_conversation_snapshot(snapshot, &self.limits, self.now, None);
+        if let Some(live) = self.agents.get(agent_id) {
+            carry_unsaved(&live.snapshot, &live.cached, &mut b);
+        }
+        self.place_agent(agent_id, b);
+    }
+
+    fn place_agent(&mut self, agent_id: &str, b: Bounded) {
         self.evicted.delete(agent_id);
         self.drop_agent_cache(agent_id);
-        let b = bounded_conversation_snapshot(snapshot, &self.limits, self.now, signature);
         self.total += b.cached.bytes;
         self.agents.set(agent_id, AgentEntry { snapshot: b.snapshot, cached: b.cached });
         self.evict();
@@ -386,10 +533,25 @@ impl SnapshotCache {
         self.used_at.set(agent_id, now);
     }
 
-    /// `#setExecutionSnapshot`.
+    /// `#setExecutionSnapshot` (the store has all of the snapshot, as in [`Self::keep_agent`]).
     pub fn set_execution(&mut self, thread_id: &str, snapshot: &Value, signature: Option<&str>) {
-        self.drop_execution_cache(thread_id);
         let b = bounded_conversation_snapshot(snapshot, &self.limits, self.now, signature);
+        self.place_execution(thread_id, b);
+    }
+
+    /// `#setExecutionSnapshot` for a snapshot that was made from the live one, as [`Self::put_agent`].
+    pub fn put_execution(&mut self, thread_id: &str, snapshot: &Value) {
+        let mut b = bounded_conversation_snapshot(snapshot, &self.limits, self.now, None);
+        if let Some(live) = self.execution.get(thread_id)
+            && let Some(saved) = &live.cached
+        {
+            carry_unsaved(&live.snapshot, saved, &mut b);
+        }
+        self.place_execution(thread_id, b);
+    }
+
+    fn place_execution(&mut self, thread_id: &str, b: Bounded) {
+        self.drop_execution_cache(thread_id);
         self.total += b.cached.bytes;
         self.execution.set(thread_id, ExecEntry { snapshot: b.snapshot, cached: Some(b.cached) });
         self.evict();
@@ -423,7 +585,7 @@ impl SnapshotCache {
     }
 
     fn is_committed(cached: &Cached, snapshot: &Value) -> bool {
-        cached.text_size == text_size(snapshot) && cached.signature == content_signature(snapshot)
+        !cached.unsaved && cached.text_size == text_size(snapshot) && cached.signature == content_signature(snapshot)
     }
 
     /// `#trimCompletedCache`: drops the oldest completed messages until the total fits; false when nothing can go.
@@ -550,7 +712,7 @@ impl SnapshotCache {
             if text_of(snapshot, "threadId").is_none() || active_turn_id(snapshot).is_some() || messages_of(snapshot).iter().any(has_active_delivery) {
                 continue;
             }
-            if e.cached.signature != content_signature(snapshot) {
+            if e.cached.unsaved || e.cached.signature != content_signature(snapshot) {
                 continue;
             }
             let thread = text_of(snapshot, "threadId").unwrap_or("").to_string();

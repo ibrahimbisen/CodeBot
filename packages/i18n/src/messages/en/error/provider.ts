@@ -318,6 +318,8 @@ export const messages = defineMessages("error.provider", {
   "error.provider.acpProcessStopped": "{provider} stopped before it answered. Send the message again.",
   "error.provider.chatgptPageFailed": "CodeBot could not open the ChatGPT connection page.",
   "error.provider.noneReady": "No agent provider is ready.",
+  "error.provider.claudeCloudFiles":
+    "Claude needs {files} from the cloud before it can start, and the download did not finish. Check your internet connection, then try again. Your message is saved in this chat. Files: {names}",
   "error.provider.claudeTurnActive": "Wait for the active Claude turn before refreshing its context.",
   "error.provider.codexLoginRequired": "Codex requires a ChatGPT subscription login. Run `codex login`.",
   "error.provider.cliUpdateFailed": "CodeBot could not update the {provider} CLI. {reason}",
@@ -556,6 +558,10 @@ export const messages = defineMessages("error.provider", {
     "CodeBot could not reach {provider} to check the API key. Check the internet connection, then try again.",
   "error.provider.accountKeySignedOut":
     "{provider} no longer accepts the API key of this account. Give the account a new key.",
+  "error.provider.accountAtLimit": "This {provider} account is at its usage limit. Use it after the limit resets.",
+  "error.provider.accountNotReady": "This account is not ready. Try again in a moment.",
+  "error.provider.accountCostsMoney":
+    "This account is an API key and each request costs money. Confirm before agents use it.",
   "error.provider.accountInUse": "An agent on this account is working. Try again when the agent stops.",
   "error.provider.accountsReadOnly":
     "The saved provider accounts cannot be read. Update CodeBot before you change them.",

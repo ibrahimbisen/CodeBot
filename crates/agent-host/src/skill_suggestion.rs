@@ -14,7 +14,7 @@ use codebot_bridge::server::Registry;
 use crate::skill_learning::{HostPorts, Lesson, learn};
 use codebot_runtime::memory::cursors::conversation_key;
 use codebot_runtime::memory::review::{MEMORY_REVIEW_MESSAGES, REVIEW_TURN_PREFIX};
-use codebot_runtime::memory_review::is_local_library_skill;
+use codebot_runtime::memory_review::{chat_transcript, is_local_library_skill, prompt_json, work_steps};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -26,6 +26,7 @@ pub const METHODS: &[&str] = &[SAVE_SKILL_SUGGESTION];
 const SUGGESTION_PREFIX: &str = "skill-suggestion:";
 const EVENT_PREFIX: &str = "skill-event:";
 const IDENTIFIER_LIMIT: usize = 128;
+const CLEARED_CHAT_CHARACTERS: usize = 24_000;
 
 /// `SkillSuggestionTarget`: `create`, or `update` of a skill.
 #[derive(Debug, Clone, PartialEq)]
@@ -120,7 +121,7 @@ pub fn suggestion_saved(messages: &[Value], index: usize) -> bool {
 pub enum Decision {
     /// The answer is known.
     Saved(bool),
-    /// The skill is to be learned from the chat (not ported: answered `false`).
+    /// The skill is to be learned from the chat.
     Learn,
 }
 
@@ -171,12 +172,32 @@ fn cleared_chat(messages: &[Value], cleared_at: Option<usize>) -> Option<Vec<Val
     (!chat.is_empty()).then(|| chat.to_vec())
 }
 
-/// `pendingSkillSuggestionNote(delivery, messages, agentName)` without the "chat cleared after the suggestion" blocks:
-/// the note that tells the agent which question the review asked, when the user's message answers it.
-pub fn pending_note(delivery_id: &str, sender_kind: &str, messages: &[Value]) -> Option<String> {
+/// `clearedChatBlocks(agentName, chat)`.
+fn cleared_chat_blocks(agent_name: &str, chat: &[Value]) -> Vec<String> {
+    let transcript = chat_transcript(agent_name, chat, Some(CLEARED_CHAT_CHARACTERS));
+    if transcript.as_array().is_none_or(Vec::is_empty) {
+        return Vec::new();
+    }
+    let mut blocks = vec![
+        "The user started a new chat after it, so you no longer have the chat that the review read. Here it is:".to_string(),
+        "<reviewed_chat>".to_string(),
+        prompt_json(&transcript),
+        "</reviewed_chat>".to_string(),
+    ];
+    let steps = work_steps(chat);
+    if !steps.is_empty() {
+        blocks.extend(["<reviewed_work_steps>".to_string(), prompt_json(&Value::Array(steps)), "</reviewed_work_steps>".to_string()]);
+    }
+    blocks
+}
+
+/// `pendingSkillSuggestionNote(delivery, messages, agentName)`: the note that tells the agent which question the review
+/// asked, when the user's message answers it.
+pub fn pending_note(delivery_id: &str, sender_kind: &str, messages: &[Value], agent_name: &str) -> Option<String> {
     if sender_kind != "user" {
         return None;
     }
+    let mut cleared_at = None;
     for index in (0..messages.len()).rev() {
         let message = &messages[index];
         if text(message, "id") == Some(delivery_id) {
@@ -185,36 +206,45 @@ pub fn pending_note(delivery_id: &str, sender_kind: &str, messages: &[Value]) ->
         if text(message, "author") == Some("user") {
             return None;
         }
+        if is_reset_marker(message) {
+            cleared_at = Some(index);
+        }
         if let Some(target) = suggestion_target(message) {
             if suggestion_saved(messages, index) {
                 return None;
             }
-            return Some(suggestion_note(&target, text(message, "text").unwrap_or_default()));
+            let chat = cleared_chat(messages, cleared_at.or_else(|| clear_before(messages, index)));
+            let blocks = chat.map(|chat| cleared_chat_blocks(agent_name, &chat)).unwrap_or_default();
+            return Some(suggestion_note(&target, text(message, "text").unwrap_or_default(), &blocks));
         }
     }
     None
 }
 
-fn suggestion_note(target: &Target, question: &str) -> String {
+fn suggestion_note(target: &Target, question: &str, chat: &[String]) -> String {
     let save = match target {
         Target::Create => "make the skill with create_skill.".to_string(),
         Target::Update(skill_id) => format!(
             "read skill {skill_id} with read_local_skill, change it with revise_skill. revise_skill installs the new revision for you."
         ),
     };
-    [
+    let agreed = format!("If the user's message below agrees, {save} Write it from this chat and follow codebot-skill-creator:");
+    let mut lines = vec![
         "After your last answer, a review of this chat asked the user this question in your name:",
         "--- suggestion ---",
         question,
         "--- end suggestion ---",
-        &format!("If the user's message below agrees, {save} Write it from this chat and follow codebot-skill-creator:"),
+    ];
+    lines.extend(chat.iter().map(String::as_str));
+    lines.extend([
+        agreed.as_str(),
         "- Write the procedure first: the steps in their order, with the commands, tools and decision points that worked. Attach each pitfall to its step, as a rule with one clause of why.",
         "- Keep the rules general: no dates, PR or issue numbers, or quotes of the user, and no failed attempts as a method.",
         "- Do not repeat what the workspace instructions or the tool descriptions already say.",
         "- When the skill says something wrong, change that sentence; state each lesson once.",
         "If the user declines, or writes about something else, do not save it and do not ask again.",
-    ]
-    .join("\n")
+    ]);
+    lines.join("\n")
 }
 
 /// `reviewedChat(messages, index)`.

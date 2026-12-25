@@ -508,6 +508,7 @@ fn has_accounts(scenario: &Value) -> bool {
     scenario.get("accounts").and_then(Value::as_object).is_some_and(|accounts| !accounts.is_empty())
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn agent_updates_match_the_electron_app() {
     let fixture = fixture();
@@ -523,6 +524,7 @@ async fn agent_updates_match_the_electron_app() {
 /// The account changes (an added account, an unknown one, back to the default while busy, leaving a limited
 /// account). The host has no ProviderAccounts yet: the context answers `hasProviderAccount` from the scenario's
 /// accounts, as the recorder's stand-in does.
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn account_changes_match_the_electron_app() {
     let fixture = fixture();
@@ -700,4 +702,71 @@ async fn the_agent_keeps_its_thread_across_provider_switches_and_restarts() {
     assert_eq!(agent, json!({ "id": id, "threadId": thread_id, "provider": "codex", "model": "gpt-6-luna" }));
     assert_eq!(sessions, owned(&[("codex", "codex-thread-1", "inactive"), ("claude", "claude-session-1", "inactive")]));
     assert!(restarted, "the runtime started the provider again after its process ended");
+}
+
+/// A task of a channel that waits for the agent is waiting work, so a used-up limit can move the agent for it. The
+/// switch leaves a note in the channel, and the old provider session of the agent's channel thread ends too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_model_switch_reaches_the_channel_work_of_the_agent() {
+    use codebot_agent_host::channels::{store::store, writes::ChannelChange};
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let world = open(folder.path(), &[]);
+    let host = Arc::clone(&world.host);
+    start_provider(&host, "codex").await;
+    start_provider(&host, "claude").await;
+    flush(&host).await;
+    let id = create_agent(&host, "a1").await;
+    let agent = id.clone();
+    let waited = on_thread(&host, {
+        let agent = agent.clone();
+        move |host| Ok(codebot_agent_host::providers::failover::has_waiting_work(&host, &agent))
+    })
+    .await;
+    assert!(!waited, "a new agent has no work");
+    let thread_id = {
+        let agent = agent.clone();
+        on_thread(&host, move |host| {
+            let channels = store(&host);
+            let draft = json!({ "name": "room", "title": "Room", "instructions": "", "members": [{ "agentId": agent }], "leadAgentId": agent });
+            channels.commit("save", ChannelChange::of(channels.create("c1", &draft)))?;
+            let task = json!({ "id": "t1", "channelId": "c1", "rootTaskId": "t1", "parentTaskId": null, "ownerAgentId": agent,
+                "requestMessageId": "m1", "attachmentDraftIds": [], "instruction": "count the files", "expectedResult": "",
+                "sourceMessageIds": [], "dependencies": [], "resources": [], "state": "queued", "revision": 1,
+                "assignmentCount": 0, "error": null });
+            channels.update(&channels.channel("c1")?, ChannelChange { tasks: vec![task], ..ChannelChange::default() }, None)?;
+            let thread_id = channels.context("c1", &agent)?.thread_id;
+            let session = json!({ "id": "session-1", "threadId": thread_id, "provider": "codex", "externalSessionId": "codex-channel-1",
+                "model": "gpt-6-luna", "effort": "medium", "state": "active", "createdAt": "2026-01-01T00:00:00.000Z",
+                "updatedAt": "2026-01-01T00:00:00.000Z", "resumeCursor": "codex-channel-1" });
+            host.store()?
+                .database()
+                .with(|db| codebot_db::thread_misc::ProviderSessions::new(db).bind(&session, &session.to_string()))?;
+            assert!(codebot_agent_host::providers::failover::has_waiting_work(&host, &agent), "the task waits for the agent");
+            Ok(thread_id)
+        })
+        .await
+    };
+    host.run(move |host| async move {
+        let mut input = Map::new();
+        input.insert("agentId".into(), json!(agent));
+        input.insert("provider".into(), json!("claude"));
+        input.insert("model".into(), json!("claude-sonnet-5"));
+        input.insert("leaveUsageLimit".into(), json!(true));
+        codebot_agent_host::providers::agent_update::apply_agent_update(&host, input, None, Some("provider-error"), false).await
+    })
+    .await
+    .expect("the agent thread runs")
+    .expect("the switch");
+    let (notes, sessions) = on_thread(&host, move |host| {
+        let messages = store(&host).messages("c1", None, None)?;
+        let notes: Vec<Value> =
+            messages.iter().filter(|entry| entry["message"]["itemType"] == json!("model-switch:provider-error")).cloned().collect();
+        let sessions = host.store()?.database().with(|db| codebot_db::thread_misc::ProviderSessions::new(db).list(&thread_id))?;
+        Ok((notes, sessions))
+    })
+    .await;
+    assert_eq!(notes.len(), 1, "one note in the channel");
+    assert_eq!(notes[0]["message"]["source"], json!("system"));
+    assert_eq!(notes[0]["taskId"], json!("t1"));
+    assert_eq!(sessions[0]["state"], json!("inactive"), "the old session of the channel thread ended");
 }

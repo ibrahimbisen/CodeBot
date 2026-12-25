@@ -6,7 +6,6 @@ use super::env::{Res, ToolEnv};
 use super::host_env::HostEnv;
 use super::request::ToolRequest;
 use crate::host::AgentHost;
-use crate::ports::PortResult;
 use codebot_runtime::tools::ToolError;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -66,14 +65,8 @@ pub async fn rust_tool(cx: &Cx<'_>, request: &ToolRequest, tool: &str) -> Res<bo
     }
 }
 
-/// `{ ok: false, message }`: a failed table operation (`String(error)`).
-fn table_failure(message: &str) -> PortResult {
-    Ok(json!({ "ok": false, "message": format!("Error: {message}") }))
-}
-
 /// Registers the ports of scope `tools`. The Velm guard, the sidebar layout and the channel ids answer from the host.
-/// The host has no MCP gateway (redaction for agents masks no MCP value) and no shared tables part yet: the
-/// `tables.*` ports fail as a not-ready app.
+/// The host has no MCP gateway: redaction for agents masks no MCP value.
 pub fn register_ports(host: &Arc<AgentHost>) {
     let ports = host.ports();
     let weak = Arc::downgrade(host);
@@ -174,8 +167,5 @@ pub fn register_ports(host: &Arc<AgentHost>) {
             Ok(json!(ids))
         });
     }
-    for name in ["tables.list", "tables.query", "tables.execute", "tables.remove"] {
-        let part = name.to_string();
-        ports.answer(SCOPE, name, move |_| table_failure(&super::env::not_ready(&part).message()));
-    }
+    super::tables::register(host);
 }

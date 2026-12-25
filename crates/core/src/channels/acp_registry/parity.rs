@@ -326,6 +326,7 @@ fn versions_of(root: &Path, names: &mut Names) -> Value {
     json!(mapped)
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_registry_installs_like_ts() {
     let fixture = fixture();

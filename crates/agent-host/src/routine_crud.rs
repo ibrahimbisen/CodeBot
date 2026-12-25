@@ -94,8 +94,7 @@ pub(crate) fn now_ms() -> i64 {
 /// webhook routine does not. The signing secret of a new webhook route is in `trigger.secretCiphertext`.
 pub fn save_record(host: &Arc<AgentHost>, agent_id: &str, routine_id: Option<&str>, input: &Value) -> AgentResult<Value> {
     require_known_agent(host, agent_id)?;
-    let (name, instruction, timezone) = (text(input, "name"), text(input, "instruction"), text(input, "timezone"));
-    validate_fields(name, instruction)?;
+    validate_fields(text(input, "name"), text(input, "instruction"))?;
     let current = match routine_id {
         Some(id) => Some(routines(host, |store| store.get_record(agent_id, id))?.ok_or_else(|| crate::error::AgentError::text("error.backend.routineGone"))?),
         None => None,
@@ -106,21 +105,33 @@ pub fn save_record(host: &Arc<AgentHost>, agent_id: &str, routine_id: Option<&st
             return Err(failed(crate::texts::text_with("error.backend.agentRoutineLimit", &[("limit", crate::texts::Param::Number(AGENT_ROUTINE_LIMIT as f64))])));
         }
     }
+    let record = record_to_save(agent_id, current.as_ref(), input)?;
+    let saved = routines(host, |store| store.save(&record))?;
+    if saved.pointer("/trigger/kind").and_then(Value::as_str) == Some("schedule") {
+        let action = if current.is_some() { "updated" } else { "created" };
+        record_event(host, agent_id, action, &saved, &Options { record_event: true, side_thread: None, turn_id: None })?;
+    }
+    state_changed(host, agent_id);
+    arm(host);
+    Ok(saved)
+}
+
+pub(crate) fn record_to_save(owner_id: &str, current: Option<&Value>, input: &Value) -> AgentResult<Value> {
+    let (name, instruction, timezone) = (text(input, "name"), text(input, "instruction"), text(input, "timezone"));
     let now = now_ms();
     let trigger = &input["trigger"];
-    let is_schedule = trigger.get("kind").and_then(Value::as_str) == Some("schedule");
     let mut new_schedule = None;
-    if is_schedule {
+    if trigger.get("kind").and_then(Value::as_str) == Some("schedule") {
         let normalized = schedule::normalize_schedule(&trigger["schedule"], now);
-        let stored = current.as_ref().filter(|c| c.pointer("/trigger/kind").and_then(Value::as_str) == Some("schedule")).and_then(|c| c.pointer("/trigger/schedule"));
+        let stored = current.filter(|c| c.pointer("/trigger/kind").and_then(Value::as_str) == Some("schedule")).and_then(|c| c.pointer("/trigger/schedule"));
         validate_schedule(&normalized, timezone, stored)?;
         new_schedule = Some(normalized);
     } else {
         let filters = trigger.get("filters").and_then(Value::as_array).map_or(0, Vec::len);
         codebot_workflows::events::validate_webhook_trigger(trigger.get("eventType").and_then(Value::as_str), filters).map_err(failed)?;
     }
-    let id = current.as_ref().map_or_else(crate::files::random_uuid, |c| text(c, "id").to_owned());
-    let stored_limit = current.as_ref().and_then(|c| c.get("limitPolicy").and_then(Value::as_str));
+    let id = current.map_or_else(crate::files::random_uuid, |c| text(c, "id").to_owned());
+    let stored_limit = current.and_then(|c| c.get("limitPolicy").and_then(Value::as_str));
     let requested_limit = input.get("limitPolicy").and_then(Value::as_str).or(stored_limit);
     let limit_policy = match &new_schedule {
         Some(schedule) => limit_policy_for(schedule, requested_limit),
@@ -129,7 +140,7 @@ pub fn save_record(host: &Arc<AgentHost>, agent_id: &str, routine_id: Option<&st
     let missed_policy = input
         .get("missedPolicy")
         .and_then(Value::as_str)
-        .or_else(|| current.as_ref().and_then(|c| c.get("missedPolicy").and_then(Value::as_str)))
+        .or_else(|| current.and_then(|c| c.get("missedPolicy").and_then(Value::as_str)))
         .map(str::to_owned)
         .unwrap_or_else(|| match &new_schedule {
             Some(schedule) => codebot_workflows::routines::default_missed_policy(schedule.get("kind").and_then(Value::as_str).unwrap_or_default()).to_owned(),
@@ -138,12 +149,12 @@ pub fn save_record(host: &Arc<AgentHost>, agent_id: &str, routine_id: Option<&st
     let run_in = input
         .get("runIn")
         .and_then(Value::as_str)
-        .or_else(|| current.as_ref().and_then(|c| c.get("runIn").and_then(Value::as_str)))
+        .or_else(|| current.and_then(|c| c.get("runIn").and_then(Value::as_str)))
         .unwrap_or("chat")
         .to_owned();
     let active = input.get("active").and_then(Value::as_bool).unwrap_or(false);
     if let Some(schedule) = &new_schedule {
-        let running = current.as_ref().is_some_and(|c| {
+        let running = current.is_some_and(|c| {
             c.get("active").and_then(Value::as_bool).unwrap_or(false)
                 && c.pointer("/trigger/kind").and_then(Value::as_str) == Some("schedule")
                 && text(c, "timezone") == timezone
@@ -161,8 +172,8 @@ pub fn save_record(host: &Arc<AgentHost>, agent_id: &str, routine_id: Option<&st
         Some(schedule) => json!({ "kind": "schedule", "schedule": schedule }),
         None => json!({ "kind": "webhook", "eventType": trigger["eventType"], "filters": trigger["filters"], "secretCiphertext": trigger["secretCiphertext"] }),
     };
-    let record = json!({
-        "ownerId": agent_id,
+    Ok(json!({
+        "ownerId": owner_id,
         "routineId": id,
         "now": to_iso(now),
         "commandSuffix": crate::files::random_uuid(),
@@ -177,18 +188,22 @@ pub fn save_record(host: &Arc<AgentHost>, agent_id: &str, routine_id: Option<&st
         "runIn": run_in,
         "trigger": store_trigger,
         "payload": {
-            "ownerId": agent_id, "name": name, "instruction": instruction, "active": active, "timezone": timezone,
+            "ownerId": owner_id, "name": name, "instruction": instruction, "active": active, "timezone": timezone,
             "limitPolicy": limit_policy, "missedPolicy": missed_policy, "runIn": run_in, "trigger": event_trigger,
         },
-    });
-    let saved = routines(host, |store| store.save(&record))?;
-    if is_schedule {
-        let action = if current.is_some() { "updated" } else { "created" };
-        record_event(host, agent_id, action, &saved, &Options { record_event: true, side_thread: None, turn_id: None })?;
-    }
-    state_changed(host, agent_id);
-    arm(host);
-    Ok(saved)
+    }))
+}
+
+pub(crate) fn delivery_to_receive(owner_id: &str, routine_id: &str, event: &Value) -> Value {
+    json!({
+        "ownerId": owner_id,
+        "routineId": routine_id,
+        "event": event,
+        "receiptId": crate::files::random_uuid(),
+        "runId": crate::files::random_uuid(),
+        "commandSuffix": crate::files::random_uuid(),
+        "now": codebot_db::schema::now_iso(),
+    })
 }
 
 /// `receiveWebhook(agentId, routineId, event)`: a delivery for a webhook routine. `unavailable` while the agent is
@@ -197,15 +212,7 @@ pub async fn receive_webhook(host: &Arc<AgentHost>, agent_id: &str, routine_id: 
     if !may_drain(host, agent_id) {
         return Ok(json!({ "kind": "unavailable" }));
     }
-    let input = json!({
-        "ownerId": agent_id,
-        "routineId": routine_id,
-        "event": event,
-        "receiptId": crate::files::random_uuid(),
-        "runId": crate::files::random_uuid(),
-        "commandSuffix": crate::files::random_uuid(),
-        "now": codebot_db::schema::now_iso(),
-    });
+    let input = delivery_to_receive(agent_id, routine_id, event);
     let result = routines(host, |store| store.receive_webhook(&input))?;
     if result.get("kind").and_then(Value::as_str) == Some("started")
         && let Some(run) = result.get("run")
@@ -536,7 +543,16 @@ pub async fn delete(host: &Arc<AgentHost>, input: &Value, options: &Value, webho
     {
         tracing::warn!(agent_id, error = %error.message, "The thread of a deleted routine could not be archived.");
     }
+    drop_webhook_key(host, &agent_id, &routine_id);
     Ok(())
+}
+
+/// `removeWebhookSecretKey`: the signing secret of a deleted webhook routine leaves the API keys of the agent.
+fn drop_webhook_key(host: &AgentHost, agent_id: &str, routine_id: &str) {
+    let name = format!("WEBHOOK_SECRET_{}", routine_id.replace('-', "").to_uppercase());
+    if crate::tools::api_keys::has(host, agent_id, &name) && crate::tools::api_keys::remove(host, agent_id, &name).is_err() {
+        tracing::warn!("The key of an old webhook routine signing secret was not removed.");
+    }
 }
 
 async fn delete_locked(host: &Arc<AgentHost>, agent_id: &str, routine_id: &str, record: &Value, schedule_routine: bool, options: &Options) -> AgentResult<()> {
@@ -597,6 +613,10 @@ async fn interrupt_runs(host: &Arc<AgentHost>, agent_id: &str, runs: &[Value]) -
         let id = run.get("handleId").and_then(Value::as_str).filter(|id| !id.is_empty())?;
         host.mailbox().with(|mailbox| mailbox.get_delivery(id)).ok().flatten()?.get("delivery").cloned()
     };
+    let starting = runs.iter().filter_map(delivery_of).any(|run| text(&run, "status") == "starting" && text(&run, "turnId").is_empty());
+    if starting && let Some(drained) = crate::engine_routes::drain::task_for(host, Some(agent_id)) {
+        drained.await;
+    }
     let mut cancellable = Vec::new();
     let mut turns: Vec<String> = Vec::new();
     for run in runs {
@@ -645,21 +665,19 @@ pub fn owner_exists(host: &Arc<AgentHost>, agent_id: &str) -> bool {
 /// `routineRecords.listRuns` for an agent: the run fields of an event routine run and the delivery id.
 pub fn list_record_runs(host: &Arc<AgentHost>, agent_id: &str, routine_id: &str, limit: u32) -> AgentResult<Vec<Value>> {
     let input = json!({ "agentId": agent_id, "routineId": routine_id, "limit": limit });
-    let runs = list_runs(host, &input, true)?;
-    Ok(runs
-        .into_iter()
-        .map(|run| {
-            let mut out = serde_json::Map::new();
-            for key in ["id", "routineId", "triggerId", "kind", "source", "scheduledFor", "routineName", "instruction", "status", "missed", "createdAt", "updatedAt", "deliveryId"] {
-                if let Some(value) = run.get(key).filter(|value| !value.is_null() || key == "triggerId" || key == "deliveryId") {
-                    out.insert(key.to_owned(), value.clone());
-                }
-            }
-            let error = run.get("error").and_then(Value::as_str).map(|error| error.chars().take(ROUTINE_RECOVERY_RUN_ERROR_LIMIT).collect::<String>());
-            out.insert("error".into(), error.map_or(Value::Null, Value::String));
-            Value::Object(out)
-        })
-        .collect())
+    Ok(list_runs(host, &input, true)?.iter().map(|run| event_run(run, "deliveryId")).collect())
+}
+
+pub(crate) fn event_run(run: &Value, handle_key: &str) -> Value {
+    let mut out = serde_json::Map::new();
+    for key in ["id", "routineId", "triggerId", "kind", "source", "scheduledFor", "routineName", "instruction", "status", "missed", "createdAt", "updatedAt", handle_key] {
+        if let Some(value) = run.get(key).filter(|value| !value.is_null() || key == "triggerId" || key == handle_key) {
+            out.insert(key.to_owned(), value.clone());
+        }
+    }
+    let error = run.get("error").and_then(Value::as_str).map(|error| error.chars().take(ROUTINE_RECOVERY_RUN_ERROR_LIMIT).collect::<String>());
+    out.insert("error".into(), error.map_or(Value::Null, Value::String));
+    Value::Object(out)
 }
 
 /// `ROUTINE_RECOVERY_RUN_ERROR_LIMIT`.

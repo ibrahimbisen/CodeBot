@@ -1,7 +1,7 @@
 //! The file preview pages (`src/main/file-preview-pages.ts`): HTML and PDF previews kept in memory and served at
 //! `codebot-visual://preview/<uuid>`. One store per app ([`preview_pages`] of the `agentAttachments` channels); the
-//! shell's `codebot-visual` protocol (CORE3 / SHELL-FEAT) reads a page with [`FilePreviewPages::page`] and an image or
-//! style sheet next to a local HTML preview with [`FilePreviewPages::asset`], then builds the response as
+//! shell's `codebot-visual` protocol (`features/protocols.rs`) reads a page with [`FilePreviewPages::page`] and an image
+//! or style sheet next to a local HTML preview with [`FilePreviewPages::read_asset`], then builds the response as
 //! `FilePreviewPages.response` does (`pdfResponse`, `chatVisualResponse` with the `<base>` of [`PreviewPage::base`],
 //! `fileResponse` with `attachmentDocumentHeaders`).
 use std::collections::HashMap;

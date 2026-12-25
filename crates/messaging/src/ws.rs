@@ -1,11 +1,9 @@
 //! Websocket client connections: `ws://` (local mock servers, tests) and `wss://` (TLS by hand with rustls on
-//! the ring provider and the webpki roots, so no native TLS library is needed).
-use std::sync::{Arc, LazyLock};
+//! the ring provider and the certificates of the system, so no native TLS library is needed).
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
-use tokio_rustls::rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
+use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_tungstenite::WebSocketStream;
 
 pub use tokio_tungstenite::tungstenite::Message;
@@ -29,20 +27,6 @@ pub enum WsConnectError {
     Timeout,
 }
 
-#[allow(deprecated)]
-static TLS: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
-    let roots = RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
-    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
-    let config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .expect("TLS versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Arc::new(config)
-});
-
 /// Opens a websocket. Redirects are not followed.
 pub async fn connect(address: &str) -> Result<WsStream, WsConnectError> {
     connect_via(address, None).await
@@ -60,7 +44,7 @@ pub async fn connect_via(address: &str, proxy: Option<&str>) -> Result<WsStream,
 async fn tls(host: &str, stream: Box<dyn Io>) -> Result<Box<dyn Io>, WsConnectError> {
     let name = ServerName::try_from(host.to_string())
         .map_err(|e| WsConnectError::Address(e.to_string()))?;
-    let tls = TlsConnector::from(Arc::clone(&TLS))
+    let tls = TlsConnector::from(codebot_tls::for_rustls())
         .connect(name, stream)
         .await
         .map_err(|e| WsConnectError::Connect(e.to_string()))?;
@@ -68,7 +52,7 @@ async fn tls(host: &str, stream: Box<dyn Io>) -> Result<Box<dyn Io>, WsConnectEr
 }
 
 async fn tcp(host: &str, port: u16) -> Result<Box<dyn Io>, WsConnectError> {
-    let tcp = TcpStream::connect((host, port))
+    let tcp = codebot_tls::tcp::connect(host, port)
         .await
         .map_err(|e| WsConnectError::Connect(e.to_string()))?;
     let _ = tcp.set_nodelay(true);

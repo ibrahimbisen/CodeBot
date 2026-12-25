@@ -7,6 +7,12 @@
 use codebot_runtime::attention_approvals::registry::PortError;
 use serde_json::Value;
 
+pub struct VaultKey {
+    pub name: String,
+    pub value: String,
+    pub own: bool,
+}
+
 pub trait AgentVault: Send + Sync {
     /// `vaultItems.ready()`.
     fn ready(&self) -> bool;
@@ -26,10 +32,25 @@ pub trait AgentVault: Send + Sync {
     fn save_login(&self, login: &Value, agent: &Value) -> Result<Value, PortError>;
     /// `vaultItems.saveApiKey(apiKey, agent, only)`: `{ id, kind, name, created }`.
     fn save_api_key(&self, api_key: &Value, agent: &Value, only: bool) -> Result<Value, PortError>;
+    fn api_keys(&self, _agent_id: &str) -> Vec<VaultKey> {
+        Vec::new()
+    }
+    fn shared_api_keys(&self) -> Vec<VaultKey> {
+        Vec::new()
+    }
+    fn remove_api_key(&self, _agent_id: &str, _name: &str) -> Result<bool, PortError> {
+        Ok(false)
+    }
     /// `vaultItems.addEntered(item, agent)`: `{ id, kind, name }`.
     fn add_entered(&self, item: &Value, agent: &Value) -> Result<Value, PortError>;
     /// `vaultItems.delete(id, agentId)`: the deleted item, or `None` (no such item, or an API key).
     fn delete(&self, id: &str, agent_id: &str) -> Result<Option<Value>, PortError>;
+    fn card_secret(&self, _card_id: &str, _agent_id: &str) -> Option<Value> {
+        None
+    }
+    fn card_fill_approved(&self, _card_id: &str, _page: &str, _frames: &[String]) -> bool {
+        false
+    }
     /// `vaultItems.approveCardFill(cardId, page, frames)`: remembers the site; no card number leaves the Vault.
     fn approve_card_fill(&self, card_id: &str, page: &str, frames: &[String]) -> Result<(), PortError>;
     /// `vaultItems.reload()`: opens a closed Vault again (a wait; call it from an async task).

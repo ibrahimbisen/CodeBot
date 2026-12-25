@@ -40,8 +40,9 @@ impl PushPorts for Ports {
         false
     }
     fn send(&self, request: Value) -> Sent<'_> {
+        let android = request["platform"] == "android";
         self.sent.lock().unwrap().push(request);
-        Box::pin(async { Ok("sent") })
+        Box::pin(async move { Ok(if android { "unavailable" } else { "sent" }) })
     }
     fn member_name(&self, member_id: &str) -> Option<String> {
         Some(member_id.to_uppercase())
@@ -96,6 +97,14 @@ fn direct(setup: &Setup, sender: &str, recipient: &str) {
     setup.host.services().host_events().publish(DIRECT_PUSH_EVENT, &json!([event]));
 }
 
+async fn sent_after(setup: &Setup, count: usize) -> Vec<String> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while setup.ports.sent.lock().unwrap().len() < count && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    sent_to(setup).await
+}
+
 async fn sent_to(setup: &Setup) -> Vec<String> {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let sent = setup.ports.sent.lock().unwrap();
@@ -108,7 +117,7 @@ async fn a_direct_message_goes_to_the_away_phone_of_the_recipient_only() {
     phone(&setup, "brother-phone", "brother", true, "token-b");
     phone(&setup, "owner-phone", "owner", true, "token-o");
     direct(&setup, "owner", "brother");
-    assert_eq!(sent_to(&setup).await, vec!["brother-phone"], "the recipient gets it, the sender does not");
+    assert_eq!(sent_after(&setup, 1).await, vec!["brother-phone"], "the recipient gets it, the sender does not");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -131,7 +140,7 @@ async fn a_direct_message_does_not_go_when_the_chat_or_the_server_is_muted() {
     assert!(sent_to(&setup).await.is_empty(), "the server is muted");
     setup.ports.levels.lock().unwrap().insert("brother".into(), (Some("all".into()), Levels::default()));
     direct(&setup, "owner", "brother");
-    assert_eq!(sent_to(&setup).await, vec!["brother-phone"]);
+    assert_eq!(sent_after(&setup, 1).await, vec!["brother-phone"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -145,7 +154,7 @@ async fn a_group_chat_message_of_a_person_goes_to_the_away_people_not_to_the_sen
         "text": "dinner?", "people": ["owner", "brother"], "mentions": [],
     });
     setup.host.services().agent_events().publish(codebot_agent_host::channels::people::CHAT_PUSH_EVENT, &json!([message]));
-    assert_eq!(sent_to(&setup).await, vec!["brother-phone"], "not the sender, not a person outside the chat");
+    assert_eq!(sent_after(&setup, 1).await, vec!["brother-phone"], "not the sender, not a person outside the chat");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -167,5 +176,25 @@ async fn one_phone_gets_one_push_for_one_message() {
     phone(&setup, "phone-old", "brother", true, "token-b");
     phone(&setup, "phone-new", "brother", true, "token-b");
     direct(&setup, "owner", "brother");
-    assert_eq!(sent_to(&setup).await, vec!["phone-new"]);
+    assert_eq!(sent_after(&setup, 1).await, vec!["phone-new"]);
+}
+
+/// Sends nothing to Android, as an account service without a Firebase key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_without_android_push_still_sends_to_iphones() {
+    let setup = setup().await;
+    phone(&setup, "brother-iphone", "brother", true, "token-b");
+    let android = json!({
+        "serverId": "server-1", "token": "token-a", "secret": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "locale": "en", "away": true, "level": "all", "mutedUntil": null, "preview": true, "sound": "default",
+    });
+    let viewer = Viewer { member_id: "brother".into(), protocol: 10, capabilities: vec![] };
+    setup.push.register("brother-android", viewer, true, &android).unwrap();
+    direct(&setup, "owner", "brother");
+    sent_after(&setup, 2).await;
+    setup.ports.sent.lock().unwrap().clear();
+    let message = json!({ "id": "m2", "threadId": "t1", "senderMemberId": "owner", "recipientMemberId": "brother", "text": "again" });
+    let event = json!({ "type": "team-direct-message", "message": message, "memberIds": ["owner", "brother"] });
+    setup.host.services().host_events().publish(DIRECT_PUSH_EVENT, &json!([event]));
+    assert_eq!(sent_after(&setup, 1).await, vec!["brother-iphone"], "the Android pause must not stop the iPhone");
 }

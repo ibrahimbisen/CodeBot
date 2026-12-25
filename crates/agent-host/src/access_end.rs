@@ -108,7 +108,7 @@ async fn stop_turn(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str, task_id
 }
 
 async fn stop_channel_turn(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) -> bool {
-    let snapshot = host.conversation().with(host, |runtime| runtime.snapshot_with_turn(agent_id, turn_id));
+    let snapshot = host.conversation().with(host, |runtime| runtime.head_with_turn(agent_id, turn_id));
     let thread = snapshot.ok().flatten().and_then(|snapshot| snapshot.get("threadId").and_then(Value::as_str).map(str::to_string));
     crate::delivery::interrupt_execution(host, agent_id, turn_id, thread.as_deref()).await.is_ok()
 }

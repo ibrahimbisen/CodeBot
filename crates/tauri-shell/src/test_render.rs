@@ -10,6 +10,9 @@
 //! - its WKWebView gets `_setWindowOcclusionDetectionEnabled: NO` when it has that method (WebKit SPI): else a window
 //!   behind other windows counts as occluded and `requestAnimationFrame` stops again.
 //!
+//! Windows and Linux have no such window. There, `CODEBOT_SHELL_TEST_SHOW=1` shows the windows, for a test machine that
+//! nobody uses.
+//!
 //! The command `shell_test_snapshot {name}` writes a PNG of the calling web view to `<SPIKE_REPORT_DIR>/<name>.png`
 //! (WKWebView `takeSnapshotWithConfiguration:` after the screen updates) and answers `{file, width, height}` (pixels).
 //! Windows and Linux answer that it is not supported yet.
@@ -28,9 +31,10 @@ pub const RENDER_ENV: &str = "CODEBOT_SHELL_TEST_RENDER";
 pub const NAME_LIMIT: usize = 120;
 
 /// True in the rendering test mode (both switches on).
+#[inline(always)]
 pub fn render_mode() -> bool {
     static MODE: OnceLock<bool> = OnceLock::new();
-    *MODE.get_or_init(|| render_mode_from(shell::test_mode(), std::env::var(RENDER_ENV).ok().as_deref()))
+    shell::TEST_BUILD && *MODE.get_or_init(|| render_mode_from(shell::test_mode(), std::env::var(RENDER_ENV).ok().as_deref()))
 }
 
 /// The rendering test mode for these values: the test mode is on and `value` is a true value of the app's switches.
@@ -39,6 +43,9 @@ pub fn render_mode_from(test_mode: bool, value: Option<&str>) -> bool {
 }
 
 pub const HIDDEN_MAIN_ENV: &str = "CODEBOT_SHELL_TEST_HIDDEN_MAIN";
+/// Shows the windows of the rendering test mode (Windows and Linux only).
+#[cfg(not(target_os = "macos"))]
+pub const SHOW_ENV: &str = "CODEBOT_SHELL_TEST_SHOW";
 
 pub fn stays_hidden(label: &str) -> bool {
     label == shell::MAIN_LABEL
@@ -60,6 +67,22 @@ pub fn order_in(window: &WebviewWindow) {
     #[cfg(target_os = "macos")]
     if let Err(error) = window.with_webview(|webview| macos::order_in(webview.ns_window(), webview.inner())) {
         tracing::warn!(%error, "test render mode: the window was not put in the window list");
+    }
+    #[cfg(not(target_os = "macos"))]
+    if shell::test_mode_from(std::env::var(SHOW_ENV).ok().as_deref())
+        && let Err(error) = window.show()
+    {
+        tracing::warn!(%error, "test render mode: the window was not shown");
+    }
+}
+
+pub fn answer_file_windows(window: &WebviewWindow) {
+    if !shell::test_mode() {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if let Err(error) = window.with_webview(|webview| macos::answer_file_windows(webview.inner())) {
+        tracing::warn!(%error, "test mode: a file field of a page can open a real file window");
     }
     #[cfg(not(target_os = "macos"))]
     let _ = window;
@@ -116,6 +139,22 @@ pub async fn shell_test_window_behavior(webview: tauri::Webview) -> Result<Value
     }
 }
 
+#[tauri::command]
+pub async fn shell_test_collect(webview: tauri::Webview) -> Result<(), String> {
+    if !shell::test_mode() {
+        return Err(format!("shell_test_collect needs {}=1.", shell::TEST_MODE_ENV));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        webview.with_webview(|webview| macos::collect_garbage(webview.inner())).map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = webview;
+        Err("shell_test_collect is not supported on this system.".into())
+    }
+}
+
 /// Writes a PNG of the calling web view to `<SPIKE_REPORT_DIR>/<name>.png` and answers `{file, width, height}`. Only in
 /// the rendering test mode.
 #[tauri::command]
@@ -169,13 +208,13 @@ pub(crate) mod macos {
     use std::ffi::c_void;
     use std::sync::{Mutex, PoisonError};
 
-    use block2::RcBlock;
+    use block2::{Block, RcBlock};
     use objc2::encode::{Encoding, RefEncode};
     use objc2::rc::{Allocated, Retained};
-    use objc2::runtime::{AnyClass, AnyObject};
-    use objc2::{msg_send, sel};
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{ffi, msg_send, sel};
     use objc2_app_kit::NSWindow;
-    use objc2_foundation::{NSDictionary, NSRect, NSString};
+    use objc2_foundation::{NSArray, NSDictionary, NSRect, NSString, NSURL};
     use tokio::sync::oneshot;
 
     use super::Png;
@@ -191,8 +230,65 @@ pub(crate) mod macos {
         const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGImage", &[]));
     }
 
+    pub(super) fn collect_garbage(web_view: *mut c_void) {
+        let name = c"WKContextGarbageCollectJavaScriptObjects";
+        // SAFETY: the function of the loaded WebKit takes one process pool; `web_view` is a live WKWebView (`with_webview`).
+        unsafe {
+            let function = libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
+            if function.is_null() || web_view.is_null() {
+                return;
+            }
+            let collect = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const AnyObject)>(function);
+            let web_view = &*web_view.cast::<AnyObject>();
+            let configuration: Retained<AnyObject> = msg_send![web_view, configuration];
+            let pool: Retained<AnyObject> = msg_send![&configuration, processPool];
+            collect(Retained::as_ptr(&pool));
+        }
+    }
+
     /// `NSBitmapImageFileTypePNG`.
     const PNG_FILE_TYPE: usize = 4;
+
+    type FileAnswer = Block<dyn Fn(*mut NSArray<NSURL>)>;
+    type ChooseFiles =
+        unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject, *mut AnyObject, *mut FileAnswer);
+
+    pub(super) fn answer_file_windows(web_view: *mut c_void) {
+        let Some(view) = (unsafe { web_view.cast::<AnyObject>().as_ref() }) else { return };
+        unsafe {
+            let delegate: *mut AnyObject = msg_send![view, UIDelegate];
+            let Some(class) = delegate.as_ref().map(AnyObject::class) else { return };
+            ffi::class_replaceMethod(
+                std::ptr::from_ref(class).cast_mut(),
+                sel!(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:),
+                std::mem::transmute::<ChooseFiles, Imp>(choose_files),
+                c"v@:@@@@?".as_ptr(),
+            );
+        }
+    }
+
+    unsafe extern "C-unwind" fn choose_files(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _view: *mut AnyObject,
+        parameters: *mut AnyObject,
+        _frame: *mut AnyObject,
+        answer: *mut FileAnswer,
+    ) {
+        let Some(answer) = (unsafe { answer.as_ref() }) else { return };
+        let several: bool = unsafe { msg_send![parameters, allowsMultipleSelection] };
+        let paths = crate::effects::test_open_paths(std::env::var_os(crate::effects::TEST_OPEN_PATHS_ENV));
+        let files: Vec<Retained<NSURL>> = paths
+            .iter()
+            .take(if several { usize::MAX } else { 1 })
+            .map(|path| NSURL::fileURLWithPath(&NSString::from_str(path)))
+            .collect();
+        if files.is_empty() {
+            return answer.call((std::ptr::null_mut(),));
+        }
+        let files = NSArray::from_retained_slice(&files);
+        answer.call((Retained::as_ptr(&files).cast_mut(),));
+    }
 
     /// See [`super::order_in`]. Runs on the main thread (`with_webview`).
     pub(super) fn order_in(ns_window: *mut c_void, web_view: *mut c_void) {

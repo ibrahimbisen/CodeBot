@@ -7,6 +7,7 @@ import {
   CopyButton,
   Dialog,
   Field,
+  focusFirstField,
   Heading,
   IconButton,
   Input,
@@ -457,6 +458,7 @@ export function createServerCompanySignInSection(
               as="section"
               class="custom-provider-dialog company-sign-in-dialog"
               aria-busy={form.test.status === "testing" ? "true" : undefined}
+              onOpenAutoFocus={focusFirstField}
             >
               <Dialog.Title class="sr-only">{title()}</Dialog.Title>
               <header class="custom-provider-header">

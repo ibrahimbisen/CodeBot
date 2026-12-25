@@ -338,9 +338,12 @@
   flex: 0 0 auto;
 }
 
-.crm-side-pending > span {
+.crm-side-pending-change {
+  display: flex;
   min-width: 0;
   flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--codebot-space-1);
 }
 
 .crm-fields {
@@ -381,6 +384,10 @@
 .crm-fields .ui-select-trigger {
   height: var(--crm-field-height);
   padding-inline: var(--crm-field-inset);
+}
+
+.crm-field-error {
+  padding: var(--codebot-space-1) calc(var(--crm-field-inset) + 1px);
 }
 
 .crm-inline.ui-button {
@@ -493,6 +500,10 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--codebot-space-3);
+}
+
+.crm-form-grid > .ui-field {
+  align-content: start;
 }
 
 .crm-wide {
@@ -1049,7 +1060,7 @@
   border-bottom: 0;
 }
 
-.crm-sheet tbody tr:last-child > td {
+.crm-sheet tbody tr:has(+ .crm-sheet-fill) > td {
   border-bottom: 0;
 }
 
@@ -1227,6 +1238,11 @@
   gap: var(--codebot-space-2);
 }
 
+.crm-suggestion-title > .crm-card-title {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .crm-suggestion-icon {
   width: var(--codebot-icon-sm);
   height: var(--codebot-icon-sm);
@@ -1273,15 +1289,15 @@
 }
 
 .crm-glance {
-  display: grid;
-  grid-auto-columns: minmax(0, 1fr);
-  grid-auto-flow: column;
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--codebot-space-2);
 }
 
 .crm-glance-cell {
   display: flex;
-  min-width: 0;
+  min-width: min-content;
+  flex: 1 1 0;
   flex-direction: column;
   gap: var(--codebot-space-0-5);
   padding: var(--codebot-space-2) var(--codebot-space-3);
@@ -1292,11 +1308,9 @@
 
 .crm-glance-label,
 .crm-glance-detail {
-  overflow: hidden;
   color: var(--codebot-text-secondary);
   font-size: var(--codebot-text-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
 }
 
 .crm-glance-value {
@@ -1660,12 +1674,12 @@
   display: flex;
   max-height: min(360px, 50vh);
   flex-direction: column;
-  gap: var(--codebot-space-1);
+  gap: var(--codebot-space-3);
   overflow-y: auto;
 }
 
 .crm-access-agent {
-  display: inline-flex;
+  display: flex;
   min-width: 0;
   align-items: center;
   gap: var(--codebot-space-2);
@@ -1701,6 +1715,38 @@
   margin: 0;
   font-size: var(--codebot-text-lg);
   font-weight: var(--codebot-weight-semibold);
+}
+
+.crm-suggestion-details {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: var(--codebot-space-0-5) var(--codebot-space-3);
+  margin: 0;
+  font-size: var(--codebot-text-sm);
+}
+
+.crm-suggestion-details > div {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.crm-suggestion-details dt {
+  color: var(--codebot-text-secondary);
+}
+
+.crm-suggestion-value {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  column-gap: var(--codebot-space-2);
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.crm-suggestion-value > del {
+  color: var(--codebot-text-secondary);
 }
 
 .crm-suggestion-reason {

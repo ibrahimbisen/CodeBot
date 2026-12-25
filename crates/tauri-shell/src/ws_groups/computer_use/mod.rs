@@ -237,6 +237,7 @@ fn create_window(app: &AppHandle, page: &str) -> Result<WebviewWindow, String> {
         .hidden_title(true)
         .traffic_light_position(tauri::LogicalPosition::new(12.0, 13.0));
     let window = builder.build().map_err(|e| e.to_string())?;
+    crate::test_render::order_in(&window);
     crate::features::navigation::guard(&window);
     if let Some((x, y)) = pointer_work_area(app).map(|(area, scale)| help_origin(area, scale)) {
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
@@ -407,6 +408,24 @@ mod tests {
         assert!(page.ends_with("&surface=computer-use-permission-help&permission=accessibility"));
         let setup = help_page(Permission::ScreenRecording, true);
         assert!(setup.ends_with("&permission=screen-recording&application=sunshine"));
+    }
+
+    #[test]
+    fn the_app_page_knows_the_small_windows_and_they_may_hear_events() {
+        let page = include_str!("../../../web/src/overlays/surface.ts");
+        let surfaces = page.split("OVERLAY_SURFACES = [").nth(1).and_then(|rest| rest.split(']').next()).unwrap();
+        for query in [
+            help_page(Permission::Accessibility, false),
+            highlight::page(),
+            crate::overlays::pip::PictureInPicture::query(None),
+        ] {
+            let surface = query.split("&surface=").nth(1).and_then(|rest| rest.split('&').next()).unwrap();
+            assert!(surfaces.contains(&format!("\"{surface}\"")), "{surface}");
+        }
+        let capability: Value = serde_json::from_str(include_str!("../../../capabilities/overlays.json")).unwrap();
+        let windows: Vec<&str> = capability["windows"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(windows.contains(&HELP_LABEL));
+        assert!(windows.contains(&format!("{}*", highlight::LABEL_PREFIX).as_str()));
     }
 
     #[test]

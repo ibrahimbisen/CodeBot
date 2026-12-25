@@ -27,6 +27,7 @@ use std::time::Duration;
 
 /// `GITHUB_CONNECTOR_MCP_SERVER_ID`.
 pub const GITHUB_CONNECTOR_MCP_SERVER_ID: &str = "codebot-github";
+pub const GITHUB_CONNECTOR_MCP_SERVER_NAME: &str = "github";
 /// `SIGN_IN_FAILURE_CHECK_MS`.
 const SIGN_IN_FAILURE_CHECK: Duration = Duration::from_millis(5_000);
 /// The error code of a server that a provider did not get.
@@ -269,6 +270,38 @@ impl McpGateway {
 
     fn proxied(&self, config: &McpServerConfig) -> bool {
         proxied(&self.inner, config)
+    }
+
+    /// `serviceSignIns(host)`: the accounts the person is signed in to at the MCP server of `host`, the main account
+    /// first (the media steps of the workflows use them).
+    pub fn service_sign_ins(&self, host: &str) -> Vec<crate::media::SignIn> {
+        let Some(oauth) = self.inner.options.oauth.clone() else { return Vec::new() };
+        let mut rows: Vec<McpServerConfig> = self.servers().list_enabled().unwrap_or_default();
+        rows.retain(|row| {
+            self.proxied(row)
+                && oauth.signed_in(&row.url)
+                && url::Url::parse(&row.url).is_ok_and(|url| url.host_str() == Some(host))
+        });
+        rows.sort_by_key(|row| net::mcp_account_fragment(&row.url).is_some());
+        rows.into_iter()
+            .map(|row| {
+                let (token_oauth, refresh_oauth) = (Arc::clone(&oauth), Arc::clone(&oauth));
+                let (token_url, refresh_url) = (row.url.clone(), row.url.clone());
+                crate::media::SignIn {
+                    name: net::mcp_account_fragment(&row.url).map(|_| row.name.clone()),
+                    url: net::without_mcp_account_fragment(&row.url),
+                    id: row.id,
+                    token: Arc::new(move || {
+                        let (oauth, url) = (Arc::clone(&token_oauth), token_url.clone());
+                        Box::pin(async move { oauth.access_token(&url).await })
+                    }),
+                    refresh: Arc::new(move |rejected| {
+                        let (oauth, url) = (Arc::clone(&refresh_oauth), refresh_url.clone());
+                        Box::pin(async move { oauth.refresh_access_token(&url, &rejected).await })
+                    }),
+                }
+            })
+            .collect()
     }
 
     /// `#awaitsSignIn(config)`.

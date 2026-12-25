@@ -18,9 +18,11 @@ use super::fail::{Failure, Outcome};
 use super::inputs;
 use super::remote::Remote;
 
-/// The `agent` channels with a remote branch answered here.
-const VISITING_AGENTS: &str = "agent:channels:visiting";
+/// The channels whose handlers in the agent host ask the other server themselves.
+const ASKED_BY_THE_HOST: &[&str] =
+    &["agent:channels:visiting", "agent:get-peer-messages", "agent:list-peer-agents", "agent:set-peer-messages"];
 
+/// The `agent` channels with a remote branch, most of them answered here.
 pub const AGENT_ROUTED: &[&str] = &[
     "agent:get-sidebar-layout",
     "agent:mutate-sidebar-layout",
@@ -57,6 +59,9 @@ pub const AGENT_ROUTED: &[&str] = &[
     "agent:clear-context",
     "agent:delete-history",
     "agent:delete-conversation-message",
+    "agent:read-chat-rewind",
+    "agent:rewind-chat",
+    "agent:undo-chat-rewind",
     "agent:acknowledge-failed-turn",
     "agent:delete",
     "agent:list-pinned-messages",
@@ -113,6 +118,9 @@ pub const AGENT_ROUTED: &[&str] = &[
     "agent:goal:update",
     "agent:goal:stop",
     "agent:goal:clear",
+    "agent:checker:list",
+    "agent:checker:start",
+    "agent:checker:control",
     "agent:channels:list",
     "agent:channels:read",
     "agent:channels:command",
@@ -130,7 +138,10 @@ pub const AGENT_ROUTED: &[&str] = &[
     "agent:channels:invitations",
     "agent:channels:server-guests",
     "agent:channels:guest-view",
-    VISITING_AGENTS,
+    "agent:channels:visiting",
+    "agent:get-peer-messages",
+    "agent:list-peer-agents",
+    "agent:set-peer-messages",
 ];
 
 /// The `backgroundProcesses` channels with a remote branch answered here.
@@ -287,7 +298,8 @@ pub fn answer(services: &AppServices, method: &str, params: &Value) -> Option<Ou
     use codebot_agent_host::threads::inputs as threads;
     use codebot_agent_host::{attention, delivery, reads};
     use codebot_app_services::RemoteRequestInit;
-    if method == VISITING_AGENTS || !AGENT_ROUTED.contains(&method) && !BACKGROUND_PROCESSES.contains(&method) {
+    let routed = AGENT_ROUTED.contains(&method) || BACKGROUND_PROCESSES.contains(&method);
+    if ASKED_BY_THE_HOST.contains(&method) || !routed {
         return None;
     }
     let Ok((server, payload)) = inputs::envelope(params) else { return None };
@@ -1019,7 +1031,10 @@ fn decode_background_processes(value: &Value) -> Decoded {
 mod tests {
     use super::*;
     use crate::prefs::agents::memory::MemoryServers;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, PoisonError};
+
+    /// The app keeps one unanswered copy, so the tests that copy an agent run one after the other.
+    static COPIES: Mutex<()> = Mutex::new(());
 
     /// Replays `crates/core/tests/fixtures/agent-remote.json` (recorded by `agent-remote-parity.test.ts` from the
     /// real `agentIpcHandlers`): each answer or error, and each call to the joined server, as TypeScript gave them.
@@ -1110,6 +1125,155 @@ mod tests {
             }
         }
         assert!(refused.is_empty(), "{}", refused.join("\n"));
+    }
+
+    #[test]
+    fn a_duplicate_request_without_an_answer_keeps_its_operation_id() {
+        let _one_at_a_time = COPIES.lock().unwrap_or_else(PoisonError::into_inner);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let operation = |failure: Value| {
+            let failures = json!({ "/v1/agents/a1/duplicate": failure });
+            let remote = json!({ "servers": [{ "id": "copies", "capabilities": [] }], "failures": failures });
+            let services = AppServices::not_ready();
+            services.install_servers(Arc::new(MemoryServers { remote, calls: Arc::clone(&calls) }));
+            let params = json!({ "serverId": "copies", "payload": "a1" });
+            answer(&services, "agent:duplicate", &params).expect("a joined server").expect_err("a failure");
+            calls.lock().unwrap().last().unwrap()["request"][2]["body"]["operationId"].as_str().unwrap().to_owned()
+        };
+        let lost = operation(json!({ "message": "The connection ended." }));
+        let refused = operation(json!({ "message": "The agent works.", "status": 409, "code": "conflict" }));
+        let new = operation(json!({ "message": "The connection ended." }));
+        assert_eq!(refused, lost);
+        assert_ne!(new, refused);
+    }
+
+    #[test]
+    fn the_picture_of_an_agent_and_of_a_group_chat_reaches_the_joined_computer() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let services = AppServices::not_ready();
+        let remote = json!({
+            "servers": [{ "id": "team", "capabilities": ["channel-picture-v1"] }, { "id": "old", "capabilities": [] }],
+            "answers": { "/v1/agents/a1/avatar": { "id": "a1" }, "/v1/channels/image": { "id": "c1" } },
+        });
+        services.install_servers(Arc::new(MemoryServers { remote, calls: Arc::clone(&calls) }));
+        let ask = |channel: &str, server: &str, payload: Value| {
+            answer(&services, channel, &json!({ "serverId": server, "payload": payload })).expect("a remote branch")
+        };
+        let png = json!({ "mimeType": "image/png", "bytes": [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0] });
+
+        let agent = ask("agent:set-avatar", "team", json!({ "agentId": "a1", "image": png }));
+        assert_eq!(agent.expect("an agent")["id"], "a1");
+        ask("agent:channels:set-image", "team", json!({ "channelId": "c1", "image": null })).expect("removed");
+        assert!(ask("agent:channels:set-image", "old", json!({ "channelId": "c1", "image": png })).is_err());
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![
+                json!({ "setPicture": ["team", "/v1/agents/a1/avatar", [], "image/png"] }),
+                json!({ "setPicture": ["team", "/v1/channels/image", [["channelId", "c1"]], null] }),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_agent_of_a_joined_computer_keeps_its_colors_after_a_new_picture_and_in_a_copy() {
+        let _one_at_a_time = COPIES.lock().unwrap_or_else(PoisonError::into_inner);
+        let services = AppServices::not_ready();
+        let colors = |color: &str| json!({ "agents": [{ "agentId": "a1", "color": color }, { "agentId": "a2", "color": color }] });
+        let remote = json!({
+            "servers": [{ "id": "team", "capabilities": ["agent-colors-v1", "chat-colors-v1"] }],
+            "answers": {
+                "/v1/agents/a1/avatar": { "id": "a1" },
+                "/v1/agents/a1/duplicate": { "agent": { "id": "a2" }, "layout": {} },
+                "/v1/agent-colors": colors("#3366cc"),
+                "/v1/chat-colors": colors("#cc6633"),
+            },
+        });
+        services.install_servers(Arc::new(MemoryServers { remote, calls: Arc::default() }));
+        let ask = |channel: &str, payload: Value| {
+            let params = json!({ "serverId": "team", "payload": payload });
+            answer(&services, channel, &params).expect("a remote branch").expect("an answer")
+        };
+        let pictured = ask("agent:set-avatar", json!({ "agentId": "a1", "image": null }));
+        let copy = ask("agent:duplicate", json!("a1"));
+        for agent in [&pictured, &copy["agent"]] {
+            assert_eq!((&agent["avatarColor"], &agent["chatColor"]), (&json!("#3366cc"), &json!("#cc6633")), "{agent}");
+        }
+    }
+
+    #[test]
+    fn a_question_on_the_side_gives_the_text_of_the_answer() {
+        let asked = |answered: Value| {
+            let services = AppServices::not_ready();
+            let remote = json!({
+                "servers": [{ "id": "team", "capabilities": ["side-question-v1"] }],
+                "answers": { "/v1/side-questions/ask": answered },
+            });
+            services.install_servers(Arc::new(MemoryServers { remote, calls: Arc::default() }));
+            let payload = json!({ "agentId": "a1", "question": "Which color?", "earlier": [] });
+            answer(&services, "agent:ask-side-question", &json!({ "serverId": "team", "payload": payload })).expect("a remote branch")
+        };
+        assert_eq!(asked(json!({ "answer": "blue" })).unwrap_or_else(|failure| panic!("{}", failure.message)), "blue");
+        assert!(asked(json!({ "answer": 5 })).is_err());
+    }
+
+    #[test]
+    fn the_checker_of_an_agent_reaches_the_joined_computer() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let list = json!({ "checkers": [] });
+        let paths = ["list", "start", "control"].map(|name| format!("/v1/agent-checkers/{name}"));
+        let answers: Value = paths.iter().map(|path| (path.clone(), list.clone())).collect::<serde_json::Map<_, _>>().into();
+        let remote = json!({
+            "servers": [{ "id": "team", "capabilities": ["agent-checker-v1"] }, { "id": "old", "capabilities": [] }],
+            "answers": answers,
+        });
+        let services = AppServices::not_ready();
+        services.install_servers(Arc::new(MemoryServers { remote, calls: Arc::clone(&calls) }));
+        let ask = |channel: &str, server: &str, payload: &Value| {
+            answer(&services, channel, &json!({ "serverId": server, "payload": payload })).expect("a remote branch")
+        };
+        let asked = [
+            ("agent:checker:list", json!({ "agentId": "a1" })),
+            ("agent:checker:start", json!({ "agentId": "a1", "message": "Look again", "intervalMinutes": 5, "onDone": true })),
+            ("agent:checker:control", json!({ "agentId": "a1", "checkerId": "c1", "action": "pause" })),
+        ];
+        for (channel, payload) in &asked {
+            assert_eq!(ask(channel, "team", payload).unwrap_or_else(|failure| panic!("{channel}: {}", failure.message)), list);
+            assert!(ask(channel, "old", payload).is_err(), "{channel}");
+        }
+        let sent: Vec<(Value, Value)> =
+            calls.lock().unwrap().iter().map(|call| (call["request"][1].clone(), call["request"][2]["body"].clone())).collect();
+        let expected: Vec<(Value, Value)> =
+            asked.iter().zip(&paths).map(|((_, payload), path)| (json!(path), payload.clone())).collect();
+        assert_eq!(sent, expected);
+    }
+
+    #[test]
+    fn going_back_in_a_chat_reaches_the_joined_computer() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let state = json!({ "offer": { "laterMessages": 2, "stoppingHelpers": 0, "working": false, "pausesWork": false }, "undo": null });
+        let done = json!({ "rewindId": "r1", "messageCount": 3 });
+        let remote = json!({
+            "servers": [{ "id": "team", "capabilities": ["chat-rewind-v1"] }, { "id": "old", "capabilities": [] }],
+            "answers": { "/v1/chat-rewind/read": state.clone(), "/v1/chat-rewind/run": done.clone(), "/v1/chat-rewind/undo": {} },
+        });
+        let services = AppServices::not_ready();
+        services.install_servers(Arc::new(MemoryServers { remote, calls: Arc::clone(&calls) }));
+        let ask = |channel: &str, server: &str, payload: &Value| {
+            answer(&services, channel, &json!({ "serverId": server, "payload": payload })).expect("a remote branch")
+        };
+        let place = json!({ "agentId": "a1", "messageId": "m1" });
+        let undo = json!({ "agentId": "a1", "rewindId": "r1" });
+        let good = |channel: &str, payload: &Value| ask(channel, "team", payload).unwrap_or_else(|failure| panic!("{}", failure.message));
+        assert_eq!(good("agent:read-chat-rewind", &place), state);
+        assert_eq!(good("agent:rewind-chat", &place), done);
+        assert_eq!(good("agent:undo-chat-rewind", &undo), Value::Null);
+        let sent: Vec<Value> = calls.lock().unwrap().iter().map(|call| call["request"][2]["body"].clone()).collect();
+        assert_eq!(sent, [place.clone(), place.clone(), undo.clone()]);
+        let older = ask("agent:read-chat-rewind", "old", &place).unwrap_or_else(|failure| panic!("{}", failure.message));
+        assert_eq!(older, json!({ "offer": null, "undo": null }));
+        assert!(ask("agent:rewind-chat", "old", &place).is_err());
+        assert!(ask("agent:undo-chat-rewind", "old", &undo).is_err());
+        assert_eq!(calls.lock().unwrap().len(), 3);
     }
 
     #[test]

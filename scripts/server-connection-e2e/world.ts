@@ -3,7 +3,7 @@
 // person and role). Nothing here touches a real account, a real host or the installed app.
 import { type ChildProcess, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, rmSync, writeSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -16,25 +16,29 @@ import { type Browser, chromium, type Page } from "playwright-core";
 import { generateAccountKeys } from "../../apps/auth-api/src/bun/keys";
 import { REPO } from "../../e2e/harness/paths";
 import { type AccountService, api, freePort, startAccountService, textField } from "../account-e2e-support";
-import { SHELL, say, sleep, startOwner, until } from "../chat-e2e-support";
+import { endApp, SHELL, say, sleep, startOwner, until } from "../chat-e2e-support";
 import { type SignalProcess, startSignal, stopSignal } from "../signal-e2e-support";
 
 export const PASSWORD = "server-connection-password-1";
 export { say, sleep, until };
 
+/** What {@link World.readAgents} gives when no answer came. */
+export const NO_ANSWER = "no answer in 8 seconds";
+
 const secret = () => randomBytes(48).toString("hex");
 
-/** How many hidden copies of the app run now (the installed app does not count). */
+/** How many hidden copies of the app run now (the installed app does not count). A Windows test machine has no other. */
 export function hiddenCopies(): number {
+  if (process.platform === "win32") return 0;
   const rows = execFileSync("ps", ["-axo", "comm="], { encoding: "utf8" }).split("\n");
   return rows.filter((row) => row.endsWith("/codebot-tauri-shell") && !row.includes("/Applications/CodeBot.app"))
     .length;
 }
 
-/** At most 2 hidden copies of the app over all agents: wait until there are none, then start ours. */
 /** How long the test waits for other hidden copies to stop: `SC_TURN_MINUTES`, default 60. */
 const turnLimitMs = () => Number(process.env.SC_TURN_MINUTES ?? "60") * 60_000;
 
+/** At most 2 hidden copies of the app over all agents: wait until there is a place for `needed` more. */
 export async function waitForTurn(needed: number, limitMs = turnLimitMs()): Promise<void> {
   const end = Date.now() + limitMs;
   let told = 0;
@@ -44,8 +48,8 @@ export async function waitForTurn(needed: number, limitMs = turnLimitMs()): Prom
       say(`waiting: ${hiddenCopies()} hidden copies of the app run`);
       told = Date.now() + 60_000;
     }
-    // A short wait: another test series leaves only a few seconds between two of its tests.
-    await sleep(3_000);
+    // A short wait: another test series leaves only a moment between two of its tests.
+    await sleep(200);
   }
 }
 
@@ -71,9 +75,11 @@ export interface WorldOptions {
   hostShell?: string;
   clientShell?: string;
   /** The team client of the page (an older release): a folder with `remote-peer.ts`. */
-  teamClientSource?: string;
+  teamClientSource?: string | undefined;
   /** Start no client app (only the host and the page). */
   noClientApp?: boolean;
+  /** Start no Signal: the test needs one computer only. */
+  noSignal?: boolean;
   signalIdleSeconds?: number;
   accountEnvironment?: Record<string, string>;
   appEnvironment?: (name: string) => Record<string, string>;
@@ -170,7 +176,7 @@ export class World {
         if (Date.now() > end) throw new Error("Other hidden copies of the app run and did not stop.");
         if (Date.now() >= told) say(`waiting to start ${name}: ${hiddenCopies()} hidden copies of the app run`);
         told = Date.now() + 60_000;
-        await sleep(3_000);
+        await sleep(200);
       }
       const handle = await this.startApp(name, shell, environment);
       if (hiddenCopies() <= 2) return handle;
@@ -194,7 +200,7 @@ export class World {
       waitForHello: async (ms) => (await app.steps.waitForHello(ms)) !== null,
       quit: async () => {
         const gone = new Promise((done) => app.child.once("exit", done));
-        if (app.child.pid) process.kill(-app.child.pid, "SIGTERM");
+        endApp(app.child);
         await Promise.race([gone, sleep(15_000)]);
       },
       freeze: (on) => {
@@ -203,7 +209,7 @@ export class World {
     };
     this.closers.push(async () => {
       await handle.stop().catch(() => undefined);
-      if (app.child.pid && app.child.exitCode === null) process.kill(-app.child.pid, "SIGKILL");
+      endApp(app.child, true);
     });
     if (!(await handle.waitForHello(120_000))) throw new Error(`The page of ${name} did not start. See ${app.log}.`);
     return handle;
@@ -254,8 +260,10 @@ export class World {
       turnHost: "127.0.0.1",
       turnPort: this.turnPort,
     };
-    await this.startSignalServer();
-    this.closers.push(() => stopSignal(this.signal));
+    if (!this.options.noSignal) {
+      await this.startSignalServer();
+      this.closers.push(() => stopSignal(this.signal));
+    }
     this.owner = await this.signUp("Ada Owner", "ada@example.com");
   }
 
@@ -281,6 +289,18 @@ export class World {
     );
     this.hostId = /"hostId":"([^"]+)"/u.exec(listed)?.[1] ?? "";
     this.hostKey = (/"devicePublicKey":"([^"]+)"/u.exec(listed)?.[1] ?? "").replaceAll("\\n", "\n");
+  }
+
+  /** A second server on the computer of an app. It is a process of its own, so it takes the other test place. */
+  async secondServer(app: AppHandle, name: string): Promise<string> {
+    await waitForTurn(1);
+    const { id } = await app.call<{ id: string }>(`async (name) => window.codebot.localServers.create(name)`, name);
+    await until(
+      `${name} is online`,
+      () => app.call<Array<{ id: string; state: string }>>(`async () => window.codebot.servers.list()`),
+      (servers) => servers.some((server) => server.id === id && server.state === "online"),
+    );
+    return id;
   }
 
   /** A person of the account who joins the host with a role. */
@@ -404,6 +424,47 @@ export class World {
       ([who, m, p, b]) => window.sc.request(String(who), String(m), String(p), JSON.parse(String(b))),
       [name, method, path, JSON.stringify(body)] as const,
     );
+  }
+
+  /** Reads the agents as a person: "" when the list came, else the reason. */
+  readAgents(name: string): Promise<string> {
+    return Promise.race([
+      this.connect(name)
+        .then((link) => (link.ok ? this.ask(name, "GET", "/v1/agents") : link))
+        .then((answer) => (answer.ok ? "" : (answer.error ?? "refused"))),
+      sleep(8_000).then(() => NO_ANSWER),
+    ]);
+  }
+
+  /** Reads the agents until the answer has `wanted` ("": the list), and gives the last answer. */
+  async readsAgents(name: string, wanted: string, ms: number): Promise<{ ok: boolean; last: string }> {
+    let last = "";
+    const read = async () => {
+      last = await this.readAgents(name);
+      return last;
+    };
+    const right = (found: string) => (wanted ? found.includes(wanted) : found === "");
+    const ok = await until(`${name} reads the agents`, read, right, ms).then(
+      () => true,
+      () => false,
+    );
+    return { ok, last };
+  }
+
+  /**
+   * The next new agent of the server with this data folder makes all its agents stand still (a file that never answers).
+   * The function that comes back ends it.
+   */
+  standStill(userData: string): () => void {
+    const pipe = join(userData, "codebot-memory-review-v1.json");
+    rmSync(pipe, { force: true });
+    execFileSync("mkfifo", [pipe]);
+    return () => {
+      const writer = openSync(pipe, "r+");
+      rmSync(pipe);
+      writeSync(writer, "{}");
+      closeSync(writer);
+    };
   }
 
   states(name: string): Promise<string[]> {

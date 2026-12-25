@@ -191,6 +191,12 @@ export default function BrowserFullView(props: BrowserFullViewProps) {
       if (!platform) return;
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+        // The separate browser window has no script of the app that selects all in its fields.
+        if (platform === "mac" && event.metaKey && event.key === "a" && event.target instanceof HTMLInputElement) {
+          event.preventDefault();
+          event.target.select();
+          return;
+        }
         if (event.target instanceof Element && event.target.closest("[role=dialog], [role=alertdialog], [role=menu]"))
           return;
         const command = browserViewCommand(event, platform);
@@ -362,6 +368,7 @@ export default function BrowserFullView(props: BrowserFullViewProps) {
                   runtime={props.liveViewRuntime}
                   tabId={tabId()}
                   active={props.open}
+                  session={props.liveViewSession}
                   clipboard={props.liveViewClipboard}
                   site={browserPageSite(props.tabs.find((entry) => entry.id === tabId())?.url)}
                   onFrameSize={setFrameSize}
@@ -372,6 +379,20 @@ export default function BrowserFullView(props: BrowserFullViewProps) {
                     return true;
                   }}
                 />
+              )}
+            </Show>
+            <Show when={props.tabs.length > 0 && props.liveViewRefusal}>
+              {(refusal) => (
+                <div class="browser-empty-state" role="status">
+                  <span>{refusal().text}</span>
+                  <Show when={refusal().action}>
+                    {(action) => (
+                      <Button variant="secondary" size="sm" onClick={() => action().onClick()}>
+                        {action().label}
+                      </Button>
+                    )}
+                  </Show>
+                </div>
               )}
             </Show>
             <Show when={props.open && props.tabs.length > 0 && !props.teach}>{props.dock}</Show>

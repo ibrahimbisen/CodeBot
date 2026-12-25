@@ -10,6 +10,7 @@ pub mod file_export;
 pub mod file_output;
 pub mod folders;
 pub mod github;
+pub mod github_side;
 pub mod media;
 pub mod outputs;
 pub mod remote;

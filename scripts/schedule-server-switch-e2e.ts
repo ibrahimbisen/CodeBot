@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { translateFor } from "@codebot/i18n";
 import { chromium, type Page } from "playwright-core";
+import { RAIL_PINS_STORAGE_KEY } from "../src/renderer/src/layout-constants";
 
 declare global {
   interface Window {
@@ -48,7 +49,11 @@ mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-  await page.goto(`${storybook}/iframe.html?id=app--playground&viewMode=story`);
+  await page.addInitScript(
+    (key) => localStorage.setItem(key, JSON.stringify({ schedule: true })),
+    RAIL_PINS_STORAGE_KEY,
+  );
+  await page.goto(`${storybook}/iframe.html?id=app--two-servers-advanced&viewMode=story`);
   await page.getByRole("button", { name: t("app.rail.schedule"), exact: true }).waitFor();
   await page.evaluate(() => {
     const agent = window.codebot.agent;
@@ -73,6 +78,18 @@ try {
     };
   });
 
+  await page.evaluate(() => {
+    const admin = window.codebot.hostAdmin;
+    const read = admin.getAdvancedFeatures;
+    let refused = false;
+    admin.getAdvancedFeatures = async (serverId) => {
+      if (serverId !== "local" && !refused) {
+        refused = true;
+        throw new Error("The server did not answer.");
+      }
+      return read(serverId);
+    };
+  });
   const servers = await page.evaluate(() => window.codebot.servers.list());
   const from = servers.find((server) => server.active);
   const to = servers.find((server) => !server.active && server.state === "online");
@@ -86,7 +103,7 @@ try {
   assert.deepEqual(report.routinesBeforeSwitch, [`Routine@${from.id}`], "The first server's calendar is wrong.");
 
   await page.getByRole("button", { name: t("server.menu.open", { name: from.name }), exact: true }).click();
-  await page.getByRole("menuitem", { name: to.name, exact: true }).click();
+  await page.getByRole("menuitem", { name: new RegExp(`^${to.name},`, "u") }).click();
   await page.getByRole("button", { name: t("server.menu.open", { name: to.name }), exact: true }).waitFor();
   await page.waitForFunction((serverId) => window.scheduleCalendarRequests?.includes(serverId), to.id);
   await calendarReady(page);
@@ -95,7 +112,18 @@ try {
   report.routinesAfterSwitch = await visibleRoutines(page);
   assert.equal(report.requests.at(-1), to.id, "The calendar did not ask the new server.");
   assert.deepEqual(report.routinesAfterSwitch, [`Routine@${to.id}`], "The new server's calendar is wrong.");
+  await page.getByRole("button", { name: t("app.rail.schedule"), exact: true }).waitFor();
   await page.screenshot({ path: resolve(OUT, "after-switch.png") });
+
+  await page.evaluate(() => {
+    const admin = window.codebot.hostAdmin;
+    const read = admin.getAdvancedFeatures;
+    admin.getAdvancedFeatures = async (serverId) => ({ ...(await read(serverId)), routines: false });
+    window.dispatchEvent(new Event("focus"));
+  });
+  await page
+    .getByRole("button", { name: t("app.rail.schedule"), exact: true })
+    .waitFor({ state: "detached", timeout: 10_000 });
   report.passed = true;
 } finally {
   writeFileSync(resolve(OUT, "report.json"), `${JSON.stringify(report, null, 2)}\n`);

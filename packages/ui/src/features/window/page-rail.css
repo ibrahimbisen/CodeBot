@@ -168,6 +168,12 @@
   color: var(--codebot-text-primary);
 }
 
+:root[data-codebot-color-scheme="light"] .window-rail-button[aria-current="page"],
+:root[data-codebot-color-scheme="light"]
+  .window-rail-button[aria-current="page"]:hover:not(:disabled):not([data-disabled]) {
+  background: color-mix(in srgb, var(--codebot-text-primary) 10%, var(--codebot-transparent));
+}
+
 .window-rail-button:focus-visible {
   outline: 0;
   box-shadow: var(--codebot-focus-ring);
@@ -193,6 +199,8 @@
 
 .account-usage-popover.window-rail-usage-card {
   display: flex;
+  width: min(360px, calc(100vw - var(--codebot-space-4)));
+  max-height: min(80vh, 760px);
   overflow: hidden;
   flex-direction: column;
   transition: none;
@@ -218,12 +226,62 @@
   );
 }
 
+.account-usage-popover.window-rail-usage-card:has(.account-usage-columns) {
+  width: min(720px, calc(100vw - var(--codebot-space-4)));
+}
+
+/* Two columns, and each one scrolls on its own only if it must. */
+.window-rail-usage-card .account-usage-providers.account-usage-columns {
+  display: flex;
+  overflow: hidden;
+  gap: var(--codebot-space-2);
+}
+
+.account-usage-column {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  list-style: none;
+}
+
+.window-rail-usage-card .account-usage-column > .account-usage-providers {
+  flex: 0 1 auto;
+  align-content: start;
+}
+
+/* A window that is too narrow for two columns: this computer first, then the others, and one scroll for both. */
+@media (max-width: 799px) {
+  .account-usage-popover.window-rail-usage-card:has(.account-usage-columns) {
+    width: min(360px, calc(100vw - var(--codebot-space-4)));
+  }
+
+  .window-rail-usage-card .account-usage-providers.account-usage-columns {
+    overflow-y: auto;
+    flex-direction: column;
+  }
+
+  .account-usage-column {
+    flex: none;
+  }
+
+  .window-rail-usage-card .account-usage-column > .account-usage-providers {
+    overflow: visible;
+  }
+}
+
 .window-rail-usage-card .account-usage-providers::-webkit-scrollbar {
   display: none;
 }
 
 .window-rail-usage-card .account-usage-providers.scroll-fade-top {
   --window-rail-usage-fade-top: calc(var(--codebot-space-1) * 6);
+}
+
+/* The computer name stays on top, so the top of a list of boxes does not fade. */
+.window-rail-usage-card .account-usage-providers.scroll-fade-top:has(.account-usage-box, .account-usage-columns) {
+  --window-rail-usage-fade-top: 0px;
 }
 
 .window-rail-usage-card .account-usage-providers.scroll-fade-bottom {
@@ -240,6 +298,23 @@
   width: 34px;
   height: 34px;
   transform: rotate(-90deg);
+}
+
+.window-rail-usage-letter {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  min-width: 15px;
+  height: 15px;
+  place-items: center;
+  border: 1px solid var(--codebot-border);
+  border-radius: var(--codebot-radius-pill);
+  background: var(--codebot-bg-surface-raised);
+  color: var(--codebot-text-primary);
+  font-size: var(--codebot-text-xs);
+  font-weight: var(--codebot-weight-semibold);
+  line-height: 1;
 }
 
 .window-rail-button .window-rail-usage-logo {

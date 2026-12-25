@@ -39,8 +39,11 @@ export const messages = defineMessages("memory", {
   "memory.unknownDate": "Unknown date",
   "memory.clearAll": "Clear all memories",
   "memory.clearTitle": "Clear all memories?",
-  "memory.clearDescription":
-    "CodeBot will permanently remove all {total} saved memories for {name}. Original messages will stay in the conversation history.",
+  "memory.clearDescription": {
+    one: "CodeBot will permanently remove the saved memory for {name}. Original messages will stay in the conversation history.",
+    other:
+      "CodeBot will permanently remove all {count} saved memories for {name}. Original messages will stay in the conversation history.",
+  },
 
   "memory.loadFailed": "Could not load memories.",
   "memory.saveFailed": "Could not save the memory.",

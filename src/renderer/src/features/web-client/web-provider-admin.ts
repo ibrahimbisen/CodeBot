@@ -32,11 +32,15 @@ import { LIVE_VOICE_ACCOUNT_CAPABILITY } from "@codebot/contracts/team-protocol/
 import { PROVIDER_ACCOUNT_CODE_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-code-v1";
 import { PROVIDER_ACCOUNT_KEYS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-keys-v1";
 import { PROVIDER_ACCOUNT_MODELS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-models-v1";
-import { PROVIDER_ACCOUNT_POOL_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-pool-v1";
+import {
+  PROVIDER_ACCOUNT_ORDER_CAPABILITY,
+  PROVIDER_ACCOUNT_POOL_CAPABILITY,
+} from "@codebot/contracts/team-protocol/provider-account-pool-v1";
 import {
   type ProviderAccountRelay,
   providerAccountRelay,
 } from "@codebot/contracts/team-protocol/provider-account-relays";
+import { PROVIDER_ACCOUNT_USE_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-use-v1";
 import { PROVIDER_ACCOUNTS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-accounts-v1";
 import {
   decodeDetectedAgents,
@@ -114,6 +118,7 @@ import {
   submitProviderAccountCodeLogin,
   submitProviderCodeLogin,
   updateCustomProvider,
+  useProviderAccount,
 } from "@codebot/team-client/team-admin-requests";
 import type { TeamApiRequest } from "@codebot/team-client/team-api-requests";
 import type { ProviderAccountActions } from "@codebot/ui/components/provider-accounts";
@@ -177,6 +182,7 @@ function webProviderAdmin(
   accountModels: () => boolean,
   accountPools: () => boolean,
   liveVoiceAccount: () => boolean,
+  accountUses: () => boolean,
   providerRelay: (provider: AgentProviderId) => ReturnType<typeof providerSignInRelay>,
 ): ProviderAdminDesktopApi {
   return {
@@ -265,9 +271,13 @@ function webProviderAdmin(
       ),
     accounts: async (serverId) =>
       runTeamEffect(
-        listProviderAccountsWithModels(request(serverId), accountModels(), accountPools(), liveVoiceAccount()).pipe(
-          Effect.mapError((error) => error.cause),
-        ),
+        listProviderAccountsWithModels(
+          request(serverId),
+          accountModels(),
+          accountPools(),
+          liveVoiceAccount(),
+          accountUses(),
+        ).pipe(Effect.mapError((error) => error.cause)),
       ),
     accountUsage: async (serverId) =>
       runTeamEffect(providerAccountUsage(request(serverId)).pipe(Effect.mapError((error) => error.cause))),
@@ -305,6 +315,8 @@ function webProviderAdmin(
       runTeamEffect(removeProviderAccount(request(serverId), input).pipe(Effect.mapError((error) => error.cause))),
     setAccountPool: async (input, serverId) =>
       runTeamEffect(setProviderAccountPool(request(serverId), input).pipe(Effect.mapError((error) => error.cause))),
+    useAccount: async (input, serverId) =>
+      runTeamEffect(useProviderAccount(request(serverId), input).pipe(Effect.mapError((error) => error.cause))),
     setLiveVoiceAccount: async (input, serverId) =>
       runTeamEffect(setLiveVoiceAccount(request(serverId), input).pipe(Effect.mapError((error) => error.cause))),
     hostDefaultProvider: async (serverId) =>
@@ -416,6 +428,7 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
     () => serverSupportsCapability(options.server(), PROVIDER_ACCOUNT_MODELS_CAPABILITY),
     () => serverSupportsCapability(options.server(), PROVIDER_ACCOUNT_POOL_CAPABILITY),
     () => serverSupportsCapability(options.server(), LIVE_VOICE_ACCOUNT_CAPABILITY),
+    () => serverSupportsCapability(options.server(), PROVIDER_ACCOUNT_USE_CAPABILITY),
     (provider) => providerSignInRelay(provider, (capability) => serverSupportsCapability(options.server(), capability)),
   );
   const serverId = createMemo(() => remoteAdminServer(options.server(), "providers-v1")?.id);
@@ -626,8 +639,29 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
         : {}),
       ...(remoteAdminServer(options.server(), PROVIDER_ACCOUNT_POOL_CAPABILITY)?.id === id
         ? {
-            setPool: (provider: AgentProviderId, enabled: boolean, leftOut: readonly string[]) =>
-              changed(admin.setAccountPool({ provider, enabled, leftOut: [...leftOut] }, id)),
+            setPool: (
+              provider: AgentProviderId,
+              enabled: boolean,
+              leftOut: readonly string[],
+              order?: readonly string[],
+            ) =>
+              changed(
+                admin.setAccountPool(
+                  { provider, enabled, leftOut: [...leftOut], ...(order ? { order: [...order] } : {}) },
+                  id,
+                ),
+              ),
+            orderSupported: serverSupportsCapability(options.server(), PROVIDER_ACCOUNT_ORDER_CAPABILITY),
+          }
+        : {}),
+      ...(remoteAdminServer(options.server(), PROVIDER_ACCOUNT_USE_CAPABILITY)?.id === id
+        ? {
+            use: (provider: AgentProviderId, accountId: string, acceptCost?: boolean) =>
+              changed(
+                admin
+                  .useAccount({ provider, accountId, ...(acceptCost ? { acceptCost: true } : {}) }, id)
+                  .then(() => undefined),
+              ),
           }
         : {}),
       ...(remoteAdminServer(options.server(), LIVE_VOICE_ACCOUNT_CAPABILITY)?.id === id

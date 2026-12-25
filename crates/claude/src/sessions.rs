@@ -146,6 +146,10 @@ fn real_path(path: &Path) -> Option<String> {
     Some(real)
 }
 
+pub(crate) fn project_path(dir: &str) -> String {
+    on_mac_nfc(real_path(Path::new(dir)).unwrap_or_else(|| dir.to_string()))
+}
+
 fn is_uuid(id: &str) -> bool {
     let groups: Vec<&str> = id.split('-').collect();
     groups.len() == 5 && groups.iter().zip([8, 4, 4, 4, 12]).all(|(group, len)| group.len() == len && group.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -168,7 +172,7 @@ fn sorted_names(folder: &Path) -> Option<Vec<(String, Option<fs::FileType>)>> {
 
 pub fn list_sessions(place: &SessionPlace, dir: &str, limit: usize, offset: usize) -> Vec<SessionInfo> {
     let paged = limit > 0 || offset > 0;
-    let project = on_mac_nfc(real_path(Path::new(dir)).unwrap_or_else(|| dir.to_string()));
+    let project = project_path(dir);
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
     for project_path in drive_forms(dir, &project) {

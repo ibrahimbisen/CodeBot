@@ -44,7 +44,7 @@ export function rememberComposerFile(attachment: AttachmentSummary, file: File):
   attachmentFiles.set(attachment, Promise.resolve(file));
 }
 
-function attachmentFile(attachment: AttachmentSummary, preview?: PreviewAttachment): Promise<File> {
+export function attachmentFile(attachment: AttachmentSummary, preview?: PreviewAttachment): Promise<File> {
   const cached = attachmentFiles.get(attachment);
   if (cached) return cached;
   const file = (async () => {

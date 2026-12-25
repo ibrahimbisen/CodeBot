@@ -8,6 +8,7 @@
 //!
 //! App channels of this module ([`handles`]): the four `take-pending` link channels and the app behaviour settings.
 pub mod app_behavior;
+pub mod app_icon;
 pub mod app_input;
 pub mod app_menu;
 pub mod chat_invitation_notices;
@@ -31,14 +32,17 @@ pub mod agent_replies;
 pub mod notifications;
 pub mod core_watch;
 pub mod health;
+pub mod low_memory;
 pub mod page_watch;
 pub mod permissions;
 pub mod power;
 pub mod protocols;
+pub mod remote_control;
 pub mod remote_fullscreen;
 pub mod remote_fullscreen_bar;
 pub mod remote_window;
 pub mod renderer_recovery;
+pub mod required_update;
 pub mod run_marker;
 pub mod single_instance;
 pub mod start_attempts;
@@ -61,6 +65,7 @@ use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
 use crate::shell;
 
 /// `app.isPackaged`: a bundle of the Tauri CLI (its custom protocol), not `cargo run` or a test.
+#[inline(always)]
 pub fn packaged() -> bool {
     !tauri::is_dev()
 }
@@ -94,6 +99,8 @@ pub struct Started {
     pub tray: tray::Tray,
     /// The update server URL (`app-update:*`, the updater's feed).
     pub update_feed: Arc<update_feed::UpdateFeed>,
+    /// Another update server: its minimum version is read at once ([`required_update`]).
+    feed_changed: Arc<tokio::sync::Notify>,
     /// The bounds the main window was made with (the builder and [`main_window_built`] use the same).
     placement: Mutex<Option<window_state::Rect>>,
 }
@@ -193,12 +200,17 @@ pub fn accept_link(app: &AppHandle, link: deep_links::DeepLink) {
 pub fn on_page_load(webview: &tauri::Webview, payload: &PageLoadPayload<'_>) {
     let started = payload.event() == PageLoadEvent::Started;
     renderer_recovery::page_load(webview.app_handle(), webview.label(), payload.url(), started);
+    #[cfg(not(target_os = "macos"))]
+    if started {
+        app_icon::window_loads(webview);
+    }
     if webview.label() != shell::MAIN_LABEL {
         return;
     }
     let Some(early) = webview.app_handle().try_state::<Early>() else { return };
     match payload.event() {
         PageLoadEvent::Started => {
+            protocols::forget_preview_pages(webview.app_handle());
             early.main_loading.store(true, Ordering::SeqCst);
             early.links.lock().unwrap_or_else(|e| e.into_inner()).renderer_reset();
         }
@@ -218,6 +230,7 @@ pub fn renderer_gone(webview: &tauri::Webview) {
 
 /// `onRendererGone` of the main page: links wait for the next main page.
 pub fn main_renderer_reset(app: &AppHandle) {
+    protocols::forget_preview_pages(app);
     if let Some(early) = app.try_state::<Early>() {
         early.links.lock().unwrap_or_else(|e| e.into_inner()).renderer_reset();
     }
@@ -274,6 +287,7 @@ pub async fn call(app: &AppHandle, label: &str, channel: &str, args: &[Value]) -
                 && let Some(native) = app.try_state::<Arc<crate::native::Native>>()
             {
                 native.updates().set_feed(after.is_some());
+                started.feed_changed.notify_one();
             }
             Ok(saved)
         }
@@ -305,6 +319,7 @@ pub fn start(app: &AppHandle, user_data: &Path) {
         bounds,
         tray: tray::Tray::default(),
         update_feed: Arc::new(update_feed::for_app(user_data, packaged())),
+        feed_changed: Arc::default(),
         placement: Mutex::new(None),
     });
     // `refreshLoginItem` once at the start, off the main thread.
@@ -322,6 +337,10 @@ pub fn start(app: &AppHandle, user_data: &Path) {
     // `updater.start()`: the first check 12 s after the start when an update server is set.
     if let (Some(native), Some(started)) = (app.try_state::<Arc<crate::native::Native>>(), app.try_state::<Started>()) {
         native.updates().start(started.update_feed.current().url.is_some());
+        if packaged() {
+            let (feed, changed) = (Arc::clone(&started.update_feed), Arc::clone(&started.feed_changed));
+            required_update::start(feed, native.updates().clone(), changed);
+        }
     }
     // `workflows.on("notice", forwardWorkflowNotice)`.
     workflow_notices::start(app);
@@ -359,10 +378,27 @@ pub fn set_hidden_while_working(app: &AppHandle, hidden: bool) {
     }
 }
 
-/// `workingAgents()`: the agents at work, as the last read of the agent service left them ([`working::Working`]). The
-/// close question, the quit guard and the hidden reload read this list; the list follows each agent event.
+/// `workingAgents()`: the agents at work, as the last read of the agent service left them ([`working::Working`]), and
+/// the agents of the other servers of this computer. The close question, the quit guard and the hidden reload read this
+/// list; the list follows each agent event.
 pub fn working_agents(app: &AppHandle) -> Vec<Value> {
-    app.try_state::<Arc<working::Working>>().map(|working| working.agents()).unwrap_or_default()
+    let mut agents = app.try_state::<Arc<working::Working>>().map(|working| working.agents()).unwrap_or_default();
+    agents.extend(agents_of_other_servers(app));
+    agents
+}
+
+/// `localServers?.workingAgents()`: a quit stops these servers too.
+pub fn agents_of_other_servers(app: &AppHandle) -> Vec<Value> {
+    app.try_state::<Arc<crate::core::Core>>()
+        .and_then(|core| core.context().map(codebot_core::channels::local_servers::working_agents))
+        .unwrap_or_default()
+}
+
+/// `workflowRuntime.working()`: a restart would stop a step of a workflow.
+pub fn workflow_working(app: &AppHandle) -> bool {
+    app.try_state::<Arc<crate::core::Core>>()
+        .and_then(|core| core.context().map(codebot_core::channels::workflows::working))
+        .unwrap_or_default()
 }
 
 /// Stop all agents (`service.interruptAll()`): every running turn of this computer stops.

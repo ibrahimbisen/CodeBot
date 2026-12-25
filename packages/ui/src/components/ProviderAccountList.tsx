@@ -2,6 +2,7 @@ import {
   type AgentProviderId,
   DEFAULT_PROVIDER_ACCOUNT_ID,
   PROVIDER_ACCOUNT_LABEL_MAX_LENGTH,
+  type ProviderAccountPool,
   type ProviderAccountState,
 } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
@@ -19,6 +20,7 @@ import {
 } from "@codebot/ui";
 import { createSignal, For, Show } from "solid-js";
 import { useText } from "../text";
+import { PoolOrderPrompt } from "./PoolOrderPrompt";
 import {
   accountCodeSignInOffered,
   isProviderKeyAccount,
@@ -50,6 +52,7 @@ export interface ProviderAccountListProps {
   actions: ProviderAccountActions;
   disabled?: boolean | undefined;
   menuMount?: HTMLElement | undefined;
+  pool?: ProviderAccountPool | undefined;
 }
 
 export function ProviderAccountList(props: ProviderAccountListProps) {
@@ -64,6 +67,15 @@ export function ProviderAccountList(props: ProviderAccountListProps) {
   };
   return (
     <div class="provider-picker-accounts">
+      <PoolOrderPrompt
+        provider={props.provider}
+        accounts={props.accounts}
+        pool={props.pool}
+        actions={props.actions}
+        onError={(failure) =>
+          setError(errorMessage(failure, t("provider.account.actionFailed", { name: props.providerName })))
+        }
+      />
       <ul
         class="provider-picker-account-list"
         aria-label={t("provider.account.listLabel", { name: props.providerName })}
@@ -112,7 +124,9 @@ export function ProviderAccountList(props: ProviderAccountListProps) {
                     {(message) => <small class="provider-picker-check-error">{message()}</small>}
                   </Show>
                   <Show when={connecting() && !account().message}>
-                    <small class="provider-picker-email">{t("provider.account.finishSignIn")}</small>
+                    <small class="provider-picker-email" role="status">
+                      {t("provider.account.finishSignIn")}
+                    </small>
                   </Show>
                 </span>
                 <Badge class="provider-picker-status" variant={ACCOUNT_STATE_VARIANT[state()]}>
@@ -213,7 +227,12 @@ export function ProviderAccountRenameField(props: {
       placeholder={props.placeholder}
       maxlength={props.maxLength ?? PROVIDER_ACCOUNT_LABEL_MAX_LENGTH}
       size="sm"
-      ref={(element) => queueMicrotask(() => element.select())}
+      ref={(element) =>
+        queueMicrotask(() => {
+          element.focus({ preventScroll: true });
+          element.select();
+        })
+      }
       onKeyDown={(event) => {
         if (event.key === "Enter") finish(event.currentTarget.value);
         if (event.key === "Escape") {

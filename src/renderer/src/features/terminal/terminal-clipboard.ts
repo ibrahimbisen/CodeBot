@@ -1,12 +1,12 @@
 import type { Terminal } from "@xterm/xterm";
-import { writeClipboardText } from "../../clipboard";
+import { copyText } from "../../clipboard";
 
 /** The drag data type of a native file drop (`crates/tauri-shell/web/src/drop-paths.ts`). */
 const PATHS_TYPE = "application/x-codebot-paths";
 
 declare global {
   interface Window {
-    /** The Tauri shell (`app_input.js`): the paths of the files or of the picture on the clipboard (macOS). */
+    /** The Tauri shell (`app_input.js`): the paths of the files or of the picture on the clipboard. */
     __codebotClipboardFiles?: () => Promise<unknown>;
     /** The Tauri shell: the web view's own paste command, to the focused terminal. */
     __codebotTerminalPaste?: () => void;
@@ -18,12 +18,51 @@ export function cleanSelection(text: string): string {
   return text.replace(/[ \t]+(?=\r?\n|$)/gu, "");
 }
 
+/** A control character could end the bracketed paste or enter the line: such a path is not pasted. */
+const CONTROL = /\p{Cc}/u;
+
+/**
+ * Windows: the terminal is cmd, and PowerShell or WSL can run in it. Double quotes are right for all of them, but
+ * PowerShell and bash run `$(...)` and backticks in them, and PowerShell takes typographic quotes as the end. Such a
+ * path gets single quotes, or nothing when cmd (which does not know single quotes) could then run a part of it.
+ */
+function windowsQuoted(path: string): string | null {
+  if (/^[\p{L}\p{M}\p{N}_%+:./\\-]+$/u.test(path)) return path;
+  if (!/\$\(|`|[“”„]/u.test(path)) return `"${path}"`;
+  return /[&|<>^'‘’‚‛]/u.test(path) ? null : `'${path}'`;
+}
+
+/** bash, zsh, sh and fish: a quote and a backslash go outside the single quotes (fish reads `\` inside them). */
+function unixQuoted(path: string): string {
+  if (/^[\p{L}\p{M}\p{N}_@%+=:,./-]+$/u.test(path)) return path;
+  return `'${path.replace(/['\\]/gu, "'\\$&'")}'`;
+}
+
+/** The paths as words of a command line, with a space after them and never a new line. */
 export function quotedPaths(paths: readonly string[], platform: string): string {
-  const quoted = paths.map((path) => {
-    if (/^[\p{L}\p{M}\p{N}_@%+=:,./\\-]+$/u.test(path) && (platform === "win32" || !path.includes("\\"))) return path;
-    return platform === "win32" ? `"${path}"` : `'${path.replaceAll("'", "'\\''")}'`;
-  });
-  return `${quoted.join(" ")} `;
+  const quoted = paths
+    .filter((path) => !CONTROL.test(path))
+    .map((path) => (platform === "win32" ? windowsQuoted(path) : unixQuoted(path)))
+    .filter((path) => path !== null);
+  return quoted.length === 0 ? "" : `${quoted.join(" ")} `;
+}
+
+/** A Linux file manager also puts the paths of copied files on the clipboard as text. */
+function looksLikePaths(text: string): boolean {
+  return (
+    text !== "" &&
+    text
+      .trim()
+      .split("\n")
+      .every((line) => /^(file:\/\/)?\//u.test(line))
+  );
+}
+
+/** Whether the clipboard can hold files; the shell then says which. macOS pastes text first. */
+function mayHoldFiles(data: DataTransfer, text: string, platform: string): boolean {
+  const listed = data.types.includes("Files") || data.types.includes("text/uri-list");
+  if (platform === "darwin") return text === "" && data.types.includes("Files");
+  return text === "" || listed || (platform === "linux" && looksLikePaths(text));
 }
 
 function strings(value: unknown): string[] {
@@ -41,7 +80,7 @@ export function clipboardKey(term: Terminal, event: KeyboardEvent, platform: str
   // Ctrl+C without a selection stops the program, as always.
   if (letter === "c" && (event.shiftKey || term.hasSelection())) {
     event.preventDefault();
-    if (term.hasSelection()) void writeClipboardText(cleanSelection(term.getSelection())).catch(() => undefined);
+    if (term.hasSelection()) void copyText(cleanSelection(term.getSelection()));
     if (!event.shiftKey) term.clearSelection();
     return false;
   }
@@ -93,22 +132,29 @@ export function connectClipboard(term: Terminal, host: HTMLElement, platform: st
       const data = event.clipboardData;
       if (!data) return;
       const text = data.getData("text/plain");
-      if (text) {
-        // An escape in the text could end the bracketed paste, and the rest would run.
+      // An escape in the text could end the bracketed paste, and the rest would run.
+      const pasteText = () => term.paste(text.replaceAll("\u001b", ""));
+      if (!mayHoldFiles(data, text, platform)) {
         if (!text.includes("\u001b")) return;
         take(event);
-        term.paste(text.replaceAll("\u001b", ""));
+        pasteText();
         return;
       }
-      if (!data.types.includes("Files")) return;
       take(event);
-      void window
-        .__codebotClipboardFiles?.()
+      // No files and no saved picture: the text, as before.
+      void (window.__codebotClipboardFiles?.() ?? Promise.resolve([]))
         .then((value) => {
           const paths = strings(value);
-          if (paths.length > 0) term.paste(quotedPaths(paths, platform));
+          if (paths.length === 0) {
+            if (text) pasteText();
+            return;
+          }
+          const words = quotedPaths(paths, platform);
+          if (words) term.paste(words);
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (text) pasteText();
+        });
     },
     options,
   );
@@ -146,7 +192,8 @@ export function connectClipboard(term: Terminal, host: HTMLElement, platform: st
           paths = strings(JSON.parse(event.dataTransfer.getData(PATHS_TYPE)));
         } catch {}
         if (paths.length === 0) return;
-        term.paste(quotedPaths(paths, platform));
+        const words = quotedPaths(paths, platform);
+        if (words) term.paste(words);
         term.focus();
       },
       options,

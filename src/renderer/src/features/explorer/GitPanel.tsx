@@ -36,6 +36,7 @@ import {
   Switch,
   untrack,
 } from "solid-js";
+import { createMinuteClock } from "./explorer-clock";
 import {
   type GitGraphRow,
   type GitRefLabel,
@@ -188,6 +189,7 @@ function RefBadge(props: { label: GitRefLabel; headText: string }): JSX.Element 
 
 export function GitPanel(props: GitPanelProps): JSX.Element {
   const { t, format, errorMessage } = useText();
+  const now = createMinuteClock();
   const acquired = untrack(() => acquireExplorerSession(props.serverId, props.scope, props.port));
   const session = acquired.session;
   onCleanup(acquired.release);
@@ -563,7 +565,7 @@ export function GitPanel(props: GitPanelProps): JSX.Element {
                 <span class="explorer-graph-meta">
                   <span class="explorer-graph-hash">{current().shortHash}</span>
                   <span class="explorer-graph-author">{current().author}</span>
-                  <span class="explorer-graph-time">{gitTimeAgo(format.locale, current().authoredAt)}</span>
+                  <span class="explorer-graph-time">{gitTimeAgo(format.locale, current().authoredAt, now())}</span>
                 </span>
               </span>
             </Button>
@@ -757,6 +759,15 @@ export function GitPanel(props: GitPanelProps): JSX.Element {
       </Show>
       <div class="explorer-git-body">
         <Switch>
+          <Match when={session.state.status === "error"}>
+            <div class="explorer-git-state">
+              <GitBranch aria-hidden="true" />
+              <p>{errorMessage(session.state.error, t("explorer.tree.loadFailed"))}</p>
+              <Button variant="outline" size="sm" onClick={() => void session.reload()}>
+                {t("common.retry")}
+              </Button>
+            </div>
+          </Match>
           <Match when={session.state.status !== "ready" || (!session.state.gitLoaded && activeRoot() !== null)}>
             <div class="explorer-git-state">
               <Spinner />

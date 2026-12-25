@@ -6,6 +6,7 @@ import { AgentRoutinesSettings } from "../src/features/conversation/AgentRoutine
 import AgentSettingsPanel from "../src/features/conversation/AgentSettingsPanel";
 import { desktopEventRoutinesApi } from "../src/features/conversation/routine-webhooks-api";
 import { agentRoutinesPort, eventRoutinesPort } from "../src/features/conversation/routines-port";
+import { StoryAppProviders } from "./conversation-story-support";
 import { STORY_AGENT, STORY_AGENT_STATUS, STORY_MODELS, storyRuntimeSettings } from "./fixtures";
 import { createMockCodeBot, type MockCodeBotOptions } from "./mock-codebot";
 
@@ -153,29 +154,31 @@ function FullSettingsPanelStory() {
   });
 
   return (
-    <main class="agent-memories-story-stage">
-      <AgentSettingsPanel
-        onOpenUsage={fn()}
-        agent={STORY_AGENT}
-        runtimeSettings={storyRuntimeSettings(STORY_AGENT)}
-        agentStatus={STORY_AGENT_STATUS}
-        modelOptions={STORY_MODELS}
-        working={false}
-        maxWidth={() => 640}
-        onClose={fn()}
-        onWidthChange={fn()}
-        onUpdateAgent={async (agentId, updates) => {
-          await mock.api.agent.updateAgent({ agentId, ...updates });
-        }}
-        onUpdateRuntimeSettings={async (agentId, _settings, updates) => {
-          await mock.api.agent.updateAgent({ agentId, ...updates });
-          return true;
-        }}
-        onSetAgentAvatar={async (agentId, image) => {
-          await mock.api.agent.setAvatar({ agentId, image });
-        }}
-      />
-    </main>
+    <StoryAppProviders>
+      <main class="agent-memories-story-stage">
+        <AgentSettingsPanel
+          onOpenUsage={fn()}
+          agent={STORY_AGENT}
+          runtimeSettings={storyRuntimeSettings(STORY_AGENT)}
+          agentStatus={STORY_AGENT_STATUS}
+          modelOptions={STORY_MODELS}
+          working={false}
+          maxWidth={() => 640}
+          onClose={fn()}
+          onWidthChange={fn()}
+          onUpdateAgent={async (agentId, updates) => {
+            await mock.api.agent.updateAgent({ agentId, ...updates });
+          }}
+          onUpdateRuntimeSettings={async (agentId, _settings, updates) => {
+            await mock.api.agent.updateAgent({ agentId, ...updates });
+            return true;
+          }}
+          onSetAgentAvatar={async (agentId, image) => {
+            await mock.api.agent.setAvatar({ agentId, image });
+          }}
+        />
+      </main>
+    </StoryAppProviders>
   );
 }
 

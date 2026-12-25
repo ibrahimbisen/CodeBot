@@ -4,15 +4,14 @@
 //!
 //! `storage:get-machine-metrics` and `:get-machine-load` are the shell's (`routes.rs`). Here: the disk, the agent's
 //! folder and the provider runtimes that can go (`providerRuntimes.removableRuntimes()` of PROV-ADMIN's
-//! `ProviderRuntimeManager`). Not ported yet: the storage scanner (`StorageUsageService`: `storage:get-usage`,
-//! `:delete-file`, `:clear`), `LibraryFoldersService` (`:get-library-folders`, `:change-library-folders`) and
-//! `storage:open-file` (`openAttachmentForServer`).
+//! `ProviderRuntimeManager`). The storage scan is in [`usage`], the Library folders are in [`library_service`].
 pub(crate) mod parse;
 mod library;
 #[cfg(test)]
 mod parity;
 mod library_channels;
 mod library_service;
+mod library_tools;
 mod usage;
 use super::{Context, Group};
 use crate::agent_groups::{Failure, inputs};
@@ -21,6 +20,7 @@ use codebot_bridge::protocol::RpcError;
 use codebot_bridge::server::{Call, Registry};
 use serde_json::{Map, Value, json};
 use codebot_provider_admin::manager::RemovableRuntimes;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -90,7 +90,10 @@ fn storage(context: &Context) -> Arc<Storage> {
     context.shared(|context| {
         let store = Arc::new(library::Store::new(&context.user_data));
         let sources = usage::Sources {
-            roots: usage::Roots::for_app(&context.user_data, &crate::agent_groups::codebot_root()),
+            roots: usage::Roots {
+                runtimes: Some(super::provider_admin::runtime_root(context)),
+                ..usage::Roots::for_app(&context.user_data, &super::agent::codebot_folder(context))
+            },
             db: usage::Sources::app_db(Arc::clone(&context.db)),
             services: context.services.clone(),
         };
@@ -106,6 +109,16 @@ fn storage(context: &Context) -> Arc<Storage> {
 /// `libraryFolders.removeAgent(agentId)` of the app's Library folders.
 pub(crate) fn remove_agent_library_folders(context: &Context, agent_id: &str) -> Result<(), String> {
     storage(context).library.remove_agent(agent_id).map(drop).map_err(|failure| failure.message)
+}
+
+/// `libraryFolders.reconcileAgents(agentIds)` and `.reconcileFiles(fileIds)` at the start of the app.
+pub(crate) fn settle_library_folders(context: &Context, agents: &HashSet<String>, files: &HashSet<String>) -> Result<(), String> {
+    storage(context).library.settle(agents, files).map(drop).map_err(|failure| failure.message)
+}
+
+/// `libraryFolders.forAgents()`: the Library folders for the tools of the agents.
+pub(crate) fn agent_library(context: &Context) -> Arc<dyn codebot_agent_host::tools::library::AgentLibrary> {
+    Arc::new(library_tools::AgentTools(Arc::clone(&storage(context).library)))
 }
 
 /// The storage of the Team API routes (`options.storage.usage(input, visibleFile)`).

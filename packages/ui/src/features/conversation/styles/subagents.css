@@ -402,7 +402,7 @@
 }
 
 .subagents-status[data-state="failed"] {
-  color: var(--codebot-danger);
+  color: var(--codebot-danger-text);
 }
 
 .subagents-status[data-state="stopped"] {

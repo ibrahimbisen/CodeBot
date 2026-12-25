@@ -183,6 +183,6 @@ pub async fn apply_preferences(
         && count <= 9_007_199_254_740_991.0
     {
         let number = codebot_services::js::number_text(count);
-        warnings.push(source_text("error.import.transferFolders", &[("name", name), ("number", &number)]));
+        warnings.push(source_text("error.import.transferFolders", &[("name", name), ("count", &number)]));
     }
 }

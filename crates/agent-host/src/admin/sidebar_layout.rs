@@ -27,6 +27,8 @@ const IDENTIFIER_LIMIT: usize = 128;
 /// `SIDEBAR_LAYOUT_FILE` of `application-services.ts`.
 pub const FILE_NAME: &str = "codebot-sidebar-layout-v1.json";
 const CURRENT_VERSION: f64 = 2.0;
+const SECTION_TEAMMATE_LIMIT: usize = 32;
+const INTEGRATIONS_SECTION: &str = "Integrations";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
@@ -103,6 +105,26 @@ impl Layout {
 
     fn section(&self, section_id: &str) -> Option<&Section> {
         self.sections.iter().find(|section| section.id == section_id)
+    }
+
+    pub fn section_teammates(&self, agent_id: &str, agents: &[Value]) -> Value {
+        let section = self.assignment(agent_id).and_then(|id| self.section(id));
+        let Some(section) = section.filter(|section| section.name != INTEGRATIONS_SECTION) else { return Value::Null };
+        let rank = |id: &str| self.agent_order.iter().position(|known| known == id).unwrap_or(usize::MAX);
+        let mut members: Vec<(usize, Value)> = agents
+            .iter()
+            .filter_map(|agent| {
+                let id = agent.get("id").and_then(Value::as_str)?;
+                let own = id != agent_id && self.assignment(id) == Some(section.id.as_str());
+                own.then(|| (rank(id), json!({ "id": id, "name": agent.get("name"), "title": agent.get("title") })))
+            })
+            .collect();
+        members.sort_by_key(|(rank, _)| *rank);
+        members.truncate(SECTION_TEAMMATE_LIMIT);
+        if members.is_empty() {
+            return Value::Null;
+        }
+        json!({ "name": section.name, "members": members.into_iter().map(|(_, member)| member).collect::<Vec<_>>() })
     }
 }
 
@@ -746,8 +768,12 @@ impl SidebarLayoutStore {
     }
 
     /// `reconcileAgents(agentIds)`: assignments and order keep only known agents; a `bot-` id of a known agent takes
-    /// that agent's id (unless the agent has its own entry).
+    /// that agent's id (unless the agent has its own entry). A list without any chat more likely means that the app
+    /// could not read them, so it takes nothing away.
     pub fn reconcile_agents(&mut self, agent_ids: &[String]) -> AgentResult<(Value, bool)> {
+        if agent_ids.is_empty() {
+            return Ok((self.snapshot(), false));
+        }
         let known: HashSet<&str> = agent_ids.iter().map(String::as_str).collect();
         let mut renamed_from: HashMap<String, String> = HashMap::new();
         for agent_id in agent_ids {

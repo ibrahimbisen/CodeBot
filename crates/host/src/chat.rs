@@ -7,6 +7,7 @@ use base64::Engine;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use codebot_db::endpoints::MainDb;
+use codebot_db::line_json::parse_stored;
 use codebot_team::js::js_trim;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -53,8 +54,21 @@ fn optional_number(row: &Value, name: &str) -> Option<i64> {
     row.get(name).and_then(Value::as_i64)
 }
 
-fn message_json(row: &Value) -> HostResult<Value> {
-    serde_json::from_str(&column_text(row, "message_json")?).map_err(|error| HostError::type_error(error.to_string()))
+/// The message of a row. The columns hold the same data, so they stand in for JSON that cannot be read.
+fn stored_message(row: &Value) -> HostResult<Value> {
+    let stored = parse_stored(&column_text(row, "message_json")?).ok();
+    if let Some(message) = stored.and_then(|value| decode_direct_message(&value).ok()) {
+        return Ok(message);
+    }
+    decode_direct_message(&json!({
+        "id": row["message_id"],
+        "threadId": row["thread_id"],
+        "senderMemberId": row["sender_member_id"],
+        "recipientMemberId": row["recipient_member_id"],
+        "text": row["text"],
+        "createdAt": row["created_at"],
+        "sequence": row["last_event_sequence"],
+    }))
 }
 
 impl TeamChatStore {
@@ -90,7 +104,7 @@ impl TeamChatStore {
             threads.push(json!({
                 "threadId": column_text(&row, "thread_id")?,
                 "otherMemberId": other,
-                "lastMessage": message_json(&row)?,
+                "lastMessage": stored_message(&row)?,
                 "unreadCount": column_number(&row, "unread_count")?,
                 "updatedAt": column_text(&row, "updated_at")?,
             }));
@@ -109,11 +123,7 @@ impl TeamChatStore {
     pub fn read_conversation(&self, member_id: &str, other_member_id: &str) -> HostResult<Value> {
         let thread_id = direct_thread_id(member_id, other_member_id);
         let revision = self.revision(&thread_id, member_id)?;
-        let messages = self
-            .all("dmMessages", json!([thread_id]))?
-            .iter()
-            .map(|row| decode_direct_message(&message_json(row)?))
-            .collect::<HostResult<Vec<_>>>()?;
+        let messages = self.all("dmMessages", json!([thread_id]))?.iter().map(stored_message).collect::<HostResult<Vec<_>>>()?;
         let read_state = self.read_state(member_id, &thread_id, &messages)?;
         Ok(json!({
             "threadId": thread_id,
@@ -164,10 +174,7 @@ impl TeamChatStore {
                 }
             }
         };
-        let messages = rows
-            .iter()
-            .map(|row| decode_direct_message(&message_json(row)?))
-            .collect::<HostResult<Vec<_>>>()?;
+        let messages = rows.iter().map(stored_message).collect::<HostResult<Vec<_>>>()?;
         let first_sequence = match rows.first() {
             Some(row) => column_number(row, "last_event_sequence")?,
             None => 0,
@@ -452,5 +459,25 @@ mod tests {
         assert_eq!(decode_direct_cursor(&encode_direct_cursor(-1)), invalid);
         assert_eq!(direct_page_limit(0.0), Err(HostError::plain("The direct-message page limit is invalid.")));
         assert_eq!(direct_page_limit(500.0), Ok(100));
+    }
+
+    #[test]
+    fn a_damaged_message_comes_from_its_columns() {
+        let folder = tempfile::tempdir().unwrap();
+        let db = Arc::new(MainDb::new(Some(folder.path().to_path_buf())));
+        let store = TeamChatStore::new(Arc::new(MainChatDb(Arc::clone(&db))));
+        for (id, text) in [("m1", "one"), ("m2", "two"), ("m3", "three")] {
+            store.send_message(id, "pat", "sam", text, "2026-10-02T08:00:00.000Z".into()).unwrap();
+        }
+        let whole = store.read_conversation("sam", "pat").unwrap();
+        let page = store.read_conversation_page("sam", "pat", &json!({}), 50.0).unwrap();
+        let threads = store.list_threads("sam").unwrap();
+        for damaged in ["{}", "7", r#"{"id":"m1","text":"cut \ud83d"}"#] {
+            db.with_db(|db| db.connection().execute_batch(&format!("UPDATE projection_direct_messages SET message_json = '{damaged}'")).unwrap());
+            assert_eq!(store.read_conversation("sam", "pat").unwrap(), whole);
+            assert_eq!(store.read_conversation_page("sam", "pat", &json!({}), 50.0).unwrap(), page);
+            assert_eq!(store.list_threads("sam").unwrap(), threads);
+        }
+        assert_eq!(whole["messages"].as_array().unwrap().len(), 3);
     }
 }

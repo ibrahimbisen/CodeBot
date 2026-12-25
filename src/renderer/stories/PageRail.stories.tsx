@@ -1,4 +1,4 @@
-import { accountUsageProviderRows } from "@codebot/ui/features/account/account-usage-view";
+import { accountUsageCardRows, accountUsageProviderRows } from "@codebot/ui/features/account/account-usage-view";
 import { ServerMenu } from "@codebot/ui/features/servers/ServerMenu";
 import { ServerRail, serverStackRows } from "@codebot/ui/features/servers/ServerRail";
 import { HelpMenu } from "@codebot/ui/features/updates/HelpMenu";
@@ -108,6 +108,83 @@ const manyAccountRows = accountUsageProviderRows(
   ],
 );
 
+const claude = (emails: ReadonlyArray<readonly [string, "connected" | "signed-out"]>, inUse: string) => [
+  {
+    id: "claude",
+    state: "available",
+    accounts: emails.map(([email, state], index) => ({
+      id: index === 0 ? "default" : `added-${index}`,
+      label: null,
+      email,
+      state,
+      message: null,
+    })),
+    accountPool: { inUse, leftOut: [] },
+  },
+];
+const claudeRows = (providers: ReturnType<typeof claude>, used: readonly number[]) => {
+  const rows = accountUsageProviderRows(
+    {
+      limits: used.map((usedPercent, index) => ({
+        id: "claude",
+        ...(index === 0 ? {} : { accountId: `added-${index}` }),
+        primary: null,
+        secondary: windowWeek(usedPercent),
+        groups: [
+          { name: "All models", models: [], primary: null, secondary: windowWeek(usedPercent) },
+          {
+            name: "Fable",
+            models: ["fable"],
+            primary: null,
+            secondary: windowWeek(index === 1 && usedPercent === 0 ? 70 : 0),
+          },
+        ],
+      })),
+    },
+    providers,
+  );
+  return { rows, accounts: accountUsageCardRows(rows, providers) };
+};
+const thisComputer = claudeRows(
+  claude(
+    [
+      ["alex@example.com", "connected"],
+      ["sam@example.com", "connected"],
+      ["robin@example.com", "signed-out"],
+    ],
+    "added-1",
+  ),
+  [73, 20],
+);
+const otherComputers: PageRailProps["computersUsage"] = {
+  thisComputer: "This computer",
+  others: [
+    {
+      id: "mini",
+      name: "Mac Mini",
+      platform: "darwin",
+      status: "ready",
+      rows: claudeRows(claude([["kim@example.com", "connected"]], "default"), [71]).rows,
+    },
+    {
+      id: "windows",
+      name: "Windows Server",
+      status: "ready",
+      rows: claudeRows(
+        claude(
+          [
+            ["alex@example.com", "connected"],
+            ["jordan@example.com", "connected"],
+          ],
+          "default",
+        ),
+        [64, 0],
+      ).accounts,
+    },
+    { id: "linux", name: "Linux Server", platform: "linux", status: "offline", rows: [] },
+  ],
+};
+
 const customAgentUsage: CustomAgentUsageRailRow[] = [
   { id: "devin", name: "Devin", text: "Plan: Team\nACUs used this cycle: 42 of 250\nThe cycle resets in 12 days." },
 ];
@@ -149,6 +226,8 @@ function RailPreview(props: {
   logo?: PageRailProps["logo"];
   customAgentUsage?: readonly CustomAgentUsageRailRow[];
   usageRows?: PageRailProps["usageRows"];
+  usageAccounts?: PageRailProps["usageAccounts"];
+  computersUsage?: PageRailProps["computersUsage"];
   mediaCredits?: readonly MediaCreditsRailRow[];
   hiddenItems?: readonly PageRailHideableItem[];
   crm?: boolean;
@@ -181,6 +260,8 @@ function RailPreview(props: {
             setPinned((pages) => (pin ? [...pages, page] : pages.filter((other) => other !== page)))
           }
           usageRows={props.usageRows ?? usageRows}
+          usageAccounts={props.usageAccounts}
+          computersUsage={props.computersUsage}
           customAgentUsage={props.customAgentUsage}
           mediaCredits={props.mediaCredits}
           onMediaCredits={fn()}
@@ -278,6 +359,86 @@ export const ManyAccounts: Story = {
 
 export const ServerStackManyAccounts: Story = {
   args: { usageRows: manyAccountRows, serverStack: true },
+};
+
+export const AccountsOfComputers: Story = {
+  args: { usageRows: thisComputer.rows, usageAccounts: thisComputer.accounts, computersUsage: otherComputers },
+};
+
+const oneAccount = claudeRows(claude([["alex@example.com", "connected"]], "default"), [73]);
+const fiveAccounts = claudeRows(
+  claude(
+    [
+      ["alex@example.com", "connected"],
+      ["sam@example.com", "connected"],
+      ["jordan@example.com", "connected"],
+      ["kim@example.com", "connected"],
+      ["robin@example.com", "signed-out"],
+    ],
+    "added-1",
+  ),
+  [73, 20, 96, 45],
+);
+const eightAccounts = claudeRows(
+  claude(
+    ["alex", "sam", "jordan", "kim", "robin", "casey", "drew", "morgan"].map(
+      (person) => [`${person}@example.com`, "connected"] as const,
+    ),
+    "added-1",
+  ),
+  [73, 20, 96, 45, 10, 66, 88, 0],
+);
+
+const threeElsewhere = otherComputers;
+const fiveElsewhere: PageRailProps["computersUsage"] = {
+  thisComputer: "This computer",
+  others: [
+    ...(otherComputers?.others ?? []),
+    {
+      id: "studio",
+      name: "Studio Server",
+      platform: "linux",
+      status: "ready",
+      rows: claudeRows(
+        claude(
+          [
+            ["casey@example.com", "connected"],
+            ["drew@example.com", "connected"],
+          ],
+          "added-1",
+        ),
+        [96, 31],
+      ).accounts,
+    },
+  ],
+};
+
+export const ColumnsOneAndThree: Story = {
+  args: { usageRows: oneAccount.rows, usageAccounts: oneAccount.accounts, computersUsage: threeElsewhere },
+};
+
+export const ColumnsThreeAndFive: Story = {
+  args: { usageRows: thisComputer.rows, usageAccounts: thisComputer.accounts, computersUsage: fiveElsewhere },
+};
+
+export const OneAccountRing: Story = {
+  args: { usageRows: oneAccount.rows, usageAccounts: oneAccount.accounts },
+};
+
+export const TwoAccountRings: Story = {
+  args: {
+    usageRows: thisComputer.rows,
+    usageAccounts: thisComputer.accounts.slice(0, 2),
+    computersUsage: otherComputers,
+  },
+};
+
+export const FiveAccountRings: Story = {
+  args: { usageRows: fiveAccounts.rows, usageAccounts: fiveAccounts.accounts, computersUsage: otherComputers },
+};
+
+export const EightAccountRings: Story = {
+  args: { usageRows: eightAccounts.rows, usageAccounts: eightAccounts.accounts, computersUsage: otherComputers },
 };
 
 export const WebLogo: Story = {

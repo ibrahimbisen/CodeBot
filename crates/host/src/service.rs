@@ -36,6 +36,9 @@ use crate::texts::text;
 /// `SIGNED_OUT_CHANNEL_MEMBER_ID`: the person at a signed-out app.
 const SIGNED_OUT_CHANNEL_MEMBER_ID: &str = "local";
 
+/// How long a list of people waits for the account ([`HostService::refresh_members`]).
+const MEMBERS_WAIT: Duration = Duration::from_secs(3);
+
 pub type HostResult<T> = Result<T, HostError>;
 
 /// The options of `HostServiceOptions` that are plain values.
@@ -270,14 +273,6 @@ pub fn member_audit_changes(before: &[MemberSummary], after: &[MemberSummary]) -
     changes
 }
 
-/// `memberChatColorsChanged(before, after)`.
-fn member_chat_colors_changed(before: &[MemberSummary], after: &[MemberSummary]) -> bool {
-    after.iter().any(|member| {
-        let previous = before.iter().find(|candidate| candidate.id == member.id).and_then(|m| m.chat_color.clone());
-        previous != member.chat_color
-    })
-}
-
 /// The actor of an audit (`MemberAuditActor`).
 struct AuditActor {
     actor: Option<Value>,
@@ -455,12 +450,21 @@ impl HostService {
         self.services.host_events().publish("changed", &json!([status]));
     }
 
-    /// `emit("remoteControlChanged", names)`: the members who control this computer now (the tray shows them).
+    /// `emit("remoteControlChanged", names)`: the members who control this computer now (the tray shows them), and the
+    /// status with the number of sessions (the settings show it).
     pub(crate) fn publish_remote_control(&self, names: &[String]) {
         if self.options.quiet {
             return;
         }
         self.services.host_events().publish("remoteControlChanged", &json!([names]));
+        self.emit_changed();
+    }
+
+    /// `emit("remoteControlStarted", name)`: the person at this computer gets a notification.
+    pub(crate) fn publish_remote_control_started(&self, name: &str) {
+        if !self.options.quiet {
+            self.services.host_events().publish("remoteControlStarted", &json!([name]));
+        }
     }
 
     /// `#setStatus(patch)`.
@@ -598,7 +602,11 @@ impl HostService {
     pub async fn set_remote_control_policy(&self, policy: Map<String, Value>) -> HostResult<Value> {
         let _operation = self.operation();
         let Some(store) = &self.policy else { return Err(HostError::text("error.remote.controlUnavailable")) };
-        store.set(policy).map(Value::Object)
+        let saved = store.set(policy)?;
+        if let Some(access) = saved.get("access").and_then(Value::as_str) {
+            self.ports.screen.access_changed(access);
+        }
+        Ok(Value::Object(saved))
     }
 
     /// `getLockedScreenAccess()`.
@@ -627,7 +635,7 @@ impl HostService {
     /// `stopRemoteControl()`.
     pub async fn stop_remote_control(&self) -> HostResult<Value> {
         let _operation = self.operation();
-        self.ports.screen.close_all_sessions().await?;
+        self.ports.screen.stop_all().await?;
         Ok(self.status_value())
     }
 
@@ -973,6 +981,7 @@ impl HostService {
             });
             self.ports.api.refresh_identity();
         }
+        self.services.servers().request_directory_refresh().await;
         Ok(public_key)
     }
 
@@ -1471,6 +1480,18 @@ impl HostService {
         self.local_members()
     }
 
+    /// Reads the members from the account for a list of people. A slow account does not hold the list: the reading then
+    /// goes on by itself, and the next list has its result.
+    pub async fn refresh_members(self: &Arc<Self>) {
+        let host = Arc::clone(self);
+        let reading = tokio::spawn(async move {
+            if let Err(error) = host.list_members().await {
+                tracing::warn!(error = %error.message, "The members were not read from the account.");
+            }
+        });
+        let _ = tokio::time::timeout(MEMBERS_WAIT, reading).await;
+    }
+
     /// `#auditMembers(hostId, before, by)`.
     fn audit_members(&self, host_id: &str, before: &[MemberSummary], by: Option<&AuditActor>) {
         let changes = member_audit_changes(before, &self.stored_members());
@@ -1515,7 +1536,7 @@ impl HostService {
                 }
             }
         }
-        if !closed.is_empty() || member_chat_colors_changed(&before, &self.stored_members()) {
+        if !closed.is_empty() || before != self.stored_members() {
             self.ports.api.refresh_presence();
         }
         self.ports.members.people_changed();
@@ -1600,8 +1621,11 @@ impl HostService {
         if let Some(host_id) = &host_id {
             self.audit_members(host_id, &before, Some(&by));
         }
-        if member.disabled {
+        let role_changed = before.iter().any(|known| known.id == member.id && known.role != member.role);
+        if member.disabled || role_changed {
             self.ports.screen.revoke_member(member.id.clone()).await?;
+        }
+        if member.disabled {
             self.ports.browser.release_user_control_held_by(ControlHolder::Member(member.id.clone()));
         }
         if role.is_some() {
@@ -1697,10 +1721,26 @@ impl HostService {
         if let Some(gateway) = &self.ports.webrtc {
             gateway.revoke_session(session_id.to_string()).await?;
         }
+        self.end_session_work(session_id).await
+    }
+
+    /// The remote desktop, the live views and the browser tab that a session holds end with it.
+    async fn end_session_work(&self, session_id: &str) -> HostResult<()> {
         self.ports.screen.revoke_team_session(session_id.to_string()).await?;
         self.ports.browser.revoke_view_session(session_id.to_string()).await?;
         self.ports.browser.release_user_control_held_by(ControlHolder::Session(session_id.to_string()));
         Ok(())
+    }
+
+    /// `pathChanged(sessionId, lost)` of the gateway.
+    pub fn session_path_changed(&self, session_id: &str, lost: bool) {
+        self.ports.api.session_path_changed(session_id, lost);
+    }
+
+    /// `closeSession(sessionId)` of the gateway: the session ended for good.
+    pub async fn session_closed(&self, session_id: &str) -> HostResult<()> {
+        self.ports.api.session_closed(session_id);
+        self.end_session_work(session_id).await
     }
 
     // ------------------------------------------------------------------------------------- sessions, invites
@@ -1743,9 +1783,7 @@ impl HostService {
         ended?;
         revoked?;
         self.store.lock().revoke_session(session_id)?;
-        self.ports.screen.revoke_team_session(session_id.to_string()).await?;
-        self.ports.browser.revoke_view_session(session_id.to_string()).await?;
-        self.ports.browser.release_user_control_held_by(ControlHolder::Session(session_id.to_string()));
+        self.end_session_work(session_id).await?;
         self.ports.api.refresh_presence();
         Ok(())
     }
@@ -2065,7 +2103,8 @@ impl HostService {
         if !self.channel_person_is_remote(person_id) {
             return "manage".to_owned();
         }
-        match self.store.lock().member(person_id) {
+        let member = self.store.lock().member(person_id);
+        match member {
             Some(member) if !member.disabled => self.ports.api.agent_level(&member, agent_id),
             _ => "none".to_owned(),
         }
@@ -2186,7 +2225,8 @@ impl HostService {
 
     /// `memberAgentLevel(memberId, agentId)`: `"none"` for a person who is not a member of the team.
     pub fn member_agent_level(&self, member_id: &str, agent_id: &str) -> String {
-        match self.store.lock().member(member_id) {
+        let member = self.store.lock().member(member_id);
+        match member {
             Some(member) => self.ports.api.agent_level(&member, agent_id),
             None => "none".to_owned(),
         }

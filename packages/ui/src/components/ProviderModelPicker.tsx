@@ -1107,7 +1107,9 @@ export function ProviderModelPicker(props: ProviderModelPickerProps) {
                                 } else void props.onDownloadProvider?.(target);
                               }}
                             >
-                              {t(RUNTIME_ACTION_LABEL[action()])}
+                              {provider === CUSTOM_RAIL && action() === "Download"
+                                ? t("provider.aria.download", { name: railName(status().id, t) })
+                                : t(RUNTIME_ACTION_LABEL[action()])}
                             </Button>
                           )}
                         </Show>

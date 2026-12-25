@@ -587,6 +587,6 @@ fn read_stored_turn_messages(ports: &mut dyn ImportPorts, thread_id: &str, turn_
 /// `decodeStoredMessageRow(row)`.
 fn decode_stored_message_row(row: &Value) -> Option<Value> {
     let json = text(row, "message_json")?;
-    let value: Value = serde_json::from_str(json).ok()?;
+    let value = crate::files::js_json_parse(json).ok()?;
     codebot_db::thread_messages::current_conversation_message(&value)
 }

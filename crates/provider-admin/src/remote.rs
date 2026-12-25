@@ -4,7 +4,7 @@
 use crate::admin::ProviderAdmin;
 use crate::contract::{
     PROVIDER_HOST_SIGN_IN_ERROR_LIMIT, accept_empty, decode_custom_provider_result, decode_custom_provider_summaries,
-    decode_host_default_provider_from_host, decode_host_provider_account_models, decode_host_provider_account_pools,
+    decode_host_default_provider_from_host, decode_host_provider_account_models, decode_host_provider_account_pools, decode_host_provider_account_uses,
     decode_host_provider_account_usage, decode_host_provider_accounts, decode_live_voice_account,
     decode_provider_account_code_login_start, decode_provider_account_code_login_status, decode_provider_api_key_status,
     decode_provider_code_login_start, decode_provider_host_sign_in_status, decode_provider_runtime_snapshot,
@@ -193,6 +193,11 @@ pub const PROVIDER_ACCOUNTS_REMOVE: &str = "/v1/admin/providers/accounts/remove"
 pub const PROVIDER_ACCOUNT_MODELS_CAPABILITY: &str = "provider-account-models-v1";
 pub const PROVIDER_ACCOUNT_MODELS_LIST: &str = "/v1/admin/providers/accounts/models";
 pub const PROVIDER_ACCOUNT_POOL_CAPABILITY: &str = "provider-account-pool-v1";
+pub const PROVIDER_ACCOUNT_USE_CAPABILITY: &str = "provider-account-use-v1";
+pub const PROVIDER_ACCOUNT_USE_LIST: &str = "/v1/admin/providers/accounts/use";
+pub const PROVIDER_ACCOUNT_USE_UPDATE: &str = "/v1/admin/providers/accounts/use/update";
+/// The pool routes also take and give the order of the accounts.
+pub const PROVIDER_ACCOUNT_ORDER_CAPABILITY: &str = "provider-account-order-v1";
 pub const PROVIDER_ACCOUNT_POOL_LIST: &str = "/v1/admin/providers/accounts/pool";
 pub const PROVIDER_ACCOUNT_POOL_UPDATE: &str = "/v1/admin/providers/accounts/pool/update";
 pub const LIVE_VOICE_ACCOUNT_CAPABILITY: &str = "live-voice-account-v1";
@@ -488,11 +493,12 @@ impl Remote<'_> {
     /// failed optional read leaves its part out.
     async fn accounts(&self) -> Result<Value> {
         self.require(PROVIDER_ACCOUNTS_CAPABILITY, "error.team.providersUnsupported").await?;
-        let (list, models, pools, voice) = tokio::join!(
+        let (list, models, pools, voice, uses) = tokio::join!(
             self.post(PROVIDER_ACCOUNTS_LIST, json!({}), decode_host_provider_accounts),
             self.optional(PROVIDER_ACCOUNT_MODELS_CAPABILITY, PROVIDER_ACCOUNT_MODELS_LIST, decode_host_provider_account_models),
             self.optional(PROVIDER_ACCOUNT_POOL_CAPABILITY, PROVIDER_ACCOUNT_POOL_LIST, decode_host_provider_account_pools),
             self.optional(LIVE_VOICE_ACCOUNT_CAPABILITY, LIVE_VOICE_ACCOUNT_SETTINGS, decode_live_voice_account),
+            self.optional(PROVIDER_ACCOUNT_USE_CAPABILITY, PROVIDER_ACCOUNT_USE_LIST, decode_host_provider_account_uses),
         );
         let accounts = list?;
         let mut accounts = match models {
@@ -505,6 +511,9 @@ impl Remote<'_> {
             }
             if let Some(voice) = voice {
                 fields.insert("liveVoiceAccount".into(), voice);
+            }
+            if let Some(uses) = uses {
+                fields.insert("uses".into(), uses);
             }
         }
         Ok(accounts)
@@ -640,6 +649,9 @@ async fn remote_call(servers: Arc<dyn RemoteServers>, relays: &Relays, channel: 
         }
         ("provider-admin:set-account-pool", Input::Body(body)) => {
             remote.needs(PROVIDER_ACCOUNT_POOL_CAPABILITY, unsupported, PROVIDER_ACCOUNT_POOL_UPDATE, body, accept_empty).await
+        }
+        ("provider-admin:use-account", Input::Body(body)) => {
+            remote.needs(PROVIDER_ACCOUNT_USE_CAPABILITY, unsupported, PROVIDER_ACCOUNT_USE_UPDATE, body, accept_empty).await
         }
         ("provider-admin:set-live-voice-account", Input::Body(body)) => {
             remote.needs(LIVE_VOICE_ACCOUNT_CAPABILITY, unsupported, LIVE_VOICE_ACCOUNT_UPDATE, body, accept_empty).await

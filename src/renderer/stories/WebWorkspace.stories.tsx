@@ -1,5 +1,6 @@
-import type { AgentProviderStatus, AgentStatus } from "@codebot/contracts/ipc";
+import { type AgentProviderStatus, type AgentStatus, DEFAULT_ADVANCED_FEATURES } from "@codebot/contracts/ipc";
 import { TEAM_API_ROUTES } from "@codebot/contracts/team-api-routes";
+import { ADVANCED_FEATURES_ROUTES } from "@codebot/contracts/team-protocol/advanced-features-v1";
 import { AGENT_TASKS_CAPABILITY, AGENT_TASKS_ROUTES } from "@codebot/contracts/team-protocol/agent-tasks-v1";
 import { AGENT_THREADS_CAPABILITY, AGENT_THREADS_ROUTES } from "@codebot/contracts/team-protocol/agent-threads-v1";
 import { PROVIDERS_ADMIN_ROUTES } from "@codebot/contracts/team-protocol/providers-v1";
@@ -7,6 +8,7 @@ import { PROVIDERS_RUNTIMES_V2_ROUTES } from "@codebot/contracts/team-protocol/p
 import { PROVIDERS_SIGN_IN_V3_ROUTES } from "@codebot/contracts/team-protocol/providers-v3";
 import type { TeamApiRequest } from "@codebot/team-client/team-api-requests";
 import { Toaster } from "@codebot/ui";
+import { type ComponentProps, onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { saveRemoteWorkspaceFrame } from "../src/features/servers/remote-workspace-frame";
 import { WebWorkspace } from "../src/features/web-client/WebWorkspace";
@@ -22,6 +24,20 @@ import "../src/features/web-client/web-client.css";
 
 const accountFetch = mockAccountCatalogFetch();
 
+function BrowserWorkspace(props: ComponentProps<typeof WebWorkspace>) {
+  const desktopApi = window.codebot;
+  Reflect.deleteProperty(window, "codebot");
+  onCleanup(() => {
+    window.codebot = desktopApi;
+  });
+  return (
+    <div class="web-app">
+      <Toaster />
+      <WebWorkspace {...props} />
+    </div>
+  );
+}
+
 const meta = {
   title: "Web/Workspace",
   component: WebWorkspace,
@@ -35,12 +51,7 @@ const meta = {
     onLogout: async () => {},
     createRuntime: createMockWebRuntime,
   },
-  render: (args) => (
-    <div class="web-app">
-      <Toaster />
-      <WebWorkspace {...args} />
-    </div>
-  ),
+  render: (args) => <BrowserWorkspace {...args} />,
 } satisfies Meta<typeof WebWorkspace>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -167,6 +178,7 @@ const newServerRuntime: WebRuntimeFactory = (accountId, events, accountFetch) =>
       },
       toolRuntimes: { bun: none },
     }),
+    [ADVANCED_FEATURES_ROUTES.settings]: () => DEFAULT_ADVANCED_FEATURES,
     [PROVIDERS_ADMIN_ROUTES.customList]: () => [],
     [PROVIDERS_ADMIN_ROUTES.apiKeyState]: () => ({ status: "missing" }),
     [PROVIDERS_SIGN_IN_V3_ROUTES.codeLoginStart]: () => ({
@@ -225,6 +237,7 @@ const threadsRuntime: WebRuntimeFactory = (_accountId, events) => {
   const base = mockWebRuntimeFor(mock, events);
   const agent = mock.api.agent;
   const answers: Record<string, (body: Record<string, string>) => Promise<unknown>> = {
+    [ADVANCED_FEATURES_ROUTES.settings]: async () => DEFAULT_ADVANCED_FEATURES,
     [AGENT_TASKS_ROUTES.list]: (body) => agent.listTasks(body.agentId ?? ""),
     [AGENT_TASKS_ROUTES.read]: (body) => agent.readTask({ agentId: body.agentId ?? "", taskId: body.taskId ?? "" }),
     [AGENT_TASKS_ROUTES.start]: (body) =>
@@ -270,12 +283,7 @@ export const Threads: Story = {
       TABS_KEY,
       JSON.stringify({ "preview-host": { [AGENT_ID]: { open: ["pricing", "competitors"], active: "pricing" } } }),
     );
-    return (
-      <div class="web-app">
-        <Toaster />
-        <WebWorkspace {...args} />
-      </div>
-    );
+    return <BrowserWorkspace {...args} />;
   },
 };
 

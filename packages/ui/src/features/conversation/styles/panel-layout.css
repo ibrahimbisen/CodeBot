@@ -1,27 +1,6 @@
-.conversation-panel[data-settings-panel]:where(:not(.browser-panel-active)) .conversation-header,
-.conversation-panel[data-settings-panel]:where(:not(.browser-panel-active)) .conversation-scroll,
-.conversation-panel[data-settings-panel]:where(:not(.browser-panel-active)) .composer-wrap {
-  width: calc(100% - var(--settings-panel-width, 360px));
-}
-
-.conversation-panel[data-settings-panel] .chat-search {
-  inset-inline-end: calc(var(--settings-panel-width, 360px) + 16px);
-  max-width: calc(100% - var(--settings-panel-width, 360px) - 32px);
-}
-
-.conversation-panel[data-browser-side-panel] .chat-search,
-.conversation-panel[data-file-preview-panel] .chat-search {
+.conversation-panel.browser-panel-active .chat-search {
   inset-inline-end: calc(var(--browser-panel-width, 380px) + 16px);
   max-width: calc(100% - var(--browser-panel-width, 380px) - 32px);
-}
-
-.conversation-panel[data-browser-side-panel] .conversation-header,
-.conversation-panel[data-browser-side-panel] .conversation-scroll,
-.conversation-panel[data-browser-side-panel] .composer-wrap,
-.conversation-panel[data-file-preview-panel] .conversation-header,
-.conversation-panel[data-file-preview-panel] .conversation-scroll,
-.conversation-panel[data-file-preview-panel] .composer-wrap {
-  width: 100%;
 }
 
 @keyframes message-in {
@@ -187,4 +166,13 @@
   font-weight: 650;
   backdrop-filter: blur(3px);
   pointer-events: none;
+}
+
+.conversation-panel.browser-panel-active:not(.side-panel-maximized) > .attachment-drop-overlay {
+  inset-inline-end: calc(var(--browser-panel-width, 380px) + 12px);
+}
+
+.conversation-panel.side-panel-maximized:has(> .side-thread-panel)
+  > :is(.attachment-drop-overlay, .agent-folders-chat-drop) {
+  display: none;
 }

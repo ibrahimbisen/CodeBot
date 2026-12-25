@@ -85,32 +85,33 @@ function UsageStory(props: {
     const load = props.machine;
     return load && <UsageMachineMeter metrics={machineMetrics(load)} onOpenStorage={fn()} />;
   };
-  const panel = () => (
-    <main
-      style={{
-        width: props.narrow ? "390px" : "100%",
-        height: "900px",
-        overflow: "hidden",
-        background: "var(--codebot-bg-canvas)",
-      }}
-    >
-      <AgentUsagePanel
-        hostName="Local host"
-        serverId="local"
-        agentId={props.agentId}
-        onBack={fn()}
-        machine={machine()}
-        leftover={
-          props.allAccounts ? (
-            <AllAccountsList port={allAccountsPort(mock.api)} />
-          ) : props.leftover ? (
-            <LeftoverSection serverId="local" port={mock.api} />
-          ) : undefined
-        }
-      />
-    </main>
+  return (
+    <StoryAppProviders>
+      <main
+        style={{
+          width: props.narrow ? "390px" : "100%",
+          height: "900px",
+          overflow: "hidden",
+          background: "var(--codebot-bg-canvas)",
+        }}
+      >
+        <AgentUsagePanel
+          hostName="Local host"
+          serverId="local"
+          agentId={props.agentId}
+          onBack={fn()}
+          machine={machine()}
+          leftover={
+            props.allAccounts ? (
+              <AllAccountsList port={allAccountsPort(mock.api)} />
+            ) : props.leftover ? (
+              <LeftoverSection serverId="local" port={mock.api} />
+            ) : undefined
+          }
+        />
+      </main>
+    </StoryAppProviders>
   );
-  return props.leftover || props.allAccounts ? <StoryAppProviders>{panel()}</StoryAppProviders> : panel();
 }
 
 function allAccountsPort(api: CodeBotDesktopApi): AllAccountsPort {

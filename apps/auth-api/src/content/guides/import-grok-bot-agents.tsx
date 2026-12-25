@@ -21,8 +21,8 @@ export function ImportGrokBotAgents() {
       <h2>Before you start</h2>
 
       <p>
-        Update CodeBot and decide where the agents should live: on this computer or on an CodeBot server you have
-        joined. The import goes into the server whose settings you open.
+        Update CodeBot and decide where the agents should live: on this computer or on a CodeBot server you have joined.
+        The import goes into the server whose settings you open.
       </p>
 
       <p>

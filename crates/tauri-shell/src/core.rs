@@ -25,6 +25,8 @@ use tokio_util::sync::CancellationToken;
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, RpcError>>>>>;
 
+const MAX_CALL_BYTES: usize = 512 * 1024 * 1024;
+
 /// Called for every server event `(channel, payload)`; the shell turns it into the `codebot://ipc` Tauri event.
 pub type EventHandler = Arc<dyn Fn(String, Value) + Send + Sync>;
 
@@ -98,9 +100,9 @@ impl Core {
         };
         let (server_read, server_write) = tokio::io::split(server);
         let token = stop.clone();
+        let limits = ServerConfig { max_frame_bytes: MAX_CALL_BYTES, ..ServerConfig::default() };
         runtime.spawn(async move {
-            let reason =
-                serve(BufReader::new(server_read), server_write, registry, ServerConfig::default(), token).await;
+            let reason = serve(BufReader::new(server_read), server_write, registry, limits, token).await;
             tracing::info!(?reason, "in-process core stopped");
         });
         let (client_read, client_write) = tokio::io::split(client);
@@ -201,6 +203,13 @@ impl Core {
         self.background.services.clone()
     }
 
+    /// Sends an event of the app windows to the groups of the core. The main thread has no tokio runtime, and the
+    /// listeners start tasks.
+    pub fn publish_shell_event(&self, name: &str, args: &Value) {
+        let _guard = self.runtime.enter();
+        self.app_services().shell_events().publish(name, args);
+    }
+
     /// The Velm host's state now: whether the flag is on, whether this system is supported, whether velmd runs.
     pub fn velm_snapshot(&self) -> codebot_velm_host::Snapshot {
         self.background.velm.snapshot()
@@ -285,6 +294,15 @@ mod tests {
         let missing = handle.block_on(core.request("explorer:nope", json!({}))).unwrap_err();
         assert_eq!(missing.code, codebot_bridge::protocol::code::METHOD_NOT_FOUND);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_call_with_the_longest_recording_reaches_the_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_for(dir.path());
+        let audio = "A".repeat(26 * 1024 * 1024);
+        let answer = core.runtime.handle().clone().block_on(core.request("explorer:nope", json!({ "audio": audio })));
+        assert_eq!(answer.unwrap_err().code, codebot_bridge::protocol::code::METHOD_NOT_FOUND);
     }
 
     #[test]

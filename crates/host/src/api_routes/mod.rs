@@ -16,9 +16,11 @@ use codebot_team::store::MemberSummary;
 use codebot_team::support;
 use serde_json::{Map, Value};
 
-use crate::texts::{is_fixed_source_text, text};
+use crate::texts::{is_open_text, is_source_text, text};
 
 pub mod admin_tools;
+pub mod agent_access;
+pub mod agent_import;
 pub mod agent_settings;
 pub mod agent_view;
 pub mod agents;
@@ -29,6 +31,8 @@ pub mod channels;
 pub mod chat_extras;
 pub mod client_browser;
 pub mod chat_more;
+mod connections;
+pub mod features;
 pub mod files;
 pub mod folders;
 pub mod hidden_view;
@@ -38,7 +42,9 @@ pub mod host_identity;
 pub mod host_more;
 pub mod host_settings;
 pub mod host_update;
+pub mod instance_transfer;
 pub mod live_pages;
+pub mod live_voice;
 pub mod velm;
 pub mod host_sign_in;
 pub mod member_prefs;
@@ -65,8 +71,24 @@ pub enum RouteAnswer {
     Raw(HttpResponse),
 }
 
+const UNKNOWN_AGENT: &str = "Unknown agent: ";
+
+/// The answer for an error of a service: `status` with a text that each person may read. Any other text can tell something
+/// about the host: it stays in the log, and only an owner or an admin of the host reads it, as the reason.
+pub fn service_error(status: u16, message: String) -> HttpError {
+    if message.starts_with(UNKNOWN_AGENT) {
+        return HttpError::new(404, text("error.team.agentNotFound"));
+    }
+    if is_open_text(&message) {
+        return HttpError::new(status, message);
+    }
+    tracing::error!(error = %message, "Team API request failed:");
+    let reason = Some(codebot_runtime::redaction::redact_text(&message));
+    HttpError { reason, ..HttpError::new(500, text("error.team.requestFailed")) }
+}
+
 /// A failed service call: `Input` is a refused input (`parse(...)`: 400 with its text); `Failed` is an error of the
-/// service (400 when it is a fixed source text, as the catch of the route; else the catch of `#handle`).
+/// service (400 when each person may read its text, as the catch of the route; else the catch of `#handle`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceFailure {
     Input(String),
@@ -76,33 +98,39 @@ pub enum ServiceFailure {
 }
 
 impl ServiceFailure {
-    /// The catch of the route (`isFixedSourceText(error.message)` gives 400), then the catch of `#handle` (a fixed
-    /// source text is 500 with it, any other error 500 `error.team.requestFailed`).
+    /// The catch of the route: a [`service_error`] with 400.
     pub fn into_http(self) -> HttpError {
         match self {
             Self::Input(message) => HttpError::new(400, message),
             Self::Conflict(message) => HttpError::new(409, message),
-            Self::Failed(message) if is_fixed_source_text(&message) => HttpError::new(400, message),
-            Self::Failed(message) => {
-                tracing::error!(error = %message, "Team API request failed:");
-                HttpError::new(500, text("error.team.requestFailed"))
-            }
+            Self::Failed(message) => service_error(400, message),
         }
     }
 }
 
 impl ServiceFailure {
-    /// An error no route catch handles (the catch of `#handle` only): a refused input is 400 with its text, a fixed
-    /// source text is 500 with it, any other error 500 `error.team.requestFailed`.
+    /// A refusal of the app with `status`: a text of the app, also with names or numbers in it, goes to the client. Any
+    /// other error stays in the log.
+    pub fn own_text(self, status: u16) -> HttpError {
+        match self {
+            Self::Failed(message) if is_source_text(&message) && !message.starts_with(UNKNOWN_AGENT) => HttpError::new(status, message),
+            other => other.into_http(),
+        }
+    }
+
+    /// The refusal of a route for owners and admins: each text, without its secrets.
+    pub fn any_text(self, status: u16) -> HttpError {
+        let (Self::Input(message) | Self::Failed(message) | Self::Conflict(message)) = self;
+        HttpError::new(status, codebot_runtime::redaction::redact_text(&message))
+    }
+
+    /// An error no route catch handles (the catch of `#handle` only): a refused input is 400 with its text, any other error
+    /// a [`service_error`] with 500.
     pub fn into_http_unhandled(self) -> HttpError {
         match self {
             Self::Input(message) => HttpError::new(400, message),
             Self::Conflict(message) => HttpError::new(409, message),
-            Self::Failed(message) if is_fixed_source_text(&message) => HttpError::new(500, message),
-            Self::Failed(message) => {
-                tracing::error!(error = %message, "Team API request failed:");
-                HttpError::new(500, text("error.team.requestFailed"))
-            }
+            Self::Failed(message) => service_error(500, message),
         }
     }
 }
@@ -180,7 +208,7 @@ impl<'a> RouteRequest<'a> {
 
     /// The raw body (an upload); `None` when it was larger than the server reads.
     pub fn raw_body(&self) -> Option<&[u8]> {
-        self.request.body.as_deref()
+        self.request.body.as_deref().filter(|_| !self.request.too_large)
     }
 
     /// `readJson(request)`.
@@ -219,6 +247,9 @@ pub struct RouteServices {
     session_use: Arc<crate::client_use::SessionUse>,
     /// The shared Chrome tabs of the members (`options.clientBrowser`).
     client_browser: Arc<client_browser::ClientBrowserHub>,
+    live_voice: Arc<live_voice::LiveVoiceCalls>,
+    agent_import: OnceLock<Arc<dyn agent_import::TeamAgentImport>>,
+    instance_transfer: OnceLock<Arc<dyn instance_transfer::TeamInstanceTransfer>>,
     live_activity: OnceLock<Arc<dyn push::TeamLiveActivity>>,
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     live_pages: OnceLock<Arc<dyn live_pages::TeamLivePages>>,
@@ -427,6 +458,21 @@ impl RouteServices {
         &self.client_browser
     }
 
+    /// `options.liveVoice`: the voice calls with the agents of this computer.
+    pub fn live_voice(&self) -> &Arc<live_voice::LiveVoiceCalls> {
+        &self.live_voice
+    }
+
+    /// `options.agentImport`: the agents that a member brings from another app.
+    pub fn set_agent_import(&self, import: Arc<dyn agent_import::TeamAgentImport>) {
+        let _ = self.agent_import.set(import);
+    }
+
+    /// `options.instanceTransfer`: the agents and settings that go to another computer or come from it.
+    pub fn set_instance_transfer(&self, transfer: Arc<dyn instance_transfer::TeamInstanceTransfer>) {
+        let _ = self.instance_transfer.set(transfer);
+    }
+
     /// `admin.providers`.
     pub fn set_providers(&self, providers: Arc<dyn providers::TeamProviders>) {
         let _ = self.providers.set(providers);
@@ -583,6 +629,7 @@ impl RouteServices {
                 served.insert(files::WORKSPACE_DIRECTORY_CAPABILITY.to_string());
             }
             served.extend(routines::served(app.as_ref()).into_iter().map(str::to_string));
+            served.extend(features::served(app.as_ref()).into_iter().map(str::to_string));
         }
         if self.providers.get().is_some() {
             served.extend(providers::CAPABILITIES.iter().map(|name| (*name).to_string()));
@@ -593,7 +640,9 @@ impl RouteServices {
         if self.host_sign_ins.get().is_some() && self.browser.get().is_some() {
             served.insert(host_sign_in::PROVIDER_HOST_SIGN_IN_CAPABILITY.to_string());
         }
-        if let Some(accounts) = self.provider_accounts.get().filter(|_| self.browser.get().is_some()) {
+        // A person signs in with the browser of this computer or, without one here, with the browser of their computer.
+        let signs_in = self.browser.get().is_some() || self.sign_in_relay.served();
+        if let Some(accounts) = self.provider_accounts.get().filter(|_| signs_in) {
             served.extend(provider_accounts::CAPABILITIES.iter().map(|name| (*name).to_string()));
             if accounts.live_voice_ready() {
                 served.insert(provider_accounts::LIVE_VOICE_ACCOUNT_CAPABILITY.to_string());
@@ -631,6 +680,15 @@ impl RouteServices {
         if self.client_browser.is_wired() {
             served.insert(client_browser::CAPABILITY.to_string());
         }
+        if self.live_voice.served() {
+            served.insert(live_voice::CAPABILITY.to_string());
+        }
+        if self.agent_import.get().is_some() {
+            served.extend(agent_import::CAPABILITIES.iter().map(|name| (*name).to_string()));
+        }
+        if self.instance_transfer.get().is_some() {
+            served.extend(instance_transfer::CAPABILITIES.iter().map(|name| (*name).to_string()));
+        }
         if self.live_pages.get().is_some() {
             served.insert(live_pages::CAPABILITY.to_string());
         }
@@ -644,13 +702,19 @@ impl RouteServices {
             served.insert(member_prefs::ARCHIVE_CAPABILITY.to_string());
         }
         if let Some(workflows) = self.workflows.get() {
-            served.extend(workflows::capabilities(workflows.as_ref(), false).into_iter().map(str::to_string));
+            served.extend(workflows::capabilities(workflows.as_ref()).into_iter().map(str::to_string));
+            if served.contains(features::ROUTINE_RESULTS_CAPABILITY) {
+                served.insert(workflows::CHATS.to_string());
+            }
         }
         if self.browser.get().is_some() {
             served.extend(browser::CAPABILITIES.iter().map(|name| (*name).to_string()));
         }
         served.extend(chat_more::capabilities(self).into_iter().map(str::to_string));
         served.extend(host_more::capabilities(self).into_iter().map(str::to_string));
+        if self.agents.get().is_some_and(|agents| agents.keeps_roles()) {
+            served.insert(agent_access::CAPABILITY.to_string());
+        }
         if self.screen.get().is_some_and(|screen| screen.served()) {
             served.insert(crate::remote_screen::CAPABILITY.to_string());
             served.insert(crate::remote_screen::SETUP_CAPABILITY.to_string());
@@ -722,7 +786,13 @@ impl RouteServices {
         if let Some(answer) = host_more::route_host_more(request, self).await? {
             return Ok(Some(answer));
         }
+        if let Some(answer) = agent_access::route_agent_access(request, self.agents.get(), view).await? {
+            return Ok(Some(answer));
+        }
         if let Some(answer) = client_browser::route_client_browser(request, &self.client_browser).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = live_voice::route_live_voice(request, &self.live_voice, view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = browser::route_browser(request, self.browser.get(), view).await? {
@@ -844,10 +914,22 @@ impl RouteServices {
         if let Some(answer) = files::route_workspace_file(request, app, view).await? {
             return Ok(Some(answer));
         }
+        if let Some(answer) = files::route_shared_file(request, app).await? {
+            return Ok(Some(answer));
+        }
         if let Some(answer) = files::route_attachment_preview(request, self.chat_agents.get()).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = routines::route_routines(request, app, self.chat_agents.get(), view).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = features::route_features(request, app).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = agent_import::route_agent_import(request, self.agent_import.get(), self).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = instance_transfer::route_instance_transfer(request, self.instance_transfer.get()).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = member_prefs::route_sidebar_folders(request, self.chat_agents.get(), view).await? {
@@ -879,7 +961,7 @@ impl RouteServices {
         }
         if path.starts_with("/v1/workflow") {
             let workflows = self.workflows.get();
-            if let Some(answer) = workflows::route_workflows(request, workflows, view, false).await? {
+            if let Some(answer) = workflows::route_workflows(request, workflows, view).await? {
                 return Ok(Some(answer));
             }
             if let Some(answer) = workflows::route_workflow_folders(request, workflows, view).await? {
@@ -1017,4 +1099,20 @@ pub fn js_slice(text: &str, limit: usize) -> String {
         end = index + ch.len_utf8();
     }
     text[..end].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_says_only_what_the_person_may_read() {
+        let failed = |message: &str| ServiceFailure::Failed(message.into()).into_http_unhandled();
+        let limit = "Keep at most 50 draft attachments.";
+        assert_eq!(failed(limit), HttpError::new(500, limit));
+        assert_eq!(failed("Unknown agent: agent-1"), HttpError::new(404, "Agent not found."));
+        let hidden = failed("EACCES: permission denied, open '/w/file'");
+        assert_eq!((hidden.status, hidden.message.as_str()), (500, "Request failed."));
+        assert_eq!(hidden.reason.as_deref(), Some("EACCES: permission denied, open '/w/file'"));
+    }
 }

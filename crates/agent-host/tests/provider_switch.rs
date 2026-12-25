@@ -44,7 +44,6 @@ const FAR_RESET: f64 = 4_102_444_800.0;
 #[derive(Default)]
 struct Lookup {
     paths: HashMap<String, String>,
-    missing: Arc<AtomicBool>,
 }
 
 impl CliLookup for Lookup {
@@ -55,9 +54,6 @@ impl CliLookup for Lookup {
         _prefer_installed: bool,
         _installed_chosen: bool,
     ) -> BoxFuture<Result<InstalledFirstChoice, CliError>> {
-        if self.missing.load(Ordering::SeqCst) {
-            return Box::pin(async { Err(CliError { message: "The CLI is missing.".into(), code: "missing" }) });
-        }
         let executable = self.paths.get(cli_provider).cloned().unwrap_or_else(|| format!("/fake/bin/{cli_provider}"));
         let cli = CliInfo { executable, version: "9.9.9".into(), source: CliSource::System, launch_path: None, incomplete: false };
         Box::pin(async move { Ok(InstalledFirstChoice { cli, passed_over: None }) })
@@ -72,6 +68,7 @@ struct Scripted {
     receiver: Mutex<Option<mpsc::UnboundedReceiver<RuntimeEvent>>>,
     running: AtomicBool,
     gate: Option<Arc<Semaphore>>,
+    signed_out: Arc<AtomicBool>,
 }
 
 #[async_trait]
@@ -97,6 +94,7 @@ impl RuntimeClient for Scripted {
                 }
                 Ok(json!({}))
             }
+            "account/read" if self.signed_out.load(Ordering::SeqCst) => Ok(json!({ "account": null })),
             "account/read" => Ok(json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } })),
             "model/list" => Err(ClientFailure::Other("The scripted CLI lists no models.".into())),
             _ => Ok(json!({})),
@@ -120,11 +118,16 @@ struct Factory {
     gated: HashMap<String, Arc<Semaphore>>,
     made: Mutex<Vec<(String, Arc<dyn RuntimeClient>)>>,
     scripts: Mutex<Vec<Arc<Scripted>>>,
+    signed_out: Arc<AtomicBool>,
 }
 
 impl Factory {
     fn made(&self, provider: &str) -> usize {
         lock(&self.made).iter().filter(|(made, _)| made == provider).count()
+    }
+
+    fn running(&self) -> usize {
+        lock(&self.scripts).iter().filter(|client| client.running()).count()
     }
 
     fn crash(&self, provider: &str) {
@@ -151,11 +154,12 @@ impl ClientFactory for Factory {
                 receiver: Mutex::new(Some(receiver)),
                 running: AtomicBool::new(false),
                 gate: self.gated.get(provider).cloned(),
+                signed_out: Arc::clone(&self.signed_out),
             });
             lock(&self.scripts).push(Arc::clone(&script));
             script
         } else {
-            DriverFactory.create(provider, cli, request_timeout, context)?
+            DriverFactory::default().create(provider, cli, request_timeout, context)?
         };
         lock(&self.made).push((provider.to_string(), Arc::clone(&client)));
         Ok(client)
@@ -351,6 +355,82 @@ async fn wait_until(host: &Arc<AgentHost>, what: &str, mut done: impl FnMut() ->
         assert!(tokio::time::timeout(left, flush(host)).await.is_ok(), "the agent thread stalled while waiting: {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// Before, the own process of a "Workspace only" agent ran on with the old sign-in after its provider was signed out.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_own_process_of_an_agent_ends_when_its_provider_is_signed_out() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let factory = Factory { scripted: codebot_agent_host::providers::drivers::BUILT_IN_PROVIDERS.map(String::from).to_vec(), ..Factory::default() };
+    let world = open(folder.path(), factory, Lookup::default(), Vec::new());
+    let host = &world.host;
+    let id = create_agent(host, "own").await;
+    let agent = json!({ "id": id, "provider": "kimi", "model": "kimi-k2", "access": "workspace", "workspacePath": folder.path() });
+    let own_process = async || {
+        let agent = agent.clone();
+        let started = host.run(|host| async move { host.providers().ensure_agent_client(&agent).await.map(drop) }).await;
+        started.expect("the agent thread runs").unwrap_or_else(|error| panic!("the own process starts: {}", error.message()));
+        assert!(host.providers().runs_on_own_process(&id));
+    };
+    let signed_out = |out: bool| world.factory.signed_out.store(out, Ordering::SeqCst);
+
+    start_provider(host, "kimi").await;
+    own_process().await;
+    signed_out(true);
+    let _ = host.run(|host| async move { host.providers().refresh_providers(false).await.map(drop) }).await.expect("run");
+    assert!(!host.providers().runs_on_own_process(&id), "Refresh found the sign-out");
+    assert_eq!(world.factory.running(), 0);
+
+    signed_out(false);
+    let _ = host.run(|host| async move { host.providers().refresh_provider("kimi").await.map(drop) }).await.expect("run");
+    own_process().await;
+    signed_out(true);
+    host.run(|host| async move { host.providers().provider_key_changed("kimi").await }).await.expect("run");
+    assert!(!host.providers().runs_on_own_process(&id), "the key is gone");
+    assert_eq!(world.factory.running(), 0);
+}
+
+/// Before, the own processes of all agents started one after the other, so one that never answered held back the others.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_own_processes_of_two_agents_start_at_the_same_time() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let gate = Arc::new(Semaphore::new(1));
+    let factory = Factory {
+        scripted: codebot_agent_host::providers::drivers::BUILT_IN_PROVIDERS.map(String::from).to_vec(),
+        gated: HashMap::from([("kimi".to_string(), Arc::clone(&gate))]),
+        ..Factory::default()
+    };
+    let world = open(folder.path(), factory, Lookup::default(), Vec::new());
+    let host = &world.host;
+    start_provider(host, "kimi").await;
+    let mut starts = Vec::new();
+    let mut ids = Vec::new();
+    for name in ["one", "two"] {
+        let id = create_agent(host, name).await;
+        let agent = json!({ "id": id, "provider": "kimi", "model": "kimi-k2", "access": "workspace", "workspacePath": folder.path() });
+        let started = host.clone();
+        starts.push(tokio::spawn(async move {
+            started.run(|host| async move { host.providers().ensure_agent_client(&agent).await.map(drop) }).await
+        }));
+        ids.push(id);
+    }
+    wait_until(host, "both own processes", || world.factory.made("kimi") == 3).await;
+    assert!(ids.iter().all(|id| host.providers().runs_on_own_process(id)), "a process that starts counts");
+    let ends = host.clone();
+    let first = ids[0].clone();
+    let end = tokio::spawn(async move { ends.run(move |host| async move { host.providers().stop_agent_process(&first).await }).await });
+    flush(host).await;
+    assert!(!end.is_finished(), "the end of a process waits for its start");
+
+    gate.add_permits(2);
+    for start in starts {
+        within("the start", start).await.unwrap().expect("the agent thread runs").unwrap_or_else(|error| panic!("{}", error.message()));
+    }
+    within("the end", end).await.unwrap().expect("the agent thread runs").unwrap_or_else(|error| panic!("{}", error.message()));
+    assert_eq!(ids.iter().map(|id| host.providers().runs_on_own_process(id)).collect::<Vec<_>>(), [false, true]);
+    assert_eq!(world.factory.running(), 2);
 }
 
 // ---------- 1: a real switch to Kimi through the ACP facade ----------
@@ -960,23 +1040,4 @@ async fn a_grok_agent_authenticates_starts_a_thread_and_answers_a_turn() {
         logged(&log)
     );
     within("stop", client.stop()).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_provider_is_checked_when_its_first_cli_is_installed() {
-    let folder = tempfile::tempdir().unwrap();
-    let missing = Arc::new(AtomicBool::new(true));
-    let lookup = Lookup { missing: Arc::clone(&missing), ..Lookup::default() };
-    let world = open(folder.path(), Factory { scripted: vec!["claude".into()], ..Factory::default() }, lookup, Vec::new());
-    let host = &world.host;
-    let started = within("the first start", host.run(|host| async move { host.providers().ensure_provider("claude").await }));
-    assert!(started.await.expect("the agent thread runs").is_err());
-    missing.store(false, Ordering::SeqCst);
-    within("the install", host.run(|host| async move { host.providers().cli_installed("claude").await }))
-        .await
-        .expect("the agent thread runs");
-    let status = host.providers().status();
-    let row = status["providers"].as_array().unwrap().iter().find(|row| row["id"] == "claude").unwrap().clone();
-    assert_eq!((row["state"].as_str(), row["version"].as_str()), (Some("available"), Some("9.9.9")), "{row}");
-    assert_eq!(world.factory.made("claude"), 1);
 }

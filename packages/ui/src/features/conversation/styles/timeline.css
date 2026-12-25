@@ -351,6 +351,10 @@
   flex: 0 0 auto;
 }
 
+:root[data-codebot-color-scheme="light"] .unread-messages-divider span {
+  color: var(--codebot-accent-text);
+}
+
 .unread-messages-divider[data-arrive] span {
   animation: unread-divider-badge-in var(--codebot-duration-slow) var(--codebot-ease-out) both;
 }

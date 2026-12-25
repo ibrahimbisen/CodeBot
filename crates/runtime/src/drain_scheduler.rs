@@ -13,6 +13,10 @@
 //! Everything outside this state goes through [`TurnPorts::call`], named `dep.method` as the recorder
 //! (`tools/record-drain-scheduler.ts`) logs it. A port failure during a turn-slot question (which cannot return an error)
 //! is kept and reported when the question ends.
+//!
+//! In TypeScript each lane is a fiber of its own, so a start that waits for its provider holds back no other agent.
+//! With a [`StateLease`] the scheduler gives its state to the other operations while a port waits, and the host runs
+//! the lanes of [`DrainScheduler::take_ready`] beside each other with [`DrainScheduler::run_lane`].
 use crate::start_retry::RoutineStartRetry;
 use crate::turn_lifecycle::util::{ga, gr, gs};
 use crate::turn_lifecycle::{TurnError, TurnPorts};
@@ -113,8 +117,9 @@ pub struct SettingsHold {
     id: u64,
 }
 
+/// What the scheduler keeps between its operations.
 #[derive(Clone, Default)]
-struct DrainState {
+pub struct DrainState {
     draining: HashSet<String>,
     requeued_at_limit: HashSet<String>,
     settings_holds: HashMap<String, u32>,
@@ -147,15 +152,45 @@ struct DrainState {
     retry_attempts: HashMap<String, usize>,
 }
 
-#[derive(Clone, Default)]
+impl DrainState {
+    /// The host's clock (ms).
+    pub fn set_now(&mut self, now: i64) {
+        self.now = now;
+    }
+
+    /// The lanes that passed their holds and did not start yet, in their order.
+    pub fn take_ready(&mut self) -> Vec<Lane> {
+        std::mem::take(&mut self.ready).into()
+    }
+}
+
+/// Where the state of the scheduler goes while an operation waits for a port. Other operations change it meanwhile, as
+/// other fibers change the one TypeScript object at a `yield*`.
+pub trait StateLease: Send {
+    /// Before the wait: the others get `state`.
+    fn lend(&mut self, state: &mut DrainState);
+    /// After the wait: `state` is the operation's own again.
+    fn regain(&mut self, state: &mut DrainState);
+}
+
+#[derive(Default)]
 pub struct DrainScheduler {
     slots: TurnSlots,
     state: DrainState,
+    lease: Option<Box<dyn StateLease>>,
+}
+
+/// A copy has no lease: what it changes stays its own.
+impl Clone for DrainScheduler {
+    fn clone(&self) -> Self {
+        Self { slots: self.slots.clone(), state: self.state.clone(), lease: None }
+    }
 }
 
 /// One operation: the scheduler state, the ports and the first port failure of a turn-slot question.
 struct Ctx<'a> {
     state: &'a mut DrainState,
+    lease: &'a mut Option<Box<dyn StateLease>>,
     ports: &'a mut dyn TurnPorts,
     failure: Option<TurnError>,
 }
@@ -165,8 +200,21 @@ impl DrainScheduler {
         Self::default()
     }
 
-    fn ctx<'a>(state: &'a mut DrainState, ports: &'a mut dyn TurnPorts) -> Ctx<'a> {
-        Ctx { state, ports, failure: None }
+    /// A scheduler that works on `state` and lends it while it waits.
+    pub fn leased(state: DrainState, lease: Box<dyn StateLease>) -> Self {
+        Self { slots: TurnSlots::default(), state, lease: Some(lease) }
+    }
+
+    pub fn state_mut(&mut self) -> &mut DrainState {
+        &mut self.state
+    }
+
+    fn ctx<'a>(
+        state: &'a mut DrainState,
+        lease: &'a mut Option<Box<dyn StateLease>>,
+        ports: &'a mut dyn TurnPorts,
+    ) -> Ctx<'a> {
+        Ctx { state, lease, ports, failure: None }
     }
 
     /// The start-retry gate of routine runs (`#startRetry`); the host schedules and clears it.
@@ -202,42 +250,42 @@ impl DrainScheduler {
     }
 
     pub fn may_drain(&mut self, ports: &mut dyn TurnPorts, agent_id: &str) -> Res<bool> {
-        Ok(Self::ctx(&mut self.state, ports).held_by(&Lane::main(agent_id))?.is_none())
+        Ok(Self::ctx(&mut self.state, &mut self.lease, ports).held_by(&Lane::main(agent_id))?.is_none())
     }
 
     pub fn own_chat_hold(&mut self, ports: &mut dyn TurnPorts, agent_id: &str) -> Res<Option<&'static str>> {
-        Self::ctx(&mut self.state, ports).held_by(&Lane::main(agent_id))
+        Self::ctx(&mut self.state, &mut self.lease, ports).held_by(&Lane::main(agent_id))
     }
 
     pub fn task_hold(&mut self, ports: &mut dyn TurnPorts, agent_id: &str, task_id: &str) -> Res<Option<&'static str>> {
-        Self::ctx(&mut self.state, ports).task_hold(agent_id, task_id)
+        Self::ctx(&mut self.state, &mut self.lease, ports).task_hold(agent_id, task_id)
     }
 
     pub fn channel_turn_limit(&mut self, ports: &mut dyn TurnPorts, agent_id: &str) -> Res<i64> {
-        Self::ctx(&mut self.state, ports).channel_turn_limit(agent_id)
+        Self::ctx(&mut self.state, &mut self.lease, ports).channel_turn_limit(agent_id)
     }
 
     pub fn channel_turn_full(&mut self, ports: &mut dyn TurnPorts, agent_id: &str, channel_id: &str) -> Res<bool> {
-        Self::ctx(&mut self.state, ports).channel_turn_full(agent_id, channel_id)
+        Self::ctx(&mut self.state, &mut self.lease, ports).channel_turn_full(agent_id, channel_id)
     }
 
     pub fn messaging_turn_active(&mut self, ports: &mut dyn TurnPorts, agent_id: &str) -> Res<bool> {
-        Ok(Self::ctx(&mut self.state, ports).own_thread_turn(agent_id, true)?.is_some())
+        Ok(Self::ctx(&mut self.state, &mut self.lease, ports).own_thread_turn(agent_id, true)?.is_some())
     }
 
     pub fn awaits_endpoint_reload(&mut self, ports: &mut dyn TurnPorts, agent_id: &str) -> Res<bool> {
-        Self::ctx(&mut self.state, ports).awaits_endpoint_reload(agent_id)
+        Self::ctx(&mut self.state, &mut self.lease, ports).awaits_endpoint_reload(agent_id)
     }
 
     /// `scheduleDrain(agentId, followUsageLimit)`. The lanes that may start go to the queue of [`Self::run_scheduled`].
     pub fn schedule_drain(&mut self, ports: &mut dyn TurnPorts, agent_id: &str, follow_usage_limit: bool) -> Res<()> {
-        let mut ctx = Self::ctx(&mut self.state, ports);
+        let mut ctx = Self::ctx(&mut self.state, &mut self.lease, ports);
         ctx.schedule_drain(&mut self.slots, agent_id, follow_usage_limit)
     }
 
     /// `scheduleDrains(agentIds)`: one turn-slot round for all agents.
     pub fn schedule_drains(&mut self, ports: &mut dyn TurnPorts, agent_ids: &[&str]) -> Res<()> {
-        let mut ctx = Self::ctx(&mut self.state, ports);
+        let mut ctx = Self::ctx(&mut self.state, &mut self.lease, ports);
         let out = self.slots.round(&mut ctx, |slots, ctx| {
             for agent in agent_ids {
                 ctx.schedule_drain(slots, agent, true)?;
@@ -248,7 +296,7 @@ impl DrainScheduler {
     }
 
     pub fn retry_slot_waiters(&mut self, ports: &mut dyn TurnPorts) -> Res<()> {
-        let mut ctx = Self::ctx(&mut self.state, ports);
+        let mut ctx = Self::ctx(&mut self.state, &mut self.lease, ports);
         ctx.retry_slot_waiters(&mut self.slots)
     }
 
@@ -289,7 +337,7 @@ impl DrainScheduler {
         state.drain_calls.remove(agent_id);
         state.turn_models.retain(|(k, _, _)| !of_agent(k));
         state.busy_retries.remove(agent_id);
-        let mut ctx = Self::ctx(&mut self.state, ports);
+        let mut ctx = Self::ctx(&mut self.state, &mut self.lease, ports);
         let delivery_ids: Vec<String> = ctx.state.timers.iter().filter_map(|(_, t)| match t {
             Timer::StartRetry { delivery_id, agent_id: a, .. } if a == agent_id => Some(delivery_id.clone()),
             _ => None,
@@ -303,19 +351,19 @@ impl DrainScheduler {
 
     /// The host's clock (ms) for the next operations.
     pub fn set_now(&mut self, now: i64) {
-        self.state.now = now;
+        self.state.set_now(now);
     }
 
     /// `startDelivery(context, planNote)`.
     pub fn start_delivery(&mut self, ports: &mut dyn TurnPorts, context: Value, plan_note: Option<String>) -> Res<()> {
-        let mut ctx = Self::ctx(&mut self.state, ports);
+        let mut ctx = Self::ctx(&mut self.state, &mut self.lease, ports);
         let out = ctx.start_delivery(&mut self.slots, context, plan_note);
         out.and(ctx.start_forks())
     }
 
     /// `endPlanContinuation(agentId, taskId)`.
     pub fn end_plan_continuation(&mut self, ports: &mut dyn TurnPorts, agent_id: &str, task_id: Option<&str>) -> Res<()> {
-        Self::ctx(&mut self.state, ports).end_plan_continuation(agent_id, task_id)
+        Self::ctx(&mut self.state, &mut self.lease, ports).end_plan_continuation(agent_id, task_id)
     }
 
     /// A timer that `timers.set` answered with `handle` is due: a busy-session retry, the grace of an unconfirmed start or
@@ -323,7 +371,7 @@ impl DrainScheduler {
     pub fn fire_timer(&mut self, ports: &mut dyn TurnPorts, handle: &Value) -> Res<()> {
         let Some(at) = self.state.timers.iter().position(|(h, _)| h == handle) else { return Ok(()) };
         let (_, timer) = self.state.timers.remove(at);
-        let mut ctx = Self::ctx(&mut self.state, ports);
+        let mut ctx = Self::ctx(&mut self.state, &mut self.lease, ports);
         let out = match timer {
             Timer::BusyRetry { agent_id, generation } => {
                 match ctx.state.busy_retries.get_mut(&agent_id) {
@@ -347,7 +395,7 @@ impl DrainScheduler {
         let Some(at) = self.state.timers.iter().position(|(_, t)| matches!(t, Timer::Unconfirmed(p) if p.token == token)) else { return Ok(()) };
         let (handle, timer) = self.state.timers.remove(at);
         let Timer::Unconfirmed(pending) = timer else { return Ok(()) };
-        let mut ctx = Self::ctx(&mut self.state, ports);
+        let mut ctx = Self::ctx(&mut self.state, &mut self.lease, ports);
         ctx.call("timers.clear", &[handle])?;
         let out = ctx.settle_unstarted(&mut self.slots, &pending, true);
         out.and(ctx.start_forks())
@@ -356,7 +404,7 @@ impl DrainScheduler {
     /// `providerResumed(provider)`: the routine start retries of the provider stop waiting.
     pub fn provider_resumed(&mut self, ports: &mut dyn TurnPorts, provider: &str) -> Res<()> {
         self.state.start_retry.provider_resumed(provider);
-        let mut ctx = Self::ctx(&mut self.state, ports);
+        let mut ctx = Self::ctx(&mut self.state, &mut self.lease, ports);
         while let Some(at) = ctx.state.timers.iter().position(|(_, t)| matches!(t, Timer::StartRetry { provider: p, .. } if p == provider)) {
             let (handle, _) = ctx.state.timers.remove(at);
             ctx.call("timers.clear", &[handle])?;
@@ -376,7 +424,7 @@ impl DrainScheduler {
 
     /// `drainAgent(agentId)`: drain the own-chat lane now.
     pub fn drain_agent(&mut self, ports: &mut dyn TurnPorts, agent_id: &str) -> Res<()> {
-        let mut ctx = Self::ctx(&mut self.state, ports);
+        let mut ctx = Self::ctx(&mut self.state, &mut self.lease, ports);
         let out = ctx.drain_lane(&mut self.slots, &Lane::main(agent_id));
         out.and(ctx.start_forks())
     }
@@ -385,21 +433,36 @@ impl DrainScheduler {
     /// lanes that these runs schedule. Stops with `Unsupported` when a lane has a queued delivery to start.
     pub fn run_scheduled(&mut self, ports: &mut dyn TurnPorts) -> Res<()> {
         while let Some(lane) = self.state.ready.pop_front() {
-            let mut ctx = Self::ctx(&mut self.state, ports);
-            ctx.state.scheduled.remove(&lane.key());
-            if ctx.call_bool("hooks.isStopping", &[])? {
-                continue;
-            }
-            let out = ctx.drain_lane(&mut self.slots, &lane);
-            out.and(ctx.start_forks())?;
+            self.run_lane(ports, &lane)?;
         }
         Ok(())
+    }
+
+    /// Runs one scheduled lane (the microtask and the fiber of `#scheduleLane`).
+    pub fn run_lane(&mut self, ports: &mut dyn TurnPorts, lane: &Lane) -> Res<()> {
+        let mut ctx = Self::ctx(&mut self.state, &mut self.lease, ports);
+        ctx.state.scheduled.remove(&lane.key());
+        if ctx.call_bool("hooks.isStopping", &[])? {
+            return Ok(());
+        }
+        let out = ctx.drain_lane(&mut self.slots, lane);
+        out.and(ctx.start_forks())
     }
 }
 
 impl Ctx<'_> {
     fn call(&mut self, name: &str, args: &[Value]) -> Res<Value> {
-        Ok(self.ports.call(name, args)?)
+        let Some(lease) = self.lease.as_deref_mut() else { return Ok(self.ports.call(name, args)?) };
+        let mut lent = false;
+        let answer = self.ports.call_waiting(name, args, &mut || {
+            if !std::mem::replace(&mut lent, true) {
+                lease.lend(self.state);
+            }
+        });
+        if lent {
+            lease.regain(self.state);
+        }
+        Ok(answer?)
     }
 
     fn call_bool(&mut self, name: &str, args: &[Value]) -> Res<bool> {

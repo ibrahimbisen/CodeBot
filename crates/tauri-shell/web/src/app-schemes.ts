@@ -14,9 +14,11 @@ export const APP_SCHEMES = [
   "codebot-remote-avatar",
   "codebot-server-logo",
   "codebot-remote-server-logo",
+  "codebot-visual",
+  "codebot-remote-visual",
 ] as const;
 
-const APP_ADDRESS = new RegExp(`^(${APP_SCHEMES.join("|")})://`, "u");
+export const APP_ADDRESS = new RegExp(`^(${APP_SCHEMES.join("|")})://`, "u");
 const WEB_VIEW_ADDRESS = new RegExp(`^http://(${APP_SCHEMES.join("|")})\\.localhost/`, "u");
 
 /** `codebot-x://host/path` as WebView2 loads it; any other address as it is. */

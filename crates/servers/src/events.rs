@@ -6,7 +6,7 @@
 //! credentials (401 or 403: sign in again) or is out of reach. A `webrtc-v2` server has no socket: `ensure` connects
 //! its WebRTC transport, whose events come through [`crate::webrtc_manager`].
 use crate::error::{Failure, ProtocolCode, reference_from};
-use crate::manager::{Inner, lock};
+use crate::manager::{Inner, RemoteServerManager, lock};
 use crate::store::StoredServer;
 use crate::texts::text;
 use crate::{decode, http, js};
@@ -78,7 +78,7 @@ impl LinkCheck {
     }
 }
 
-fn route_address() -> Option<std::net::IpAddr> {
+pub fn route_address() -> Option<std::net::IpAddr> {
     let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
     socket.connect(("1.1.1.1", 53)).ok()?;
     socket.local_addr().ok().map(|address| address.ip())
@@ -214,39 +214,23 @@ fn random_unit() -> f64 {
     (u64::from_le_bytes(bytes) >> 11) as f64 / (1_u64 << 53) as f64
 }
 
-trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
-/// The TLS settings of the sockets: the Mozilla roots, as Node's bundled store.
+/// The TLS settings of the sockets: the certificates of the system, as for the requests (`http.rs`).
 fn tls_connector() -> tokio_rustls::TlsConnector {
-    static CONFIG: std::sync::LazyLock<Arc<tokio_rustls::rustls::ClientConfig>> = std::sync::LazyLock::new(|| {
-        let mut roots = tokio_rustls::rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        // The ring provider of the workspace (its default key exchanges; the post-quantum ones are aws-lc only).
-        #[allow(deprecated)]
-        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
-        let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map(|builder| builder.with_root_certificates(roots).with_no_client_auth())
-            .unwrap_or_else(|_| {
-                tokio_rustls::rustls::ClientConfig::builder()
-                    .with_root_certificates(tokio_rustls::rustls::RootCertStore::empty())
-                    .with_no_client_auth()
-            });
-        Arc::new(config)
-    });
-    tokio_rustls::TlsConnector::from(Arc::clone(&CONFIG))
+    tokio_rustls::TlsConnector::from(codebot_tls::for_rustls())
 }
 
-type Stream = tokio_tungstenite::WebSocketStream<Box<dyn Io>>;
+pub(crate) type Stream = tokio_tungstenite::WebSocketStream<Box<dyn Io>>;
 
 /// Opens the socket: TCP (and TLS for `wss:`), then the WebSocket handshake with the subprotocols. The answer's
 /// protocol is the second value.
-async fn open_socket(url: &url::Url, protocols: &[String]) -> Result<(Stream, String), String> {
+pub(crate) async fn open_socket(url: &url::Url, protocols: &[String]) -> Result<(Stream, String), String> {
     let host = url.host_str().ok_or("no host")?.trim_start_matches('[').trim_end_matches(']').to_string();
     let secure = url.scheme() == "wss";
     let port = url.port_or_known_default().unwrap_or(if secure { 443 } else { 80 });
-    let tcp = tokio::net::TcpStream::connect((host.as_str(), port)).await.map_err(|error| error.to_string())?;
+    let tcp = codebot_tls::tcp::connect(&host, port).await.map_err(|error| error.to_string())?;
     let _ = tcp.set_nodelay(true);
     let io: Box<dyn Io> = if secure {
         let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host.clone()).map_err(|error| error.to_string())?;
@@ -255,10 +239,12 @@ async fn open_socket(url: &url::Url, protocols: &[String]) -> Result<(Stream, St
         Box::new(tcp)
     };
     let mut request = url.as_str().into_client_request().map_err(|error| error.to_string())?;
-    let header = protocols.join(", ");
-    request
-        .headers_mut()
-        .insert("Sec-WebSocket-Protocol", header.parse().map_err(|_| "invalid protocol".to_string())?);
+    if !protocols.is_empty() {
+        let header = protocols.join(", ");
+        request
+            .headers_mut()
+            .insert("Sec-WebSocket-Protocol", header.parse().map_err(|_| "invalid protocol".to_string())?);
+    }
     let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
     let (stream, response) = tokio_tungstenite::client_async_with_config(request, io, Some(config))
         .await
@@ -391,10 +377,14 @@ impl Inner {
                 tokio::time::sleep(LINK_CHECK).await;
                 let Some(this) = weak.upgrade() else { return };
                 let now = LinkCheck::now();
+                let manager = RemoteServerManager(Arc::clone(&this));
                 if now.needs_reconnect(before) {
                     tracing::info!("The network changed or this computer slept: the connections to other computers are checked.");
                     this.webrtc.renew_signals().await;
                     this.wake();
+                    manager.request_directory_refresh();
+                } else {
+                    manager.read_old_directory_again().await;
                 }
                 before = LinkCheck { address: now.address.or(before.address), ..now };
             }
@@ -516,6 +506,7 @@ impl Inner {
         if !std::mem::take(&mut stream.service_away) {
             return;
         }
+        self.forget_directory_read();
         let waiting: Vec<String> = stream.reconnect_timers.keys().cloned().collect();
         for id in waiting {
             stream.clear_reconnect_backoff(&id);
@@ -537,10 +528,12 @@ impl Inner {
         }
         let servers: Vec<(String, bool)> =
             lock(&self.store).servers.iter().map(|server| (server.id().to_string(), server.is_webrtc())).collect();
+        self.attention_read(crate::LOCAL_SERVER_ID);
         for (server_id, webrtc) in servers {
             if self.stream().authentication_paused.contains(&server_id) {
                 continue;
             }
+            self.attention_read(&server_id);
             self.stream().clear_reconnect_backoff(&server_id);
             if webrtc {
                 self.ensure_transport(&server_id, true);
@@ -838,6 +831,11 @@ impl Inner {
         codebot_team::capabilities::registry().for_protocol(protocol).iter().any(|name| name == capability)
     }
 
+    /// The main window or a chat window shows this server: its host sends the messages as they come.
+    pub(crate) fn wants_conversations(&self, server_id: &str) -> bool {
+        lock(&self.store).active_server_id == server_id || self.stream().chat_window_servers.contains(server_id)
+    }
+
     /// `#sendEventScope(serverId, socket)`.
     fn send_event_scope(&self, server_id: &str, socket: &Socket) {
         let app_version = self.config.app_version.as_deref().is_some_and(|version| !version.is_empty());
@@ -849,8 +847,7 @@ impl Inner {
         if !applies {
             return;
         }
-        let include_conversations = lock(&self.store).active_server_id == server_id
-            || self.stream().chat_window_servers.contains(server_id);
+        let include_conversations = self.wants_conversations(server_id);
         let capabilities = app_version.then(|| {
             let protocol =
                 lock(&self.connections).compatibility_for(server_id).and_then(|compatibility| compatibility.negotiated_protocol);
@@ -954,7 +951,10 @@ impl Inner {
                 connections.set_compatibility(&server_id, compatibility);
             }
             self.stream().authentication_paused.remove(&server_id);
+            self.clear_live_attention(&server_id);
             self.emit_changed();
+            self.attention_read(&server_id);
+            self.attention_read(crate::LOCAL_SERVER_ID);
             let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let buffered: Arc<std::sync::Mutex<Vec<Value>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
             if self.supports_runtime_snapshots(&server_id, &protocol) {
