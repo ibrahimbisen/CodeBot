@@ -94,7 +94,8 @@ const sessionId = resumed ?? option("--session-id") ?? randomUUID();
 let model = option("--model") ?? DEFAULT_MODEL;
 const cwd = process.cwd();
 const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME || "", ".claude");
-const transcript = path.join(configDir, "projects", cwd.replace(/[^A-Za-z0-9]/gu, "-"), `${sessionId}.jsonl`);
+const project = process.platform === "darwin" ? cwd.normalize("NFC") : cwd;
+const transcript = path.join(configDir, "projects", project.replace(/[^A-Za-z0-9]/gu, "-"), `${sessionId}.jsonl`);
 fs.mkdirSync(path.dirname(transcript), { recursive: true });
 
 function lastSavedUuid() {
@@ -858,7 +859,7 @@ function answerTurn(message) {
   if (LOG)
     fs.appendFileSync(
       `${LOG}.prompts`,
-      `${JSON.stringify({ turn: turns, session: sessionId, configDir, pid: process.pid, prompt: text, args: args.join(" ") })}\n`,
+      `${JSON.stringify({ turn: turns, session: sessionId, configDir, cwd, pid: process.pid, prompt: text, args: args.join(" ") })}\n`,
     );
   const userUuid = save({ type: "user", message: message.message, uuid: message.uuid });
   log({

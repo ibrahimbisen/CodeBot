@@ -27,6 +27,7 @@ interface Prompt {
   pid: number;
   session: string;
   configDir: string;
+  cwd: string;
   prompt: string;
 }
 interface Line {
@@ -237,6 +238,35 @@ async function changesAtOnce(): Promise<void> {
   checks.add("nothing is said about stopped work", !next.prompt.includes(NOTE) && !(await saysStopped("Plain")));
 }
 
+async function anotherFolder(): Promise<void> {
+  const { id, first } = await agentWith("Walker");
+  const work = await helper(id, "Fold the sails");
+  await until("the chat of Walker is open", () => press("Walker"), Boolean);
+  const mainFolder = join(root, "harbour");
+  const path = join(mainFolder, "Bootshäuser am Übergang".normalize("NFD"));
+  for (const folder of [mainFolder, path]) mkdirSync(folder);
+  await call(
+    `async ({ agentId, mainFolder, path }) => {
+      const { projects } = window.codebot;
+      const { project } = await projects.create({ name: "Harbour", mainFolder, agents: [] });
+      await projects.addAgent({ projectId: project.id, agentId });
+      await projects.setAgentWorkspace({ projectId: project.id, agentId, path });
+    }`,
+    { agentId: id, mainFolder, path },
+  );
+  const next = await ask(id, "please fold on");
+  checks.add("the agent goes on in the other folder", next.cwd.normalize("NFC") === path.normalize("NFC"), next.cwd);
+  checks.add("it has a new session there", next.session !== first.session);
+  checks.add("the subagent works on in the folder before", runs(work.pid) && work.pid === first.pid);
+  await finishAndHear(id, work.id, "Fold the sails");
+  const after = await ask(id, "all sails folded");
+  checks.add("the agent stays in the other folder", after.session === next.session, after);
+  checks.add(
+    "nothing is said about stopped work after a change of the folder",
+    !next.prompt.includes(NOTE) && !after.prompt.includes(NOTE) && (await shown(STOPPED)) === 0,
+  );
+}
+
 async function secondAccount(): Promise<void> {
   await call(`async (input) => { await window.codebot.connectProviderAccount(input); }`, {
     provider: "claude",
@@ -409,6 +439,7 @@ try {
     await checks.scenario("a change of the settings waits", changesWait);
     await checks.scenario("a subagent that the user stops", stoppedByTheUser);
     await checks.scenario("a change without background work", changesAtOnce);
+    await checks.scenario("another folder", anotherFolder);
     await checks.scenario("a second account", secondAccount);
     await checks.scenario("a limit", limitMovesTheAgent);
     await checks.scenario("another account", accountChosenByTheUser);
