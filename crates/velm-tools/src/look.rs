@@ -199,8 +199,8 @@ pub fn apply(look: &Look, kind: &mut ItemKind, style: &mut Style, path: &str) ->
 
 /// A colour as an agent writes it: the swatch name when it is one, else hex.
 pub fn show(color: Color) -> Value {
-    match color::NAMED.iter().find(|(_, named)| *named == color) {
-        Some((name, _)) => json!(name),
+    match color::name_of(color) {
+        Some(name) => json!(name),
         None => json!(color.to_hex()),
     }
 }
@@ -258,13 +258,13 @@ mod tests {
         let mut sticky = ItemKind::Sticky { text: StyledText::default(), background: None };
         let mut style = Style::default();
         apply(&look, &mut sticky, &mut style, "items[0]").unwrap();
-        assert!(matches!(sticky, ItemKind::Sticky { background: Some(c), .. } if c == Color::rgb(0xA6, 0xC6, 0xFF)));
+        assert!(matches!(sticky, ItemKind::Sticky { background: Some(c), .. } if c == Color::rgb(0x86, 0xB4, 0xF9)));
         assert_eq!(style.fill, None);
 
         let mut shape = ItemKind::Shape { form: String::new(), text: StyledText::default() };
         let mut style = Style::default();
         apply(&look, &mut shape, &mut style, "items[0]").unwrap();
-        assert_eq!(style.fill, Some(Color::rgb(0xA6, 0xC6, 0xFF)));
+        assert_eq!(style.fill, Some(Color::rgb(0x86, 0xB4, 0xF9)));
         let mut out = Map::new();
         describe(&shape, &style, &mut out);
         assert_eq!(Value::Object(out), json!({ "color": "blue", "opacity": 0.5 }));

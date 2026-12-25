@@ -244,6 +244,9 @@ fn open(app: &AppHandle, label: &str, input: &Value) -> Result<Value, String> {
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
     command.env("TERM_PROGRAM", "CodeBot");
+    for name in codebot_bridge::process::OWN_VARIABLES {
+        command.env_remove(name);
+    }
     let shell = shell_name(&command);
     let reader = pair
         .master

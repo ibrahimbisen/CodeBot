@@ -11,8 +11,9 @@ use std::sync::Arc;
 use crate::app::MessagingApp;
 use crate::connect::RelayedPlatform;
 use crate::error::{AppError, AppResult, ErrorKind};
+use crate::flows::ConnectPage;
 use crate::inputs::{
-    DirectInput, OrchestratorInput, TelegramPlace, agent_request, parse_add_messaging_orchestrator_input,
+    DirectInput, HostConnectInput, OrchestratorInput, TelegramPlace, agent_request, parse_add_messaging_orchestrator_input,
     parse_add_telegram_orchestrator_input, parse_connect_telegram_chat_input, parse_host_add_messaging_orchestrator_input,
     parse_host_messaging_connect_input, parse_host_messaging_platform_input, parse_host_messaging_workspace_input,
     parse_host_set_messaging_enabled_input, parse_messaging_direct_input, parse_messaging_workspace_input,
@@ -26,6 +27,13 @@ use crate::texts;
 
 /// The main-only method of the deep links `slack-workspace` and `discord-guild` (the shell calls it).
 pub const COMPLETE_INSTALL: &str = "messaging:app.completeInstall";
+
+/// The main-only methods for a person on another computer (`connectors-v1`), with the envelope of the `host-*` channels:
+/// the page of a sign-in opens on that computer, and its grant comes back from there.
+pub const CONNECT_PAGE: &str = "messaging:app.connectPage";
+pub const RECONNECT_PAGE: &str = "messaging:app.reconnectPage";
+pub const COMPLETE_PAGE: &str = "messaging:app.completePage";
+pub const FOR_ANOTHER_COMPUTER: [&str; 3] = [CONNECT_PAGE, RECONNECT_PAGE, COMPLETE_PAGE];
 
 /// The 33 renderer channels of this file.
 pub const METHODS: &[&str] = &[
@@ -196,7 +204,7 @@ fn parse_install(params: &Value) -> AppResult<(RelayedPlatform, String, String)>
 /// Registers the channels of this file and the deep link method. Each call runs in its own task, so a dropped call
 /// does not stop a flow halfway (`Effect.uninterruptible` of the TypeScript flows).
 pub fn register(registry: &mut Registry, app: &Arc<MessagingApp>) {
-    for &method in METHODS.iter().chain(std::iter::once(&COMPLETE_INSTALL)) {
+    for &method in METHODS.iter().chain(std::iter::once(&COMPLETE_INSTALL)).chain(&FOR_ANOTHER_COMPUTER) {
         let app = Arc::clone(app);
         registry.register(method, move |call: Call| {
             let app = Arc::clone(&app);
@@ -271,7 +279,33 @@ pub(crate) async fn dispatch(app: Arc<MessagingApp>, method: &str, params: Value
             Ok(json!({ "accepted": accepted }))
         }
 
+        CONNECT_PAGE => {
+            let (_, input) = agent_request(&params, parse_host_messaging_connect_input)?;
+            Ok(connect(&app, input, false).await?.to_value())
+        }
+        RECONNECT_PAGE => {
+            let (_, (platform, workspace_id)) = agent_request(&params, parse_host_messaging_workspace_input)?;
+            let page = app.reconnect(platform, &workspace_id, false).await?;
+            Ok(page.unwrap_or_else(|| json!({ "url": null, "nonce": null })))
+        }
+        COMPLETE_PAGE => {
+            let (_, (platform, nonce, grant)) = agent_request(&params, parse_install)?;
+            let accepted = match platform {
+                RelayedPlatform::Slack => app.complete_slack_workspace(&nonce, &grant).await?,
+                RelayedPlatform::Discord => app.complete_discord_guild(&nonce, &grant).await?,
+            };
+            Ok(json!({ "accepted": accepted }))
+        }
+
         _ => host(&app, method, &params).await,
+    }
+}
+
+async fn connect(app: &MessagingApp, input: HostConnectInput, opens_page: bool) -> AppResult<ConnectPage> {
+    match input.platform {
+        Platform::Slack => app.connect_slack_workspace(opens_page).await,
+        Platform::Discord => app.connect_discord_guild(opens_page).await,
+        _ => app.connect_telegram_chat(input.place.unwrap_or(TelegramPlace::Group), opens_page).await,
     }
 }
 
@@ -300,11 +334,7 @@ async fn host(app: &MessagingApp, method: &str, params: &Value) -> AppResult<Val
         "messaging:host-connect" => {
             let (server, input) = agent_request(params, parse_host_messaging_connect_input)?;
             if server == LOCAL {
-                return null(match input.platform {
-                    Platform::Slack => app.connect_slack_workspace(true).await,
-                    Platform::Discord => app.connect_discord_guild(true).await,
-                    _ => app.connect_telegram_chat(input.place.unwrap_or(TelegramPlace::Group), true).await,
-                });
+                return null(connect(app, input, true).await);
             }
             let place = input.place.map_or(Value::Null, |place| json!(place.as_str()));
             let body = json!({ "platform": input.platform.as_str(), "place": place });

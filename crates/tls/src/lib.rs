@@ -1,3 +1,5 @@
+pub mod tcp;
+
 use rustls::{ClientConfig, RootCertStore};
 use rustls_platform_verifier::BuilderVerifierExt;
 use std::sync::{Arc, LazyLock};

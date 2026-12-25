@@ -13,38 +13,13 @@ use crate::channels::{App, Context, MainDb, Renderer};
 
 /// The names that the app looks for and this host does not serve: the feature stays hidden on a joined server.
 const KNOWN_GAPS: &[(&str, &str)] = &[
-    ("acp-registry-v1", "no route for the list of ACP agents"),
-    ("agent-import-v1", "no route for the import of agents"),
-    ("agent-import-v2", "no route for the import of agents"),
-    ("bitwarden-connector-v1", "no connector routes"),
-    ("connectors-v1", "no connector routes"),
-    ("crm-v1", "no CRM routes"),
-    ("custom-agents-v1", "no routes for custom ACP agents"),
-    ("discord-access-v1", "no connector routes"),
     ("focus-use-v1", "no routes for Focus"),
-    ("hermes-import-v1", "no route for the import of Hermes"),
-    ("host-member-update-v1", "no routes that let a member update the server"),
-    ("instance-transfer-chunks-v1", "no routes for the move of an instance"),
-    ("instance-transfer-full-copy-v1", "no routes for the move of an instance"),
-    ("instance-transfer-v1", "no routes for the move of an instance"),
-    ("leftover-limits-v1", "no routes for the leftover limits"),
-    ("live-voice-v1", "no route for the live voice"),
     ("machine-resources-v1", "no route for the resources of the computer"),
-    ("onepassword-connector-v1", "no connector routes"),
     ("owner-transfer-v1", "no route for a new owner"),
-    ("password-managers-v1", "no connector routes"),
-    ("provider-sign-in-relay-v2", "only the relay of version 1 is served"),
-    ("routine-recovery-v1", "no recovery routes"),
-    ("routine-results-v1", "no routes for the results of routines"),
+    ("provider-sign-in-relay-v2", "only a Linux computer needs it: the sign-in of Devin"),
     ("server-audit-v1", "no route for the audit log"),
-    ("whatsapp-connector-v1", "no connector routes"),
-    ("whatsapp-read-only-v1", "no connector routes"),
-    ("whatsapp-status-reactions-v1", "no connector routes"),
-    ("whatsapp-working-message-v1", "no connector routes"),
-    ("workflows-chats-v1", "needs the results of routines"),
     ("workflows-credit-media-unavailable-v1", "no media on credits at the host"),
     ("workflows-credit-media-v1", "no media on credits at the host"),
-    ("workflows-portable-v1", "no export of workflow files at the host"),
 ];
 
 /// The names whose absence hides nothing: a state of the server, a name that only the client
@@ -141,7 +116,7 @@ fn looked_up() -> BTreeMap<String, String> {
     found
 }
 
-pub(super) fn test_context() -> (Context, tempfile::TempDir) {
+pub(crate) fn test_context() -> (Context, tempfile::TempDir) {
     crate::channels::use_test_keys(None);
     let folder = tempfile::tempdir().expect("a folder");
     let user_data = folder.path().to_path_buf();
@@ -163,6 +138,7 @@ fn advertised() -> BTreeSet<String> {
     let mut names: BTreeSet<String> = super::app_host(&context).team_api().served_capabilities().into_iter().collect();
     let shell = [
         codebot_host::api_routes::host_update::UPDATE_CAPABILITY,
+        codebot_host::api_routes::host_update::MEMBER_UPDATE_CAPABILITY,
         codebot_host::api_routes::host_update::RELEASE_CAPABILITY,
         codebot_host::api_routes::host_update::RESTART_CAPABILITY,
         codebot_host::api_routes::host_sign_in::PROVIDER_HOST_SIGN_IN_CAPABILITY,

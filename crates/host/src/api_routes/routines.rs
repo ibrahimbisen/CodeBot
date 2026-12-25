@@ -1,8 +1,8 @@
 //! The routine settings of `route-events.ts`, `route-routine-run-command.ts`, `route-routine-pause-reasons.ts`,
 //! `route-routine-run-place.ts` and `route-routines-once.ts`, over the app's channels for the local server.
 //!
-//! - The events (webhook routines, their secrets, tests and activity) and the shell command of a routine: owners and
-//!   admins only, for every owner and agent.
+//! - The events (webhook routines, their secrets, tests, activity and runs) and the shell command of a routine: owners
+//!   and admins only, for every owner and agent.
 //! - The pause reasons and the run places: each member who sees the agent reads them, without the webhook routines; a
 //!   change of a place needs `manage` on the agent.
 //! - The routines that run once, as the released routine routes: each member who sees the agent reads them and a change
@@ -20,8 +20,9 @@ use super::agents::{TeamAgentApi, require_listed};
 use super::app_calls::TeamAppCalls;
 use super::{RouteAnswer, RouteRequest, ServiceFailure};
 use crate::events::remote::{
-    EVENTS_CAPABILITY, ROUTINE_PAUSE_REASONS_CAPABILITY, ROUTINE_RUN_PLACE_CAPABILITY, ROUTINES_ONCE_CAPABILITY,
-    WEBHOOK_AGENT_SECRET_CAPABILITY, WEBHOOK_SENDER_SECRET_CAPABILITY, WEBHOOK_TESTS_CAPABILITY,
+    EVENTS_CAPABILITY, ROUTINE_PAUSE_REASONS_CAPABILITY, ROUTINE_RECOVERY_CAPABILITY, ROUTINE_RUN_PLACE_CAPABILITY,
+    ROUTINES_ONCE_CAPABILITY, WEBHOOK_AGENT_SECRET_CAPABILITY, WEBHOOK_SENDER_SECRET_CAPABILITY,
+    WEBHOOK_TESTS_CAPABILITY, recovery_routes,
 };
 use crate::texts::text;
 
@@ -32,6 +33,7 @@ const CHANNEL_CHATS_CAPABILITY: &str = "channel-chats-v1";
 const RUN_COMMAND: &str = "agent:automation-run-command";
 const LIST_EVENTS: &str = "events:list-routines";
 const SAVE_EVENT: &str = "events:save-routine";
+const LIST_RUNS: &str = "events:list-routine-runs";
 /// `INPUT_LIMITS.identifier`.
 const IDENTIFIER: usize = 128;
 
@@ -49,6 +51,7 @@ const SERVED: &[(&str, &[&str])] = &[
             "events:list-activity",
         ],
     ),
+    (ROUTINE_RECOVERY_CAPABILITY, &[LIST_EVENTS, SAVE_EVENT, LIST_RUNS]),
     (WEBHOOK_TESTS_CAPABILITY, &["events:send-test-event"]),
     (WEBHOOK_SENDER_SECRET_CAPABILITY, &["events:set-secret"]),
     (WEBHOOK_AGENT_SECRET_CAPABILITY, &["events:give-secret-to-agent"]),
@@ -84,6 +87,9 @@ fn route_of(path: &str) -> Option<(&'static str, &'static str, &'static str)> {
         "/v1/admin/events/routines/test" => (EVENTS_CAPABILITY, "events:test-routine", events),
         "/v1/admin/events/routines/rotate-secret" => (EVENTS_CAPABILITY, "events:rotate-secret", events),
         "/v1/admin/events/activity" => (EVENTS_CAPABILITY, "events:list-activity", events),
+        recovery_routes::LIST_ROUTINES => (ROUTINE_RECOVERY_CAPABILITY, LIST_EVENTS, events),
+        recovery_routes::SAVE_ROUTINE => (ROUTINE_RECOVERY_CAPABILITY, SAVE_EVENT, events),
+        recovery_routes::LIST_RUNS => (ROUTINE_RECOVERY_CAPABILITY, LIST_RUNS, events),
         "/v1/admin/events/routines/set-secret" => (WEBHOOK_SENDER_SECRET_CAPABILITY, "events:set-secret", events),
         "/v1/admin/events/routines/give-secret-to-agent" => {
             (WEBHOOK_AGENT_SECRET_CAPABILITY, "events:give-secret-to-agent", events)

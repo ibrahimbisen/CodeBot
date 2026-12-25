@@ -118,11 +118,45 @@ pub fn item_rect(board: &Board, item: &Item) -> Rect {
 
 /// The box around the given items, or around everything on the board when `ids` is `None`.
 pub fn bounds(board: &Board, ids: Option<&[ItemId]>) -> Option<Rect> {
+    around(board, ids, item_rect)
+}
+
+pub fn seen_bounds(board: &Board, ids: Option<&[ItemId]>) -> Option<Rect> {
+    around(board, ids, seen_rect)
+}
+
+fn around(board: &Board, ids: Option<&[ItemId]>, rect: impl Fn(&Board, &Item) -> Rect) -> Option<Rect> {
     let items = match ids {
         Some(ids) => ids.iter().filter_map(|id| board.item(*id).ok()).collect::<Vec<_>>(),
         None => board.items().ok()?,
     };
-    items.iter().filter(|item| !matches!(item.kind, ItemKind::Group)).map(|item| item_rect(board, item)).reduce(Rect::union)
+    items.iter().filter(|item| !matches!(item.kind, ItemKind::Group)).map(|item| rect(board, item)).reduce(Rect::union)
+}
+
+pub fn seen_rect(board: &Board, item: &Item) -> Rect {
+    match item.kind {
+        ItemKind::Sticky { .. } if item.placement.rotation == 0.0 => paper(Rect::of(&item.placement)),
+        _ => item_rect(board, item),
+    }
+}
+
+const NOTE_BOXES: [(f64, f64); 2] = [(199.0, 228.0), (350.0, 228.0)];
+const NOTE_EDGES: (f64, f64, f64) = (9.4, 9.0, 32.0);
+
+pub fn paper(note: Rect) -> Rect {
+    let shape = note.width / note.height;
+    let ours = NOTE_BOXES.iter().any(|(width, height)| (shape / (width / height) - 1.0).abs() <= 0.012);
+    if !ours {
+        return note;
+    }
+    let k = note.height / NOTE_BOXES[0].1;
+    let (side, above, below) = NOTE_EDGES;
+    Rect {
+        left: note.left + side * k,
+        top: note.top + above * k,
+        width: note.width - side * 2.0 * k,
+        height: note.height - (above + below) * k,
+    }
 }
 
 /// One decimal place, which is finer than anything a board shows.

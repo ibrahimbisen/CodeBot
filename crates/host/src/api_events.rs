@@ -26,7 +26,9 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::{IDENTIFIER_LIMIT, Inner};
+use crate::api_routes::agent_view::rank;
 use crate::api_routes::chat_more::color_rows;
+use crate::api_routes::live_voice;
 use crate::api_routes::markers::snapshot_for;
 use crate::api_routes::threads::{TASKS_CAPABILITY, tasks_wire};
 use crate::ports::ControlHolder;
@@ -147,6 +149,16 @@ impl EventClients {
         sent
     }
 
+    /// A socket of one session of a member whose client has `capability` is open.
+    pub(super) fn has_session(&self, member_id: &str, session_id: &str, capability: &str) -> bool {
+        self.lock().iter().any(|client| {
+            client.member_id == member_id
+                && client.session_id.as_deref() == Some(session_id)
+                && client.capabilities.contains(capability)
+                && client.sender.is_open()
+        })
+    }
+
     /// Closes every socket (`#stop`).
     pub(super) fn close_all(&self) {
         for client in self.lock().drain(..) {
@@ -197,6 +209,7 @@ fn optional_event_capability(kind: &str) -> Option<&'static str> {
         "host-turn-limits-changed" => "host-turn-limits-events-v1",
         "leftover-reminder" => "leftover-limits-v1",
         "library-folders-changed" => "library-folders-events-v1",
+        live_voice::EVENT => live_voice::CAPABILITY,
         "message-pins-changed" => "message-pins-v1",
         "routine-flows-changed" => "routine-flows-v1",
         "skills-changed" => "skills-events-v1",
@@ -356,6 +369,7 @@ impl Inner {
             let (Some(inner), Ok(runtime)) = (inner.upgrade(), tokio::runtime::Handle::try_current()) else { return };
             runtime.spawn(async move {
                 inner.refresh_browser_access().await;
+                inner.end_calls_without_access();
                 if inner.events.is_empty() {
                     return;
                 }
@@ -451,6 +465,7 @@ impl Inner {
                 push.disconnected(&session_id);
             }
             self.routes.client_browser().session_ended(&session_id);
+            self.routes.live_voice().session_ended(&session_id);
             self.browser.release_user_control_held_by(ControlHolder::Session(session_id));
         }
         if let Some(recipient) = removed.and_then(|client| client.direct_typing_recipient)
@@ -493,6 +508,26 @@ impl Inner {
                 }
             }
         });
+    }
+
+    /// A voice call ends when its person may not write to the agent any more.
+    fn end_calls_without_access(&self) {
+        let members = self.store.lock().list_members().unwrap_or_default();
+        self.routes.live_voice().access_changed(|member_id, agent_id| {
+            let member = members.iter().find(|member| member.id == member_id && !member.disabled);
+            member.is_none_or(|member| {
+                rank(&self.routes.agent_level(member, agent_id)) < rank("chat")
+                    || self.routes.event_member(member).is_some_and(|access| access.hidden(agent_id))
+            })
+        });
+    }
+
+    /// `#sendLiveVoice(memberId, event)`: the text and the end of a voice call, to the person who started it.
+    pub(super) fn send_live_voice(&self, event: &Value, member_id: Option<&str>) {
+        self.routes.live_voice().observe(event);
+        let Some(member_id) = member_id else { return };
+        let event = live_voice::wire_event(event);
+        self.events.send_each(|capabilities, member| (member == member_id).then(|| encode_for(&event, capabilities)).flatten());
     }
 
     /// `#broadcastAgentEvent(event, memberId)`: an event of the agent service to the clients that take it.

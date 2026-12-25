@@ -36,7 +36,7 @@ OBC="${OBC:-$HOME/OBC-Dev/release}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REPOSITORY="ibrahimbisen/CodeBot"
 REMOTE="codebot"
-VELM_DEFAULT_REF="5c8f72173f018799bfaf9cf62f72fef5ac2069b2"   # keep equal to build-velm-macos in release.yml
+VELM_DEFAULT_REF="15c338c24168d97aba82ec7fa0e8ef074d8681f6"
 SIGNING_IDENTITY="${CODEBOT_SIGNING_IDENTITY:-E8F7BB41EE6B60F8B9812E30831D9770344D7EFD}"
 TEAM_ID="PBF542K4U3"
 TAURI_CLI_VERSION="2.13.0"
@@ -441,9 +441,9 @@ else
 
   check "codesign --verify --deep --strict" codesign --verify --deep --strict --verbose=2 "$APP"
   details="$(codesign -dvv "$APP" 2>&1)"
-  echo "$details" | grep -q "Identifier=app.codebot.desktop" && ok "Identifier=app.codebot.desktop" || bad "bundle identifier"
-  echo "$details" | grep -q "TeamIdentifier=$TEAM_ID" && ok "TeamIdentifier=$TEAM_ID" || bad "team id"
-  echo "$details" | grep -q "Authority=Developer ID Application" && ok "Authority=Developer ID Application" || bad "authority"
+  grep -q "Identifier=app.codebot.desktop" <<<"$details" && ok "Identifier=app.codebot.desktop" || bad "bundle identifier"
+  grep -q "TeamIdentifier=$TEAM_ID" <<<"$details" && ok "TeamIdentifier=$TEAM_ID" || bad "team id"
+  grep -q "Authority=Developer ID Application" <<<"$details" && ok "Authority=Developer ID Application" || bad "authority"
   # The SHA-1 of the certificate that signed the app (read from the signed app, not from the Keychain).
   certdir="$WORK/cert"; rm -rf "$certdir"; mkdir -p "$certdir"
   (cd "$certdir" && codesign -d --extract-certificates=cert "$APP" >/dev/null 2>&1) || true
@@ -477,7 +477,7 @@ else
   # It must keep the Cua AI signature (its own entitlements and hardened runtime), as in the Electron build.
   # Read the details into a variable first: with pipefail, `codesign | grep -q` fails when grep stops early (SIGPIPE).
   cua_details="$(codesign -dvv "$cua" 2>&1 || true)"
-  if echo "$cua_details" | grep -q "TeamIdentifier=YCK386LBJ7" && codesign --verify --strict "$cua" >/dev/null 2>&1; then
+  if grep -q "TeamIdentifier=YCK386LBJ7" <<<"$cua_details" && codesign --verify --strict "$cua" >/dev/null 2>&1; then
     ok "Computer Use driver keeps the Cua signature"
   else
     bad "Computer Use driver was re-signed or is unsigned"
@@ -498,7 +498,7 @@ else
   contacts_text="$(/usr/libexec/PlistBuddy -c 'Print :NSContactsUsageDescription' "$plist" 2>/dev/null || true)"
   [ -n "$contacts_text" ] && ok "NSContactsUsageDescription is set" || bad "NSContactsUsageDescription is missing"
   entitlements_text="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null || true)"
-  echo "$entitlements_text" | grep -q "com.apple.security.personal-information.addressbook" \
+  grep -q "com.apple.security.personal-information.addressbook" <<<"$entitlements_text" \
     && ok "entitlement personal-information.addressbook is signed in" || bad "entitlement personal-information.addressbook is missing"
   v1="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
   v2="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
@@ -515,7 +515,7 @@ else
   voice_rt="$APP/Contents/Resources/voice/runtime"
   for lib in libsherpa-onnx-c-api.dylib libonnxruntime.dylib; do
     lib_details="$(codesign -dvv "$voice_rt/$lib" 2>&1 || true)"
-    if echo "$lib_details" | grep -q "TeamIdentifier=$TEAM_ID" && codesign --verify --strict "$voice_rt/$lib" >/dev/null 2>&1; then
+    if grep -q "TeamIdentifier=$TEAM_ID" <<<"$lib_details" && codesign --verify --strict "$voice_rt/$lib" >/dev/null 2>&1; then
       ok "voice library $lib signed by $TEAM_ID"
     else
       bad "voice library $lib is not signed by $TEAM_ID (the mic and spoken replies will fail)"

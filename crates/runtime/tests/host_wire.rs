@@ -15,7 +15,7 @@
 #![cfg(feature = "rpc")]
 
 use codebot_bridge::server::{Registry, ServerConfig, serve};
-use codebot_runtime::host_ports::remote::{CHECK_FINISH, CURRENT_SNAPSHOT, DEFERRED_TURN_PORTS, PUT_SNAPSHOT};
+use codebot_runtime::host_ports::remote::{APPEND_TEXT, CHECK_FINISH, CURRENT_SNAPSHOT, DEFERRED_TURN_PORTS, PUT_SNAPSHOT};
 use codebot_runtime::service::RuntimeService;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -104,6 +104,9 @@ impl FakeApp {
         if name == CURRENT_SNAPSHOT {
             let key = self.key(&text(0), &text(1));
             return Ok(self.snapshots.get(&key).cloned().unwrap_or(Value::Null));
+        }
+        if name == APPEND_TEXT {
+            return Ok(Value::Null);
         }
         self.seen.push((name.to_string(), args.clone()));
         // The first unused recorded call with this name and these arguments.

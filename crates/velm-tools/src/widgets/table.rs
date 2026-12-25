@@ -1,14 +1,21 @@
 //! Tables: a `vellum_table::Table` stored as a serde_json token (`crates/vellum-app/src/table.rs`).
 
 use serde_json::{Value, json};
-use vellum_table::{CellRef, Table};
+use vellum_table::{CellRef, Fit, Insets, Intrinsic, Measure, MeasureCache, Point, Sizing, Table};
 
 use crate::answer::{Failure, Outcome};
 use crate::args::{Obj, index_path};
+use crate::measure::{Cells, LEADING};
 
 pub const MAX_ROWS: usize = 500;
 pub const MAX_COLUMNS: usize = 50;
 const MAX_CELL: usize = 5000;
+
+const WORDS: f64 = 14.0;
+const PADDING: (f64, f64) = (16.0, 12.0);
+const ROW: f64 = 48.0;
+const COLUMN: (f64, f64) = (160.0, 320.0);
+const WIDEST: f64 = 2400.0;
 
 /// The fields a table item takes when it is made.
 pub const ADD_FIELDS: &[&str] = &["rows", "row_count", "column_count", "header_rows", "header_columns"];
@@ -117,11 +124,51 @@ pub fn build(spec: &Obj<'_>) -> Outcome<Table> {
     Ok(table)
 }
 
-/// A box that shows the table without squeezing it: about 160 wide per column and 40 high per row.
-pub fn natural_size(table: &Table) -> (f64, f64) {
-    let width = (table.column_count() as f64 * 160.0).clamp(240.0, 2400.0);
-    let height = (table.row_count() as f64 * 40.0 + 20.0).max(120.0);
-    (width, height)
+fn dressed(table: &Table) -> Table {
+    let mut out = table.clone();
+    let cell = &mut out.style_mut().cell;
+    cell.padding = Insets::symmetric(PADDING.1, PADDING.0);
+    cell.text.font_size = WORDS;
+    out
+}
+
+fn widest(table: &Table, col: usize, of: impl Fn(Intrinsic) -> f64) -> f64 {
+    let cells = (0..table.row_count()).map(|row| CellRef::new(row, col)).filter_map(|at| table.cell(at).map(|cell| (at, cell)));
+    cells
+        .filter(|(_, cell)| cell.span().cols == 1)
+        .map(|(at, cell)| of(Cells.intrinsic(cell.content(), &table.resolved_style(at).text)))
+        .fold(0.0, f64::max)
+        + PADDING.0 * 2.0
+}
+
+fn own_width(table: &Table) -> f64 {
+    let columns = (0..table.column_count()).map(|col| widest(table, col, |words| words.max_content).clamp(COLUMN.0, COLUMN.1));
+    columns.sum::<f64>().clamp(COLUMN.0 * 2.0, WIDEST).round()
+}
+
+fn keep_words_whole(table: &mut Table, width: f64) {
+    let columns: Vec<Sizing> = table.columns().iter().map(|column| column.sizing).collect();
+    let most = if columns.len() > 1 { width / 2.0 } else { width };
+    let needs: Vec<f64> = (0..columns.len()).map(|col| widest(table, col, |words| words.min_content).min(most)).collect();
+    let (mut held, mut wanted) = (0.0, 0.0);
+    for (sizing, need) in columns.iter().zip(&needs) {
+        if sizing.is_auto() { wanted += need.max(sizing.floor()) } else { held += sizing.floor() }
+    }
+    let part = if wanted > 0.0 { ((width - held) / wanted).clamp(0.0, 1.0) } else { 0.0 };
+    for (col, (sizing, need)) in columns.into_iter().zip(needs).enumerate() {
+        if let Sizing::Auto { min, max } = sizing {
+            let _ = table.set_column_sizing(col, Sizing::Auto { min: min.max(need * part), max });
+        }
+    }
+}
+
+pub fn natural_size(table: &Table, wide: Option<f64>) -> (f64, f64) {
+    let mut table = dressed(table);
+    let width = wide.unwrap_or_else(|| own_width(&table));
+    keep_words_whole(&mut table, width);
+    let laid = table.layout(&mut Cells, &mut MeasureCache::default(), Fit::Width(width), Point::ORIGIN);
+    let air = ROW - (WORDS * LEADING + PADDING.1 * 2.0);
+    (width, (laid.size.height + air * table.row_count() as f64).round())
 }
 
 /// The fields of an update's `table` object.

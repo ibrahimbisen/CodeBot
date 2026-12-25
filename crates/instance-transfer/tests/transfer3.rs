@@ -178,7 +178,7 @@ fn world(root: &Path, name: &str) -> World {
     let service = Arc::new(InstanceTransfer::new(InstanceTransferOptions {
         services,
         shared_root: shared.clone(),
-        upload_directory: None,
+        upload_directory: Some(folder.join("uploads")),
         app_version: "1.2.3".to_owned(),
     }));
     World { agents, shell, channels: InstanceTransferChannels::new(service.clone()), service, shared, folder }
@@ -887,7 +887,7 @@ async fn a_list_that_cannot_be_read_leaves_its_step_out() {
 
 // ---- the parts routes -----------------------------------------------------------------------------------------
 
-use codebot_instance_transfer::remote_chunks::{download_in_parts, sha256_hex, upload_in_parts};
+use codebot_instance_transfer::remote_chunks::{CHUNK_BYTES, download_in_parts, sha256_hex, upload_in_parts};
 
 #[derive(Default)]
 struct Parts {
@@ -1014,4 +1014,184 @@ async fn a_download_in_parts_checks_every_part_and_the_whole_file() {
     assert_eq!(answer.unwrap_err().message, text("error.import.transferPartInvalid"));
     assert!(!none.exists() && !root.path().join("bad.zip.part").exists());
     assert_eq!(bad.posts.lock().unwrap().last().unwrap(), "/v1/instance-transfer-chunks/export/done");
+}
+
+// ---- the host of the parts routes ------------------------------------------------------------------------------
+
+/// Another computer: each request of the app goes to the transfer of that computer, in the name of one admin there.
+struct Joined(Arc<InstanceTransfer>);
+
+const ADMIN: &str = "member-ann";
+
+#[async_trait]
+impl RemoteServers for Joined {
+    async fn supports_capability(&self, _: &str, _: &str) -> bool {
+        true
+    }
+    async fn request(&self, _: &str, path: &str, init: RemoteRequestInit) -> Result<Value, ServiceError> {
+        let body = init.body.unwrap_or_default();
+        let id = |name: &str| body[name].as_str().unwrap_or_default().to_owned();
+        let answer = match path {
+            "/v1/agents" => return self.0.services().agents().list_agents().await.map(Value::from),
+            "/v1/instance-transfer-chunks/upload/begin" => {
+                self.0.begin_upload(body["size"].as_u64().unwrap(), &id("sha256"), ADMIN).await
+            }
+            "/v1/instance-transfer-chunks/upload/finish" => self.0.finish_upload(&id("uploadId"), ADMIN).await,
+            "/v1/instance-transfer-chunks/export/begin" => self.0.begin_export(&body, ADMIN).await,
+            "/v1/instance-transfer-chunks/export/done" => {
+                self.0.finish_export(&id("exportId"), ADMIN);
+                Ok(Value::Null)
+            }
+            "/v1/instance-transfer-full-copy/apply" => {
+                let actor = json!({ "id": ADMIN, "name": "Ann" });
+                self.0.apply_for(&body, ADMIN, body["timezone"].as_str(), Some(actor)).await.map(|mut result| {
+                    let made = result["agents"].as_array().unwrap().iter();
+                    result["agents"] = made.map(|agent| json!({ "agentId": agent["id"], "name": agent["name"] })).collect();
+                    result
+                })
+            }
+            other => panic!("{other}"),
+        };
+        answer.map_err(|error| ServiceError::new(error.message))
+    }
+    async fn send_instance_transfer_part(
+        &self,
+        _: &str,
+        part: Value,
+        bytes: Vec<u8>,
+        _: Option<Box<dyn Fn(u64) + Send + Sync>>,
+    ) -> Result<(), ServiceError> {
+        let (id, digest) = (part["uploadId"].as_str().unwrap(), part["sha256"].as_str().unwrap());
+        let written = self.0.write_part(id, part["index"].as_u64().unwrap(), digest, bytes, ADMIN).await;
+        written.map(drop).map_err(|error| ServiceError::new(error.message))
+    }
+    async fn read_instance_transfer_part(&self, _: &str, id: &str, index: u32) -> Result<Vec<u8>, ServiceError> {
+        self.0.read_part(id, index.into(), ADMIN).await.map_err(|error| ServiceError::new(error.message))
+    }
+}
+
+/// Bytes that a zip cannot make smaller.
+fn noise(length: usize) -> Vec<u8> {
+    let mut state = 0x9e37_79b9_u32;
+    let next = || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state as u8
+    };
+    std::iter::repeat_with(next).take(length).collect()
+}
+
+/// An agent whose transfer file has two parts.
+fn seed_large(world: &World, name: &str) -> String {
+    let id = seed(world, name);
+    std::fs::write(world.folder.join("agents").join(name).join("film.mp4"), noise(CHUNK_BYTES as usize + 1)).unwrap();
+    id
+}
+
+fn uploads(world: &World) -> usize {
+    std::fs::read_dir(world.folder.join("uploads")).map_or(0, Iterator::count)
+}
+
+#[tokio::test]
+async fn an_agent_goes_to_another_computer_and_comes_back_in_parts() {
+    let root = tempfile::tempdir().unwrap();
+    let (here, there) = (world(root.path(), "here"), world(root.path(), "there"));
+    let id = seed_large(&here, "Ada");
+    here.service.services().install_servers(Arc::new(Joined(Arc::clone(&there.service))));
+    let copy = |from: &str, id: &str, to: &str| {
+        json!({ "serverId": to, "payload": { "fromServerId": from, "agentIds": [id] } })
+    };
+    let result = here.channels.call("instance-transfer:copy", copy("local", &id, "joined")).await.unwrap();
+    assert_eq!((&result["agents"][0]["name"], &result["skipped"]), (&json!("Ada"), &json!([])), "{result}");
+    let made = result["agents"][0]["id"].as_str().unwrap().to_owned();
+    let film = |world: &World, id: &str| std::fs::read(world.folder.join("agents").join(id).join("film.mp4")).unwrap();
+    assert!(film(&there, &made) == noise(CHUNK_BYTES as usize + 1));
+    assert_eq!(there.agents.list_memories(&made).await.unwrap()[0]["text"], "Likes tea.");
+    assert_eq!(there.agents.list_routines(&made).await.unwrap()[0]["name"], "Daily");
+
+    let back = here.channels.call("instance-transfer:copy", copy("joined", &made, "local")).await.unwrap();
+    let back = back["agents"][0]["id"].as_str().unwrap().to_owned();
+    assert!(film(&here, &back) == noise(CHUNK_BYTES as usize + 1));
+    assert_eq!((uploads(&here), uploads(&there)), (0, 0), "no file stays");
+}
+
+#[tokio::test]
+async fn an_upload_belongs_to_one_person_and_goes_on_where_it_stopped() {
+    let root = tempfile::tempdir().unwrap();
+    let world = world(root.path(), "a");
+    let id = seed_large(&world, "Ada");
+    let zip = root.path().join("transfer.zip");
+    export(&world, &[&id], &zip).await;
+    let zip = std::fs::read(zip).unwrap();
+    let (size, digest) = (zip.len() as u64, sha256_hex(&zip));
+    let parts: Vec<&[u8]> = zip.chunks(CHUNK_BYTES as usize).collect();
+    assert_eq!(parts.len(), 2);
+    let host = &world.service;
+    let send = async |upload: &str, index: usize, part: &[u8], owner: &str| {
+        host.write_part(upload, index as u64, &sha256_hex(part), part.to_vec(), owner).await.map_err(|error| error.message)
+    };
+    let (closed, invalid) = (text("error.import.transferPartsClosed"), text("error.import.transferPartInvalid"));
+    let refusal = |answer: Result<Value, codebot_app_catalog::error::ChannelError>| answer.unwrap_err().message;
+
+    assert_eq!(refusal(host.begin_upload(0, &digest, "ann").await), text("error.import.transferNotFile"));
+    assert_eq!(refusal(host.begin_upload(1 << 31, &digest, "ann").await), text("error.import.transferTooLarge"));
+    let begun = host.begin_upload(size, &digest, "ann").await.unwrap();
+    assert_eq!((&begun["chunkBytes"], &begun["received"]), (&json!(CHUNK_BYTES), &json!([])));
+    let upload = begun["uploadId"].as_str().unwrap().to_owned();
+    assert_eq!(send(&upload, 0, parts[0], "ben").await.unwrap_err(), closed, "the upload of another person");
+    assert_eq!(send(&upload, 1, parts[0], "ann").await.unwrap_err(), invalid, "not the size of the last part");
+    assert_eq!(send(&upload, 2, parts[1], "ann").await.unwrap_err(), invalid, "a part that the file does not have");
+    let damaged = host.write_part(&upload, 0, &digest, parts[0].to_vec(), "ann").await;
+    assert_eq!(damaged.unwrap_err().message, invalid, "another digest");
+    assert_eq!(send(&upload, 0, parts[0], "ann").await.unwrap(), CHUNK_BYTES);
+    assert_eq!(refusal(host.finish_upload(&upload, "ann").await), invalid, "a part is missing");
+
+    let again = host.begin_upload(size, &digest, "ann").await.unwrap();
+    assert_eq!(again, json!({ "uploadId": upload, "chunkBytes": CHUNK_BYTES, "received": [0] }));
+    assert_eq!(send(&upload, 1, parts[1], "ann").await.unwrap(), size);
+    let preview = host.finish_upload(&upload, "ann").await.unwrap();
+    assert_eq!(preview["agents"][0]["name"], "Ada");
+    assert_eq!(host.finish_upload(&upload, "ann").await.unwrap(), preview, "a computer that missed the answer");
+    assert_eq!(refusal(host.finish_upload(&upload, "ben").await), closed);
+    let whole = host.begin_upload(size, &digest, "ann").await.unwrap();
+    assert_eq!(whole, json!({ "uploadId": upload, "chunkBytes": CHUNK_BYTES, "received": [0, 1] }));
+    assert_eq!(uploads(&world), 1);
+    host.discard(preview["token"].as_str().unwrap(), "ann");
+    assert_eq!(uploads(&world), 0);
+    assert_eq!(refusal(host.finish_upload(&upload, "ann").await), closed);
+
+    let other = sha256_hex(b"other");
+    let begun = host.begin_upload(size, &other, "ann").await.unwrap();
+    let upload = begun["uploadId"].as_str().unwrap();
+    for (index, part) in parts.iter().enumerate() {
+        send(upload, index, part, "ann").await.unwrap();
+    }
+    assert_eq!(refusal(host.finish_upload(upload, "ann").await), invalid, "not the file of the digest");
+    assert_eq!(uploads(&world), 0);
+    let begun = host.begin_upload(size, &digest, "ann").await.unwrap();
+    host.begin_upload(size, &other, "ben").await.unwrap();
+    assert_eq!(uploads(&world), 2);
+    host.abort_upload(begun["uploadId"].as_str().unwrap(), "ben").await;
+    assert_eq!(uploads(&world), 2, "only its person ends an upload");
+    host.abort_upload(begun["uploadId"].as_str().unwrap(), "ann").await;
+    assert_eq!(uploads(&world), 1);
+}
+
+#[tokio::test]
+async fn a_file_that_goes_or_comes_as_a_whole_has_a_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let (here, there) = (world(root.path(), "here"), world(root.path(), "there"));
+    let id = seed(&here, "Ada");
+    let input = json!({ "agentIds": [id], "includeFiles": true, "includeSettings": false });
+    let zip = here.service.export_whole(&input, ADMIN).await.unwrap();
+    let preview = there.service.stage_whole(zip, ADMIN).await.unwrap();
+    assert_eq!(preview["agents"][0]["name"], "Ada");
+    assert_eq!((uploads(&here), uploads(&there)), (0, 1));
+    assert!(there.service.stage_whole(b"no zip".to_vec(), "ben").await.is_err());
+    assert_eq!(uploads(&there), 1, "a file that is no transfer goes away");
+    let film = std::fs::File::create(here.folder.join("agents/Ada/film.mp4")).unwrap();
+    film.set_len(100 * 1024 * 1024).unwrap();
+    let refused = here.service.export_whole(&input, ADMIN).await.unwrap_err();
+    assert_eq!(refused.message, text("error.import.transferRemoteTooLarge"));
 }

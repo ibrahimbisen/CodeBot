@@ -4,6 +4,9 @@
 //! console window of its own unless the start asks for none. Node's `windowsHide: true` asks libuv for
 //! `CREATE_NO_WINDOW` (plus a hidden first window for GUI programs); the Rust ports call [`hide_console`] where the
 //! TypeScript code passes `windowsHide: true`. Other systems: nothing changes.
+//!
+//! [`leave_out_own_variables`]: the programs of the agents, the dev servers and the terminal do not get the variables
+//! that CodeBot sets for itself.
 use std::process::Command;
 
 /// `CREATE_NO_WINDOW` (`winbase.h`): the console program runs without a console window.
@@ -15,6 +18,29 @@ pub fn hide_console(command: &mut Command) -> &mut Command {
     {
         use std::os::windows::process::CommandExt as _;
         command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+/// The variables that CodeBot sets in its own process: the data folder, the switches of a release and the mark of a
+/// restart.
+pub const OWN_VARIABLES: [&str; 8] = [
+    "CODEBOT_USER_DATA",
+    "CODEBOT_RELAUNCHED",
+    "CODEBOT_RUST_TEAM_WEBRTC",
+    "CODEBOT_TAURI_LIVE_PAGES",
+    "CODEBOT_TAURI_MIGRATE",
+    "CODEBOT_TAURI_PROTOCOLS",
+    "CODEBOT_VELM",
+    "SPIKE_MODE",
+];
+
+/// For a program that runs commands of an agent or of the user. With these variables, a development build of CodeBot or
+/// one of its tests that starts there would open the data of this app. Call it after the variables of the command are
+/// set.
+pub fn leave_out_own_variables(command: &mut Command) -> &mut Command {
+    for name in OWN_VARIABLES {
+        command.env_remove(name);
     }
     command
 }
@@ -32,5 +58,16 @@ mod tests {
         }
         let status = hide_console(&mut command).status().expect("start");
         assert!(status.success());
+    }
+
+    #[test]
+    fn a_program_does_not_get_the_variables_of_the_app() {
+        let mut command = Command::new("agent");
+        command.env_clear().envs(OWN_VARIABLES.map(|name| (name, "1"))).env("PATH", "/bin");
+        let left: Vec<_> = leave_out_own_variables(&mut command).get_envs().filter(|(_, value)| value.is_some()).collect();
+        assert_eq!(left, [("PATH".as_ref(), Some("/bin".as_ref()))]);
+        let mut inherits = Command::new("agent");
+        let removed = leave_out_own_variables(&mut inherits).get_envs().filter(|(_, value)| value.is_none()).count();
+        assert_eq!(removed, OWN_VARIABLES.len());
     }
 }

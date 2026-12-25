@@ -18,6 +18,7 @@ use codebot_host::api_routes::{RouteServices, ServiceFailure};
 use std::collections::HashSet;
 use codebot_host::ports::BoxFuture;
 use codebot_host::api_routes::push::{PushViewer, TeamLiveActivity, TeamPush};
+use codebot_team::store::MemberSummary;
 use codebot_agent_host::live_activity::{LiveActivityPorts, LiveActivityPush, LiveActivityShowsOf, LiveViewer};
 use codebot_agent_host::push_notifications::{DESKTOP_USE_MS, GuestChat, GuestDoor, Later, PushNotifications, PushPorts, Sent, Viewer};
 use codebot_agent_host::reply_notifications::content::Levels;
@@ -154,6 +155,10 @@ pub fn install(
     }));
     routes.set_host_sign_ins(Arc::new(HostSignIns(context.services.clone())));
     routes.set_provider_accounts(Arc::new(HostProviderAccounts(context.services.clone(), crate::channels::agent::host(context))));
+    routes.live_voice().set_app(Arc::new(LiveVoice(context.services.clone(), crate::channels::agent::host(context))));
+    routes.set_agent_import(Arc::new(super::member_calls::MemberImport(crate::channels::agent_import::shared(context))));
+    let transfer = crate::channels::instance_transfer::shared(context);
+    routes.set_instance_transfer(Arc::new(super::member_calls::MemberTransfer(transfer)));
     routes.sign_in_relay().set_replay(Arc::new(RelayReplay));
     let relay = Arc::clone(routes.sign_in_relay());
     context.on_shutdown(RELAY_TEARDOWN_ORDER, "The sign-in relay", move || async move { relay.close() });
@@ -771,8 +776,23 @@ impl TeamAppCalls for AppCalls {
     fn has(&self, channel: &str) -> bool {
         // The sharing channels are Team API only: they have no renderer channel.
         matches!(channel, "projects:get-sharing" | "projects:set-sharing" | "projects:list-share-chats" | "projects:leave")
+            || codebot_messaging_app::FOR_ANOTHER_COMPUTER.contains(&channel)
+            || codebot_connectors::FOR_ANOTHER_COMPUTER.contains(&channel)
             // The explorer's channels have no group module (`routes_remote`).
             || crate::channels::renderer_may_call(channel) || codebot_workspace::handlers::SCOPED_EXPLORER.contains(&channel)
+    }
+
+    fn call_for<'a>(
+        &'a self,
+        member: &'a MemberSummary,
+        channel: &'a str,
+        payload: Value,
+    ) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(super::member_calls::call(&self.context, member, channel, payload))
+    }
+
+    fn has_for_member(&self, channel: &str) -> bool {
+        super::member_calls::has(channel)
     }
 
     fn workspace_file<'a>(
@@ -2439,6 +2459,31 @@ impl codebot_host::api_routes::provider_accounts::TeamProviderAccounts for HostP
         let services = self.0.clone();
         let account_id = account_id.map(str::to_owned);
         Box::pin(async move { services.agents().set_live_voice_account(account_id.as_deref()).await.map(drop).map_err(account_failure) })
+    }
+}
+
+/// The voice calls of the agent service, for the members of this server.
+struct LiveVoice(AppServices, Arc<codebot_agent_host::host::AgentHost>);
+
+impl codebot_host::api_routes::live_voice::TeamLiveVoice for LiveVoice {
+    fn ready(&self) -> bool {
+        codebot_agent_host::live_voice::service(&self.1).is_some_and(|service| service.ready())
+    }
+
+    fn start(&self, input: Value, voice: Option<String>, owner: Value) -> BoxFuture<'static, Result<Value, String>> {
+        let services = self.0.clone();
+        Box::pin(async move {
+            services.agents().start_live_voice(input, voice.as_deref(), owner).await.map_err(|error| error.message)
+        })
+    }
+
+    fn stop(&self, call: String, member_id: String) -> BoxFuture<'static, ()> {
+        let services = self.0.clone();
+        Box::pin(async move {
+            if let Err(error) = services.agents().stop_live_voice(&call, Some(&member_id)).await {
+                tracing::warn!(error = %error.message, "A voice call from another computer could not be stopped");
+            }
+        })
     }
 }
 
