@@ -201,16 +201,27 @@ impl ViewWindows for Window {
     fn frame_size(&self, _: &str) -> Option<(u32, u32)> {
         Some((1600, 1000))
     }
-    fn display_state(&self, _: Value) {}
+    fn display_state(&self, state: Value) {
+        self.note(format!("tabs {} active {}", state["tabs"][0]["id"], state["activeTabId"]));
+    }
 }
 
 struct Setup {
-    _folders: [tempfile::TempDir; 2],
+    folders: [tempfile::TempDir; 2],
     _api: LoopbackTeamApi,
     host: Arc<Browser>,
     window: Arc<Window>,
     browser: Arc<JoinedBrowser>,
     server: String,
+}
+
+fn joined(folder: &std::path::Path) -> (RemoteServerManager, Arc<Window>, Arc<JoinedBrowser>) {
+    let mut config = ManagerConfig::new(folder.join("servers.json"), Arc::new(Cipher), AppServices::default());
+    config.app_version = Some("1.2.3".into());
+    let manager = RemoteServerManager::new(config);
+    let window = Arc::new(Window::default());
+    let browser = JoinedBrowser::new(manager.clone(), Arc::clone(&window) as Arc<dyn ViewWindows>);
+    (manager, window, browser)
 }
 
 async fn setup() -> Setup {
@@ -226,11 +237,7 @@ async fn setup() -> Setup {
     api.install_routes(|routes| routes.set_browser(port));
     let port = api.start().await.expect("start").expect("a port");
 
-    let mut config = ManagerConfig::new(folders[1].path().join("servers.json"), Arc::new(Cipher), AppServices::default());
-    config.app_version = Some("1.2.3".into());
-    let manager = RemoteServerManager::new(config);
-    let window = Arc::new(Window::default());
-    let browser = JoinedBrowser::new(manager.clone(), Arc::clone(&window) as Arc<dyn ViewWindows>);
+    let (manager, window, browser) = joined(folders[1].path());
     let identity = api.store().lock().identity().expect("an identity");
     manager.start_event_connections().await;
     let details = json!({
@@ -239,7 +246,7 @@ async fn setup() -> Setup {
     });
     manager.attach_local_server(&details).await.expect("the computer joins");
     manager.select(&identity.server_id).await.expect("the server opens");
-    Setup { _folders: folders, _api: api, host, window, browser, server: identity.server_id }
+    Setup { folders, _api: api, host, window, browser, server: identity.server_id }
 }
 
 impl Setup {
@@ -360,4 +367,24 @@ async fn a_live_view_that_the_host_ends_says_why() {
     setup.view().await;
     setup.frame();
     setup.window.wait("main t1 frame 1 800x500 [1, 2, 3]").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_live_view_after_a_start_of_the_app_waits_for_the_link() {
+    let setup = setup().await;
+    let (manager, window, browser) = joined(setup.folders[1].path());
+    manager.initialize().await.expect("the list of servers");
+    assert!(!browser.supports(&setup.server, "browser-view"), "nothing is known before the first request");
+    browser.start_view(&setup.server, "t1", WINDOW).await.expect("the view starts");
+    setup.host.wait("view t1 Some((1600, 1000)) copy=true").await;
+    setup.frame();
+    window.wait("main t1 frame 1 800x500 [1, 2, 3]").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_view_of_a_tab_that_is_gone_brings_the_tabs_of_now() {
+    let setup = setup().await;
+    let failure = setup.browser.start_view(&setup.server, "t9", WINDOW).await.expect_err("the host has no such tab");
+    assert_eq!(failure.message(), "Browser tab not found.");
+    setup.window.wait(r#"tabs "t1" active "t1""#).await;
 }

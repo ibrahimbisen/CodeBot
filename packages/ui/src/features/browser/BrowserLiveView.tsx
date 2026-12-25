@@ -8,7 +8,7 @@ import { AlertDialog, Button, ErrorReference, Globe2, Textarea, toast } from "@c
 import { writeClipboardText } from "@codebot/ui/clipboard";
 import { useText } from "@codebot/ui/text";
 import { errorReference } from "@codebot/user-errors";
-import { createEffect, createSignal, createStore, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createStore, onCleanup, Show } from "solid-js";
 
 const ALT = 1;
 const CONTROL = 2;
@@ -33,6 +33,8 @@ interface BrowserLiveViewProps {
   active: boolean;
   clipboard: boolean;
   site?: string | undefined;
+  /** The connection to the computer of the page; `null` while there is none. */
+  session?: number | null | undefined;
   onFrameSize?: (size: { width: number; height: number }) => void;
   onHistoryButton?: ((direction: "back" | "forward", release: boolean) => boolean) | undefined;
 }
@@ -68,6 +70,45 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
   let pendingFrame: Promise<void> | undefined;
   let queuedFrame: LiveViewFrame | undefined;
   let stream = 0;
+
+  // A view that failed or ended starts again by itself, each time after a longer pause, while the person looks at it.
+  const [attempt, setAttempt] = createSignal(0);
+  const session = createMemo<number | undefined>((previous) => props.session ?? previous);
+  const shownTabId = createMemo(() => props.tabId);
+  const active = createMemo(() => props.active);
+  let interruptedTabId: string | undefined;
+  let interruptions = 0;
+  let pictured = false;
+  let shownSession: number | undefined;
+  let restartTimer: number | undefined;
+  let pictureTimer: number | undefined;
+  const stopTimers = () => {
+    window.clearTimeout(restartTimer);
+    window.clearTimeout(pictureTimer);
+  };
+  onCleanup(stopTimers);
+  const interrupted = (tabId: string, message: string, reference: string | null) => {
+    stopTimers();
+    abandonStream();
+    setState(() => ({ live: false, message, reference }));
+    interruptedTabId = tabId;
+    const pause =
+      props.session === null
+        ? OFFLINE_PAUSE_MS
+        : RESTART_PAUSES_MS[Math.min(interruptions, RESTART_PAUSES_MS.length - 1)];
+    interruptions += 1;
+    restartTimer = window.setTimeout(() => setAttempt((count) => count + 1), pause);
+  };
+  const waitForPicture = (tabId: string) => {
+    const limit = PICTURE_WAIT_MS * Math.min(interruptions + 1, 4);
+    pictureTimer = window.setTimeout(() => {
+      if (!dialog()) interrupted(tabId, t("browser.liveView.noPicture"), null);
+    }, limit);
+  };
+  const tryAgain = () => {
+    interruptedTabId = undefined;
+    setAttempt((count) => count + 1);
+  };
 
   const abandonStream = () => {
     stream += 1;
@@ -138,10 +179,13 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
     }
     if (event.type === "stopped") {
       settleCopy(null);
-      abandonStream();
-      setState(() => ({ live: false, message: sourceText(event.reason), reference: null }));
+      interrupted(event.tabId, sourceText(event.reason), null);
       return;
     }
+    stopTimers();
+    pictured = true;
+    interruptedTabId = undefined;
+    interruptions = 0;
     if (!state.live) setState(() => ({ live: true, message: "", reference: null }));
     if (pendingFrame) {
       queuedFrame = event;
@@ -158,21 +202,40 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
   let pausedTabId: string | undefined;
 
   createEffect(
-    () => ({ tabId: props.tabId, open: props.active, visible: pageVisible() }),
-    ({ tabId, open, visible }) => {
-      if (!open) pausedTabId = undefined;
+    () => ({
+      tabId: shownTabId(),
+      open: active(),
+      visible: pageVisible(),
+      connection: session(),
+      attempt: attempt(),
+    }),
+    ({ tabId, open, visible, connection }) => {
+      if (!open) {
+        pausedTabId = undefined;
+        interruptedTabId = undefined;
+      }
       if (!open || !visible) return;
       abandonStream();
-      if (pausedTabId !== tabId || !state.live) setState(() => ({ live: false, message: null, reference: null }));
+      pictured = false;
+      if (connection !== shownSession) interruptedTabId = undefined;
+      shownSession = connection;
+      if (interruptedTabId !== tabId) {
+        interruptions = 0;
+        if (pausedTabId !== tabId || !state.live) setState(() => ({ live: false, message: null, reference: null }));
+      }
       pausedTabId = undefined;
-      void runtime.startLiveView(tabId).catch((error: unknown) =>
-        setState(() => ({
-          live: false,
-          message: errorMessage(error, t("browser.liveView.failed")),
-          reference: errorReference(error),
-        })),
+      let current = true;
+      void runtime.startLiveView(tabId).then(
+        () => {
+          if (current && !pictured) waitForPicture(tabId);
+        },
+        (error: unknown) => {
+          if (current) interrupted(tabId, errorMessage(error, t("browser.liveView.failed")), errorReference(error));
+        },
       );
       return () => {
+        current = false;
+        stopTimers();
         pausedTabId = document.hidden ? tabId : undefined;
         void runtime.stopLiveView().catch(() => undefined);
       };
@@ -437,6 +500,11 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
             {state.message ?? (dialog() ? t("browser.liveView.dialog.waiting") : t("browser.liveView.connecting"))}
           </span>
           <ErrorReference reference={state.reference} />
+          <Show when={state.message}>
+            <Button variant="secondary" size="sm" onClick={tryAgain}>
+              {t("common.tryAgain")}
+            </Button>
+          </Show>
         </div>
       </Show>
       <AlertDialog.Root
@@ -502,6 +570,9 @@ const CLIPBOARD_EVENTS = ["paste", "copy", "cut"] as const;
 const CLIPBOARD_UNSUPPORTED_TOAST = "browser-live-view-clipboard-unsupported";
 
 const COPY_WAIT_MS = 10_000;
+const RESTART_PAUSES_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
+const OFFLINE_PAUSE_MS = 60_000;
+const PICTURE_WAIT_MS = 15_000;
 
 type CopyAnswer = { text: string } | "tooLarge" | "late" | null;
 

@@ -16,6 +16,7 @@ use crate::screencast::Frame;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// `PAGE_COPY_SCRIPT` of `browser-cdp.ts`: resolves with the text of the person's next copy in the page.
@@ -114,6 +115,10 @@ pub(super) fn context_menu(found: &Value) -> Value {
 const DEFAULT_BOX: (u32, u32) = (1_280, 800);
 const MAX_BOX: (u32, u32) = (2_560, 1_600);
 
+/// How long a view waits for its first frame, and how often the screencast starts again for it.
+const FRAME_WAIT: Duration = Duration::from_secs(1);
+const FRAME_TRIES: u32 = 3;
+
 /// What a remote view gets.
 #[derive(Clone)]
 pub enum RemoteViewEvent {
@@ -148,6 +153,8 @@ struct Watch {
     host_tab_id: String,
     tx: mpsc::UnboundedSender<RemoteViewEvent>,
     cursor: bool,
+    /// The view got a frame.
+    drawn: bool,
 }
 
 /// The page sizes that remote views of one tab asked for (TS `ViewerViewports`): the newest one applies; the page
@@ -188,10 +195,16 @@ impl RemoteViews {
 
     /// A pane frame of the host: to every view of its tab.
     pub(crate) fn frame(&self, f: &PaneFrame) {
-        let s = lock(&self.state);
-        for watch in s.views.values().filter(|w| w.host_tab_id == f.tab_id) {
+        let mut s = lock(&self.state);
+        for watch in s.views.values_mut().filter(|w| w.host_tab_id == f.tab_id) {
+            watch.drawn = true;
             let _ = watch.tx.send(RemoteViewEvent::Frame(f.frame.clone()));
         }
+    }
+
+    /// The view is open and got no frame yet.
+    fn waits_for_frame(&self, view_id: u64) -> bool {
+        lock(&self.state).views.get(&view_id).is_some_and(|watch| !watch.drawn)
     }
 
     /// `cursor` of the host: to the views of the tab that asked for the cursor.
@@ -280,14 +293,14 @@ impl BrowserApp {
             return Err(AppError::text("error.backend.browserTabNotFound", &[]));
         }
         self.wake(tab_id).await;
-        let Some(host_id) = self.page_of(tab_id).await else { return Err(AppError::new("This tab is not shown by the Rust browser.")) };
-        self.require_no_shown_secret(tab_id, "Browser view")?;
+        let Some(host_id) = self.page_of(tab_id).await else { return Err(AppError::text("error.backend.browserViewFailed", &[])) };
+        self.require_no_shown_secret(tab_id, "Browser view").map_err(|_| AppError::text("error.backend.browserViewHidden", &[]))?;
         let (tx, events) = mpsc::unbounded_channel();
         let id = {
             let mut s = lock(&self.remote.state);
             s.next += 1;
             let id = s.next;
-            let watch = Watch { tab_id: tab_id.to_string(), host_tab_id: host_id.clone(), tx, cursor: options.cursor };
+            let watch = Watch { tab_id: tab_id.to_string(), host_tab_id: host_id.clone(), tx, cursor: options.cursor, drawn: false };
             s.views.insert(id, watch);
             id
         };
@@ -312,13 +325,29 @@ impl BrowserApp {
         });
         match self.host_call("screencastStart", params).await {
             Ok(_) => {}
-            Err(error) if already_running(&error) => {}
+            Err(error) if already_running(&error) => {
+                let _ = self.host_call("screencastRefresh", json!({"tabId": host_id})).await;
+            }
             Err(error) => {
                 self.stop_remote_view(id).await;
                 return Err(error);
             }
         }
+        self.watch_first_frame(id, host_id);
         Ok(RemoteView { id, events })
+    }
+
+    /// A view without a frame after a while gets the screencast started again (as the pane does): a page that does not
+    /// change sends only the first frame, and that one can be lost.
+    fn watch_first_frame(&self, view_id: u64, host_tab_id: String) {
+        let me = self.me.clone();
+        self.rt.spawn(async move {
+            for _ in 0..FRAME_TRIES {
+                tokio::time::sleep(FRAME_WAIT).await;
+                let Some(app) = me.upgrade().filter(|app| app.remote.waits_for_frame(view_id)) else { return };
+                let _ = app.host_call("screencastRefresh", json!({"tabId": host_tab_id})).await;
+            }
+        });
     }
 
     /// The page of the tab gets the view's size (the first view keeps the size the page had).

@@ -3,8 +3,9 @@ import BrowserLocalSignInDialog from "@codebot/ui/features/browser/BrowserLocalS
 import type { BrowserPageMenu } from "@codebot/ui/features/browser/browser-page-cover";
 import { useText } from "@codebot/ui/text";
 import { createMemo, onCleanup, Show } from "solid-js";
+import { browserLiveSession, browserLiveTabId } from "../browser/browser-live-tab";
 import { browserSessionHistory, canReopenBrowserTab } from "../browser/browser-tab-session";
-import { serverSupportsCapability } from "../servers/server-capabilities";
+import { remoteUpdateServer, serverLacksCapability, serverSupportsCapability } from "../servers/server-capabilities";
 import { BrowserDockAdapter } from "./BrowserDockAdapter";
 import { createBrowserFullViewControls } from "./browser-full-view-controls";
 import { browserTeachFile, browserTeachSteps } from "./browser-teach-message";
@@ -77,11 +78,17 @@ export default function BrowserFullViewAdapter(adapter: { pane?: BrowserPaneMode
   if (adapter.pane) onCleanup(() => releaseBrowserPaneSurface(paneSurface));
   else onCleanup(localSignIn.cancel);
   const full = () => adapter.pane === undefined;
-  // A tab whose page lives in the Rust browser (CODEBOT_RUST_BROWSER_PAGES) is shown in the live view, not the native view.
-  const hostedTabId = () => {
-    const tab = activeBrowserTab();
-    return props.server?.kind === "local" && tab?.hosted === true ? tab.id : null;
-  };
+  const liveTabId = () => browserLiveTabId(props.server, activeBrowserTab());
+  const liveViewRefusal = createMemo(() => {
+    const server = props.server;
+    if (!server || !serverLacksCapability(server, "browser-view")) return undefined;
+    const openUpdates = remoteUpdateServer(server) ? props.onOpenServerUpdates : undefined;
+    if (!openUpdates) return { text: t("browser.liveView.askForUpdate", { name: server.name }) };
+    return {
+      text: t("browser.liveView.updateServer", { name: server.name }),
+      action: { label: t("server.update.hostAction"), onClick: openUpdates },
+    };
+  });
 
   return (
     <BrowserFullView
@@ -111,13 +118,14 @@ export default function BrowserFullViewAdapter(adapter: { pane?: BrowserPaneMode
       canEnterPip={browserCanDetach()}
       canOpenWindow={browserCanDetach()}
       onSurface={full() ? setBrowserSurfaceElement : setPaneSurface}
-      liveViewTabId={
-        props.server?.kind === "remote" && serverSupportsCapability(props.server, "browser-view")
-          ? (activeBrowserTab()?.id ?? null)
-          : hostedTabId()
-      }
+      liveViewTabId={liveTabId()}
       liveViewRuntime={props.browserRuntime ?? conversationPort().browser}
-      liveViewClipboard={hostedTabId() !== null || serverSupportsCapability(props.server, "browser-view-clipboard")}
+      liveViewClipboard={
+        (props.server?.kind === "local" && liveTabId() !== null) ||
+        serverSupportsCapability(props.server, "browser-view-clipboard")
+      }
+      liveViewSession={browserLiveSession(props.server)}
+      liveViewRefusal={liveViewRefusal()}
       onBack={() => setActiveRightPanel("browser")}
       onOpenFullView={full() ? undefined : () => setActiveRightPanel("browser-expanded")}
       onEnterPip={props.runtime ? () => undefined : showBrowserPip}
