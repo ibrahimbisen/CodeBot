@@ -14,6 +14,7 @@ const NOT_FOR_THE_APP: [&str; 8] = [
     "PYTHONPATH",
     "QT_PLUGIN_PATH",
 ];
+const FIRST_DATA_FOLDER: &str = "/usr/share";
 const WEB_PROGRAM: &str = "usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess.program";
 
 pub type Change = (String, Option<String>);
@@ -43,7 +44,10 @@ impl AppImage {
         if !value.split(':').any(|entry| self.has(entry)) {
             return Some(value.to_owned());
         }
-        let left: Vec<&str> = value.split(':').filter(|entry| !entry.is_empty() && !self.has(entry)).collect();
+        let mut left: Vec<&str> = value.split(':').filter(|entry| !entry.is_empty() && !self.has(entry)).collect();
+        if name == "XDG_DATA_DIRS" && left.first() == Some(&FIRST_DATA_FOLDER) {
+            left.remove(0);
+        }
         (!left.is_empty()).then(|| left.join(":"))
     }
 
