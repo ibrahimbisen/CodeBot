@@ -49,7 +49,6 @@ export const messages = defineMessages("agent", {
   "agent.background.command": "Command",
   "agent.background.task": "Task",
   "agent.background.result": "Result",
-  "agent.background.lastMessage": "Last message",
   "agent.background.output": "Output",
   "agent.background.noOutput": "No output was saved for this process.",
   "agent.background.kept": "Finished processes are kept until CodeBot restarts.",

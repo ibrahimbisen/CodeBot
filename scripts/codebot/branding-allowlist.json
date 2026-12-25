@@ -6,6 +6,101 @@
       "path": "scripts/bench-compare.ts",
       "contains": "\".openbot-build\"",
       "reason": "The RAM and CPU baseline is an upstream build tree, which keeps its build output in this folder."
+    },
+    {
+      "path": "changelog.d/rename-codebot-icon.md",
+      "contains": "OpenBot-Code-",
+      "reason": "The release note tells the old file name."
+    },
+    {
+      "path": "crates/agent-host/src/claude_settings.rs",
+      "contains": "\"openbotcode-backup\"",
+      "reason": "Users have backup files with this name."
+    },
+    {
+      "path": "packages/i18n/src/messages/en/claudeCode.ts",
+      "contains": ".openbotcode-backup",
+      "reason": "Users have backup files with this name."
+    },
+    {
+      "path": "crates/migrate/src/electron_lock.rs",
+      "contains": "\"openbot code\"",
+      "reason": "The process names of the old Electron app."
+    },
+    {
+      "path": "crates/tauri-shell/src/update/tests.rs",
+      "contains": "OpenBot-Code-0.80.55",
+      "reason": "Releases before 2026-12-15 have files with this name, and the updater must still take them."
+    },
+    {
+      "path": "crates/tauri-shell/src/ws_groups/computer_use/app_bundle.rs",
+      "contains": "penbot code.",
+      "reason": "The test reads the icon of an app with the old name."
+    },
+    {
+      "path": "crates/tauri-shell/src/ws_groups/computer_use/app_bundle.rs",
+      "contains": "OpenBot Code.ICNS",
+      "reason": "The test reads the icon of an app with the old name."
+    },
+    {
+      "path": "docs/architecture/remote-desktop-locked-access.md",
+      "contains": "OpenBotCodeRemoteDesktop",
+      "reason": "An installed name. A change breaks existing installs."
+    },
+    {
+      "path": "src/main/remote-desktop-locked-access-scripts.ts",
+      "contains": "OpenBotCodeRemoteDesktop",
+      "reason": "An installed name. A change breaks existing installs."
+    },
+    {
+      "path": "docs/architecture/remote-desktop-locked-access.md",
+      "contains": "app.openbotcode.remote-desktop.loginwindow",
+      "reason": "An installed name. A change breaks existing installs."
+    },
+    {
+      "path": "src/main/remote-desktop-locked-access-scripts.ts",
+      "contains": "app.openbotcode.remote-desktop.loginwindow",
+      "reason": "An installed name. A change breaks existing installs."
+    },
+    {
+      "path": "resources/remote-desktop-service/windows/RemoteDesktopService.cs",
+      "contains": "namespace OpenBotCode.RemoteDesktop",
+      "reason": "An installed name. A change breaks existing installs."
+    },
+    {
+      "path": "resources/remote-desktop-service/windows/RemoteDesktopService.cs",
+      "contains": "\"OpenBotCodeRemoteDesktop\"",
+      "reason": "An installed name. A change breaks existing installs."
+    },
+    {
+      "path": "scripts/hosting/codebot-hosted-update",
+      "contains": "\"OpenBot-Code-$version-",
+      "reason": "Releases before 2026-12-15 have files with this name, and the updater must still take them."
+    },
+    {
+      "path": "scripts/install-server.sh",
+      "contains": "\"OpenBot-Code-$version-",
+      "reason": "Releases before 2026-12-15 have files with this name, and the updater must still take them."
+    },
+    {
+      "path": "scripts/release-upgrade-e2e.ts",
+      "contains": "OpenBot-Code-${suffix}",
+      "reason": "Releases before 2026-12-15 have files with this name, and the updater must still take them."
+    },
+    {
+      "path": "scripts/release/mac-local.sh",
+      "contains": ".tauri/openbot-code-updater.key",
+      "reason": "The updater key file has this name on the build Mac."
+    },
+    {
+      "path": "scripts/remote-desktop-locked-access-e2e.ts",
+      "contains": "app.openbotcode.remote-desktop.loginwindow",
+      "reason": "An installed name. A change breaks existing installs."
+    },
+    {
+      "path": "scripts/release-upgrade-e2e.ts",
+      "contains": "\"OpenBot-Code-\" before.",
+      "reason": "Releases before 2026-12-15 have files with this name."
     }
   ]
 }

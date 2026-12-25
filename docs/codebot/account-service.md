@@ -208,7 +208,7 @@ You need [Bun](https://bun.sh) on the server and a checkout of the CodeBot relea
 
 Signal relays the WebRTC set-up and gives each peer short TURN credentials. coturn relays the media when a
 direct connection is not possible. Both run from `remote/compose.yaml`. The full guide is
-[remote/README.md](../../remote/README.md); these are the steps for this set-up.
+[remote/README.md](https://github.com/ibrahimbisen/CodeBot-Servers/blob/main/remote/README.md); these are the steps for this set-up.
 
 1. DNS: `signal.example.com` and `turn.example.com` point to the server. Open TCP 443, TCP and UDP 3478, TCP 5349
    and UDP 16384-65535 (the relay range).

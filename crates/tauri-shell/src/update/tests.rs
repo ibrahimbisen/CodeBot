@@ -647,7 +647,7 @@ async fn other_sessions_and_bad_locations_refuse_the_install() {
         install_location_problem("linux", None, Some(&dir.path().join("gone.AppImage"))),
         Some(LocationProblem::AppImageMissing)
     );
-    let image = dir.path().join("OpenBot.AppImage");
+    let image = dir.path().join("CodeBot.AppImage");
     std::fs::write(&image, "").unwrap();
     assert_eq!(install_location_problem("linux", None, Some(&image)), None);
     assert_eq!(install_location_problem("win32", None, Some(&dir.path().join("gone"))), None);
@@ -1051,7 +1051,7 @@ fn the_updater_is_on_in_a_packaged_app_with_a_key() {
 
 #[test]
 fn a_nix_store_install_is_updated_by_nix() {
-    assert_eq!(unsupported_message(Path::new("/nix/store/abc-openbot/bin/openbot")), text::MANAGED_BY_NIX);
+    assert_eq!(unsupported_message(Path::new("/nix/store/abc-codebot/bin/codebot")), text::MANAGED_BY_NIX);
     assert_eq!(unsupported_message(Path::new("/Applications/OpenBot Code.app")), text::UNSUPPORTED);
 }
 

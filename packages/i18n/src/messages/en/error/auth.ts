@@ -23,8 +23,6 @@ export const messages = defineMessages("error.auth", {
   "error.auth.accountChangedDuringRegister": "The signed-in account changed while this server was being registered.",
   "error.auth.hostCredentialUnavailable": "The remote host credential is unavailable. Register the host again.",
   "error.auth.serviceError": "The account service returned an error.",
-  "error.auth.remoteAccessDenied":
-    "You do not have access to this on the server. If the owner removed you, ask the owner for a new invitation.",
   "error.auth.serviceUnreachable":
     "CodeBot could not reach the account service. Check your connection, then try again.",
   "error.auth.serviceTimeout": "The account service did not answer in time. Try again.",

@@ -7,7 +7,6 @@ export const messages = defineMessages("error.chat", {
   "error.chat.unknownPerson": "One of these people is not a member of this server.",
   "error.chat.peopleManage": "Only the owner or an admin of this server can add people to a chat that has only agents.",
   "error.chat.peopleLimit": "A group chat can have at most {limit} people.",
-  "error.chat.positionInvalid": "The start point of a person in this chat is not valid.",
   "error.chat.notInChat": "You are not in this chat.",
   "error.chat.peopleEmpty": "A group chat needs at least one person.",
   "error.chat.inviteEmail": "Enter a complete email address.",
@@ -55,5 +54,4 @@ export const messages = defineMessages("error.chat", {
     "The agents answered many messages here today. Until tomorrow, they answer only when you write @ and a name.",
   "error.chat.agentsBusy":
     "An agent works in this chat. Wait until it stops, or show the earlier messages to the new people.",
-  "error.chat.offline": "This computer is offline. Try again when it is back.",
 });
