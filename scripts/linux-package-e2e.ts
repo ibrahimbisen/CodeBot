@@ -1,9 +1,20 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Checks } from "./account-e2e-support";
-import { endApp, SHELL, say, sleep, startOwner, until } from "./chat-e2e-support";
+import { SHELL, say, sleep, startOwner, until } from "./chat-e2e-support";
 import { waitForTurn } from "./server-connection-e2e/world";
 
 function appFolder(): string {
@@ -12,6 +23,7 @@ function appFolder(): string {
 }
 
 const APP_FOLDER = appFolder();
+const UPDATE_FROM = process.env.CODEBOT_E2E_UPDATE_FROM ?? "";
 const OWN_VALUES = {
   LD_LIBRARY_PATH: "/opt/own/lib",
   PYTHONPATH: "/opt/own/python",
@@ -56,6 +68,8 @@ const runDir = await mkdtemp(join(process.env.CODEBOT_E2E_RUN_ROOT ?? tmpdir(), 
 const root = join(runDir, "owner");
 const launches = join(root, "launches");
 const probe = join(root, "probe.sh");
+const agentFile = join(root, "agent.txt");
+const program = UPDATE_FROM ? join(runDir, "CodeBot.AppImage") : SHELL;
 
 const variables = (file: string): Map<string, string> =>
   new Map(
@@ -83,45 +97,66 @@ function checkProgram(name: string, file: string): void {
     );
 }
 
+function processes(program: string): string[] {
+  return readdirSync("/proc").filter((pid) => {
+    try {
+      const ofThisTest = readFileSync(`/proc/${pid}/environ`, "utf8").includes(`CODEBOT_USER_DATA=${root}/`);
+      return ofThisTest && readlinkSync(`/proc/${pid}/exe`).endsWith(program);
+    } catch {
+      return false;
+    }
+  });
+}
+
 await waitForTurn(1);
-const app = await startOwner(root, "http://127.0.0.1:9", SHELL, OWN_VALUES);
+if (UPDATE_FROM) copyFileSync(UPDATE_FROM, program);
+const app = await startOwner(root, "http://127.0.0.1:9", program, OWN_VALUES);
 mkdirSync(launches, { recursive: true });
 writeFileSync(probe, PROBE);
 chmodSync(probe, 0o755);
-const launcher = join(root, "bin", "claude");
-const agentFile = join(root, "agent.txt");
-const watch = `env > "${launches}/$$.txt"
-case " $* " in *" stream-json "*) [ -f "${agentFile}" ] || "${probe}" "${agentFile}" ;; esac
+for (const name of ["claude", "codex", "kimi"]) {
+  const launcher = join(root, "bin", name);
+  const watch = `env > "${launches}/${name}-$$.txt"
+case " $* " in
+  *" --no-session-persistence "*) ;;
+  *" stream-json "*) [ -f "${agentFile}" ] || "${probe}" "${agentFile}" ;;
+esac
 `;
-writeFileSync(launcher, readFileSync(launcher, "utf8").replace("#!/bin/sh\n", `#!/bin/sh\n${watch}`));
+  writeFileSync(launcher, readFileSync(launcher, "utf8").replace("#!/bin/sh\n", `#!/bin/sh\n${watch}`));
+}
 
-let passed = false;
-try {
+const call = <R>(source: string, arg: unknown = null) => app.steps.run<R>(source, arg, 90_000);
+
+async function windowOpens(when: string): Promise<void> {
   const opened = (await app.steps.waitForHello(180_000)) !== null;
-  checks.add("the window of the app opens", opened);
-  if (!opened) throw new Error(`No window. See ${app.log}.`);
-  const call = <R>(source: string, arg: unknown = null) => app.steps.run<R>(source, arg, 90_000);
+  checks.add(`the window of the app opens${when}`, opened);
+  if (!opened) throw new Error(`No window${when}. See ${app.log}.`);
+}
 
-  await checks.scenario("a terminal", async () => {
+async function checkApp(when: string): Promise<void> {
+  await checks.scenario(`a terminal${when}`, async () => {
     const file = join(root, "terminal.txt");
+    rmSync(file, { force: true });
     await call(
       `async (line) => {
         const { id } = await window.codebot.terminal.open({ cwd: null, cols: 100, rows: 30 });
         await window.codebot.terminal.write({ id, data: line });
         return true;
       }`,
-      `"${probe}" "${file}"\n`,
+      `"${probe}" "${file}"; exit\n`,
     );
     await until("the terminal has run the programs", async () => existsSync(file), Boolean);
-    checkProgram("a terminal", file);
+    checkProgram(`a terminal${when}`, file);
   });
 
-  await checks.scenario("an agent", async () => {
+  await checks.scenario(`an agent${when}`, async () => {
+    rmSync(agentFile, { force: true });
     await call(
-      `async () => window.codebot.agent.createAgent({ name: "Programs", description: "E2E", avatarSeed: "e2e-programs", avatarHue: null, initialMessage: "first message", provider: "claude", model: "claude-haiku-5-5" })`,
+      `async (name) => window.codebot.agent.createAgent({ name, description: "E2E", avatarSeed: name, avatarHue: null, initialMessage: "first message", provider: "claude", model: "claude-haiku-5-5" })`,
+      `Programs${when}`,
     );
     await until("the agent has run the programs", async () => existsSync(agentFile), Boolean);
-    checkProgram("an agent", agentFile);
+    checkProgram(`an agent${when}`, agentFile);
   });
 
   for (const { name, kind, type } of MEDIA) {
@@ -129,24 +164,46 @@ try {
     const found = await call<{ time: number; length: number; width: number; ms: number }>(PLAY, { kind, type, bytes });
     say(`${name}: ${JSON.stringify(found)}`);
     const plays = found.time > 0.2 && found.length > 0.9 && (kind === "audio" || found.width === 32);
-    checks.add(`the app plays ${name}`, plays, found);
+    checks.add(`the app plays ${name}${when}`, plays, found);
   }
+}
 
-  const reached = readdirSync(launches).flatMap((name) =>
+async function restart(): Promise<void> {
+  if (UPDATE_FROM) {
+    rmSync(program);
+    copyFileSync(SHELL, program);
+  }
+  app.steps.hello = null;
+  await call(`async () => (await window.codebot.update.restartWhenIdle("relaunch")).phase`);
+  await windowOpens(" after a restart");
+  if (UPDATE_FROM) for (const name of readdirSync(launches)) rmSync(join(launches, name));
+}
+
+let passed = false;
+try {
+  await windowOpens("");
+  if (!UPDATE_FROM) await checkApp("");
+  await restart();
+  await checkApp(" after a restart");
+
+  const names = readdirSync(launches);
+  const reached = names.flatMap((name) =>
     [...variables(join(launches, name))].filter(
       ([key, value]) => NOT_FOR_ANY_PROGRAM.includes(key) && inAppImage(value),
     ),
   );
+  say(`started programs: ${names.join(", ")}`);
   checks.add("no started program gets the libraries and the Python of the AppImage", reached.length === 0, reached);
   passed = await checks.writeReport("linux-package");
 } catch (error) {
   say(`ERROR ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
 } finally {
   await app.steps.stop().catch(() => undefined);
-  const ended = new Promise((done) => app.child.once("exit", done));
-  endApp(app.child);
-  await Promise.race([ended, sleep(15_000)]);
-  endApp(app.child, true);
+  const shells = () => processes("/codebot-tauri-shell");
+  spawnSync("kill", ["-TERM", ...shells()]);
+  const end = Date.now() + 15_000;
+  while (shells().length > 0 && Date.now() < end) await sleep(500);
+  spawnSync("kill", ["-KILL", ...processes("")]);
 }
 for (const check of checks.list) if (!check.passed) say(`FAILED ${check.name}: ${JSON.stringify(check.detail)}`);
 say(`RESULT: ${passed ? "PASS" : "FAIL"}`);

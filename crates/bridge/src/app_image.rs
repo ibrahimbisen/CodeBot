@@ -14,7 +14,8 @@ const NOT_FOR_THE_APP: [&str; 8] = [
     "PYTHONPATH",
     "QT_PLUGIN_PATH",
 ];
-const FIRST_DATA_FOLDER: &str = "/usr/share";
+const DATA_FOLDER_OF_THE_START_PROGRAM: &str = "/usr/share";
+const MOUNTED_APP_IMAGE: &str = ".mount_";
 const WEB_PROGRAM: &str = "usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess.program";
 
 pub type Change = (String, Option<String>);
@@ -34,7 +35,7 @@ impl AppImage {
 
     fn has(&self, entry: &str) -> bool {
         let entry = Path::new(entry);
-        entry.starts_with(&self.folder) || entry.starts_with(&self.real_folder)
+        entry.starts_with(&self.folder) || entry.starts_with(&self.real_folder) || in_a_mounted_app_image(entry)
     }
 
     fn value_without(&self, name: &str, value: &str) -> Option<String> {
@@ -44,9 +45,15 @@ impl AppImage {
         if !value.split(':').any(|entry| self.has(entry)) {
             return Some(value.to_owned());
         }
-        let mut left: Vec<&str> = value.split(':').filter(|entry| !entry.is_empty() && !self.has(entry)).collect();
-        if name == "XDG_DATA_DIRS" && left.first() == Some(&FIRST_DATA_FOLDER) {
-            left.remove(0);
+        let mut follows_own = false;
+        let mut left = Vec::new();
+        for entry in value.split(':') {
+            let own = self.has(entry);
+            let added = follows_own && name == "XDG_DATA_DIRS" && entry == DATA_FOLDER_OF_THE_START_PROGRAM;
+            if !own && !added && !entry.is_empty() {
+                left.push(entry);
+            }
+            follows_own = own;
         }
         (!left.is_empty()).then(|| left.join(":"))
     }
@@ -60,6 +67,10 @@ impl AppImage {
             })
             .collect()
     }
+}
+
+fn in_a_mounted_app_image(path: &Path) -> bool {
+    path.components().any(|part| part.as_os_str().to_string_lossy().starts_with(MOUNTED_APP_IMAGE))
 }
 
 pub fn changes_for_the_app() -> Vec<Change> {
