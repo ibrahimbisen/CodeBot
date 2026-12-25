@@ -6,11 +6,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use async_trait::async_trait;
 use codebot_app_services::{AppServices, CentralAuth, ServiceError};
 use codebot_host::app::open_team_store;
-use codebot_host::ports::{IdleRemoteScreen, LocalTeamApi, LockedScreenAccess, MemberStores, NoBrowser, NoRuntimeLockedAccess};
+use codebot_host::ports::{
+    BoxFuture, HostResult, IdleRemoteScreen, LocalTeamApi, LockedScreenAccess, MemberStores, NoBrowser, NoRuntimeLockedAccess, TeamApi,
+};
 use codebot_host::rpc;
 use codebot_host::service::{HostConfig, HostOptions, HostPorts, HostService, StatusListener, central_user};
 use codebot_team::auth::TeamRole;
-use codebot_team::store::SharedTeamStore;
+use codebot_team::store::{MemberSummary, SharedTeamStore};
 use serde_json::{Map, Value, json};
 
 const SELF_HOSTED_API_URL: &str = "https://api.example.test/";
@@ -167,12 +169,38 @@ impl MemberStores for People {
     }
 }
 
+/// The Team API without a server. It counts how often the people of the host hear about each other.
+#[derive(Default)]
+struct Api(LocalTeamApi, std::sync::atomic::AtomicUsize);
+
+impl TeamApi for Api {
+    fn start(&self) -> BoxFuture<'_, HostResult<Option<u16>>> {
+        self.0.start()
+    }
+    fn stop(&self) -> BoxFuture<'_, HostResult<()>> {
+        self.0.stop()
+    }
+    fn port(&self) -> Option<u16> {
+        self.0.port()
+    }
+    fn presence(&self, server_id: Option<&str>, members: &[MemberSummary], now_iso: String) -> Value {
+        self.0.presence(server_id, members, now_iso)
+    }
+    fn set_local_typing(&self, agent_id: Option<String>, typing: bool) -> bool {
+        self.0.set_local_typing(agent_id, typing)
+    }
+    fn refresh_presence(&self) {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     account: Arc<Account>,
     service: Arc<HostService>,
     statuses: Arc<Mutex<Vec<Value>>>,
     people: Arc<People>,
+    api: Arc<Api>,
 }
 
 /// The host of `HostApp::new` on macOS (the platform of the recording), with the fake account.
@@ -193,13 +221,14 @@ async fn fixture_at(signed_in: bool, api_url: &'static str) -> Fixture {
     let seen = Arc::clone(&statuses);
     let on_status: StatusListener = Arc::new(move |status| seen.lock().unwrap().push(status.clone()));
     let people = Arc::new(People::default());
+    let api = Arc::new(Api::default());
     let service = HostService::new(HostConfig {
         store,
         services,
         policy: Some(codebot_host::remote_control::policy_store(dir.path())),
         ports: HostPorts {
             screen: Arc::new(IdleRemoteScreen::new("darwin", false, false, Some(Arc::clone(&locked)))),
-            api: Arc::new(LocalTeamApi::default()),
+            api: api.clone(),
             webrtc: None,
             browser: Arc::new(NoBrowser),
             locked: Some(locked),
@@ -211,7 +240,7 @@ async fn fixture_at(signed_in: bool, api_url: &'static str) -> Fixture {
     if signed_in {
         service.apply_signed_in_account(central_user(&user())).await.expect("the account applies");
     }
-    Fixture { _dir: dir, account, service, statuses, people }
+    Fixture { _dir: dir, account, service, statuses, people, api }
 }
 
 fn is_iso(text: &str) -> bool {
@@ -443,6 +472,21 @@ async fn the_app_learns_that_a_person_was_switched_off_or_removed() {
     assert!(switched > started);
     fixture.service.remove_member("m2", None).await.expect("removed");
     assert!(count() > switched);
+}
+
+#[tokio::test]
+async fn a_person_who_took_an_invitation_and_never_connected_is_in_the_next_list_of_people() {
+    let fixture = fixture(true).await;
+    rpc::handle(&fixture.service, "host:configure", &json!({ "serverName": "Studio" })).await.expect("configured");
+    let bob = || fixture.service.team_members().iter().any(|member| member["name"] == "Bob");
+    let told = || fixture.api.1.load(std::sync::atomic::Ordering::SeqCst);
+    let before = told();
+    assert!(!bob());
+    fixture.service.refresh_members().await;
+    assert!(bob());
+    assert_eq!(told(), before + 1, "the others do not hear that a person joined");
+    fixture.service.refresh_members().await;
+    assert_eq!(told(), before + 1);
 }
 
 async fn fixture_with_bob() -> Fixture {

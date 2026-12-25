@@ -576,6 +576,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
       controller.setComposerErrors({});
       controller.setConversationErrors({});
       controller.setChannelDrafts({});
+      controller.setDirectDrafts({});
       controller.setThreadDrafts({});
       const editAgentId = untrack(controller.editingAgentId);
       const editServerId = untrack(controller.editingServerId);

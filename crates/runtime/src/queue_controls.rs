@@ -25,17 +25,21 @@ pub struct QueueFailure {
     pub rejected: bool,
 }
 
+const REJECTED: &str = "Queue edit rejected: ";
+
 impl QueueFailure {
+    /// A failure of the mailbox. It says with the prefix that it rejects the edit.
     fn failed(message: impl Into<String>) -> Self {
+        let message = message.into();
         QueueFailure {
-            message: message.into(),
-            rejected: false,
+            rejected: message.starts_with(REJECTED),
+            message,
         }
     }
     /// `new QueueEditRejectedError(message)`: the message gets the prefix.
     fn rejected(message: &str) -> Self {
         QueueFailure {
-            message: format!("Queue edit rejected: {message}"),
+            message: format!("{REJECTED}{message}"),
             rejected: true,
         }
     }

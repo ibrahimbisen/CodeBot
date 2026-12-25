@@ -16,7 +16,7 @@ use codebot_team::store::MemberSummary;
 use codebot_team::support;
 use serde_json::{Map, Value};
 
-use crate::texts::{is_fixed_source_text, is_source_text, text};
+use crate::texts::{is_open_text, is_source_text, text};
 
 pub mod admin_tools;
 pub mod agent_access;
@@ -71,8 +71,24 @@ pub enum RouteAnswer {
     Raw(HttpResponse),
 }
 
+const UNKNOWN_AGENT: &str = "Unknown agent: ";
+
+/// The answer for an error of a service: `status` with a text that each person may read. Any other text can tell something
+/// about the host: it stays in the log, and only an owner or an admin of the host reads it, as the reason.
+pub fn service_error(status: u16, message: String) -> HttpError {
+    if message.starts_with(UNKNOWN_AGENT) {
+        return HttpError::new(404, text("error.team.agentNotFound"));
+    }
+    if is_open_text(&message) {
+        return HttpError::new(status, message);
+    }
+    tracing::error!(error = %message, "Team API request failed:");
+    let reason = Some(codebot_runtime::redaction::redact_text(&message));
+    HttpError { reason, ..HttpError::new(500, text("error.team.requestFailed")) }
+}
+
 /// A failed service call: `Input` is a refused input (`parse(...)`: 400 with its text); `Failed` is an error of the
-/// service (400 when it is a fixed source text, as the catch of the route; else the catch of `#handle`).
+/// service (400 when each person may read its text, as the catch of the route; else the catch of `#handle`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceFailure {
     Input(String),
@@ -82,17 +98,12 @@ pub enum ServiceFailure {
 }
 
 impl ServiceFailure {
-    /// The catch of the route (`isFixedSourceText(error.message)` gives 400), then the catch of `#handle` (a fixed
-    /// source text is 500 with it, any other error 500 `error.team.requestFailed`).
+    /// The catch of the route: a [`service_error`] with 400.
     pub fn into_http(self) -> HttpError {
         match self {
             Self::Input(message) => HttpError::new(400, message),
             Self::Conflict(message) => HttpError::new(409, message),
-            Self::Failed(message) if is_fixed_source_text(&message) => HttpError::new(400, message),
-            Self::Failed(message) => {
-                tracing::error!(error = %message, "Team API request failed:");
-                HttpError::new(500, text("error.team.requestFailed"))
-            }
+            Self::Failed(message) => service_error(400, message),
         }
     }
 }
@@ -102,7 +113,7 @@ impl ServiceFailure {
     /// other error stays in the log.
     pub fn own_text(self, status: u16) -> HttpError {
         match self {
-            Self::Failed(message) if is_source_text(&message) => HttpError::new(status, message),
+            Self::Failed(message) if is_source_text(&message) && !message.starts_with(UNKNOWN_AGENT) => HttpError::new(status, message),
             other => other.into_http(),
         }
     }
@@ -113,17 +124,13 @@ impl ServiceFailure {
         HttpError::new(status, codebot_runtime::redaction::redact_text(&message))
     }
 
-    /// An error no route catch handles (the catch of `#handle` only): a refused input is 400 with its text, a fixed
-    /// source text is 500 with it, any other error 500 `error.team.requestFailed`.
+    /// An error no route catch handles (the catch of `#handle` only): a refused input is 400 with its text, any other error
+    /// a [`service_error`] with 500.
     pub fn into_http_unhandled(self) -> HttpError {
         match self {
             Self::Input(message) => HttpError::new(400, message),
             Self::Conflict(message) => HttpError::new(409, message),
-            Self::Failed(message) if is_fixed_source_text(&message) => HttpError::new(500, message),
-            Self::Failed(message) => {
-                tracing::error!(error = %message, "Team API request failed:");
-                HttpError::new(500, text("error.team.requestFailed"))
-            }
+            Self::Failed(message) => service_error(500, message),
         }
     }
 }
@@ -1092,4 +1099,20 @@ pub fn js_slice(text: &str, limit: usize) -> String {
         end = index + ch.len_utf8();
     }
     text[..end].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_says_only_what_the_person_may_read() {
+        let failed = |message: &str| ServiceFailure::Failed(message.into()).into_http_unhandled();
+        let limit = "Keep at most 50 draft attachments.";
+        assert_eq!(failed(limit), HttpError::new(500, limit));
+        assert_eq!(failed("Unknown agent: agent-1"), HttpError::new(404, "Agent not found."));
+        let hidden = failed("EACCES: permission denied, open '/w/file'");
+        assert_eq!((hidden.status, hidden.message.as_str()), (500, "Request failed."));
+        assert_eq!(hidden.reason.as_deref(), Some("EACCES: permission denied, open '/w/file'"));
+    }
 }

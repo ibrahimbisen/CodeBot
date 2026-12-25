@@ -827,6 +827,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
     let value = serializeEditor(editor);
     if (value.length > INPUT_LIMITS.messageText) {
       value = truncateComposerValue(value, INPUT_LIMITS.messageText);
+      warnTextCut();
       setAttachmentTooltip(null);
       renderEditorValue(editor, value, tagSources(), attachmentTokenActions);
       placeCaretAtEnd(editor);
@@ -835,6 +836,10 @@ export function ComposerEditor(props: ComposerEditorProps) {
     lastEmittedValue = value;
     props.onValueChange(value);
     scheduleCaretScroll();
+  }
+
+  function warnTextCut() {
+    toast.error(t("composer.error.textCut", { limit: INPUT_LIMITS.messageText }), { id: PASTE_FAILED_TOAST });
   }
 
   function handleBeforeInput(event: InputEvent) {
@@ -1314,6 +1319,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       return;
     }
 
+    if (normalized.length > text.length) warnTextCut();
     insertPlainText(editor, text);
     emitValue();
     updateMention();
