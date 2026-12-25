@@ -153,7 +153,10 @@ async fn a_changed_file_is_checked_again() {
     let fixture = fixture(vec![file("a.onnx", &body)], vec![]).await;
     fixture.server.reply("/a.onnx", Reply::ok(body.clone()));
     assert_eq!(fixture.service.prepare().await.unwrap().phase, Phase::Ready);
-    std::fs::write(fixture.folder.path().join("model/a.onnx"), b"MODEL").unwrap();
+    let changed = fixture.folder.path().join("model/a.onnx");
+    std::fs::write(&changed, b"MODEL").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(2);
+    std::fs::File::options().write(true).open(&changed).unwrap().set_modified(later).unwrap();
     assert_eq!(fixture.service.get_status().await.unwrap().phase, Phase::Missing);
 }
 
