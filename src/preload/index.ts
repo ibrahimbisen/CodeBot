@@ -887,6 +887,8 @@ const agentGroup = bridgeGroup(IPC_ENDPOINTS.agent, {
   scopedEvent: decodeScopedAgentEvent,
 });
 
+const SHELL_PROCESS_MEMORY_CHANNEL = "shell:process-memory";
+
 const agentFoldersGroup = bridgeGroup(IPC_ENDPOINTS.agentFolders, {
   listAgentFolders: decodeAgentFolderListFromMain,
   chooseAgentFolder: decodeAgentFolderChangeFromMain,
@@ -1039,7 +1041,7 @@ const codebotApi: CodeBotDesktopApi = {
       answer: decodeVoid,
     }),
     memoryMb: async () => {
-      const memory = decodeProcessMemory(await ipcRenderer.invoke("shell:process-memory"));
+      const memory = decodeProcessMemory(await ipcRenderer.invoke(SHELL_PROCESS_MEMORY_CHANNEL));
       return Math.round(memory.private / 1024);
     },
   },

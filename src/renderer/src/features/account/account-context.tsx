@@ -25,10 +25,10 @@ const Auth = createSimpleContext({
     const [centralAuth, setCentralAuth] = createSignal<CentralAuthState>({ status: "loading" });
     const [serviceSettings, setServiceSettings] = createSignal<AccountServiceSettings | null>(null);
     const [accountUsageState, setAccountUsageState] = createStore<{
-      targetKey: string | null;
       data: AccountUsage | null;
       refreshRevision: number;
-    }>({ targetKey: null, data: null, refreshRevision: 0 });
+    }>({ data: null, refreshRevision: 0 });
+    let selectedAccountUsageTarget: string | null = null;
     let accountUsageRequestGeneration = 0;
     let accountUsageEventIds = new Set<string>();
     let knownMobileDevices: ReadonlySet<string> | null = null;
@@ -119,14 +119,12 @@ const Auth = createSimpleContext({
 
     const accountUsage = () => accountUsageState.data;
     const accountUsageRefreshRevision = () => accountUsageState.refreshRevision;
-    const accountUsageTargetKey = () => accountUsageState.targetKey;
+    const accountUsageTargetKey = () => selectedAccountUsageTarget;
 
     function selectAccountUsageTarget(targetKey: string | null): void {
-      if (accountUsageState.targetKey === targetKey) return;
+      if (selectedAccountUsageTarget === targetKey) return;
+      selectedAccountUsageTarget = targetKey;
       accountUsageRequestGeneration += 1;
-      setAccountUsageState((state) => {
-        state.targetKey = targetKey;
-      });
     }
 
     function invalidateAccountUsage(): void {
@@ -161,7 +159,7 @@ const Auth = createSimpleContext({
       const generation = ++accountUsageRequestGeneration;
       accountUsageEventIds = new Set();
       const usage = await accountPort().agent.getUsage();
-      if (generation === accountUsageRequestGeneration && accountUsageState.targetKey === targetKey) {
+      if (generation === accountUsageRequestGeneration) {
         setAccountUsageState((state) => {
           const byId = new Map(usage.limits.map((limit) => [usageLimitKey(limit), limit]));
           for (const limit of state.data?.limits ?? []) {
