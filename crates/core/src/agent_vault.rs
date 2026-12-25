@@ -5,6 +5,7 @@
 //!
 //! Sources and the prefix of their login ids, as the TS router has them: 1Password (none), Bitwarden `bitwarden:`,
 //! Proton Pass `proton:` and the CodeBot Vault `codebot:`.
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -130,6 +131,14 @@ fn with_prefix(prefix: &str, logins: Vec<Value>) -> Vec<Value> {
 impl AppVault {
     fn own_only(&self, agent_id: Option<&str>) -> bool {
         agent_id.is_some_and(|agent| self.connectors.vault().own_items_only(agent))
+    }
+
+    fn full_login_id<'a>(&self, login_id: &'a str) -> Cow<'a, str> {
+        let vault = self.connectors.vault();
+        let known = !login_id.contains(':')
+            && vault.status() == VaultStatus::Ready
+            && vault.record().logins.iter().any(|login| login.id == login_id);
+        if known { Cow::Owned(format!("{VAULT}{login_id}")) } else { Cow::Borrowed(login_id) }
     }
 
     /// Runs the future on the app's runtime and waits for it here (the registry ports are not async).
@@ -327,6 +336,8 @@ impl AgentVault for AppVault {
     fn secret_for(&self, login_id: &str, origin: &str, kind: &str, agent_id: Option<&str>) -> Result<Option<String>, PortError> {
         let failed = |message: String| PortError { message, plain: true, sources: None, logins: None };
         let own_only = self.own_only(agent_id);
+        let login_id = self.full_login_id(login_id);
+        let login_id = login_id.as_ref();
         if own_only && !login_id.starts_with(VAULT) {
             return Ok(None);
         }
