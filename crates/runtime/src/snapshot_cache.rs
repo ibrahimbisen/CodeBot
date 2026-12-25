@@ -11,7 +11,7 @@ use crate::js_text::utf16_len;
 use crate::thread_registry::OrderedMap;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Byte and message limits of the cache.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,7 +63,7 @@ pub fn has_active_delivery(message: &Value) -> bool {
     })
 }
 
-fn is_mailbox_message(message: &Value) -> bool {
+pub fn is_mailbox_message(message: &Value) -> bool {
     message.get("delivery").is_some() || message.get("exchange").is_some()
 }
 
@@ -299,15 +299,48 @@ pub fn bounded_conversation_snapshot(snapshot: &Value, limits: &Limits, now: u64
     Bounded { snapshot: bounded, cached }
 }
 
-/// The newest of these older messages that fit in front of the snapshot within its byte limit.
-pub fn fitting_before(snapshot: &Value, mut older: Vec<Value>, limits: &Limits) -> Vec<Value> {
+/// The messages of a snapshot with the stored ones before them ([`with_stored_before`]).
+pub struct WithStored {
+    pub messages: Vec<Value>,
+    /// The messages that the snapshot did not have.
+    pub added: usize,
+    /// Older messages did not fit into the byte limit.
+    pub cut: bool,
+}
+
+/// The messages of `snapshot` with `stored`, the ones that the store has before its message `at`. When they do not all fit
+/// into the byte limit, the messages have no gap: the old messages that still wait, which the cache keeps before a gap,
+/// stay away.
+pub fn with_stored_before(snapshot: &Value, at: usize, stored: Vec<Value>, limits: &Limits) -> WithStored {
+    let (waiting, rest) = messages_of(snapshot).split_at(at);
+    let newer: HashSet<&str> = rest.iter().filter_map(|m| text_of(m, "id")).collect();
+    let mut live: HashMap<&str, &Value> = waiting.iter().filter_map(|m| Some((text_of(m, "id")?, m))).collect();
     let mut room = limits.snapshot_bytes.saturating_sub(json_text(snapshot).len());
-    let mut from = older.len();
-    while let Some(size) = from.checked_sub(1).map(|at| message_bytes(&older[at])).filter(|size| *size <= room) {
+    let (mut messages, mut added, mut cut) = (Vec::new(), 0, false);
+    for message in stored.into_iter().rev() {
+        let id = text_of(&message, "id").unwrap_or("");
+        if newer.contains(id) {
+            continue;
+        }
+        if let Some(own) = live.remove(id) {
+            messages.push(own.clone());
+            continue;
+        }
+        let size = message_bytes(&message);
+        if size > room {
+            cut = true;
+            break;
+        }
         room -= size;
-        from -= 1;
+        added += 1;
+        messages.push(message);
     }
-    older.split_off(from)
+    if !cut {
+        messages.extend(waiting.iter().rev().filter(|m| text_of(m, "id").is_some_and(|id| live.contains_key(id))).cloned());
+    }
+    messages.reverse();
+    messages.extend_from_slice(rest);
+    WithStored { messages, added, cut }
 }
 
 /// `next` takes the place of the snapshot `live`, but nobody saved all of it: what `live` had not saved yet stays

@@ -165,7 +165,7 @@ fn a_chat_goes_out_whole_or_with_as_many_messages_as_the_limit() {
 }
 
 #[test]
-fn older_messages_go_out_only_within_the_byte_limit_of_a_chat() {
+fn older_messages_go_out_within_the_byte_limit_and_the_event_says_when_some_are_missing() {
     let stored = ["a", "b", "c"].map(|id| msg(id, &"x".repeat(1_000)));
     let sent_with = |snapshot_bytes: usize| {
         let mut store = Store { thread: Some("th-1".into()), ..Default::default() };
@@ -177,11 +177,46 @@ fn older_messages_go_out_only_within_the_byte_limit_of_a_chat() {
             rt.edit_snapshot(&Target::Agent("ag".into()), |s| s["messages"].as_array_mut().unwrap().push(new));
             rt.emit_conversation(&Target::Agent("ag".into()), None, None).unwrap();
         }
-        (sent(&mut rt).pop().unwrap(), rt.store.before.len())
+        let snapshot = rt.take_events().pop().unwrap()["snapshot"].take();
+        (ids(&snapshot["messages"]).join(" "), snapshot["hasOlder"].as_bool(), rt.store.before.len())
     };
 
-    assert_eq!(sent_with(3_000).0, ["b", "c", "new-0", "new-1"]);
-    assert_eq!(sent_with(2_000), (vec!["c".to_string(), "new-0".into(), "new-1".into()], 1));
+    assert_eq!(sent_with(100_000), ("a b c new-0 new-1".to_string(), None, 2));
+    assert_eq!(sent_with(3_000), ("b c new-0 new-1".to_string(), Some(true), 2));
+    assert_eq!(sent_with(2_000), ("c new-0 new-1".to_string(), Some(true), 1));
+}
+
+#[test]
+fn an_old_message_that_still_waits_does_not_hide_the_missing_messages_after_it() {
+    let names = |from: usize, to: usize| (from..to).map(|n| format!("m{n:03}")).chain(["new-0".into(), "new-1".into()]).collect::<Vec<String>>();
+    let sent_with = |stored: usize, snapshot_bytes: usize| {
+        let mut chat: Vec<Value> = (0..stored).map(|n| msg(&format!("m{n:03}"), &"x".repeat(1_000))).collect();
+        chat[10]["exchange"] = json!({ "direction": "outgoing", "deliveries": [{ "status": "queued" }] });
+        let mut store = Store { thread: Some("th-1".into()), ..Default::default() };
+        store.pages.insert("th-1".into(), chat.clone());
+        chat[10]["text"] = json!("changed");
+        let mut rt = ConversationRuntime::new(store, Limits { snapshot_bytes, ..DEFAULT_LIMITS });
+        let live = [&chat[10..11], &chat[stored - 40..]].concat();
+        rt.set_snapshot("ag", &json!({"agentId": "ag", "threadId": "th-1", "activeTurnId": null, "revision": 1, "messages": live}));
+        for n in 0..2 {
+            let new = msg(&format!("new-{n}"), "short");
+            rt.edit_snapshot(&Target::Agent("ag".into()), |s| s["messages"].as_array_mut().unwrap().push(new));
+            rt.emit_conversation(&Target::Agent("ag".into()), None, None).unwrap();
+        }
+        let snapshot = rt.take_events().pop().unwrap()["snapshot"].take();
+        let sent: Vec<String> = ids(&snapshot["messages"]).into_iter().map(str::to_string).collect();
+        (sent, snapshot, rt.store.before.len())
+    };
+
+    let (sent, snapshot, _) = sent_with(90, 1_000_000);
+    assert_eq!((sent, snapshot["hasOlder"].as_bool()), (names(0, 90), None), "a short chat goes out whole");
+    assert_eq!(snapshot["messages"][10]["text"], "changed");
+    let (sent, ..) = sent_with(300, 1_000_000);
+    assert_eq!(sent, [vec!["m010".to_string()], names(202, 300)].concat(), "the newest hundred have no gap");
+    let (sent, snapshot, _) = sent_with(300, 50_000);
+    assert_eq!((sent, snapshot["hasOlder"].as_bool()), (names(256, 300), Some(true)), "some of the large messages fit");
+    let (sent, snapshot, lookups) = sent_with(300, 45_000);
+    assert_eq!((sent, snapshot["hasOlder"].as_bool(), lookups), (names(260, 300), Some(true), 1), "no large message fits");
 }
 
 #[test]

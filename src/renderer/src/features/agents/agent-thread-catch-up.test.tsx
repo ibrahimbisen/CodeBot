@@ -189,6 +189,18 @@ describe("an open thread of a joined computer", () => {
     await shows("idle:Question|Answer|More");
   });
 
+  it("keeps the messages between an old one that still waits and the newest hundred", async () => {
+    const messages = Array.from({ length: 151 }, (_, index) => message(`m${index}`, "assistant", String(index)));
+    const texts = (from: number, to: number) => messages.slice(from, to).map((entry) => entry.text);
+    const [waits] = messages.splice(10, 1, { ...message("m10", "assistant", "waits"), status: "completed" });
+    if (!waits) return;
+    send({ type: "agent-task-conversation", taskId: "t1", snapshot: conversation(2, messages.slice(0, 150)) });
+    await shows(`running:${[...texts(0, 10), "waits", ...texts(11, 150)].join("|")}`);
+    const sent = [{ ...waits, text: "arrived" }, ...messages.slice(50)];
+    send({ type: "agent-task-conversation", taskId: "t1", snapshot: conversation(3, sent) });
+    await shows(`running:${["arrived", ...texts(11, 151)].join("|")}`);
+  });
+
   it("gets the messages that it missed when the connection comes back", async () => {
     server.state = "idle";
     server.conversation = conversation(5, [message("m1", "user", "Question"), message("m2", "assistant", "Answer")]);

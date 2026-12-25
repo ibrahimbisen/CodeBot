@@ -1686,7 +1686,7 @@ export function createWebWorkspace(
         item.page = {
           ...page,
           messages: around
-            ? windowedSnapshotMessages(old?.messages ?? [], page.messages, { mode: "around", capped: true })
+            ? windowedSnapshotMessages(old?.messages ?? [], page.messages, { mode: "around", start: 0 })
             : mergeConversationPage(old?.messages ?? [], page.messages, apart ? "replace" : merge),
           references: merge === "replace" ? page.references : { ...old?.references, ...page.references },
           pageInfo: merge === "latest" && !apart ? (old?.pageInfo ?? page.pageInfo) : page.pageInfo,
