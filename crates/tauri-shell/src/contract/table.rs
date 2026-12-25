@@ -914,6 +914,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "servers:list-invites", kind: Request, scope: None },
     Endpoint { channel: "servers:list-members", kind: Request, scope: None },
     Endpoint { channel: "servers:list-people", kind: Request, scope: None },
+    Endpoint { channel: "servers:list-problem", kind: Request, scope: None },
     Endpoint { channel: "servers:login", kind: Request, scope: None },
     Endpoint { channel: "servers:mark-direct-read", kind: Request, scope: None },
     Endpoint { channel: "servers:mcp:cancel-sign-in", kind: Request, scope: Some(Payload) },

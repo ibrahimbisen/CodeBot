@@ -55,7 +55,7 @@ export interface AppPort {
   marketplace: Pick<CodeBotDesktopApi["marketplace"], "onOpenListing" | "takePendingListing">;
   servers: Pick<
     CodeBotDesktopApi["servers"],
-    "onInvite" | "takePendingInvite" | "getOwnerTransfer" | "startOwnerTransfer" | "cancelOwnerTransfer"
+    "onInvite" | "takePendingInvite" | "listProblem" | "getOwnerTransfer" | "startOwnerTransfer" | "cancelOwnerTransfer"
   >;
 }
 

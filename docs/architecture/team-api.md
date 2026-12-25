@@ -41,7 +41,9 @@ fingerprint, and the peer fails at once instead of after a read timeout. A conne
 while a return checks it is replaced at once, with no countdown, as when the check fails. Signal
 closes the socket of a suspended phone after its 120 s idle timeout and drops the connection after the
 reconnect grace: 10 minutes for a host that multiplexes, 30 s for an older host or an older Signal
-(`reconnectGraceMs` in `ready`, `SIGNAL_CLIENT_RECONNECT_GRACE_MS`). After the idle timeout, the grace
+(`reconnectGraceMs` in `ready`, `SIGNAL_CLIENT_RECONNECT_GRACE_MS`). The event socket of a device that vanished stays
+open for that time, so the host shows the person as offline 60 s after the link broke (`AWAY_AFTER` in
+`crates/host/src/api_events.rs`), and as online again as soon as the link works. After the idle timeout, the grace
 and 10 s more, the peer is replaced on the same session at once, without a resume hello, and the
 first attempt connects. A move to another kind of network, such as Wi-Fi to mobile data
 (`expo-network`, `apps/mobile/src/shared/lib/network-path.ts`), ends the connection, and the recovery

@@ -20,11 +20,13 @@ import {
   type ScopedDirectMessageEvent,
   type ScopedDirectTypingEvent,
   type ScopedTeamPresenceSnapshot,
+  SERVER_LIST_PROBLEMS,
   SERVER_NOTIFICATION_LEVELS,
   type ServerAttention,
   type ServerAttentionChat,
   type ServerCompatibility,
   type ServerConnectionIssue,
+  type ServerListProblem,
   type ServerSummary,
   type TeamInviteSummary,
   type TeamMemberSummary,
@@ -69,6 +71,13 @@ export function decodeServer(value: unknown): ServerSummary {
 
 export function decodeServers(value: unknown): ServerSummary[] {
   return decodeList(value, "server list", server);
+}
+
+export function decodeServerListProblem(value: unknown): ServerListProblem | null {
+  if (value === null) return null;
+  const problem = decodeRecord(value, "server list problem");
+  if (!isOneOf(SERVER_LIST_PROBLEMS, problem.kind)) throw new Error("Invalid server list problem.");
+  return { kind: problem.kind, file: nullableString(problem, "file") };
 }
 
 export function decodeInvitePreview(value: unknown): InvitePreview {

@@ -25,6 +25,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::time::Duration;
 
 use codebot_team::auth::{MSG_AUTHENTICATION_REQUIRED, TeamRole, bearer_token};
 use codebot_team::error::HttpError;
@@ -267,6 +268,12 @@ impl LoopbackTeamApi {
     /// request that never ends shows as endless loading on the other computers.
     pub fn set_agents_silent(&self, silent: bool) {
         self.inner.agents_silent.store(silent, Ordering::SeqCst);
+    }
+
+    /// A break of a link shows after this time (tests).
+    #[doc(hidden)]
+    pub fn show_breaks_after(&self, time: Duration) {
+        self.inner.events.show_breaks_after(time);
     }
 
     pub fn install_routes(&self, install: impl FnOnce(&RouteServices)) {
@@ -618,7 +625,8 @@ impl Inner {
         self.host.get().and_then(Weak::upgrade)
     }
 
-    /// `getPresence()`: a member is online with an open event socket (the owner also while the server runs).
+    /// `getPresence()`: a member is online with an open event socket whose link works (the owner also while the server
+    /// runs).
     fn presence(&self) -> Value {
         let store = self.store.lock();
         let identity = store.identity();
@@ -637,9 +645,9 @@ impl Inner {
         snapshot
     }
 
-    /// The members with an open event socket are online; their typing agent shows when the owner's is not set.
+    /// The connected members are online; their typing agent shows when the owner's is not set.
     fn mark_connections(&self, snapshot: &mut Value) {
-        let online = self.events.online_members();
+        let online = self.events.present_members();
         if let Some(list) = snapshot.get_mut("members").and_then(Value::as_array_mut) {
             for entry in list {
                 let id = entry.get("id").and_then(Value::as_str).map(str::to_string);
@@ -1128,9 +1136,11 @@ impl Inner {
         }
     }
 
-    /// The phone of a session whose link broke gets its notifications as pushes, until the link works again. The Signal
-    /// service keeps the place of the phone for 10 minutes, so the end of its event socket comes too late for that.
-    fn session_path_changed(&self, session_id: &str, lost: bool) {
+    /// The phone of a session whose link broke gets its notifications as pushes, until the link works again, and the
+    /// person shows as offline a little later. The Signal service keeps the place of a device for 10 minutes, so the end
+    /// of its event socket comes too late for that.
+    fn session_path_changed(self: &Arc<Self>, session_id: &str, lost: bool) {
+        self.link_changed(session_id, lost);
         if let Some(live) = self.routes.live_activity() {
             if lost { live.disconnected(session_id) } else { live.reconnected(session_id) }
         }

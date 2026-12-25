@@ -130,6 +130,11 @@ SolidJS, provider, Cloudflare, and application code; and the account server to d
   Nothing copies it first, so `src/backend/browser-state.ts` re-validates every bound it reads rather
   than trusting it: a tab whose environment fails validation is still returned, without that
   environment, because losing the user's open tab is worse than losing an emulated viewport.
+- `codebot-remote-servers-v1.json` is the list of joined servers (`crates/servers/src/store.rs`). Each write goes to
+  the good copy `<file>.last-good` too. When the list is damaged or gone at the start, the damaged file is kept as
+  `<file>.corrupt-<time>`, the good copy takes its place, and the main window tells the user (`servers:list-problem`,
+  `server-list-banner.ts`). Without a good copy the list starts empty, and the servers of the account come back from
+  the directory. A list of a newer version stays unchanged: it does not show, and no write replaces it.
 - `~/CodeBot/Shared/Data/agent-data.db` is one SQLite file that holds every table the agents create
   for themselves, outside `codebot.db` and outside the migration runner. One file gives the agents
   one namespace and lets them join across each other's tables. Every agent can read and write every

@@ -161,6 +161,7 @@ pub(crate) struct Inner {
     pub(crate) store: Mutex<StoreState>,
     revision: AtomicU64,
     file: Arc<StoreFile>,
+    list_problem: Mutex<Option<Value>>,
     pub(crate) connections: Mutex<Connections>,
     pub(crate) compatibility_requests: Mutex<HashMap<String, (u64, SharedCompatibility)>>,
     pub(crate) next_request: AtomicU64,
@@ -255,6 +256,7 @@ impl RemoteServerManager {
             store: Mutex::new(StoreState::default()),
             revision: AtomicU64::new(0),
             file,
+            list_problem: Mutex::new(None),
             connections: Mutex::new(connections),
             compatibility_requests: Mutex::new(HashMap::new()),
             next_request: AtomicU64::new(0),
@@ -338,19 +340,29 @@ impl RemoteServerManager {
         manager
     }
 
-    /// `initialize()`: reads the server list. A list that cannot be read is an error, and no later write replaces it.
+    /// `initialize()`: reads the server list. A damaged list is replaced by its good copy (`store::load`). A list that
+    /// cannot be read is an error, and no later write replaces it.
     pub async fn initialize(&self) -> Outcome<()> {
         let inner = &self.0;
         let path = inner.file.path().to_path_buf();
         let loaded = tokio::task::spawn_blocking(move || store::load(&path))
             .await
             .map_err(|error| Failure::plain(error.to_string()))?;
+        let problem = |kind: &str, file: Option<&std::path::Path>| {
+            *lock(&inner.list_problem) = Some(json!({ "kind": kind, "file": file.map(|file| file.display().to_string()) }));
+        };
         match loaded {
             Ok(Loaded::State(state)) => *lock(&inner.store) = state,
-            Ok(Loaded::Missing | Loaded::SetAside) => {}
-            Err(failure) => {
-                inner.file.block(failure.clone());
-                return Err(failure);
+            Ok(Loaded::Missing) => {}
+            Ok(Loaded::Damaged { kept, last_good }) => {
+                tracing::warn!(restored = last_good.is_some(), kept = kept.is_some(), "the server list was damaged");
+                problem(if last_good.is_some() { "restored" } else { "lost" }, kept.as_deref());
+                *lock(&inner.store) = last_good.unwrap_or_default();
+            }
+            Err(unread) => {
+                problem(if unread.newer { "newer" } else { "unreadable" }, Some(inner.file.path()));
+                inner.file.block(unread.failure.clone());
+                return Err(unread.failure);
             }
         }
         inner.schedule_mute_expiry();
@@ -371,6 +383,11 @@ impl RemoteServerManager {
 
     pub fn list(&self) -> Vec<Value> {
         self.0.list()
+    }
+
+    /// What the user must know about the list of this start (`servers:list-problem`), `null` when it was read.
+    pub fn list_problem(&self) -> Value {
+        lock(&self.0.list_problem).clone().unwrap_or(Value::Null)
     }
 
     pub fn active_server_id(&self) -> String {

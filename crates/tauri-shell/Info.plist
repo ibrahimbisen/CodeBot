@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Merged into the macOS bundle's Info.plist by the Tauri bundler. The usage texts are the ones of electron-builder.yml
-  (mac.extendInfo), so the permission prompts read the same in both shells.
+  (mac.extendInfo), so the permission prompts read the same in both shells. The text for sound is different: Electron
+  sent sound with the remote desktop, this app sends none, so only a command that an agent runs can ask for it.
   CFBundleName and CFBundleDisplayName show the product name "CodeBot" in the menu bar and the Dock. The bundle file
   name is "CodeBot.app" (productName in tauri.release.conf.json). An installed "OpenBot Code.app" (the name before
   2026-12-15) updates in place at its path, then renames itself at the next start (src/bundle_name.rs).
@@ -31,7 +32,7 @@
     <key>NSScreenCaptureUsageDescription</key>
     <string>CodeBot captures the screen so an agent can see the app windows you ask it to control.</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>CodeBot sends the sound of this computer to the people that you let use remote desktop.</string>
+    <string>CodeBot lets the commands that an agent runs record the sound of this Mac.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>CodeBot sends Automation events so an agent can control the apps you ask it to control.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
