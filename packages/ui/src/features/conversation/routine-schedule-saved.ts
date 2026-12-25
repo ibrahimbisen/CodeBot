@@ -5,9 +5,11 @@ import {
   type RoutineDraftProblem,
   type RoutineScheduleDraft,
   routineDraftProblemCode,
+  routineScheduleToDraft,
 } from "@codebot/team-client/routine-schedule-draft";
 import { currentText } from "../../text";
-import { ROUTINE_DRAFT_KINDS } from "./routine-schedule-draft";
+import { ROUTINE_DRAFT_KINDS, routineDraftSummary } from "./routine-schedule-draft";
+import { type RoutineText, routineScheduleSummary } from "./routine-schedule-ui";
 
 export { routineScheduleFromDraft, routineScheduleToDraft } from "@codebot/team-client/routine-schedule-draft";
 
@@ -24,6 +26,11 @@ const PROBLEM_TEXT = {
 export function routineDraftProblem(draft: RoutineScheduleDraft, t: AppTranslate = currentText().t): string | null {
   const problem = routineDraftProblemCode(draft);
   return problem ? t(PROBLEM_TEXT[problem]) : null;
+}
+
+export function routineScheduleText(schedule: RoutineSchedule, text: RoutineText = currentText()): string {
+  const draft = routineScheduleToDraft(schedule);
+  return draft.kind === "custom" ? routineScheduleSummary(schedule, false, text) : routineDraftSummary(draft, text);
 }
 
 export function routineOncePassed(schedule: RoutineSchedule, timezone: string, now = new Date()): boolean {
