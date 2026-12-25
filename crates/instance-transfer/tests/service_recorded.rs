@@ -543,6 +543,7 @@ impl HostService for ImportHost {
     }
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test]
 async fn applies_match_the_ts_service() {
     let recorded = fixture();

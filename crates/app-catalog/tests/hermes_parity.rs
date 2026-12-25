@@ -229,6 +229,7 @@ fn choices(list: &[(&str, &[&str])]) -> Vec<Choice> {
         .collect()
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test]
 async fn the_hermes_import_answers_as_the_typescript_service() {
     let fixture: Value = serde_json::from_str(

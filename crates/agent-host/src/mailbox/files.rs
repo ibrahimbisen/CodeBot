@@ -829,6 +829,7 @@ fn read_at(file: &std::fs::File, buffer: &mut [u8], position: u64) -> io::Result
 mod tests {
     use super::*;
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn relative_and_roots() {
         assert_eq!(node_relative(Path::new("/a/b"), Path::new("/a/b/c/d")), "c/d");

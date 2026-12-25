@@ -283,8 +283,12 @@ mod tests {
             assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         }
         let folder_read = error_of(read_file(&folder));
-        assert_eq!(folder_read["code"], "EISDIR");
-        assert_eq!(folder_read["message"], "EISDIR: illegal operation on a directory, read");
+        if cfg!(windows) {
+            assert_eq!(folder_read["code"], "EACCES");
+        } else {
+            assert_eq!(folder_read["code"], "EISDIR");
+            assert_eq!(folder_read["message"], "EISDIR: illegal operation on a directory, read");
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 

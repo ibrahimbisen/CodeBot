@@ -492,6 +492,7 @@ async fn replay(scenario: &Value) -> Vec<String> {
     failures
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths and file modes")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_rust_store_replays_the_typescript_store() {
     let fixture = fixture();

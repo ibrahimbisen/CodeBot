@@ -270,6 +270,7 @@ async fn a_person_of_another_computer_imports_in_their_own_name() {
     assert_eq!(files(), 0);
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test]
 async fn the_import_answers_as_the_typescript_service() {
     let fixture = fixture();

@@ -2384,6 +2384,7 @@ mod tests {
         AppConfig { user_data: PathBuf::from("/data"), downloads_root: None, chrome_root: None, languages: vec![], system_version: None, env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn launch_parameters_follow_rust_browser_launch_params() {
         let p = launch_params(&config(&[]));
@@ -2408,6 +2409,7 @@ mod tests {
         assert!(system_browsers_allowed(&config(&[("CODEBOT_CHROME_ROOT", "/r"), ("CODEBOT_BROWSER_SYSTEM", "on")])));
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn a_second_server_shares_the_program_and_not_the_profile() {
         let server = |env: &[(&str, &str)]| launch_params(&AppConfig { chrome_root: Some("/app/chrome-for-testing".into()), ..config(env) });

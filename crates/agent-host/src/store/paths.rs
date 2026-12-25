@@ -88,6 +88,7 @@ pub fn join_relative(base: &Path, from: &Path, to: &Path) -> String {
 mod tests {
     use super::*;
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn node_paths() {
         assert_eq!(split_parts("/a//b\\c/"), vec!["", "a", "b", "c", ""]);

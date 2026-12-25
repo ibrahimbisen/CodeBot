@@ -991,6 +991,7 @@ async fn replay(scenario: &Value, primer: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn router_scenarios_match_the_typescript() {
     let fixture = fixture();

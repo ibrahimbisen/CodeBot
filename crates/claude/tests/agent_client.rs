@@ -479,6 +479,7 @@ fn texts_match_the_typescript_source_texts() {
     }
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn replays_the_typescript_client_against_the_fake_cli() {
     let fixture = fixture();

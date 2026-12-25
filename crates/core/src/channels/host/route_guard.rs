@@ -119,7 +119,7 @@ async fn the_owner_adds_a_folder_of_the_host_to_a_project_from_another_computer(
     let host = host().await;
     let folders = tempfile::tempdir().expect("a folder");
     let path = |name: &str| {
-        let folder = folders.path().canonicalize().expect("a path").join(name);
+        let folder = codebot_bridge::paths::real_path(folders.path()).expect("a path").join(name);
         std::fs::create_dir_all(&folder).expect("a folder");
         folder.to_string_lossy().into_owned()
     };

@@ -310,6 +310,7 @@ mod tests {
         assert_eq!(shell_words("x ''"), vec!["x", ""]);
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn read_paths_of_a_command_item() {
         let item = json!({"type": "commandExecution", "status": "completed", "cwd": "/work", "commandActions": [{"type": "read", "path": "src/a.ts"}]});

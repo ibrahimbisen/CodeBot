@@ -312,7 +312,8 @@ async fn host_borrow_matches_the_recorded_electron_answers() {
         let loaded = world.borrow.load();
         assert_eq!(loaded.is_err(), !scenario["loadError"].is_null(), "{name}: load");
         if let (Err(failure), Some(reference)) = (&loaded, scenario["loadError"]["reference"].as_str()) {
-            assert_eq!(failure.reference().as_deref(), Some(reference), "{name}: load reference");
+            let reference = if cfg!(windows) { reference.replace("EISDIR", "EACCES") } else { reference.to_owned() };
+            assert_eq!(failure.reference(), Some(reference), "{name}: load reference");
         }
         for (index, step) in scenario["steps"].as_array().unwrap().iter().enumerate() {
             world.recorder.calls.lock().unwrap().clear();

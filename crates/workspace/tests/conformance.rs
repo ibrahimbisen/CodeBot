@@ -123,6 +123,7 @@ fn build_repositories(root: &Path, repos: &Value) {
     }
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test]
 async fn recorded_workspace_fixtures_replay() {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(fixtures_dir())

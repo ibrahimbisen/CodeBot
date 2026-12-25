@@ -549,6 +549,7 @@ mod tests {
         })
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[tokio::test]
     async fn the_agent_scan_finds_like_ts() {
         for case in fixture()["agents"].as_array().unwrap() {

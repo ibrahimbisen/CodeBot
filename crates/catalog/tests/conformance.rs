@@ -22,6 +22,7 @@ fn comparable(value: &Value) -> Value {
     }
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[test]
 fn replays_catalog_fixtures() {
     let root = repo_root();

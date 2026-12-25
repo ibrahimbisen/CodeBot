@@ -43,6 +43,7 @@ fn not_connected(folder: &std::path::Path, app: bool) -> std::sync::Arc<Connecto
     Connectors::new(config)
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[test]
 fn agent_environment_matches_typescript() {
     let cases = fixture();

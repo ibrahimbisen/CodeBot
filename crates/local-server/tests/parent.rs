@@ -151,7 +151,7 @@ struct Run {
 
 fn base_environment(probe: &Path) -> serde_json::Map<String, Value> {
     let mut environment = serde_json::Map::new();
-    for name in ["PATH", "HOME", "TMPDIR", "LANG"] {
+    for name in ["PATH", "HOME", "TMPDIR", "LANG", "SystemRoot", "TEMP", "USERPROFILE"] {
         if let Ok(value) = std::env::var(name) {
             environment.insert(name.to_owned(), Value::String(value));
         }
@@ -193,7 +193,7 @@ impl Run {
         };
         let mut parent = Parent::new().await;
         let spawned = parent
-            .call(SPAWN, json!({ "id": "child", "executable": executable, "args": args, "env": environment, "cwd": cwd }))
+            .call(SPAWN, json!({ "id": "child", "executable": executable, "args": args, "env": environment, "cwd": cwd, "controlFd": if cfg!(windows) { 3 } else { 0 } }))
             .await;
         assert!(spawned["pid"].as_u64().is_some(), "{spawned}");
         Self { kind, root, probe, triggers: 0, parent }

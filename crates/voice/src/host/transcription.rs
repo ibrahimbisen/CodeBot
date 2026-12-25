@@ -284,6 +284,7 @@ mod tests {
         (!pointer.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(pointer) }.to_string_lossy().into_owned())
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn configs_match_the_typescript_host() {
         let mut strings = Strings::default();

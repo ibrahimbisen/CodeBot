@@ -31,7 +31,7 @@ impl Place {
     async fn new() -> Self {
         // The temporary folders are open to each agent, so the files of this host are in the build folder.
         let world = world_in(tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()).await;
-        let base = world.host.home().parent().unwrap().canonicalize().unwrap();
+        let base = codebot_bridge::paths::real_path(world.host.home().parent().unwrap()).unwrap();
         let (project, other) = (base.join("shop"), base.join("other"));
         for folder in [&project, &other] {
             std::fs::create_dir_all(folder).unwrap();
@@ -60,7 +60,7 @@ async fn the_person_opens_the_files_of_the_project_from_the_chat() {
     let place = Place::new().await;
     let (host, id) = (&place.world.host, place.world.agent.as_str());
     let agent = Value::Object(host.store().unwrap().existing(id).unwrap());
-    let private = PathBuf::from(agent["workspacePath"].as_str().unwrap()).canonicalize().unwrap();
+    let private = codebot_bridge::paths::real_path(agent["workspacePath"].as_str().unwrap()).unwrap();
     let main = place.project.join("src").join("main.rs");
     let button = place.project.join("packages").join("ui").join("src").join("Button.tsx");
     let (plan, notes) = (private.join("plan.md"), place.other.join("notes.txt"));

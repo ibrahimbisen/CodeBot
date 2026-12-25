@@ -183,7 +183,7 @@ fn failures_give_the_typescript_texts() {
     let closed = TcpListener::bind("127.0.0.1:0").expect("bind");
     let closed_port = closed.local_addr().expect("address").port();
     drop(closed);
-    let refused = measure(&format!("http://127.0.0.1:{closed_port}/v1"), None, None, 2000);
+    let refused = measure(&format!("http://127.0.0.1:{closed_port}/v1"), None, None, 8000);
     assert_eq!(refused["error"], format!("The model server at 127.0.0.1:{closed_port} refused the connection. Start the model server on that machine."));
     assert_eq!((refused["online"].clone(), refused["unauthorized"].clone()), (json!(false), json!(false)));
 

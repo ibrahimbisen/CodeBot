@@ -74,6 +74,7 @@ fn calls(folder: &Path) -> Vec<String> {
     std::fs::read_to_string(folder.join("calls.log")).unwrap_or_default().lines().map(str::to_owned).collect()
 }
 
+#[cfg_attr(windows, ignore = "the test runs a shell script")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn onepassword_channels_answer_like_electron() {
     let folder = tempfile::tempdir().unwrap();

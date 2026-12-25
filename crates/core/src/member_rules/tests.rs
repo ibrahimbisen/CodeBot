@@ -115,8 +115,14 @@ fn address(id: &str, name: &str, url: &str) -> Value {
         "envPassthrough": [], "workingDirectory": "", "url": url, "headers": [] })
 }
 
+const SHELL: &str = if cfg!(windows) { "C:\\Windows\\System32\\cmd.exe" } else { "/bin/sh" };
+
 fn touch(path: &Path) -> Value {
-    json!(["-c", format!("touch '{}'", path.display())])
+    if cfg!(windows) {
+        json!(["/d", "/c", "type", "nul", ">", path.display().to_string()])
+    } else {
+        json!(["-c", format!("touch '{}'", path.display())])
+    }
 }
 
 fn ids(host: &AgentHost, agent: Option<&str>) -> Vec<String> {
@@ -130,15 +136,15 @@ async fn a_member_cannot_start_a_program_with_an_mcp_server() {
     let outside = tempfile::tempdir().unwrap();
     let mark = outside.path().join("mark");
     let refused = text("error.team.mcpLocalNotForMembers");
-    let body = json!({ "config": program("x1", "x1", "/bin/sh", touch(&mark)) });
-    let new = json!({ "config": program("", "x2", "/bin/sh", touch(&mark)) });
+    let body = json!({ "config": program("x1", "x1", SHELL, touch(&mark)) });
+    let new = json!({ "config": program("", "x2", SHELL, touch(&mark)) });
     for (path, body) in [("test", &body), ("save", &new)] {
         let (status, answer) = world.as_member("POST", &format!("/v1/mcp-servers/{path}"), Some(body.clone())).await;
         assert_eq!((status, answer["error"].as_str()), (403, Some(refused.as_str())), "{path}: {answer}");
     }
     let (status, answer) = world.as_member("POST", "/v1/mcp-servers/sign-in", Some(body.clone())).await;
     assert!(status >= 400, "{answer}");
-    let old = world.save_as_host(program("", "old", "/bin/sh", touch(&mark))).await;
+    let old = world.save_as_host(program("", "old", SHELL, touch(&mark))).await;
     crate::channels::host::team_api_routes::mcp_server_owners(&world.context).add(&old, &world.member_id).unwrap();
     let toggle = |enabled: bool| json!({ "mcpServerId": old, "enabled": enabled });
     let (status, answer) = world.as_member("POST", "/v1/mcp-servers/toggle", Some(toggle(false))).await;

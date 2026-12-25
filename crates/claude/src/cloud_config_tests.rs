@@ -102,6 +102,10 @@ async fn start(project: &Project, files: &[(&str, Arrival)]) -> Outcome {
     Outcome { result, took: begun.elapsed(), notices: notices.into_inner().unwrap(), fetched }
 }
 
+fn shown(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
+}
+
 fn seconds(count: u64) -> Arrival {
     Arrival::After(Duration::from_secs(count))
 }
@@ -134,7 +138,7 @@ async fn needed_files_may_take_forty_seconds() {
 async fn a_needed_file_that_never_comes_stops_the_start_and_is_named() {
     let outcome = start(&Project::new(), &[(".claude/settings.json", Arrival::After(NEVER))]).await;
     let text = outcome.result.unwrap_err();
-    assert!(text.starts_with("Claude needs 1 setup file from the cloud") && text.ends_with("Files: .claude/settings.json"), "{text}");
+    assert!(text.starts_with("Claude needs 1 setup file from the cloud") && text.ends_with(&format!("Files: {}", shown(".claude/settings.json"))), "{text}");
     assert!(!text.contains("(s)"));
     assert!(outcome.took >= Duration::from_secs(90) && outcome.took < Duration::from_secs(91), "{:?}", outcome.took);
 }
@@ -155,7 +159,7 @@ async fn an_optional_file_that_never_comes_is_skipped_and_named() {
     assert_eq!(skipped, [project.cwd.join(".claude/agents/a.md")]);
     assert!(outcome.took >= Duration::from_secs(15) && outcome.took < Duration::from_secs(16), "{:?}", outcome.took);
     let note = skipped_text(&skipped, Some(&project.cwd));
-    assert!(note.starts_with("Claude started without 1 setup file") && note.ends_with("Files: .claude/agents/a.md"), "{note}");
+    assert!(note.starts_with("Claude started without 1 setup file") && note.ends_with(&format!("Files: {}", shown(".claude/agents/a.md"))), "{note}");
 }
 
 #[tokio::test(start_paused = true)]

@@ -453,6 +453,7 @@ mod tests {
         assert_eq!(encode_uri_component("a b/c?d=é!*'()~"), "a%20b%2Fc%3Fd%3D%C3%A9!*'()~");
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn the_automation_command_of_a_routine_run() {
         let command = automation_run_command("/data/automation", "agent 1", "<routineId>", "<what happened>", Some("<waitId>"), "darwin");

@@ -508,6 +508,7 @@ fn has_accounts(scenario: &Value) -> bool {
     scenario.get("accounts").and_then(Value::as_object).is_some_and(|accounts| !accounts.is_empty())
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn agent_updates_match_the_electron_app() {
     let fixture = fixture();
@@ -523,6 +524,7 @@ async fn agent_updates_match_the_electron_app() {
 /// The account changes (an added account, an unknown one, back to the default while busy, leaving a limited
 /// account). The host has no ProviderAccounts yet: the context answers `hasProviderAccount` from the scenario's
 /// accounts, as the recorder's stand-in does.
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn account_changes_match_the_electron_app() {
     let fixture = fixture();

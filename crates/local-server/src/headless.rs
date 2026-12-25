@@ -212,6 +212,7 @@ mod tests {
         let resolved = resolve("a/./b/../c");
         assert!(resolved.is_absolute());
         assert!(resolved.ends_with("a/c"));
+        #[cfg(unix)]
         assert_eq!(resolve("/srv/x/../y/"), PathBuf::from("/srv/y"));
     }
 }

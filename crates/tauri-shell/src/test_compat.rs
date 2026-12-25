@@ -630,6 +630,7 @@ mod tests {
     use serde_json::json;
     use std::path::Path;
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn an_enter_step_takes_paths_or_a_text() {
         assert_eq!(

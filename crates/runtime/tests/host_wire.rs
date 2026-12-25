@@ -365,6 +365,7 @@ fn merged_probe(wire: &Wire, reply: &Value) -> Value {
     Value::Object(merged)
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn whole_turns_run_through_the_sidecar_with_the_recorded_port_traffic() {
     let all = fixture();

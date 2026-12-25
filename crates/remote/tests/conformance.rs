@@ -17,6 +17,7 @@ fn sunshine_password_hash_matches_ts() {
     }
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[test]
 fn cua_endpoint_matches_ts() {
     for case in golden()["endpoints"].as_array().unwrap() {

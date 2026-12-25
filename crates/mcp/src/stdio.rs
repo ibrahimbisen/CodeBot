@@ -353,6 +353,7 @@ while IFS= read -r line; do
 done
 "#;
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn talks_to_a_server_and_keeps_its_errors() {
         let mut env = default_environment();
