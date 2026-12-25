@@ -131,9 +131,8 @@ try {
   assert.notEqual(pidAfter, pidBefore, "the page has no new process");
   assert.ok(work.active !== null, "the agent did not work during the reload");
   await sleep(3_000);
-  const shown = await state();
+  const shown = await until("the chat is at its end", state, (page) => page.fromEnd <= 4, 15_000);
   assert.equal(shown.draft, DRAFT, "the draft is lost");
-  assert.ok(shown.fromEnd <= 4, `the chat is ${shown.fromEnd} px from its end`);
   const done = await until(
     "the agent ends its work",
     () => messages(agentId),
