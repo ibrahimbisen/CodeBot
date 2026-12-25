@@ -32,7 +32,7 @@ pub const LIVENESS_INTERVAL: Duration = Duration::from_millis(30_000);
 pub const LIVENESS_MISSES: u32 = 2;
 pub const LIVENESS_DEAF_CHECKS: u32 = 4;
 pub const READY_TIMEOUT: Duration = Duration::from_millis(10_000);
-/// How long the page may be silent when it must open its Signal sockets again ([`Bridge::renew_signals`]).
+/// How long the page has for each of two answers when it opens its Signal sockets again ([`Bridge::renew_signals`]).
 pub const RENEW_TIMEOUT: Duration = Duration::from_millis(10_000);
 
 const LOG: &str = "team-webrtc-bridge";
@@ -290,22 +290,27 @@ impl Bridge {
         self.command(Command::RestartIce { peer_id: peer_id.into() }).await
     }
 
-    /// Opens the Signal sockets again after a sleep or in a new network. A page that says nothing then is stopped at
-    /// once, not only after the checks of [`Self::watch`]: until its new start this computer is offline for the others.
+    /// Opens the Signal sockets again after a sleep or in a new network. A page that says nothing then is stopped soon,
+    /// not only after the checks of [`Self::watch`]: until its new start this computer is offline for the others. After
+    /// a sleep the old messages of a silent page still come in, so only what it says to the second command counts.
     pub async fn renew_signals(&self) -> RtcResult<()> {
         let Some(generation) = self.state().page.as_ref().map(|page| page.generation) else { return Ok(()) };
+        if let Ok(answer) = tokio::time::timeout(RENEW_TIMEOUT, self.command(Command::RenewSignals)).await {
+            return answer;
+        }
         let heard = self.0.heard.load(Ordering::Relaxed);
-        let error = match tokio::time::timeout(RENEW_TIMEOUT, self.command(Command::RenewSignals)).await {
-            Ok(answer) => return answer,
-            Err(_) => texts::text_with("error.remote.bridgeCommandTimeout", &[("command", Command::RenewSignals.kind())]),
-        };
-        if self.0.heard.load(Ordering::Relaxed) == heard && self.port(generation).is_some_and(|port| port.force_stop()) {
+        if let Ok(answer) = tokio::time::timeout(RENEW_TIMEOUT, self.command(Command::Ping)).await {
+            return answer;
+        }
+        let silent = self.0.heard.load(Ordering::Relaxed) == heard;
+        if silent && self.port(generation).is_some_and(|port| port.force_stop()) {
             tracing::warn!(
                 target: LOG,
                 "The Team WebRTC bridge says nothing after a sleep. It stops, and the next connection starts it again."
             );
         }
-        Err(RtcError::plain(error))
+        let command = Command::RenewSignals.kind();
+        Err(RtcError::plain(texts::text_with("error.remote.bridgeCommandTimeout", &[("command", command)])))
     }
 
     /// `getIceServers(peerId)`.

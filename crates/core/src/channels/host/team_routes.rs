@@ -411,6 +411,8 @@ mod tests {
             } else {
                 (actual, expected.to_string())
             };
+            // The owner reads the reason, which the TypeScript host hides.
+            let expected = if name == "delete a failing workflow" { expected.replace("Request failed.", "disk on fire") } else { expected };
             if actual != expected {
                 differences.push(format!("{name}:\n  rust {}\n  ts   {}", js_head(&actual), js_head(&expected)));
             }

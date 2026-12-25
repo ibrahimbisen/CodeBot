@@ -24,11 +24,13 @@ impl std::error::Error for ProtocolError {}
 pub struct HttpError {
     pub status: u16,
     pub message: String,
+    /// Why the request failed, when `message` does not say it. Only an owner or an admin of the host reads it.
+    pub reason: Option<String>,
 }
 
 impl HttpError {
     pub fn new(status: u16, message: impl Into<String>) -> Self {
-        Self { status, message: message.into() }
+        Self { status, message: message.into(), reason: None }
     }
 }
 

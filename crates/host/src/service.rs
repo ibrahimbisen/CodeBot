@@ -36,6 +36,9 @@ use crate::texts::text;
 /// `SIGNED_OUT_CHANNEL_MEMBER_ID`: the person at a signed-out app.
 const SIGNED_OUT_CHANNEL_MEMBER_ID: &str = "local";
 
+/// How long a list of people waits for the account ([`HostService::refresh_members`]).
+const MEMBERS_WAIT: Duration = Duration::from_secs(3);
+
 pub type HostResult<T> = Result<T, HostError>;
 
 /// The options of `HostServiceOptions` that are plain values.
@@ -268,14 +271,6 @@ pub fn member_audit_changes(before: &[MemberSummary], after: &[MemberSummary]) -
         }
     }
     changes
-}
-
-/// `memberChatColorsChanged(before, after)`.
-fn member_chat_colors_changed(before: &[MemberSummary], after: &[MemberSummary]) -> bool {
-    after.iter().any(|member| {
-        let previous = before.iter().find(|candidate| candidate.id == member.id).and_then(|m| m.chat_color.clone());
-        previous != member.chat_color
-    })
 }
 
 /// The actor of an audit (`MemberAuditActor`).
@@ -1485,6 +1480,18 @@ impl HostService {
         self.local_members()
     }
 
+    /// Reads the members from the account for a list of people. A slow account does not hold the list: the reading then
+    /// goes on by itself, and the next list has its result.
+    pub async fn refresh_members(self: &Arc<Self>) {
+        let host = Arc::clone(self);
+        let reading = tokio::spawn(async move {
+            if let Err(error) = host.list_members().await {
+                tracing::warn!(error = %error.message, "The members were not read from the account.");
+            }
+        });
+        let _ = tokio::time::timeout(MEMBERS_WAIT, reading).await;
+    }
+
     /// `#auditMembers(hostId, before, by)`.
     fn audit_members(&self, host_id: &str, before: &[MemberSummary], by: Option<&AuditActor>) {
         let changes = member_audit_changes(before, &self.stored_members());
@@ -1529,7 +1536,7 @@ impl HostService {
                 }
             }
         }
-        if !closed.is_empty() || member_chat_colors_changed(&before, &self.stored_members()) {
+        if !closed.is_empty() || before != self.stored_members() {
             self.ports.api.refresh_presence();
         }
         self.ports.members.people_changed();

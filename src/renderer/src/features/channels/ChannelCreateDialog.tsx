@@ -18,7 +18,7 @@ import {
 import { ChannelMemberRow } from "@codebot/ui/features/channels/ChannelMemberRow";
 import type { GroupPerson } from "@codebot/ui/features/channels/GroupChatParts";
 import { useText } from "@codebot/ui/text";
-import { createStore, For, Show, snapshot, untrack } from "solid-js";
+import { createStore, For, onSettled, Show, snapshot, untrack } from "solid-js";
 import { useAuth } from "../account/account-context";
 import { mergeInvitablePeople } from "../people/invitable-people";
 import type { KnownPerson } from "../people/known-people";
@@ -35,6 +35,7 @@ import { canCreateGroupChat, groupChatDraft } from "./group-chat";
 export function useServerPeople(): () => GroupPerson[] {
   const channels = useChannels();
   const { teamPresence } = usePresence();
+  onSettled(() => void channels.loadPeople());
   return () => {
     const self = channels.selfMemberId();
     const members = new Map(teamPresence().members.map((member) => [member.id, member]));

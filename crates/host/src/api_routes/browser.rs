@@ -256,7 +256,7 @@ fn visible_control(state: Value, hidden: &dyn Fn(&str) -> bool) -> Value {
 }
 
 fn failure(error: ServiceFailure) -> HttpError {
-    error.into_http_unhandled()
+    error.own_text(500)
 }
 
 /// `routeBrowser`. `None`: not a browser route (or no browser in this app).

@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 
 const PASSWORD: &str = "correct horse battery";
 const WINDOW: &str = "main";
+const NO_SITE: &str = "Unable to open http://a.invalid/: Error: Navigation failed: net::ERR_NAME_NOT_RESOLVED";
 
 type Answer<'a, T> = BoxFuture<'a, Result<T, ServiceFailure>>;
 
@@ -86,7 +87,7 @@ impl TeamBrowser for Browser {
     }
     fn open(&self, url: String, _: Option<String>, _: Option<String>, focus: bool) -> Answer<'_, Value> {
         self.note(format!("open {url} {focus}"));
-        Box::pin(async move { Ok(tab("t2", &url)) })
+        Box::pin(async move { if url.contains(".invalid") { Err(ServiceFailure::Failed(NO_SITE.into())) } else { Ok(tab("t2", &url)) } })
     }
     fn tab_action(&self, tab: String, action: TabAction) -> Answer<'_, Value> {
         self.note(format!("{tab} {action:?}"));
@@ -301,6 +302,14 @@ async fn the_browser_panel_of_a_joined_computer_uses_the_browser_of_the_host() {
     setup.call("browser:teach-start", json!({ "tabId": "t1" })).await;
     let steps = setup.call("browser:teach-stop", json!({ "tabId": "t1", "save": true })).await;
     assert_eq!(steps, json!([{ "kind": "page", "host": "example.test", "path": "/" }]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_joined_computer_says_why_a_page_does_not_open() {
+    let setup = setup().await;
+    let asked = json!({ "url": "http://a.invalid/", "focus": true });
+    let failure = setup.browser.call(&setup.server, "browser:open", asked).await.unwrap_err().to_string();
+    assert!(failure.contains(NO_SITE), "{failure}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

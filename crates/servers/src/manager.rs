@@ -974,7 +974,9 @@ impl RemoteServerManager {
     pub async fn list_people(&self, server_id: &str) -> Outcome<Value> {
         let inner = &self.0;
         if server_id == LOCAL_SERVER_ID {
-            return Ok(people_of(&inner.config.services.host().team_members().await));
+            let host = inner.config.services.host();
+            host.refresh_members().await;
+            return Ok(people_of(&host.team_members().await));
         }
         let _operation = inner.owned()?;
         if people_from_account(inner.control_plane_for(server_id)?, inner.supports_capability(server_id, GUEST_CHAT_CAPABILITY)) {

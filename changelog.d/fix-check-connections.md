@@ -191,8 +191,17 @@
 - The small floating browser window no longer starts its picture again at each change of the page title.
 - "Add people" and "New group chat" on your own computer show the members of your server with their names and pictures.
   Before, the members were missing there, and in a group chat they had the name "Team member".
+- A person who accepted your invitation is a member in "Add people" and "New group chat" at once, and is there one time.
+  Before, CodeBot showed new members two times, or offered to invite them again, until its next start.
 - Agents on a second server on your computer now have a browser, with its own profiles and sign-ins. Before, each page
   that they wanted to open failed, and the side panel of that server had no browser.
-- A computer that stood still for some minutes is online again some seconds after it goes on. Before, it could stay
-  offline for almost two minutes more.
+- A computer that stood still for some minutes is online again less than half a minute after it goes on. Before, it
+  could stay offline for almost two minutes more.
 - The settings of another computer no longer say for a moment that the computer does not send its load.
+- When a page does not open in the browser of an agent on another computer, CodeBot says why.
+  Before, it said only "Request failed."
+- When something fails on another computer that you own or manage, CodeBot now says why.
+  Before, it often said only "Request failed."
+- When you edit a waiting message on another computer and that message is already gone, the edit ends.
+  Before, the edit stayed open with the text "Request failed."
+- The text about a deleted routine of a group chat no longer starts with the word "input".
