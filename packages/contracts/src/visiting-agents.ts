@@ -90,9 +90,12 @@ function decodeOwn(value: unknown): OwnVisitingAgent | null {
   };
 }
 
+/** The only picture another person can give: the one that the computer of the chat keeps for their agent. */
+const SHARED_PICTURE = /^codebot-(?:avatar:\/\/agent|remote-avatar:\/\/[^/?#]+)\/visiting%3A[0-9a-f-]+\?/iu;
+
 function decodeSharedLook(value: unknown): AgentLook | null {
   const look = decodeAgentLook(value);
-  if (look) delete look.avatarUrl;
+  if (look?.avatarUrl && !SHARED_PICTURE.test(look.avatarUrl)) delete look.avatarUrl;
   return look;
 }
 

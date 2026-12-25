@@ -255,6 +255,7 @@ import {
   decodePendingAgentTemplate,
   decodePendingListing,
   decodePendingMarketplaceListing,
+  decodeProcessMemory,
   decodeProviderDetectionSettings,
   decodeRemoteDesktopSetupFromMain,
   decodeRemoteDesktopTestFromMain,
@@ -1037,7 +1038,10 @@ const codebotApi: CodeBotDesktopApi = {
       request: decodeHiddenReloadRequest,
       answer: decodeVoid,
     }),
-    memoryMb: async () => Math.round((await process.getProcessMemoryInfo()).private / 1024),
+    memoryMb: async () => {
+      const memory = decodeProcessMemory(await ipcRenderer.invoke("shell:process-memory"));
+      return Math.round(memory.private / 1024);
+    },
   },
   agentDock: bridgeGroup(IPC_ENDPOINTS.agentDock, {
     publishPresentation: decodeVoid,
