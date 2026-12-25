@@ -265,3 +265,5 @@
 - When Gemini ends its answer while a command or a subagent of it still runs, the chat shows "Waiting for
   background work…", and then the result in a new answer. Before, the chat never showed that result, and
   CodeBot ended the program after 5 minutes, also while the command ran. A run of a routine waits for its command.
+- A chat that stays open while it grows past 100 messages keeps its old messages. Before, they left the window
+  with each new message and did not come back when you scrolled up, until you opened the chat again.

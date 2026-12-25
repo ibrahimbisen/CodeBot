@@ -3,7 +3,7 @@ use codebot_agent_host::channels::apply::apply;
 use codebot_agent_host::channels::recover::recover;
 use codebot_agent_host::channels::service::page_as;
 use codebot_agent_host::channels::store::store;
-use codebot_agent_host::channels::visiting::{self, Action};
+use codebot_agent_host::channels::visiting::{self, Action, SentPicture};
 use codebot_agent_host::channels::writes::ChannelChange;
 use codebot_agent_host::host::HostHooks;
 use codebot_agent_host::lifecycle::create;
@@ -707,12 +707,12 @@ impl World {
     async fn bring(&self, name: &str) -> String {
         self.host.services().install_host(Arc::new(PatOwns));
         self.visiting("pat", Action::Trust { member_id: "sam".into(), may_bring: true }).await;
-        let added = self.visiting("sam", Action::Add { name: name.into(), look: None }).await;
+        let added = self.visiting("sam", Action::Add { name: name.into(), look: None, picture: None }).await;
         added["agentId"].as_str().unwrap().to_string()
     }
 
     async fn work(&self, agent: &str, status: &str) -> Value {
-        self.visiting("sam", Action::Work { agent_id: agent.into(), status: status.into(), look: None }).await["ask"].clone()
+        self.visiting("sam", Action::Work { agent_id: agent.into(), status: status.into(), look: None, picture: None }).await["ask"].clone()
     }
 
     async fn says(&self, agent: &str, ask: &Value, text: &str) {
@@ -726,6 +726,40 @@ impl World {
         self.settled().await;
         lock(&self.factory.prompts)[before..].join("\n").replace('\\', "")
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_picture_of_a_visiting_agent_goes_only_to_the_people_of_its_chat() {
+    let world = World::open().await;
+    let nova = world.bring("Nova").await;
+    let version = "6f1c2a34-5b6d-4e7f-8a9b-0c1d2e3f4a5b";
+    // The first bytes of a PNG file.
+    let png = SentPicture { version: version.into(), mime_type: "image/png".into(), data: "iVBORw0KGgo=".into() };
+    let send = |picture| Action::Work { agent_id: nova.clone(), status: "ready".into(), look: None, picture };
+    let shown = |answer: &Value| answer["agents"][0]["avatarUrl"].as_str().map(str::to_string);
+
+    let not_a_picture = SentPicture { data: "aGVsbG8=".into(), ..png.clone() };
+    assert_eq!(shown(&world.visiting("sam", send(Some(Some(not_a_picture)))).await), None);
+
+    let answer = world.visiting("sam", send(Some(Some(png.clone())))).await;
+    let url = shown(&answer).expect("the picture is listed");
+    assert!(url.starts_with("codebot-avatar://agent/visiting%3A") && url.contains(version), "{url}");
+    // A later request without a picture leaves it, and so does one of a person who does not own the agent.
+    assert_eq!(shown(&world.visiting("sam", send(None)).await), Some(url.clone()));
+    assert_eq!(shown(&world.visiting("pat", send(Some(None))).await), Some(url));
+
+    let file = |person_id: &str, channel_id: Option<&'static str>| {
+        let (actor, agent) = (person(person_id), nova.clone());
+        world.host.run(move |host| async move { visiting::picture(&host, &actor, &agent, channel_id).await })
+    };
+    let kept = file("pat", None).await.unwrap().expect("a person of the chat gets the picture");
+    let path = std::path::PathBuf::from(kept["path"].as_str().unwrap());
+    assert!(path.exists());
+    assert!(file("eve", None).await.unwrap().is_none(), "a person outside the chat gets nothing");
+    assert!(file("pat", Some("another-chat")).await.unwrap().is_none());
+
+    world.visiting("pat", Action::Remove { agent_id: nova.clone() }).await;
+    assert!(!path.exists(), "the picture goes with the agent");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

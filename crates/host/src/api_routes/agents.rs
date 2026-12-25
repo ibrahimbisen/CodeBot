@@ -1032,7 +1032,13 @@ async fn agent_admin(
             RouteAnswer::Json(200, call("agent:set-avatar", json!({ "agentId": agent_id, "image": null })).await?)
         }
         ("GET", "avatar") => {
-            let avatar = agents.resolve_avatar(agent_id.to_string()).await;
+            // The picture of another person's agent goes only to the people of its chat.
+            let avatar = if agent_id.starts_with("visiting:") {
+                let file = agents.channels("visiting-picture", json!({ "agentId": agent_id }), caller).await.map_err(http)?;
+                Some(file).filter(Value::is_object)
+            } else {
+                agents.resolve_avatar(agent_id.to_string()).await
+            };
             let wanted = query(request, "v");
             let Some(avatar) = avatar.filter(|avatar| avatar.get("version").and_then(Value::as_str) == wanted) else {
                 return Err(HttpError::new(404, text("error.team.avatarNotFound")));

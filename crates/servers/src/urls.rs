@@ -102,6 +102,13 @@ pub fn add_remote_preview_urls(value: &mut Value, server_id: &str) {
             }
         }
         Value::Object(record) => {
+            // An agent that another person brought into a chat is listed with `agentId`.
+            if let Some(id) = record.get("agentId").and_then(Value::as_str).filter(|id| id.starts_with("visiting:")).map(str::to_string)
+                && let Some(avatar) = record.get("avatarUrl").and_then(Value::as_str).filter(|url| url.starts_with("codebot-avatar:"))
+            {
+                let avatar = remote_agent_avatar_url(server_id, &id, avatar);
+                record.insert("avatarUrl".into(), avatar.map_or(Value::Null, Value::String));
+            }
             if let Some(id) = record.get("id").and_then(Value::as_str).map(str::to_string) {
                 if record.contains_key("previewUrl") {
                     let media_size = record
@@ -189,6 +196,9 @@ mod tests {
         add_remote_preview_urls(&mut value, "srv");
         assert_eq!(value[0]["previewUrl"], "codebot-remote-attachment://srv/a1?size=12");
         assert_eq!(value[1]["avatarUrl"], "codebot-remote-avatar://srv/ag?v=3");
+        let mut visiting = json!({"agents": [{"agentId": "visiting:1", "avatarUrl": "codebot-avatar://agent/visiting%3A1?v=4"}]});
+        add_remote_preview_urls(&mut visiting, "srv");
+        assert_eq!(visiting["agents"][0]["avatarUrl"], "codebot-remote-avatar://srv/visiting%3A1?v=4");
         assert!(is_local_development_api("http://localhost:3000"));
         assert!(!is_local_development_api("https://localhost"));
     }

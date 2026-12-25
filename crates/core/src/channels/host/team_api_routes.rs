@@ -1489,6 +1489,12 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                     let (channel_id, action) = codebot_agent_host::channels::visiting::parse(&payload).map_err(|error| ServiceFailure::Input(error.message))?;
                     Ok(codebot_agent_host::channels::visiting::act(&self.host, person, &channel_id, action).await)
                 }
+                "visiting-picture" => {
+                    let agent_id = payload["agentId"].as_str().unwrap_or_default().to_string();
+                    let channel_id = payload["channelId"].as_str().map(str::to_string);
+                    let file = codebot_agent_host::channels::visiting::picture(&self.host, &person, &agent_id, channel_id.as_deref()).await;
+                    Ok(Ok(file.unwrap_or(Value::Null)))
+                }
                 "server-guests" => Ok(codebot_agent_host::channels::guests::server_guests(&self.host, &[member_id]).await),
                 "guest-ids" => {
                     let ids = codebot_agent_host::channels::guests::guest_ids(&self.host, payload.as_str().unwrap_or_default()).await;

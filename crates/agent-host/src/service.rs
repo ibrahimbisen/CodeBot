@@ -390,6 +390,10 @@ impl AgentService for AgentHost {
     }
 
     async fn resolve_avatar(&self, agent_id: &str) -> Option<Value> {
+        // The app of this computer also shows the agents that other people brought into its chats.
+        if crate::channels::visiting::is_visiting(agent_id) {
+            return crate::channels::visiting::local_picture(&self.arc()?, agent_id).await;
+        }
         crate::lifecycle::service::resolve_avatar(self, agent_id).await
     }
 
