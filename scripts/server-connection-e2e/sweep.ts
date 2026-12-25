@@ -31,6 +31,7 @@ const GUEST_ALLOWED = new Set([
   "/v1/channels",
   "/v1/channels/read",
   "/v1/channels/image",
+  "/v1/team/people",
   "/v1/agent-notification-levels",
 ]);
 const SECRET = /^\/v1\/admin\/(vault|providers|skills|host\/audit|password-managers|connectors|host\/provider)/u;

@@ -114,6 +114,23 @@ async function reached(name: string, test: () => Promise<boolean> | boolean, det
   checks.add(name, passed, passed ? undefined : await detail());
 }
 
+/** The errors of an unknown site: in a new tab, in an open tab, and in a tab that is gone. */
+function reasonsOfBadAddresses(app: AppHandle): Promise<string[]> {
+  return app.call(
+    `async (address) => {
+      const { browser } = window.codebot;
+      const reason = (work) => work.then(() => "", (error) => String(error.message).replace(/^.*?\\bError(\\[ref:[^\\]]*\\])?: /, ""));
+      const url = "http://nothing.invalid/";
+      const tab = await browser.open({ url: address });
+      const reasons = [await reason(browser.open({ url })), await reason(browser.navigate({ tabId: tab.id, url }))];
+      for (const open of await browser.listTabs())
+        if (open.id === tab.id || open.url === url) await browser.close(open.id);
+      return [...reasons, await reason(browser.navigate({ tabId: tab.id, url }))];
+    }`,
+    address,
+  );
+}
+
 async function ownComputer(app: AppHandle): Promise<void> {
   const tab = await open(app, address);
   await reached(
@@ -263,7 +280,15 @@ async function joinedComputer(client: AppHandle): Promise<void> {
     () => asked,
   );
   await client.call(`async () => window.codebot.browser.stopLiveView()`);
-  await world.host.call(`async (id) => window.codebot.browser.startLiveView(id)`, tab.id);
+  await world.host.call(
+    `async (id) => {
+      const { browser } = window.codebot;
+      await browser.activate(id);
+      await browser.setVisible({ visible: true, target: "main", bounds: { x: 0, y: 0, width: 640, height: 480 } });
+      await browser.startLiveView(id);
+    }`,
+    tab.id,
+  );
   await reached(
     "the window of the host shows the same tab",
     async () => (await seen(world.host)).views.some((view) => view.type === "frame"),
@@ -283,6 +308,13 @@ async function joinedComputer(client: AppHandle): Promise<void> {
     async () => (await seen(client)).views.some((view) => view.type === "stopped" && Boolean(view.reason)),
     async () => (await seen(client)).views.slice(-5),
   );
+  const there = await reasonsOfBadAddresses(client);
+  const here = await reasonsOfBadAddresses(world.host);
+  const same = there
+    .slice(0, 2)
+    .every((reason, index) => reason.includes("net::ERR_NAME_NOT_RESOLVED") && reason === here[index]);
+  checks.add("a page that cannot open gives the same reason as on the own computer", same, { there, here });
+  checks.add("a tab that is gone gives a reason", there[2] === "Browser tab not found.", { there, here });
   await signInHere(client);
   await linkOfTheAgent(client);
   await client.call(`async () => { await window.codebot.servers.select("local"); return true; }`);

@@ -65,6 +65,7 @@ export function DirectConversation(props: DirectConversationProps) {
   let typingIdleTimer: ReturnType<typeof setTimeout> | undefined;
   let stickToLatest = true;
   let lastThreadId: string | undefined;
+  let input: HTMLTextAreaElement | undefined;
   let newMessages: NewMessageTally = { count: 0, anchorId: undefined };
   const timelineRows = createMemo(
     () =>
@@ -211,6 +212,8 @@ export function DirectConversation(props: DirectConversationProps) {
     props.onTypingChange(false);
     setSending(true);
     setError(null);
+    // A click on the Send button took the keyboard. The person goes on to type the next message.
+    input?.focus();
     try {
       const result = await props.onSend(body, crypto.randomUUID());
       setText("");
@@ -431,12 +434,13 @@ export function DirectConversation(props: DirectConversationProps) {
         <Show when={error()}>{(message) => <p class="direct-message-error">{message()}</p>}</Show>
         <div class="direct-composer">
           <Textarea
+            ref={(element: HTMLTextAreaElement) => (input = element)}
             value={text()}
             rows="1"
             maxlength={INPUT_LIMITS.directMessageText}
             aria-label={t("conversation.direct.input", { name: teamMemberName(props.member) })}
             placeholder={t("conversation.direct.input", { name: teamMemberName(props.member) })}
-            disabled={sending()}
+            readonly={sending()}
             onValueChange={updateText}
             onKeyDown={(event) => {
               if (event.isComposing || event.keyCode === 229) return;

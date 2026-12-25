@@ -256,10 +256,12 @@ export function ComposerEditor(props: ComposerEditorProps) {
     const others = props.agents.filter((agent) => agent.id !== props.agentId && !agent.peer);
     return rankAgentMentions(others, mention()?.query ?? "");
   });
-  const matchingPeople = createMemo(() => {
-    const query = mention()?.query.trim().toLocaleLowerCase() ?? "";
-    return (props.people ?? []).filter((person) => !query || person.name.toLocaleLowerCase().includes(query));
-  });
+  const matchingPeople = createMemo(() =>
+    rankAgentMentions(
+      (props.people ?? []).map((person) => ({ person, name: person.name, title: "", description: "" })),
+      mention()?.query ?? "",
+    ).map((entry) => entry.person),
+  );
   const matchesEveryone = createMemo(() => {
     const query = mention()?.query.trim().toLocaleLowerCase() ?? "";
     if (!props.everyoneMention) return false;
@@ -825,6 +827,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
     let value = serializeEditor(editor);
     if (value.length > INPUT_LIMITS.messageText) {
       value = truncateComposerValue(value, INPUT_LIMITS.messageText);
+      warnTextCut();
       setAttachmentTooltip(null);
       renderEditorValue(editor, value, tagSources(), attachmentTokenActions);
       placeCaretAtEnd(editor);
@@ -833,6 +836,10 @@ export function ComposerEditor(props: ComposerEditorProps) {
     lastEmittedValue = value;
     props.onValueChange(value);
     scheduleCaretScroll();
+  }
+
+  function warnTextCut() {
+    toast.error(t("composer.error.textCut", { limit: INPUT_LIMITS.messageText }), { id: PASTE_FAILED_TOAST });
   }
 
   function handleBeforeInput(event: InputEvent) {
@@ -1312,6 +1319,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       return;
     }
 
+    if (normalized.length > text.length) warnTextCut();
     insertPlainText(editor, text);
     emitValue();
     updateMention();

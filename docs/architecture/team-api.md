@@ -764,4 +764,10 @@ that host.
 
 Team API failures use a JSON error envelope with `error` and a stable `code`. Compatibility codes are `client_update_required`, `host_update_required`, and `protocol_error`. Authentication and network failures are projected to `authentication_required` and `network_unavailable` in the desktop connection state. A confirmed compatibility or protocol error stops data-plane requests and automatic reconnect until the user selects `Retry`, restarts, or updates.
 
+An error of a service of the host can hold a path, a name or the words of a program. The host writes it
+to its log and answers 500 with `error.team.requestFailed`. An owner or an admin of the host reads the
+error itself, without secrets (`failure_text` in `crates/host/src/api_server.rs`). Each person reads a
+text of the app that is fixed or that names only numbers and ids (`is_open_text`), and "Agent not found."
+for an agent that is gone.
+
 Protocol support follows the support window in the root `AGENTS.md`: the releases of the last 60 days. A protocol that no release in the window speaks can be deleted. The PR that deletes it raises the minimum protocol and, when old apps must update, the minimum app version; a CI check refuses a minimum app version that is less than 60 days old. The PR also includes a changelog entry and tests for the old-client/new-host and new-client/old-host directions.

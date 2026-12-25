@@ -238,6 +238,15 @@
   again.
 - A routine from another app shows its time in words, for example "Every day at 2:00 AM". Before, it showed a rule for
   computers, for example "Cron 0 2 * * *". A routine that runs one time in another year shows the year.
+- A link to a file in a folder with a space in its name, such as `My Work`, opens the file. Before, the chat showed
+  the raw text of the link.
+- A file link with a line number shows the type of the file.
+- A suggestion of an agent in the CRM shows the values that it changes, for example the old and the new email address.
+  Before, it only named the field.
+- A click on a headline in the Help menu opens the news of that version. Before, each headline opened the news of the
+  version that you use.
+- The Escape key closes only the open list or menu. Before, it also closed the page below it, for example the form for
+  a new agent or the side panel, and it removed the selection in the Library.
 
 ### Changed
 

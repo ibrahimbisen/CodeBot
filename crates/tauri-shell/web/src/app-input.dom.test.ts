@@ -39,7 +39,7 @@ function page(mac: boolean, body = "", reportsInput = false): Page {
       invoke: (command: string, payload: { channel: string; args: Array<Record<string, unknown>> }) => {
         expect(command).toBe("ipc_invoke");
         expect(payload.channel).toBe("shell:app-input");
-        sent.push(payload.args[0]);
+        if (payload.args[0].kind !== "focus") sent.push(payload.args[0]);
         return Promise.resolve(null);
       },
     },
@@ -272,10 +272,10 @@ describe("the app input script", () => {
   it("copies the image of the menu and replaces a misspelled word", async () => {
     const app = page(true, '<img id="image" alt=""><input id="field" value="teh cat">');
     const scope = app.window as unknown as {
-      __codebotCopyContextImage: () => void;
+      __codebotCopyContextImage: () => Promise<void>;
       __codebotReplaceMisspelling: (word: string) => void;
     };
-    scope.__codebotCopyContextImage();
+    await scope.__codebotCopyContextImage();
     expect(app.sent).toEqual([]);
     const image = app.document.getElementById("image") as HTMLImageElement;
     Object.defineProperty(image, "complete", { value: true });
@@ -284,7 +284,7 @@ describe("the app input script", () => {
     app.rightClick(image);
     await app.settle();
     app.sent.length = 0;
-    scope.__codebotCopyContextImage();
+    await scope.__codebotCopyContextImage();
     expect(app.sent).toHaveLength(1);
     expect(app.sent[0].kind).toBe("context-image");
     const commands: unknown[][] = [];

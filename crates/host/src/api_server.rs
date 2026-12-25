@@ -40,7 +40,7 @@ use codebot_team::v4_adapter::ResponseOptions;
 use codebot_team::webrtc_adapter::{HttpCodecOptions, team_http_codec};
 use serde_json::{Map, Value, json};
 
-use crate::api_routes::{RouteAnswer, RouteServices};
+use crate::api_routes::{RouteAnswer, RouteServices, service_error};
 use crate::error::HostError;
 use crate::guest_door::GuestGate;
 
@@ -54,7 +54,7 @@ use crate::ports::{
     presence_snapshot,
 };
 use crate::service::HostService;
-use crate::texts::{is_fixed_source_text, text};
+use crate::texts::text;
 
 /// Called with every presence snapshot (`onPresence`: the host sends it as `presence` on `host_events()`).
 pub type PresenceListener = Arc<dyn Fn(&Value) + Send + Sync>;
@@ -70,6 +70,8 @@ const WEBSOCKET_PROTOCOL: &str = "codebot-team-v1";
 const TEST_LEGACY_PROTOCOLS: [&str; 2] = ["codebot-events-snapshot", "codebot-events"];
 const EVENTS_ROUTE: &str = "/v1/events";
 const REMOTE_DESKTOP_UPGRADE_ROUTE: &str = "/v1/remote-desktop";
+/// The longest reason of a failure that goes to an owner or an admin.
+const REASON_LENGTH: usize = 600;
 /// The route groups that answer when the agent service does not, with the restart that ends its silence.
 const ROUTES_WITHOUT_AGENTS: [&str; 5] =
     ["/v1/admin/host/", "/v1/host/", "/v1/client/", "/v1/live-activity/", "/v1/push-notifications/"];
@@ -946,7 +948,7 @@ impl Inner {
             Ok(Answer::Json(status, value)) => encode(&route, status, &value),
             Ok(Answer::Empty(status)) => HttpResponse { status, headers: base_headers(), body: Vec::new(), accept: None },
             Ok(Answer::Raw(response)) => response,
-            Err(error) => encode(&route, error.status, &json!({ "error": error.message })),
+            Err(error) => encode(&route, error.status, &json!({ "error": self.failure_text(&request, error) })),
         }
     }
 
@@ -1044,12 +1046,22 @@ impl Inner {
         guests.answer(&request, &|_| self.presence()).await.map(Into::into)
     }
 
-    async fn sync_members_for_admin(&self, request: &HttpRequest) {
+    /// The host, when an owner or an admin asks: only they change who is a member.
+    fn host_for_admin(&self, request: &HttpRequest) -> Option<Arc<HostService>> {
+        self.host().filter(|_| self.from_admin(request))
+    }
+
+    fn from_admin(&self, request: &HttpRequest) -> bool {
         let token = bearer_token(first_header_value(&request.headers, "authorization").as_deref());
-        let member = token.as_deref().and_then(|token| self.store.lock().authenticate(token));
-        let Some(host) = self.host().filter(|_| member.is_some_and(|member| codebot_team::auth::can_administer_server(Some(member.role)))) else { return };
-        if let Err(error) = host.list_members().await {
-            tracing::warn!(error = %error.message, "The members were not read from the account.");
+        let member = token.and_then(|token| self.store.lock().authenticate(&token));
+        member.is_some_and(|member| codebot_team::auth::can_administer_server(Some(member.role)))
+    }
+
+    /// The text of a failure for the person who asked: an owner or an admin of the host also reads the reason.
+    fn failure_text(&self, request: &HttpRequest, error: HttpError) -> String {
+        match error.reason {
+            Some(reason) if self.from_admin(request) => reason.chars().take(REASON_LENGTH).collect(),
+            _ => error.message,
         }
     }
 
@@ -1078,8 +1090,21 @@ impl Inner {
                 None => Some(snapshot),
             };
         }
-        if request.method == "GET" && split_target(&request.target).is_some_and(|(path, _)| path == "/v1/team/members") {
-            self.sync_members_for_admin(request).await;
+        let path = split_target(&request.target).map(|(path, _)| path);
+        match (request.method.as_str(), path.as_deref()) {
+            ("GET", Some("/v1/team/members")) => {
+                if let Some(host) = self.host_for_admin(request)
+                    && let Err(error) = host.list_members().await
+                {
+                    tracing::warn!(error = %error.message, "The members were not read from the account.");
+                }
+            }
+            ("POST", Some("/v1/team/people")) => {
+                if let Some(host) = self.host_for_admin(request) {
+                    host.refresh_members().await;
+                }
+            }
+            _ => {}
         }
         let mut outcome = self.front.handle(&front_request);
         if outcome == Outcome::NeedBody {
@@ -1536,7 +1561,7 @@ fn body_of(request: &HttpRequest) -> Vec<u8> {
 }
 
 /// The catch block of `#handle`: a `TeamStoreError` is 400, an error with an HTTP status keeps it, and any other
-/// error is 500 with its text when it is a fixed source text (else `error.team.requestFailed`).
+/// error is a [`service_error`].
 fn http_error(error: HostError) -> HttpError {
     if error.tag.as_deref() == Some("TeamStoreError") {
         return HttpError::new(400, error.message);
@@ -1545,11 +1570,7 @@ fn http_error(error: HostError) -> HttpError {
     if let Some(status) = error.status.filter(|_| error.name != "AuthApiError") {
         return HttpError::new(status, error.message);
     }
-    if is_fixed_source_text(&error.message) {
-        return HttpError::new(500, error.message);
-    }
-    tracing::error!(error = %error.message, "Team API request failed:");
-    HttpError::new(500, text("error.team.requestFailed"))
+    service_error(500, error.message)
 }
 
 /// `#json(response, status, value)`: the route codec of the peer, a trailing newline, and the headers of `#handle`.

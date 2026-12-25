@@ -593,6 +593,10 @@ impl codebot_app_services::HostService for SharedHost {
         self.service.team_members()
     }
 
+    async fn refresh_members(&self) {
+        self.service.refresh_members().await;
+    }
+
     async fn list_invites(&self) -> Result<Value, ServiceError> {
         self.service.list_invites().await.map_err(service_error)
     }
