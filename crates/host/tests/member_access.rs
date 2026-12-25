@@ -674,7 +674,53 @@ async fn read_typing(setup: &Setup, who: &str, member_id: &str) -> Value {
     members.iter().find(|member| member["id"] == member_id).expect("the member")["typingBotId"].clone()
 }
 
+async fn shows_online(setup: &Setup, who: &str, member_id: &str) -> Value {
+    let (status, body) = setup.send(who, "GET", "/v1/team/presence", None).await;
+    assert_eq!(status, 200, "{body}");
+    let presence: Value = serde_json::from_str(&body).expect("JSON");
+    let members = presence["members"].as_array().expect("the members");
+    members.iter().find(|member| member["id"] == member_id).expect("the member")["online"].clone()
+}
+
 const SETTLE: Duration = Duration::from_millis(400);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_whose_link_stays_broken_is_offline_and_a_short_break_does_not_show() {
+    let setup = setup().await;
+    setup.api.show_breaks_after(SETTLE);
+    let (viewer, reader) = (Peer::open(&setup, "viewer").await, Peer::open(&setup, "chatter").await);
+    tokio::time::sleep(SETTLE).await;
+    let id = setup.ids["viewer"].as_str();
+    let session = setup.agents.store.as_ref().expect("the store").lock().authenticate_session(&setup.tokens["viewer"]);
+    let session = &session.expect("the session of the viewer").session_id;
+    let told = |reader: &Peer| {
+        let frames = reader.frames.lock().unwrap();
+        let of = |frame: &Value| frame["snapshot"]["members"].as_array()?.iter().find(|member| member["id"] == id)?["online"].as_bool();
+        frames.iter().filter(|frame| frame["type"] == "team-presence").filter_map(of).collect::<Vec<bool>>()
+    };
+    assert_eq!(shows_online(&setup, "owner", id).await, json!(true));
+    let before = told(&reader).len();
+
+    TeamApi::session_path_changed(&*setup.api, session, true);
+    tokio::time::sleep(SETTLE / 4).await;
+    TeamApi::session_path_changed(&*setup.api, session, false);
+    tokio::time::sleep(SETTLE * 2).await;
+    assert_eq!(shows_online(&setup, "owner", id).await, json!(true));
+    assert_eq!(told(&reader).len(), before, "nobody hears of a short break");
+
+    TeamApi::session_path_changed(&*setup.api, session, true);
+    TeamApi::session_path_changed(&*setup.api, session, true);
+    assert_eq!(shows_online(&setup, "owner", id).await, json!(true));
+    tokio::time::sleep(SETTLE * 2).await;
+    assert_eq!(shows_online(&setup, "owner", id).await, json!(false));
+    assert_eq!(told(&reader)[before..], [false]);
+
+    TeamApi::session_path_changed(&*setup.api, session, false);
+    assert_eq!(shows_online(&setup, "owner", id).await, json!(true));
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(told(&reader)[before..], [false, true]);
+    drop(viewer);
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn typing_to_a_hidden_agent_is_ignored_and_a_hidden_agent_is_not_in_the_presence() {
