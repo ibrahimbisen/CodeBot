@@ -821,6 +821,46 @@ mod tests {
         app.client.stop().await;
     }
 
+    /// An agent that opens its next sessions in a bad way: `faults` of `FAKE_FAULTS`.
+    async fn app_with(folder: &Path, version: &str, faults: &[(&str, &str)]) -> Option<(App, PathBuf)> {
+        let (mut spec, log) = agent(folder, "antigravity", version)?;
+        spec.env.push(("FAKE_FAULTS".into(), folder.to_string_lossy().into_owned()));
+        let app = App::start(client(spec, None, None), folder).await;
+        for (name, count) in faults {
+            std::fs::write(folder.join(name), count).unwrap();
+        }
+        Some((app, log))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_chat_that_opens_without_models_opens_one_more_time_in_a_new_process() {
+        let folder = tempfile::tempdir().unwrap();
+        let Some((mut app, log)) = app_with(folder.path(), "1.5.14", &[("no-models", "1")]).await else { return };
+        let chat = app.chat().await;
+        assert_eq!(processes_with(&log, "session/new").len(), 3, "the list of models, the process without models, the new one");
+        assert_eq!(app.client.processes().len(), 2, "the process without models did not end");
+        assert_eq!(app.turn(&chat, "Use the tool.").await, (Some(chat.clone()), chat.clone(), "completed".to_string()));
+
+        std::fs::write(folder.path().join("no-models"), "2").unwrap();
+        let failed = app.client.request("thread/start", json!({ "cwd": app.cwd }), None).await.unwrap_err();
+        assert_eq!(failed.message(), "antigravity could not load its models. Send your message again.");
+        app.until_running(&[&chat]).await;
+        app.client.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_turn_without_the_tools_of_codebot_is_no_success() {
+        for (version, state) in [("1.5.14", "failed"), ("1.5.10", "completed")] {
+            let folder = tempfile::tempdir().unwrap();
+            let Some((mut app, log)) = app_with(folder.path(), version, &[("no-tools", "2")]).await else { return };
+            let chat = app.chat().await;
+            assert_eq!(app.turn(&chat, "Hello").await.2, state, "Gemini {version}");
+            assert_eq!(app.turn(&chat, "Hello again").await.2, "completed");
+            assert_eq!(processes_with(&log, "session/load").len(), usize::from(state == "failed"), "Gemini {version}");
+            app.client.stop().await;
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn only_an_old_hermes_needs_a_process_for_each_chat() {
         for (version, processes) in [("0.21.5", 2), ("0.22.3", 0)] {

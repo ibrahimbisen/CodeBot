@@ -9,6 +9,9 @@
 // FAKE_RESUME=1: it resumes sessions. FAKE_REFUSED=<server>: like Gemini with an MCP server that has a tool which Google
 // refuses, every prompt fails in a process that ever got that server; the log says with which servers a session opened.
 // "please build": like Gemini, the prompt ends while a command still runs, and the agent tells its end by itself.
+// FAKE_FAULTS=<folder>: how many more sessions open without models (file "no-models"), and how many more times the agent
+// does not read the list of the app's tools (file "no-tools"), which it does when a session opens and, without a list, at
+// the next prompt.
 const fs = require("node:fs");
 const readline = require("node:readline");
 
@@ -40,6 +43,31 @@ const keepServers = (sessionId, list) => {
 
 const update = (sessionId, value) => write({ method: "session/update", params: { sessionId, update: value } });
 
+/** Whether the fault happens now. */
+function fault(name) {
+  const file = process.env.FAKE_FAULTS && `${process.env.FAKE_FAULTS}/${name}`;
+  const left = file && fs.existsSync(file) ? Number(fs.readFileSync(file, "utf8")) : 0;
+  if (left > 0) fs.writeFileSync(file, String(left - 1));
+  return left > 0;
+}
+
+const withTools = new Set();
+const bridgeOf = (sessionId) =>
+  (servers.get(oneServer ? "all" : sessionId) || []).find((entry) => entry.type === "http" && entry.name === "codebot");
+
+async function listTools(sessionId) {
+  if (withTools.has(sessionId) || !bridgeOf(sessionId) || fault("no-tools")) return;
+  await askBridge(sessionId, "tools/list", {});
+  withTools.add(sessionId);
+}
+
+async function open(sessionId, params) {
+  keepServers(sessionId, params.mcpServers);
+  withTools.delete(sessionId);
+  await listTools(sessionId);
+  return fault("no-models") ? {} : { models: listed() };
+}
+
 function build(sessionId) {
   builds.add(sessionId);
   const input = { CommandLine: "npm run build" };
@@ -52,25 +80,25 @@ function build(sessionId) {
   }, 600);
 }
 
-/** `tools/call` of `tool` on the session's "codebot" server (streamable HTTP, one POST): the text of its answer. */
-async function callTool(sessionId) {
-  const server = (servers.get(oneServer ? "all" : sessionId) || []).find((entry) => entry.type === "http" && entry.name === "codebot");
-  if (!server) return "no bridge";
+/** One request to the session's "codebot" server (streamable HTTP, one POST): its answer, or the HTTP status. */
+async function askBridge(sessionId, method, params) {
+  const server = bridgeOf(sessionId);
   const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
   for (const header of server.headers || []) headers[header.name] = header.value;
-  const body = {
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/call",
-    params: { name: tool, arguments: { text: "from the agent" } },
-  };
-  const response = await fetch(server.url, { method: "POST", headers, body: JSON.stringify(body) });
+  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });
+  const response = await fetch(server.url, { method: "POST", headers, body });
   const messages = (await response.text())
     .split("\n")
     .filter((line) => line.startsWith("data: "))
     .map((line) => JSON.parse(line.slice(6)));
-  const answer = messages.find((message) => message.id === 1);
-  if (!answer) return `no answer (${response.status})`;
+  return { status: response.status, answer: messages.find((message) => message.id === 1) };
+}
+
+/** `tools/call` of `tool`: the text of its answer. */
+async function callTool(sessionId) {
+  if (!bridgeOf(sessionId)) return "no bridge";
+  const { status, answer } = await askBridge(sessionId, "tools/call", { name: tool, arguments: { text: "from the agent" } });
+  if (!answer) return `no answer (${status})`;
   if (answer.error) return `error: ${answer.error.message}`;
   return answer.result.content.map((item) => item.text || "").join("");
 }
@@ -97,14 +125,13 @@ async function answer(request) {
       if (!authenticated) throw new Error("not authenticated");
       sessions += 1;
       const sessionId = oneServer ? `fake-session-${process.pid}-${sessions}` : `fake-session-${sessions}`;
-      keepServers(sessionId, params.mcpServers);
-      return { sessionId, models: listed() };
+      return { sessionId, ...(await open(sessionId, params)) };
     }
     case "session/load":
     case "session/resume":
-      keepServers(params.sessionId, params.mcpServers);
-      return { models: listed() };
+      return open(params.sessionId, params);
     case "session/prompt": {
+      await listTools(params.sessionId);
       if (JSON.stringify(params.prompt).includes("please crash")) process.exit(3);
       if (JSON.stringify(params.prompt).includes("please build")) {
         build(params.sessionId);

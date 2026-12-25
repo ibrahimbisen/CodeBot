@@ -30,7 +30,7 @@ use codebot_mcp::stdio_relay::{RelayTimings, StdioMcpLaunch, StdioMcpRelay};
 use crate::texts::{Param, text, text_with};
 use async_trait::async_trait;
 use codebot_providers::acp::{AcpClient, AcpConfig};
-use codebot_providers::acp_facade::{AcpFacade, FacadeEvent, FacadeOptions, MCP_SERVER_FAILED_METHOD};
+use codebot_providers::acp_facade::{AcpFacade, FacadeEvent, FacadeOptions, MCP_SERVER_FAILED_METHOD, ToolLists};
 use codebot_providers::acp_flavor::{Flavor, OPENCODE_INTERNAL_FAILURE, flavor_flag, flavor_from_key, flavor_value};
 use codebot_providers::acp_gemini::GeminiOptions;
 use codebot_providers::acp_mcp::{McpForm, acp_mcp_server_name, acp_mcp_servers};
@@ -655,7 +655,7 @@ pub struct AcpFacadeRuntimeClient {
     turns: Arc<Mutex<Turns>>,
     /// `#bridge`, `#bridgeSessions` (by thread id) and `#computerUse`.
     bridge: McpBridge,
-    bridge_sessions: Mutex<HashMap<String, BridgeSession>>,
+    bridge_sessions: Arc<Mutex<HashMap<String, BridgeSession>>>,
     computer_use: Mutex<HashMap<String, bool>>,
     /// `#toolRequests` and `#bridgeRequests`: the tool calls that wait for the app's answer.
     tool_requests: Arc<Mutex<ToolRequests>>,
@@ -772,7 +772,7 @@ impl AcpFacadeRuntimeClient {
             open_threads: Mutex::default(),
             turns: Arc::default(),
             bridge: McpBridge::new(),
-            bridge_sessions: Mutex::default(),
+            bridge_sessions: Arc::default(),
             computer_use: Mutex::default(),
             tool_requests: Arc::default(),
             mcp: None,
@@ -1084,6 +1084,12 @@ impl AcpFacadeRuntimeClient {
         self.bridge.close().await;
     }
 
+    /// `mcp.listedWithin` of the thread's bridge session.
+    fn tool_lists(&self) -> ToolLists {
+        let sessions = Arc::clone(&self.bridge_sessions);
+        ToolLists(Arc::new(move |thread, from, limit| lock(&sessions).get(thread).is_none_or(|session| session.listed_within(from, limit))))
+    }
+
     fn facade(&self) -> Option<AcpFacade> {
         lock(&self.facade).clone()
     }
@@ -1127,6 +1133,7 @@ impl AcpFacadeRuntimeClient {
             signed_out_when_only_method: spec.extras.signed_out_when_only_method.clone(),
             known_models: spec.extras.known_models.clone(),
             one_chat: spec.extras.one_chat,
+            tool_lists: Some(self.tool_lists()),
             opencode: spec.extras.opencode.as_ref().map(|opencode| {
                 codebot_providers::opencode_usage::OpenCodeAccount::new(
                     (opencode.agent_environment)().into_iter().collect(),
