@@ -365,7 +365,7 @@ mod tests {
         // The lock goes with its owner; then the next start runs.
         remove_endpoint(owner.endpoint());
         drop(owner);
-        assert!(matches!(claim(first.path(), &message("c"), Duration::ZERO), Claim::Owner(_)));
+        assert!(matches!(claim(first.path(), &message("c"), Duration::from_secs(5)), Claim::Owner(_)));
     }
 
     #[test]

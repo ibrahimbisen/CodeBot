@@ -187,8 +187,10 @@ async fn a_connected_github_gives_the_agents_its_tools_and_its_git_sign_in() {
     rig.stop().await;
 }
 
+#[cfg(unix)]
 struct FakeDriver;
 
+#[cfg(unix)]
 impl Spawner for FakeDriver {
     fn spawn(&self, spec: &SpawnSpec) -> std::io::Result<tokio::process::Child> {
         let listener = tokio::net::UnixListener::bind(&spec.args[2])?;
@@ -202,8 +204,10 @@ impl Spawner for FakeDriver {
     }
 }
 
+#[cfg(unix)]
 struct Permissions(Arc<AtomicBool>);
 
+#[cfg(unix)]
 impl PermissionReader for Permissions {
     fn read<'a>(
         &'a self,
@@ -225,6 +229,7 @@ impl PermissionReader for Permissions {
     }
 }
 
+#[cfg(unix)]
 fn fake_computer_use(rig: &Rig, accessibility: &Arc<AtomicBool>) -> Arc<ComputerUse> {
     let accessibility = Arc::clone(accessibility);
     rig.context.shared(|context| {

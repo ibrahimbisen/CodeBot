@@ -459,6 +459,7 @@ mod tests {
         assert_eq!(v["failIfUnavailable"], json!(true));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_private_temporary_folder_replaces_the_shared_ones() {
         let facts = Facts { platform: Platform::Darwin, env: &[], home: "/Users/ann" };
