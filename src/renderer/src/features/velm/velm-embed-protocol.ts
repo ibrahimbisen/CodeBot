@@ -82,7 +82,7 @@ export interface VelmFileToSave {
 
 export type VelmSaveOutcome = { readonly saved: true } | { readonly saved: false; readonly error?: string };
 
-const VELM_SETTING_KEYS = ["align_objects", "snap_to_grid", "link_previews", "minimap"] as const;
+const VELM_SETTING_KEYS = ["align_objects", "snap_to_grid", "link_previews", "minimap", "wheel_zooms"] as const;
 
 export type VelmSettingKey = (typeof VELM_SETTING_KEYS)[number];
 

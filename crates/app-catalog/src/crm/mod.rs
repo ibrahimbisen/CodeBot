@@ -421,13 +421,10 @@ pub fn register(registry: &mut Registry, crm: &Arc<Crm>, services: &AppServices)
     }
 }
 
-/// One CRM channel call, as `crmIpcHandlers` answers it.
-pub async fn call(crm: &Arc<Crm>, services: &AppServices, method: &str, params: Value) -> Outcome<Value> {
-    let (server_id, payload) = scope::parse(&params)?;
-    let server_id = server_id.to_owned();
-    let payload = payload.cloned();
+/// The checked input of a CRM channel (`crm-inputs.ts`).
+pub fn input_of(method: &str, payload: Option<&Value>) -> Outcome<Value> {
     let decode = |check: fn(&Value) -> bool, message: &str| -> Outcome<Value> {
-        payload.clone().filter(check).ok_or_else(|| bad(message))
+        payload.filter(|value| check(value)).cloned().ok_or_else(|| bad(message))
     };
     let input = match method {
         "crm:overview" | "crm:settings" => Value::Null,
@@ -446,19 +443,28 @@ pub async fn call(crm: &Arc<Crm>, services: &AppServices, method: &str, params: 
         // `parseCrmSourceConnect`: the Stripe key is a known secret from here on (`registerSecretValue(value.key)`).
         codebot_runtime::redaction::register_secret_value(key, false);
     }
-    if server_id != LOCAL_SERVER_ID {
-        // `remote(serverId, path, decoder, body)`: a POST to the server, only when it has the CRM.
-        let servers = services.servers();
-        if !servers.supports_capability(&server_id, CRM_CAPABILITY).await {
-            return Err(bad(texts::SERVER_TOO_OLD));
-        }
-        let body = if input.is_null() { json!({}) } else { input };
-        let (path, decoder) = route(method);
-        return servers
-            .request_decoded(&server_id, path, RemoteRequestInit::post(body), decoder)
-            .await
-            .map_err(service_error);
+    Ok(input)
+}
+
+/// One CRM channel call, as `crmIpcHandlers` answers it.
+pub async fn call(crm: &Arc<Crm>, services: &AppServices, method: &str, params: Value) -> Outcome<Value> {
+    let (server_id, payload) = scope::parse(&params)?;
+    let input = input_of(method, payload)?;
+    if server_id == LOCAL_SERVER_ID {
+        return run(crm, method, input, Actor::local_person()).await;
     }
+    // `remote(serverId, path, decoder, body)`: a POST to the server, only when it has the CRM.
+    let servers = services.servers();
+    if !servers.supports_capability(server_id, CRM_CAPABILITY).await {
+        return Err(bad(texts::SERVER_TOO_OLD));
+    }
+    let body = if input.is_null() { json!({}) } else { input };
+    let (path, decoder) = route(method);
+    servers.request_decoded(server_id, path, RemoteRequestInit::post(body), decoder).await.map_err(service_error)
+}
+
+/// A checked call on the CRM of this computer; `actor` is the person who changes it.
+pub async fn run(crm: &Arc<Crm>, method: &str, input: Value, actor: Actor) -> Outcome<Value> {
     let text_of = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
     let crm = Arc::clone(crm);
     match method {
@@ -484,7 +490,7 @@ pub async fn call(crm: &Arc<Crm>, services: &AppServices, method: &str, params: 
                     "crm:activity" => {
                         crm.activity(&text_of("customerId").unwrap_or_default(), text_of("after").as_deref())
                     }
-                    "crm:apply" => crm.apply(&input, &Actor::local_person()),
+                    "crm:apply" => crm.apply(&input, &actor),
                     "crm:source-disconnect" => crm.source_disconnect(&text_of("sourceId").unwrap_or_default()),
                     "crm:source-sync" => crm.source_sync(&text_of("sourceId").unwrap_or_default()),
                     _ => crm.set_settings(input.get("enabled").and_then(Value::as_bool).unwrap_or(false)),

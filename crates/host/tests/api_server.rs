@@ -664,6 +664,7 @@ async fn replay_events(api: &LoopbackTeamApi, port: u16, steps: &[Value], values
 /// A fake updater for the update and restart routes (`host_update`).
 struct FakeUpdates {
     calls: Mutex<Vec<String>>,
+    requested_by: Mutex<Option<String>>,
 }
 
 fn update_snapshot(phase: &str, restart: Value) -> Value {
@@ -683,7 +684,11 @@ fn update_snapshot(phase: &str, restart: Value) -> Value {
 impl codebot_host::api_routes::host_update::TeamHostUpdate for FakeUpdates {
     fn status(&self) -> codebot_host::ports::BoxFuture<'_, Result<Value, codebot_host::api_routes::host_update::UpdateRefusal>> {
         self.calls.lock().unwrap().push("status".into());
-        Box::pin(async { Ok(update_snapshot("ready", Value::Null)) })
+        let restart = match self.requested_by.lock().unwrap().as_deref() {
+            Some(name) => json!({ "requestedBy": name, "mode": "now", "waitingFor": [] }),
+            None => Value::Null,
+        };
+        Box::pin(async move { Ok(update_snapshot("ready", restart)) })
     }
     fn check(&self) -> codebot_host::ports::BoxFuture<'_, Result<Value, codebot_host::api_routes::host_update::UpdateRefusal>> {
         Box::pin(async {
@@ -733,10 +738,10 @@ impl codebot_host::api_routes::host_update::TeamHostUpdate for FakeUpdates {
 async fn an_admin_updates_and_restarts_the_host() {
     let setup = setup(None, true);
     assert!(!setup.api.served_capabilities().contains("host-update-v1"));
-    let fake = Arc::new(FakeUpdates { calls: Mutex::default() });
+    let fake = Arc::new(FakeUpdates { calls: Mutex::default(), requested_by: Mutex::default() });
     setup.api.install_routes(|routes| routes.set_host_update(fake.clone()));
     let served = setup.api.served_capabilities();
-    for capability in ["host-update-v1", "host-release-v1", "host-restart-v1"] {
+    for capability in ["host-update-v1", "host-member-update-v1", "host-release-v1", "host-restart-v1"] {
         assert!(served.contains(capability), "{capability} is advertised");
     }
     let port = setup.api.start().await.unwrap().unwrap();
@@ -782,5 +787,17 @@ async fn an_admin_updates_and_restarts_the_host() {
     assert_eq!(restart.status, 200, "{}", restart.body);
     assert_eq!(restart.json(), json!({}));
     assert_eq!(fake.calls.lock().unwrap().as_slice(), ["status", "start 36 Now", "restart"].map(String::from));
+
+    // A member asks for the update when no work runs, and does not change a restart that a person asked for.
+    fake.calls.lock().unwrap().clear();
+    let member = "host-member-update-v1";
+    let started = post(with(member), "/v1/host/update/start", json!({})).await;
+    assert_eq!((started.status, started.json()["phase"].clone()), (200, json!("downloading")), "{}", started.body);
+    *fake.requested_by.lock().unwrap() = Some("Kim".into());
+    let kept = post(with(member), "/v1/host/update/start", json!({})).await;
+    assert_eq!((kept.status, kept.json()["restart"]["requestedBy"].clone()), (200, json!("Kim")), "{}", kept.body);
+    assert_eq!(fake.calls.lock().unwrap().as_slice(), ["status", "start 36 WhenIdle", "status"].map(String::from));
+    let old = post(with("host-update-v1"), "/v1/host/update/start", json!({})).await;
+    assert_eq!(old.status, 400);
     setup.api.stop().await.unwrap();
 }

@@ -1,9 +1,12 @@
 //! The update and restart routes of the Team API host (`route-host-update.ts` and `route-host-restart.ts`): an owner or
 //! an admin of the server asks this computer's app to download the newest release and restart into it, or to
-//! restart. The app installs the port ([`TeamHostUpdate`], the shell's updater); without it the routes answer
-//! `hostUpdateUnsupported` / `hostRestartUnsupported` and the capabilities are not advertised.
+//! restart. Each member can ask for the update when no work runs (`host-member-update-v1`); the setting "Allow updates
+//! from server members" of this computer refuses both. The app installs the port ([`TeamHostUpdate`], the shell's
+//! updater); without it the routes answer `hostUpdateUnsupported` / `hostRestartUnsupported` and the capabilities are
+//! not advertised.
 //!
-//! Wire shapes: `packages/contracts/src/team-protocol/host-update-v1.ts`, `host-release-v1.ts`, `host-restart-v1.ts`.
+//! Wire shapes: `packages/contracts/src/team-protocol/host-update-v1.ts`, `host-member-update-v1.ts`,
+//! `host-release-v1.ts`, `host-restart-v1.ts`.
 use std::sync::Arc;
 
 use codebot_team::error::HttpError;
@@ -25,6 +28,9 @@ pub const UPDATE_CHECK: &str = "/v1/admin/host/update/check";
 pub const UPDATE_START: &str = "/v1/admin/host/update/start";
 pub const UPDATE_CANCEL: &str = "/v1/admin/host/update/cancel";
 pub const UPDATE_SETTINGS: &str = "/v1/admin/host/update/settings";
+pub const MEMBER_UPDATE_STATUS: &str = "/v1/host/update/status";
+pub const MEMBER_UPDATE_CHECK: &str = "/v1/host/update/check";
+pub const MEMBER_UPDATE_START: &str = "/v1/host/update/start";
 pub const RELEASE_STATUS: &str = "/v1/host/release/status";
 pub const RELEASE_CHECK: &str = "/v1/host/release/check";
 pub const RESTART: &str = "/v1/admin/host/restart";
@@ -96,7 +102,7 @@ pub trait TeamHostUpdate: Send + Sync {
 
 /// The capabilities of an installed port.
 pub fn capabilities(port: &dyn TeamHostUpdate) -> Vec<&'static str> {
-    let mut served = vec![UPDATE_CAPABILITY, RELEASE_CAPABILITY];
+    let mut served = vec![UPDATE_CAPABILITY, MEMBER_UPDATE_CAPABILITY, RELEASE_CAPABILITY];
     if port.can_restart() {
         served.push(RESTART_CAPABILITY);
     }
@@ -139,18 +145,31 @@ pub async fn route_host_update(
         port.restart(requester(request)).await.map_err(refused)?;
         return Ok(Some(RouteAnswer::Json(200, json!({}))));
     }
-    if ![UPDATE_STATUS, UPDATE_CHECK, UPDATE_START, UPDATE_CANCEL, UPDATE_SETTINGS].contains(&path) {
+    let by_member = [MEMBER_UPDATE_STATUS, MEMBER_UPDATE_CHECK, MEMBER_UPDATE_START].contains(&path);
+    if !by_member && ![UPDATE_STATUS, UPDATE_CHECK, UPDATE_START, UPDATE_CANCEL, UPDATE_SETTINGS].contains(&path) {
         return Ok(None);
     }
-    let Some(port) = port.filter(|_| request.has(UPDATE_CAPABILITY)) else {
+    let capability = if by_member { MEMBER_UPDATE_CAPABILITY } else { UPDATE_CAPABILITY };
+    let Some(port) = port.filter(|_| request.has(capability)) else {
         return Err(HttpError::new(400, text("error.team.hostUpdateUnsupported")));
     };
-    require_admin(request)?;
+    if !by_member {
+        require_admin(request)?;
+    }
     let body = request.body()?;
     let invalid = || HttpError::new(400, "A valid JSON object is required.");
     let answer = match path {
-        UPDATE_STATUS => port.status().await,
-        UPDATE_CHECK => port.check().await,
+        UPDATE_STATUS | MEMBER_UPDATE_STATUS => port.status().await,
+        UPDATE_CHECK | MEMBER_UPDATE_CHECK => port.check().await,
+        MEMBER_UPDATE_START => {
+            // A restart that a person asked for stays as it is (`requestWhenIdle`).
+            let now = port.status().await.map_err(refused)?;
+            if now.pointer("/restart/requestedBy").is_some_and(Value::is_string) {
+                Ok(now)
+            } else {
+                port.start(requester(request), RestartMode::WhenIdle).await
+            }
+        }
         UPDATE_START => {
             let mode = match body.get("restart").and_then(Value::as_str) {
                 Some("when-idle") => RestartMode::WhenIdle,

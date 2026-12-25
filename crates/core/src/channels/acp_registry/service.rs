@@ -139,7 +139,7 @@ impl AcpRegistry {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn set_status(&self, registry_id: &str, state: &str, message: Option<String>) {
+    pub(super) fn set_status(&self, registry_id: &str, state: &str, message: Option<String>) {
         let value = json!({ "registryId": registry_id, "state": state, "message": message });
         let mut locked = self.lock();
         match locked.status.iter_mut().find(|(id, _)| id == registry_id) {

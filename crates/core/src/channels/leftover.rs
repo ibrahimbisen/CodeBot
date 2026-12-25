@@ -34,9 +34,12 @@ pub const GROUP: Group = Group {
 /// The leftover host of the app (`createLeftoverHost`), one per app.
 pub struct SharedLeftover(pub Arc<LeftoverHost>);
 
+pub fn shared(context: &Context) -> Arc<SharedLeftover> {
+    context.shared(|context| SharedLeftover(LeftoverHost::new(&context.user_data, context.services.clone())))
+}
+
 fn register(registry: &mut Registry, context: &Context) {
-    let shared = context.shared(|context| SharedLeftover(LeftoverHost::new(&context.user_data, context.services.clone())));
-    let host = Arc::clone(&shared.0);
+    let host = Arc::clone(&shared(context).0);
     let emitter = context.clone();
     host.set_emitter(Arc::new(move |event, payload| emitter.emit(event, payload)));
     codebot_app_catalog::leftover::register(registry, &host, &context.services);

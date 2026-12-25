@@ -495,6 +495,10 @@ fn turn_runs_nowhere(
     {
         return Ok(false);
     }
+    let shown = host.conversation().with(host, |runtime| runtime.targets_with_turn(&[turn_id.to_string()]))?;
+    if shown.is_empty() {
+        return Ok(false);
+    }
     if !is_empty_list(&port(host, "mailbox.findDeliveriesByTurn", vec![json!(agent_id), json!(turn_id)])?) {
         return Ok(false);
     }

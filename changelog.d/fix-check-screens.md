@@ -209,3 +209,25 @@
 - A size of 100 MB or more shows without a decimal place, so that the progress of a download fits its card.
 - A long page name at the top of a page, or a long server name, ends with dots. Before, it was cut in the middle of a
   letter.
+- After "Commit & push" or "Commit, push & PR", the window stays open until the end and shows the result, the link of the
+  pull request, or why the push did not work. Before, it closed after the commit, and nobody saw that a push failed.
+- When a push does not work, a second try sends the commit that you already have. Before, it said that there was nothing
+  to commit. When the remote has newer commits, the app says so in plain words.
+- In a narrow window, the bar at the top of a workflow shows all its buttons, also "Stop", and the tools no longer lie
+  over the zoom buttons.
+- The activity chart on the Usage page shows the names of the days completely in a narrow window.
+- The example texts in empty fields look like examples. Before, they looked like text that you typed.
+- The menu of the settings always shows the page that is open. Before, it could be hidden at the edge.
+- A settings page no longer moves down by itself when it opens in a small window.
+- In the light look, you see which page is open in the left bar and which view is on in the Library.
+- The web app on a phone shows the names in the Vault, all choices for the notifications, the complete titles in the
+  settings and the Marketplace, and the path and the names of the folders in the Library. Before, they were cut or lay
+  over each other.
+- In the settings of the web app, the scenes for "Backdrop" stand next to each other. Before, they were one tall column.
+- In a narrow list of files, the name of the chat becomes shorter first, so that the agent and the date stay complete.
+- In a narrow chat, the lines about ended requests and about a chat that could not be made shorter are complete.
+
+### Removed
+
+- Settings > Keyboard no longer lists "Switch to the next project", "Split the panel" and "Close the panel". These
+  shortcuts did nothing. You can give their keys to other shortcuts now.

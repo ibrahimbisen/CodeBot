@@ -18,9 +18,11 @@ use super::fail::{Failure, Outcome};
 use super::inputs;
 use super::remote::Remote;
 
-/// The `agent` channels with a remote branch answered here.
-const VISITING_AGENTS: &str = "agent:channels:visiting";
+/// The channels whose handlers in the agent host ask the other server themselves.
+const ASKED_BY_THE_HOST: &[&str] =
+    &["agent:channels:visiting", "agent:get-peer-messages", "agent:list-peer-agents", "agent:set-peer-messages"];
 
+/// The `agent` channels with a remote branch, most of them answered here.
 pub const AGENT_ROUTED: &[&str] = &[
     "agent:get-sidebar-layout",
     "agent:mutate-sidebar-layout",
@@ -136,7 +138,10 @@ pub const AGENT_ROUTED: &[&str] = &[
     "agent:channels:invitations",
     "agent:channels:server-guests",
     "agent:channels:guest-view",
-    VISITING_AGENTS,
+    "agent:channels:visiting",
+    "agent:get-peer-messages",
+    "agent:list-peer-agents",
+    "agent:set-peer-messages",
 ];
 
 /// The `backgroundProcesses` channels with a remote branch answered here.
@@ -293,7 +298,8 @@ pub fn answer(services: &AppServices, method: &str, params: &Value) -> Option<Ou
     use codebot_agent_host::threads::inputs as threads;
     use codebot_agent_host::{attention, delivery, reads};
     use codebot_app_services::RemoteRequestInit;
-    if method == VISITING_AGENTS || !AGENT_ROUTED.contains(&method) && !BACKGROUND_PROCESSES.contains(&method) {
+    let routed = AGENT_ROUTED.contains(&method) || BACKGROUND_PROCESSES.contains(&method);
+    if ASKED_BY_THE_HOST.contains(&method) || !routed {
         return None;
     }
     let Ok((server, payload)) = inputs::envelope(params) else { return None };

@@ -72,6 +72,16 @@ fn page_mode(packaged: bool, test_mode: bool, set: bool) -> Option<&'static str>
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_program_of_an_agent_gets_none_of_these_variables() {
+        let own = codebot_bridge::process::OWN_VARIABLES;
+        let set_here = RELEASE_ON.iter().copied().chain([VELM_ENV, PAGE_MODE_ENV]);
+        let elsewhere = [crate::migration::USER_DATA_ENV, crate::features::lifecycle::RELAUNCHED_ENV];
+        for name in set_here.chain(elsewhere) {
+            assert!(own.contains(&name), "add {name} to OWN_VARIABLES");
+        }
+    }
+
     fn unset(_: &str) -> bool {
         false
     }

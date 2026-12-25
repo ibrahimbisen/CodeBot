@@ -60,9 +60,13 @@ fn register(registry: &mut Registry, context: &Context) {
     context.on_shutdown(TEARDOWN_ORDER, "the CRM", move || async move { crm.stop() });
 }
 
-/// The app's CRM, kept for the agents' CRM tools.
+/// The app's CRM, kept for the agents' CRM tools and the people on other computers.
 #[derive(Default)]
 struct KeptCrm(std::sync::RwLock<Option<Arc<Crm>>>);
+
+pub fn app_crm(context: &Context) -> Option<Arc<Crm>> {
+    context.shared(|_| KeptCrm::default()).0.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
 
 /// Gives the agents' CRM tools (`codebot.crm_find`, `crm_customer`, `crm_payments`, `crm_propose`) the app's CRM.
 pub fn connect_agent_tools(host: &codebot_agent_host::AgentHost, context: &Context) {
@@ -81,7 +85,7 @@ impl AgentCrmTools {
     ) -> CrmAnswer<T> {
         use codebot_agent_host::tools::crm::CrmFailure;
         use codebot_app_catalog::sql::Fail;
-        let crm = self.0.shared(|_| KeptCrm::default()).0.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let crm = app_crm(&self.0);
         Box::pin(async move {
             let Some(crm) = crm else { return Err(CrmFailure::Failed("The CRM is unavailable.".to_owned())) };
             match tokio::task::spawn_blocking(move || work(&crm)).await {

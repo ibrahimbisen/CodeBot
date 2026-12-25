@@ -1039,8 +1039,36 @@ async fn every_channel_is_registered() {
     for method in crate::renderer_methods() {
         assert!(registered.contains(method), "{method} is not registered");
     }
-    assert!(registered.contains(crate::COMPLETE_INSTALL));
-    assert_eq!(registered.len(), 66);
+    for method in std::iter::once(crate::COMPLETE_INSTALL).chain(crate::FOR_ANOTHER_COMPUTER) {
+        assert!(registered.contains(method) && !crate::renderer_methods().contains(&method), "{method}");
+    }
+    assert_eq!(registered.len(), 69);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_for_a_person_on_another_computer_does_not_open_here() {
+    let fixture = fixture();
+    let scenarios = fixture["scenarios"].as_array().unwrap();
+    let setup = |name: &str| scenarios.iter().find(|scenario| scenario["name"] == name).unwrap()["setup"].clone();
+    let scoped = |payload: Value| json!({ "serverId": "local", "payload": payload });
+    let env = environment(&setup("connect")).await;
+    for (platform, url) in [
+        ("slack", "https://slack.com/oauth/v2/authorize?client_id=1"),
+        ("discord", "https://discord.com/oauth2/authorize?client_id=2"),
+    ] {
+        let place = scoped(json!({ "platform": platform, "place": null }));
+        let page = call(&env.app, crate::ipc::CONNECT_PAGE, &place).await;
+        assert!(page["ok"]["url"] == url && page["ok"]["nonce"].is_string(), "{page}");
+        let grant = scoped(json!({ "platform": platform, "nonce": "another", "grant": "sealed" }));
+        assert_eq!(call(&env.app, crate::ipc::COMPLETE_PAGE, &grant).await, json!({ "ok": { "accepted": false } }));
+    }
+    let known = scoped(json!({ "platform": "slack", "workspaceId": "T0002" }));
+    let none = json!({ "ok": { "url": null, "nonce": null } });
+    assert_eq!(call(&env.app, crate::ipc::RECONNECT_PAGE, &known).await, none);
+    let calls = env.log.since(0);
+    assert!(calls.iter().any(|call| call["call"] == "authorize"), "{calls:?}");
+    assert!(!calls.iter().any(|call| call["call"] == "open"), "{calls:?}");
+    env.app.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

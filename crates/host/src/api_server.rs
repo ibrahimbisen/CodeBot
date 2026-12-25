@@ -224,6 +224,11 @@ impl LoopbackTeamApi {
         self.inner.broadcast_agent_event(event, member_id);
     }
 
+    /// `liveVoice.subscribe((event, memberId) => ...)`: an event of a voice call, to the member who started it.
+    pub fn live_voice_event(&self, event: &Value, member_id: Option<&str>) {
+        self.inner.send_live_voice(event, member_id);
+    }
+
     pub fn attach(&self, host: &Arc<HostService>) {
         let _ = self.inner.host.set(Arc::downgrade(host));
         self.inner.refresh_front_config();
@@ -274,6 +279,11 @@ impl LoopbackTeamApi {
             inner.upgrade().is_some_and(|inner| {
                 inner.events.send_to_session(member_id, session_id, crate::api_routes::client_browser::CAPABILITY, &codebot_team::js::stringify(event))
             })
+        });
+        let inner = Arc::downgrade(&self.inner);
+        self.inner.routes.live_voice().set_connected(move |member_id, session_id| {
+            let capability = crate::api_routes::live_voice::CAPABILITY;
+            inner.upgrade().is_some_and(|inner| inner.events.has_session(member_id, session_id, capability))
         });
         install(&self.inner.routes);
         self.inner.refresh_front_config();
@@ -794,6 +804,14 @@ impl TeamApi for LoopbackTeamApi {
         self.inner.routes.access_changed();
     }
 
+    fn session_path_changed(&self, session_id: &str, lost: bool) {
+        self.inner.session_path_changed(session_id, lost);
+    }
+
+    fn session_closed(&self, session_id: &str) {
+        self.inner.forget_phone(session_id);
+    }
+
     fn set_local_typing(&self, agent_id: Option<String>, typing: bool) -> bool {
         let mut live = self.inner.live();
         let next = if typing && live.running { agent_id } else { None };
@@ -1004,6 +1022,7 @@ impl Inner {
             target: request.target.clone(),
             headers: request.headers.clone(),
             body: Some(body_of(request)),
+            too_large: request.body.is_none(),
             remote_address: request.remote_address.clone(),
             presence: None,
             session: None,
@@ -1041,6 +1060,7 @@ impl Inner {
             target: request.target.clone(),
             headers: request.headers.clone(),
             body: None,
+            too_large: request.body.is_none(),
             remote_address: request.remote_address.clone(),
             presence: None,
             session: None,
@@ -1083,6 +1103,26 @@ impl Inner {
         }
     }
 
+    /// The phone of a session whose link broke gets its notifications as pushes, until the link works again. The Signal
+    /// service keeps the place of the phone for 10 minutes, so the end of its event socket comes too late for that.
+    fn session_path_changed(&self, session_id: &str, lost: bool) {
+        if let Some(live) = self.routes.live_activity() {
+            if lost { live.disconnected(session_id) } else { live.reconnected(session_id) }
+        }
+        if let Some(push) = self.routes.push() {
+            if lost { push.disconnected(session_id) } else { push.reconnected(session_id) }
+        }
+    }
+
+    fn forget_phone(&self, session_id: &str) {
+        if let Some(live) = self.routes.live_activity() {
+            live.remove(session_id);
+        }
+        if let Some(push) = self.routes.push() {
+            push.remove(session_id);
+        }
+    }
+
     /// `applyRustEffects`.
     async fn apply(&self, effects: Vec<Effect>) {
         for effect in effects {
@@ -1093,12 +1133,7 @@ impl Inner {
                 }
                 Effect::RevokeRemoteScreenMember { member_id } => self.screen.revoke_member(member_id).await,
                 Effect::RevokeRemoteScreenSession { session_id } => {
-                    if let Some(live) = self.routes.live_activity() {
-                        live.remove(&session_id);
-                    }
-                    if let Some(push) = self.routes.push() {
-                        push.remove(&session_id);
-                    }
+                    self.forget_phone(&session_id);
                     self.screen.revoke_team_session(session_id).await
                 }
                 Effect::ReleaseBrowserControlMember { member_id } => {

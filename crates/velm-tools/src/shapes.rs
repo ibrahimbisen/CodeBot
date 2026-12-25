@@ -117,6 +117,38 @@ pub fn decode(token: &str) -> Shape {
     serde_json::from_str(token).unwrap_or(Shape::Rectangle)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Room {
+    pub across: f64,
+    pub down: f64,
+    pub lowest: f64,
+}
+
+pub fn room(shape: &Shape) -> Room {
+    let (across, down, lowest) = match shape {
+        Shape::Rectangle | Shape::RoundedRectangle { .. } => (1.0, 1.0, 0.5),
+        Shape::Terminator => (0.8, 0.76, 0.4),
+        Shape::Parallelogram { .. } | Shape::Trapezoid { .. } | Shape::ManualOperation { .. } => (0.65, 1.0, 0.5),
+        Shape::PredefinedProcess { .. }
+        | Shape::InternalStorage { .. }
+        | Shape::ManualInput { .. }
+        | Shape::DirectData { .. }
+        | Shape::StoredData { .. }
+        | Shape::Delay
+        | Shape::Display { .. } => (0.7, 0.75, 0.5),
+        Shape::Arrow { direction: Direction::Left | Direction::Right, .. } => (0.7, 0.5, 0.5),
+        Shape::Arrow { .. } => (0.5, 0.7, 1.0),
+        Shape::Diamond => (0.5, 0.5, 0.6),
+        Shape::RegularPolygon { sides: 6, .. } => (0.68, 0.68, 0.6),
+        Shape::Document { .. } | Shape::MultiDocument { .. } | Shape::SpeechBubble { .. } => (0.85, 0.65, 0.65),
+        Shape::Cylinder { .. } | Shape::Database { .. } => (1.0, 0.6, 0.7),
+        Shape::Cloud => (0.64, 0.52, 0.65),
+        Shape::RegularPolygon { sides: 3, .. } | Shape::RightTriangle | Shape::Star { .. } => (0.5, 0.5, 1.0),
+        _ => (0.7, 0.7, 1.0),
+    };
+    Room { across, down, lowest }
+}
+
 /// The name a shape is read back as: the palette name where one fits, else the shape's own kind.
 pub fn name_of(shape: &Shape) -> String {
     match shape {
