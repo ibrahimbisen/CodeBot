@@ -36,6 +36,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalSkillLibrary, quotedSkillMarkdown } from "../local-skill-library";
 import { readPackFolders, SkillMarketplaceService } from "../skill-marketplace-service";
 import { inspectArchive, readSkillArchive } from "../skill-package";
+import type { RustEventListener } from "./client";
 import { RustBridgeRpcError, RustBridgeUnavailableError } from "./client";
 import { rustServicesClient, type ServicesRpc, type ServicesSource, skillFolderProvider } from "./services";
 import { ServicesProbe, servicesProbeBinary } from "./test-support/services-probe";
@@ -1018,6 +1019,12 @@ describe.skipIf(!servicesProbeBinary || process.env.SERVICES_WRITE_FIXTURES === 
   () => {
     let probe: ServicesProbe | undefined;
     const rust: ServicesSource = async () => probe as unknown as ServicesRpc;
+    const confirming: ServicesSource = async () =>
+      ({
+        request: (method: string, params?: Record<string, unknown>) =>
+          (probe as ServicesProbe).request(method, { ...params, acceptUpdate: true }),
+        onEvent: (listener: RustEventListener) => (probe as ServicesProbe).onEvent(listener),
+      }) as unknown as ServicesRpc;
     beforeAll(() => {
       probe = new ServicesProbe(servicesProbeBinary as string);
     });
@@ -1027,7 +1034,7 @@ describe.skipIf(!servicesProbeBinary || process.env.SERVICES_WRITE_FIXTURES === 
       const problems: string[] = [];
       for (const entry of recorded) {
         const typescript = await runSkills(entry.params, noRust, true);
-        const viaRust = await runSkills(entry.params, rust, true);
+        const viaRust = await runSkills(entry.params, confirming, true);
         const difference = differenceOf(canonical(typescript), canonical(viaRust));
         if (difference) problems.push(`${entry.name}: ${difference}`);
       }
