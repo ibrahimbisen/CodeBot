@@ -9,6 +9,9 @@ use std::collections::{HashMap, VecDeque};
 
 struct Fake {
     returns: HashMap<String, VecDeque<Value>>,
+    /// The ids of the `getDelivery` calls that are recorded. The TS did not ask for an open message that its list does
+    /// not have; the answer to such a question is that the mailbox does not have it, and the log does not get it.
+    asked: VecDeque<String>,
     log: Vec<Value>,
     world: Vec<(String, Value)>,
 }
@@ -71,6 +74,7 @@ fn list(v: Value) -> Vec<Value> {
 
 impl MailboxSyncPorts for Fake {
     fn get_delivery(&mut self, id: &str) -> Option<Value> {
+        self.asked.pop_front_if(|asked| asked == id)?;
         Some(self.call("getDelivery", json!({ "id": id }))).filter(|v| !v.is_null())
     }
     fn conversation_messages(
@@ -207,7 +211,7 @@ fn an_old_message_that_the_chat_still_shows_as_running_gets_its_present_state() 
         ("reactionsFor", json!({})),
     ];
     let returns = answers.map(|(call, answer)| (call.to_string(), VecDeque::from([answer])));
-    let mut fake = Fake { returns: HashMap::from(returns), log: vec![], world: vec![] };
+    let mut fake = Fake { returns: HashMap::from(returns), asked: VecDeque::from(["old".to_string()]), log: vec![], world: vec![] };
     let message = |id: &str, status: &str| {
         json!({ "id": id, "author": "user", "text": "hello", "createdAt": "2026-01-01T00:00:00.000Z", "delivery": { "id": id, "status": status, "position": null } })
     };
@@ -243,6 +247,7 @@ fn mailbox_sync_matches_ts() {
                         .push_back(ret.clone());
                 }
             }
+            let asked = recorded.iter().filter(|entry| entry["k"] == "getDelivery").map(|entry| entry["id"].as_str().unwrap().to_string());
             let world = op["world"]
                 .as_array()
                 .unwrap()
@@ -251,6 +256,7 @@ fn mailbox_sync_matches_ts() {
                 .collect();
             let mut fake = Fake {
                 returns,
+                asked: asked.collect(),
                 log: vec![],
                 world,
             };
