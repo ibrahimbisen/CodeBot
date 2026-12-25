@@ -3,7 +3,7 @@
 //! the next turn of the agent runs on another one, often with a new session.
 use super::options::ThreadConfig;
 use super::{BackgroundTask, Runtime};
-use crate::sessions::project_dir_name;
+use crate::sessions::{project_dir_name, project_path};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -70,7 +70,7 @@ fn carry(transcript: &Path, lost: &Stopped, config_directory: &Path, cwd: &str, 
     let old_project = transcript.ancestors().nth(3).and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned());
     let project = match old_project {
         Some(name) if lost.cwd == cwd => name,
-        _ => project_dir_name(&fs::canonicalize(cwd)?.to_string_lossy()),
+        _ => project_dir_name(&project_path(cwd)),
     };
     let folder = config_directory.join("projects").join(project).join(session).join("subagents");
     let target = folder.join(transcript.file_name().unwrap_or_default());

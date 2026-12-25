@@ -257,3 +257,27 @@ async fn an_idle_process_that_ends_stops_no_work() {
     assert_eq!(world.launches().len(), 2);
     assert!(!content(world.users().last().unwrap()).contains("codebot_lost_background_work"));
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_old_subagents_follow_the_agent_to_a_folder_with_an_accent() {
+    let mut world = World::new();
+    let thread = world.start(json!({"codebotAgentId": "agent-accent"})).await;
+    world.play(&thread, json!([tasks(json!([subagent("a5")])), {"end": true}])).await;
+    world.notified("turn/completed").await;
+    let projects = world.config_directory().join("projects");
+    let old = projects.join("-work").join(&thread).join("subagents");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("agent-a5.jsonl"), "{}\n").unwrap();
+
+    let folder = world.folder.path().join("Mu\u{308}ll");
+    std::fs::create_dir(&folder).unwrap();
+    world.resume(&thread, json!({"codebotAgentId": "agent-accent", "cwd": folder})).await.expect("resume");
+    world.say(&thread, "hello").await;
+    world.notified("turn/completed").await;
+
+    let carried = |project: &str| projects.join(project).join(&thread).join("subagents/agent-a5.jsonl").is_file();
+    let names = std::fs::read_dir(&projects).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned());
+    let found: Vec<String> = names.filter(|name| name != "-work" && carried(name)).collect();
+    assert!(found.len() == 1 && found[0].ends_with("-M-ll"), "{found:?}");
+}
