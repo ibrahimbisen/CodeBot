@@ -7,7 +7,7 @@ use base64::Engine;
 use codebot_browser::app::agent::AgentToolCall;
 use codebot_browser::app::inputs;
 use codebot_browser::app::text::source_text;
-use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ControlHolder, WindowMetrics};
+use codebot_browser::app::{AppConfig, AppShell, BoxFuture, BrowserApp, ControlHolder, FilePick, WindowMetrics};
 use codebot_browser::screencast::Frame;
 use common::*;
 use serde_json::{Value, json};
@@ -20,6 +20,8 @@ struct Recorded {
     states: Vec<Value>,
     events: Vec<(String, Value)>,
     frames: Vec<(String, String, u64, u32, u32)>,
+    picks: Vec<(String, FilePick)>,
+    chosen: Option<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -46,8 +48,11 @@ impl AppShell for TestShell {
         self.recorded.lock().unwrap().frames.push((owner.to_string(), tab_id.to_string(), sequence, frame.width, frame.height));
     }
 
-    fn pick_files(&self, _owner: &str, _multiple: bool) -> BoxFuture<Option<Vec<String>>> {
-        Box::pin(async { None })
+    fn pick_files(&self, owner: &str, pick: FilePick) -> BoxFuture<Option<Vec<String>>> {
+        let mut recorded = self.recorded.lock().unwrap();
+        recorded.picks.push((owner.to_string(), pick));
+        let chosen = recorded.chosen.clone();
+        Box::pin(async { chosen })
     }
 
     fn ask_browser_download(&self) -> BoxFuture<bool> {
@@ -521,6 +526,36 @@ async fn a_page_shows_while_it_loads() {
     assert_eq!(opened["title"], "Went on");
     view.await.unwrap().unwrap();
 
+    app.shutdown().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_page_that_asks_for_a_folder_gets_a_folder_window() {
+    if chrome().is_none() {
+        eprintln!("SKIP: no Chrome install found");
+        return;
+    }
+    let (port, _server) = serve().await;
+    let root = temp_dir("app-folder");
+    let photos = root.join("photos");
+    std::fs::create_dir_all(photos.join("old")).unwrap();
+    std::fs::write(photos.join("new.txt"), "first").unwrap();
+    std::fs::write(photos.join("old/one.txt"), "second").unwrap();
+    let shell = Arc::new(TestShell::default());
+    shell.recorded.lock().unwrap().chosen = Some(vec![photos.display().to_string()]);
+    let app = BrowserApp::start(config(&root), shell.clone()).await;
+    let tab = app.open(inputs::parse_open(&json!({"url": format!("http://127.0.0.1:{port}/31-folder.html"), "ownerThreadId": "thread-1"})).unwrap()).await.unwrap();
+    let id = tab["id"].as_str().unwrap().to_string();
+    app.set_visible(inputs::parse_visibility(&json!({"visible": true, "bounds": {"x": 10, "y": 20, "width": 800, "height": 600}, "target": "main"})).unwrap()).await;
+    app.start_live_view(&id, "main").await.unwrap();
+
+    click(&app, &shell, &id, 60.0, 25.0).await;
+    let filled = until_tab(&app, 10_000, &id, |t| t["title"] != "31-folder").await;
+    assert_eq!(filled["title"], "photos/new.txt:5 photos/old/one.txt:6", "the page gets the files of the folder with their places");
+    assert_eq!(shell.with(|r| r.picks.clone()), [("main".to_string(), FilePick::Folder)]);
+
+    app.stop_live_view("main").await;
     app.shutdown().await;
     let _ = std::fs::remove_dir_all(&root);
 }

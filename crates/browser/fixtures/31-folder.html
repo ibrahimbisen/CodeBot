@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf-8><title>31-folder</title>
+<style>
+body { margin: 0; font: 14px sans-serif; }
+label { position: absolute; left: 10px; top: 10px; width: 160px; height: 30px; }
+[hidden] { display: none; }
+</style>
+<label>Add a folder<input id=folder type=file webkitdirectory multiple hidden></label>
+<script>
+document.getElementById('folder').onchange = (e) => {
+  const files = [...e.target.files].map((file) => file.webkitRelativePath + ':' + file.size);
+  document.title = files.sort().join(' ');
+};
+</script>

@@ -228,6 +228,8 @@
 - In a narrow chat, the lines about ended requests and about a chat that could not be made shorter are complete.
 - "What's new" and the Help menu show the news up to this version. Before, the newest entry was version 0.79.0. The news
   now come with each release.
+- A web page that asks for a folder gets a window for folders. Before, it got the window for files, and the page then
+  received nothing.
 
 ### Changed
 

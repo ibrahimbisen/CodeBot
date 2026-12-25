@@ -42,6 +42,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 pub use chats::ThreadChat;
+pub use pane::FilePick;
 use text::{AppError, AppResult, BROWSER_TABS_LIMIT, hostname, is_persistable_browser_url, js_slice, normalize_browser_url, persistent_browser_url, random_uuid, source_text, step_place, step_text};
 use tokio::sync::mpsc;
 
@@ -65,8 +66,8 @@ pub trait AppShell: Send + Sync + 'static {
     fn live_view(&self, owner: &str, event: Value);
     /// A frame of `browser:live-view-event` to the window `owner`.
     fn live_frame(&self, owner: &str, tab_id: &str, sequence: u64, frame: Arc<Frame>);
-    /// The app's file picker over the window `owner` (`openFile`, with `multiSelections` when `multiple`).
-    fn pick_files(&self, owner: &str, multiple: bool) -> BoxFuture<Option<Vec<String>>>;
+    /// The app's file picker over the window `owner`: files, or the one folder a page asked for.
+    fn pick_files(&self, owner: &str, pick: FilePick) -> BoxFuture<Option<Vec<String>>>;
     /// The question before the download of Chrome Headless Shell: true = download.
     fn ask_browser_download(&self) -> BoxFuture<bool>;
     /// The window that shows the panel of `target`, if there is one.
@@ -527,8 +528,8 @@ impl PaneHooks for Hooks {
         })
     }
 
-    fn pick_files(&self, owner: &str, multiple: bool, _accept: &str) -> BoxFuture<Option<Vec<String>>> {
-        self.shell.pick_files(owner, multiple)
+    fn pick_files(&self, owner: &str, pick: FilePick) -> BoxFuture<Option<Vec<String>>> {
+        self.shell.pick_files(owner, pick)
     }
 
     fn error(&self, what: &str, error: &str) {

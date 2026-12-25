@@ -624,9 +624,9 @@ impl Host {
                         "tab.httpSignIn",
                         json!({"tabId": target_id, "url": challenge.url, "origin": challenge.origin, "scheme": challenge.scheme, "realm": challenge.realm, "refused": challenge.refused}),
                     ),
-                    BrowserEvent::FileChooser { target_id, session, input, multiple, accept } => (
+                    BrowserEvent::FileChooser { target_id, session, input, multiple, folder, accept } => (
                         "file.chooser",
-                        json!({"tabId": target_id, "session": session, "input": input, "multiple": multiple, "accept": accept}),
+                        json!({"tabId": target_id, "session": session, "input": input, "multiple": multiple, "folder": folder, "accept": accept}),
                     ),
                     // The host reports the end of the browser itself (`stop_browser_parts`, with the reason).
                     BrowserEvent::Exited => continue,
