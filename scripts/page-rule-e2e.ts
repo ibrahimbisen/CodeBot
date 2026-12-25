@@ -230,8 +230,14 @@ async function files(): Promise<void> {
     `async () => {
       const card = document.querySelector('.message-attachment[data-media="audio"]');
       const player = card?.querySelector("audio");
-      for (let wait = 0; wait < 100 && !(player?.duration > 0); wait += 1) await new Promise((done) => setTimeout(done, 100));
-      return player?.duration > 0.9 ? "" : (card?.textContent ?? "no card");
+      if (!player) return "no player";
+      player.muted = true;
+      let answer = "";
+      player.play().catch((error) => { answer = error.name; });
+      for (let wait = 0; wait < 100 && !answer && !(player.currentTime > 0); wait += 1) await new Promise((done) => setTimeout(done, 100));
+      const { currentTime, duration } = player;
+      player.pause();
+      return currentTime > 0 && duration > 0.9 ? "" : [answer, currentTime, duration, card.textContent].join(" | ");
     }`,
   );
   checks.add("the chat can play the sound", player === "", player);
