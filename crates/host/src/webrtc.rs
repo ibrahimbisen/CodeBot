@@ -88,6 +88,22 @@ impl HostHooks for AppHooks {
         tokio::spawn(async move { host.learn_connected_member(&membership_id).await });
     }
 
+    fn path_changed(&self, session_id: &str, lost: bool) {
+        if let Some(host) = self.host() {
+            host.session_path_changed(session_id, lost);
+        }
+    }
+
+    fn close_session(&self, session_id: String) -> RtcFuture<'static, RtcResult<()>> {
+        let host = self.host();
+        Box::pin(async move {
+            match host {
+                Some(host) => host.session_closed(&session_id).await.map_err(|error| RtcError::plain(error.message)),
+                None => Ok(()),
+            }
+        })
+    }
+
     fn has_verify_client_ticket(&self) -> bool {
         true
     }
@@ -275,4 +291,58 @@ pub(crate) fn guest_gateways(services: &AppServices, options: &crate::app::HostA
         let port = Arc::clone(&gateway) as Arc<dyn WebRtcGateway>;
         Some((port, Box::new(move |host: &Arc<HostService>| gateway.attach(host)) as crate::guest_chats::GatewayAttach))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::api_routes::push::{PushViewer, TeamPush};
+    use crate::app::HostApp;
+
+    #[derive(Default)]
+    struct Phones(Mutex<Vec<String>>);
+
+    impl Phones {
+        fn note(&self, what: &str, session_id: &str) {
+            self.0.lock().unwrap().push(format!("{what} {session_id}"));
+        }
+    }
+
+    impl TeamPush for Phones {
+        fn register(&self, _: &str, _: PushViewer, _: bool, _: &Value) -> bool {
+            true
+        }
+        fn remove(&self, session_id: &str) {
+            self.note("removed", session_id);
+        }
+        fn set_thread_replies(&self, _: &str, _: bool) {}
+        fn disconnected(&self, session_id: &str) {
+            self.note("pushes for", session_id);
+        }
+        fn reconnected(&self, session_id: &str) {
+            self.note("no pushes for", session_id);
+        }
+        fn computer_input(&self, _: &str, _: &str, _: f64) -> bool {
+            false
+        }
+        fn leftover(&self, _: &str, _: &Value) {}
+    }
+
+    #[tokio::test]
+    async fn a_phone_gets_pushes_while_its_link_is_broken() {
+        let folder = tempfile::tempdir().unwrap();
+        let services = AppServices::not_ready();
+        let app = HostApp::new(folder.path(), services.clone(), None);
+        let phones = Arc::new(Phones::default());
+        app.team_api().install_routes(|routes| routes.set_push(phones.clone()));
+        let hooks = AppHooks { signal_home: None, services, host: OnceLock::new(), private_network: None };
+        let _ = hooks.host.set(Arc::downgrade(&app.service));
+
+        hooks.path_changed("phone", true);
+        hooks.path_changed("phone", false);
+        hooks.close_session("phone".into()).await.unwrap();
+        assert_eq!(*phones.0.lock().unwrap(), ["pushes for phone", "no pushes for phone", "removed phone"]);
+    }
 }

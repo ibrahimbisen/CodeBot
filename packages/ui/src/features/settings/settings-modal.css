@@ -940,6 +940,13 @@
 }
 
 @media (max-width: 520px) {
+  :is(.settings-modal, .settings-modal-row) .ui-item-title {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
   .settings-modal-save-bar {
     align-items: flex-start;
     flex-direction: column;

@@ -5,6 +5,7 @@
 }
 
 .notification-matrix {
+  container: notification-matrix / inline-size;
   display: grid;
   gap: var(--codebot-space-3);
 }
@@ -74,4 +75,35 @@
 
 .ui-item-description.notification-matrix-notes {
   white-space: normal;
+}
+
+@container notification-matrix (max-width: 480px) {
+  .notification-matrix .settings-modal-card > .settings-modal-row.ui-item {
+    align-items: center;
+    flex-flow: row wrap;
+    row-gap: var(--codebot-space-2);
+  }
+
+  .notification-matrix .settings-modal-row > .ui-item-content {
+    flex-basis: 60%;
+  }
+
+  .notification-matrix .settings-modal-row > .ui-item-actions {
+    flex: 1 0 100%;
+  }
+
+  .notification-matrix-levels {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .notification-matrix-levels .ui-sliding-tabs {
+    width: 100%;
+  }
+
+  .notification-matrix-level {
+    min-width: 0;
+    flex: 1 1 auto;
+    padding-inline: var(--codebot-space-2);
+  }
 }

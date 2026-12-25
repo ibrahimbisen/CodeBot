@@ -61,6 +61,16 @@ pub(crate) mod capability_guard;
 #[cfg(test)]
 mod route_guard;
 
+/// The team store of the app's host, from the moment the host is made.
+#[derive(Default)]
+struct HostStore(std::sync::OnceLock<codebot_team::store::SharedTeamStore>);
+
+/// `ownerMemberId()` of the agent service. The agent host asks at each event, also while the host is made.
+pub(super) fn owner_member_id(context: &Context) -> impl Fn() -> Option<String> + Send + Sync + 'static {
+    let host = context.shared(|_| HostStore::default());
+    move || host.0.get().and_then(codebot_team::store::SharedTeamStore::owner_member_id)
+}
+
 pub fn app_host(context: &Context) -> Arc<HostApp> {
     let shared = context.shared(|context| {
         let sender = context.clone();
@@ -91,6 +101,7 @@ pub fn app_host(context: &Context) -> Arc<HostApp> {
             members: Some(super::host_admin::member_stores(context)),
         };
         let app = HostApp::with_options(&context.user_data, context.services.clone(), Some(on_status), options);
+        let _ = context.shared(|_| HostStore::default()).0.set(app.service.store().clone());
         app.bind();
         let access = Arc::clone(super::host_admin::host_admin(context).access());
         app.set_agent_access_levels(Arc::new(move |server_id| match access.levels(server_id) {

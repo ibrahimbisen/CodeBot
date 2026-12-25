@@ -85,6 +85,7 @@ fn register(registry: &mut Registry, context: &Context) {
         app_version: context.app_version.clone().unwrap_or_default(),
         has_secret: Arc::new(|text| codebot_runtime::redaction::redact_secrets(text) != text),
     });
+    workflows.set_redaction(Box::new(codebot_runtime::redaction::redact_text));
     workflows.start();
     connect_github(context, &workflows);
     // The schedule triggers of the workflows wake with the routines (`WorkflowTriggers` is a source of the routine

@@ -176,3 +176,7 @@
 - CodeBot connects also in a network that does not carry IPv6 completely: messages from Slack, Discord and WhatsApp,
   live voice, joined computers and the sites that an agent opens through your computer. Before, CodeBot waited for the
   IPv6 address of the server and gave up.
+- A phone that lost its connection to your computer gets its notifications as pushes after some seconds. Before, they
+  came up to 10 minutes late, and some never came.
+- In a group chat with other people, you see the questions, the approvals and the progress of the agents on your own
+  computer. Before, CodeBot did not know that you are the owner, and showed them only to the other people.
