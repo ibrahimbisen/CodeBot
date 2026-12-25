@@ -661,7 +661,7 @@ function PaymentActions(props: { crm: CrmViewModel; payment: CrmPayment; inPanel
               </DropdownMenu.Item>
             </Show>
             <DropdownMenu.Item
-              onSelect={() =>
+              onSelectAfterClose={() =>
                 props.crm.openForm({
                   kind: "payment",
                   customerId: props.payment.customerId,
@@ -673,7 +673,9 @@ function PaymentActions(props: { crm: CrmViewModel; payment: CrmPayment; inPanel
               {t("crm.payment.edit")}
             </DropdownMenu.Item>
             <Show when={open()}>
-              <DropdownMenu.Item onSelect={() => props.crm.openForm({ kind: "split", paymentId: props.payment.id })}>
+              <DropdownMenu.Item
+                onSelectAfterClose={() => props.crm.openForm({ kind: "split", paymentId: props.payment.id })}
+              >
                 <Split aria-hidden="true" />
                 {t("crm.payment.split")}
               </DropdownMenu.Item>
@@ -685,7 +687,7 @@ function PaymentActions(props: { crm: CrmViewModel; payment: CrmPayment; inPanel
               </DropdownMenu.Item>
             </Show>
             <DropdownMenu.Separator />
-            <DropdownMenu.Item onSelect={() => setDeleting(true)}>
+            <DropdownMenu.Item onSelectAfterClose={() => setDeleting(true)}>
               <Trash2 aria-hidden="true" />
               {t("crm.payment.delete")}
             </DropdownMenu.Item>
@@ -733,7 +735,9 @@ function PlanActions(props: { crm: CrmViewModel; customer: CrmCustomer; plan: Cr
       <DropdownMenu.Portal>
         <DropdownMenu.Content>
           <DropdownMenu.Item
-            onSelect={() => props.crm.openForm({ kind: "plan", customerId: props.customer.id, planId: props.plan.id })}
+            onSelectAfterClose={() =>
+              props.crm.openForm({ kind: "plan", customerId: props.customer.id, planId: props.plan.id })
+            }
           >
             <Pencil aria-hidden="true" />
             {t("crm.plan.edit")}

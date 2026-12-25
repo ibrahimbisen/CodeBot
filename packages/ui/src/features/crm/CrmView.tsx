@@ -37,7 +37,9 @@ function NewMenu(props: { crm: CrmViewModel }) {
         <DropdownMenu.Content>
           <For each={items()}>
             {(item) => (
-              <DropdownMenu.Item onSelect={() => props.crm.openForm(item.form)}>{item.label}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelectAfterClose={() => props.crm.openForm(item.form)}>
+                {item.label}
+              </DropdownMenu.Item>
             )}
           </For>
         </DropdownMenu.Content>

@@ -24,6 +24,17 @@ interface TextControlOptions extends ControlOptions {
   onValueChange?: (value: string) => void;
 }
 
+const FIRST_FIELD =
+  "input:not(:disabled, [readonly], [type=checkbox], [type=radio], [type=range], [type=file]), textarea:not(:disabled, [readonly])";
+
+export function focusFirstField(event: Event): void {
+  if (!(event.currentTarget instanceof Element)) return;
+  const field = event.currentTarget.querySelector<HTMLElement>(FIRST_FIELD);
+  if (!field) return;
+  event.preventDefault();
+  field.focus({ preventScroll: true });
+}
+
 export type InputProps = ComponentProps<"input"> & TextControlOptions;
 
 const TYPED_INPUT_TYPES = new Set<string>(["text", "search", "email", "url", "tel", "number"]);

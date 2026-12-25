@@ -232,6 +232,8 @@
   received nothing.
 - The download button of "Custom provider" says that it downloads OpenCode, and the page shows how far the download is.
 - The email fields of a customer in the CRM say when a text is no email address. An old text stays until you change it.
+- The windows for a new login, a custom provider, a voice server and other forms start in the first field. When a window
+  closes, the keyboard focus goes back to the button or menu that opened it.
 
 ### Changed
 
