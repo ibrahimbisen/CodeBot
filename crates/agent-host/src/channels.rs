@@ -15,6 +15,7 @@
 //! - [`history`]: `clearContext`, `deleteHistory`, `compactTargets`, `compactionBlocked` and the `members` that
 //!   `AgentService.clearChannelContext` / `deleteChannelHistory` give them.
 //! - [`images`]: `ChannelImages` and `setImage`.
+//! - [`packet`] and [`summaries`]: `ChannelHistory`, the text that an agent gets, and the summaries of a long chat.
 //! - [`renderer`]: the renderer channels (`agent:channels:read`, `agent:channels:delete-message`).
 //!
 //! The read-only seams of `ChannelService` that other parts call are here: [`owns_waiting_work`], [`queue_hold`],
@@ -60,6 +61,7 @@ pub mod routing;
 pub mod service;
 pub mod steer;
 pub mod store;
+pub mod summaries;
 pub mod visiting;
 pub mod visiting_home;
 pub mod withdraw;
@@ -102,6 +104,7 @@ pub struct Channels {
     pub dispatch: dispatch::DispatchState,
     /// The packets of the deliveries, and what each session has.
     pub deliveries: delivery::DeliveryState,
+    pub summaries: summaries::SummaryState,
     /// The people of group chats who type now.
     pub typing: people::TypingState,
     pub invites: invites::InviteState,

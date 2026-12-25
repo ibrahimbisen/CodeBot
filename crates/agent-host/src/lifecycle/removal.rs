@@ -10,6 +10,7 @@ use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::store::Agent;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -41,6 +42,9 @@ pub trait AgentPlaces: Send + Sync {
     /// `libraryFolders.removeAgent(agentId)`: the agent's Library folders and the file places in them go. A failure is
     /// only logged.
     fn remove_library_folders(&self, agent_id: &str);
+    /// `libraryFolders.reconcileAgents(agentIds)` and `.reconcileFiles(fileIds)` at the start: the Library forgets the
+    /// agents and files that are gone. A failure is only logged.
+    fn settle_library_folders(&self, _agent_ids: &HashSet<String>, _file_ids: &HashSet<String>) {}
     fn revoke_approval(&self, agent_id: &str, known_agent_ids: &[String]) -> Result<(), String>;
     fn end_approval_delete(&self, agent_id: &str, remaining_agent_ids: &[String]);
     /// `workflowStore.workflowsOfAgent(agentId)`: read before the delete, which takes the agent out of its workflows.
@@ -198,7 +202,7 @@ async fn remove_settled(
     agent: Option<Agent>,
     was_pending: bool,
 ) -> Result<(), RemovalFailure> {
-    settle_work(host).await?;
+    settle_work(host, agent_id).await?;
     assert_idle(host, agent_id)?;
     let current = host.store()?.get(agent_id).or(agent);
     crate::routine_crud::arm(host);
@@ -222,11 +226,11 @@ async fn remove_settled(
     Ok(())
 }
 
-/// `#settleWork(agentId)`: the drain requests sent so far end, then the model moves settle (`endpoints.runExclusive`),
-/// within 30 s.
-async fn settle_work(host: &Arc<AgentHost>) -> Result<(), RemovalFailure> {
+/// `#settleWork(agentId)`: the lanes of the agent end, then the model moves settle (`endpoints.runExclusive`), within
+/// 30 s.
+async fn settle_work(host: &Arc<AgentHost>, agent_id: &str) -> Result<(), RemovalFailure> {
     let settle = async {
-        if let Some(drained) = crate::engine_routes::drain::task_for(host) {
+        if let Some(drained) = crate::engine_routes::drain::task_for(host, Some(agent_id)) {
             drained.await;
         }
         drop(host.endpoints_exclusive().await);

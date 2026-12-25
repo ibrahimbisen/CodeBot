@@ -535,6 +535,21 @@ impl Blocklist {
 
 /// `readRemoteList(fetch, url)`: `None` when the server has no list (404 or 410).
 async fn read_remote_list(http: &HttpClient, cancel: &CancellationToken, url: &str) -> Result<Option<BlockedVersions>> {
+    match read_update_file(http, cancel, url, REQUEST_TIMEOUT, MAX_LIST_BYTES).await? {
+        Some(text) => parse_list(&text).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The text of a file next to the app updates, at most `limit` characters; `None` when the server has no such file (404
+/// or 410).
+pub async fn read_update_file(
+    http: &HttpClient,
+    cancel: &CancellationToken,
+    url: &str,
+    timeout: Duration,
+    limit: usize,
+) -> Result<Option<String>> {
     let mut response = http
         .fetch(Request {
             url: url.to_owned(),
@@ -544,7 +559,7 @@ async fn read_remote_list(http: &HttpClient, cancel: &CancellationToken, url: &s
                 ("Cache-Control".into(), "no-cache".into()),
                 ("Pragma".into(), "no-cache".into()),
             ],
-            timeout: Some(REQUEST_TIMEOUT),
+            timeout: Some(timeout),
             cancel: Some(cancel.clone()),
             manual_redirect: false,
             method: None,
@@ -567,12 +582,16 @@ async fn read_remote_list(http: &HttpClient, cancel: &CancellationToken, url: &s
             Err(ChunkError::Fetch(error)) => return Err(error.into_failure()),
             Err(ChunkError::Stalled) => return Err(Failure::text("error.provider.downloadStalled")),
         }
+        if bytes.len() > limit.saturating_mul(4) {
+            response.cancel_body();
+            return Err(Failure::text("error.provider.releaseMetadataTooLarge"));
+        }
     }
     let text = decode_text(&bytes);
-    if text.encode_utf16().count() > MAX_LIST_BYTES {
+    if text.encode_utf16().count() > limit {
         return Err(Failure::text("error.provider.releaseMetadataTooLarge"));
     }
-    parse_list(&text).map(Some)
+    Ok(Some(text))
 }
 
 #[cfg(test)]

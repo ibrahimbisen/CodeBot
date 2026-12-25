@@ -166,7 +166,7 @@ impl ThreadLifecycle {
             }
             "closeRoutineThread" => {
                 let external = p.string("externalThreadId")?;
-                self.close_routine_thread(ports, external, p.flag("archive")).map(|()| Value::Null)
+                self.close_routine_thread(ports, external, p.flag("archive"), p.flag("forgotten")).map(|()| Value::Null)
             }
             "consumePendingHandoff" => Ok(self.consume_pending_handoff(p.string("threadId")?).map_or(Value::Null, |h| json!(h))),
             "deletePendingHandoff" => {

@@ -18,7 +18,7 @@ import {
   UsersRound,
 } from "@codebot/ui";
 import { AgentAvatar } from "@codebot/ui/features/agents/AgentAvatar";
-import { routineScheduleSummary } from "@codebot/ui/features/conversation/routine-schedule-ui";
+import { routineScheduleText } from "@codebot/ui/features/conversation/routine-schedule-saved";
 import { useText } from "@codebot/ui/text";
 import { For, Show } from "solid-js";
 import { IntegrationPage, type IntegrationStatus, LogoTile } from "../settings/IntegrationLayout";
@@ -121,7 +121,7 @@ function AgentRoutineRow(props: { routine: MarketplaceAgentDetail["routines"][nu
   const { t } = useText();
   const line = () =>
     [
-      routineScheduleSummary(props.routine.schedule),
+      routineScheduleText(props.routine.schedule),
       ...(props.routine.active ? [] : [t("marketplace.agents.routineInactive")]),
     ].join(" · ");
   return (

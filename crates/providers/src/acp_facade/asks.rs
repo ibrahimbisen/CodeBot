@@ -5,7 +5,7 @@ use lifecycle::{PermissionStep, TurnRef};
 
 /// A request of the agent that waits for the user.
 pub(super) enum Pending {
-    Permission { acp_id: Value, options: Value, turn: Option<TurnRef> },
+    Permission { acp_id: Value, asked: Value, turn: Option<TurnRef> },
     Elicitation { acp_id: Value, params: Value, turn: Option<TurnRef> },
     Question { acp_id: Value, own: Option<OwnQuestion>, asked: Vec<Value>, call: Option<(String, String)>, turn: Option<TurnRef> },
 }
@@ -83,8 +83,7 @@ impl AcpFacade {
                     }
                     PermissionStep::Ask(request, turn) => (request, turn),
                 };
-                let options = params.get("options").cloned().unwrap_or(Value::Null);
-                self.ask(request.method, request.params, Pending::Permission { acp_id, options, turn });
+                self.ask(request.method, request.params, Pending::Permission { acp_id, asked: params, turn });
             }
             "elicitation/create" => {
                 let session = params.get("sessionId").and_then(Value::as_str).map(str::to_string);
@@ -164,8 +163,8 @@ impl AcpFacade {
             return Err(ClientError::NotRunning(format!("No open request {request_id}.")));
         };
         match pending {
-            Pending::Permission { acp_id, options, turn } => {
-                let outcome = Self::permission_answer(turn.as_ref(), &options, result);
+            Pending::Permission { acp_id, asked, turn } => {
+                let outcome = Self::permission_answer(turn.as_ref(), &asked, result);
                 self.inner.client.respond(acp_id, outcome)
             }
             Pending::Elicitation { acp_id, params, turn } => {

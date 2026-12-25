@@ -11,9 +11,11 @@ use codebot_bridge::server::{Call, EventSink};
 use codebot_db::endpoints::MainDb;
 use codebot_db::store::CodeBotDb;
 use serde_json::{Map, Value, json};
-use std::path::{Path, PathBuf};
 use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::task::Poll;
 
 /// The app event of the agent service (`IPC_ENDPOINTS.agent.scopedEvent`, payload `ScopedAgentEvent`).
 pub const AGENT_EVENT: &str = "agent:event";
@@ -335,6 +337,19 @@ impl AgentHost {
         params: Value,
     ) -> Result<Value, codebot_runtime::host_ports::engines::EngineError> {
         self.engines.call(self, method, params).await
+    }
+
+    /// A drain request that has its engine now; the future that this gives ends with the request (the drain queue,
+    /// [`crate::engines::HostEngines::start_drain`]).
+    pub(crate) async fn start_drain(
+        self: &Arc<Self>,
+        method: &'static str,
+        params: Value,
+    ) -> Result<
+        impl Future<Output = Result<Value, codebot_runtime::host_ports::engines::EngineError>> + Send + use<>,
+        codebot_runtime::host_ports::engines::EngineError,
+    > {
+        self.engines.start_drain(self, method, params).await
     }
 
     /// `#stopping`.
@@ -790,8 +805,8 @@ impl AgentHost {
         }
     }
 
-    /// Adds a stage that sees each event before it is sent (`recordAgentRestartActivity`, the usage pools, live voice,
-    /// the steer after a turn start, the browser's running turns).
+    /// Adds a stage that sees each event before it is sent (live voice). The usage pools and the steer after a turn
+    /// start see it before all stages.
     pub fn observe_events_before(&self, observer: impl Fn(&Arc<AgentHost>, &Value) + Send + Sync + 'static) {
         self.change_stages(|stages| stages.before.push(Arc::new(observer)));
     }
@@ -821,6 +836,8 @@ impl AgentHost {
     pub fn emit_event(self: &Arc<Self>, event: Value, member_id: Option<&str>) -> bool {
         // A copy of the lists, so a stage may emit again.
         let stages = self.stages.read().unwrap_or_else(PoisonError::into_inner).clone();
+        crate::delivery::observe(self, &event);
+        crate::providers::failover::observe(self, &event);
         for observer in &stages.before {
             observer(self, &event);
         }
@@ -999,6 +1016,33 @@ impl From<&AgentError> for ReportedError {
 
 struct HostPorts(Weak<AgentHost>);
 
+impl HostPorts {
+    /// Answers `call` on the agent thread. The receiver gets `None` when the answer waits (the first poll shows it), then
+    /// the answer; it gets nothing when the agent thread has ended. `None`: there is no host.
+    fn answers(&self, call: &HostCall, forked: bool) -> Option<std::sync::mpsc::Receiver<Option<Result<Value, String>>>> {
+        let (tell, told) = std::sync::mpsc::channel();
+        let call = call.clone();
+        self.0.upgrade()?.spawn(move |host| async move {
+            let ports = host.ports();
+            let mut answer: Pin<Box<dyn Future<Output = Result<Value, String>> + '_>> =
+                if forked { Box::pin(ports.handle_forked(&call)) } else { Box::pin(ports.handle_async(&call)) };
+            let answer = match std::future::poll_fn(|cx| Poll::Ready(answer.as_mut().poll(cx))).await {
+                Poll::Ready(answer) => answer,
+                Poll::Pending => {
+                    let _ = tell.send(None);
+                    answer.await
+                }
+            };
+            crate::ports::log_missing_port(&call, &answer);
+            if forked && let Err(error) = &answer {
+                tracing::warn!(name = %call.name, error, "A call that the engines do not wait for failed.");
+            }
+            let _ = tell.send(Some(answer));
+        });
+        Some(told)
+    }
+}
+
 impl NativeHost for HostPorts {
     fn call(&self, call: &HostCall) -> Result<Value, String> {
         let host = self.0.upgrade().ok_or_else(|| AgentError::text("error.app.notReady").message)?;
@@ -1012,6 +1056,34 @@ impl NativeHost for HostPorts {
             answer
         })
         .map_err(|error| error.message)?
+    }
+
+    fn call_waiting(&self, call: &HostCall, on_wait: &mut dyn FnMut()) -> Result<Value, String> {
+        if self.0.upgrade().is_some_and(|host| host.on_agent_thread()) {
+            return self.call(call);
+        }
+        let answers = self.answers(call, false);
+        while let Some(told) = answers.as_ref().and_then(|answers| answers.recv().ok()) {
+            match told {
+                None => on_wait(),
+                Some(answer) => return answer,
+            }
+        }
+        Err(AgentError::text("error.app.notReady").message)
+    }
+
+    fn call_forked(&self, call: &HostCall) {
+        if self.0.upgrade().is_some_and(|host| host.on_agent_thread()) {
+            let _ = self.call(call);
+        } else if let Some(answers) = self.answers(call, true) {
+            let _ = answers.recv();
+        }
+    }
+
+    fn request_ended(&self, scope: &'static str, ctx: &str) {
+        if let Some(host) = self.0.upgrade() {
+            host.ports().request_ended(scope, ctx);
+        }
     }
 
     fn notify(&self, event: &'static str, payload: &Value) -> bool {

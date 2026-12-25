@@ -336,7 +336,7 @@ async fn running_turns(host: &Arc<AgentHost>) -> usize {
 }
 
 async fn drains_end(host: &Arc<AgentHost>) {
-    while let Some(done) = codebot_agent_host::engine_routes::drain::task_for(host) {
+    while let Some(done) = codebot_agent_host::engine_routes::drain::task_for(host, None) {
         done.await;
     }
 }

@@ -628,6 +628,27 @@ pub fn refresh_pool_in_use(host: &AgentHost, provider: &str) {
     runtime.set_pool_in_use(provider, pick.as_deref());
 }
 
+/// `#emit`: a new reading of the usage can change the account that the agents of a pool use.
+pub(crate) fn observe(host: &Arc<AgentHost>, event: &Value) {
+    if event["type"] == "usage-changed" {
+        // Later, because the sender of the event can hold the state of the providers.
+        host.spawn(|host| async move {
+            for provider in crate::contracts::AGENT_PROVIDERS {
+                refresh_pool_in_use(&host, provider);
+            }
+        });
+    }
+}
+
+/// `setProviderAccountPool`: the pool of the provider has other members now, whose usage is read at once.
+pub(crate) fn pool_changed(host: &Arc<AgentHost>, provider: &str, enabled: bool) {
+    host.providers().failover_state().pool_reads.remove(provider);
+    refresh_pool_in_use(host, provider);
+    if enabled {
+        read_pool_when_stale(host, provider);
+    }
+}
+
 /// `#readPoolWhenStale(provider)`: reads the usage of the pool when the last read is older than
 /// [`POOL_READ_INTERVAL_MS`], then sets the account in use and wakes the agents of the provider that have work.
 pub fn read_pool_when_stale(host: &Arc<AgentHost>, provider: &str) {

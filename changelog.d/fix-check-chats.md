@@ -73,8 +73,8 @@
   started the app again.
 - A provider that needs longer than 30 seconds to start, or to open a long chat, gets the time. Before,
   CodeBot stopped it.
-- Each chat of Mistral and of older versions of Hermes has its own process, so the chats do not disturb each
-  other.
+- Each chat of Gemini, Mistral and older versions of Hermes has its own process, so the chats do not disturb
+  each other.
 - A chat stays open while a subagent of OpenCode works in the background.
 - Cursor gets the tools of CodeBot also in a project where they were switched off in Cursor.
 - The chat says when an MCP server did not start for an ACP provider.
@@ -100,7 +100,6 @@
 - A search hit in your own message is readable. Before, the word was a black box.
 - When you send a message while an old part of the chat is open, the chat goes to the newest messages. Before,
   the answer showed above your question, right after the old messages.
-- "Rewind to here" is there after a search in the newest part of a chat.
 - The search in a chat works while the agent answers. Before, it showed 0/0 until the answer was complete.
 - When the sign-in of one of your AI accounts ends during a task, the task goes on with the next account.
 - OpenCode gets more time when it still loads. Before, you had to connect it again.
@@ -242,3 +241,27 @@
 - When an agent answers another agent, the note about it stays in the chat of the agent that answers. Before,
   the note left the chat until you opened it again.
 - The text of an answer comes without delay in long chats, and CodeBot needs less processor time for it.
+- Agents start independently of each other. Before, when the AI provider of one agent was slow or gave no answer
+  at the start, no other agent could start, and Stop, "New chat" and group chats waited too.
+- While CodeBot makes the long chat of an agent with Pi, DeepSeek, OpenRouter or Inception shorter, the other
+  agents go on. Before, all agents stood still, sometimes for minutes.
+- A message that you send in the moment in which an agent starts to work joins that work. Before, it waited
+  until the agent was ready.
+- The list of your AI accounts shows at once which account the agents use now. Before, the mark could stay on an
+  account at its limit until the next task.
+- When an agent calls a CodeBot tool with a field that the tool does not take, the answer names the field, so
+  the agent corrects its call at once. Before, it only heard "Remove unsupported profile fields.".
+- When a new version of CodeBot is required, the screen "Update required" shows, and the update installs as soon
+  as no agent works. Before, the screen never showed.
+- When CodeBot starts, the folders of the Library lose their entries of deleted agents and files. No file is
+  deleted. Before, these entries stayed.
+- In a long group chat, the agents get a summary of the older messages that do not fit into their task. A small
+  model writes it after an answer, so agents seldom wait for it. Before, they got only the newest messages.
+- A chat with Gemini goes on when an MCP server does not start, or when Google refuses one of its tools: Gemini
+  works without this server, and CodeBot tells you which one it is. Before, each message failed.
+- When Gemini loses a message, CodeBot sends it one more time after 3 minutes. Before, the chat showed "working"
+  for 15 minutes and then an error.
+- A file change of Gemini that you allowed no longer shows as failed when Gemini made it.
+- When Gemini ends its answer while a command or a subagent of it still runs, the chat shows "Waiting for
+  background work…", and then the result in a new answer. Before, the chat never showed that result, and
+  CodeBot ended the program after 5 minutes, also while the command ran. A run of a routine waits for its command.

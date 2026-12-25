@@ -143,8 +143,8 @@ fn thread_config(host: &Arc<AgentHost>) -> AgentResult<Value> {
 }
 
 /// Gives the engines their construction values once, before the first request of these routes: the thread lifecycle
-/// config, then the drain scheduler with its `threads.*` ports on the thread lifecycle (`nativeThreads`). A failure is
-/// tried again at the next request.
+/// config, then the drain scheduler with its `threads.*` ports on the thread lifecycle (`nativeThreads`) and each lane
+/// on its own (`ownLanes`). A failure is tried again at the next request.
 pub(crate) async fn start_engines(host: &Arc<AgentHost>) -> AgentResult<()> {
     host.engine_routes()
         .started
@@ -153,7 +153,7 @@ pub(crate) async fn start_engines(host: &Arc<AgentHost>) -> AgentResult<()> {
             let reply = host.engine_call("runtime:threads.init", config).await.map_err(|error| AgentError::new(error.message))?;
             reply_result(host, "threads", "init", &reply)?;
             let reply = host
-                .engine_call("runtime:drain.init", json!({ "nativeThreads": true }))
+                .engine_call("runtime:drain.init", json!({ "nativeThreads": true, "ownLanes": true }))
                 .await
                 .map_err(|error| AgentError::new(error.message))?;
             reply_result(host, "drain", "init", &reply)?;

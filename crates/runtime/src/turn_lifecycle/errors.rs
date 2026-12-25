@@ -44,7 +44,7 @@ impl TurnLifecycle {
 
     /// `client.request("turn/interrupt", { threadId, turnId })` in a fork whose failure is ignored.
     pub(crate) fn interrupt_quietly(&mut self, ports: &mut dyn TurnPorts, client: &SourceInfo, thread_id: &str, turn_id: &str) -> Res<()> {
-        let _ = ports.call("client.request", &[client.arg(), json!("turn/interrupt"), json!({ "threadId": thread_id, "turnId": turn_id })]);
+        ports.call_forked("client.request", &[client.arg(), json!("turn/interrupt"), json!({ "threadId": thread_id, "turnId": turn_id })]);
         Ok(())
     }
 

@@ -115,14 +115,23 @@ fn task_of(host: &AgentHost, assignment: &Value) -> AgentResult<Option<Value>> {
     Ok(store(host).tasks(channel_id)?.into_iter().find(|task| task["id"] == assignment["taskId"]))
 }
 
-/// `prepare(delivery)`: `null` for a delivery that is not a channel task's; else `{ threadId, text }`.
-pub fn prepare(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<Value> {
+/// What a channel delivery is about.
+struct Work {
+    assignment: Value,
+    channel: Value,
+    task: Value,
+    agent: Value,
+    context: ChannelContext,
+}
+
+/// The first part of `prepare`: `None` for a delivery that is not a channel task's, an error for work that must not start.
+fn work_of(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<Option<Work>> {
     let channels = store(host);
-    let Some(assignment) = channels.assignment_for_delivery(delivery_id)? else { return Ok(Value::Null) };
+    let Some(assignment) = channels.assignment_for_delivery(delivery_id)? else { return Ok(None) };
     let channel_id = assignment["channelId"].as_str().unwrap_or_default();
     let channel = channels.channel(channel_id)?;
     if host.channels().commands.is_deleted(channel_id) {
-        return Ok(Value::Null);
+        return Ok(None);
     }
     let task = task_of(host, &assignment)?;
     let stopped = task.as_ref().is_none_or(|task| {
@@ -137,10 +146,30 @@ pub fn prepare(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<Value> {
         return Err(AgentError::text("error.backend.channelAssigneeUnavailable"));
     };
     let context = channels.context(channel_id, agent_id)?;
+    Ok(Some(Work { channel, task: task.unwrap_or_default(), agent, context, assignment }))
+}
+
+/// The channel and the budget of a packet that waits for a summary ([`super::summaries::for_packet`]). A session that
+/// has the earlier messages needs none.
+pub fn waits_for_summary(host: &Arc<AgentHost>, delivery_id: &str) -> Option<(String, usize)> {
+    let Work { channel, agent, context, .. } = work_of(host, delivery_id).ok().flatten()?;
+    let channel_id = channel["id"].as_str()?;
+    if delivered_context(host, channel_id, &context, &agent).is_some() {
+        return None;
+    }
+    let characters = context_characters(host, &context, &agent);
+    super::summaries::packet_waits(host, channel_id, characters).then(|| (channel_id.to_string(), characters))
+}
+
+/// `prepare(delivery)`: `null` for a delivery that is not a channel task's; else `{ threadId, text }`.
+pub fn prepare(host: &Arc<AgentHost>, delivery_id: &str) -> AgentResult<Value> {
+    let Some(Work { assignment, channel, task, agent, context }) = work_of(host, delivery_id)? else { return Ok(Value::Null) };
+    let channels = store(host);
+    let channel_id = channel["id"].as_str().unwrap_or_default();
     let changes = host.channels().writes.completed_message_changes(channel_id);
     let (session, delivered) = delivered_context(host, channel_id, &context, &agent).unzip();
     let characters = context_characters(host, &context, &agent);
-    let packet = super::packet::build(host, &channel, &task.unwrap_or_default(), &assignment, &agent, characters, delivered.as_ref())?;
+    let packet = super::packet::build(host, &channel, &task, &assignment, &agent, characters, delivered.as_ref())?;
     let ready = Prepared { changes, facts: packet.facts, delta: session.zip(packet.delta), resumed: packet.resumed };
     lock(&host.channels().deliveries.prepared).insert(delivery_id.to_string(), ready);
     let mut prepared = assignment.clone();

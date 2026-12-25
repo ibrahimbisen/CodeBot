@@ -1,10 +1,10 @@
 //! Gemini (the Antigravity CLI) on the facade: the failures that it sends as answers, its sign-in and usage limits, a
-//! stop, messages into a running turn, and silent turns.
+//! stop, messages into a running turn, lost messages and silent turns, and MCP servers that stop every turn.
 #[path = "support/acp_world.rs"]
 mod acp_world;
 
 use acp_world::{World, answers, text, world_with};
-use codebot_providers::acp_facade::{FacadeEvent, FacadeOptions, MCP_SERVER_FAILED_METHOD};
+use codebot_providers::acp_facade::{FacadeEvent, FacadeOptions, MCP_SERVER_FAILED_METHOD, OpenParams};
 use codebot_providers::acp_flavor::Flavor;
 use codebot_providers::acp_gemini::GeminiOptions;
 use codebot_providers::antigravity_usage::AntigravityAccount;
@@ -80,6 +80,7 @@ async fn turn_of(world: &mut World) -> Turn {
             "item/completed" if params["item"]["phase"] == "final_answer" => turn.answers.push(text(&params["item"]["text"])),
             "codebot/turn-progress" => turn.notes.push(text(&params["detail"])),
             "error" => turn.error = params.clone(),
+            MCP_SERVER_FAILED_METHOD => turn.failed_server = params.clone(),
             "turn/completed" => turn.status = text(&params["turn"]["status"]),
             _ => {}
         }
@@ -282,6 +283,7 @@ async fn a_silent_turn_ends_only_when_no_work_takes_so_long() {
     let thread = world.thread().await;
     world.turn(&thread).await;
     world.prompt(0).await;
+    world.update(thought("hm"));
     let started = Instant::now();
     let ended = turn_of(&mut world).await;
     assert_eq!((ended.status.as_str(), ended.error["causeCode"].clone()), ("failed", json!("stalled")), "{ended:?}");
@@ -296,6 +298,7 @@ async fn the_log_names_the_cause_of_a_silent_turn() {
     let thread = world.thread().await;
     world.turn(&thread).await;
     world.prompt(0).await;
+    world.update(thought("hm"));
     std::fs::create_dir(folder.path().join("log")).unwrap();
     let line = "Sending user message to conversation s1\nagent executor error: Error 429, Message: Too many requests, Status: RESOURCE_EXHAUSTED";
     std::fs::write(folder.path().join("log/a.log"), line).unwrap();
@@ -318,4 +321,203 @@ async fn an_agent_that_does_not_answer_any_more_is_ended() {
         }
     });
     assert_eq!(ended.await.expect("the agent was not ended"), "Gemini did not answer in time, so CodeBot ended its process.");
+}
+
+fn session_again() -> Value {
+    answers(json!({"session/resume": {"result": {}}, "session/list": {"result": {"sessions": []}}}))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_message_goes_out_one_more_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut world = world_with(Flavor::Antigravity, options(folder.path(), None), session_again());
+    let thread = world.thread().await;
+    world.turn(&thread).await;
+    let first = world.prompt(0).await;
+    tokio::time::sleep(3 * MINUTE - Duration::from_secs(1)).await;
+    assert!(world.heard_all("session/cancel").is_empty());
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let second = world.prompt(1).await;
+    assert_eq!((world.heard_all("session/cancel").len(), world.heard_all("session/resume").len()), (1, 1));
+    assert_eq!(second["params"], first["params"]);
+    world.answer(&first, json!({"result": {"stopReason": "cancelled"}}));
+    world.update(text("Here I am."));
+    world.answer(&second, done());
+    let turn = turn_of(&mut world).await;
+    assert_eq!((turn.status.as_str(), turn.answers), ("completed", vec!["Here I am.".to_string()]));
+
+    world.turn(&thread).await;
+    world.prompt(2).await;
+    let started = Instant::now();
+    let turn = turn_of(&mut world).await;
+    assert_eq!((turn.status.as_str(), turn.error["causeCode"].clone()), ("failed", json!("stalled")), "{turn:?}");
+    assert!((6 * MINUTE..7 * MINUTE).contains(&started.elapsed()), "{:?}", started.elapsed());
+    assert_eq!(world.heard_all("session/prompt").len(), 4);
+    world.turn(&thread).await;
+    let next = world.prompt(4).await;
+    assert_eq!(world.heard_all("session/resume").len(), 3, "the next message opens the chat again");
+    world.answer(&next, done());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_while_a_lost_message_goes_out_again_ends_the_turn() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut world = world_with(Flavor::Antigravity, options(folder.path(), None), answers(json!({})));
+    let thread = world.thread().await;
+    world.turn(&thread).await;
+    world.prompt(0).await;
+    tokio::time::sleep(3 * MINUTE + Duration::from_secs(1)).await;
+    let resume = world.hears("the chat to open", |message| message["method"] == "session/resume").await;
+    world.facade.request("turn/interrupt", &json!({"threadId": thread})).await.unwrap();
+    world.answer(&resume, json!({"result": {}}));
+    assert_eq!(turn_of(&mut world).await.status, "interrupted");
+    tokio::time::sleep(4 * MINUTE).await;
+    assert_eq!(world.heard_all("session/prompt").len(), 1);
+}
+
+const MAIL_FAILED: &str = "⚠ The MCP server 'mail' failed to initialize: spawn ENOENT. Fix the MCP server or remove it.";
+const TOOL_REFUSED: &str = "\n⚠ agent executor error: building toolbox: tool \"mcp_mail_get-contact\" advertises an invalid parameter schema: type";
+
+/// A chat with these MCP servers of the user.
+async fn chat_with(world: &World, servers: &[&str]) -> String {
+    let given = servers.iter().map(|name| json!({"name": name, "command": "x", "args": [], "env": []})).collect();
+    world.facade.initialize().await.unwrap();
+    world.facade.thread_start_with(&OpenParams { cwd: "/w".into(), mcp_servers: Some(given), ..OpenParams::default() }).await.unwrap()
+}
+
+fn servers_of(request: &Value) -> Vec<&str> {
+    request["params"]["mcpServers"].as_array().unwrap().iter().filter_map(|server| server["name"].as_str()).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_turn_runs_again_without_the_server_that_stopped_it() {
+    let reports = [
+        (MAIL_FAILED, json!({"threadId": "s1", "name": "mail", "reason": "spawn ENOENT"})),
+        (TOOL_REFUSED, json!({"threadId": "s1", "name": "mail", "tool": "get-contact"})),
+    ];
+    for (failure, report) in reports {
+        let folder = tempfile::tempdir().unwrap();
+        let mut world = world_with(Flavor::Antigravity, options(folder.path(), None), session_again());
+        let thread = chat_with(&world, &["mail", "notes"]).await;
+        world.turn(&thread).await;
+        let first = world.prompt(0).await;
+        world.update(text(failure));
+        world.answer(&first, done());
+        let second = world.prompt(1).await;
+        assert_eq!(second["params"], first["params"]);
+        let opened = world.heard_all("session/resume");
+        assert_eq!((opened.len(), servers_of(&opened[0])), (1, vec!["notes"]));
+        world.update(text("Done."));
+        world.answer(&second, done());
+        let turn = turn_of(&mut world).await;
+        assert_eq!((turn.status.as_str(), turn.streamed.as_str()), ("completed", "Done."), "{turn:?}");
+        assert_eq!((turn.answers.clone(), turn.failed_server.clone()), (vec!["Done.".to_string()], report), "{turn:?}");
+
+        world.turn(&thread).await;
+        let third = world.prompt(2).await;
+        assert_eq!(world.heard_all("session/resume").len(), 1, "the chat stays open without the server");
+        world.answer(&third, done());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_the_app_did_not_give_stays() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("antigravity-acp");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(home.path().join("config")).unwrap();
+    let own = json!({"mcpServers": {"mail_get-contact": {"command": "x"}}});
+    std::fs::write(home.path().join("config/mcp_config.json"), own.to_string()).unwrap();
+    let refused = TOOL_REFUSED.replace("get-contact", "get-contact_all");
+    for (given, failure) in [(vec!["notes"], MAIL_FAILED.to_string()), (vec!["mail", "notes"], refused)] {
+        let mut world = world_with(Flavor::Antigravity, options(&folder, None), session_again());
+        let thread = chat_with(&world, &given).await;
+        world.turn(&thread).await;
+        let first = world.prompt(0).await;
+        world.update(text(&failure));
+        world.answer(&first, done());
+        let turn = turn_of(&mut world).await;
+        assert_eq!(turn.status, "failed", "{turn:?}");
+        assert_eq!((world.heard_all("session/prompt").len(), world.heard_all("session/resume").len()), (1, 0));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failure_after_some_work_does_not_do_the_work_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut world = world_with(Flavor::Antigravity, options(folder.path(), None), session_again());
+    let thread = chat_with(&world, &["mail"]).await;
+    world.turn(&thread).await;
+    let first = world.prompt(0).await;
+    world.update(json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "ls", "kind": "execute", "status": "completed"}));
+    world.update(text(TOOL_REFUSED));
+    world.answer(&first, done());
+    let turn = turn_of(&mut world).await;
+    assert_eq!(turn.status, "failed", "{turn:?}");
+    assert_eq!(world.heard_all("session/prompt").len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_while_the_chat_opens_without_a_server_sends_nothing_more() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut world = world_with(Flavor::Antigravity, options(folder.path(), None), answers(json!({})));
+    let thread = chat_with(&world, &["mail"]).await;
+    world.turn(&thread).await;
+    let first = world.prompt(0).await;
+    world.update(text(MAIL_FAILED));
+    world.answer(&first, done());
+    let resume = world.hears("the chat to open", |message| message["method"] == "session/resume").await;
+    world.facade.request("turn/interrupt", &json!({"threadId": thread})).await.unwrap();
+    world.answer(&resume, json!({"result": {}}));
+    let turn = turn_of(&mut world).await;
+    assert_eq!((turn.status.as_str(), turn.answers.len()), ("interrupted", 0), "{turn:?}");
+    tokio::time::sleep(MINUTE).await;
+    assert_eq!(world.heard_all("session/prompt").len(), 1);
+}
+
+/// The steps of the chat that end next, each with its status, its result and its error.
+async fn ended_steps(world: &mut World, count: usize) -> Vec<Value> {
+    let mut steps = Vec::new();
+    while steps.len() < count {
+        let item = world.told("item/completed").await["item"].clone();
+        if item["type"] == "toolCall" {
+            steps.push(json!([item["id"], item["status"], item["result"], item["error"]]));
+        }
+    }
+    steps
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_that_the_person_allowed_is_no_failed_step() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut world = world_with(Flavor::Antigravity, options(folder.path(), None), answers(json!({})));
+    let thread = world.thread().await;
+    world.turn(&thread).await;
+    let edit = |id: &str, status: &str, file: &str| {
+        json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": "edit", "title": "Edit", "status": status, "rawInput": {"TargetFile": file}})
+    };
+    let ends = |id: &str, status: &str, output: &str| {
+        let content = json!([{"type": "content", "content": {"type": "text", "text": output}}]);
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": status, "rawOutput": {"output": output}, "content": content})
+    };
+    let choices = json!([{"optionId": "yes", "name": "Allow", "kind": "allow_once"}, {"optionId": "no", "name": "Reject", "kind": "reject_once"}]);
+    for (number, (id, file)) in [("ask-a", "/w/a.md"), ("ask-b", "/w/b.md")].into_iter().enumerate() {
+        world.update(edit(id, "pending", file));
+        let asked = json!({"sessionId": "s1", "toolCall": {"toolCallId": id, "title": "Edit"}, "options": choices});
+        world.ask(70 + number as u64, "session/request_permission", asked);
+        let (request, method, _) = world.asked().await;
+        assert_eq!(method, "item/fileChange/requestApproval");
+        world.facade.respond(&request, &json!({"decision": "accept"})).unwrap();
+        assert_eq!(world.reply(70 + number as u64).await["outcome"]["optionId"], "yes");
+    }
+    world.update(edit("run-a", "in_progress", "/w/a.md"));
+    world.update(ends("run-a", "completed", "ok"));
+    world.update(ends("ask-a", "failed", "Tool call was approved but never executed."));
+    world.update(ends("ask-b", "failed", "Tool call was approved but never executed."));
+    let steps = ended_steps(&mut world, 3).await;
+    assert_eq!(steps[0], json!(["run-a", "completed", {"output": "ok"}, null]));
+    assert_eq!(steps[1], json!(["ask-a", "completed", null, null]), "this change was made under another id");
+    assert_eq!((&steps[2][0], &steps[2][1]), (&json!("ask-b"), &json!("failed")), "nobody made this one");
+    world.end_prompt("s1", done()).await;
+    assert_eq!(turn_of(&mut world).await.status, "completed");
 }
