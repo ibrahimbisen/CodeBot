@@ -122,7 +122,10 @@ case " $* " in
   *" stream-json "*) [ -f "${agentFile}" ] || "${probe}" "${agentFile}" ;;
 esac
 `;
-  writeFileSync(launcher, readFileSync(launcher, "utf8").replace("#!/bin/sh\n", `#!/bin/sh\n${watch}`));
+  writeFileSync(
+    launcher,
+    readFileSync(launcher, "utf8").replace("#!/bin/sh\n", () => `#!/bin/sh\n${watch}`),
+  );
 }
 
 const call = <R>(source: string, arg: unknown = null) => app.steps.run<R>(source, arg, 90_000);
@@ -152,7 +155,7 @@ async function checkApp(when: string): Promise<void> {
   await checks.scenario(`an agent${when}`, async () => {
     rmSync(agentFile, { force: true });
     await call(
-      `async (name) => window.codebot.agent.createAgent({ name, description: "E2E", avatarSeed: name, avatarHue: null, initialMessage: "first message", provider: "claude", model: "claude-haiku-5-5" })`,
+      `async (name) => window.codebot.agent.createAgent({ name, description: "E2E", avatarSeed: "e2e-programs", avatarHue: null, initialMessage: "first message", provider: "claude", model: "claude-haiku-5-5" })`,
       `Programs${when}`,
     );
     await until("the agent has run the programs", async () => existsSync(agentFile), Boolean);
@@ -174,7 +177,7 @@ async function restart(): Promise<void> {
     copyFileSync(SHELL, program);
   }
   app.steps.hello = null;
-  await call(`async () => (await window.codebot.update.restartWhenIdle("relaunch")).phase`);
+  call(`async () => (await window.codebot.update.restartWhenIdle("relaunch")).phase`).catch(() => undefined);
   await windowOpens(" after a restart");
   if (UPDATE_FROM) for (const name of readdirSync(launches)) rmSync(join(launches, name));
 }
