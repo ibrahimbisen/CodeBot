@@ -371,9 +371,16 @@ async fn a_message_runs_a_turn_on_the_fake_codex_and_the_answer_is_in_the_conver
     assert!(lock(&factory.requests).iter().any(|method| method == "turn/start"));
     assert!(client.events.iter().any(|event| event["type"] == "conversation"), "the turn sent conversation events");
     client.call("agent:read-conversation", json!("agent-1")).await.expect("the conversation");
-    let listed = client.events.iter().rev().find(|event| event["type"] == "agents-changed").expect("the turn sent the agents");
-    let agent = listed["agents"].as_array().and_then(|agents| agents.iter().find(|agent| agent["id"] == "agent-1")).expect("the agent");
-    assert_eq!(agent["preview"], "hello", "the list shows the answer as the last message");
+    loop {
+        let listed = client.events.iter().rev().find(|event| event["type"] == "agents-changed").expect("the turn sent the agents");
+        let agent = listed["agents"].as_array().and_then(|agents| agents.iter().find(|agent| agent["id"] == "agent-1")).expect("the agent");
+        if agent["preview"] == "hello" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the list shows the answer as the last message: {agent}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        client.call("agent:read-conversation", json!("agent-1")).await.expect("the conversation");
+    }
 
     // The same client message id: the receipt of the first message (`receiptForKey`: its deliveries as they are now,
     // so completed), no second turn.
@@ -552,7 +559,10 @@ async fn the_agent_learns_that_a_message_came_from_another_device() {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             let conversation = client.call("agent:read-conversation", json!("agent-1")).await.expect("the conversation");
-            if turn_inputs().len() > count && conversation["activeTurnId"].is_null() {
+            let answered = conversation["messages"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|message| message["author"] == "assistant" && message["status"] == "completed"));
+            if turn_inputs().len() > count && answered && conversation["activeTurnId"].is_null() {
                 break;
             }
             assert!(Instant::now() < deadline, "no turn: {conversation}");
