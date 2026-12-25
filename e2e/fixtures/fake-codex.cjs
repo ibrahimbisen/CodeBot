@@ -13,9 +13,13 @@ if (process.argv[2] === "login") {
   if (home) {
     const email = `codex-${require("node:path").basename(home).slice(-6)}@example.com`;
     try {
-      require("node:fs").writeFileSync(require("node:path").join(home, "e2e-account.json"), JSON.stringify({ email }), {
-        flag: "wx",
-      });
+      require("node:fs").writeFileSync(
+        require("node:path").join(home, "e2e-account.json"),
+        JSON.stringify({ email, usedPercent: 25 }),
+        {
+          flag: "wx",
+        },
+      );
     } catch {}
   }
   process.exit(0);
