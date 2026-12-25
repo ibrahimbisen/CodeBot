@@ -217,6 +217,7 @@ struct World {
     host: Arc<AgentHost>,
     provider: Arc<Provider>,
     client: Client,
+    folder: std::path::PathBuf,
 }
 
 /// A client of the request server, as the app's in-process core.
@@ -297,7 +298,7 @@ fn open(folder: &Path) -> World {
     host.providers().set_accounts_folder(&folder.join("userData"));
     let mut registry = Registry::new();
     codebot_agent_host::register(&mut registry, &host);
-    World { host, provider, client: Client::start(registry) }
+    World { host, provider, client: Client::start(registry), folder: folder.to_path_buf() }
 }
 
 impl World {
@@ -838,8 +839,15 @@ impl World {
     }
 
     fn waiting(&self) -> Vec<String> {
-        let mut ids: Vec<String> = serde_json::from_value(self.account_use()["waiting"].clone()).unwrap_or_default();
+        let file = self.folder.join("userData").join("codebot-provider-accounts-v1.json");
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(file).expect("the file")).expect("JSON");
+        let mut ids: Vec<String> = saved["uses"]["codex"]["waiting"]
+            .as_object()
+            .map(|waiting| waiting.keys().cloned().collect())
+            .unwrap_or_default();
         ids.sort();
+        let shown = self.account_use()["waiting"].as_array().cloned().unwrap_or_default();
+        assert!(shown.iter().all(|name| name == "Worker"), "the status names the agents: {shown:?}");
         ids
     }
 

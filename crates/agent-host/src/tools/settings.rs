@@ -138,7 +138,7 @@ fn search_server_places(query: &str) -> Vec<Value> {
     let provider_words = strings("providerWords");
     let account_words = strings("accountWords");
     let asks_provider_account =
-        query.iter().any(|term| hits(term, &account_words)) && query.iter().any(|term| provider_words.contains(term));
+        query.iter().any(|term| hits(term, &account_words)) && query.iter().any(|term| term == "switch" || provider_words.contains(term));
     let all: Vec<&Value> = data()["serverPlaces"].as_array().map(|list| list.iter().collect()).unwrap_or_default();
     let places: Vec<&Value> = if query.iter().any(|term| hits(term, &server_terms)) {
         all
@@ -241,6 +241,15 @@ pub fn show_setting(env: &HostEnv, params: &Value, sender: &str, execution: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_about_switching_accounts_finds_the_button() {
+        for query in ["switch account", "switch claude account", "change codex account"] {
+            let first = search_server_places(query).into_iter().next().unwrap_or_default();
+            let about = first["about"].as_str().unwrap_or_default();
+            assert!(about.contains("Use this account"), "{query}: {first}");
+        }
+    }
 
     #[test]
     fn the_access_setting_names_the_choices_of_the_agent() {

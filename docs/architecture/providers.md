@@ -1765,6 +1765,15 @@ Because an instance is an account, agents choose it with `providerAccountId`, th
 work between all instances with room, the model lists and usage are per instance, and a project can
 leave out one instance.
 
+### Use this account
+
+`app:use-provider-account` (`providers/account_use.rs`) moves every agent of a provider on the computer to one
+account. With a pool, the account becomes the first of the pool order. The choice and the agents that still wait are
+saved as `uses` in the accounts file, so a restart keeps them. An agent waits while it has a turn, a task or
+background work, because a new account starts a new session. `accountUse` in the provider status gives the account
+in use, the waiting agents and why an account cannot be taken. Joined computers use the capability
+`provider-account-use-v1`.
+
 ### Backup models and failover
 
 An agent keeps an ordered list of backup models (`AgentBackupModels`, at most 8) in `agent_json`.

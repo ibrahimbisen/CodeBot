@@ -795,7 +795,9 @@ impl ProviderRuntime {
         let agents = self.hooks().agent_accounts(provider);
         let shared = agents.first().filter(|first| agents.iter().all(|account| account == *first)).cloned();
         let pooled = store.pool(provider).is_some() && key_support(provider).is_none();
-        let waiting: Vec<String> = used.as_ref().map(|used| used.waiting.keys().cloned().collect()).unwrap_or_default();
+        let waiting: Vec<String> = used.as_ref().map_or_else(Vec::new, |used| {
+            used.waiting.keys().filter_map(|id| self.hooks().agent_name(id)).collect()
+        });
         let in_use = match &used {
             Some(used) if !used.waiting.is_empty() => Some(used.account.clone()),
             _ if pooled && !shared.as_ref().is_some_and(|account| self.account_needs_cost_consent(provider, account)) => {

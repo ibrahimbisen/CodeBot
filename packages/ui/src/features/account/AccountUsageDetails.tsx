@@ -16,6 +16,7 @@ import {
 } from "@codebot/ui";
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createEffect, createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js";
+import { AccountUseAction, AccountUseStatus } from "../../components/AccountUse";
 import { createScrollFades } from "../../components/createScrollFades";
 import { useText } from "../../text";
 import {
@@ -39,6 +40,8 @@ export function AccountUsageDetails(props: {
   refreshDisabled: boolean;
   onRefresh: () => void;
   onSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
+  /** `computerId` is absent for this computer. */
+  onUse?: ((row: AccountUsageProviderRow, computerId?: string) => void) | undefined;
   title: JSX.Element;
   computers?: ComputersUsage | undefined;
   /** The row of this computer that starts open and in view. */
@@ -100,6 +103,7 @@ export function AccountUsageDetails(props: {
                     loading={props.loading}
                     now={now()}
                     onSignIn={props.onSignIn}
+                    onUse={props.onUse}
                     focused={accountUsageRowKey(row()) === props.focus}
                   />
                 )}
@@ -125,6 +129,7 @@ export function AccountUsageDetails(props: {
                           loading={props.loading}
                           now={now()}
                           onSignIn={props.onSignIn}
+                          onUse={props.onUse}
                           focused={accountUsageRowKey(row()) === props.focus}
                           byAccount
                         />
@@ -161,6 +166,7 @@ export function AccountUsageDetails(props: {
                               now={now()}
                               sameAs={sameAccountOn(computers(), props.rows, index(), row())}
                               shortOthers
+                              onUse={props.onUse ? (row) => props.onUse?.(row, group().id) : undefined}
                               byAccount
                             />
                           )}
@@ -245,6 +251,7 @@ function UsageRowItem(props: {
   now: number;
   sameAs?: string | undefined;
   onSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
+  onUse?: ((row: AccountUsageProviderRow) => void) | undefined;
   byAccount?: boolean;
   focused?: boolean;
   /** One line for each account that is not in use, until a click opens it. */
@@ -261,9 +268,8 @@ function UsageRowItem(props: {
   const short = () => {
     if (!props.shortOthers || opened()) return false;
     const accounts = props.rows.filter((other) => other.provider === props.row.provider);
-    const full = accounts.some((other) => other.inUse)
-      ? props.row.inUse
-      : accounts[0]?.accountId === props.row.accountId;
+    const chosen = (other: AccountUsageProviderRow) => other.inUse === true || Boolean(other.use?.waiting.length);
+    const full = accounts.some(chosen) ? chosen(props.row) : accounts[0]?.accountId === props.row.accountId;
     return accounts.length > 1 && !full;
   };
   let item: HTMLLIElement | undefined;
@@ -321,6 +327,28 @@ function UsageRowItem(props: {
       )}
     </Show>
   );
+  const use = () => {
+    const state = props.row.use;
+    if (!state || state.blocked) return state;
+    const spent = props.row.windows.find(
+      (window) => window.remainingPercent <= 0 && (window.resetsAt ?? 0) * 1_000 > props.now,
+    );
+    return spent ? { ...state, blocked: { reason: "limit" as const, resetsAt: spent.resetsAt } } : state;
+  };
+  const useControls = () => (
+    <Show when={use()}>
+      {(state) => (
+        <>
+          <AccountUseStatus use={state()} />
+          <Show when={props.onUse}>
+            {(onUse) => (
+              <AccountUseAction use={state()} name={props.row.name} now={props.now} onUse={() => onUse()(props.row)} />
+            )}
+          </Show>
+        </>
+      )}
+    </Show>
+  );
   return (
     <li
       class="account-usage-provider"
@@ -352,6 +380,7 @@ function UsageRowItem(props: {
             >
               <AccountUsageWindowList windows={props.row.windows} now={props.now} lines />
             </Show>
+            {useControls()}
           </>
         }
       >
@@ -407,6 +436,7 @@ function UsageRowItem(props: {
           )}
         </Show>
         {sameNote()}
+        {useControls()}
       </Show>
     </li>
   );

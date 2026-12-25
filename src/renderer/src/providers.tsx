@@ -28,6 +28,7 @@ import {
   type ProviderAccountRelay,
   providerAccountRelay,
 } from "@codebot/contracts/team-protocol/provider-account-relays";
+import { PROVIDER_ACCOUNT_USE_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-use-v1";
 import { PROVIDER_ACCOUNTS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-accounts-v1";
 import {
   PROVIDER_FROZEN_ACCOUNTS_LIMIT,
@@ -326,6 +327,7 @@ const Providers = createSimpleContext({
     const accountCodeServerId = createMemo(
       () => remoteAdminServer(activeServer(), PROVIDER_ACCOUNT_CODE_CAPABILITY)?.id,
     );
+    const accountUseServerId = createMemo(() => remoteAdminServer(activeServer(), PROVIDER_ACCOUNT_USE_CAPABILITY)?.id);
     const liveVoiceAccountServerId = createMemo(
       () => remoteAdminServer(activeServer(), LIVE_VOICE_ACCOUNT_CAPABILITY)?.id,
     );
@@ -383,6 +385,17 @@ const Providers = createSimpleContext({
                 orderSupported: serverSupportsCapability(activeServer(), PROVIDER_ACCOUNT_ORDER_CAPABILITY),
               }
             : {}),
+          ...(accountUseServerId() === hostServerId
+            ? {
+                use: (provider: AgentProviderId, accountId: string, acceptCost?: boolean) =>
+                  changed(
+                    providerAdmin().useAccount(
+                      { provider, accountId, ...(acceptCost ? { acceptCost: true } : {}) },
+                      hostServerId,
+                    ),
+                  ),
+              }
+            : {}),
           ...(liveVoiceAccountServerId() === hostServerId
             ? {
                 setLiveVoiceAccount: (accountId: string | null) =>
@@ -438,6 +451,10 @@ const Providers = createSimpleContext({
             }),
           ),
         orderSupported: true,
+        use: (provider, accountId, acceptCost) =>
+          apply(
+            providersPort().useProviderAccount({ provider, accountId, ...(acceptCost ? { acceptCost: true } : {}) }),
+          ),
         setLiveVoiceAccount: (accountId) => apply(providersPort().setLiveVoiceAccount({ accountId })),
         local: true,
       };

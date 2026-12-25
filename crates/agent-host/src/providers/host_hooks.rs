@@ -307,6 +307,12 @@ impl ProviderHooks for HostProviderHooks {
         self.host().is_some_and(|host| runs_turn(&host, agent_id))
     }
 
+    fn agent_name(&self, agent_id: &str) -> Option<String> {
+        let host = self.host()?;
+        let agent = agents(&host).into_iter().find(|agent| id_of(agent) == agent_id)?;
+        agent.get("name").and_then(serde_json::Value::as_str).map(str::to_owned)
+    }
+
     fn agent_accounts(&self, provider: &str) -> Vec<String> {
         self.host().map_or_else(Vec::new, |host| {
             agents(&host)

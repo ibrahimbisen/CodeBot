@@ -33,6 +33,7 @@ import { useUpdates } from "../updates/updates-context";
 import { useWhatsNew } from "../updates/whats-new-context";
 import { createComputersUsage } from "../usage/computers-usage";
 import { usePlanLimitRows } from "../usage/plan-limit-rows";
+import { createSwitchAccount } from "../usage/switch-account";
 import { signInUsageRow, withAccountSignIn } from "../usage/usage-account-sign-in";
 import { useUsage } from "../usage/usage-context";
 import { usageMenuSignIns } from "../usage/usage-menu-sign-ins";
@@ -105,6 +106,11 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
     }).catch((error: unknown) =>
       toast.error(text.errorMessage(error, text.t("provider.account.actionFailed", { name: row.name }))),
     );
+  const switchAccount = createSwitchAccount(async (input, computerId) => {
+    if (computerId !== undefined) return computersUsage.useAccount(computerId, input);
+    await providers.providerAccounts()?.use?.(input.provider, input.accountId, input.acceptCost);
+    return agentStatus().providers?.find((row) => row.id === input.provider)?.accountUse;
+  });
   const usageMenu = (row: AccountUsageProviderRow): RailMenuItem[] => {
     const signIns = usageMenuSignIns({
       row,
@@ -141,7 +147,7 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
     }
     return page === "pricing" ? null : page;
   };
-  return (
+  const rail = (
     <PageRail
       hidden={props.hidden}
       current={current()}
@@ -151,6 +157,7 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
       usageAccounts={usageAccounts()}
       usageMenu={usageMenu}
       onUsageSignIn={signInFromUsage}
+      onUsageUse={switchAccount.choose}
       computersUsage={computersUsage.usage()}
       onUsageCardOpen={computersUsage.opened}
       customAgentUsage={localAgentUsage()}
@@ -243,5 +250,11 @@ export function WorkspacePageRail(props: { hidden: boolean; projects?: boolean }
         />
       }
     />
+  );
+  return (
+    <>
+      {rail}
+      {switchAccount.dialog()}
+    </>
   );
 }

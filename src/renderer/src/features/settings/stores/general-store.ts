@@ -90,6 +90,7 @@ export function createSettingsGeneralStore(props: GeneralStoreProps) {
           usedBy: props.providerAccountUsers?.[provider]?.[account.id],
         })),
         accountPool: agent?.accountPool,
+        accountUse: agent?.accountUse,
         runtimeStatus:
           runtime && agentVersionShown ? { ...runtime, phase: "ready", version: agent?.version ?? null } : runtime,
         cliSource: agentVersionShown || cliSource === "managed" ? cliSource : undefined,

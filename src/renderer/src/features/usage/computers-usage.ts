@@ -1,4 +1,10 @@
-import type { CodeBotDesktopApi, ServerSummary } from "@codebot/contracts/ipc";
+import type {
+  CodeBotDesktopApi,
+  ProviderAccountUse,
+  ServerSummary,
+  UseProviderAccountInput,
+} from "@codebot/contracts/ipc";
+import { PROVIDER_ACCOUNT_USE_CAPABILITY } from "@codebot/contracts/team-protocol/provider-account-use-v1";
 import { PROVIDER_ACCOUNTS_CAPABILITY } from "@codebot/contracts/team-protocol/provider-accounts-v1";
 import type {
   AccountUsageProviderRow,
@@ -13,10 +19,12 @@ import { computerName, computerUsageRows, ownOtherComputers, unreadComputerStatu
 
 const COMPUTERS_USAGE_REFRESH_MS = 5 * 60_000;
 const COMPUTERS_USAGE_OPEN_REFRESH_MS = 60_000;
+const COMPUTERS_USAGE_SWITCHING_REFRESH_MS = 5_000;
 
 export interface ComputersUsagePort {
   agent: Pick<CodeBotDesktopApi["agent"], "getStatus" | "getUsage">;
-  providerAdmin: Pick<CodeBotDesktopApi["providerAdmin"], "accounts" | "accountUsage">;
+  providerAdmin: Pick<CodeBotDesktopApi["providerAdmin"], "accounts" | "accountUsage" | "useAccount">;
+  useProviderAccount: CodeBotDesktopApi["useProviderAccount"];
 }
 
 function computersUsagePort(): ComputersUsagePort {
@@ -35,12 +43,16 @@ async function readComputerUsage(
     accountsReadable ? port.providerAdmin.accounts(server.id).catch(() => null) : null,
     accountsReadable ? port.providerAdmin.accountUsage(server.id).catch(() => null) : null,
   ]);
-  return computerUsageRows(status, usage, accounts, accountUsage, text);
+  const rows = computerUsageRows(status, usage, accounts, accountUsage, text);
+  return serverCanAdminister(server, PROVIDER_ACCOUNT_USE_CAPABILITY)
+    ? rows
+    : rows.map((row) => ({ ...row, use: undefined }));
 }
 
 export function createComputersUsage(port: ComputersUsagePort = computersUsagePort()): {
   usage: Accessor<ComputersUsage | undefined>;
   opened: () => void;
+  useAccount: (serverId: string, input: UseProviderAccountInput) => Promise<ProviderAccountUse | undefined>;
 } {
   const text = useText();
   const { servers, activeServer } = useServers();
@@ -83,7 +95,32 @@ export function createComputersUsage(port: ComputersUsagePort = computersUsagePo
   const timer = window.setInterval(() => {
     if (others().length > 0) refresh();
   }, COMPUTERS_USAGE_REFRESH_MS);
-  onCleanup(() => window.clearInterval(timer));
+  const switchingTimer = window.setInterval(() => {
+    for (const server of others()) {
+      const switching = readings[server.id]?.rows.some((row) => row.use?.waiting.length);
+      if (switching && unreadComputerStatus(server) === null) void read(server);
+    }
+  }, COMPUTERS_USAGE_SWITCHING_REFRESH_MS);
+  onCleanup(() => {
+    window.clearInterval(timer);
+    window.clearInterval(switchingTimer);
+  });
+
+  async function useAccount(serverId: string, input: UseProviderAccountInput) {
+    const server = others().find((candidate) => candidate.id === serverId);
+    if (!server) return undefined;
+    let use: ProviderAccountUse | undefined;
+    if (server.kind === "local") {
+      const status = await port.useProviderAccount(input);
+      use = status.providers?.find((row) => row.id === input.provider)?.accountUse;
+    } else {
+      await port.providerAdmin.useAccount(input, serverId);
+      const accounts = await port.providerAdmin.accounts(serverId).catch(() => null);
+      use = accounts?.uses?.find((row) => row.provider === input.provider)?.use;
+    }
+    await read(server);
+    return use;
+  }
 
   const usage = createMemo((): ComputersUsage | undefined => {
     const list = others();
@@ -109,6 +146,7 @@ export function createComputersUsage(port: ComputersUsagePort = computersUsagePo
 
   return {
     usage,
+    useAccount,
     opened() {
       const missing = others().some(
         (server) => unreadComputerStatus(server) === null && readings[server.id] === undefined,

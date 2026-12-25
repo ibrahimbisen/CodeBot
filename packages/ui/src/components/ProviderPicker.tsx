@@ -6,6 +6,7 @@ import type {
   AgentProviderStatus,
   CustomProviderSummary,
   ProviderAccountPool,
+  ProviderAccountUse,
   ProviderApiKeyStatus,
   ProviderRuntimeStatus,
 } from "@codebot/contracts/ipc";
@@ -89,6 +90,7 @@ export interface ProviderPickerOption {
   usedBy?: readonly string[] | undefined;
   accounts?: readonly ProviderPickerAccount[] | undefined;
   accountPool?: ProviderAccountPool | undefined;
+  accountUse?: ProviderAccountUse | undefined;
 }
 
 export interface ProviderPickerProps {

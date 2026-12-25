@@ -82,6 +82,7 @@ import {
 import { copyText } from "@codebot/ui/clipboard";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createStore, For, onCleanup, Show } from "solid-js";
+import { AccountUseAction, AccountUseStatus, accountSwitchedText } from "../../components/AccountUse";
 import { PoolOrderPrompt } from "../../components/PoolOrderPrompt";
 import { ProviderAccountRenameField } from "../../components/ProviderAccountList";
 import type { ProviderPickerOption } from "../../components/ProviderPicker";
@@ -113,6 +114,7 @@ import { useText } from "../../text";
 import { toast } from "../../toast";
 import { AccountUsageWindowList } from "../account/AccountUsageDetails";
 import type { AccountUsageProviderRow, AccountUsageWindowRow } from "../account/account-usage-view";
+import { accountUseRow } from "../account/account-usage-view";
 import { providerUpdateAvailable, providerVersionLabel } from "../provider-updates/provider-update";
 import { DangerZone, DetailHeader, type IntegrationStatus } from "./IntegrationLayout";
 import { type KeyDialogText, OpenCodeKeyDialog, type ProviderKeyApi } from "./OpenCodeKeyDialog";
@@ -803,6 +805,7 @@ function AccountsSection(props: SectionProps) {
   const [resetting, setResetting] = createSignal<ProviderPickerAccount | null>(null);
   const [disconnecting, setDisconnecting] = createSignal<ProviderPickerAccount | null>(null);
   const [paying, setPaying] = createSignal<ProviderPickerAccount | null>(null);
+  const [switching, setSwitching] = createSignal<ProviderPickerAccount | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
   const [usageResets, setUsageResets] = createSignal<readonly ProviderUsageResets[]>([]);
@@ -812,6 +815,18 @@ function AccountsSection(props: SectionProps) {
     void Promise.resolve(action()).catch((failure: unknown) =>
       setError(errorMessage(failure, t("provider.account.actionFailed", { name }))),
     );
+  };
+  const useAccount = async (target: ProviderPickerAccount, acceptCost: boolean) => {
+    const name = providerAccountName(t, accounts(), target.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await props.accountActions?.use?.(props.option.id, target.id, acceptCost);
+      const switched = accountSwitchedText(t, name, props.option.accountUse);
+      setNotice([switched.title, switched.description].filter(Boolean).join(" "));
+    } catch (failure) {
+      setError(errorMessage(failure, t("provider.account.switchFailed", { name })));
+    }
   };
   let resetsRead = 0;
   const readUsageResets = (): void => {
@@ -994,6 +1009,10 @@ function AccountsSection(props: SectionProps) {
                 else togglePool(account().id);
               }}
               run={run}
+              onUse={() => {
+                if (props.option.accountUse?.paid.includes(account().id)) setSwitching({ ...account() });
+                else void useAccount({ ...account() }, false);
+              }}
               onRemove={() => setRemoving({ ...account() })}
               onDisconnect={
                 props.accountActions?.signOut && SIGN_OUT_PROVIDERS.has(props.option.id)
@@ -1089,6 +1108,23 @@ function AccountsSection(props: SectionProps) {
         }}
       />
       <ConfirmDialog
+        open={switching() !== null}
+        tone="default"
+        icon={<CirclePlus aria-hidden="true" />}
+        title={t("provider.account.useTitle", {
+          name: switching() ? providerAccountName(t, accounts(), switching()?.id ?? "") : "",
+        })}
+        description={t("provider.account.payPerUse")}
+        confirmLabel={t("provider.account.use")}
+        initialFocus="cancel"
+        onCancel={() => setSwitching(null)}
+        onConfirm={() => {
+          const target = switching();
+          setSwitching(null);
+          if (target) void useAccount(target, true);
+        }}
+      />
+      <ConfirmDialog
         open={paying() !== null}
         tone="default"
         icon={<CirclePlus aria-hidden="true" />}
@@ -1162,6 +1198,7 @@ function AccountRow(
     onResetUsage: () => void;
     pool: ProviderAccountPool | undefined;
     onTogglePool: () => void;
+    onUse: () => void;
     onChangeKey: (() => void) | undefined;
   },
 ) {
@@ -1186,6 +1223,15 @@ function AccountRow(
   const connecting = () => !own() && !apiKey() && !keyAccount() && state() === "connecting";
   const ownSigningIn = () => own() && props.row.signingIn();
   const agents = () => props.account.usedBy ?? [];
+  const use = () =>
+    props.option.accountUse && props.accounts.length > 1
+      ? accountUseRow(props.option.accountUse, props.account.id)
+      : undefined;
+  const inUse = () => {
+    const state = props.option.accountUse;
+    if (state && props.accounts.length > 1) return state.inUse === props.account.id && state.waiting.length === 0;
+    return inPool() && props.pool?.inUse === props.account.id;
+  };
   const poolMember = () => Boolean(props.pool) && !apiKey() && !keyAccount();
   const inPool = () => poolMember() && !props.pool?.leftOut.includes(props.account.id);
   const paid = () => props.pool?.payPerUse?.includes(props.account.id) ?? false;
@@ -1239,6 +1285,14 @@ function AccountRow(
           />
         </Show>
         <Show when={detail()}>{(text) => <ItemDescription>{text()}</ItemDescription>}</Show>
+        <Show when={use()?.waiting.length ? use() : undefined}>
+          {(state) => (
+            <ItemDescription>
+              <AccountUseStatus use={state()} />
+              {` ${t("provider.account.switchingAgents", { agents: format.list(state().waiting) })}`}
+            </ItemDescription>
+          )}
+        </Show>
         <Show when={usage()?.windows.length ? usage() : undefined}>
           {(reading) => <AccountUsageBars reading={reading()} name={name()} />}
         </Show>
@@ -1267,10 +1321,21 @@ function AccountRow(
         <Show when={poolMember() && !inPool()}>
           <Badge variant="secondary">{t("provider.account.notInPool")}</Badge>
         </Show>
-        <Show when={inPool() && props.pool?.inUse === props.account.id}>
+        <Show when={inUse()}>
           <Badge variant="success-light">{t("provider.account.inUse")}</Badge>
         </Show>
         <Show when={usage()}>{(reading) => <UsageBadge reading={reading()} name={name()} />}</Show>
+        <Show when={props.accountActions?.use ? use() : undefined}>
+          {(state) => (
+            <AccountUseAction
+              use={state()}
+              name={name()}
+              now={Date.now()}
+              disabled={props.disabled}
+              onUse={props.onUse}
+            />
+          )}
+        </Show>
         <Show when={signInAgain()}>
           <Button
             type="button"

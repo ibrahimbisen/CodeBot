@@ -7,8 +7,10 @@ import {
   agentProviderName,
   DEFAULT_PROVIDER_ACCOUNT_ID,
   isAgentProvider,
+  type ProviderAccountBlockReason,
   type ProviderAccountPool,
   type ProviderAccountStatus,
+  type ProviderAccountUse,
 } from "@codebot/contracts/ipc";
 import {
   type PlanLimitTone,
@@ -49,6 +51,7 @@ export interface AccountUsageProviderRow {
   signInRequired: boolean;
   accountSignIn?: boolean;
   inUse?: boolean;
+  use?: AccountUseRow | undefined;
   accountKey?: string | undefined;
   email?: string | undefined;
 }
@@ -162,6 +165,7 @@ export function accountUsageCardRows(
         off?: boolean | undefined;
         accounts?: readonly ProviderAccountStatus[] | undefined;
         accountPool?: ProviderAccountPool | undefined;
+        accountUse?: ProviderAccountUse | undefined;
       }>
     | undefined,
   text: UsageText = currentText(),
@@ -194,7 +198,10 @@ export function accountUsageCardRows(
           ...(signedOut ? { windows: [], ringWindows: [], remainingPercent: null, tone: usageTone(null) } : {}),
           signInRequired: signedOut || row.signInRequired,
           readFailed: !signedOut && (row.readFailed || (account.state === "error" && row.windows.length === 0)),
-          inUse: provider.accountPool?.inUse === account.id && !provider.accountPool.leftOut.includes(account.id),
+          inUse: provider.accountUse
+            ? provider.accountUse.inUse === account.id && provider.accountUse.waiting.length === 0
+            : provider.accountPool?.inUse === account.id && !provider.accountPool.leftOut.includes(account.id),
+          ...(provider.accountUse ? { use: accountUseRow(provider.accountUse, account.id) } : {}),
         },
       ];
     });
@@ -385,4 +392,34 @@ export function accountUsageRowLabel(
     if (window.resetsAtLabel) parts.push(t("account.usage.row.resets", { time: window.resetsAtLabel }));
   }
   return parts.join(", ");
+}
+
+export interface AccountUseRow {
+  offered: boolean;
+  /** The agents that change to this account on their next message. */
+  waiting: readonly string[];
+  blocked: { reason: ProviderAccountBlockReason; resetsAt: number | null } | null;
+  paid: boolean;
+}
+
+export function accountUseRow(use: ProviderAccountUse, accountId: string): AccountUseRow {
+  const target = use.inUse === accountId;
+  return {
+    offered: !target,
+    waiting: target ? use.waiting : [],
+    blocked: use.blocked.find((row) => row.accountId === accountId) ?? null,
+    paid: use.paid.includes(accountId),
+  };
+}
+
+export function accountUseReason(
+  blocked: AccountUseRow["blocked"],
+  now: number,
+  text: UsageText = currentText(),
+): string | undefined {
+  if (!blocked) return undefined;
+  if (blocked.reason === "signed-out") return text.t("provider.account.useSignedOut");
+  if (blocked.reason === "not-ready") return text.t("provider.account.useNotReady");
+  const time = formatUsageResetIn(blocked.resetsAt, now, text);
+  return time ? text.t("provider.account.limitResets", { time }) : text.t("provider.account.limitReached");
 }

@@ -27,6 +27,7 @@ export interface ProviderAccountActions {
   usageResets?: ((provider: AgentProviderId) => Promise<readonly ProviderUsageResets[]>) | undefined;
   resetUsage?: ((provider: AgentProviderId, accountId: string) => Promise<ProviderUsageResetOutcome>) | undefined;
   signOut?: ((provider: AgentProviderId) => Promise<void>) | undefined;
+  use?: ((provider: AgentProviderId, accountId: string, acceptCost?: boolean) => Promise<void>) | undefined;
   setPool?:
     | ((
         provider: AgentProviderId,

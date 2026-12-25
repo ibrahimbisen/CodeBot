@@ -3040,6 +3040,32 @@ html.panel-resizing:has(.panel-resizer-vertical.panel-resizer-active) {
   gap: var(--codebot-space-2);
 }
 
+.account-usage-provider > .account-use-status,
+.account-usage-provider > .account-use-action {
+  grid-column: 2 / -1;
+}
+
+.account-use-status {
+  min-width: 0;
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.account-use-action {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--codebot-space-2);
+}
+
+.account-use-reason {
+  color: var(--codebot-text-secondary);
+  font-size: var(--codebot-text-sm);
+}
+
 .account-usage-box,
 .account-usage-accounts {
   display: grid;

@@ -183,6 +183,7 @@ function UsageCard(props: {
   rows: AccountUsageProviderRow[];
   focus?: string | undefined;
   onSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
+  onUse?: ((row: AccountUsageProviderRow, computerId?: string) => void) | undefined;
   computers?: ComputersUsage | undefined;
   onOpen?: (() => void) | undefined;
 }) {
@@ -198,6 +199,7 @@ function UsageCard(props: {
       refreshDisabled
       onRefresh={() => undefined}
       onSignIn={props.onSignIn}
+      onUse={props.onUse}
       computers={computers()}
       focus={props.focus}
       title={<h2 class="account-usage-popover-title">{t("account.usage.title")}</h2>}
@@ -215,6 +217,7 @@ function UsageRings(props: {
   onOpen: (button: HTMLElement) => void;
   menu?: readonly RailMenuItem[] | undefined;
   onSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
+  onUse?: ((row: AccountUsageProviderRow, computerId?: string) => void) | undefined;
   computers?: ComputersUsage | undefined;
   onCardOpen?: (() => void) | undefined;
 }) {
@@ -249,6 +252,7 @@ function UsageRings(props: {
           rows={cardRows(rows(), props.accounts)}
           focus={props.letter ? accountUsageRowKey(props.row) : undefined}
           onSignIn={props.onSignIn}
+          onUse={props.onUse}
           computers={props.computers}
           onOpen={props.onCardOpen}
         />
@@ -315,6 +319,7 @@ function MoreUsageRings(props: {
   rings: readonly UsageRing[];
   onOpen: (button: HTMLElement) => void;
   onSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
+  onUse?: ((row: AccountUsageProviderRow, computerId?: string) => void) | undefined;
   computers?: ComputersUsage | undefined;
   onCardOpen?: (() => void) | undefined;
 }) {
@@ -327,6 +332,7 @@ function MoreUsageRings(props: {
         <UsageCard
           rows={cardRows(rows(), props.accounts)}
           onSignIn={props.onSignIn}
+          onUse={props.onUse}
           computers={props.computers}
           onOpen={props.onCardOpen}
         />
@@ -512,6 +518,7 @@ export interface PageRailProps {
   usageAccounts?: readonly AccountUsageProviderRow[] | undefined;
   usageMenu?: ((row: AccountUsageProviderRow) => readonly RailMenuItem[]) | undefined;
   onUsageSignIn?: ((row: AccountUsageProviderRow) => void) | undefined;
+  onUsageUse?: ((row: AccountUsageProviderRow, computerId?: string) => void) | undefined;
   computersUsage?: ComputersUsage | undefined;
   onUsageCardOpen?: (() => void) | undefined;
   customAgentUsage?: readonly CustomAgentUsageRailRow[] | undefined;
@@ -955,6 +962,7 @@ export function PageRail(props: PageRailProps) {
                   onOpen={props.onUsage}
                   menu={props.usageMenu?.(ring().row)}
                   onSignIn={props.onUsageSignIn}
+                  onUse={props.onUsageUse}
                   computers={props.computersUsage}
                   onCardOpen={props.onUsageCardOpen}
                 />
@@ -966,6 +974,7 @@ export function PageRail(props: PageRailProps) {
                 rings={ringLayout().more}
                 onOpen={props.onUsage}
                 onSignIn={props.onUsageSignIn}
+                onUse={props.onUsageUse}
                 computers={props.computersUsage}
                 onCardOpen={props.onUsageCardOpen}
               />

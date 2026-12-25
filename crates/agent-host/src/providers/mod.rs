@@ -124,6 +124,9 @@ pub trait ProviderHooks: Send + Sync {
     fn is_agent_busy(&self, _agent_id: &str) -> bool {
         false
     }
+    fn agent_name(&self, _agent_id: &str) -> Option<String> {
+        None
+    }
     fn agent_accounts(&self, _provider: &str) -> Vec<String> {
         Vec::new()
     }
