@@ -768,8 +768,12 @@ impl SidebarLayoutStore {
     }
 
     /// `reconcileAgents(agentIds)`: assignments and order keep only known agents; a `bot-` id of a known agent takes
-    /// that agent's id (unless the agent has its own entry).
+    /// that agent's id (unless the agent has its own entry). A list without any chat more likely means that the app
+    /// could not read them, so it takes nothing away.
     pub fn reconcile_agents(&mut self, agent_ids: &[String]) -> AgentResult<(Value, bool)> {
+        if agent_ids.is_empty() {
+            return Ok((self.snapshot(), false));
+        }
         let known: HashSet<&str> = agent_ids.iter().map(String::as_str).collect();
         let mut renamed_from: HashMap<String, String> = HashMap::new();
         for agent_id in agent_ids {

@@ -20,6 +20,7 @@ const CHATS: StoryChat[] = [
   { id: "other", name: "Other chat", agentIndex: 1, rows: 120, unreadRows: 0 },
   { id: "unread", name: "Unread chat", agentIndex: 2, rows: 140, unreadRows: 30 },
   { id: "short", name: "Short unread chat", agentIndex: 3, rows: 30, unreadRows: 12 },
+  { id: "small", name: "Small unread chat", agentIndex: 0, rows: 3, unreadRows: 2 },
 ];
 
 function chatRow(chat: StoryChat, index: number): AgentMessage {
@@ -139,6 +140,19 @@ function ChatOpening(props: ChatOpeningProps) {
     setOpenId(id);
     if (!props.slow && !loadedChats()[id]) setTimeout(() => deliver(id), 0);
   };
+  const deliverNext = (inBackground: boolean) => {
+    const source = chat();
+    const current = loaded();
+    if (!source || !current) return;
+    const messages = chatRows(source, current.messages.length + 1);
+    const unread = inBackground
+      ? {
+          unreadCount: current.unreadCount + 1,
+          firstUnreadMessageId: current.firstUnreadMessageId ?? messages.at(-1)?.id ?? null,
+        }
+      : { unreadCount: 0, firstUnreadMessageId: null };
+    setLoadedChats((all) => ({ ...all, [source.id]: { messages, ...unread } }));
+  };
   const markRead = async () => {
     const id = openId();
     const current = id ? loadedChats()[id] : undefined;
@@ -148,7 +162,7 @@ function ChatOpening(props: ChatOpeningProps) {
 
   return (
     <div style={{ display: "flex", "flex-direction": "column", height: "100vh" }}>
-      <div style={{ display: "flex", gap: "8px", padding: "4px" }}>
+      <div style={{ display: "flex", "flex-wrap": "wrap", gap: "8px", padding: "4px" }}>
         <For each={CHATS}>
           {(candidate) => (
             <button type="button" onClick={() => open(candidate.id)}>
@@ -161,6 +175,15 @@ function ChatOpening(props: ChatOpeningProps) {
         </button>
         <button type="button" disabled={!loaded()} onClick={() => deliver(openId() ?? "", 2)}>
           Deliver the live page
+        </button>
+        <button type="button" disabled={!loaded()} onClick={() => void markRead()}>
+          Read the chat
+        </button>
+        <button type="button" disabled={!loaded()} onClick={() => deliverNext(false)}>
+          Deliver a message
+        </button>
+        <button type="button" disabled={!loaded()} onClick={() => deliverNext(true)}>
+          Deliver a message in the background
         </button>
         <button type="button" onClick={() => setPaneOpen((shown) => !shown)}>
           {paneOpen() ? "Go to another page" : "Come back to the chat"}

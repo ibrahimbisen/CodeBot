@@ -9,6 +9,7 @@ const THREAD_SCROLL = ".agent-thread-scroll";
 const PICTURE_DELAY_MS = 300;
 const END_TOLERANCE = 4;
 const FAST_SWITCHES = 50;
+const NEW_MESSAGES = 30;
 
 const storybook = option("storybook");
 assert.ok(storybook, "Pass --storybook=<url> with the URL that `bun run storybook` reports.");
@@ -213,6 +214,22 @@ async function checkOpeningStory(page: Page, id: string): Promise<Check[]> {
         return open(turn % 2 ? "Long chat" : "Unread chat");
       },
       turn % 2 ? atLatest : atNewLine,
+    );
+  for (const [where, deliver] of [
+    ["the open window", "Deliver a message"],
+    ["a window in the background", "Deliver a message in the background"],
+  ] as const)
+    await check(
+      checks,
+      `${NEW_MESSAGES} new messages after a small chat opened at the NEW line in ${where}`,
+      async () => {
+        await button(page, "Forget the chats").click();
+        await open("Small unread chat");
+        await button(page, "Read the chat").click();
+        for (let count = 0; count < NEW_MESSAGES; count += 1) await button(page, deliver).click();
+        return settled(page);
+      },
+      atLatest,
     );
   return checks;
 }
