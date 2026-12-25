@@ -264,7 +264,7 @@ export interface AgentProfile {
   workspacePath?: string;
   avatarSeed: string;
   avatarHue: AvatarHue | null;
-  avatarColor?: AvatarColor | null;
+  avatarColor?: AvatarColor | null | undefined;
   chatColor?: AvatarColor | undefined;
   avatarUrl: string | null;
   marketplaceSource?: NonNullable<ClientAgentSummary["marketplaceSource"]>;

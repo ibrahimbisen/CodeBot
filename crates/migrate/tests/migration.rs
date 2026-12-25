@@ -317,6 +317,7 @@ fn using_the_electron_app_again_makes_a_follow_up_run() {
     assert!(renderer::seed_script(&root.join("migration"), &second.id, &["tauri://localhost"]).is_some());
 }
 
+#[cfg_attr(windows, ignore = "the test keeps the database open")]
 #[test]
 fn restore_puts_the_snapshot_back_and_keeps_the_replaced_files() {
     let parent = tempfile::tempdir().unwrap();

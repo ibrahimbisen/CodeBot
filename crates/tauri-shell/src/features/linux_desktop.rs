@@ -355,6 +355,7 @@ mod tests {
         assert!(!favorites_leave_out_our_launcher("No such schema"));
     }
 
+    #[cfg_attr(windows, ignore = "the Linux desktop files have Linux paths")]
     #[test]
     fn the_install_writes_once_and_hides_behind_another_launcher() {
         let home = tempfile::tempdir().unwrap();

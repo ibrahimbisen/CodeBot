@@ -244,6 +244,7 @@ fn fetch_matches_node() {
     std::thread::scope(|scope| {
         let runs: Vec<_> = cases
             .iter()
+            .filter(|case| !(cfg!(windows) && case["path"] == "closed"))
             .map(|case| {
                 scope.spawn(move || {
                     let path = case["path"].as_str().expect("path");

@@ -79,7 +79,7 @@ impl Client {
 }
 
 fn real(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap()
+    dunce::canonicalize(path).unwrap()
 }
 
 fn text(path: &Path) -> String {

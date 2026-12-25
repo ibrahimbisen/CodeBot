@@ -2479,6 +2479,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn tool_paths_resolve_like_node() {
         let path = |tool: &str, file: &str| pi_tool_file_paths(Some(&json!(tool)), Some(&json!({ "path": file })), "/w/a", "/h", false);

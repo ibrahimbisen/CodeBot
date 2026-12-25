@@ -193,6 +193,7 @@ fn unmask(value: &Value, root: &str) -> Value {
     serde_json::from_str(&value.to_string().replace("$ROOT", root)).unwrap()
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test]
 async fn a_new_file_is_in_the_list_at_once() {
     let folder = tempfile::tempdir().unwrap();
@@ -223,6 +224,7 @@ async fn a_new_file_is_in_the_list_at_once() {
     assert!(names(&service.usage(&input).await.unwrap()).contains(&new["attachment"]["id"]));
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test]
 async fn the_scan_delete_and_clear_match_ts() {
     let recorded = fixture();

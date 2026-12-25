@@ -560,16 +560,19 @@ async fn media(name: &str, options: FacadeOptions) {
     finish(name, run, agent).await;
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test]
 async fn images_and_attached_files_go_into_the_prompt() {
     media("images", options()).await;
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test]
 async fn audio_files_stay_text_when_the_agent_takes_no_audio() {
     media("images-no-audio", options()).await;
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test]
 async fn images_beyond_the_media_limit_become_text() {
     media("images-full", FacadeOptions { flavor_overrides: vec![("promptMediaBase64Bytes".into(), json!(200))], ..options() }).await;

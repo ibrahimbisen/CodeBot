@@ -261,7 +261,7 @@ export interface WizardProps {
   stepper?: JSX.Element;
   children?: JSX.Element;
   footer: JSX.Element;
-  onSubmit?: () => void;
+  onSubmit?: (() => void) | undefined;
 }
 
 export function WizardContent(props: WizardProps & { heading: JSX.Element }) {

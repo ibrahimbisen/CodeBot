@@ -26,6 +26,7 @@ fn port_math_matches_ts() {
     assert_eq!(sunshine::https_port(47_989), 47_990);
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[test]
 fn sunshine_conf_text_matches_ts_template() {
     let text = sunshine::sunshine_conf(&SunshineConf { state_dir: "/s", platform: "darwin", base_port: 47_989, selected_display_id: Some("3"), software_encoder: false });

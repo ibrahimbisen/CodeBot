@@ -167,11 +167,11 @@ interface RustBrowserElement {
  */
 export type RustBrowserTarget =
   | string
-  | { kind: "ref"; ref: string; revision?: number }
+  | { kind: "ref"; ref: string; revision?: number | undefined }
   | { kind: "point"; x: number; y: number }
-  | { kind: "css"; selector: string; nth?: number }
-  | { kind: "role"; role: string; name?: string; exact?: boolean; nth?: number }
-  | { kind: "text"; text: string; exact?: boolean; nth?: number };
+  | { kind: "css"; selector: string; nth?: number | undefined }
+  | { kind: "role"; role: string; name?: string | undefined; exact?: boolean | undefined; nth?: number | undefined }
+  | { kind: "text"; text: string; exact?: boolean | undefined; nth?: number | undefined };
 
 /** Host params for a target: `{ref}` for a ref string, else `{target}`. */
 function targetParams(target: RustBrowserTarget): { ref: string } | { target: Exclude<RustBrowserTarget, string> } {

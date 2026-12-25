@@ -30,8 +30,6 @@ export const messages = defineMessages("guest-chat", {
   "guest-chat.failed.title": "The chat could not open.",
   "guest-chat.failed.body": "CodeBot tries again by itself.",
   "guest-chat.rail.actions": "Chat actions",
-  "guest-chat.rail.mute": "Mute chat",
-  "guest-chat.rail.unmute": "Unmute chat",
   "guest-chat.rail.leave": "Leave chat",
   "guest-chat.leave.title": "Leave the chat {name}?",
   "guest-chat.leave.description": "You will not see this chat any more. To come back, you need a new invitation.",

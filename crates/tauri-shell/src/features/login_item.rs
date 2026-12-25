@@ -382,6 +382,7 @@ mod windows_run {
 mod tests {
     use super::*;
 
+    #[cfg_attr(windows, ignore = "the Linux desktop files have Linux paths")]
     #[test]
     fn the_linux_autostart_file_matches_electron() {
         let home = Path::new("/home/ada");

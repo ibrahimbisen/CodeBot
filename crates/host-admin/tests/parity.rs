@@ -437,6 +437,7 @@ async fn replay(case: &Value) -> Vec<String> {
     problems
 }
 
+#[cfg_attr(windows, ignore = "Windows file modes and access rules differ")]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_recorded_electron_cases() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/host-admin-cases.json");

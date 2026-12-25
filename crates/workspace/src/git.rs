@@ -1004,6 +1004,7 @@ async fn guarded<T>(attempt: impl std::future::Future<Output = std::result::Resu
 mod tests {
     use super::*;
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn parses_status() {
         let out = "# branch.oid 0123456789abcdef0123\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -1\0\
@@ -1023,6 +1024,7 @@ mod tests {
         assert_eq!(files[4].index, Some(Change::Conflicted));
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn parses_log_and_name_status() {
         let f = FIELD;

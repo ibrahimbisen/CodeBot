@@ -574,7 +574,7 @@ mod tests {
 
     fn project() -> Project {
         let folder = tempfile::tempdir().unwrap();
-        let base = folder.path().canonicalize().unwrap();
+        let base = dunce::canonicalize(folder.path()).unwrap();
         let (root, remote) = (base.join("shop"), base.join("remote.git"));
         for dir in [&root, &remote] {
             std::fs::create_dir(dir).unwrap();

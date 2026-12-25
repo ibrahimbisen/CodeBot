@@ -173,6 +173,7 @@ async fn a_panic_during_a_wait_leaves_the_state_with_the_others() {
     assert_eq!(ask(&engines, "runtime:drain.holdsSessionSettings", json!({ "agentId": "a2" })).await, json!(true));
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_thread_that_waits_for_the_app_holds_back_only_its_own_section() {
     let (app, engines) = engines();

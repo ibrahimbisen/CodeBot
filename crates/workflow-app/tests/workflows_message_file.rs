@@ -38,7 +38,9 @@ struct HomeFolder(std::path::PathBuf);
 impl HomeFolder {
     fn new() -> Self {
         let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).expect("a home folder");
-        let folder = Path::new(&home).join(format!("codebot-test-message-file-{}", std::process::id()));
+        static NUMBER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let folder = Path::new(&home).join(format!("codebot-test-message-file-{}-{number}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("the test folder");
         Self(std::fs::canonicalize(folder).expect("the real folder"))
     }

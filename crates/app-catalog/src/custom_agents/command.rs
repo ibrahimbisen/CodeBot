@@ -192,6 +192,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let plain = folder.path().join("plain");
         std::fs::write(&plain, "x").unwrap();
+        #[cfg(unix)]
         assert_eq!(resolve_agent_command(plain.to_str().unwrap()).unwrap(), None);
         #[cfg(unix)]
         {

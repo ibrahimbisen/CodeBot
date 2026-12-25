@@ -74,7 +74,7 @@ async fn the_gateway_matches_electron() {
         return;
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mock = root.join("../mcp/tools/mock-mcp-server.mjs").canonicalize().expect("mock");
+    let mock = codebot_bridge::paths::real_path(root.join("../mcp/tools/mock-mcp-server.mjs")).expect("mock");
     let mock = mock.to_string_lossy().into_owned();
     let fixture: Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("tests/fixtures/mcp-gateway.json")).expect("fixture"))

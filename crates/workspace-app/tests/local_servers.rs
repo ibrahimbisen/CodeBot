@@ -366,7 +366,7 @@ fn world_in(root: &Path, start_ms: i64) -> (Arc<World>, Arc<LocalServers>) {
 async fn run_scenario(scenario: &Value, start_ms: i64) -> Vec<String> {
     let name = scenario["name"].as_str().unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = PathBuf::from(codebot_bridge::paths::plain(&dir.path().canonicalize().unwrap().to_string_lossy()));
     let root_text = root.to_string_lossy().into_owned();
     let (world, servers) = world_in(&root, start_ms);
     let registry_path = root.join("codebot-local-servers-v1.json");
@@ -559,7 +559,7 @@ async fn local_servers_replay_the_typescript_recording() {
 #[tokio::test(start_paused = true)]
 async fn a_delete_that_gets_no_answer_ends_with_an_error_and_keeps_the_server() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = PathBuf::from(codebot_bridge::paths::plain(&dir.path().canonicalize().unwrap().to_string_lossy()));
     let (world, servers) = world_in(&root, 0);
     let creating = servers.clone();
     let created = tokio::spawn(async move { creating.create("Design studio", false).await });
@@ -584,7 +584,7 @@ async fn a_delete_that_gets_no_answer_ends_with_an_error_and_keeps_the_server() 
 #[tokio::test(start_paused = true)]
 async fn a_server_that_was_stopped_or_deleted_has_no_agent_at_work() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = PathBuf::from(codebot_bridge::paths::plain(&dir.path().canonicalize().unwrap().to_string_lossy()));
     let (world, servers) = world_in(&root, 0);
     let working = fixture()["scenarios"]
         .as_array()
@@ -631,7 +631,7 @@ async fn a_server_that_was_stopped_or_deleted_has_no_agent_at_work() {
 #[tokio::test(start_paused = true)]
 async fn a_server_is_registered_later_when_the_account_does_not_answer_at_the_start() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = PathBuf::from(codebot_bridge::paths::plain(&dir.path().canonicalize().unwrap().to_string_lossy()));
     let (world, servers) = world_in(&root, 0);
     world.config().account_id = Some("user-1".to_owned());
     world.config().register_fails = true;
@@ -657,7 +657,7 @@ async fn a_server_is_registered_later_when_the_account_does_not_answer_at_the_st
 #[tokio::test(start_paused = true)]
 async fn a_published_server_learns_where_the_page_for_its_connections_is() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = PathBuf::from(codebot_bridge::paths::plain(&dir.path().canonicalize().unwrap().to_string_lossy()));
     let (world, servers) = world_in(&root, 0);
     world.config().account_id = Some("user-1".to_owned());
     world.config().pages = Some(RelayAddress { port: 4555, secret: "page-secret".to_owned() });

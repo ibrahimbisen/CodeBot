@@ -601,7 +601,23 @@ fn errno_name(code: i32) -> String {
 
 #[cfg(not(unix))]
 fn errno_name(code: i32) -> String {
-    format!("E{code}")
+    let name = match code {
+        10013 => "EACCES",
+        10048 => "EADDRINUSE",
+        10049 => "EADDRNOTAVAIL",
+        10050 => "ENETDOWN",
+        10051 => "ENETUNREACH",
+        10052 => "ENETRESET",
+        10053 => "ECONNABORTED",
+        10054 => "ECONNRESET",
+        10060 => "ETIMEDOUT",
+        10061 => "ECONNREFUSED",
+        10064 => "EHOSTDOWN",
+        10065 => "EHOSTUNREACH",
+        11001 => "ENOTFOUND",
+        _ => return format!("E{code}"),
+    };
+    name.to_owned()
 }
 
 #[cfg(test)]

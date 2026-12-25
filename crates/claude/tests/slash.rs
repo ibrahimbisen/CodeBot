@@ -83,7 +83,7 @@ fn session_folder_matches() {
     let fx = fixture();
     let config = tempfile::tempdir().unwrap();
     let cwd = "/work/some project";
-    let folder = config.path().join("projects").join(codebot_claude::sessions::sanitize_path(cwd));
+    let folder = config.path().join("projects").join(codebot_claude::sessions::sanitize_path(&codebot_claude::lock::resolve(cwd)));
     fs::create_dir_all(&folder).unwrap();
     for f in fx["sessions"]["files"].as_array().unwrap() {
         let p = folder.join(f["name"].as_str().unwrap());

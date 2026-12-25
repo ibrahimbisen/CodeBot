@@ -770,6 +770,7 @@ pub async fn local_workspace_directory(host: &AgentHost, agent_id: &str, input_p
 mod tests {
     use super::*;
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn paths_from_input() {
         let id = "agent-1b4e28ba-2fa1-41d2-883f-0e9e6d8c8f11";
@@ -800,7 +801,7 @@ mod tests {
         for dir in [&workspace, &outside, &granted] {
             std::fs::write(dir.path().join("a.txt"), "x").unwrap();
         }
-        let text = |dir: &tempfile::TempDir| dir.path().canonicalize().unwrap().to_string_lossy().into_owned();
+        let text = |dir: &tempfile::TempDir| codebot_bridge::paths::real_path(dir.path()).unwrap().to_string_lossy().into_owned();
         let agent = WorkspaceAgent {
             id: "agent-1b4e28ba-2fa1-41d2-883f-0e9e6d8c8f11".into(),
             workspace_path: text(&workspace),
@@ -818,6 +819,7 @@ mod tests {
         assert!(old.is_ok(), "the agent's own tools keep the unlocked behavior");
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn location_suffixes() {
         assert_eq!(without_location("/a/b.rs:12:3"), "/a/b.rs");

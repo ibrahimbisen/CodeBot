@@ -106,7 +106,7 @@ disable check on your own server before you trust it.
 ## 3. Signal and TURN
 
 Signal and TURN run from `remote/compose.yaml`. You need DNS names, open ports and secrets. Follow
-"3. Signal and TURN" in [account-service.md](account-service.md) and [remote/README.md](../../remote/README.md).
+"3. Signal and TURN" in [account-service.md](account-service.md) and [remote/README.md](https://github.com/ibrahimbisen/CodeBot-Servers/blob/main/remote/README.md).
 
 ```sh
 bun run remote:up

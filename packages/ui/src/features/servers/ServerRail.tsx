@@ -675,7 +675,7 @@ function ServerRailButton(
             aria-pressed={props.server.active ? "true" : "false"}
             data-unreachable={unreachable() ? "" : undefined}
             data-attention={attention() ? (ringShown() ? "ring" : "") : undefined}
-            style={attention() ? serverAttentionStyle(color()) : undefined}
+            style={attention() ? serverAttentionStyle(color()) : {}}
             aria-keyshortcuts={props.onMove ? "Shift+F10 Alt+ArrowUp Alt+ArrowDown" : "Shift+F10"}
             data-cuelume-navigate=""
             onPointerEnter={retryUnreachable}

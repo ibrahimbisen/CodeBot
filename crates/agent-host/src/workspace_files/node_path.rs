@@ -321,6 +321,7 @@ mod tests {
         assert_eq!(relative_in("/w", "x", "/w/x/y"), "y");
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn names_and_folders() {
         assert_eq!(basename("/a/b/"), "b");

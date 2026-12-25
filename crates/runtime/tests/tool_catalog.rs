@@ -14,13 +14,30 @@ fn digest(v: &Value) -> Value {
     json!({ "len": text.encode_utf16().count(), "sha": sha })
 }
 
+fn velm_is_on_or_run_again(test: &str) -> bool {
+    if codebot_velm_tools::enabled() {
+        return true;
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test])
+        .env("CODEBOT_VELM", "1")
+        .status()
+        .unwrap();
+    assert!(status.success(), "{test} with CODEBOT_VELM=1");
+    false
+}
+
 fn fixture() -> Value {
     let path = format!("{}/tests/fixtures/tool-catalog.json", env!("CARGO_MANIFEST_DIR"));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
+#[cfg_attr(target_os = "linux", ignore = "Velm does not run on Linux and the recording has its tools")]
 #[test]
 fn gates_and_visible_sets_match_ts() {
+    if !velm_is_on_or_run_again("gates_and_visible_sets_match_ts") {
+        return;
+    }
     let all = fixture();
     let namespaces = [json!([]), json!([{ "name": "codebot", "tools": [{ "type": "function", "name": "remember", "description": "d", "inputSchema": { "type": "object" } }, { "type": "function", "name": "tool_search", "description": "d", "inputSchema": {} }, { "type": "function", "name": "custom_tool", "description": "c", "inputSchema": {} }] }]),
         json!([{ "name": "codebot_browser", "description": "b", "tools": [{ "type": "function", "name": "open", "description": "d", "inputSchema": {} }] }, { "name": "other", "tools": [{ "type": "function", "name": "x", "description": "d", "inputSchema": {} }] }]),
@@ -60,8 +77,12 @@ fn gates_and_visible_sets_match_ts() {
     }
 }
 
+#[cfg_attr(target_os = "linux", ignore = "Velm does not run on Linux and the recording has its tools")]
 #[test]
 fn discovery_matches_ts() {
+    if !velm_is_on_or_run_again("discovery_matches_ts") {
+        return;
+    }
     let all = fixture();
     let mut ok = 0;
     for (n, d) in all["discover"].as_array().unwrap().iter().enumerate() {

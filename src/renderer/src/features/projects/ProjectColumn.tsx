@@ -145,7 +145,7 @@ export function ProjectColumn(props: { project: ProjectSummary }) {
           />
           <SlidingTabs.Root
             class="project-tools-tabs"
-            value={shownTool()}
+            value={shownTool() ?? "files"}
             onChange={(value) => {
               const next = toolKinds().find((kind) => kind === value);
               if (next) setTool(next);

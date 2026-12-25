@@ -22,7 +22,7 @@ struct Harness {
 
 async fn harness_with(config: impl FnOnce(&mut WorkspaceConfig)) -> Harness {
     let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     let desktop = Arc::new(RecordingDesktop::default());
     let mut cfg = WorkspaceConfig { desktop: desktop.clone(), coalesce: Duration::from_millis(60), ..WorkspaceConfig::default() };
     config(&mut cfg);

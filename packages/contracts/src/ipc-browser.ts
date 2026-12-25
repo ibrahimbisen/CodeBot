@@ -267,7 +267,7 @@ export interface BrowserTabAgent {
   name: string;
   avatarSeed: string;
   avatarHue: AvatarHue | null;
-  avatarColor?: AvatarColor | null;
+  avatarColor?: AvatarColor | null | undefined;
   avatarUrl: string | null;
 }
 

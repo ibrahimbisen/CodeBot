@@ -6,7 +6,7 @@ import type { AgentProjectScope } from "./project-scope";
 export function ClosedMainChat(props: {
   agentName: string;
   scope: AgentProjectScope;
-  chats?: readonly { id: string; title: string }[];
+  chats?: readonly { id: string; title: string }[] | undefined;
   onOpenChat?: ((taskId: string) => void) | undefined;
   onNewChat: (() => void) | undefined;
 }) {

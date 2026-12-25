@@ -316,6 +316,7 @@ async fn service_call(skills: &Skills, channel: &str, payload: &Value) -> Result
     outcome.map_err(|error| (error.message, Value::Null))
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_skill_channels_answer_as_the_recorded_typescript_app() {
     let folder = tempfile::tempdir().unwrap();

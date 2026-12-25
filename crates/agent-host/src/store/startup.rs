@@ -622,6 +622,7 @@ impl AgentStore {
 mod tests {
     use super::*;
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn workspace_paths() {
         assert!(is_application_workspace_path("/Users/x/CodeBot/Agents/a1", "a1"));

@@ -404,7 +404,7 @@ function LeftoverPanel(props: { serverId: string; port: LeftoverPort }) {
                   <div class="leftover-job-form-row">
                     <Select<string>
                       options={agents().map((agent) => agent.id)}
-                      value={chosenAgent() ?? undefined}
+                      value={chosenAgent() ?? ""}
                       onChange={(value) => {
                         if (value) setAgentId(value);
                       }}

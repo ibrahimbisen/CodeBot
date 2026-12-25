@@ -3,12 +3,9 @@ import { defineMessages } from "../../message";
 export const messages = defineMessages("people", {
   "people.search.label": "Type a name or email",
   "people.search.invite": "Invite {email}",
-  "people.search.getsInvite": "Gets a link",
-  "people.search.alreadyIn": "This person is already in this chat.",
   "people.search.alreadyMember": "This person is already on this server.",
   "people.search.none": "Nobody found. Type their full email to invite them.",
   "people.search.suggestions": "Suggestions",
-  "people.search.start": "Type an email to invite someone.",
   "people.contacts.suggest": "Look in my contacts",
   "people.contacts.denied":
     "Contacts are off for CodeBot. Turn them on in System Settings > Privacy & Security > Contacts.",

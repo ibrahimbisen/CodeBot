@@ -212,6 +212,7 @@ fn replay(name: &str, case: &Value) -> Vec<String> {
     differences
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[test]
 fn the_channels_do_what_the_typescript_handlers_do() {
     let text = std::fs::read_to_string(FIXTURE).expect("the fixture (RECORD_PREFS=1 vitest prefs-parity.test.ts)");

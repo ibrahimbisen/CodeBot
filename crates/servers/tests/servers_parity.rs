@@ -243,6 +243,7 @@ async fn a_group_chat_of_this_computer_can_take_its_members() {
     assert_eq!(people, json!([{ "memberId": "m1", "name": "Ada" }, bob]));
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_window_hears_that_the_server_list_was_damaged() {
     let list = |version: u32| {

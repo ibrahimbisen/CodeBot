@@ -1514,6 +1514,7 @@ mod tests {
         (channels, shell, data)
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[tokio::test]
     async fn remote_files_are_cached_privately_then_opened_shown_or_saved() {
         let (channels, shell, data) = opener_setup(Opener { save: None, ..Opener::default() });

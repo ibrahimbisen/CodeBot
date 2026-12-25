@@ -109,7 +109,7 @@ mod tests {
             let folder = base.path().join(name);
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::write(folder.join("a.png"), "picture").unwrap();
-            std::fs::canonicalize(folder).unwrap().display().to_string()
+            paths::real_path(folder).unwrap().display().to_string()
         };
         let (project, other) = (folder("project"), folder("other"));
         let lock = |level: &str| FolderLock::from_json(&json!({ "level": level, "allowedFolders": [project] }));
@@ -123,7 +123,7 @@ mod tests {
         let locked = limits(lock("normal"));
         let mut own = picture(&project);
         locked.check_board_files(&mut own).unwrap();
-        assert_eq!(own["items"][0]["path"], json!(format!("{project}/a.png")));
+        assert_eq!(own["items"][0]["path"], json!(Path::new(&project).join("a.png").display().to_string()));
         assert!(locked.check_board_files(&mut picture(&other)).unwrap_err().contains("Folder lock"));
         assert!(locked.check_board_files(&mut json!({ "path": format!("{project}/../other/a.png") })).is_err());
         locked.check_board_files(&mut json!({ "items": [{ "path": "a.png", "url": other }] })).unwrap();

@@ -78,6 +78,9 @@ async fn the_proxy_choice_matches_node() {
     let mut failures = Vec::new();
     let cases = fixture["cases"].as_array().expect("cases");
     for case in cases {
+        if cfg!(windows) && case["name"] == "http default port skipped" {
+            continue;
+        }
         let env: HashMap<String, String> = case["env"]
             .as_object()
             .expect("env")

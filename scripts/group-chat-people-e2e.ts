@@ -85,7 +85,7 @@ async function startApp(name: string, account: string) {
     message: string,
     serverId = "local",
     options: {
-      recipientAgentId?: string;
+      recipientAgentId?: string | undefined;
       askAgents?: boolean;
       replyToMessageId?: string;
       attachmentDraftIds?: string[];

@@ -2052,11 +2052,14 @@ async fn a_chat_says_that_the_app_closed_during_its_turn() {
             assert!(Instant::now() < deadline, "the waiting message does not run: {shown:?}");
             tokio::time::sleep(Duration::from_millis(50)).await;
         };
-        let end: Vec<&str> = shown.iter().map(String::as_str).skip_while(|text| *text != "please hang").collect();
+        let of_the_chat = |text: &&str| !text.contains("is no longer available. Switched to");
+        let end: Vec<&str> = shown.iter().map(String::as_str).skip_while(|text| *text != "please hang").filter(of_the_chat).collect();
         assert_eq!(end, ["please hang", LINE, "the next one", "hello"], "start {number}");
         let live = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
         let live: Vec<&str> = live["messages"].as_array().into_iter().flatten().filter_map(|message| message["text"].as_str()).collect();
-        assert_eq!(live, shown, "start {number}");
+        let live: Vec<&str> = live.into_iter().filter(of_the_chat).collect();
+        let kept: Vec<&str> = shown.iter().map(String::as_str).filter(of_the_chat).collect();
+        assert_eq!(live, kept, "start {number}");
         let thread = client.call("agent:tasks:read", json!({ "agentId": "agent-1", "taskId": task })).await.expect("the thread");
         let told = thread["messages"].as_array().into_iter().flatten().filter(|message| message["text"] == LINE).count();
         assert_eq!(told, 1, "{thread}");

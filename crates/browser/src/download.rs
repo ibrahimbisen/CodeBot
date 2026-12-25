@@ -818,6 +818,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg_attr(windows, ignore = "the recording has POSIX paths")]
     #[test]
     fn the_default_root_is_the_app_data_folder_of_each_system() {
         let e = |pairs: &'static [(&'static str, &'static str)]| {

@@ -379,7 +379,7 @@ function files(root: string, normalize: ReturnType<typeof normalizer>): Json {
   );
 }
 
-type Run = (channel: string, payload?: Json) => Promise<{ result?: Json }>;
+type Run = (channel: string, payload?: Json) => Promise<{ result?: Json | undefined }>;
 
 async function record(script: (run: Run, root: string) => Promise<void>) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "skills-fixture-")));
@@ -417,7 +417,7 @@ async function record(script: (run: Run, root: string) => Promise<void>) {
     log.length = 0;
     githubRequests.length = 0;
     const input = payload === null ? undefined : normalize.payload(payload);
-    let outcome: { result: Json } | { error: string; reference: Json };
+    let outcome: { result: Json | undefined } | { error: string; reference: Json };
     try {
       let result: unknown;
       if (channel === "write") {

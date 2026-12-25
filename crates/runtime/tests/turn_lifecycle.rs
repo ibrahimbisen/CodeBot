@@ -133,6 +133,7 @@ fn drain_finish_checks(lifecycle: &mut TurnLifecycle, replay: &mut Replay, now: 
     }
 }
 
+#[cfg_attr(windows, ignore = "the recording has POSIX paths")]
 #[test]
 fn whole_turns_match_the_typescript_loop() {
     let path = format!("{}/tests/fixtures/whole-turn.json", env!("CARGO_MANIFEST_DIR"));
