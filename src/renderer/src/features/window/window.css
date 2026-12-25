@@ -868,6 +868,7 @@
   flex: 1 1 auto;
   overflow-y: auto;
   padding-bottom: var(--codebot-space-3);
+  scroll-padding-block: var(--codebot-space-6);
 }
 
 @property --settings-page-fade-start {
