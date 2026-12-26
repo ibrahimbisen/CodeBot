@@ -9,7 +9,6 @@ publish.workspace = true
 [[bin]]
 name = "codebot-login-window"
 path = "src/main.rs"
-test = false
 
 [lints]
 workspace = true
@@ -30,3 +29,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+png = "0.18"
+tempfile = "3"
