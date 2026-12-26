@@ -18,6 +18,8 @@ pub const GROUP: Group = Group {
         "remote-desktop:connect",
         "remote-desktop:select-display",
         "remote-desktop:disconnect",
+        "remote-desktop:get-locked-access",
+        "remote-desktop:set-locked-access",
     ],
     remote: &[],
     events: &["remote-desktop:event"],

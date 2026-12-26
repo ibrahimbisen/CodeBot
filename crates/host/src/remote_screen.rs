@@ -142,9 +142,10 @@ pub trait ScreenPort: Send + Sync {
     }
     /// The change count of the clipboard (it changes with each copy).
     fn clipboard_count(&self) -> BoxFuture<'_, i64>;
-    /// The login session of this computer shows the lock screen now, so the screen cannot be captured. The host then
-    /// tells the viewer, and it streams again when the session unlocks. It never tries to pass the lock screen. A
-    /// platform that cannot tell answers false.
+    /// The login session of this computer shows the lock screen now. The host then stops the normal stream and input.
+    /// The owner gets the lock screen through the `secure_*` methods when the port can show it (`secure_screen`), and
+    /// types the password there; everybody else gets a text until the session unlocks. A platform that cannot tell
+    /// answers false.
     fn screen_locked(&self) -> bool {
         false
     }
@@ -154,6 +155,15 @@ pub trait ScreenPort: Send + Sync {
     fn locked_message_for(&self, owner: bool) -> Option<String> {
         let _ = owner;
         self.locked_message()
+    }
+    /// The owner could see the lock screen, but has not allowed it on this computer yet. The viewer then offers the
+    /// owner a button that turns it on.
+    fn secure_offer(&self) -> bool {
+        false
+    }
+    /// What the owner reads when the lock screen gives no picture.
+    fn secure_picture_missing(&self) -> Option<String> {
+        None
     }
     fn lock_part_notice(&self) -> Option<String> {
         None
@@ -469,6 +479,41 @@ impl RemoteScreenGateway {
         if let Some(locked) = &self.locked {
             locked.install(access);
         }
+    }
+
+    /// "Allow access when this computer is locked" as the owner reads it from another computer: the setting and the
+    /// two permissions that it needs.
+    pub async fn locked_access_value(&self) -> Result<Value, ScreenError> {
+        let (Some(port), Some(locked)) = (self.port.get(), &self.locked) else { return Err(Self::unavailable()) };
+        let status = locked.status().await.map_err(|_| Self::unavailable())?;
+        Ok(json!({
+            "state": status.get("state").cloned().unwrap_or_else(|| "unsupported".into()),
+            "platform": self.platform,
+            "screenRecording": port.screen_allowed(),
+            "accessibility": port.input_allowed(),
+        }))
+    }
+
+    /// The owner turns the setting on or off from another computer. On only when both permissions are allowed here:
+    /// only a person at this computer can allow them. The caller checks that the request is the owner's.
+    pub async fn set_locked_access(&self, enabled: bool) -> Result<Value, ScreenError> {
+        let (Some(port), Some(locked)) = (self.port.get(), &self.locked) else { return Err(Self::unavailable()) };
+        let status = locked.status().await.map_err(|_| Self::unavailable())?;
+        // Only macOS: Windows asks for an administrator at the PC to change its part.
+        if self.platform != "darwin" || status.get("state").and_then(Value::as_str) == Some("unsupported") {
+            return Err(ScreenError::refused("error.remote.lockedAccessUnsupported"));
+        }
+        if enabled {
+            if !port.screen_allowed() {
+                return Err(ScreenError::refused("error.remote.lockedAccessNoScreenRecording"));
+            }
+            if !port.input_allowed() {
+                return Err(ScreenError::refused("error.remote.lockedAccessNoAccessibility"));
+            }
+        }
+        locked.set(enabled).await.map_err(|_| ScreenError::refused("error.remote.lockedAccessChangeFailed"))?;
+        tracing::info!("remote screen: the owner turned access to the lock screen {} from another computer", if enabled { "on" } else { "off" });
+        self.locked_access_value().await
     }
 
     /// The host service, whose remote control policy the gateway reads.
@@ -1064,6 +1109,16 @@ impl RemoteScreenGateway {
                                 choose.send_modify(|choice| *choice = Some(StreamChoice::jpeg()));
                             }
                             Some("keyframe") => keys.notify_one(),
+                            // The button of the locked page. Only the owner's own session can turn it on.
+                            Some("allowLockedAccess") => {
+                                if owner {
+                                    if let Err(error) = self.set_locked_access(true).await {
+                                        sender.send_text(json!({ "type": "lockedAccess", "message": error.message }).to_string());
+                                    }
+                                } else {
+                                    tracing::warn!("remote screen: a viewer that is not the owner asked to allow the lock screen");
+                                }
+                            }
                             Some("lane") => {
                                 lane_told.send_replace(video::Lane::from_message(&value));
                             }
@@ -1536,7 +1591,9 @@ async fn input_worker(gateway: Arc<RemoteScreenGateway>, port: Arc<dyn ScreenPor
                     if let Some(moving) = held_move.take() {
                         let _ = player.play(moving).await;
                     }
-                    if port.secure_screen() {
+                    // Nothing that a viewer pastes while the screen is locked goes to the clipboard: it can be the
+                    // password.
+                    if port.secure_screen() || port.screen_locked() {
                         let typed: String = text.chars().take(MAX_TEXT_INPUT).collect();
                         let _ = player.play(json!({ "type": "text", "text": typed })).await;
                         continue;
@@ -1665,8 +1722,9 @@ const VIEWER_HTML: &str = r#"<!doctype html>
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#090b0c;color:#fff;font:14px system-ui}
 .video-stream{position:absolute;left:50%;top:50%;width:100vw;height:100vh;object-fit:contain;transform:translate(-50%,-50%);touch-action:none;outline:none;cursor:default}
 #status{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+#allow{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);font:inherit;padding:8px 14px}
 </style></head>
-<body><canvas class="video-stream" tabindex="0"></canvas><div id="status">Connecting…</div>
+<body><canvas class="video-stream" tabindex="0"></canvas><div id="status">Connecting…</div><button id="allow" type="button" hidden>Allow access when locked</button>
 <script type="module">
 const SESSION = __SESSION_PATH__;
 const ID = __SESSION_ID__;
@@ -1674,6 +1732,7 @@ const canvas = document.querySelector("canvas");
 const status = document.getElementById("status");
 const context = canvas.getContext("2d", { alpha: false, desynchronized: true });
 const show = (text) => { status.textContent = text || ""; };
+const allow = document.getElementById("allow");
 const report = (state, message) => {
   const update = { source: "codebot-moonlight", type: "viewer-state", sessionId: ID, state };
   if (message) update.message = String(message).slice(0, 900);
@@ -1741,8 +1800,15 @@ const flushCopy = () => {
 };
 addEventListener("message", (event) => {
   const data = event.data;
-  if (event.source !== parent || !data || data.source !== "codebot-remote-desktop" || data.type !== "copy-written") return;
-  if (data.text === copied) copied = null;
+  if (event.source !== parent || !data || data.source !== "codebot-remote-desktop") return;
+  if (data.type === "allow-locked-access") send({ type: "allowLockedAccess" });
+  else if (data.type === "copy-written" && data.text === copied) copied = null;
+});
+// The button of a page without a parent app: the second press confirms.
+allow.addEventListener("click", () => {
+  if (allow.dataset.sure) { send({ type: "allowLockedAccess" }); allow.hidden = true; return; }
+  allow.dataset.sure = "1";
+  allow.textContent = "Press again: only you, the owner, then see and type on the lock screen";
 });
 canvas.addEventListener("pointerdown", () => flushCopy(), true);
 const receiveCopy = (message) => {
@@ -1883,7 +1949,13 @@ const receiveText = (message) => {
     // In the app the parent page shows the notice with the saved name; the page shows its own text only alone.
     show(locked && window.parent === window && typeof message.message === "string" ? message.message : "");
     if (!locked) connected = false;
-    try { parent.postMessage({ source: "codebot-moonlight", type: "viewer-locked", sessionId: ID, locked, detail: locked && typeof message.detail === "string" ? message.detail.slice(0, 300) : undefined }, "*"); } catch {}
+    const offer = locked && message.allow === true;
+    allow.hidden = !(offer && window.parent === window);
+    try { parent.postMessage({ source: "codebot-moonlight", type: "viewer-locked", sessionId: ID, locked, detail: locked && typeof message.detail === "string" ? message.detail.slice(0, 300) : undefined, allow: offer }, "*"); } catch {}
+  }
+  else if (message.type === "lockedAccess") {
+    const text = typeof message.message === "string" ? message.message.slice(0, 300) : undefined;
+    try { parent.postMessage({ source: "codebot-moonlight", type: "viewer-locked", sessionId: ID, locked: true, detail: text, allow: false }, "*"); } catch {}
   }
   else if (message.type === "encoder") stats.encoder = typeof message.name === "string" ? message.name.slice(0, 200) : "";
   else if (message.type === "stream") {

@@ -669,6 +669,8 @@
     "/v1/push-notifications/threads": "closed",
     "/v1/remote-desktop": "closed",
     "/v1/remote-screen": "closed",
+    "/v1/remote-screen/locked-access": "closed",
+    "/v1/remote-screen/locked-access/status": "closed",
     "/v1/remote-screen/capabilities": "closed",
     "/v1/remote-screen/display": "closed",
     "/v1/remote-screen/sessions": "closed",

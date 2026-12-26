@@ -22,6 +22,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("error.remote.hostDisconnected", "The connection to the server was lost. Check whether the action finished, then try again."),
     ("error.remote.hostKeyMissing", "CodeBot cannot verify this server because its security key is missing or changed. Ask the server owner to check the server."),
     ("error.remote.iceFailed", "A direct connection to the host could not be made. A firewall, VPN or proxy can block it."),
+    ("error.remote.lockedAccessUnsupported", "This computer cannot give remote desktop access while it is locked."),
     ("error.remote.malformedKnownEvent", "The host returned a malformed known event."),
     ("error.remote.ownerCannotLeave", "The owner cannot leave this host."),
     ("error.remote.ownerOnlyRemove", "Only the owner can remove this server."),

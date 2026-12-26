@@ -44,15 +44,17 @@ impl LockedNotice {
             None => port.locked_message_for(out.owner),
         };
         let message = detail.clone().unwrap_or_else(|| text_with("status.remote.screenLocked", &[("name", port.names().0.as_str().into())]));
-        if self.0.as_ref() == Some(&message) {
+        let allow = out.owner && port.secure_offer();
+        let key = format!("{allow}{message}");
+        if self.0.as_ref() == Some(&key) {
             return;
         }
-        let mut told = json!({ "type": "locked", "locked": true, "message": message });
+        let mut told = json!({ "type": "locked", "locked": true, "message": message, "allow": allow });
         if let Some(detail) = detail {
             told["detail"] = detail.into();
         }
         out.sender.send_text(told.to_string());
-        self.0 = Some(message);
+        self.0 = Some(key);
     }
 
     pub fn clear(&mut self, out: &FrameOut) {
@@ -76,6 +78,31 @@ pub(super) async fn tell_lock_part(port: Arc<dyn ScreenPort>, sender: SocketSend
     }
 }
 
+fn picture_missing(port: &Arc<dyn ScreenPort>) -> String {
+    port.secure_picture_missing().unwrap_or_else(|| text("status.remote.windowsLockScreenNoPicture"))
+}
+
+struct Seen(Option<(String, tokio::time::Instant)>);
+
+impl Seen {
+    fn start(&mut self, gateway: &RemoteScreenGateway, id: &str) {
+        if self.0.is_some() {
+            return;
+        }
+        let who = gateway.sessions().get(id).map(|session| session.member_name.clone()).unwrap_or_default();
+        tracing::info!("remote screen: the lock screen is open for the owner {who}, session {id}");
+        self.0 = Some((id.to_string(), tokio::time::Instant::now()));
+    }
+}
+
+impl Drop for Seen {
+    fn drop(&mut self) {
+        if let Some((id, since)) = &self.0 {
+            tracing::info!("remote screen: the lock screen session {id} ended after {} seconds", since.elapsed().as_secs());
+        }
+    }
+}
+
 enum SecureEnd {
     Closed,
     Changed,
@@ -86,6 +113,8 @@ pub(super) async fn locked_loop(gateway: &Arc<RemoteScreenGateway>, port: &Arc<d
     // Since when the lock screen part gives no picture. It ends a try without a reason when Windows says "locked"
     // but does not show the secure desktop, and the viewer must not wait without a text.
     let mut blank_since = None;
+    // Each time the owner sees a lock screen goes to the log, from the first try to its end.
+    let mut seen = Seen(None);
     while port.screen_locked() {
         if !out.sender.is_open() {
             return false;
@@ -95,12 +124,13 @@ pub(super) async fn locked_loop(gateway: &Arc<RemoteScreenGateway>, port: &Arc<d
             tokio::time::sleep(POLL).await;
             continue;
         }
+        seen.start(gateway, &out.id);
         match secure_loop(gateway, port, out, notice, &mut blank_since).await {
             SecureEnd::Closed => return false,
             SecureEnd::Changed => {
                 let since = *blank_since.get_or_insert_with(tokio::time::Instant::now);
                 if port.screen_locked() && since.elapsed() >= FIRST_PICTURE_PATIENCE {
-                    notice.tell(port, out, Some(&text("status.remote.windowsLockScreenNoPicture")));
+                    notice.tell(port, out, Some(&picture_missing(port)));
                 }
                 tokio::time::sleep(POLL).await;
             }
@@ -162,7 +192,7 @@ async fn secure_loop(
                     break SecureEnd::Changed;
                 }
                 if !got && tokio::time::Instant::now() >= deadline {
-                    break SecureEnd::Failed(text("status.remote.windowsLockScreenNoPicture"));
+                    break SecureEnd::Failed(picture_missing(port));
                 }
                 if display_read.elapsed() >= DISPLAY_AGE {
                     display_read = tokio::time::Instant::now();
