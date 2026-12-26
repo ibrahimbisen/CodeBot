@@ -24,6 +24,8 @@ struct Pc {
     /// The lock screen part ends each try without a picture.
     gone: AtomicBool,
     part_off: AtomicBool,
+    /// A port with its own text for a lock screen without a picture (the Mac).
+    own_text: AtomicBool,
     normal_input: Mutex<Vec<Value>>,
     secure_input: Mutex<Vec<Value>>,
     attention: AtomicBool,
@@ -71,6 +73,9 @@ impl ScreenPort for PcPort {
     }
     fn lock_part_notice(&self) -> Option<String> {
         self.0.part_off.load(Ordering::SeqCst).then(|| "press Update".into())
+    }
+    fn secure_picture_missing(&self) -> Option<String> {
+        self.0.own_text.load(Ordering::SeqCst).then(|| "the Mac gives none".into())
     }
     fn secure_screen(&self) -> bool {
         self.0.secure.load(Ordering::SeqCst) && self.0.installed.load(Ordering::SeqCst)
@@ -376,4 +381,15 @@ async fn a_lock_screen_without_a_picture_gets_a_reason() {
     pc.gone.store(false, Ordering::SeqCst);
     assert!(matches!(viewer.next().await, Seen::Locked(false, _)));
     assert!(viewer.picture_of(SECURE).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_says_in_its_own_words_that_its_lock_screen_gives_no_picture() {
+    let (pc, gateway) = pc();
+    pc.secure.store(true, Ordering::SeqCst);
+    pc.gone.store(true, Ordering::SeqCst);
+    pc.own_text.store(true, Ordering::SeqCst);
+    let mut viewer = Viewer::connect(&gateway, Some(TeamRole::Owner)).await;
+    let told = tokio::time::timeout(Duration::from_secs(15), viewer.next()).await.expect("a text in time");
+    assert!(matches!(told, Seen::Locked(true, message) if message == "the Mac gives none"));
 }

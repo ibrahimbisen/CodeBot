@@ -1812,6 +1812,7 @@
  "error.remote.localTestNotFound": "Local test session not found.",
  "error.remote.lockedAccessBusy": "A change to locked-screen access is already in progress.",
  "error.remote.lockedAccessChangeFailed": "The change to locked-screen access did not complete. If the computer asked for administrator approval, approve it, then try again.",
+ "error.remote.lockedAccessPermissions": "Turn on CodeBot in System Settings > Privacy & Security, in “Screen & System Audio Recording” and in “Accessibility”. Then turn this switch on again.",
  "error.remote.lockedAccessUnsupported": "This computer cannot give remote desktop access while it is locked.",
  "error.remote.macScreenLocked": "The Mac is locked, so it cannot share its screen. Unlock the Mac at its screen, then try again.",
  "error.remote.malformedEvent": "The host returned a malformed event.",
@@ -2415,6 +2416,9 @@
  "status.remote.controlFailed": "Remote control failed.",
  "status.remote.cooldown": "Connection failed after {limit} attempts. Retrying in {minutes}:{seconds}.",
  "status.remote.cooldownDetail": "Connection failed after {limit} attempts. Retrying in {minutes}:{seconds}.\n{detail}",
+ "status.remote.macLockScreenNoPicture": "{name} is locked, and macOS gives no picture of its lock screen. CodeBot tries again.",
+ "status.remote.macLockScreenOff": "{name} is locked. To type the password from here, go to that Mac one time: CodeBot > Server Settings > Remote desktop > turn on “Allow access when this computer is locked”.",
+ "status.remote.macLockScreenOwnerOnly": "{name} is locked. Only the owner can see and control its lock screen.",
  "status.remote.messageCut": "[{size} MB of this message is not shown on this device. Open it on the computer that runs the server to read all of it.]",
  "status.remote.reconnecting": {
   "one": "Reconnecting {attempt}/{count}",

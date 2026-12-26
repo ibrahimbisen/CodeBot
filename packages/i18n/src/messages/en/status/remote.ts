@@ -12,6 +12,11 @@ export const messages = defineMessages("status.remote", {
   "status.remote.switchingMonitor": "Switching the shared monitor…",
   "status.remote.controlConnected": "Remote control connected.",
   "status.remote.screenLocked": "The screen on {name} is locked",
+  "status.remote.macLockScreenOff":
+    "{name} is locked. To type the password from here, go to that Mac one time: CodeBot > Server Settings > Remote desktop > turn on “Allow access when this computer is locked”.",
+  "status.remote.macLockScreenOwnerOnly": "{name} is locked. Only the owner can see and control its lock screen.",
+  "status.remote.macLockScreenNoPicture":
+    "{name} is locked, and macOS gives no picture of its lock screen. CodeBot tries again.",
   "status.remote.windowsSessionDisconnected":
     "The Windows session on {name} is disconnected. Sign in at that PC, or connect its console session again.",
   "status.remote.windowsNoMonitor":

@@ -10,10 +10,12 @@
 //! - Clipboard: the general pasteboard (text).
 //! - Permissions: Screen Recording (`CGPreflightScreenCaptureAccess`) for the frames and Accessibility
 //!   (`AXIsProcessTrusted`) for the input. A new session without them shows the system questions once per run.
+//! - The lock screen ([`lock`]): only for the server's owner, after a person turned it on at this Mac.
 //! - `askOnHost`: a dialog asks the person at this Mac to allow the session.
 #![allow(unsafe_code)]
 
 mod keyboard;
+mod lock;
 mod pointer;
 mod stream;
 #[cfg(any(debug_assertions, feature = "test-mode"))]
@@ -28,8 +30,9 @@ use std::time::{Duration, Instant};
 use codebot_host::ports::BoxFuture;
 use codebot_host::remote_screen::play::{Button, Buttons, Carry, Pinch, Track};
 use codebot_host::remote_screen::{
-    CapturedFrame, FrameSink, InputAbilities, PointerState, ScreenPort, StreamGuard, VideoOptions, VideoSink, VideoStream,
+    CapturedFrame, FRAME_RATE, FrameSink, InputAbilities, PointerState, ScreenPort, StreamGuard, VideoOptions, VideoSink, VideoStream,
 };
+use codebot_host::texts::text_with;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
@@ -39,6 +42,9 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the host keeps the layout of its keyboard before it reads it again.
 const LAYOUT_AGE: Duration = Duration::from_secs(10);
 const DISPLAYS_AGE: Duration = Duration::from_secs(1);
+/// The widest picture of the lock screen, and how long a display that was off may take to come back.
+const LOCK_WIDTH: u32 = 1_920;
+const WAKE_PATIENCE: Duration = Duration::from_secs(5);
 /// The JPEG quality of `sips` (0-100).
 const JPEG_QUALITY: &str = "55";
 
@@ -49,7 +55,38 @@ pub fn start(app: &AppHandle) {
         test_screen::start(app);
         return;
     }
-    install(app, Arc::new(MacScreen::new(app)));
+    let locked = Arc::new(lock::Setting::load(crate::user_data_dir(app).join(lock::FILE)));
+    let asking = app.clone();
+    let access = lock::Access {
+        setting: Arc::clone(&locked),
+        permitted: Box::new(move || {
+            let allowed = mac::screen_access_granted() && input::trusted();
+            if !allowed {
+                ask_missing(&asking);
+            }
+            allowed
+        }),
+    };
+    if let Some(context) = app.try_state::<Arc<crate::core::Core>>().as_ref().and_then(|core| core.context()) {
+        codebot_core::channels::host::install_locked_access(context, Arc::new(access));
+    }
+    install(app, Arc::new(MacScreen::new(app, locked)));
+}
+
+/// Shows the system questions for the missing permissions.
+fn ask_missing(app: &AppHandle) {
+    let screen = !mac::screen_access_granted();
+    let _ = app.run_on_main_thread(move || {
+        let _ = crate::native_guard::guarded("The remote screen permission requests", || {
+            if screen {
+                mac::request_screen_access();
+            }
+            if !input::trusted() {
+                input::ask_trust();
+            }
+            Ok(())
+        });
+    });
 }
 
 fn install(app: &AppHandle, port: Arc<dyn ScreenPort>) {
@@ -59,9 +96,11 @@ fn install(app: &AppHandle, port: Arc<dyn ScreenPort>) {
 }
 
 impl MacScreen {
-    fn new(app: &AppHandle) -> Self {
+    fn new(app: &AppHandle, locked: Arc<lock::Setting>) -> Self {
         Self {
             app: app.clone(),
+            locked,
+            lock_display: Mutex::default(),
             asked: AtomicBool::new(false),
             buttons: Mutex::default(),
             track: Mutex::default(),
@@ -77,6 +116,10 @@ impl MacScreen {
 
 struct MacScreen {
     app: AppHandle,
+    /// Whether the owner may see and control the lock screen.
+    locked: Arc<lock::Setting>,
+    /// The display whose lock screen the owner sees.
+    lock_display: Mutex<Option<u32>>,
     /// The permission questions were shown in this run.
     asked: AtomicBool,
     buttons: Mutex<Buttons>,
@@ -160,6 +203,39 @@ impl MacScreen {
                     press(keycode, flags);
                 }
             }
+        }
+    }
+
+    /// One input of the viewer on the display.
+    async fn play(&self, display_id: String, value: Value) -> Result<(), String> {
+        if !input::trusted() {
+            return Err("The host has not allowed CodeBot to control this computer (Accessibility).".into());
+        }
+        let displays = self.recent_displays().await;
+        let display = displays.iter().find(|display| display.id.to_string() == display_id).ok_or("That display is not connected now.")?;
+        let modifiers = value.get("modifiers").and_then(Value::as_u64).unwrap_or(0);
+        let flags = input::flags(modifiers);
+        match value.get("type").and_then(Value::as_str) {
+            Some("pointer") => {
+                self.pointer_input(display, desk_of(&displays), &value, flags);
+                Ok(())
+            }
+            Some("key") => {
+                let down = value.get("action").and_then(Value::as_str) == Some("down");
+                let key = value.get("key").and_then(Value::as_str).unwrap_or_default();
+                let code = value.get("code").and_then(Value::as_str).unwrap_or_default();
+                // The modifier keys only change the flags of the other events.
+                if matches!(key, "Shift" | "Control" | "Alt" | "Meta" | "AltGraph" | "OS") {
+                    return Ok(());
+                }
+                self.key(down, key, code, modifiers).await;
+                Ok(())
+            }
+            Some("text") => {
+                input::type_text(value.get("text").and_then(Value::as_str).unwrap_or_default());
+                Ok(())
+            }
+            _ => Ok(()),
         }
     }
 
@@ -292,18 +368,82 @@ impl ScreenPort for MacScreen {
         if self.asked.swap(true, Ordering::SeqCst) {
             return;
         }
-        let screen = !mac::screen_access_granted();
-        let _ = self.app.run_on_main_thread(move || {
-            let _ = crate::native_guard::guarded("The remote screen permission requests", || {
-                if screen {
-                    mac::request_screen_access();
+        ask_missing(&self.app);
+    }
+
+    fn locked_message_for(&self, owner: bool) -> Option<String> {
+        lock::notice_key(owner, self.locked.on()).map(|key| text_with(key, &[("name", host_name().as_str().into())]))
+    }
+
+    fn secure_screen(&self) -> bool {
+        self.locked.on() && session::screen_locked()
+    }
+
+    fn secure_picture_missing(&self) -> Option<String> {
+        Some(text_with("status.remote.macLockScreenNoPicture", &[("name", host_name().as_str().into())]))
+    }
+
+    fn secure_frames(&self, display_id: Option<String>, sink: FrameSink) -> BoxFuture<'_, Result<StreamGuard, String>> {
+        Box::pin(async move {
+            let missing = || self.secure_picture_missing().unwrap_or_default();
+            if !self.secure_screen() || !mac::screen_access_granted() {
+                return Err(missing());
+            }
+            let awake = lock::Awake::hold();
+            // A display that was off takes a moment to come back.
+            let deadline = tokio::time::Instant::now() + WAKE_PATIENCE;
+            let display = loop {
+                let displays = self.mac_displays().await;
+                let wanted = display_id.as_deref();
+                let found = displays
+                    .iter()
+                    .find(|display| wanted == Some(display.id.to_string().as_str()))
+                    .or_else(|| displays.iter().find(|display| display.primary))
+                    .cloned();
+                if let Some(display) = found {
+                    break display;
                 }
-                if !input::trusted() {
-                    input::ask_trust();
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(missing());
                 }
-                Ok(())
-            });
-        });
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            };
+            *self.lock_display.lock().unwrap_or_else(PoisonError::into_inner) = Some(display.id);
+            let stream = self.stream(display.id.to_string(), LOCK_WIDTH, FRAME_RATE, sink).await.map_err(|error| {
+                tracing::warn!("remote screen: no stream of the lock screen: {error}");
+                missing()
+            })?;
+            Ok(Box::new((stream, awake)) as StreamGuard)
+        })
+    }
+
+    fn secure_input(&self, value: Value) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            if !self.secure_screen() {
+                return Err("The lock screen does not take this input now.".into());
+            }
+            let display = *self.lock_display.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(display) = display else { return Err("The lock screen is not shown yet.".into()) };
+            lock::wake();
+            // Text (a phone keyboard, a paste) goes in key by key: the password field takes keys, and nothing goes
+            // to the clipboard.
+            if value.get("type").and_then(Value::as_str) == Some("text") {
+                let text = value.get("text").and_then(Value::as_str).unwrap_or_default();
+                let layout = self.layout().await;
+                for character in text.chars() {
+                    match layout.get(&character) {
+                        Some(place) => {
+                            let flags = if place.shift { input::flags(8) } else { 0 };
+                            input::key(place.code, true, flags);
+                            input::key(place.code, false, flags);
+                        }
+                        None => input::type_text(character.encode_utf8(&mut [0; 4])),
+                    }
+                }
+                return Ok(());
+            }
+            self.play(display.to_string(), value).await
+        })
     }
 
     fn wake_display(&self) {
@@ -394,35 +534,12 @@ impl ScreenPort for MacScreen {
 
     fn input(&self, display_id: String, value: Value) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            if !input::trusted() {
-                return Err("The host has not allowed CodeBot to control this computer (Accessibility).".into());
+            // Only the owner's way (`secure_input`) reaches the lock screen. A release still goes through, so that no
+            // key or button stays down when the screen locks under a viewer.
+            if session::screen_locked() && value.get("action").and_then(Value::as_str) != Some("up") {
+                return Err("The screen of this computer is locked.".into());
             }
-            let displays = self.recent_displays().await;
-            let display = displays.iter().find(|display| display.id.to_string() == display_id).ok_or("That display is not connected now.")?;
-            let modifiers = value.get("modifiers").and_then(Value::as_u64).unwrap_or(0);
-            let flags = input::flags(modifiers);
-            match value.get("type").and_then(Value::as_str) {
-                Some("pointer") => {
-                    self.pointer_input(display, desk_of(&displays), &value, flags);
-                    Ok(())
-                }
-                Some("key") => {
-                    let down = value.get("action").and_then(Value::as_str) == Some("down");
-                    let key = value.get("key").and_then(Value::as_str).unwrap_or_default();
-                    let code = value.get("code").and_then(Value::as_str).unwrap_or_default();
-                    // The modifier keys only change the flags of the other events.
-                    if matches!(key, "Shift" | "Control" | "Alt" | "Meta" | "AltGraph" | "OS") {
-                        return Ok(());
-                    }
-                    self.key(down, key, code, modifiers).await;
-                    Ok(())
-                }
-                Some("text") => {
-                    input::type_text(value.get("text").and_then(Value::as_str).unwrap_or_default());
-                    Ok(())
-                }
-                _ => Ok(()),
-            }
+            self.play(display_id, value).await
         })
     }
 
