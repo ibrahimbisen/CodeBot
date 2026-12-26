@@ -28,6 +28,7 @@ export interface GeneralSettingsValue {
   keepAwakeLidClosed: boolean | null;
   restoreLastWorkspace: boolean;
   quitGuard: QuitGuard | null;
+  restartAfterCrash: boolean | null;
   externalLinkTarget: ExternalLinkTarget;
   desktopNotifications: boolean;
   notificationPreview: boolean;
@@ -62,6 +63,7 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSettingsValue = {
   keepAwakeLidClosed: null,
   restoreLastWorkspace: true,
   quitGuard: null,
+  restartAfterCrash: null,
   externalLinkTarget: DEFAULT_EXTERNAL_LINK_PREFERENCE.target,
   desktopNotifications: true,
   notificationPreview: true,

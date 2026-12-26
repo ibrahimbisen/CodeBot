@@ -180,6 +180,15 @@ export function SettingsGeneralTab(props: SettingsGeneralTabProps) {
                 />
               )}
             </Show>
+            <Show when={props.value.restartAfterCrash !== null}>
+              <SwitchField
+                data-settings-row="settings.restartAfterCrash.title"
+                checked={props.value.restartAfterCrash === true}
+                onChange={(checked) => props.onUpdateSetting("restartAfterCrash", checked)}
+                label={i18n.t("settings.restartAfterCrash.title")}
+                description={i18n.t("settings.restartAfterCrash.description")}
+              />
+            </Show>
           </ItemGroup>
         </SettingsSection>
         <Show when={props.value.keepRunningInBackground !== null || props.value.keepAwake !== null}>

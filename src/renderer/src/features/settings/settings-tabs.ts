@@ -220,6 +220,11 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
       { titleKey: "settings.restoreWorkspace.title", descriptionKey: "settings.restoreWorkspace.description" },
       { titleKey: "settings.keepRemoteSessions.title", descriptionKey: "settings.keepRemoteSessions.description" },
       { titleKey: "settings.quitGuard.title", descriptionKey: "settings.quitGuard.description", macOS: true },
+      {
+        titleKey: "settings.restartAfterCrash.title",
+        descriptionKey: "settings.restartAfterCrash.description",
+        macOS: true,
+      },
       { titleKey: "settings.keepRunning.title", descriptionKey: "settings.keepRunning.description", macOS: false },
       { titleKey: "settings.menuBar.title", descriptionKey: "settings.menuBar.description", macOS: true },
       { titleKey: "settings.keepAwake.title", descriptionKey: "settings.keepAwake.description" },

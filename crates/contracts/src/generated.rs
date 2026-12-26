@@ -615,6 +615,8 @@ pub struct AppBehaviorPreference {
     pub keep_awake_lid_closed: Option<bool>,
     #[serde(rename = "quitGuard")]
     pub quit_guard: Option<AppBehaviorPreferenceQuitGuard>,
+    #[serde(rename = "restartAfterCrash")]
+    pub restart_after_crash: Option<bool>,
 }
 
 /// TS: AppBehaviorPreferenceChange
@@ -632,6 +634,8 @@ pub struct AppBehaviorPreferenceChange {
     pub keep_awake_lid_closed: Option<bool>,
     #[serde(rename = "quitGuard", default, skip_serializing_if = "Option::is_none")]
     pub quit_guard: Option<AppBehaviorPreferenceChangeQuitGuard>,
+    #[serde(rename = "restartAfterCrash", default, skip_serializing_if = "Option::is_none")]
+    pub restart_after_crash: Option<bool>,
 }
 
 /// TS: "working" | "always" | "never" | undefined

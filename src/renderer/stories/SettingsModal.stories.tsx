@@ -36,6 +36,7 @@ const storyGeneralSettings: GeneralSettingsValue = {
   keepAwakeOnBattery: false,
   keepAwakeLidClosed: false,
   quitGuard: "working",
+  restartAfterCrash: true,
 };
 
 const storyAppInfo = { name: "CodeBot", version: "0.2.1", platform: "darwin", variant: "dev" } as const;

@@ -122,6 +122,7 @@ const valid: [string, (value: unknown) => unknown, unknown][] = [
       keepAwakeOnBattery: null,
       keepAwakeLidClosed: null,
       quitGuard: "always",
+      restartAfterCrash: null,
     },
   ],
   [
@@ -134,6 +135,7 @@ const valid: [string, (value: unknown) => unknown, unknown][] = [
       keepAwakeOnBattery: null,
       keepAwakeLidClosed: null,
       quitGuard: null,
+      restartAfterCrash: null,
     },
   ],
   ["a voice server", decodeVoiceServerSettings, voiceServer],
@@ -424,6 +426,7 @@ const malformed: [string, (value: unknown) => unknown, unknown][] = [
       keepAwakeOnBattery: null,
       keepAwakeLidClosed: null,
       quitGuard: "sometimes",
+      restartAfterCrash: null,
     },
   ],
   [
@@ -435,6 +438,7 @@ const malformed: [string, (value: unknown) => unknown, unknown][] = [
       keepAwake: null,
       keepAwakeOnBattery: null,
       keepAwakeLidClosed: null,
+      restartAfterCrash: null,
     },
   ],
   ["sent message stats with a negative count", decodeSentMessageStats, { firstSentAt: null, sentCount: -1 }],

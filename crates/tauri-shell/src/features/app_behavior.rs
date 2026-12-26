@@ -1,10 +1,10 @@
 //! The app behaviour settings: port of `src/main/app-behavior-service.ts` (launch at login, keep running in the
-//! background, keep the computer awake, the quit guard) and `parseAppBehaviorPreferenceChange`
+//! background, keep the computer awake, the quit guard, restart after a crash or freeze) and `parseAppBehaviorPreferenceChange`
 //! (`src/main/ipc/app-inputs.ts`). Channels `app:get-behavior-preference` and `app:set-behavior-preference`.
 //!
 //! The file is the Electron app's own (`codebot-app-behavior-preference-v1.json`). On macOS "keep running in the
 //! background" is the menu bar switch: it is on by default and stored as `menuBar`. The keep-awake switches do not
-//! exist on Linux, the quit guard only on macOS; a switch that does not exist reads `null` and a change to it is
+//! exist on Linux, the quit guard and the restart only on macOS; a switch that does not exist reads `null` and a change to it is
 //! ignored.
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -58,12 +58,14 @@ pub struct Offers {
     pub menu_bar: bool,
     pub keep_awake: bool,
     pub quit_guard: bool,
+    pub restart: bool,
 }
 
 impl Offers {
     /// The desktop app (not a server, not the local server child): `platform` is `std::env::consts::OS`.
     pub fn desktop(platform: &str) -> Self {
-        Self { background: true, menu_bar: platform == "macos", keep_awake: platform != "linux", quit_guard: platform == "macos" }
+        let macos = platform == "macos";
+        Self { background: true, menu_bar: macos, keep_awake: platform != "linux", quit_guard: macos, restart: macos }
     }
 }
 
@@ -76,6 +78,7 @@ pub struct Change {
     pub keep_awake_on_battery: Option<bool>,
     pub keep_awake_lid_closed: Option<bool>,
     pub quit_guard: Option<QuitGuard>,
+    pub restart_after_crash: Option<bool>,
 }
 
 /// `parseAppBehaviorPreferenceChange`.
@@ -96,6 +99,7 @@ pub fn parse_change(input: &Value) -> Result<Change, String> {
         keep_awake_on_battery: switch("keepAwakeOnBattery")?,
         keep_awake_lid_closed: switch("keepAwakeLidClosed")?,
         quit_guard: None,
+        restart_after_crash: switch(codebot_restart_guard::SETTING_KEY)?,
     };
     if let Some(value) = record.get("quitGuard") {
         change.quit_guard = Some(QuitGuard::parse(value).ok_or_else(fail)?);
@@ -113,6 +117,7 @@ struct Values {
     keep_awake_on_battery: bool,
     keep_awake_lid_closed: bool,
     quit_guard: QuitGuard,
+    restart_after_crash: bool,
 }
 
 /// The read rules of `load`: version 1; on macOS `menuBar` (on unless `false`), else `keepRunningInBackground === true`.
@@ -128,6 +133,7 @@ fn decode(text: &str, menu_bar: bool) -> Option<Values> {
         keep_awake_on_battery: flag("keepAwakeOnBattery"),
         keep_awake_lid_closed: flag("keepAwakeLidClosed"),
         quit_guard: parsed.get("quitGuard").and_then(QuitGuard::parse).unwrap_or_default(),
+        restart_after_crash: parsed.get(codebot_restart_guard::SETTING_KEY) != Some(&Value::Bool(false)),
     })
 }
 
@@ -153,6 +159,7 @@ impl AppBehavior {
             keep_awake_on_battery: false,
             keep_awake_lid_closed: false,
             quit_guard: QuitGuard::default(),
+            restart_after_crash: true,
         };
         match std::fs::read_to_string(&path) {
             Ok(text) => {
@@ -209,6 +216,7 @@ impl AppBehavior {
             "keepAwakeOnBattery": self.offers.keep_awake.then_some(values.keep_awake_on_battery),
             "keepAwakeLidClosed": self.lid.as_ref().map(|_| self.keep_awake_lid_closed()),
             "quitGuard": self.offers.quit_guard.then_some(values.quit_guard.name()),
+            "restartAfterCrash": self.offers.restart.then_some(values.restart_after_crash),
         })
     }
 
@@ -226,7 +234,9 @@ impl AppBehavior {
         let keep_awake = change.keep_awake.filter(|_| self.offers.keep_awake);
         let on_battery = change.keep_awake_on_battery.filter(|_| self.offers.keep_awake);
         let quit_guard = change.quit_guard.filter(|_| self.offers.quit_guard);
-        if keep_running.is_some() || keep_awake.is_some() || on_battery.is_some() || lid_closed.is_some() || quit_guard.is_some() {
+        let restart = change.restart_after_crash.filter(|_| self.offers.restart);
+        let saves = keep_running.is_some() || keep_awake.is_some() || on_battery.is_some() || lid_closed.is_some();
+        if saves || quit_guard.is_some() || restart.is_some() {
             let current = self.values();
             let next = Values {
                 keep_running_in_background: keep_running.unwrap_or(current.keep_running_in_background),
@@ -234,9 +244,10 @@ impl AppBehavior {
                 keep_awake_on_battery: on_battery.unwrap_or(current.keep_awake_on_battery),
                 keep_awake_lid_closed: lid_closed.unwrap_or(current.keep_awake_lid_closed),
                 quit_guard: quit_guard.unwrap_or(current.quit_guard),
+                restart_after_crash: restart.unwrap_or(current.restart_after_crash),
             };
             let running_key = if self.offers.menu_bar { "menuBar" } else { "keepRunningInBackground" };
-            let file = json!({
+            let mut file = json!({
                 "version": 1,
                 running_key: next.keep_running_in_background,
                 "keepAwake": next.keep_awake,
@@ -244,11 +255,17 @@ impl AppBehavior {
                 "keepAwakeLidClosed": next.keep_awake_lid_closed,
                 "quitGuard": next.quit_guard.name(),
             });
+            if self.offers.restart {
+                file[codebot_restart_guard::SETTING_KEY] = json!(next.restart_after_crash);
+            }
             crate::prefs::write_json_atomically(&self.path, &file).map_err(|error| error.to_string())?;
             *self.values.lock().unwrap_or_else(|e| e.into_inner()) = next;
             for listener in self.listeners.lock().unwrap_or_else(|e| e.into_inner()).iter() {
                 listener();
             }
+        }
+        if restart == Some(true) {
+            codebot_restart_guard::app::setting_changed();
         }
         if let (Some(false), Some(lid)) = (lid_closed, &self.lid) {
             lid.turn_off();
@@ -316,7 +333,7 @@ mod tests {
         let behavior = AppBehavior::load(path.clone(), Some(Box::new(FakeLogin(login.clone(), false))), Offers::desktop("macos"));
         assert_eq!(
             behavior.get(),
-            json!({"launchAtLogin": false, "keepRunningInBackground": true, "keepAwake": false, "keepAwakeOnBattery": false, "keepAwakeLidClosed": null, "quitGuard": "always"})
+            json!({"launchAtLogin": false, "keepRunningInBackground": true, "keepAwake": false, "keepAwakeOnBattery": false, "keepAwakeLidClosed": null, "quitGuard": "always", "restartAfterCrash": true})
         );
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
@@ -332,11 +349,23 @@ mod tests {
         assert_eq!(saved["quitGuard"], json!("never"));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(file, json!({"version": 1, "menuBar": false, "keepAwake": false, "keepAwakeOnBattery": false, "keepAwakeLidClosed": false, "quitGuard": "never"}));
+        assert_eq!(file, json!({"version": 1, "menuBar": false, "keepAwake": false, "keepAwakeOnBattery": false, "keepAwakeLidClosed": false, "quitGuard": "never", "restartAfterCrash": true}));
         let again = AppBehavior::load(path, None, Offers::desktop("macos"));
         assert!(!again.keep_running_in_background());
         assert_eq!(again.quit_guard(), QuitGuard::Never);
         assert_eq!(again.get()["launchAtLogin"], Value::Null, "no login item in a development run");
+    }
+
+    #[test]
+    fn the_restart_after_a_crash_is_on_until_the_person_turns_it_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(APP_BEHAVIOR_PREFERENCE_FILE);
+        let behavior = AppBehavior::load(path.clone(), None, Offers::desktop("macos"));
+        assert!(codebot_restart_guard::enabled(dir.path()), "on with no file");
+        let change = parse_change(&json!({"restartAfterCrash": false})).unwrap();
+        assert_eq!(behavior.set(&change).unwrap()["restartAfterCrash"], json!(false));
+        assert!(!codebot_restart_guard::enabled(dir.path()), "the watcher reads the same file");
+        assert_eq!(AppBehavior::load(path, None, Offers::desktop("macos")).get()["restartAfterCrash"], json!(false));
     }
 
     #[test]
@@ -350,7 +379,7 @@ mod tests {
         assert_eq!(behavior.quit_guard(), QuitGuard::Always);
         assert_eq!(
             behavior.get(),
-            json!({"launchAtLogin": null, "keepRunningInBackground": true, "keepAwake": null, "keepAwakeOnBattery": null, "keepAwakeLidClosed": null, "quitGuard": null})
+            json!({"launchAtLogin": null, "keepRunningInBackground": true, "keepAwake": null, "keepAwakeOnBattery": null, "keepAwakeLidClosed": null, "quitGuard": null, "restartAfterCrash": null})
         );
         let unchanged = behavior.set(&Change { keep_awake: Some(true), quit_guard: Some(QuitGuard::Never), ..Change::default() }).unwrap();
         assert_eq!(unchanged["keepAwake"], Value::Null);

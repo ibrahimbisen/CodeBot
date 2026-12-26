@@ -107,6 +107,9 @@ export const messages = defineMessages("settings", {
   "settings.restoreWorkspace.description": "Open the workspace and tasks from your previous session.",
   "settings.quitGuard.title": "Warn before quitting (⌘Q)",
   "settings.quitGuard.description": "Hold ⌘Q or press it again to quit. When off, one ⌘Q quits and stops the agents.",
+  "settings.restartAfterCrash.title": "Restart after a crash or freeze",
+  "settings.restartAfterCrash.description":
+    "CodeBot starts again when it stops unexpectedly or freezes, and tells the agents that worked to continue.",
   "settings.externalLinks.title": "Open external links in",
   "settings.externalLinks.description":
     "Links in chats, and sign-in pages open here. With CodeBot, only links in the main window's chats with agents on this computer open in CodeBot. Other links open in the default browser.",
