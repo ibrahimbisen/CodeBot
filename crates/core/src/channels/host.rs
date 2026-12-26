@@ -240,6 +240,15 @@ pub async fn preboot_setup(context: &Context) -> Option<Vec<u8>> {
     serde_json::to_vec(&provision).ok()
 }
 
+/// After access before sign-in is off: the copy of the computer's credential that the part outside the app held stops
+/// working. A failure is written to the log; the next registration of the computer tries again.
+pub async fn renew_host_credential(context: &Context) {
+    let app = app_host(context);
+    if let Err(error) = app.service.renew_host_credential().await {
+        tracing::warn!("host: the computer's credential is not renewed yet: {error}");
+    }
+}
+
 pub fn install_locked_access(context: &Context, access: Arc<dyn codebot_host::ports::LockedScreenAccess>) {
     let app = app_host(context);
     app.team_api().install_routes(|routes| {

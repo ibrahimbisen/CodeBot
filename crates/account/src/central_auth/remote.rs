@@ -82,6 +82,13 @@ impl CentralAuth {
         Ok(result)
     }
 
+    /// Forgets the host's machine token, also in the stored sign-in: the next registration asks for a new one.
+    pub async fn forget_host_credential(&self, host_id: &str) -> Result<(), AuthError> {
+        let _owned = self.owned();
+        self.use_host_credential(host_id, None);
+        self.write_stored_session(false).await
+    }
+
     /// `handOverRemoteHostKey(hostId, handover)`: `accepted` or `refused`.
     pub async fn hand_over_remote_host_key(&self, host_id: &str, handover: &Value) -> Result<&'static str, AuthError> {
         let _owned = self.owned();

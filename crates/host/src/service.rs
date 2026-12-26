@@ -1028,6 +1028,17 @@ impl HostService {
         Ok(())
     }
 
+    /// Gets this computer a new credential at the account service, which then refuses the old one. For the switch of
+    /// access before sign-in, which puts a copy of it outside the app: a copy that somebody kept is then of no use.
+    /// Without a connection the old one is forgotten here, and the next registration (at the next start at the
+    /// latest) replaces it at the service.
+    pub async fn renew_host_credential(&self) -> HostResult<()> {
+        let Some(host_id) = self.peer_account_host_id().await else { return Ok(()) };
+        let owner = self.required_owner_member_id()?;
+        self.services.account().forget_host_credential(&host_id).await;
+        self.register_remote_host(&owner, true).await
+    }
+
     /// `register()`.
     pub async fn register(self: &Arc<Self>) -> HostResult<()> {
         let bound = self.state().bound_account_id.clone();

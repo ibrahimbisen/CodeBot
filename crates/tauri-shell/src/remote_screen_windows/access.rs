@@ -70,7 +70,12 @@ impl LockAccess {
         })
         .await;
         match changed {
-            Ok(Ok(())) => Ok(()),
+            Ok(Ok(())) => {
+                if !enabled {
+                    codebot_core::channels::host::renew_host_credential(&self.context).await;
+                }
+                Ok(())
+            }
             Ok(Err(reason)) => {
                 tracing::warn!("remote screen: access before sign-in was not changed: {reason}");
                 Err(HostError::text("error.remote.lockedAccessChangeFailed"))

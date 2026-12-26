@@ -78,6 +78,7 @@ fn serve() -> ExitCode {
         requirement: REQUIREMENT,
         public_key: UPDATE_KEY,
         current: VERSION,
+        owner: (0, 0),
     })
     .take()
     {

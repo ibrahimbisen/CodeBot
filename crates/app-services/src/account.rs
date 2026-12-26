@@ -157,6 +157,12 @@ pub trait CentralAuth: Send + Sync {
     /// Not ready: nothing is kept.
     async fn use_host_credential(&self, host_id: &str, machine_token: Option<String>) {}
 
+    /// Forgets the machine token of a host for good, also in the stored sign-in, so that the next registration of the
+    /// host gets a new one and the account service refuses the old one.
+    async fn forget_host_credential(&self, host_id: &str) {
+        self.use_host_credential(host_id, None).await;
+    }
+
     /// `resolveApiUrl(path): string` (`new URL(path, apiUrl)`, see [`resolve_url`]). Not configured: on
     /// [`PLACEHOLDER_API_URL`] (it works signed out too).
     async fn resolve_api_url(&self, path: &str) -> Result<String, ServiceError> {

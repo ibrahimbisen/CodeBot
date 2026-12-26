@@ -114,12 +114,21 @@ pub struct Update<'a> {
     pub requirement: &'a str,
     pub public_key: &'a str,
     pub current: &'a str,
+    /// The user and group that own the installed helper: root and wheel. `ditto` keeps the owner of the files in the
+    /// app bundle, which the signed-in user can change.
+    pub owner: (u32, u32),
 }
 
 impl Update<'_> {
     fn version_of(bundle: &Path) -> Option<String> {
+        // The bundle in the app belongs to the user: a pipe or an endless file must not stop or fill the helper.
+        let plist = bundle.join("Contents/Info.plist");
+        let file = std::fs::metadata(&plist).ok()?;
+        if !file.is_file() || file.len() > 64 * 1024 {
+            return None;
+        }
         plist_string(
-            &std::fs::read_to_string(bundle.join("Contents/Info.plist")).ok()?,
+            &std::fs::read_to_string(plist).ok()?,
             "CFBundleShortVersionString",
         )
     }
@@ -162,11 +171,17 @@ impl Update<'_> {
                 staged.as_os_str(),
             ],
         )?;
+        // Before the check of the signature, so that nobody but root can change what was checked.
+        let owner = format!("{}:{}", self.owner.0, self.owner.1);
+        run(
+            "/usr/sbin/chown",
+            &["-R".as_ref(), owner.as_ref(), staged.as_os_str()],
+        )?;
         run(
             "/bin/chmod",
             &[
                 "-R".as_ref(),
-                "u+rwX,go+rX,go-w".as_ref(),
+                "u+rwX,go+rX,go-w,ug-s".as_ref(),
                 staged.as_os_str(),
             ],
         )?;
@@ -319,7 +334,7 @@ pub fn install_script(layout: &Layout, install: &Install<'_>) -> String {
          stage=$(mktemp -d {data}/stage.XXXXXX)\ntrap 'rm -rf \"$stage\"' EXIT\n\
          ditto --noqtn --noacl {source} \"$stage/helper.app\"\n\
          [ \"$(id -u)\" != 0 ] || chown -R root:wheel \"$stage/helper.app\"\n\
-         chmod -R u+rwX,go+rX,go-w \"$stage/helper.app\"\n\
+         chmod -R u+rwX,go+rX,go-w,ug-s \"$stage/helper.app\"\n\
          codesign --verify --strict --deep -R {requirement} \"$stage/helper.app\" || exit {EXIT_SIGNATURE}\n\
          (umask 077; cat {file} > \"$stage/provision.json\")\n\
          [ \"$(shasum -a 256 < \"$stage/provision.json\" | cut -d' ' -f1)\" = {hash} ] || exit {EXIT_SETUP}\n\

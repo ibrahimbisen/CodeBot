@@ -234,6 +234,8 @@ fn the_helper_updates_only_to_a_newer_genuine_version() {
     std::fs::create_dir_all(layout.program().parent().expect("folder")).expect("helper");
     std::fs::write(layout.program(), b"old").expect("old program");
     let requirement = format!("identifier \"{LABEL}\"");
+    // Without root only the group can change: `localaccounts` or `everyone`, which every account is in.
+    let owner = (std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&layout.data).expect("data")), 12);
     let take = |app: &Path, requirement: &str, public_key: &str| {
         let installed = Installed {
             app: app.to_string_lossy().into_owned(),
@@ -250,6 +252,7 @@ fn the_helper_updates_only_to_a_newer_genuine_version() {
             requirement,
             public_key,
             current: "0.81.42",
+            owner,
         }
         .take();
         assert!(
@@ -291,4 +294,9 @@ fn the_helper_updates_only_to_a_newer_genuine_version() {
         Ok(Some("0.81.43".to_string()))
     );
     assert_eq!(std::fs::read(layout.program()).expect("program"), SIGNED);
+    // The copy does not keep the owner of the files in the app bundle.
+    for path in [layout.helper.clone(), layout.program()] {
+        let file = std::fs::metadata(path).expect("file");
+        assert_eq!(std::os::unix::fs::MetadataExt::gid(&file), owner.1);
+    }
 }

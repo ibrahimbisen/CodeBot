@@ -76,6 +76,12 @@ impl AccountService for CentralAuth {
         })
     }
 
+    async fn forget_host_credential(&self, host_id: &str) {
+        if let Err(error) = CentralAuth::forget_host_credential(self, host_id).await {
+            tracing::warn!("account: the computer's credential was not removed from the stored sign-in: {error}");
+        }
+    }
+
     async fn use_host_credential(&self, host_id: &str, machine_token: Option<String>) {
         CentralAuth::use_host_credential(self, host_id, machine_token.as_deref());
     }

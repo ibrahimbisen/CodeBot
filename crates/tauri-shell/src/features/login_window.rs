@@ -238,7 +238,12 @@ mod mac {
                 .await??;
             }
             Action::Off => {
-                blocking(|| as_root(&helper::remove_script(&helper::Layout::system()))).await??;
+                let removed = blocking(|| as_root(&helper::remove_script(&helper::Layout::system()))).await??;
+                if removed
+                    && let Some(context) = app.try_state::<Arc<crate::core::Core>>().and_then(|core| core.context())
+                {
+                    codebot_core::channels::host::renew_host_credential(context).await;
+                }
             }
             Action::Permissions => {
                 blocking(|| ask(&helper::Layout::system().helper)).await?;
