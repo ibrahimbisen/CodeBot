@@ -133,6 +133,7 @@ pub(crate) fn verify(folder: &Path) -> ExitCode {
         let listed = |name: &str| program_hash(&open_plain(&folder.join(name))?).filter(|hash| package.release.hash_of(name) == Some(hash.as_str()));
         listed(APP_PROGRAM)?;
         listed(SERVICE_PROGRAM)?;
+        listed(PROGRAM)?;
         package.libraries.iter().all(|(name, hash)| package.release.hash_of(name) == Some(hash.as_str())).then_some(())
     };
     if checked().is_some() { ExitCode::SUCCESS } else { ExitCode::from(1) }

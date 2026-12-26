@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 
 const APP_PROGRAM = "codebot-tauri-shell.exe";
 const SERVICE_PROGRAM = "codebot-lock-screen-service.exe";
+const BEFORE_SIGN_IN_PROGRAM = "codebot-before-sign-in.exe";
 const LIST = "app-release.json";
 const SIGNATURE = `${LIST}.sig`;
 const BUNDLE_MARKER = "__TAURI_BUNDLE_TYPE_VAR_";
@@ -40,6 +41,7 @@ const app = [join(target, "release", APP_PROGRAM), join(target, triple, "release
 );
 if (!app) throw new Error(`${APP_PROGRAM} is not built.`);
 const service = join(staged, SERVICE_PROGRAM);
+const beforeSignIn = join(staged, BEFORE_SIGN_IN_PROGRAM);
 const manifest: { version?: string } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const version = manifest.version ?? "";
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("The version of the app is not X.Y.Z.");
@@ -50,7 +52,11 @@ writeFileSync(
   JSON.stringify({
     product: "codebot-windows-app",
     version,
-    files: { [APP_PROGRAM]: listedHash(app), [SERVICE_PROGRAM]: listedHash(service) },
+    files: {
+      [APP_PROGRAM]: listedHash(app),
+      [SERVICE_PROGRAM]: listedHash(service),
+      [BEFORE_SIGN_IN_PROGRAM]: listedHash(beforeSignIn),
+    },
   }),
 );
 run(
@@ -62,7 +68,8 @@ run(
 const installed = mkdtempSync(join(tmpdir(), "helper-list-"));
 try {
   copyFileSync(app, join(installed, APP_PROGRAM));
-  for (const name of [SERVICE_PROGRAM, LIST, SIGNATURE]) copyFileSync(join(staged, name), join(installed, name));
+  for (const name of [SERVICE_PROGRAM, BEFORE_SIGN_IN_PROGRAM, LIST, SIGNATURE])
+    copyFileSync(join(staged, name), join(installed, name));
   run(service, ["verify", installed], "The lock screen part does not accept the signed list of this build.");
 } finally {
   rmSync(installed, { recursive: true, force: true });

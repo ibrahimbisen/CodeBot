@@ -9,6 +9,7 @@
   "bundle": {
     "resources": {
       "../../.codebot-build/tauri-resources/lock-screen/codebot-lock-screen-service.exe": "codebot-lock-screen-service.exe",
+      "../../.codebot-build/tauri-resources/lock-screen/codebot-before-sign-in.exe": "codebot-before-sign-in.exe",
       "../../.codebot-build/tauri-resources/lock-screen/app-release.json": "app-release.json",
       "../../.codebot-build/tauri-resources/lock-screen/app-release.json.sig": "app-release.json.sig"
     },
