@@ -270,13 +270,11 @@ impl<W: World> Watch<'_, W> {
                     self.children.retain(|_, child| child.app == pid);
                 }
             }
-            if !alive {
-                if let Some(found) = self.other_start() {
-                    self.app = Some((found.pid, found.started));
-                    self.beat = u64::MAX;
-                    self.gone = Duration::ZERO;
-                    alive = true;
-                }
+            if !alive && let Some(found) = self.other_start() {
+                self.app = Some((found.pid, found.started));
+                self.beat = u64::MAX;
+                self.gone = Duration::ZERO;
+                alive = true;
             }
             let runs = marker_runs(&self.data);
             if !alive {
