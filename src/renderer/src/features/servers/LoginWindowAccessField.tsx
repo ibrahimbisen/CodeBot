@@ -74,7 +74,7 @@ export function LoginWindowAccessField() {
               disabled={state.busy}
               onChange={(enabled) => void change(enabled ? "on" : "off")}
               label={t("server.desktop.beforeSignInLabel")}
-              description={t("server.desktop.beforeSignInDescription")}
+              description={t("server.desktop.beforeSignInDescriptionMac")}
             />
             <Show when={status().fileVault}>
               <Item>

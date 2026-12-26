@@ -693,14 +693,16 @@ export const messages = defineMessages("server", {
   "server.desktop.lockedRemoteUnavailable":
     "Could not read the locked-screen setting of {name}. If its CodeBot is older, update it first in Updates.",
   "server.desktop.beforeSignInLabel": "Allow access before sign-in",
-  "server.desktop.beforeSignInDescription":
-    "Off by default. When on, the owner of this server can also reach this computer after a restart or a sign-out, see its sign-in screen and sign in from there. Before sign-in it gives the screen, the mouse and the keyboard, and nothing else. CodeBot installs a second service and keeps the key of this server in a folder that only Windows and administrators can change. Windows asks for administrator approval. CodeBot also starts itself at sign-in.",
-  "server.desktop.beforeSignInUpdate":
+  "server.desktop.beforeSignInDescriptionWindows":
+    "Off by default. When on, the owner of this server can also reach this computer after a restart or a sign-out, see its sign-in screen and sign in from there. Admins, members and guests cannot. Before sign-in it gives the screen, the mouse and the keyboard, and nothing else. CodeBot installs a second service and keeps the key of this server in a folder that only Windows and administrators can change. Windows asks for administrator approval. CodeBot also starts itself at sign-in.",
+  "server.desktop.beforeSignInUpdateWindows":
     "The setup for access before sign-in is not the one of this server any more. Update it.",
-  "server.desktop.beforeSignInAllowed": "Administrator approval: given",
+  "server.desktop.beforeSignInApproved": "Administrator approval: given",
   "server.desktop.beforeSignInOpenAtLogin": "Start at sign-in: on",
   "server.desktop.beforeSignInNotOpenAtLogin":
     "Start at sign-in: off. CodeBot cannot take over after you sign in. Turn on “Open at login” in Settings.",
+  "server.desktop.lockedDescriptionLinux":
+    "Off by default. When on, CodeBot starts after a restart on a virtual desktop of its own, without a sign-in, and remote desktop shows that desktop. Use it on a computer at whose screen nobody signs in. It needs Xvfb and a small desktop (xfce4 or openbox), which CodeBot does not install.",
   "server.desktop.lockedUpdate":
     "The locked-screen helper is older than this app. Update it so that remote desktop keeps working while this computer is locked.",
   "server.desktop.lockedUpdateWindows":
@@ -709,8 +711,7 @@ export const messages = defineMessages("server", {
   "server.desktop.lockedWaiting": "Approve the change in the system dialog on this computer.",
   "server.desktop.lockedLoadFailed": "Could not read the locked-screen access setting.",
   "server.desktop.lockedSaveFailed": "Could not change the locked-screen access setting.",
-  "server.desktop.beforeSignInLabel": "Allow access before sign-in",
-  "server.desktop.beforeSignInDescription":
+  "server.desktop.beforeSignInDescriptionMac":
     "Off by default. When on, the owner of this server can also see and control the login window of this Mac, after a restart and after a sign-out. Admins, members and guests cannot. CodeBot installs a helper that runs with administrator rights at the login window only. macOS asks for an administrator password. The helper keeps the key of this computer in a file that only an administrator can read, and no account password. Off removes the helper and the file. The Mac must be awake.",
   "server.desktop.beforeSignInFileVault":
     "FileVault is on. After a restart, this Mac cannot be reached until somebody unlocks its disk. A Mac with Apple silicon and macOS 26 or later can be unlocked with SSH from another computer on your network, if Remote Login is on.",

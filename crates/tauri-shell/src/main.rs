@@ -64,6 +64,8 @@ mod routes;
 mod screen_capture;
 #[cfg(target_os = "macos")]
 mod remote_screen;
+#[cfg(target_os = "linux")]
+mod remote_screen_linux;
 #[cfg(windows)]
 mod remote_screen_windows;
 // The deep links that go to a service of the core (Slack and Discord installs).
@@ -432,6 +434,8 @@ fn start(handle: &AppHandle) -> tauri::Result<()> {
     remote_screen::start(handle);
     #[cfg(windows)]
     remote_screen_windows::start(handle);
+    #[cfg(target_os = "linux")]
+    remote_screen_linux::start(handle);
     // The updater for the Team API peers: an owner or admin updates or restarts this app from another computer.
     host_update::start(handle);
     // The hidden reload watch of the main window (WS; only when its policy is on).
@@ -545,6 +549,11 @@ fn main() {
         tracing::info!("{note}");
     }
     let _ = STARTED.set(Instant::now());
+    // The service that starts the app without a screen gives it a virtual desktop, before GTK looks for one.
+    #[cfg(target_os = "linux")]
+    if let Err(code) = remote_screen_linux::enter_virtual_desktop(early_user_data(&context.config().identifier)) {
+        std::process::exit(code);
+    }
     // Linux only, before GTK starts: XWayland for the windows above other apps (overlays).
     overlays::before_start(early_user_data(&context.config().identifier));
     // Linux, before GTK starts: the windows' WM class `codebot`, as Electron's (`features::linux_desktop`).

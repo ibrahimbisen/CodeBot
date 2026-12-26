@@ -1806,6 +1806,8 @@
  "error.remote.inviteNotFound": "This invitation does not exist or has expired. Ask for a new invitation.",
  "error.remote.inviteOtherService": "This invitation belongs to another CodeBot service.",
  "error.remote.licenseUsersFull": "The server owner's license has no free user. Ask the owner to add a user to the license.",
+ "error.remote.linuxDesktopFailed": "The service for access before sign-in was not changed. It needs a systemd user session and lingering (loginctl enable-linger).",
+ "error.remote.linuxDesktopMissing": "Install these programs on that computer, then turn the switch on again: {programs}. On Debian: sudo apt install xvfb xfce4",
  "error.remote.linuxNeedsX11": "Remote desktop on Linux needs an X11 session. Wayland is not supported.",
  "error.remote.localServerAccountRemovalFailed": "The server is deleted on its computer, but the account still lists it. Delete it again to remove it from the account.",
  "error.remote.localServerDeleteTimeout": "The server is not deleted yet. CodeBot still tries to delete it. If you still see the server in a minute, delete it again.",

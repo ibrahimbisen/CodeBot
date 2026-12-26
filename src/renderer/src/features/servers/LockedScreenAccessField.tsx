@@ -12,9 +12,15 @@ interface LockedScreenAccessState {
 }
 
 function descriptionKey(status: LockedScreenAccessStatus): AppTextKey {
+  if (status.platform === "linux") return "server.desktop.lockedDescriptionLinux";
   return status.platform === "win32"
     ? "server.desktop.lockedDescriptionWindows"
     : "server.desktop.lockedDescriptionMac";
+}
+
+/** A Linux computer has no lock screen part: its switch is about the time before somebody signs in. */
+function labelKey(status: LockedScreenAccessStatus): AppTextKey {
+  return status.platform === "linux" ? "server.desktop.beforeSignInLabel" : "server.desktop.lockedLabel";
 }
 
 export function LockedScreenAccessField() {
@@ -78,7 +84,7 @@ export function LockedScreenAccessField() {
                 checked={status().state !== "off"}
                 disabled={state.busy}
                 onChange={(enabled) => void change(enabled)}
-                label={t("server.desktop.lockedLabel")}
+                label={t(labelKey(status()))}
                 description={t(descriptionKey(status()))}
               />
               <Show when={status().state === "update"}>
@@ -107,12 +113,12 @@ export function LockedScreenAccessField() {
                       disabled={state.busy}
                       onChange={(beforeSignIn) => void change(true, beforeSignIn)}
                       label={t("server.desktop.beforeSignInLabel")}
-                      description={t("server.desktop.beforeSignInDescription")}
+                      description={t("server.desktop.beforeSignInDescriptionWindows")}
                     />
                     <Show when={before().state !== "off"}>
                       <Item>
                         <ItemContent>
-                          <ItemDescription>{t("server.desktop.beforeSignInAllowed")}</ItemDescription>
+                          <ItemDescription>{t("server.desktop.beforeSignInApproved")}</ItemDescription>
                           <ItemDescription>
                             {t(
                               before().openAtLogin
@@ -126,7 +132,7 @@ export function LockedScreenAccessField() {
                     <Show when={before().state === "update"}>
                       <Item>
                         <ItemContent>
-                          <ItemDescription>{t("server.desktop.beforeSignInUpdate")}</ItemDescription>
+                          <ItemDescription>{t("server.desktop.beforeSignInUpdateWindows")}</ItemDescription>
                         </ItemContent>
                         <ItemActions>
                           <Button type="button" size="sm" disabled={state.busy} onClick={() => void change(true, true)}>
