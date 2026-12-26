@@ -1,4 +1,3 @@
-//! The CoreGraphics input events and the Accessibility check. The login window helper uses this file too.
 use std::ffi::c_void;
 
 use codebot_host::remote_screen::play::{Button, Magnify};
@@ -21,9 +20,7 @@ const GESTURE_MAGNIFY: i64 = 8;
 const GESTURE_AMOUNT: u32 = 113;
 const GESTURE_PHASE: u32 = 132;
 
-/// `kCGHIDEventTap`.
 const HID_TAP: u32 = 0;
-/// `kCGMouseEventClickState`.
 const CLICK_STATE: u32 = 1;
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -64,24 +61,19 @@ unsafe extern "C" {
     fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
 }
 
-/// The app may send input (Accessibility).
 pub fn trusted() -> bool {
-    // SAFETY: a plain call without arguments.
     unsafe { AXIsProcessTrusted() }
 }
 
-/// Shows the system question for Accessibility (`kAXTrustedCheckOptionPrompt`).
 pub fn ask_trust() {
     let key = NSString::from_str("AXTrustedCheckOptionPrompt");
     let yes = NSNumber::new_bool(true);
     let options = NSDictionary::from_slices(&[&*key], &[&*yes]);
-    // SAFETY: the dictionary lives for the call (`NSDictionary` is toll-free bridged to `CFDictionary`).
     let _ = unsafe {
         AXIsProcessTrustedWithOptions((&*options as *const NSDictionary<NSString, NSNumber>).cast())
     };
 }
 
-/// The event flags of the viewer's modifiers (Alt 1, Control 2, Meta 4, Shift 8).
 pub fn flags(modifiers: u64) -> u64 {
     let mut flags = 0;
     if modifiers & 1 != 0 {
@@ -99,12 +91,10 @@ pub fn flags(modifiers: u64) -> u64 {
     flags
 }
 
-/// Posts an event and releases it.
 fn post(event: *mut c_void, flags: Option<u64>) {
     if event.is_null() {
         return;
     }
-    // SAFETY: `event` is a new event of a CoreGraphics create call; it is released once after the post.
     unsafe {
         if let Some(flags) = flags {
             CGEventSetFlags(event, flags);
@@ -146,16 +136,13 @@ pub fn mouse(
     delta: (i32, i32),
 ) {
     let kind = mouse_kind(&action, button);
-    // SAFETY: a CoreGraphics create call without a source; `post` releases the event.
     let event = unsafe {
         CGEventCreateMouseEvent(std::ptr::null(), kind, CgPoint { x, y }, button.number())
     };
     if !event.is_null() && matches!(kind, 1 | 2 | 3 | 4 | 25 | 26) {
-        // SAFETY: `event` is the new mouse event.
         unsafe { CGEventSetIntegerValueField(event, CLICK_STATE, clicks.clamp(1, 3)) };
     }
     if !event.is_null() && delta != (0, 0) {
-        // SAFETY: `event` is the new mouse event.
         unsafe {
             CGEventSetIntegerValueField(event, DELTA_X, i64::from(delta.0));
             CGEventSetIntegerValueField(event, DELTA_Y, i64::from(delta.1));
@@ -166,7 +153,6 @@ pub fn mouse(
 
 pub fn scroll(units: u32, delta_x: i32, delta_y: i32, flags: u64) {
     let wheel = |delta: i32| (-delta).clamp(-10_000, 10_000);
-    // SAFETY: a CoreGraphics create call (two wheels); `post` releases the event.
     let event = unsafe {
         CGEventCreateScrollWheelEvent2(
             std::ptr::null(),
@@ -186,12 +172,10 @@ pub fn magnify(step: Magnify, x: f64, y: f64) {
         Magnify::Change(amount) => (2, amount),
         Magnify::End => (4, 0.0),
     };
-    // SAFETY: a new event without a source gets the fields of a magnify gesture; `post` releases it.
     let event = unsafe { CGEventCreate(std::ptr::null()) };
     if event.is_null() {
         return;
     }
-    // SAFETY: `event` is the new event.
     unsafe {
         CGEventSetType(event, GESTURE_EVENT);
         CGEventSetLocation(event, CgPoint { x, y });
@@ -203,29 +187,24 @@ pub fn magnify(step: Magnify, x: f64, y: f64) {
 }
 
 pub fn key(keycode: u16, down: bool, flags: u64) {
-    // SAFETY: a CoreGraphics create call; `post` releases the event.
     let event = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), keycode, down) };
     post(event, Some(flags));
 }
 
-/// Types the text as Unicode key events (a few characters an event).
 pub fn type_text(text: &str) {
     let units: Vec<u16> = text.encode_utf16().collect();
     for chunk in units.chunks(16) {
         for down in [true, false] {
-            // SAFETY: a CoreGraphics create call; the text is set from a live slice; `post` releases the event.
             let event = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), 0, down) };
             if event.is_null() {
                 continue;
             }
-            // SAFETY: `event` is the new keyboard event and `chunk` holds `chunk.len()` UTF-16 units.
             unsafe { CGEventKeyboardSetUnicodeString(event, chunk.len(), chunk.as_ptr()) };
             post(event, Some(0));
         }
     }
 }
 
-/// The Mac key code of a `KeyboardEvent.code` (US layout positions).
 pub fn key_code(code: &str) -> Option<u16> {
     if let Some(letter) = code.strip_prefix("Key").filter(|rest| rest.len() == 1) {
         const LETTERS: [u16; 26] = [
@@ -285,7 +264,6 @@ pub fn key_code(code: &str) -> Option<u16> {
     })
 }
 
-/// The Mac key code of a `KeyboardEvent.key`, for the input without a `code`.
 pub fn key_code_of_key(key: &str) -> Option<u16> {
     let mut chars = key.chars();
     if let (Some(single), None) = (chars.next(), chars.next()) {

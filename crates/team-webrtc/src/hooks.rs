@@ -45,7 +45,6 @@ pub struct SignalBootstrap {
 
 /// The app side of the host's WebRTC transport.
 pub trait HostHooks: Send + Sync {
-    /// Whether a signed-in client may send files to this host (default: yes).
     fn accepts_files(&self) -> bool {
         true
     }

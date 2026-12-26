@@ -1,5 +1,3 @@
-//! The login window helper uses this file too.
-/// The width and the height of a JPEG (its start of frame segment).
 pub fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.get(..2)? != [0xFF, 0xD8] {
         return None;

@@ -1090,8 +1090,6 @@ impl TeamStore {
         self.host().ok().and_then(owner_of).and_then(|owner| owner.email.clone())
     }
 
-    /// The active host as a file of its own that holds its identity and its owner, and nothing else: no other member,
-    /// no invitation, no session, no password. For the helper that serves this computer before anybody signs in.
     pub fn owner_only_file(&self) -> Option<StoredTeamFile> {
         let host = self.host().ok()?;
         let mut owner = owner_of(host)?.clone();

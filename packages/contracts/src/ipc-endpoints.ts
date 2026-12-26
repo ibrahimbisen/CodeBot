@@ -792,6 +792,7 @@ import type {
   JoinServerInput,
   LockedScreenAccessStatus,
   LoginServerInput,
+  LoginWindowAccessStatus,
   MarkDirectReadInput,
   ReadDirectConversationPageInput,
   RemoteControlPolicy,
@@ -808,6 +809,7 @@ import type {
   ServerListProblem,
   ServerSummary,
   SetLockedScreenAccessInput,
+  SetLoginWindowAccessInput,
   SetServerHiddenInput,
   SetServerMutedInput,
   SetServerNotificationLevelInput,
@@ -2389,6 +2391,8 @@ export const IPC_ENDPOINTS = {
     setLockedScreenAccess: request<SetLockedScreenAccessInput, LockedScreenAccessStatus>()(
       "host:set-locked-screen-access",
     ),
+    getLoginWindowAccess: request<undefined, LoginWindowAccessStatus>()("host:get-login-window-access"),
+    setLoginWindowAccess: request<SetLoginWindowAccessInput, LoginWindowAccessStatus>()("host:set-login-window-access"),
     event: event<HostStatus>()("host:event"),
   },
   events: {

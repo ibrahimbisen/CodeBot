@@ -1,12 +1,4 @@
-//! What the app and the login window helper of macOS share. The helper (`codebot-login-window-helper`) is a
-//! LaunchAgent that launchd starts, as root, in the login window session only. Nothing connects to it on this computer.
-//!
-//! Everything that runs as root or that root reads is in places that only root can change ([`Layout`]). The app, which
-//! a normal user can replace, is only ever a source: the copy is made in a root-only folder first and checked there.
-//!
-//! - Install and remove: one shell script each ([`install_script`], [`remove_script`]) that the app runs with the
-//!   administrator password window of macOS.
-//! - Update: the helper takes a newer copy from the installed app only when [`update_signature_ok`] and `codesign` pass.
+#![cfg(target_os = "macos")]
 
 use std::path::{Path, PathBuf};
 
@@ -16,27 +8,19 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const LABEL: &str = "app.codebot.desktop.loginwindow";
-/// The helper's bundle and program names.
 pub const BUNDLE_NAME: &str = "CodeBotLoginWindow.app";
 pub const PROGRAM: &str = "codebot-login-window";
-/// Where the app carries the helper, below `Contents`.
 pub const IN_APP_BUNDLE: &str = "Library/LaunchServices/CodeBotLoginWindow.app";
-/// The release's update signature of the helper's program, below `Contents`.
 pub const IN_APP_SIGNATURE: &str = "Resources/login-window.sig";
 
-/// Only a program of this identifier that the release's Developer ID signed.
 pub const REQUIREMENT: &str = "identifier \"app.codebot.desktop.loginwindow\" and anchor apple generic and certificate \
     1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and \
     certificate leaf[subject.OU] = \"PBF542K4U3\"";
 
-/// The places of the helper.
 #[derive(Debug, Clone)]
 pub struct Layout {
-    /// The helper's bundle.
     pub helper: PathBuf,
-    /// The LaunchAgent.
     pub agent: PathBuf,
-    /// The secrets and the state.
     pub data: PathBuf,
 }
 
@@ -53,17 +37,14 @@ impl Layout {
         self.helper.join("Contents/MacOS").join(PROGRAM)
     }
 
-    /// Root only: the computer's host credential and key.
     pub fn provision(&self) -> PathBuf {
         self.data.join("provision.json")
     }
 
-    /// For everybody: [`Installed`].
     pub fn public(&self) -> PathBuf {
         self.data.join("public.json")
     }
 
-    /// For everybody: [`Status`].
     pub fn status(&self) -> PathBuf {
         self.data.join("status.json")
     }
@@ -81,27 +62,21 @@ impl Layout {
     }
 }
 
-/// What is set up, without secrets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Installed {
-    /// The app that the helper takes its updates from.
     pub app: String,
     pub host_id: String,
-    /// The fingerprint of the computer's public key at the setup: after a new key the setup is made again.
     pub key: String,
 }
 
-/// What the helper saw the last time it ran at the login window.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Status {
     pub version: String,
-    /// Seconds since 1970.
     pub at: u64,
     pub screen_recording: bool,
     pub accessibility: bool,
-    /// `connected`, `lost`, `refused` or `waiting` (a CodeBot app runs, so the helper stays away).
     pub link: String,
 }
 
@@ -111,12 +86,10 @@ fn numbers(version: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(all)
 }
 
-/// Whether `candidate` is a later version than `current`. An unknown text is never later.
 pub fn newer(candidate: &str, current: &str) -> bool {
     matches!((numbers(candidate), numbers(current)), (Some(candidate), Some(current)) if candidate > current)
 }
 
-/// The update signature as the release makes it (`tauri signer sign`: both arguments are base64 of a minisign file).
 pub fn update_signature_ok(program: &[u8], signature: &str, public_key: &str) -> bool {
     let text = |encoded: &str| {
         STANDARD
@@ -136,14 +109,10 @@ pub fn update_signature_ok(program: &[u8], signature: &str, public_key: &str) ->
     key.verify(program, &signature, true).is_ok()
 }
 
-/// Where the helper looks for a newer version of itself.
 pub struct Update<'a> {
     pub layout: &'a Layout,
-    /// [`REQUIREMENT`].
     pub requirement: &'a str,
-    /// The public key of the release's updates; a build without it never updates itself.
     pub public_key: &'a str,
-    /// The version of the running helper.
     pub current: &'a str,
 }
 
@@ -155,8 +124,6 @@ impl Update<'_> {
         )
     }
 
-    /// Takes the helper of the installed app when it is newer and genuine: the new version. The app can be replaced by
-    /// a normal user, so every check is on a copy in a folder that only the helper's user (root) can change.
     pub fn take(&self) -> Result<Option<String>, String> {
         let Some(installed) = self.layout.read_public() else {
             return Ok(None);
@@ -252,7 +219,6 @@ fn run(program: &str, arguments: &[&std::ffi::OsStr]) -> Result<(), String> {
     }
 }
 
-/// The value of a key of an XML property list that the release wrote.
 pub fn plist_string(plist: &str, key: &str) -> Option<String> {
     let after = plist
         .split_once(&format!("<key>{key}</key>"))?
@@ -305,7 +271,6 @@ pub fn agent_plist(layout: &Layout) -> String {
     )
 }
 
-/// One argument of `/bin/sh`.
 fn quoted(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
 }
@@ -316,25 +281,17 @@ fn text_quoted(text: &str) -> String {
 
 const PREAMBLE: &str = "set -eu\nPATH=/usr/bin:/bin:/usr/sbin:/sbin\nexport PATH\numask 022\n";
 
-/// What the install script takes from the user's side. Neither is trusted: the bundle is checked with `codesign` and
-/// the setup file with its SHA-256, both on a copy in a folder that only root can change.
 pub struct Install<'a> {
-    /// The app bundle (`CodeBot.app`).
     pub app: &'a Path,
-    /// A file with the setup (`codebot_preboot_host::Provision`), readable by this user only.
     pub provision: &'a Path,
-    /// The content of that file, for its hash.
     pub provision_bytes: &'a [u8],
     pub installed: &'a Installed,
-    /// [`REQUIREMENT`]; a test build has another signature.
     pub requirement: &'a str,
 }
 
-/// The exit codes of [`install_script`].
 pub const EXIT_SIGNATURE: i32 = 11;
 pub const EXIT_SETUP: i32 = 12;
 
-/// A heredoc delimiter that no line of the content is.
 fn heredoc(path: &Path, content: &str) -> String {
     format!(
         "cat > {} <<'CODEBOT_END_OF_FILE'\n{}\nCODEBOT_END_OF_FILE\n",
@@ -376,7 +333,6 @@ pub fn install_script(layout: &Layout, install: &Install<'_>) -> String {
     script
 }
 
-/// Removes the LaunchAgent, the running helper, its program, the secrets and the state.
 pub fn remove_script(layout: &Layout) -> String {
     format!(
         "{PREAMBLE}rm -f {agent}\npkill -f {program} || true\nrm -rf {helper} {data}\n",
@@ -402,7 +358,6 @@ fn regex_text(text: &str) -> String {
         .collect()
 }
 
-/// The AppleScript that runs `script` as root after the password window with `prompt`.
 pub fn admin_applescript(script: &str, prompt: &str) -> String {
     let text = |value: &str| {
         value

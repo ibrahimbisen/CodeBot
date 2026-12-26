@@ -13,6 +13,7 @@ import type {
   InviteSummary,
   JoinServerInput,
   LockedScreenAccessStatus,
+  LoginWindowAccessStatus,
   RemoteControlPolicy,
   RemoteDesktopSession,
   SendDirectMessageInput,
@@ -52,6 +53,7 @@ export interface MockTeamOptions {
   sessions?: TeamSessionSummary[];
   remoteDesktopSessions?: RemoteDesktopSession[];
   lockedScreenAccess?: LockedScreenAccessStatus;
+  loginWindowAccess?: LoginWindowAccessStatus;
   ownerTransfers?: Record<string, OwnerTransfer>;
 }
 
@@ -75,6 +77,14 @@ export function createMockTeam(
   let remoteControlPolicy: RemoteControlPolicy = { ...DEFAULT_REMOTE_CONTROL_POLICY };
   let lockedScreenAccess: LockedScreenAccessStatus = {
     ...(options.lockedScreenAccess ?? { state: "off", platform: "darwin" }),
+  };
+  let loginWindowAccess: LoginWindowAccessStatus = {
+    ...(options.loginWindowAccess ?? {
+      state: "off",
+      screenRecording: null,
+      accessibility: null,
+      fileVault: false,
+    }),
   };
   let remoteDesktopSessions = clone(options.remoteDesktopSessions ?? [STORY_REMOTE_DESKTOP_SESSION]);
   let directMessageCounter = 10;
@@ -462,6 +472,13 @@ export function createMockTeam(
       return clone(remoteControlPolicy);
     },
     getLockedScreenAccess: async () => clone(lockedScreenAccess),
+    getLoginWindowAccess: async () => clone(loginWindowAccess),
+    setLoginWindowAccess: async (input) => {
+      if (input.action !== "permissions") {
+        loginWindowAccess = { ...loginWindowAccess, state: input.action };
+      }
+      return clone(loginWindowAccess);
+    },
     setLockedScreenAccess: async (input) => {
       lockedScreenAccess = { ...lockedScreenAccess, state: input.enabled ? "on" : "off" };
       hostStatus = { ...hostStatus, remoteDesktopUnattended: input.enabled };

@@ -12,6 +12,7 @@ import {
   isLockedScreenAccessState,
   isRemoteControlAccess,
   type LockedScreenAccessStatus,
+  type LoginWindowAccessStatus,
   REMOTE_DESKTOP_ERROR_CODES,
   type RemoteControlPolicy,
   type RemoteDesktopConnectResult,
@@ -138,6 +139,19 @@ export function decodeLockedScreenAccessStatus(value: unknown): LockedScreenAcce
   if (status.platform !== "darwin" && status.platform !== "win32" && status.platform !== "linux")
     throw new Error("Invalid locked screen access platform.");
   return { state: status.state, platform: status.platform };
+}
+
+export function decodeLoginWindowAccessStatus(value: unknown): LoginWindowAccessStatus {
+  const status = decodeRecord(value, "login window access");
+  if (!isLockedScreenAccessState(status.state)) throw new Error("Invalid login window access state.");
+  const allowed = (key: "screenRecording" | "accessibility") =>
+    status[key] === null ? null : requiredBoolean(status, key);
+  return {
+    state: status.state,
+    screenRecording: allowed("screenRecording"),
+    accessibility: allowed("accessibility"),
+    fileVault: requiredBoolean(status, "fileVault"),
+  };
 }
 
 export function decodeTeamMember(value: unknown): TeamMemberSummary {

@@ -28,6 +28,7 @@ pub mod lid;
 #[cfg(target_os = "macos")]
 pub mod lid_helper;
 pub mod login_item;
+mod login_window;
 pub mod agent_replies;
 pub mod notifications;
 pub mod core_watch;
@@ -246,6 +247,8 @@ pub fn handles(channel: &str) -> bool {
 pub const CHANNELS: &[&str] = &[
     "app:get-behavior-preference",
     "app:set-behavior-preference",
+    login_window::GET_CHANNEL,
+    login_window::SET_CHANNEL,
     "shell:app-input",
     "app-update:get-feed",
     "app-update:set-feed-url",
@@ -270,6 +273,11 @@ pub async fn call(app: &AppHandle, label: &str, channel: &str, args: &[Value]) -
     let started = app.try_state::<Started>().ok_or("The app is not ready.")?;
     let behavior = Arc::clone(&started.behavior);
     match channel {
+        login_window::GET_CHANNEL => login_window::get(app).await,
+        login_window::SET_CHANNEL => {
+            let action = login_window::parse_set_input(args.first().unwrap_or(&Value::Null))?;
+            login_window::set(app, action).await
+        }
         app_behavior::GET_CHANNEL => run_blocking(move || Ok(behavior.get())).await,
         app_behavior::SET_CHANNEL => {
             let change = app_behavior::parse_change(args.first().unwrap_or(&Value::Null))?;
@@ -566,6 +574,8 @@ mod tests {
             super::app_behavior::GET_CHANNEL,
             super::app_behavior::SET_CHANNEL,
             super::app_input::CHANNEL,
+            super::login_window::GET_CHANNEL,
+            super::login_window::SET_CHANNEL,
             super::update_feed::GET_CHANNEL,
             super::update_feed::SET_CHANNEL,
         ];

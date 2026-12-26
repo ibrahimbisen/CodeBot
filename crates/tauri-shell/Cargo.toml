@@ -92,6 +92,8 @@ png = "0.18"
 
 # Native glue of the Dynamic Island, agent dock and Picture in Picture windows (src/overlays).
 [target.'cfg(target_os = "macos")'.dependencies]
+codebot-login-window = { path = "../login-window" }
+codebot-preboot-host = { path = "../preboot-host" }
 # `exception`: native_guard.rs turns an Objective-C exception into an error.
 objc2 = { version = "0.6", features = ["exception"] }
 block2 = "0.6"

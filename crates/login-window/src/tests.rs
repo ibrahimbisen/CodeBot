@@ -21,7 +21,6 @@ fn only_a_later_version_is_an_update() {
     }
 }
 
-/// A key pair and a signature that `tauri signer` made for this test; the private key is not kept.
 const PUBLIC_KEY: &str = include_str!("../tests/update-key.pub");
 const SIGNATURE: &str = include_str!("../tests/signed.bin.sig");
 const SIGNED: &[u8] = include_bytes!("../tests/signed.bin");
@@ -67,7 +66,6 @@ fn the_password_window_gets_the_script_unchanged() {
     );
 }
 
-/// The scripts run here as a normal user against a folder of the test, with a bundle that this Mac signs ad hoc.
 struct Sandbox {
     folder: tempfile::TempDir,
     layout: Layout,
@@ -76,7 +74,6 @@ struct Sandbox {
 impl Sandbox {
     fn new() -> Self {
         let folder = tempfile::tempdir().expect("folder");
-        // A name with a space and a quote, as a user may give a folder.
         let root = folder.path().join("it's a root");
         let layout = Layout {
             helper: root
@@ -172,7 +169,6 @@ fn install_then_remove_leaves_nothing() {
         2,
         "no staging folder stays"
     );
-    // A second install replaces the first.
     assert_eq!(sandbox.install(&app, b"{\"secret\":1}"), 0);
     assert_eq!(sandbox.run(&remove_script(layout)), 0);
     assert!(!layout.helper.exists() && !layout.agent.exists() && !layout.data.exists());
@@ -203,7 +199,6 @@ fn a_program_of_another_signature_or_a_swapped_setup_file_installs_nothing() {
     assert!(!layout.helper.exists() && !layout.agent.exists() && !layout.provision().exists());
 }
 
-/// An app whose helper has `signed.bin` as its program (a script: `codesign` keeps its signature beside the bytes).
 fn update_app(sandbox: &Sandbox, version: &str, program: &[u8]) -> PathBuf {
     let app = sandbox
         .folder

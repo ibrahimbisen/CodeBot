@@ -1,6 +1,3 @@
-//! The viewer's pointer and keys as events on this Mac, with what stays held between them. The login window helper uses
-//! this file too.
-
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
@@ -9,7 +6,6 @@ use serde_json::Value;
 
 use super::{input, keyboard};
 
-/// A rectangle of the desk in points: left, top, width, height.
 pub type Area = (f64, f64, f64, f64);
 
 #[derive(Default)]
@@ -18,12 +14,10 @@ pub struct Hands {
     track: Mutex<Track>,
     wheel: Mutex<Carry>,
     pinch: Mutex<Pinch>,
-    /// The Mac key and flags of each viewer key that is down (`code`), for its release.
     keys: Mutex<HashMap<String, (u16, u64)>>,
 }
 
 impl Hands {
-    /// A key of the viewer: a character as this Mac's layout types it, a shortcut by its letter, other keys by place.
     pub fn key(
         &self,
         down: bool,
@@ -32,7 +26,6 @@ impl Hands {
         modifiers: u64,
         layout: &HashMap<char, keyboard::LayoutKey>,
     ) {
-        // The modifier keys only change the flags of the other events.
         if matches!(
             key,
             "Shift" | "Control" | "Alt" | "Meta" | "AltGraph" | "OS"
@@ -92,7 +85,6 @@ impl Hands {
         }
     }
 
-    /// A `pointer` input on the display at `bounds`; `desk` is the area of all displays.
     pub fn pointer(&self, bounds: Area, desk: Area, value: &Value, flags: u64) {
         let number = |name: &str| value.get(name).and_then(Value::as_f64).unwrap_or(0.0);
         let action = value
@@ -169,7 +161,6 @@ impl Hands {
         }
     }
 
-    /// Lets go of every key and button that is down.
     pub fn release(&self) {
         let (x, y) = self
             .track

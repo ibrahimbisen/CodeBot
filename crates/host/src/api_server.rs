@@ -114,7 +114,6 @@ fn guest_front_config(app_version: Option<String>) -> FrontConfig {
     FrontConfig { served_capabilities: Some(served), ..front_config(app_version, false, false, &RouteServices::default()) }
 }
 
-/// Whether a server answers a request with this method and path.
 pub type RouteGate = fn(&str, &str) -> bool;
 
 /// The Team API server of the host.
@@ -157,7 +156,6 @@ struct Inner {
     guests: Option<Arc<GuestGate>>,
     /// The agent service gives no answer ([`LoopbackTeamApi::set_agents_silent`]).
     agents_silent: AtomicBool,
-    /// The only requests that this server answers ([`LoopbackTeamApi::restrict`]); all of them when not set.
     allowed: OnceLock<RouteGate>,
 }
 
@@ -227,7 +225,6 @@ impl LoopbackTeamApi {
         }
     }
 
-    /// From now on every request that `gate` (method, path) does not allow gets "not found", also a socket.
     pub fn restrict(&self, gate: RouteGate) {
         let _ = self.inner.allowed.set(gate);
     }

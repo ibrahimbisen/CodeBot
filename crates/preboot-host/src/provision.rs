@@ -1,7 +1,3 @@
-//! What the helper needs to be reachable as this computer, and nothing more: the address of the account service, the
-//! host credential of this one computer (it gets Signal tickets and nothing of the account), and a team file with the
-//! computer's key and its owner only. There is no account session and no password in it.
-
 use codebot_team::auth::TeamRole;
 use codebot_team::store::{StoredMember, StoredTeam, StoredTeamFile};
 use serde::{Deserialize, Serialize};
@@ -18,14 +14,12 @@ pub struct Provision {
     pub team: StoredTeamFile,
 }
 
-/// Without the secrets, so that a `{:?}` in a log cannot show them.
 impl std::fmt::Debug for Provision {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.debug_struct("Provision").field("host_id", &self.host_id).finish_non_exhaustive()
     }
 }
 
-/// HTTPS, or HTTP to this computer (development and tests).
 fn safe_url(text: &str) -> bool {
     url::Url::parse(text).is_ok_and(|url| {
         url.scheme() == "https" || (url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "localhost")))
@@ -34,7 +28,6 @@ fn safe_url(text: &str) -> bool {
 
 impl Provision {
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
-        // The text of a parse error can quote the file, so it is not passed on.
         let provision: Self = serde_json::from_slice(bytes).map_err(|_| "The setup file is damaged.".to_string())?;
         provision.check()?;
         Ok(provision)

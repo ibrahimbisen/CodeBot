@@ -1,5 +1,3 @@
-//! The screen and the input of this Mac in the login window session. There is no clipboard and no question to a person:
-//! nobody is signed in.
 #![allow(unsafe_code)]
 
 use std::collections::HashMap;
@@ -51,7 +49,6 @@ struct Display {
 fn displays() -> Vec<Display> {
     let mut ids = [0u32; 16];
     let mut count = 0u32;
-    // SAFETY: `ids` holds 16 display ids and `count` gets the number written.
     if unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) } != 0 {
         return Vec::new();
     }
@@ -60,7 +57,6 @@ fn displays() -> Vec<Display> {
         .iter()
         .map(|&id| {
             let bounds = CGDisplayBounds(id);
-            // SAFETY: the mode of an active display, released after its width is read (Create rule).
             let width = unsafe {
                 let mode = CGDisplayCopyDisplayMode(id);
                 if mode.is_null() {
@@ -144,7 +140,6 @@ pub struct LoginScreen {
 }
 
 impl LoginScreen {
-    /// The characters of the keyboard layout; macOS reads it on the main thread only.
     async fn layout(&self) -> Layout {
         if let Some((read, keys)) = self
             .layout
@@ -203,7 +198,6 @@ impl LoginScreen {
                     &layout,
                 );
             }
-            // Text (a phone keyboard) goes in key by key: the password field takes keys.
             "text" => {
                 let layout = self.layout().await;
                 for character in text("text").chars() {
@@ -225,7 +219,6 @@ impl LoginScreen {
 
 fn host_name() -> String {
     let mut buffer = [0u8; 256];
-    // SAFETY: `gethostname` writes at most `buffer.len()` bytes.
     if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
         return String::new();
     }

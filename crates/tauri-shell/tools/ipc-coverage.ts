@@ -326,6 +326,8 @@ const WORKERS: Readonly<Record<string, string>> = {
 
 /** Single channels of in-scope groups that are Electron-main OS features (out of scope for this work). */
 const SHELL_FEATURE_CHANNELS: Readonly<Record<string, string>> = {
+  "host:get-login-window-access": "the login window helper of macOS",
+  "host:set-login-window-access": "the login window helper of macOS",
   "app:get-behavior-preference": "login item, background run, keep awake, quit guard",
   "app:set-behavior-preference": "login item, background run, keep awake, quit guard",
   "app:quit-shortcut-hint": "shortcuts",

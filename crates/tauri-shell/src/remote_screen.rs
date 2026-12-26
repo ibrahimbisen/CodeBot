@@ -122,7 +122,6 @@ struct MacScreen {
     lock_display: Mutex<Option<u32>>,
     /// The permission questions were shown in this run.
     asked: AtomicBool,
-    /// What a viewer holds down and where its pointer is.
     hands: hands::Hands,
     shapes: pointer::Shapes,
     known_displays: Mutex<Option<(Instant, Arc<Vec<Display>>)>>,

@@ -9,6 +9,7 @@ publish.workspace = true
 [[bin]]
 name = "codebot-login-window"
 path = "src/main.rs"
+test = false
 
 [lints]
 workspace = true

@@ -1,6 +1,3 @@
-//! The whole path without a real account service or screen: a client over real peer connections signs in to the host,
-//! asks the Team API, opens the screen stream and types. Only the owner gets in.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -35,7 +32,6 @@ const TOKEN: &str = "machine-token";
 
 type Peers = Arc<Mutex<HashMap<&'static str, mpsc::UnboundedSender<Option<Value>>>>>;
 
-/// A Signal service that gives the device that connects the role `role`.
 async fn relay(role: &'static str) -> String {
     let peers = Peers::default();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -100,7 +96,6 @@ struct AccountService {
 #[async_trait]
 impl Transport for AccountService {
     async fn fetch(&self, request: Request) -> Result<Response, FetchError> {
-        // The host has no account session, so it must never send one.
         assert!(request.header("authorization").is_none());
         let answer = |status: u16, value: Value| {
             Ok(Response { status, headers: vec![("content-type".into(), "application/json".into())], body: value.to_string().into_bytes() })
@@ -125,7 +120,6 @@ struct Screen {
     clipboard_writes: AtomicUsize,
 }
 
-/// The start of a JPEG of 64 by 32 pixels; the host passes the bytes on.
 const JPEG: [u8; 17] = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0, 0, 0xFF, 0xC0, 0x00, 0x11, 8, 0x00, 0x20, 0x00, 0x40];
 
 impl ScreenPort for Screen {
@@ -177,7 +171,6 @@ struct Keys {
 fn keys_and_provision(folder: &std::path::Path) -> (Keys, Provision, Value) {
     let (host_public, host_private) = generate_key_pair().unwrap();
     let (client_public, client_private) = generate_key_pair().unwrap();
-    // The app's team file, with a second member, an invitation and a password: none of them may reach the provision.
     let file = folder.join("app-team.json");
     let app = json!({ "version": 2, "activeAccountId": USER_ID, "hosts": [{
         "version": 1, "serverId": HOST_ID, "serverName": "Test Mac", "publicKey": host_public, "privateKey": host_private,
@@ -244,7 +237,6 @@ impl Client {
         .await
     }
 
-    /// Connects and signs in with a ticket of `role`; true when the host opened the session.
     async fn sign_in(url: &str, keys: &Keys, role: &str) -> (Self, bool) {
         let bridge = Bridge::new(Arc::new(NativePageHost), IcePolicy::All);
         let (sender, events) = mpsc::unbounded_channel();
@@ -289,7 +281,6 @@ impl Client {
         let Some(Ok(AuthFrame::Ready { client_nonce, host_nonce, signature })) = answer.map(|text| decode_auth_frame(text.as_str())) else {
             return (client, false);
         };
-        // The host proves that it is this computer.
         let der = base64::engine::general_purpose::STANDARD
             .decode(keys.host_public.lines().filter(|line| !line.starts_with("-----")).collect::<String>())
             .unwrap();

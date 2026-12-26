@@ -224,6 +224,26 @@ pub fn install_locked_access(context: &Context, access: Arc<dyn codebot_host::po
     });
 }
 
+pub struct LoginWindowSeed {
+    pub account_url: String,
+    pub host_id: String,
+    pub machine_token: String,
+    pub public_key: String,
+    pub team: codebot_team::store::StoredTeamFile,
+}
+
+pub async fn login_window_seed(context: &Context) -> Result<LoginWindowSeed, String> {
+    const NOT_PUBLISHED: &str = "Sign in to CodeBot as the owner of this computer and wait until it is online.";
+    let app = app_host(context);
+    let host_id = app.service.peer_account_host_id().await.ok_or(NOT_PUBLISHED)?;
+    let account = context.services.account();
+    let credential = account.host_site_credential(&host_id).await.ok_or(NOT_PUBLISHED)?;
+    let account_url = account.resolve_api_url("/").await.map_err(|_| NOT_PUBLISHED)?;
+    let team = app.service.store().lock().owner_only_file().ok_or(NOT_PUBLISHED)?;
+    let public_key = app.service.store().lock().identity().ok_or(NOT_PUBLISHED)?.public_key;
+    Ok(LoginWindowSeed { account_url, host_id, machine_token: credential.machine_token, public_key, team })
+}
+
 fn register(registry: &mut Registry, context: &Context) {
     let app = app_host(context);
     for channel in GROUP.requests {

@@ -1,13 +1,3 @@
-//! The host that serves the screen of a computer before anybody signs in. It is the app's own host reduced to what that
-//! needs: the Signal connection and the peer connections (`codebot_team_webrtc::host_gateway`), the sign-in of a client,
-//! the remote screen (`codebot_host::remote_screen`) and a Team API that answers nothing else.
-//!
-//! The caller gives it the screen and the input of the computer ([`ScreenPort`]) and the peer connections
-//! ([`PageHost`]; `codebot-team-webrtc-native` in a process without a web view). Nothing here depends on a platform.
-//!
-//! Only the owner gets in: the account service signs a ticket for each client, [`Owner::check`] takes only the owner's,
-//! and the team file that the sessions open in holds no other member.
-
 mod provision;
 
 use std::path::{Path, PathBuf};
@@ -33,7 +23,6 @@ use serde_json::{Value, json};
 
 pub use provision::{Provision, VERSION as PROVISION_VERSION};
 
-/// The only requests of the Team API that the host answers before sign-in.
 pub fn allowed_route(method: &str, path: &str) -> bool {
     const SESSIONS: &str = "/v1/remote-screen/sessions";
     match (method, path) {
@@ -43,7 +32,6 @@ pub fn allowed_route(method: &str, path: &str) -> bool {
     }
 }
 
-/// The one person who may connect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Owner {
     pub host_id: String,
@@ -63,7 +51,6 @@ impl Owner {
     }
 }
 
-/// The account service stores nothing for this host: it has no session.
 struct NoCipher;
 
 impl SessionCipher for NoCipher {
@@ -91,7 +78,6 @@ fn account_error(error: AuthError) -> RtcError {
     }
 }
 
-/// A 4xx answer other than 408 and 429: the account service does not know the computer (any more).
 fn refused(error: &RtcError) -> bool {
     matches!(&error.kind, ErrorKind::Request { status, .. } if (400..500).contains(status) && *status != 408 && *status != 429)
 }
@@ -109,14 +95,12 @@ async fn signal_ticket(account: &CentralAuth, host_id: &str, failed: Option<Stri
     }
 }
 
-/// What the screen of the helper reports about its connection.
 pub type Report = Arc<dyn Fn(Link) + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Link {
     Connected,
     Lost,
-    /// The account service does not accept the computer's credential. The host must be set up again.
     Refused,
 }
 
@@ -174,17 +158,14 @@ impl HostHooks for Hooks {
 
 pub struct HostOptions {
     pub provision: Provision,
-    /// A folder that only the helper's user can read and write.
     pub folder: PathBuf,
     pub app_version: String,
     pub screen: Arc<dyn ScreenPort>,
     pub page: Arc<dyn PageHost>,
-    /// `None`: HTTPS with the system's trust store.
     pub transport: Option<Arc<dyn Transport>>,
     pub report: Report,
 }
 
-/// The parts that stay for the life of the process; the connection to the Signal service comes and goes.
 pub struct PrebootHost {
     account: CentralAuth,
     gateway: HostGateway,
@@ -241,7 +222,6 @@ impl PrebootHost {
             hooks: Arc::new(Hooks { account: account.clone(), owner, report: Arc::clone(&report) }),
         });
 
-        // The remote control policy stays the default: the owner only.
         let screen = RemoteScreenGateway::new(app_platform(), None);
         screen.set_port(options.screen);
         let api = Arc::new(LoopbackTeamApi::new(
@@ -257,17 +237,14 @@ impl PrebootHost {
         Ok(Self { account, gateway, api, host_id: provision.host_id, port, report, refused })
     }
 
-    /// The port of the Team API on 127.0.0.1.
     pub fn api_port(&self) -> u16 {
         self.port
     }
 
-    /// The account service refused the computer's credential.
     pub fn refused(&self) -> bool {
         self.refused.load(Ordering::SeqCst)
     }
 
-    /// Connects to the Signal service; from then on clients of the owner reach this computer.
     pub async fn connect(&self) -> Result<(), String> {
         let attempt = async {
             let ticket = signal_ticket(&self.account, &self.host_id, None).await?;
@@ -293,7 +270,6 @@ impl PrebootHost {
         }
     }
 
-    /// Ends the Signal connection and every client.
     pub async fn disconnect(&self) {
         if let Err(error) = self.gateway.stop().await {
             tracing::warn!("preboot: the connection did not stop cleanly: {}", error.message);
