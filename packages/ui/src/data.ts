@@ -79,6 +79,8 @@ export interface AgentMessageMarkerModel {
   replyToMessageId: string | null;
   expectsReply: boolean;
   senderTaskId?: string;
+  /** The agents on other servers of this message, as the message keeps them. */
+  peers?: Array<{ id: string; name: string; server: string }>;
   expanded?: boolean;
 }
 

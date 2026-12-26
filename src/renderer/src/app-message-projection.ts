@@ -416,6 +416,7 @@ function chatActionMarker(
       replyToMessageId: message.exchange.replyToMessageId,
       expectsReply: message.exchange.expectsReply !== false,
       ...(markerThread === undefined ? {} : { senderTaskId: markerThread }),
+      ...(message.exchange.peers?.length ? { peers: message.exchange.peers } : {}),
     };
   }
   if (isContextResetMarker(message)) return { kind: "context-reset", timestamp: message.createdAt };
