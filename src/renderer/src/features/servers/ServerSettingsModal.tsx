@@ -325,7 +325,7 @@ export function ServerSettingsModal(props: ServerSettingsModalProps) {
 
   const local = () => props.server.kind === "local";
   const hostName = () => (local() ? undefined : props.server.name);
-  const remoteDesktopSection = () => props.remoteDesktopSupported !== false && props.platform !== "linux";
+  const remoteDesktopSection = () => props.remoteDesktopSupported !== false && (local() || props.platform !== "linux");
   const configured = () => (local() ? Boolean(props.hostStatus?.configured) : true);
   const actionsAvailable = () => local() || props.server.state === "online";
   const hermesFolderPlace = (): HermesFolderPlace | undefined => {

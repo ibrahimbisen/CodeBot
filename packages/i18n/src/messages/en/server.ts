@@ -682,9 +682,9 @@ export const messages = defineMessages("server", {
   "server.desktop.stopFailed": "Could not stop remote control.",
   "server.desktop.lockedLabel": "Allow access when this computer is locked",
   "server.desktop.lockedDescriptionWindows":
-    "Off by default. When on, the owner of this server can also see and control the lock screen and the administrator prompts of this PC, and send Ctrl+Alt+Del. Admins, members and guests cannot. CodeBot installs a Windows service that runs only when a remote session needs it. Windows asks for administrator approval. For Ctrl+Alt+Del it also sets the Windows policy that lets a service send it; turning this off restores the policy. After an app update, CodeBot updates this part by itself. After a restart or a sign-out, sign in at the PC first.",
+    "Off by default. When on, the owner of this server can also see and control the lock screen and the administrator prompts of this PC, and send Ctrl+Alt+Del. Admins, members and guests cannot. CodeBot installs a Windows service that runs only when a remote session needs it. Windows asks for administrator approval. For Ctrl+Alt+Del it also sets the Windows policy that lets a service send it; turning this off restores the policy. After an app update, CodeBot updates this part by itself. After a restart or a sign-out, sign in at the PC first. When this is on, you can also allow access before sign-in.",
   "server.desktop.lockedDescriptionMac":
-    "Off by default. When on, the owner of this server can also see and control the lock screen of this Mac and type the password there. Admins, members and guests cannot. CodeBot stores no password. After the unlock, the Mac stays open for a person in the room, so lock it when you are done. After a restart or a sign-out, sign in at the Mac first.",
+    "Off by default. When on, the owner of this server can also see and control the lock screen of this Mac and type the password there. Admins, members and guests cannot. CodeBot stores no password. After the unlock, the Mac stays open for a person in the room, so lock it when you are done. After a restart or a sign-out, sign in at the Mac first, or allow access before sign-in below.",
   "server.desktop.lockedRemoteDescription":
     "Off by default. When on, you, the owner of this server, can see and control the lock screen of {name} and type the password there from another computer. Admins, members and guests cannot. CodeBot stores no password. After the unlock, that Mac stays open for a person in the room, so lock it when you are done. It does not work before the first sign-in after a restart.",
   "server.desktop.lockedRemoteConfirm":
@@ -694,7 +694,7 @@ export const messages = defineMessages("server", {
     "Could not read the locked-screen setting of {name}. If its CodeBot is older, update it first in Updates.",
   "server.desktop.beforeSignInLabel": "Allow access before sign-in",
   "server.desktop.beforeSignInDescriptionWindows":
-    "Off by default. When on, the owner of this server can also reach this computer after a restart or a sign-out, see its sign-in screen and sign in from there. Admins, members and guests cannot. Before sign-in it gives the screen, the mouse and the keyboard, and nothing else. CodeBot installs a second service and keeps the key of this server in a folder that only Windows and administrators can change. Windows asks for administrator approval. CodeBot also starts itself at sign-in.",
+    "Off by default. When on, the owner of this server can also reach this computer after a restart or a sign-out, see its sign-in screen and sign in from there. Admins, members and guests cannot. Before sign-in it gives the screen, the mouse and the keyboard, and nothing else. CodeBot installs a second service and keeps the key of this server in a folder that only Windows and administrators can change. Windows asks for administrator approval. CodeBot also starts itself at sign-in. This works until you turn it off here, also while “Publish this server” is off.",
   "server.desktop.beforeSignInUpdateWindows":
     "The setup for access before sign-in is not the one of this server any more. Update it.",
   "server.desktop.beforeSignInApproved": "Administrator approval: given",
@@ -703,7 +703,7 @@ export const messages = defineMessages("server", {
     "Start at sign-in: off. CodeBot cannot take over after you sign in. Turn on “Open at login” in Settings.",
   "server.desktop.linuxShareLabel": "Allow remote desktop on this computer",
   "server.desktop.linuxShareDescription":
-    "Off by default. When on, the owner of this server can see and control the screen of this computer and use its clipboard from another computer. Admins and members can too if Remote control above includes them. It needs an X11 session.",
+    "Off by default. When on, the owner of this server can see and control the screen of this computer and use its clipboard from another computer. Admins and members can too if “Who can control this computer” above includes them. It needs an X11 session.",
   "server.desktop.linuxShareRemoteDescription":
     "Off by default. When on, you, the owner of this server, can see and control the screen of {name} and use its clipboard from another computer.",
   "server.desktop.linuxShareRemoteConfirm": "Allow remote desktop on {name}?",
@@ -718,7 +718,7 @@ export const messages = defineMessages("server", {
   "server.desktop.lockedLoadFailed": "Could not read the locked-screen access setting.",
   "server.desktop.lockedSaveFailed": "Could not change the locked-screen access setting.",
   "server.desktop.beforeSignInDescriptionMac":
-    "Off by default. When on, the owner of this server can also see and control the login window of this Mac, after a restart and after a sign-out. Admins, members and guests cannot. CodeBot installs a helper that runs with administrator rights at the login window only. macOS asks for an administrator password. The helper keeps the key of this computer in a file that only an administrator can read, and no account password. Off removes the helper and the file. The Mac must be awake.",
+    "Off by default. When on, the owner of this server can also see and control the login window of this Mac, after a restart and after a sign-out. Admins, members and guests cannot. CodeBot installs a helper that runs with administrator rights at the login window only. macOS asks for an administrator password. The helper keeps the key of this computer in a file that only an administrator can read, and no account password. This works until you turn it off here, also while “Publish this server” is off. Off removes the helper and the file. The Mac must be awake.",
   "server.desktop.beforeSignInFileVault":
     "FileVault is on. After a restart, this Mac cannot be reached until somebody unlocks its disk. A Mac with Apple silicon and macOS 26 or later can be unlocked with SSH from another computer on your network, if Remote Login is on.",
   "server.desktop.beforeSignInUpdate": "Set this up again so that it matches this app and this computer.",

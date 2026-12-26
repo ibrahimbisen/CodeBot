@@ -157,6 +157,10 @@ export const RemoteDesktopOnWindows: Story = {
   args: { hostStatus: readyHost, initialSection: "desktop", platform: "win32" },
 };
 
+export const RemoteDesktopOnLinux: Story = {
+  args: { hostStatus: readyHost, initialSection: "desktop", platform: "linux" },
+};
+
 export const RemoteDesktopOfServer: Story = {
   args: {
     server: serverWith(["remote-desktop", "remote-desktop-setup"], "0.81.35"),

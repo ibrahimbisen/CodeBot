@@ -480,7 +480,13 @@ export function createMockTeam(
       return clone(loginWindowAccess);
     },
     setLockedScreenAccess: async (input) => {
-      lockedScreenAccess = { ...lockedScreenAccess, state: input.enabled ? "on" : "off" };
+      const { beforeSignIn: before } = lockedScreenAccess;
+      const beforeSignIn = input.enabled && (input.beforeSignIn ?? before?.state === "on");
+      lockedScreenAccess = {
+        ...lockedScreenAccess,
+        state: input.enabled ? "on" : "off",
+        ...(before ? { beforeSignIn: { ...before, state: beforeSignIn ? "on" : "off" } } : {}),
+      };
       hostStatus = { ...hostStatus, remoteDesktopUnattended: input.enabled };
       emitHostStatus(hostStatus);
       return clone(lockedScreenAccess);

@@ -54,11 +54,22 @@ export function ServerSettingsStory(props: {
 }) {
   const previous = window.codebot;
   const hostStatus = props.settings.hostStatus;
+  const mac = props.settings.platform === "darwin";
   const mock = createMockCodeBot({
     ...(hostStatus ? { hostStatus: snapshot(hostStatus) } : {}),
     ...(props.hostUpdate ? { hostUpdate: props.hostUpdate } : {}),
     ...(props.hostRelease ? { hostRelease: props.hostRelease } : {}),
-    lockedScreenAccess: { state: "off", platform: props.settings.platform },
+    lockedScreenAccess: {
+      state: "off",
+      platform: props.settings.platform,
+      ...(mac ? {} : { beforeSignIn: { state: "off", openAtLogin: false } }),
+    },
+    loginWindowAccess: {
+      state: mac ? "off" : "unsupported",
+      screenRecording: null,
+      accessibility: null,
+      fileVault: false,
+    },
   });
   window.codebot = mock.api;
   onSettled(() => () => {
