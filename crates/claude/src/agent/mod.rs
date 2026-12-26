@@ -1437,7 +1437,9 @@ impl ClaudeAgentClient {
                 config,
             };
             state.released.remove(thread_id);
-            state.threads.insert(thread_id.to_string(), runtime);
+            if let Some(earlier) = state.threads.insert(thread_id.to_string(), runtime) {
+                closing::log_end(&earlier, "a new process of the chat took its place");
+            }
         }
         let inner = self.inner.clone();
         let id = thread_id.to_string();
