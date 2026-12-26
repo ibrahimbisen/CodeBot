@@ -519,8 +519,6 @@ fn main() {
     if codebot_voice::host::run_if_requested() {
         return;
     }
-    // The watcher that restarts the app after a crash or freeze is this executable too
-    // (`features::restart_guard`): it watches only, with no log file or Tauri.
     if features::restart_guard::run_watcher_if_requested() {
         return;
     }

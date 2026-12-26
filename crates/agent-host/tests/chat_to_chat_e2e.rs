@@ -2626,7 +2626,6 @@ async fn only_the_user_widens_the_limits_of_an_agent_through_a_project() {
     assert_eq!(sent(), ["projects:update"], "a new name does not change the limits");
 }
 
-/// Restart after a crash or freeze (`restart_resume.rs`): an app on this folder that already started, and a client.
 fn start_app(folder: &Path) -> (Arc<AgentHost>, Arc<FakeFactory>, Client) {
     let (host, factory) = open(folder);
     let mut registry = Registry::new();
@@ -2643,7 +2642,6 @@ fn automatic_turns(log: &Log) -> Vec<(String, String, String)> {
     turns_with_any(log, "automatic message from CodeBot")
 }
 
-/// Agent-1 hangs in a turn and a second agent is idle; then the app ends without a quit. Gives the modes of that turn.
 async fn crash_while_one_agent_works(folder: &Path) -> Vec<Value> {
     let (host, factory, mut client) = start_app(folder);
     idle_main(&mut client).await;
@@ -2665,13 +2663,11 @@ async fn after_a_crash_only_the_agent_that_worked_is_told_once_to_go_on() {
     let mode_before = crash_while_one_agent_works(folder.path()).await;
     let now = codebot_restart_guard::now_ms();
     assert_eq!(codebot_restart_guard::plan::at_start(&data, Some(now - 60_000), now).agents, 1);
-    // The app stops again before anything was sent: still one message for the agent.
     assert_eq!(codebot_restart_guard::plan::at_start(&data, Some(now - 30_000), now).agents, 1);
 
     let (host, factory, mut client) = start_app(folder.path());
     client.call("agent:list", Value::Null).await.expect("the app starts");
     let chat = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
-    // Not while the memory is low.
     let low = |host: Arc<AgentHost>| async move { codebot_agent_host::restart_resume::tick(&host, codebot_restart_guard::now_ms(), Some(5)).await };
     host.run(low).await.expect("the tick");
     tokio::time::sleep(Duration::from_millis(300)).await;

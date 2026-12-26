@@ -1,5 +1,3 @@
-//! "Restart after a crash or freeze": the shell's part of `codebot_restart_guard`. The start reads how the last run
-//! ended, starts the watcher, and gives the agent host its tick, which is also the sign of life for the watcher.
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -15,15 +13,12 @@ use crate::core::Core;
 use crate::shell;
 
 const TICK_EVERY: Duration = Duration::from_secs(5);
-/// Turns the feature on in a test build, with short times: `tick,frozen,crash,soft` in seconds.
 const TEST_TIMES: &str = "CODEBOT_SHELL_TEST_RESTART";
-/// A file in the watcher's folder that makes a test app freeze itself.
 const TEST_BLOCK: &str = "test-block-runtime";
 
 static FOUND: Mutex<Option<Found>> = Mutex::new(None);
 static AFTER_UNCLEAN: AtomicBool = AtomicBool::new(false);
 
-/// The short times of a test. A release never reads them.
 fn test_times() -> Option<String> {
     if !shell::TEST_BUILD {
         return None;
@@ -31,12 +26,10 @@ fn test_times() -> Option<String> {
     std::env::var(TEST_TIMES).ok().filter(|times| !times.is_empty())
 }
 
-/// Only the desktop app that a person installed (macOS for now), and a test that asks for it.
 fn on() -> bool {
     codebot_restart_guard::supported() && ((super::packaged() && !shell::test_mode()) || test_times().is_some())
 }
 
-/// The watcher process, when the program was started as one. Before anything else of the app.
 pub fn run_watcher_if_requested() -> bool {
     #[cfg(unix)]
     return codebot_restart_guard::system::run_if_requested(test_times().as_deref());
@@ -44,8 +37,6 @@ pub fn run_watcher_if_requested() -> bool {
     false
 }
 
-/// Right after the run marker, before the core starts. `unclean`: the last sign of life of a run that ended without a
-/// quit.
 pub fn read_last_run(user_data: &Path, unclean: Option<u64>) {
     if on() {
         let found = plan::at_start(user_data, unclean, codebot_restart_guard::now_ms());
@@ -54,7 +45,6 @@ pub fn read_last_run(user_data: &Path, unclean: Option<u64>) {
     }
 }
 
-/// After the core started.
 pub fn start(handle: &AppHandle) {
     if !on() {
         return;
@@ -77,7 +67,6 @@ pub fn start(handle: &AppHandle) {
         loop {
             tokio::time::sleep(TICK_EVERY).await;
             if test_times().is_some() && std::fs::remove_file(&block).is_ok() {
-                // The end to end test: every worker of the runtime blocks, while the process lives on.
                 for _ in 0..512 {
                     runtime.spawn(async { std::thread::sleep(Duration::from_secs(3600)) });
                 }
@@ -87,7 +76,6 @@ pub fn start(handle: &AppHandle) {
     });
 }
 
-/// Tells the person about a restart that the watcher made, and about the end of the automatic restarts.
 fn tell(handle: &AppHandle, user_data: &Path) {
     let found = FOUND.lock().unwrap_or_else(PoisonError::into_inner).take();
     if let Some(Found { restarted: Some(reason), agents }) = found {

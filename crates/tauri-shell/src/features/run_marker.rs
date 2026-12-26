@@ -374,8 +374,6 @@ fn current() -> Option<Arc<RunMarker>> {
 
 /// The start of the app (`index.ts`, after `startMainLog`): the marker of this run, and the warning about the previous
 /// one.
-/// Gives the last sign of life of a previous run that ended without a quit: a crash, a freeze or a loss of power, not a
-/// quit that the person or the system began.
 pub fn start(user_data: &Path, app_version: &str) -> Option<u64> {
     let options = Options {
         user_data: user_data.to_path_buf(),

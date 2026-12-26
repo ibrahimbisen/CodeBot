@@ -141,7 +141,6 @@ pub struct AgentHost {
     thread: AgentThread,
     /// The live conversation snapshots (RT-WIRE3, [`crate::conversation`]).
     conversation: crate::conversation::Conversation,
-    /// Restart after a crash or freeze ([`crate::restart_resume`]).
     restart: crate::restart_resume::State,
     /// The prompts, approvals and browser takeovers (AGENT-ATTN, [`crate::attention`]).
     attention: crate::attention::Attention,

@@ -1,9 +1,3 @@
-//! Restart after a crash or freeze, the side of the agent host ([`codebot_restart_guard`]):
-//! - while the app runs, the list of the agents that work is on disk ([`tick`], every few seconds);
-//! - after an unclean end, each of them gets one automatic message that tells it to go on, a few at a time.
-//!
-//! The message is in the mailbox with the agent itself as its sender and an id that starts with [`MESSAGE_PREFIX`]. So
-//! it never counts as words or an approval of a person, the chat shows it as a line of CodeBot, and it is sent once.
 use std::time::Duration;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,11 +11,8 @@ use crate::mailbox::{EnqueueInput, Io};
 
 pub use codebot_runtime::delivery::AUTOMATIC_RESTART_PREFIX as MESSAGE_PREFIX;
 
-/// How many agents start at once, and the time to the next ones.
 const BATCH: usize = 2;
 const BATCH_EVERY_MS: u64 = 20_000;
-/// No agent starts while less of the memory is free (percent).
-/// An end that is older than this is only shown.
 const TOO_OLD_MS: u64 = 24 * 60 * 60 * 1000;
 
 #[derive(Default)]
@@ -31,7 +22,6 @@ pub struct State {
 
 #[derive(Default)]
 struct Inner {
-    /// Turns that somebody stopped: they are not work to go on with.
     stopped: HashSet<String>,
     written: Option<Working>,
     next_send_ms: u64,
@@ -49,7 +39,6 @@ impl State {
 
 fn agent_of(host: &AgentHost, agent_id: &str) -> Option<serde_json::Map<String, Value>> {
     let agent = host.store().ok()?.get(agent_id)?;
-    // A hidden agent is archived.
     agent.get("hiddenAt").is_none_or(Value::is_null).then_some(agent)
 }
 
@@ -57,7 +46,6 @@ fn waits(host: &Arc<AgentHost>, agent_id: &str) -> bool {
     crate::goals::waiting_for_user(host, agent_id).is_some()
 }
 
-/// The turns that the mailbox shows as started.
 fn delivery_units(host: &Arc<AgentHost>) -> AgentResult<Vec<Unit>> {
     let stopped = host.restart().inner().stopped.clone();
     let contexts = host.mailbox().with(|mailbox| mailbox.unresolved_deliveries())?;
@@ -78,7 +66,6 @@ fn delivery_units(host: &Arc<AgentHost>) -> AgentResult<Vec<Unit>> {
     Ok(units)
 }
 
-/// The agents that work now: a running turn, a started message, or background work of an ended turn.
 pub fn working(host: &Arc<AgentHost>) -> AgentResult<Working> {
     let stopped = host.restart().inner().stopped.clone();
     let mut units = delivery_units(host)?;
@@ -110,8 +97,6 @@ pub fn working(host: &Arc<AgentHost>) -> AgentResult<Working> {
     Ok(Working { units })
 }
 
-/// Before the recovery of the last run's turns: adds the started turns that the list on disk does not have yet (they
-/// began after its last write).
 pub fn before_recovery(host: &Arc<AgentHost>) {
     let data = host.user_data();
     let mut resume = plan::resume(data);
@@ -125,7 +110,6 @@ pub fn before_recovery(host: &Arc<AgentHost>) {
     }
 }
 
-/// Whether the agent's main chat gets the message, or waits for it.
 pub fn will_continue(host: &Arc<AgentHost>, agent_id: &str) -> bool {
     let now = codebot_restart_guard::now_ms();
     plan::resume(host.user_data())
@@ -134,15 +118,11 @@ pub fn will_continue(host: &Arc<AgentHost>, agent_id: &str) -> bool {
         .any(|item| item.unit.agent_id == agent_id && now.saturating_sub(item.ended_at) <= TOO_OLD_MS)
 }
 
-/// Writes the list of the agents that work, then sends the next messages. `now`: Unix time in ms;
-/// `free_memory_percent`: `None` when not known.
 pub async fn tick(host: &Arc<AgentHost>, now: u64, free_memory_percent: Option<u64>) {
     if host.is_stopping() {
         return;
     }
-    // The sign of life for the watcher comes from here: it needs the async runtime and the thread of the agents.
     codebot_restart_guard::app::beat(host.user_data());
-    // Before the service started, the state of the last run is still to read.
     if !*host.initialization().lock().await {
         return;
     }
@@ -168,7 +148,6 @@ fn done(host: &Arc<AgentHost>, item: &Item) {
     }
 }
 
-/// Sends the next few messages.
 pub async fn send_next(host: &Arc<AgentHost>, now: u64, free_memory_percent: Option<u64>) {
     let resume = plan::resume(host.user_data());
     if resume.items.is_empty() || resume.open_end.is_some() {
@@ -229,14 +208,12 @@ fn message(item: &Item) -> String {
     )
 }
 
-/// False when the agent gets none: it is gone or archived, waits for the person, or goes on already.
 async fn send(host: &Arc<AgentHost>, item: &Item) -> AgentResult<bool> {
     let agent_id = item.unit.agent_id.clone();
     let Some(agent) = agent_of(host, &agent_id) else { return Ok(false) };
     if waits(host, &agent_id) || host.mailbox().with(|mailbox| mailbox.has_queued_restart_work(&agent_id)) {
         return Ok(false);
     }
-    // A side thread that was closed since: nothing to go on with there.
     if let Some(task_id) = &item.unit.task_id
         && crate::threads::tasks::require_open(host, &agent_id, task_id).is_err()
     {
@@ -244,7 +221,6 @@ async fn send(host: &Arc<AgentHost>, item: &Item) -> AgentResult<bool> {
     }
     let id = format!("{MESSAGE_PREFIX}{}-{agent_id}", item.ended_at);
     let provider = crate::providers::runtime::provider_for_agent(&Value::Object(agent));
-    // A provider that hangs at its start must not stop the sign of life. The drain of the queue starts it too.
     match tokio::time::timeout(Duration::from_secs(30), host.providers().ensure_provider(&provider)).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => tracing::warn!(provider, error = %error.message(), "The provider of an agent did not start."),

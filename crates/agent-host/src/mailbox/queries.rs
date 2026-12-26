@@ -1957,8 +1957,6 @@ impl MailboxStore {
         self.state.deliveries.iter().any(|d| s(d, "recipientAgentId") == agent_id && status(d) == "queued")
     }
 
-    /// A message waits that goes on with work a restart of the app cut off: the "continue" message of
-    /// [`crate::restart_resume`], or a teammate result or routine run that was put back.
     pub fn has_queued_restart_work(&self, agent_id: &str) -> bool {
         self.state.deliveries.iter().any(|d| {
             s(d, "recipientAgentId") == agent_id

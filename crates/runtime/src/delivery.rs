@@ -179,7 +179,6 @@ fn null_value() -> &'static Value {
     &Value::Null
 }
 
-/// The message id of CodeBot's own "continue" message after a crash or freeze starts with this.
 pub const AUTOMATIC_RESTART_PREFIX: &str = "codebot-restart-";
 
 /// `deliveryPromptInput(context, sources)` with the environment pieces in `resolved` (see the module note).

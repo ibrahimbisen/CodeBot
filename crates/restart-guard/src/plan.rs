@@ -1,25 +1,15 @@
-//! Which agents worked, and which of them still wait for the "continue" message.
-//!
-//! - `working.json`: written by the agent host while the app runs.
-//! - `restart.json`: written by the watcher before it ends or starts the app; it keeps the list of that moment.
-//! - `resume.json`: written by the next start after an unclean end. An item goes away when its message is in the
-//!   mailbox, so a second crash during the sending does not lose or double one.
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::{file, read, write};
 
-/// An agent that works now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Unit {
     pub agent_id: String,
-    /// The side thread that worked; `None` for the main chat.
     pub task_id: Option<String>,
-    /// The work was for a group chat.
     pub channel: bool,
-    /// The agent waits for an answer or a permission of the person.
     pub waiting: bool,
 }
 
@@ -35,17 +25,14 @@ pub enum Reason {
     Crashed,
 }
 
-/// What the watcher did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Restart {
     pub reason: Reason,
-    /// The last heartbeat of the app (Unix time, ms).
     pub last_alive_at: u64,
     pub units: Vec<Unit>,
 }
 
-/// One message to send.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
@@ -58,10 +45,7 @@ pub struct Item {
 #[serde(rename_all = "camelCase")]
 pub struct Resume {
     pub items: Vec<Item>,
-    /// Set by the start after an unclean end, until the agent host has added the turns that the database still shows as
-    /// running (work that began after the last write of the list): `(ended_at, started_at)`.
     pub open_end: Option<(u64, u64)>,
-    /// Agents that waited for the person at that end.
     pub waiting: Vec<String>,
 }
 
@@ -86,8 +70,6 @@ pub fn save_resume(data: &Path, resume: &Resume) -> std::io::Result<()> {
 }
 
 impl Resume {
-    /// Adds a unit of the end `(ended_at, started_at)`: one item for each agent. A newer end replaces an older item; in
-    /// one end, the main chat wins over a side thread, and both over work for a group chat. An agent that waits for the person gets none.
     pub fn add(&mut self, unit: Unit, (ended_at, started_at): (u64, u64)) {
         if unit.waiting && !self.waiting.contains(&unit.agent_id) {
             self.waiting.push(unit.agent_id.clone());
@@ -111,18 +93,12 @@ fn rank(unit: &Unit) -> (bool, bool) {
     (unit.channel, unit.task_id.is_some())
 }
 
-/// What the start of the app found about the end of the last run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
-    /// The watcher restarted the app.
     pub restarted: Option<Reason>,
-    /// The number of agents that go on.
     pub agents: usize,
 }
 
-/// Called once at the start of the app, before the agent host runs. `unclean`: the run marker says that the last run
-/// stopped while it ran (the time of its last sign of life). The record of the watcher counts too: a frozen app that the
-/// watcher ended softly can have quit cleanly.
 pub fn at_start(data: &Path, unclean: Option<u64>, now: u64) -> Found {
     let record = restart_record(data);
     let working = working(data);
@@ -131,7 +107,6 @@ pub fn at_start(data: &Path, unclean: Option<u64>, now: u64) -> Found {
     if crate::enabled(data) {
         if let Some(ended_at) = ended_at {
             let mut resume = resume(data);
-            // Waiting agents belong to one end.
             resume.waiting.clear();
             let end = (ended_at, now);
             let units = record.into_iter().flat_map(|record| record.units).chain(working.units);
@@ -183,14 +158,12 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         save_working(data.path(), &Working { units: vec![unit("a", None), unit("b", None)] }).unwrap();
         at_start(data.path(), Some(100), 110);
-        // "a" was told and works again; "b" was not sent; then the app crashes again.
         let mut pending = resume(data.path());
         pending.items.retain(|item| item.unit.agent_id == "b");
         save_resume(data.path(), &pending).unwrap();
         save_working(data.path(), &Working { units: vec![unit("a", None)] }).unwrap();
         assert_eq!(at_start(data.path(), Some(200), 210).agents, 2);
         assert_eq!(agents(data.path()), [("b".into(), 100), ("a".into(), 200)]);
-        // A clean quit keeps what was not sent.
         at_start(data.path(), None, 300);
         assert_eq!(agents(data.path()).len(), 2);
     }

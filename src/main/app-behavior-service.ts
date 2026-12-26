@@ -97,7 +97,6 @@ export class AppBehaviorService {
       keepAwakeOnBattery: this.#offersKeepAwake ? this.#keepAwakeOnBattery : null,
       keepAwakeLidClosed: null,
       quitGuard: this.#offersQuitGuard ? this.#quitGuard : null,
-      // The restart after a crash or freeze is in the Tauri shell only.
       restartAfterCrash: null,
     };
     return preference;

@@ -1,10 +1,10 @@
 //! The app behaviour settings: port of `src/main/app-behavior-service.ts` (launch at login, keep running in the
-//! background, keep the computer awake, the quit guard, restart after a crash or freeze) and `parseAppBehaviorPreferenceChange`
+//! background, keep the computer awake, the quit guard) and `parseAppBehaviorPreferenceChange`
 //! (`src/main/ipc/app-inputs.ts`). Channels `app:get-behavior-preference` and `app:set-behavior-preference`.
 //!
 //! The file is the Electron app's own (`codebot-app-behavior-preference-v1.json`). On macOS "keep running in the
 //! background" is the menu bar switch: it is on by default and stored as `menuBar`. The keep-awake switches do not
-//! exist on Linux, the quit guard and the restart only on macOS; a switch that does not exist reads `null` and a change to it is
+//! exist on Linux, the quit guard only on macOS; a switch that does not exist reads `null` and a change to it is
 //! ignored.
 use serde_json::{Value, json};
 use std::path::PathBuf;

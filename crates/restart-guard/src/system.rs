@@ -1,4 +1,3 @@
-//! The real computer, and the watcher process itself.
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -54,11 +53,9 @@ impl World for Computer {
             Signal::Continue => libc::SIGCONT,
             Signal::Kill => libc::SIGKILL,
         };
-        // Never 0, 1 or a negative number: those mean a group or every process.
         if let Ok(pid) = i32::try_from(pid)
             && pid > 1
         {
-            // SAFETY: a signal to one process.
             unsafe { libc::kill(pid, signal) };
         }
     }
@@ -90,8 +87,6 @@ impl World for Computer {
     }
 }
 
-/// The command that starts the app. A macOS app bundle goes through LaunchServices, as a start by hand
-/// (`features/lifecycle.rs` `launch_line`); else the program itself.
 pub fn launch_line(macos: bool, program: &Path, user_data: Option<&std::ffi::OsStr>) -> Vec<std::ffi::OsString> {
     use std::ffi::OsString;
     let contents = program.parent().filter(|folder| folder.ends_with("Contents/MacOS"));
@@ -122,9 +117,6 @@ fn times(text: &str) -> Option<Config> {
     })
 }
 
-/// The watcher process: when the program was started with [`WATCHER_FLAG`], it watches until its end and answers true.
-/// Call it before anything else of the app starts. `test_times`: short times of a test, `tick,frozen,crash,soft` in
-/// seconds.
 #[allow(unsafe_code)]
 pub fn run_if_requested(test_times: Option<&str>) -> bool {
     let mut arguments = std::env::args_os().skip(1);
@@ -132,9 +124,7 @@ pub fn run_if_requested(test_times: Option<&str>) -> bool {
         return false;
     }
     let (Some(data), Ok(program)) = (arguments.next().map(PathBuf::from), std::env::current_exe()) else { return true };
-    // A handle of the app (a port, a file) that stays open here would block the next start.
     for handle in 3..4096 {
-        // SAFETY: nothing of this process has opened a handle yet.
         unsafe { libc::close(handle) };
     }
     let Some(_lock) = crate::app::watcher_lock(&data) else { return true };

@@ -1,4 +1,3 @@
-//! The watcher against a computer of the test: its clock, its processes and its signals.
 use std::path::Path;
 use std::time::Duration;
 
@@ -11,9 +10,7 @@ const APP: u32 = 100;
 #[derive(Clone, Copy, PartialEq)]
 enum State {
     Works,
-    /// Runs, but gives no heartbeat and does not act on a soft signal.
     Frozen,
-    /// Stopped by a signal (SIGSTOP): a soft signal waits until it goes on.
     Stopped,
 }
 
@@ -28,9 +25,7 @@ struct Fake {
     beat: u64,
     signals: Vec<(u32, Signal)>,
     launches: Vec<Duration>,
-    /// What happens at a time (seconds of the wall clock).
     events: Vec<(u64, Event)>,
-    /// A launched app registers and works; else it dies before it shows itself.
     launch_works: bool,
     next_pid: u32,
     after_unclean: bool,
@@ -117,7 +112,6 @@ impl World for Fake {
             self.beat += 1;
             self.heartbeat(pid);
         }
-        // A test that does not end by itself.
         now < 100_000
     }
     fn own_pid(&self) -> u32 {
@@ -134,7 +128,6 @@ impl World for Fake {
             Signal::Terminate if !app || self.state == State::Works => self.end(pid),
             Signal::Terminate => {}
             Signal::Continue => {
-                // A stopped app goes on and then acts on the waiting soft signal: it quits cleanly.
                 if app && self.state == State::Stopped {
                     marker(&self.data, "clean", false);
                     save_working(&self.data, &Working::default()).unwrap();
@@ -172,7 +165,6 @@ fn unit() -> Unit {
     Unit { agent_id: "a".into(), task_id: None, channel: false, waiting: false }
 }
 
-/// Runs until the event that quits the app at `until` seconds (or an earlier end of the watcher).
 fn run(fake: &mut Fake, until: u64) -> End {
     fake.at(until, |fake| {
         marker(&fake.data, "clean", false);
@@ -195,7 +187,6 @@ fn a_working_app_is_never_restarted() {
 fn a_frozen_app_is_ended_and_restarted_after_thirty_minutes_with_its_children_only() {
     let data = tempfile::tempdir().unwrap();
     let mut fake = Fake::new(data.path());
-    // Child, grandchild and a foreign process with the same program.
     fake.processes.extend([process(200, APP), process(201, 200), process(300, 1), process(301, 300)]);
     save_working(data.path(), &Working { units: vec![unit()] }).unwrap();
     fake.at(100, |fake| fake.state = State::Frozen);
@@ -238,7 +229,6 @@ fn a_crashed_app_starts_again_after_a_minute_and_its_orphans_end() {
     assert_eq!(restart_record(data.path()).unwrap().reason, Reason::Crashed);
 }
 
-/// The person force quits the frozen app and starts it again. The app lock names the new process.
 fn start_by_the_person(fake: &mut Fake, pid: u32) {
     fake.end(APP);
     fake.processes.push(process(pid, 1));
@@ -294,7 +284,6 @@ fn a_quit_an_update_and_a_shut_down_are_not_restarted() {
         assert_eq!(watch(&dir, config(), &mut fake), End::CleanQuit, "{state}");
         assert!(fake.launches.is_empty(), "{state}");
     }
-    // A quit that hangs is the choice of the person, too.
     let data = tempfile::tempdir().unwrap();
     let mut fake = Fake::new(data.path());
     fake.at(100, |fake| {
@@ -307,7 +296,6 @@ fn a_quit_an_update_and_a_shut_down_are_not_restarted() {
 
 #[test]
 fn sleep_is_not_a_freeze() {
-    // A clock that stops in sleep, and a clock that does not.
     for clock_moves in [false, true] {
         let data = tempfile::tempdir().unwrap();
         let mut fake = Fake::new(data.path());
@@ -318,7 +306,6 @@ fn sleep_is_not_a_freeze() {
                 fake.awake += Duration::from_secs(8 * 3600);
             }
         });
-        // 25 minutes after the wake: still in the grace time.
         fake.at(1800 + 8 * 3600 + 25 * 60, |fake| {
             assert!(fake.launches.is_empty(), "no restart before 30 awake minutes after the wake: {:?} {}", fake.launches, fake.elapsed());
         });
@@ -343,7 +330,6 @@ fn three_restarts_in_two_hours_then_it_stops() {
 fn a_new_start_by_the_person_is_followed_and_the_switch_off_ends_the_watcher() {
     let data = tempfile::tempdir().unwrap();
     let mut fake = Fake::new(data.path());
-    // The app is gone; the person starts it again within the minute: its lock names it before it registers.
     fake.at(100, |fake| fake.end(APP));
     fake.at(130, |fake| {
         fake.processes.push(process(500, 1));

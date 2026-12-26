@@ -1,13 +1,3 @@
-/**
- * "Restart after a crash or freeze" with a hidden test app on its own data folder: the app is stopped with SIGSTOP, the
- * watcher ends it and starts it again, and the agent that worked gets one message. Then a crash (SIGKILL) and a normal
- * quit. macOS. The times are short (`CODEBOT_SHELL_TEST_RESTART`).
- *
- *   cargo build -p codebot-tauri-shell && bun x vite build --config crates/tauri-shell/web/vite.config.ts
- *   CODEBOT_E2E_SHELL_BIN=<the built program> bun scripts/restart-after-freeze-e2e.ts
- *
- * It signals only processes that run the program under test with this test's data folder.
- */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,7 +38,6 @@ const processes = (): Row[] =>
     });
 const alive = (pid: number) => processes().some((row) => row.pid === pid && !row.state.startsWith("Z"));
 const watchers = () => processes().filter((row) => row.command.includes(`--codebot-restart-watcher ${userData}`));
-/** The app processes of this test: the program under test that the data folder's lock or heartbeat knows. */
 const copies = () =>
   processes().filter((row) => row.command === SHELL && !row.state.startsWith("Z") && ofThisTest(row.pid));
 const ofThisTest = (pid: number) => spawnSync("lsof", ["-p", `${pid}`], { encoding: "utf8" }).stdout.includes(userData);
@@ -66,7 +55,6 @@ const childrenOf = (pid: number): Row[] => {
     }
   return found;
 };
-/** Signals the app of this test only: the program under test, registered in this test's data folder. */
 function signalApp(signal: NodeJS.Signals): number {
   const pid = heartbeat()?.pid ?? 0;
   const row = processes().find((one) => one.pid === pid);
@@ -81,13 +69,11 @@ const newApp = (old: number, label: string) =>
     (value) => value !== null && value.pid !== old && value.beat > 0,
     150_000,
   );
-/** The turns that the fake Claude got with the automatic message, by its last words. */
 const sent = () =>
   text(join(root, "claude.jsonl"))
     .split("\n")
     .filter((line) => line.startsWith('{"turn":') && line.includes("start them again if you still need them")).length;
 
-/** A process that is not the app's: it must live through every restart. */
 const foreign = spawn("/bin/sleep", ["900"], { stdio: "ignore" });
 let steps: { stop(): unknown } | undefined;
 
@@ -163,7 +149,6 @@ try {
   );
   check("the app starts its watcher again", true);
 
-  /** A new long turn of the agent; answers the processes of the app then. */
   const work = async () => {
     const pid = heartbeat()?.pid ?? 0;
     const listed = async () => text(join(guard, "working.json")).includes(agentId);
@@ -257,7 +242,6 @@ try {
   check("a normal quit is not followed by a start", heartbeat()?.pid === last && copies().length === 0);
   say(text(join(guard, "watcher.log")));
 } finally {
-  // Only what runs with this test's data folder.
   for (const row of watchers()) process.kill(row.pid, "SIGKILL");
   const pid = heartbeat()?.pid ?? 0;
   const left = processes().find((row) => row.pid === pid && row.command.startsWith(SHELL));

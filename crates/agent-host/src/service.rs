@@ -1023,7 +1023,6 @@ impl AgentService for AgentHost {
     }
 
     async fn restart_tick(&self) -> bool {
-        // The reading of the memory hold of Claude (`memory_hold.rs`). A slow one counts as none.
         let read = codebot_claude::agent::system_free_memory_percent();
         let free = tokio::time::timeout(std::time::Duration::from_secs(8), read).await.ok().flatten();
         on_agent_thread(self, move |host| async move {
