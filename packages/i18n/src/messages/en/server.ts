@@ -709,6 +709,23 @@ export const messages = defineMessages("server", {
   "server.desktop.lockedWaiting": "Approve the change in the system dialog on this computer.",
   "server.desktop.lockedLoadFailed": "Could not read the locked-screen access setting.",
   "server.desktop.lockedSaveFailed": "Could not change the locked-screen access setting.",
+  "server.desktop.beforeSignInLabel": "Allow access before sign-in",
+  "server.desktop.beforeSignInDescription":
+    "Off by default. When on, the owner of this server can also see and control the login window of this Mac, after a restart and after a sign-out. Admins, members and guests cannot. CodeBot installs a helper that runs with administrator rights at the login window only. macOS asks for an administrator password. The helper keeps the key of this computer in a file that only an administrator can read, and no account password. Off removes the helper and the file. The Mac must be awake.",
+  "server.desktop.beforeSignInFileVault":
+    "FileVault is on. After a restart, this Mac cannot be reached until somebody unlocks its disk. A Mac with Apple silicon and macOS 26 or later can be unlocked with SSH from another computer on your network, if Remote Login is on.",
+  "server.desktop.beforeSignInUpdate": "Set this up again so that it matches this app and this computer.",
+  "server.desktop.beforeSignInScreenRecording": "Screen Recording for CodeBot Login Window",
+  "server.desktop.beforeSignInAccessibility": "Accessibility for CodeBot Login Window",
+  "server.desktop.beforeSignInAllowed": "Allowed",
+  "server.desktop.beforeSignInNotAllowed": "Not allowed",
+  "server.desktop.beforeSignInUnknown": "Not known",
+  "server.desktop.beforeSignInPermissionHelp":
+    "Turn on CodeBot Login Window in System Settings, Privacy & Security, under Screen & System Audio Recording and under Accessibility. Then check again.",
+  "server.desktop.beforeSignInAsk": "Ask macOS",
+  "server.desktop.beforeSignInCheck": "Check again",
+  "server.desktop.beforeSignInLoadFailed": "Could not read the access before sign-in.",
+  "server.desktop.beforeSignInSaveFailed": "Could not change the access before sign-in.",
   "server.settings.providersTitle": "Providers",
   "server.settings.providersDescription": "Manage the AI providers of the computer that runs this server.",
   "server.settings.providersSwitchNote": "Switch to {name} to manage its AI providers.",

@@ -1515,6 +1515,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "codebot-login-window"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "minisign-verify",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
+name = "codebot-login-window-helper"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "codebot-host",
+ "codebot-login-window",
+ "codebot-preboot-host",
+ "codebot-team-webrtc-native",
+ "dispatch2",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "png",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "codebot-mcp"
 version = "0.1.0"
 dependencies = [
@@ -1855,10 +1890,12 @@ dependencies = [
  "codebot-host-admin",
  "codebot-local-server",
  "codebot-lock-screen",
+ "codebot-login-window",
  "codebot-messaging",
  "codebot-migrate",
  "codebot-os",
  "codebot-page-preview-windows",
+ "codebot-preboot-host",
  "codebot-provider-admin",
  "codebot-remote",
  "codebot-runtime",

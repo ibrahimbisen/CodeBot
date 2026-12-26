@@ -2,8 +2,10 @@ import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
 import {
   type HostStatus,
   LOCAL_SERVER_ID,
+  LOGIN_WINDOW_ACCESS_ACTIONS,
   type RemoveTeamMemberInput,
   type ServerSummary,
+  type SetLoginWindowAccessInput,
 } from "@codebot/contracts/ipc";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
 import { OWNER_TRANSFER_CAPABILITY } from "@codebot/contracts/team-protocol/owner-transfer-v1";
@@ -59,6 +61,20 @@ interface TeamIpcDependencies {
   remoteServers: RemoteServerManager;
   takePendingInvite: () => string | null;
 }
+
+function parseSetLoginWindowAccess(value: unknown): SetLoginWindowAccessInput {
+  const given = typeof value === "object" && value !== null && "action" in value ? value.action : null;
+  const action = LOGIN_WINDOW_ACCESS_ACTIONS.find((known) => known === given);
+  if (!action) throw new Error("Invalid change of the access before sign-in.");
+  return { action };
+}
+
+const unsupportedLoginWindowAccess = async () => ({
+  state: "unsupported" as const,
+  screenRecording: null,
+  accessibility: null,
+  fileVault: false,
+});
 
 export function teamIpcHandlers({
   host,
@@ -239,6 +255,8 @@ export function teamIpcHandlers({
       setLockedScreenAccess: payloadHandler(parseSetLockedScreenAccess, (input) =>
         runCauseEffect(host.setLockedScreenAccess(input)),
       ),
+      getLoginWindowAccess: handler(unsupportedLoginWindowAccess),
+      setLoginWindowAccess: payloadHandler(parseSetLoginWindowAccess, unsupportedLoginWindowAccess),
       listInvites: handler(() => runCauseEffect(host.listInvites())),
       revokeInvite: payloadHandler(stringPayload("inviteId"), (inviteId) =>
         runCauseEffect(host.revokeInvite(inviteId)),

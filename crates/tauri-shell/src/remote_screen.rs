@@ -14,6 +14,9 @@
 //! - `askOnHost`: a dialog asks the person at this Mac to allow the session.
 #![allow(unsafe_code)]
 
+mod hands;
+mod input;
+mod jpeg;
 mod keyboard;
 mod lock;
 mod pointer;
@@ -28,13 +31,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use codebot_host::ports::BoxFuture;
-use codebot_host::remote_screen::play::{Button, Buttons, Carry, Pinch, Track};
 use codebot_host::remote_screen::{
     CapturedFrame, FRAME_RATE, FrameSink, InputAbilities, PointerState, ScreenPort, StreamGuard, VideoOptions, VideoSink, VideoStream,
 };
 use codebot_host::texts::text_with;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
+
+use jpeg::jpeg_size;
 
 use crate::screen_capture::{Display, mac};
 
@@ -104,13 +108,9 @@ impl MacScreen {
             lock_watch: Mutex::default(),
             lock_failure: Mutex::default(),
             asked: AtomicBool::new(false),
-            buttons: Mutex::default(),
-            track: Mutex::default(),
-            wheel: Mutex::default(),
-            pinch: Mutex::default(),
+            hands: hands::Hands::default(),
             shapes: pointer::Shapes::default(),
             known_displays: Mutex::default(),
-            keys: Mutex::default(),
             layout: Mutex::default(),
         }
     }
@@ -128,14 +128,9 @@ struct MacScreen {
     lock_failure: Mutex<Option<lock::NoPicture>>,
     /// The permission questions were shown in this run.
     asked: AtomicBool,
-    buttons: Mutex<Buttons>,
-    track: Mutex<Track>,
-    wheel: Mutex<Carry>,
-    pinch: Mutex<Pinch>,
+    hands: hands::Hands,
     shapes: pointer::Shapes,
     known_displays: Mutex<Option<(Instant, Arc<Vec<Display>>)>>,
-    /// The Mac key and flags of each viewer key that is down (`code`), for its release.
-    keys: Mutex<HashMap<String, (u16, u64)>>,
     /// The characters of this Mac's keyboard layout and when they were read.
     layout: Mutex<Option<(Instant, Arc<HashMap<char, keyboard::LayoutKey>>)>>,
 }
@@ -167,51 +162,6 @@ impl MacScreen {
         keys
     }
 
-    /// A key of the viewer: a character as this Mac's layout types it, a shortcut by its letter, other keys by place.
-    async fn key(&self, down: bool, key: &str, code: &str, modifiers: u64) {
-        let flags = input::flags(modifiers);
-        if !down && let Some((keycode, held)) = self.keys.lock().unwrap_or_else(PoisonError::into_inner).remove(code) {
-            input::key(keycode, false, held);
-            return;
-        }
-        let mut chars = key.chars();
-        let single = match (chars.next(), chars.next()) {
-            (Some(character), None) if !character.is_control() => Some(character),
-            _ => None,
-        };
-        let command = modifiers & 6 != 0;
-        let alt_graph = modifiers & 3 == 3;
-        let press = |keycode: u16, flags: u64| {
-            if down {
-                self.keys.lock().unwrap_or_else(PoisonError::into_inner).insert(code.to_string(), (keycode, flags));
-            }
-            input::key(keycode, down, flags);
-        };
-        match single {
-            Some(' ') => press(49, flags),
-            Some(character) if !command || alt_graph => {
-                let found = self.layout().await.get(&character).copied();
-                match found {
-                    Some(place) => press(place.code, if place.shift { input::flags(8) } else { 0 }),
-                    None if down => input::type_text(key),
-                    None => {}
-                }
-            }
-            Some(character) => {
-                let lower = character.to_lowercase().next().unwrap_or(character);
-                let found = self.layout().await.get(&lower).map(|place| place.code);
-                if let Some(keycode) = found.or_else(|| input::key_code(code)).or_else(|| input::key_code_of_key(key)) {
-                    press(keycode, flags);
-                }
-            }
-            None => {
-                if let Some(keycode) = input::key_code(code).or_else(|| input::key_code_of_key(key)) {
-                    press(keycode, flags);
-                }
-            }
-        }
-    }
-
     /// A text of the lock screen with the name of this computer.
     fn lock_text(&self, key: &str) -> String {
         text_with(key, &[("name", host_name().as_str().into())])
@@ -238,7 +188,8 @@ impl MacScreen {
         let flags = input::flags(modifiers);
         match value.get("type").and_then(Value::as_str) {
             Some("pointer") => {
-                self.pointer_input(display, desk_of(&displays), &value, flags);
+                let bounds = (display.bounds.x, display.bounds.y, display.bounds.width, display.bounds.height);
+                self.hands.pointer(bounds, desk_of(&displays), &value, flags);
                 Ok(())
             }
             Some("key") => {
@@ -249,7 +200,8 @@ impl MacScreen {
                 if matches!(key, "Shift" | "Control" | "Alt" | "Meta" | "AltGraph" | "OS") {
                     return Ok(());
                 }
-                self.key(down, key, code, modifiers).await;
+                let layout = self.layout().await;
+                self.hands.key(down, key, code, modifiers, &layout);
                 Ok(())
             }
             Some("text") => {
@@ -288,59 +240,6 @@ impl MacScreen {
             .ok_or_else(|| "That display is not connected now.".to_string())
     }
 
-    fn pointer_input(&self, display: &Display, desk: (f64, f64, f64, f64), value: &Value, flags: u64) {
-        let number = |name: &str| value.get(name).and_then(Value::as_f64).unwrap_or(0.0);
-        let action = value.get("action").and_then(Value::as_str).unwrap_or_default();
-        let mut buttons = self.buttons.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut track = self.track.lock().unwrap_or_else(PoisonError::into_inner);
-        let glide = |held: Option<Button>, x: f64, y: f64, delta: (i32, i32)| match held {
-            Some(held) => input::mouse(input::Mouse::Drag, held, x, y, 1, flags, delta),
-            None => input::mouse(input::Mouse::Move, Button::Left, x, y, 1, flags, delta),
-        };
-        if action == "moveBy" {
-            let ((x, y), delta) = track.move_by(number("deltaX"), number("deltaY"), desk);
-            glide(buttons.drag(), x, y, delta);
-            return;
-        }
-        let bounds = display.bounds;
-        let x = bounds.x + number("x").clamp(0.0, 1.0) * (bounds.width - 1.0).max(0.0);
-        let y = bounds.y + number("y").clamp(0.0, 1.0) * (bounds.height - 1.0).max(0.0);
-        let button = value.get("button").and_then(Value::as_str).and_then(Button::of).unwrap_or(Button::Left);
-        let clicks = value.get("clickCount").and_then(Value::as_i64).unwrap_or(1);
-        let delta = track.move_to(x, y);
-        match action {
-            "down" => {
-                buttons.press(button);
-                input::mouse(input::Mouse::Down, button, x, y, clicks, flags, (0, 0));
-            }
-            "up" => {
-                buttons.release(button);
-                input::mouse(input::Mouse::Up, button, x, y, clicks, flags, (0, 0));
-            }
-            "move" => glide(buttons.drag(), x, y, delta),
-            "wheel" => {
-                glide(buttons.drag(), x, y, delta);
-                let steps = (number("stepX") as i32, number("stepY") as i32);
-                if steps != (0, 0) {
-                    self.wheel.lock().unwrap_or_else(PoisonError::into_inner).clear();
-                    input::scroll(input::LINES, steps.0, steps.1, flags);
-                } else {
-                    let (pixels_x, pixels_y) = self.wheel.lock().unwrap_or_else(PoisonError::into_inner).take(number("deltaX"), number("deltaY"));
-                    if (pixels_x, pixels_y) != (0, 0) {
-                        input::scroll(input::PIXELS, pixels_x, pixels_y, flags);
-                    }
-                }
-            }
-            "pinch" => {
-                let phase = value.get("phase").and_then(Value::as_str).unwrap_or_default();
-                let scale = value.get("scale").and_then(Value::as_f64).unwrap_or(1.0);
-                for step in self.pinch.lock().unwrap_or_else(PoisonError::into_inner).step(phase, scale) {
-                    input::magnify(step, x, y);
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 fn desk_of(displays: &[Display]) -> (f64, f64, f64, f64) {
@@ -615,19 +514,7 @@ impl ScreenPort for MacScreen {
     }
 
     fn release_input(&self) {
-        let (x, y) = self.track.lock().unwrap_or_else(PoisonError::into_inner).at().unwrap_or((0.0, 0.0));
-        if let Some(end) = self.pinch.lock().unwrap_or_else(PoisonError::into_inner).end() {
-            input::magnify(end, x, y);
-        }
-        self.wheel.lock().unwrap_or_else(PoisonError::into_inner).clear();
-        let buttons = self.buttons.lock().unwrap_or_else(PoisonError::into_inner).release_all();
-        for button in buttons {
-            input::mouse(input::Mouse::Up, button, x, y, 1, 0, (0, 0));
-        }
-        let keys: Vec<(u16, u64)> = self.keys.lock().unwrap_or_else(PoisonError::into_inner).drain().map(|(_, held)| held).collect();
-        for (keycode, flags) in keys {
-            input::key(keycode, false, flags);
-        }
+        self.hands.release();
     }
 
     fn input_abilities(&self) -> InputAbilities {
@@ -734,33 +621,6 @@ fn run(command: &mut std::process::Command) -> Result<(), String> {
     }
 }
 
-/// The width and the height of a JPEG (its start of frame segment).
-pub(super) fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.get(..2)? != [0xFF, 0xD8] {
-        return None;
-    }
-    let mut at = 2;
-    while at + 4 <= bytes.len() {
-        if bytes[at] != 0xFF {
-            return None;
-        }
-        let marker = bytes[at + 1];
-        if marker == 0xFF {
-            at += 1;
-            continue;
-        }
-        let length = usize::from(u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]));
-        if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
-            let segment = bytes.get(at + 4..at + 9)?;
-            let height = u32::from(u16::from_be_bytes([segment[1], segment[2]]));
-            let width = u32::from(u16::from_be_bytes([segment[3], segment[4]]));
-            return (width > 0 && height > 0).then_some((width, height));
-        }
-        at += 2 + length;
-    }
-    None
-}
-
 /// The state of the login session. A Windows build needs its own `screen_locked` (the session is locked or
 /// disconnected); the host only calls [`ScreenPort::screen_locked`].
 mod session {
@@ -795,282 +655,6 @@ mod session {
             CFRelease(dictionary);
             locked
         }
-    }
-}
-
-/// The CoreGraphics input events and the Accessibility check.
-mod input {
-    use std::ffi::c_void;
-
-    use codebot_host::remote_screen::play::{Button, Magnify};
-    use objc2_foundation::{NSDictionary, NSNumber, NSString};
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct CgPoint {
-        x: f64,
-        y: f64,
-    }
-
-    pub const PIXELS: u32 = 0;
-    pub const LINES: u32 = 1;
-    const DELTA_X: u32 = 4;
-    const DELTA_Y: u32 = 5;
-    const GESTURE_EVENT: u32 = 29;
-    const GESTURE_KIND: u32 = 110;
-    const GESTURE_MAGNIFY: i64 = 8;
-    const GESTURE_AMOUNT: u32 = 113;
-    const GESTURE_PHASE: u32 = 132;
-
-    /// `kCGHIDEventTap`.
-    const HID_TAP: u32 = 0;
-    /// `kCGMouseEventClickState`.
-    const CLICK_STATE: u32 = 1;
-
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGEventCreateMouseEvent(source: *const c_void, kind: u32, position: CgPoint, button: u32) -> *mut c_void;
-        fn CGEventCreateKeyboardEvent(source: *const c_void, keycode: u16, down: bool) -> *mut c_void;
-        fn CGEventCreateScrollWheelEvent2(
-            source: *const c_void,
-            units: u32,
-            count: u32,
-            wheel1: i32,
-            wheel2: i32,
-            wheel3: i32,
-        ) -> *mut c_void;
-        fn CGEventKeyboardSetUnicodeString(event: *mut c_void, length: usize, text: *const u16);
-        fn CGEventSetFlags(event: *mut c_void, flags: u64);
-        fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
-        fn CGEventSetDoubleValueField(event: *mut c_void, field: u32, value: f64);
-        fn CGEventCreate(source: *const c_void) -> *mut c_void;
-        fn CGEventSetType(event: *mut c_void, kind: u32);
-        fn CGEventSetLocation(event: *mut c_void, position: CgPoint);
-        fn CGEventPost(tap: u32, event: *mut c_void);
-    }
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        fn CFRelease(object: *const c_void);
-    }
-
-    #[link(name = "ApplicationServices", kind = "framework")]
-    unsafe extern "C" {
-        fn AXIsProcessTrusted() -> bool;
-        fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
-    }
-
-    /// The app may send input (Accessibility).
-    pub fn trusted() -> bool {
-        // SAFETY: a plain call without arguments.
-        unsafe { AXIsProcessTrusted() }
-    }
-
-    /// Shows the system question for Accessibility (`kAXTrustedCheckOptionPrompt`).
-    pub fn ask_trust() {
-        let key = NSString::from_str("AXTrustedCheckOptionPrompt");
-        let yes = NSNumber::new_bool(true);
-        let options = NSDictionary::from_slices(&[&*key], &[&*yes]);
-        // SAFETY: the dictionary lives for the call (`NSDictionary` is toll-free bridged to `CFDictionary`).
-        let _ = unsafe { AXIsProcessTrustedWithOptions((&*options as *const NSDictionary<NSString, NSNumber>).cast()) };
-    }
-
-    /// The event flags of the viewer's modifiers (Alt 1, Control 2, Meta 4, Shift 8).
-    pub fn flags(modifiers: u64) -> u64 {
-        let mut flags = 0;
-        if modifiers & 1 != 0 {
-            flags |= 0x0008_0000;
-        }
-        if modifiers & 2 != 0 {
-            flags |= 0x0004_0000;
-        }
-        if modifiers & 4 != 0 {
-            flags |= 0x0010_0000;
-        }
-        if modifiers & 8 != 0 {
-            flags |= 0x0002_0000;
-        }
-        flags
-    }
-
-    /// Posts an event and releases it.
-    fn post(event: *mut c_void, flags: Option<u64>) {
-        if event.is_null() {
-            return;
-        }
-        // SAFETY: `event` is a new event of a CoreGraphics create call; it is released once after the post.
-        unsafe {
-            if let Some(flags) = flags {
-                CGEventSetFlags(event, flags);
-            }
-            CGEventPost(HID_TAP, event);
-            CFRelease(event);
-        }
-    }
-
-    pub enum Mouse {
-        Move,
-        Down,
-        Up,
-        Drag,
-    }
-
-    pub fn mouse_kind(action: &Mouse, button: Button) -> u32 {
-        match (action, button) {
-            (Mouse::Move, _) => 5,
-            (Mouse::Down, Button::Left) => 1,
-            (Mouse::Up, Button::Left) => 2,
-            (Mouse::Drag, Button::Left) => 6,
-            (Mouse::Down, Button::Right) => 3,
-            (Mouse::Up, Button::Right) => 4,
-            (Mouse::Drag, Button::Right) => 7,
-            (Mouse::Down, _) => 25,
-            (Mouse::Up, _) => 26,
-            (Mouse::Drag, _) => 27,
-        }
-    }
-
-    pub fn mouse(action: Mouse, button: Button, x: f64, y: f64, clicks: i64, flags: u64, delta: (i32, i32)) {
-        let kind = mouse_kind(&action, button);
-        // SAFETY: a CoreGraphics create call without a source; `post` releases the event.
-        let event = unsafe { CGEventCreateMouseEvent(std::ptr::null(), kind, CgPoint { x, y }, button.number()) };
-        if !event.is_null() && matches!(kind, 1 | 2 | 3 | 4 | 25 | 26) {
-            // SAFETY: `event` is the new mouse event.
-            unsafe { CGEventSetIntegerValueField(event, CLICK_STATE, clicks.clamp(1, 3)) };
-        }
-        if !event.is_null() && delta != (0, 0) {
-            // SAFETY: `event` is the new mouse event.
-            unsafe {
-                CGEventSetIntegerValueField(event, DELTA_X, i64::from(delta.0));
-                CGEventSetIntegerValueField(event, DELTA_Y, i64::from(delta.1));
-            }
-        }
-        post(event, Some(flags));
-    }
-
-    pub fn scroll(units: u32, delta_x: i32, delta_y: i32, flags: u64) {
-        let wheel = |delta: i32| (-delta).clamp(-10_000, 10_000);
-        // SAFETY: a CoreGraphics create call (two wheels); `post` releases the event.
-        let event = unsafe { CGEventCreateScrollWheelEvent2(std::ptr::null(), units, 2, wheel(delta_y), wheel(delta_x), 0) };
-        post(event, Some(flags));
-    }
-
-    pub fn magnify(step: Magnify, x: f64, y: f64) {
-        let (phase, amount) = match step {
-            Magnify::Begin => (1, 0.0),
-            Magnify::Change(amount) => (2, amount),
-            Magnify::End => (4, 0.0),
-        };
-        // SAFETY: a new event without a source gets the fields of a magnify gesture; `post` releases it.
-        let event = unsafe { CGEventCreate(std::ptr::null()) };
-        if event.is_null() {
-            return;
-        }
-        // SAFETY: `event` is the new event.
-        unsafe {
-            CGEventSetType(event, GESTURE_EVENT);
-            CGEventSetLocation(event, CgPoint { x, y });
-            CGEventSetIntegerValueField(event, GESTURE_KIND, GESTURE_MAGNIFY);
-            CGEventSetIntegerValueField(event, GESTURE_PHASE, phase);
-            CGEventSetDoubleValueField(event, GESTURE_AMOUNT, amount);
-        }
-        post(event, None);
-    }
-
-    pub fn key(keycode: u16, down: bool, flags: u64) {
-        // SAFETY: a CoreGraphics create call; `post` releases the event.
-        let event = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), keycode, down) };
-        post(event, Some(flags));
-    }
-
-    /// Types the text as Unicode key events (a few characters an event).
-    pub fn type_text(text: &str) {
-        let units: Vec<u16> = text.encode_utf16().collect();
-        for chunk in units.chunks(16) {
-            for down in [true, false] {
-                // SAFETY: a CoreGraphics create call; the text is set from a live slice; `post` releases the event.
-                let event = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), 0, down) };
-                if event.is_null() {
-                    continue;
-                }
-                // SAFETY: `event` is the new keyboard event and `chunk` holds `chunk.len()` UTF-16 units.
-                unsafe { CGEventKeyboardSetUnicodeString(event, chunk.len(), chunk.as_ptr()) };
-                post(event, Some(0));
-            }
-        }
-    }
-
-    /// The Mac key code of a `KeyboardEvent.code` (US layout positions).
-    pub fn key_code(code: &str) -> Option<u16> {
-        if let Some(letter) = code.strip_prefix("Key").filter(|rest| rest.len() == 1) {
-            const LETTERS: [u16; 26] =
-                [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6];
-            let index = letter.as_bytes()[0].checked_sub(b'A')?;
-            return LETTERS.get(usize::from(index)).copied();
-        }
-        if let Some(digit) = code.strip_prefix("Digit").filter(|rest| rest.len() == 1) {
-            const DIGITS: [u16; 10] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25];
-            let index = digit.as_bytes()[0].checked_sub(b'0')?;
-            return DIGITS.get(usize::from(index)).copied();
-        }
-        Some(match code {
-            "Enter" => 36,
-            "NumpadEnter" => 76,
-            "Tab" => 48,
-            "Space" => 49,
-            "Backspace" => 51,
-            "Escape" => 53,
-            "Delete" => 117,
-            "Minus" => 27,
-            "Equal" => 24,
-            "BracketLeft" => 33,
-            "BracketRight" => 30,
-            "Backslash" => 42,
-            "Semicolon" => 41,
-            "Quote" => 39,
-            "Backquote" => 50,
-            "Comma" => 43,
-            "Period" => 47,
-            "Slash" => 44,
-            "IntlBackslash" => 10,
-            "CapsLock" => 57,
-            "ArrowLeft" => 123,
-            "ArrowRight" => 124,
-            "ArrowDown" => 125,
-            "ArrowUp" => 126,
-            "Home" => 115,
-            "End" => 119,
-            "PageUp" => 116,
-            "PageDown" => 121,
-            "F1" => 122,
-            "F2" => 120,
-            "F3" => 99,
-            "F4" => 118,
-            "F5" => 96,
-            "F6" => 97,
-            "F7" => 98,
-            "F8" => 100,
-            "F9" => 101,
-            "F10" => 109,
-            "F11" => 103,
-            "F12" => 111,
-            _ => return None,
-        })
-    }
-
-    /// The Mac key code of a `KeyboardEvent.key`, for the input without a `code`.
-    pub fn key_code_of_key(key: &str) -> Option<u16> {
-        let mut chars = key.chars();
-        if let (Some(single), None) = (chars.next(), chars.next()) {
-            if single.is_ascii_alphabetic() {
-                return key_code(&format!("Key{}", single.to_ascii_uppercase()));
-            }
-            if single.is_ascii_digit() {
-                return key_code(&format!("Digit{single}"));
-            }
-            return if single == ' ' { Some(49) } else { None };
-        }
-        key_code(key)
     }
 }
 

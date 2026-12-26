@@ -25,6 +25,7 @@ import {
 import { useText } from "@codebot/ui/text";
 import { createStore, onSettled, Show } from "solid-js";
 import { LockedScreenAccessField } from "./LockedScreenAccessField";
+import { LoginWindowAccessField } from "./LoginWindowAccessField";
 import { serversPort } from "./servers-port";
 
 const ACCESS_LABELS = {
@@ -141,6 +142,7 @@ export function RemoteControlPolicySection(props: { activeSessions: number; menu
                 description={t("server.desktop.askDescription")}
               />
               <LockedScreenAccessField />
+              <LoginWindowAccessField />
             </>
           )}
         </Show>

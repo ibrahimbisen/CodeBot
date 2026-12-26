@@ -552,6 +552,19 @@ export interface SetLockedScreenAccessInput {
   beforeSignIn?: boolean;
 }
 
+export interface LoginWindowAccessStatus {
+  state: LockedScreenAccessState;
+  screenRecording: boolean | null;
+  accessibility: boolean | null;
+  fileVault: boolean;
+}
+
+export const LOGIN_WINDOW_ACCESS_ACTIONS = ["on", "off", "permissions"] as const;
+
+export interface SetLoginWindowAccessInput {
+  action: (typeof LOGIN_WINDOW_ACCESS_ACTIONS)[number];
+}
+
 export function isLockedScreenAccessState(value: unknown): value is LockedScreenAccessState {
   return isOneOf(LOCKED_SCREEN_ACCESS_STATES, value);
 }
