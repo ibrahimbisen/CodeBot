@@ -519,6 +519,11 @@ fn main() {
     if codebot_voice::host::run_if_requested() {
         return;
     }
+    // The watcher that restarts the app after a crash or freeze is this executable too
+    // (`features::restart_guard`): it watches only, with no log file or Tauri.
+    if features::restart_guard::run_watcher_if_requested() {
+        return;
+    }
     // The key source of the process, before anything can read a key (review W-11). Only the packaged app itself uses
     // the system key store (the Keychain item "OpenBot Code Safe Storage"); the test mode and a development build
     // (`shell::uses_test_keys`) use the test keys of `CODEBOT_SAFE_STORAGE_TEST_PASSWORD` and never open a key store.

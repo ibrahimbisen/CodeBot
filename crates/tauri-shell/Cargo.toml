@@ -75,6 +75,8 @@ codebot-team-webrtc = { path = "../team-webrtc" }
 # The start loop's recovery: the app's database schema version and a read-only look at `codebot.db`
 # (features/start_attempts.rs); the rusqlite of codebot-db.
 codebot-db = { path = "../db" }
+# Restart after a crash or freeze (features/restart_guard.rs).
+codebot-restart-guard = { path = "../restart-guard" }
 rusqlite = { version = "0.43", features = ["bundled"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "sync", "time", "net"] }
 # The web data profile of a data folder in the test mode: UUID v5 of its path (src/web_data.rs). v4: the request ids of

@@ -44,6 +44,7 @@ pub mod remote_fullscreen_bar;
 pub mod remote_window;
 pub mod renderer_recovery;
 pub mod required_update;
+pub mod restart_guard;
 pub mod run_marker;
 pub mod single_instance;
 pub mod start_attempts;
@@ -118,7 +119,8 @@ pub fn setup(app: &AppHandle) {
     // marker and the start attempts, each with its warning about the previous run.
     let version = app.package_info().version.to_string();
     crash_note::install(&user_data);
-    run_marker::start(&user_data, &version);
+    let unclean = run_marker::start(&user_data, &version);
+    restart_guard::read_last_run(&user_data, unclean);
     start_attempts::begin(&user_data, &version);
     notifications::setup(app);
     let options = deep_links::InviteOptions::from_environment(
@@ -358,6 +360,7 @@ pub fn start(app: &AppHandle, user_data: &Path) {
     computer_activity::start(app);
     working::start(app);
     core_watch::start(app);
+    restart_guard::start(app);
     tray::watch_remote_control(app);
     #[cfg(target_os = "macos")]
     keys::install(app);

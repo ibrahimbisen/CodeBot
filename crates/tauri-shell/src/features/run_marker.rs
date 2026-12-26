@@ -374,7 +374,9 @@ fn current() -> Option<Arc<RunMarker>> {
 
 /// The start of the app (`index.ts`, after `startMainLog`): the marker of this run, and the warning about the previous
 /// one.
-pub fn start(user_data: &Path, app_version: &str) {
+/// Gives the last sign of life of a previous run that ended without a quit: a crash, a freeze or a loss of power, not a
+/// quit that the person or the system began.
+pub fn start(user_data: &Path, app_version: &str) -> Option<u64> {
     let options = Options {
         user_data: user_data.to_path_buf(),
         crash_dumps: user_data.join(CRASH_DUMPS_FOLDER),
@@ -383,11 +385,20 @@ pub fn start(user_data: &Path, app_version: &str) {
         now: now_millis(),
         booted_at: booted_at_millis(),
     };
+    let unclean = still_running(&options);
     let (marker, previous) = RunMarker::start(&options);
     *RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some(marker);
     if let Some(previous) = previous {
         tracing::warn!("{}", previous.warning());
     }
+    unclean
+}
+
+fn still_running(options: &Options) -> Option<u64> {
+    let text = std::fs::read_to_string(options.user_data.join(RUN_MARKER_FILE)).ok()?;
+    let record = decode(&text).filter(|record| record.state == State::Running && unclean_exit(record, options).is_some())?;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Some(record.heartbeat_at.max(0.0) as u64)
 }
 
 /// `powerMonitor.on("suspend")`.

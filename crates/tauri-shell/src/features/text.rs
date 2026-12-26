@@ -43,6 +43,10 @@ pub const PASTE_AND_MATCH_STYLE: &str = "Paste and Match Style";
 pub const DELETE: &str = "Delete";
 pub const SELECT_ALL: &str = "Select All";
 pub const CLEAR: &str = "Clear";
+pub const RESTARTED_TITLE: &str = "CodeBot was restarted";
+pub const RESTART_GAVE_UP_TITLE: &str = "Automatic restart stopped";
+pub const RESTART_GAVE_UP_BODY: &str =
+    "CodeBot stopped unexpectedly or froze too many times in 2 hours, so it did not restart itself again. Restart your computer if this continues.";
 pub const LOW_MEMORY_TITLE: &str = "Your computer is almost out of memory";
 pub const LOW_MEMORY_BODY: &str = "{program} uses {size}. Close programs that you do not need.";
 pub const RENDERER_STOPPED_TITLE: &str = "CodeBot stopped working";
@@ -88,6 +92,16 @@ pub fn recovery_body(version: &str, count: u64) -> String {
 /// `remoteDesktop.host.trayControlledBy` with `{name}`.
 pub fn remote_controlled_by(name: &str) -> String {
     REMOTE_CONTROLLED_BY.replace("{name}", name)
+}
+
+pub fn restarted_body(froze: bool, agents: usize) -> String {
+    let what = if froze { "froze" } else { "stopped unexpectedly" };
+    let agents = match agents {
+        0 => "No agent was working.".to_owned(),
+        1 => "1 agent continues.".to_owned(),
+        count => format!("{count} agents continue."),
+    };
+    format!("CodeBot {what} and was restarted. {agents}")
 }
 
 pub fn low_memory_body(program: &str, size: &str) -> String {

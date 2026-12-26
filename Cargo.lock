@@ -1925,6 +1925,7 @@ dependencies = [
  "codebot-preboot-host",
  "codebot-provider-admin",
  "codebot-remote",
+ "codebot-restart-guard",
  "codebot-runtime",
  "codebot-screen-windows",
  "codebot-screen-x11",

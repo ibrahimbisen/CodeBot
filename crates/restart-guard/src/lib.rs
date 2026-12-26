@@ -1,6 +1,6 @@
 //! Restart after a crash or freeze.
 //!
-//! The app starts a watcher: its own program with [`WATCHER_FLAG`], in its own session, with no window ([`app`]). The
+//! The app starts a watcher: its own program with [`WATCHER_FLAG`], in its own process group, with no window ([`app`]). The
 //! agent host writes a heartbeat from a task of the async runtime that also asks the agent thread, so a blocked runtime
 //! or agent thread stops it. The watcher ([`watch`]) restarts an app that is gone without a clean quit, or that has no
 //! heartbeat for 30 minutes of awake time. The next start reads which agents worked and tells them to go on

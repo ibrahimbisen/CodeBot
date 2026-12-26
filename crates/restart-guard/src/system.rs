@@ -9,8 +9,6 @@ use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 use crate::watch::{Config, Process, Signal, World, watch};
 use crate::{WATCHER_FLAG, file, now_ms};
 
-/// Short times for a test build: `tick,frozen,crash,soft` in seconds.
-pub const TIMES_VARIABLE: &str = "CODEBOT_RESTART_TEST";
 const LOG_LIMIT: u64 = 256 * 1024;
 
 struct Computer {
@@ -125,9 +123,10 @@ fn times(text: &str) -> Option<Config> {
 }
 
 /// The watcher process: when the program was started with [`WATCHER_FLAG`], it watches until its end and answers true.
-/// Call it before anything else of the app starts. `test_build`: [`TIMES_VARIABLE`] counts.
+/// Call it before anything else of the app starts. `test_times`: short times of a test, `tick,frozen,crash,soft` in
+/// seconds.
 #[allow(unsafe_code)]
-pub fn run_if_requested(test_build: bool) -> bool {
+pub fn run_if_requested(test_times: Option<&str>) -> bool {
     let mut arguments = std::env::args_os().skip(1);
     if arguments.next().is_none_or(|first| first != WATCHER_FLAG) {
         return false;
@@ -139,7 +138,7 @@ pub fn run_if_requested(test_build: bool) -> bool {
         unsafe { libc::close(handle) };
     }
     let Some(_lock) = crate::app::watcher_lock(&data) else { return true };
-    let config = test_build.then(|| std::env::var(TIMES_VARIABLE).ok()).flatten().and_then(|text| times(&text)).unwrap_or_default();
+    let config = test_times.and_then(times).unwrap_or_default();
     let mut computer = Computer { data: data.clone(), program, system: System::new(), start: Instant::now() };
     computer.log("watching");
     let end = watch(&data, config, &mut computer);

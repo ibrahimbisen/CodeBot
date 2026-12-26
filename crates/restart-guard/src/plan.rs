@@ -87,7 +87,7 @@ pub fn save_resume(data: &Path, resume: &Resume) -> std::io::Result<()> {
 
 impl Resume {
     /// Adds a unit of the end `(ended_at, started_at)`: one item for each agent. A newer end replaces an older item; in
-    /// one end, the main chat wins over a side thread. An agent that waits for the person gets none.
+    /// one end, the main chat wins over a side thread, and both over work for a group chat. An agent that waits for the person gets none.
     pub fn add(&mut self, unit: Unit, (ended_at, started_at): (u64, u64)) {
         if unit.waiting {
             if !self.waiting.contains(&unit.agent_id) {
@@ -101,12 +101,16 @@ impl Resume {
         let item = Item { unit, ended_at, started_at };
         match self.items.iter_mut().find(|known| known.unit.agent_id == item.unit.agent_id) {
             None => self.items.push(item),
-            Some(known) if known.ended_at < ended_at || (known.unit.task_id.is_some() && item.unit.task_id.is_none()) => {
+            Some(known) if known.ended_at < ended_at || rank(&item.unit) < rank(&known.unit) => {
                 *known = item;
             }
             Some(_) => {}
         }
     }
+}
+
+fn rank(unit: &Unit) -> (bool, bool) {
+    (unit.channel, unit.task_id.is_some())
 }
 
 /// What the start of the app found about the end of the last run.
