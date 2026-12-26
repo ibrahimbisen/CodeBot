@@ -18,9 +18,7 @@ pub struct Host {
     pub environment: Mutex<Vec<(String, String)>>,
     pub servers: Mutex<Vec<(String, Value)>>,
     pub api_key: Mutex<Option<String>>,
-    /// The free memory that the client sees, in percent. `None`: not known.
     pub free_memory: Mutex<Option<u64>>,
-    /// While set, the check of a tool of another server waits for this channel and gives what it sends.
     pub gate: Mutex<Option<std::sync::mpsc::Receiver<Option<String>>>>,
 }
 

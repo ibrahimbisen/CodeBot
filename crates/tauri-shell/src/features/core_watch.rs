@@ -21,15 +21,12 @@ const STEPS: u32 = 12;
 const CHECKS_PER_RECORD: u64 = 20;
 const CHECKS_PER_MEMORY_READ: u64 = 4;
 const PULSE: Duration = Duration::from_secs(5);
-/// A pulse that comes this much late means that the whole app did not run.
 const STOOD_STILL: Duration = Duration::from_secs(30);
 
 fn stood_still(pulse_took: Duration) -> Option<u64> {
     (pulse_took >= PULSE + STOOD_STILL).then_some(pulse_took.as_secs())
 }
 
-/// A thread that does nothing but sleep: when the system pauses the app, or all of it waits for memory, its log line
-/// says for how long. On macOS and Linux the time that the computer sleeps does not count.
 fn pulse() {
     let started = std::thread::Builder::new().name("codebot-pulse".into()).spawn(|| {
         loop {
@@ -130,7 +127,6 @@ fn watch(
                     }
                     if let Some((program, bytes)) = biggest {
                         tracing::warn!(program, memory_mb = bytes >> 20, "The computer is almost out of memory.");
-                        // The notification service of a full computer can be slow or stuck: the watch does not wait for it.
                         std::thread::spawn(move || low_memory::show(&program, bytes));
                     }
                     continue;

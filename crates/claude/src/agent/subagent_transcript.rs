@@ -43,8 +43,6 @@ pub(crate) struct FirstReply {
 pub(crate) fn first_reply(path: &Path) -> Option<FirstReply> {
     use std::io::{BufRead, BufReader};
     let mut rows = BufReader::new(std::fs::File::open(path).ok()?).lines().map_while(Result::ok);
-    // The first reply of a model decides. A search of the later rows would read the whole file, which can be many
-    // megabytes, at each message of a subagent whose model has no effort.
     let row = rows.find_map(|line| {
         let row = serde_json::from_str::<Value>(&line).ok()?;
         let model = row.pointer("/message/model").and_then(Value::as_str);

@@ -1,4 +1,3 @@
-//! Many subagents at work send their new steps to the app in groups, not one card change for each message.
 #![cfg(unix)]
 
 mod support;
@@ -34,7 +33,6 @@ async fn the_steps_of_many_subagents_go_out_together() {
             _ => None,
         })
         .collect();
-    // 15 starts, each one a change of state, and the steps once each second.
     assert!(updates.len() <= 15 + 5, "{} card changes", updates.len());
     let last = updates.last().expect("a change").to_string();
     assert!(last.contains("step 299") && last.contains("step 285"), "the newest steps arrive: {last}");

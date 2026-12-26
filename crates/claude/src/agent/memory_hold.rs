@@ -1,19 +1,12 @@
-//! While the computer is almost out of memory, the start of a new command or subagent waits for a short time, and is
-//! then refused with the reason. Nothing that runs stops, and nothing gets a permission: the answer is a refusal or no
-//! opinion. After [`MemoryHoldLimits::at_most`] the commands run again, so that low memory that stays does not stop the
-//! agent for good.
 use super::Inner;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug)]
 pub struct MemoryHoldLimits {
-    /// Held back under this much free memory.
     pub below_percent: u64,
-    /// How long one call waits for memory before it is refused. The hook of the CLI waits 60 s.
     pub wait: Duration,
     pub check_every: Duration,
-    /// How long the holding lasts from the first low reading.
     pub at_most: Duration,
 }
 
@@ -28,20 +21,16 @@ impl Default for MemoryHoldLimits {
     }
 }
 
-/// A reading that takes longer counts as none: the call goes on.
 const READ_WITHIN: Duration = Duration::from_secs(8);
-/// Without a low reading for this long, the next one starts a new time.
 const EPISODE_ENDS_AFTER: Duration = Duration::from_secs(2 * 60);
 
 #[derive(Default)]
 pub(crate) struct MemoryHold {
     pub limits: MemoryHoldLimits,
-    /// The first and the last low reading of the time that runs.
     low: Option<(Instant, Instant)>,
 }
 
 impl MemoryHold {
-    /// Whether a low reading at `now` still holds calls back.
     fn holds(&mut self, now: Instant) -> bool {
         let since = match self.low {
             Some((since, last)) if now.duration_since(last) < EPISODE_ENDS_AFTER => since,
@@ -56,13 +45,11 @@ pub(crate) fn starts_work(tool: &str) -> bool {
     matches!(tool, "Bash" | "PowerShell" | "Agent" | "Task" | "Workflow")
 }
 
-/// The free memory of this computer in percent of all of it.
 pub async fn system_free_memory_percent() -> Option<u64> {
     let memory = codebot_os::machine::read_memory().await?;
     (memory.total_bytes > 0).then(|| memory.available_bytes.saturating_mul(100) / memory.total_bytes)
 }
 
-/// Waits while the call is held back. `Some` is the refusal.
 pub(crate) async fn hold(inner: &Arc<Inner>) -> Option<String> {
     let asked = Instant::now();
     loop {
