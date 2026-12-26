@@ -9,6 +9,7 @@ use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::package::{open_plain, program_hash, read_program};
 use super::installed_folder;
+use crate::before_sign_in::PROGRAM;
 use crate::release::{Release, listed_hash};
 use crate::rules::{ALLOWED_FILE, Allowed, Proof, SERVICE_PROGRAM};
 
@@ -35,9 +36,9 @@ fn write_through(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.sync_all()
 }
 
-fn replace_service(release: &Release, app_folder: &Path, folder: &Path) -> Result<(), String> {
-    let listed = release.hash_of(SERVICE_PROGRAM).ok_or("the list has no service program")?;
-    let bytes = read_program(&app_folder.join(SERVICE_PROGRAM)).ok_or("the new service program was not read")?;
+fn replace_program(name: &str, release: &Release, app_folder: &Path, folder: &Path) -> Result<(), String> {
+    let listed = release.hash_of(name).ok_or("the list has no service program")?;
+    let bytes = read_program(&app_folder.join(name)).ok_or("the new service program was not read")?;
     if listed_hash(bytes.clone()) != listed {
         return Err("the new service program is not the one of the release".into());
     }
@@ -48,7 +49,7 @@ fn replace_service(release: &Release, app_folder: &Path, folder: &Path) -> Resul
         let _ = std::fs::remove_file(&next);
         return Err("the new service program does not start".into());
     }
-    let program = folder.join(SERVICE_PROGRAM);
+    let program = folder.join(name);
     let since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis());
     let previous = folder.join(format!("{PREVIOUS_PREFIX}{since}.exe"));
     std::fs::rename(&program, &previous).map_err(|error| format!("the service program was not moved: {error}"))?;
@@ -69,7 +70,13 @@ pub(crate) fn adopt(allowed: &Allowed, release: &Release, app_hash: &str, app_pu
     let app_folder = Path::new(&allowed.app).parent().ok_or("the folder of the app was not found")?;
     let replaced = installed_hash().as_deref() != release.hash_of(SERVICE_PROGRAM);
     if replaced {
-        replace_service(release, app_folder, &folder)?;
+        replace_program(SERVICE_PROGRAM, release, app_folder, &folder)?;
+    }
+    // The program for access before sign-in does not run while the app of the owner does, so its file can be
+    // changed here.
+    let reach = folder.join(PROGRAM);
+    if reach.is_file() && open_plain(&reach).and_then(|file| program_hash(&file)).as_deref() != release.hash_of(PROGRAM) {
+        replace_program(PROGRAM, release, app_folder, &folder)?;
     }
     let proof = app_publisher.map_or_else(|| Proof::Hash(app_hash.to_string()), |name| Proof::Publisher(name.to_string()));
     let next = Allowed { proof, floor: Some(release.version), ..allowed.clone() };

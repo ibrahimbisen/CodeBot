@@ -203,12 +203,21 @@ pub fn may_see_console(allowed: &Allowed, session: u32, session_disconnected: bo
     if mine { Ok(()) } else { Err(Refusal::OtherUser) }
 }
 
-pub fn pipe_access(user: &str) -> Option<String> {
-    valid_sid(user).then(|| format!("O:SYG:SYD:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;{PIPE_RIGHTS};;;{user})"))
+/// `reach` is the account of the program for access before sign-in, when that part is on.
+pub fn pipe_access(user: &str, reach: Option<&str>) -> Option<String> {
+    if !valid_sid(user) || reach.is_some_and(|reach| !valid_sid(reach)) {
+        return None;
+    }
+    let reach = reach.map(|reach| format!("(A;;{PIPE_RIGHTS};;;{reach})")).unwrap_or_default();
+    Some(format!("O:SYG:SYD:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;{PIPE_RIGHTS};;;{user}){reach}"))
 }
 
-pub fn service_access(user: &str) -> Option<String> {
-    valid_sid(user).then(|| format!("D:P(A;;{ADMIN_SERVICE_RIGHTS};;;SY)(A;;{ADMIN_SERVICE_RIGHTS};;;BA)(A;;{SERVICE_RIGHTS};;;{user})"))
+pub fn service_access(user: &str, reach: Option<&str>) -> Option<String> {
+    if !valid_sid(user) || reach.is_some_and(|reach| !valid_sid(reach)) {
+        return None;
+    }
+    let reach = reach.map(|reach| format!("(A;;{SERVICE_RIGHTS};;;{reach})")).unwrap_or_default();
+    Some(format!("D:P(A;;{ADMIN_SERVICE_RIGHTS};;;SY)(A;;{ADMIN_SERVICE_RIGHTS};;;BA)(A;;{SERVICE_RIGHTS};;;{user}){reach}"))
 }
 
 pub fn policy_with_services(earlier: Option<u32>) -> u32 {
@@ -347,20 +356,22 @@ mod tests {
 
     #[test]
     fn the_access_lists_name_only_the_system_administrators_and_the_user() {
-        let pipe = pipe_access(ME).unwrap();
+        let pipe = pipe_access(ME, None).unwrap();
         assert!(pipe.starts_with("O:SY"));
         assert!(pipe.contains("(D;;GA;;;NU)"));
         assert!(pipe.ends_with(&format!("(A;;0x12008b;;;{ME})")));
         assert_eq!(pipe.matches("(A;").count(), 2);
-        let service = service_access(ME).unwrap();
+        let with_program = pipe_access(ME, Some("S-1-5-80-1-2-3-4-5")).unwrap();
+        assert_eq!(with_program.matches("(A;").count(), 3, "the program for access before sign-in");
+        let service = service_access(ME, None).unwrap();
         let mine = service.rsplit('(').next().unwrap();
         for change in ["DC", "WP", "WD", "WO", "SD"] {
             let rights: Vec<&str> = mine.split(';').nth(2).unwrap().as_bytes().chunks(2).map(|pair| std::str::from_utf8(pair).unwrap()).collect();
             assert!(!rights.contains(&change), "{change}");
         }
         for wrong in ["", "WD", "S-1-5", "S-1-1-0)(A;;GA;;;WD", "S-1-", "S-1-5-", "S-1-5-x"] {
-            assert!(pipe_access(wrong).is_none(), "{wrong}");
-            assert!(service_access(wrong).is_none(), "{wrong}");
+            assert!(pipe_access(wrong, None).is_none() && pipe_access(ME, Some(wrong)).is_none(), "{wrong}");
+            assert!(service_access(wrong, None).is_none() && service_access(ME, Some(wrong)).is_none(), "{wrong}");
         }
     }
 

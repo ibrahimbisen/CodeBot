@@ -7,13 +7,14 @@ use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject}
 use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{PCWSTR, w};
+use crate::before_sign_in::{PROGRAM, STAMP_FILE};
 
 use super::caller::full_path;
 use super::package::{folder_of_the_app, open_plain, program_hash};
 use super::update::installed_hash;
 use super::people::own_user;
 use super::signature::{hash_of, publisher_of};
-use super::{Handle, Link, allowed_now, code_of, installed_program, wide};
+use super::{Handle, Link, allowed_now, code_of, installed_folder, installed_program, wide};
 use crate::rules::{APP_PROGRAM, Allowed, Caller, Proof, SERVICE_NAME, SERVICE_PROGRAM, admit};
 
 const CHANGE_PATIENCE_MS: u32 = 120_000;
@@ -137,14 +138,15 @@ pub(crate) fn verify(folder: &Path) -> ExitCode {
     if checked().is_some() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 
-fn run_as_administrator(program: &Path, word: PCWSTR) -> Result<(), SetupError> {
+fn run_as_administrator(program: &Path, words: &str) -> Result<(), SetupError> {
     let program = wide(&program.to_string_lossy());
+    let words = wide(words);
     let mut request = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
         lpVerb: w!("runas"),
         lpFile: PCWSTR(program.as_ptr()),
-        lpParameters: word,
+        lpParameters: PCWSTR(words.as_ptr()),
         nShow: SW_HIDE.0,
         ..Default::default()
     };
@@ -163,10 +165,39 @@ fn run_as_administrator(program: &Path, word: PCWSTR) -> Result<(), SetupError> 
 pub fn change(enabled: bool) -> Result<State, SetupError> {
     let (_, service) = own_paths().filter(|(_, service)| service.is_file()).ok_or_else(|| SetupError::Failed("the service program is missing".into()))?;
     if enabled {
-        run_as_administrator(&service, w!("install"))?;
+        run_as_administrator(&service, "install")?;
     } else {
         let installed = installed_program().filter(|program| program.is_file()).unwrap_or(service);
-        run_as_administrator(&installed, w!("remove"))?;
+        run_as_administrator(&installed, "remove")?;
     }
     Ok(state())
+}
+
+/// Access before sign-in, as the user sees it. `stamp`: [`crate::before_sign_in::Record::stamp`] of the server now.
+pub fn before_sign_in_state(stamp: Option<&str>) -> State {
+    let own = own_paths().map(|(app, _)| app.with_file_name(PROGRAM));
+    if !own.is_some_and(|program| program.is_file()) || !matches!(state(), State::On | State::Update) {
+        return State::Unsupported;
+    }
+    let Some(folder) = installed_folder() else { return State::Unsupported };
+    match std::fs::read_to_string(folder.join(STAMP_FILE)) {
+        Err(_) => State::Off,
+        Ok(installed) if stamp.is_none_or(|stamp| stamp == installed) && folder.join(PROGRAM).is_file() => State::On,
+        Ok(_) => State::Update,
+    }
+}
+
+/// Turns access before sign-in on with the record in `file`, or off. Windows asks for an administrator.
+pub fn change_before_sign_in(file: Option<&Path>) -> Result<(), SetupError> {
+    let (_, service) = own_paths().filter(|(_, service)| service.is_file()).ok_or_else(|| SetupError::Failed("the service program is missing".into()))?;
+    match file {
+        Some(file) => {
+            let file = file.to_str().filter(|file| !file.contains('"')).ok_or_else(|| SetupError::Failed("the path of the record is not text".into()))?;
+            run_as_administrator(&service, &format!("before-sign-in-on \"{file}\""))
+        }
+        None => {
+            let installed = installed_program().filter(|program| program.is_file()).unwrap_or(service);
+            run_as_administrator(&installed, "before-sign-in-off")
+        }
+    }
 }

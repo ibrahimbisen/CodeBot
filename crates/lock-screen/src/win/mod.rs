@@ -1,5 +1,6 @@
 #![allow(unsafe_code)]
 
+mod before;
 mod caller;
 mod desktop;
 #[cfg(feature = "host")]
@@ -26,7 +27,7 @@ use crate::release::{RELEASE_KEY, key_of};
 use crate::rules::{ALLOWED_FILE, Allowed, FOLDER_NAME, SERVICE_PROGRAM};
 
 pub use link::{Failure, Link};
-pub use setup::{SetupError, State, change, state, wake};
+pub use setup::{SetupError, State, before_sign_in_state, change, change_before_sign_in, state, wake};
 
 pub(crate) struct Handle(pub HANDLE);
 
@@ -78,6 +79,11 @@ pub fn program() -> ExitCode {
         ["desktop"] => desktop::run(),
         ["install"] => install::run(install::install),
         ["remove"] => install::run(install::remove),
+        ["before-sign-in-on", file] => install::run(|| {
+            let own = std::env::current_exe().map_err(|error| error.to_string())?;
+            before::enroll(std::path::Path::new(file), &own.with_file_name(crate::before_sign_in::PROGRAM))
+        }),
+        ["before-sign-in-off"] => install::run(before::withdraw),
         ["check"] if key_of(RELEASE_KEY).is_some() => ExitCode::SUCCESS,
         ["verify", folder] => setup::verify(std::path::Path::new(folder)),
         _ => ExitCode::from(2),

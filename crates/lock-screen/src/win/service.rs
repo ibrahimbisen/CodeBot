@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 use std::io::Error;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -20,14 +21,15 @@ use windows::Win32::System::Services::{
 use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::core::{BOOL, PCWSTR, PWSTR, s, w};
 
-use super::caller::{caller_of, now};
+use super::before;
+use super::caller::{caller_of, full_path, now};
 use super::package::folder_of_the_app;
 use super::pipe::Pipe;
 use super::spawn::{Helper, start};
 use super::update::{adopt, remove_leftovers};
 use super::{Handle, allowed_now, code_of, installed_folder, people, wide};
 use crate::protocol::{Answer, Command, VERSION};
-use crate::rules::{Allowed, Caller, FOLDER_NAME, PIPE_NAME, Refusal, SERVICE_NAME, admit, may_see_console, pipe_access};
+use crate::rules::{Allowed, Caller, FOLDER_NAME, PIPE_NAME, Refusal, SERVICE_NAME, admit, may_see_console, pipe_access, plain_path};
 
 const IDLE_PATIENCE: Duration = Duration::from_secs(60);
 const HELLO_PATIENCE: Duration = Duration::from_secs(5);
@@ -95,8 +97,8 @@ pub(crate) fn run() -> ExitCode {
     }
 }
 
-fn make_pipe(user: &str) -> Result<Pipe, String> {
-    let access = wide(&pipe_access(user).ok_or("the recorded user is not valid")?);
+fn make_pipe(user: &str, reach: Option<&str>) -> Result<Pipe, String> {
+    let access = wide(&pipe_access(user, reach).ok_or("the recorded user is not valid")?);
     let name = wide(PIPE_NAME);
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
     unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(access.as_ptr()), SDDL_REVISION_1, &mut descriptor, None) }.map_err(|error| code_of(&error))?;
@@ -126,12 +128,20 @@ fn serve() -> Result<(), String> {
     if let Some(folder) = installed_folder() {
         remove_leftovers(&folder);
     }
-    let pipe = Arc::new(make_pipe(&allowed.user)?);
+    // With access before sign-in, this service starts with Windows, stays, and runs the program for it.
+    let reach = before::account();
+    let pipe = Arc::new(make_pipe(&allowed.user, reach.as_deref())?);
     *CURRENT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&pipe));
     tell(SERVICE_RUNNING);
+    let ended = Arc::new(AtomicBool::new(false));
+    if reach.is_some() {
+        let (user, ended) = (allowed.user.clone(), Arc::clone(&ended));
+        std::thread::spawn(move || before::watch(&user, &ended));
+    }
+    let patience = reach.is_none().then_some(IDLE_PATIENCE);
     loop {
         let handle = pipe.raw();
-        let connected = pipe.wait(Some(IDLE_PATIENCE), |state| match unsafe { ConnectNamedPipe(handle, Some(state)) } {
+        let connected = pipe.wait(patience, |state| match unsafe { ConnectNamedPipe(handle, Some(state)) } {
             Err(error) if error.code() == ERROR_PIPE_CONNECTED.to_hresult() => {
                 let _ = unsafe { windows::Win32::System::Threading::SetEvent((*state).hEvent) };
                 Ok(())
@@ -139,7 +149,7 @@ fn serve() -> Result<(), String> {
             other => other,
         });
         let updated = match connected {
-            Ok(_) => connection(&pipe, &mut allowed),
+            Ok(_) => connection(&pipe, &mut allowed, reach.as_deref()),
             Err(error) if error.kind() == std::io::ErrorKind::TimedOut || error.kind() == std::io::ErrorKind::ConnectionAborted => break,
             Err(_) => false,
         };
@@ -148,6 +158,7 @@ fn serve() -> Result<(), String> {
             break;
         }
     }
+    ended.store(true, Ordering::SeqCst);
     CURRENT.lock().unwrap_or_else(PoisonError::into_inner).take();
     Ok(())
 }
@@ -159,10 +170,26 @@ fn refuse(pipe: &Pipe, reason: Refusal) {
     while Instant::now() < until && std::io::Read::read(&mut pipe.reader(Some(REFUSAL_PATIENCE)), &mut rest).is_ok_and(|count| count > 0) {}
 }
 
-fn sees_console(allowed: &Allowed, caller: &Caller) -> Result<u32, Refusal> {
+fn sees_console(allowed: &Allowed, caller: &Caller, client: Client) -> Result<u32, Refusal> {
     let console = people::console();
+    if client == Client::BeforeSignIn {
+        return console.session.filter(|_| before::wanted(&allowed.user)).ok_or(Refusal::OtherUser);
+    }
     may_see_console(allowed, caller.session, people::session_disconnected(caller.session), &console)?;
     console.session.ok_or(Refusal::OtherUser)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Client {
+    App,
+    BeforeSignIn,
+}
+
+/// The program for access before sign-in: its own account, and its own file, which only administrators can change.
+fn is_before_sign_in(caller: &Caller, reach: Option<&str>) -> bool {
+    reach == Some(caller.user.as_str())
+        && caller.older_than_connection
+        && before::program().and_then(|program| full_path(&program)).is_some_and(|program| program.eq_ignore_ascii_case(&plain_path(&caller.program)))
 }
 
 enum Admission {
@@ -194,14 +221,18 @@ fn check(allowed: &mut Allowed, caller: &Caller) -> Admission {
     }
 }
 
-fn connection(pipe: &Arc<Pipe>, allowed: &mut Allowed) -> bool {
+fn connection(pipe: &Arc<Pipe>, allowed: &mut Allowed, reach: Option<&str>) -> bool {
     let Some((caller, process)) = caller_of(pipe.raw(), now()) else {
         note(EVENTLOG_WARNING_TYPE, "A program was refused: Windows did not name it.");
         refuse(pipe, Refusal::OtherProgram);
         return false;
     };
+    if is_before_sign_in(&caller, reach) {
+        session(pipe, allowed, &caller, &process, Client::BeforeSignIn);
+        return false;
+    }
     match check(allowed, &caller) {
-        Admission::Admitted => session(pipe, allowed, &caller, &process),
+        Admission::Admitted => session(pipe, allowed, &caller, &process, Client::App),
         Admission::Updated => {
             note(EVENTLOG_INFORMATION_TYPE, "The lock screen part updated itself and starts again.");
             refuse(pipe, Refusal::Restarting);
@@ -215,13 +246,13 @@ fn connection(pipe: &Arc<Pipe>, allowed: &mut Allowed) -> bool {
     false
 }
 
-fn session(pipe: &Arc<Pipe>, allowed: &Allowed, caller: &Caller, process: &Handle) {
+fn session(pipe: &Arc<Pipe>, allowed: &Allowed, caller: &Caller, process: &Handle, client: Client) {
     match Command::read(&mut pipe.reader(Some(HELLO_PATIENCE))) {
         Ok(Command::Hello(VERSION)) => {}
         Ok(_) => return refuse(pipe, Refusal::OtherVersion),
         Err(_) => return,
     }
-    let session = match sees_console(allowed, caller) {
+    let session = match sees_console(allowed, caller, client) {
         Ok(session) => session,
         Err(reason) => return refuse(pipe, reason),
     };
@@ -233,7 +264,7 @@ fn session(pipe: &Arc<Pipe>, allowed: &Allowed, caller: &Caller, process: &Handl
     std::thread::scope(|scope| {
         let commands = events.clone();
         scope.spawn(move || read_commands(pipe, &commands));
-        let ended = Relay { pipe, allowed, caller, session, helper: None, number: 0, events, attention: None }.run(&incoming, process);
+        let ended = Relay { pipe, allowed, caller, client, session, helper: None, number: 0, events, attention: None }.run(&incoming, process);
         if let Some(reason) = ended {
             let _ = Answer::Refused(reason).write(&mut pipe.writer(REFUSAL_PATIENCE));
         }
@@ -261,6 +292,7 @@ struct Relay<'a> {
     pipe: &'a Pipe,
     allowed: &'a Allowed,
     caller: &'a Caller,
+    client: Client,
     session: u32,
     helper: Option<Helper>,
     number: u32,
@@ -295,7 +327,7 @@ impl Relay<'_> {
                 if unsafe { WaitForSingleObject(process.0, 0) } != WAIT_TIMEOUT {
                     return None;
                 }
-                match sees_console(self.allowed, self.caller) {
+                match sees_console(self.allowed, self.caller, self.client) {
                     Ok(session) if session == self.session => {}
                     Ok(session) => {
                         self.session = session;

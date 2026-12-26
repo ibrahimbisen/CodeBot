@@ -154,7 +154,12 @@ struct Inner {
     guests: Option<Arc<GuestGate>>,
     /// The agent service gives no answer ([`LoopbackTeamApi::set_agents_silent`]).
     agents_silent: AtomicBool,
+    /// When set, only these requests reach a route ([`LoopbackTeamApi::limit`]).
+    limit: OnceLock<RouteLimit>,
 }
+
+/// Which requests a limited server answers: the method, the path without its query, and whether it is an upgrade.
+pub type RouteLimit = fn(&str, &str, bool) -> bool;
 
 #[derive(Default)]
 struct Live {
@@ -214,11 +219,18 @@ impl LoopbackTeamApi {
                 routes: RouteServices::default(),
                 guests,
                 agents_silent: AtomicBool::new(false),
+                limit: OnceLock::new(),
             }),
             server: tokio::sync::Mutex::new(None),
             port: Mutex::new(None),
             heartbeat: Mutex::new(None),
         }
+    }
+
+    /// Answers only the requests that `allowed` names, for a server that must not reach agents, files or settings.
+    /// It cannot be taken back.
+    pub fn limit(&self, allowed: RouteLimit) {
+        let _ = self.inner.limit.set(allowed);
     }
 
     /// The host service whose `createInvite`, `updateMember` and `removeMember` the member routes call.
@@ -930,6 +942,12 @@ fn base_headers() -> Vec<(String, String)> {
 
 impl Inner {
     async fn answer(self: Arc<Self>, request: HttpRequest) -> HttpResponse {
+        if let Some(allowed) = self.limit.get() {
+            let path = split_target(&request.target).map(|(path, _)| path);
+            if !path.is_some_and(|path| allowed(&request.method, &path, request.upgrade)) {
+                return HttpResponse { status: if request.upgrade { 404 } else { 503 }, headers: base_headers(), body: br#"{"error":"This computer is at its sign-in screen. Only remote desktop works there."}"#.to_vec(), accept: None };
+            }
+        }
         if request.upgrade {
             return self.upgrade(&request);
         }

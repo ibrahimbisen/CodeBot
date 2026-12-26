@@ -1,0 +1,38 @@
+[package]
+name = "codebot-before-sign-in"
+description = "Keeps a Windows PC reachable for its owner while nobody is signed in: the host of the remote screen and nothing else (docs/codebot/windows-lock-screen.md#before-sign-in)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "codebot_before_sign_in"
+path = "src/lib.rs"
+
+[[bin]]
+name = "codebot-before-sign-in"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+codebot-account = { path = "../account" }
+codebot-host = { path = "../host" }
+codebot-lock-screen = { path = "../lock-screen" }
+codebot-team = { path = "../team" }
+codebot-team-webrtc = { path = "../team-webrtc" }
+codebot-team-webrtc-native = { path = "../team-webrtc-native" }
+async-trait = "0.1"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+
+[target.'cfg(windows)'.dependencies]
+codebot-lock-screen = { path = "../lock-screen", features = ["host"] }
+codebot-screen-windows = { path = "../screen-windows" }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_EventLog", "Win32_System_Services"] }

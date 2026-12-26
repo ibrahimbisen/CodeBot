@@ -91,7 +91,7 @@ fn session_text(session: u32, what: WTS_INFO_CLASS) -> Option<String> {
     found.filter(|text| !text.is_empty())
 }
 
-fn sid_of_name(name: &str) -> Option<String> {
+pub(crate) fn sid_of_name(name: &str) -> Option<String> {
     let name = wide(name);
     let (mut length, mut domain_length) = (0u32, 0u32);
     let mut kind = SID_NAME_USE::default();

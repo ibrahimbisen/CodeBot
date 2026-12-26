@@ -23,6 +23,7 @@ use super::update::{remove_leftovers, write_record};
 use super::people::{elevated, user_of_this_session};
 use super::signature::{hash_of, publisher_of};
 use super::{allowed_now, code_of, installed_folder, text_of, wide};
+use crate::before_sign_in::{PROGRAM, RECORD_FILE};
 use crate::release::Version;
 use crate::rules::{ALLOWED_FILE, APP_PROGRAM, Allowed, FOLDER_NAME, Proof, SERVICE_NAME, SERVICE_PROGRAM, policy_after_removal, policy_with_services, service_access};
 
@@ -31,7 +32,7 @@ const POLICY_KEY: PCWSTR = w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Polici
 const POLICY_VALUE: PCWSTR = w!("SoftwareSASGeneration");
 const LOG_FILE: &str = r"%SystemRoot%\System32\EventCreate.exe";
 
-pub(crate) fn run(work: fn() -> Result<(), String>) -> ExitCode {
+pub(crate) fn run(work: impl FnOnce() -> Result<(), String>) -> ExitCode {
     if !elevated() {
         return ExitCode::from(5);
     }
@@ -45,7 +46,7 @@ pub(crate) fn run(work: fn() -> Result<(), String>) -> ExitCode {
     }
 }
 
-struct Service(SC_HANDLE);
+pub(crate) struct Service(pub SC_HANDLE);
 
 impl Drop for Service {
     fn drop(&mut self) {
@@ -53,16 +54,20 @@ impl Drop for Service {
     }
 }
 
-fn failed(what: &str) -> impl Fn(windows::core::Error) -> String {
+pub(crate) fn failed(what: &str) -> impl Fn(windows::core::Error) -> String {
     move |error| format!("{what} ({})", code_of(&error))
 }
 
-fn manager() -> Result<Service, String> {
+pub(crate) fn manager() -> Result<Service, String> {
     unsafe { OpenSCManagerW(None, None, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE) }.map(Service).map_err(failed("the service manager did not open"))
 }
 
-fn open(manager: &Service) -> Result<Option<Service>, String> {
-    let name = wide(SERVICE_NAME);
+pub(crate) fn open(manager: &Service) -> Result<Option<Service>, String> {
+    open_service(manager, SERVICE_NAME)
+}
+
+pub(crate) fn open_service(manager: &Service, name: &str) -> Result<Option<Service>, String> {
+    let name = wide(name);
     match unsafe { OpenServiceW(manager.0, PCWSTR(name.as_ptr()), SERVICE_ALL_ACCESS) } {
         Ok(service) => Ok(Some(Service(service))),
         Err(error) if error.code() == ERROR_SERVICE_DOES_NOT_EXIST.to_hresult() => Ok(None),
@@ -70,7 +75,7 @@ fn open(manager: &Service) -> Result<Option<Service>, String> {
     }
 }
 
-fn stop(service: &Service) -> Result<(), String> {
+pub(crate) fn stop(service: &Service) -> Result<(), String> {
     let mut status = SERVICE_STATUS::default();
     let _ = unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut status) };
     let until = Instant::now() + STOP_PATIENCE;
@@ -120,8 +125,8 @@ fn proof_of(app: &Path) -> Result<Proof, String> {
     }
 }
 
-fn protect(service: &Service, user: &str) -> Result<(), String> {
-    let access = wide(&service_access(user).ok_or("the user is not valid")?);
+pub(crate) fn protect(service: &Service, user: &str, reach: Option<&str>) -> Result<(), String> {
+    let access = wide(&service_access(user, reach).ok_or("the user is not valid")?);
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
     unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(access.as_ptr()), SDDL_REVISION_1, &mut descriptor, None) }.map_err(failed("the access list was not made"))?;
     let set = unsafe { SetServiceObjectSecurity(service.0, DACL_SECURITY_INFORMATION, descriptor) };
@@ -192,6 +197,7 @@ pub(crate) fn install() -> Result<(), String> {
     }
     let app = own.with_file_name(APP_PROGRAM);
     let user = user_of_this_session().ok_or("the Windows user of this session was not found")?;
+    let allowed_user = allowed_now().map(|known| known.user);
     let earlier = allowed_now().map_or_else(policy, |known| known.earlier_policy);
     let app = PathBuf::from(full_path(&app).ok_or("the app was not found")?);
     let floor = Some(release_of(&app).unwrap_or_default());
@@ -218,7 +224,20 @@ pub(crate) fn install() -> Result<(), String> {
     set_value(PCWSTR(log.as_ptr()), w!("TypesSupported"), REG_DWORD, (&raw const kinds).cast(), size_of::<u32>())?;
     set_policy(Some(policy_with_services(earlier)))?;
     let service = make_service(&manager, existing, &program)?;
-    protect(&service, &user)
+    protect(&service, &user, None)?;
+    // "Update" keeps access before sign-in: the same record, with the new program.
+    if let Some(record) = super::before::folder().map(|folder| folder.join(RECORD_FILE)).filter(|record| record.is_file()) {
+        if allowed_user.as_deref() != Some(user.as_str()) {
+            return super::before::withdraw();
+        }
+        drop(service);
+        let kept = folder.join("kept-record.json");
+        std::fs::copy(&record, &kept).map_err(|error| format!("the record was not kept: {error}"))?;
+        let done = super::before::enroll(&kept, &own.with_file_name(PROGRAM));
+        let _ = std::fs::remove_file(&kept);
+        return done;
+    }
+    Ok(())
 }
 
 fn system_folder() -> Option<PathBuf> {
@@ -241,6 +260,9 @@ fn delete_later(program: &Path, folder: &Path) {
 
 pub(crate) fn remove() -> Result<(), String> {
     let folder = installed_folder().ok_or("the Program Files folder was not found")?;
+    if folder.exists() {
+        super::before::withdraw()?;
+    }
     let manager = manager()?;
     if let Some(service) = open(&manager)? {
         stop(&service)?;

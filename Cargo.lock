@@ -1110,6 +1110,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "codebot-before-sign-in"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "codebot-account",
+ "codebot-host",
+ "codebot-lock-screen",
+ "codebot-screen-windows",
+ "codebot-team",
+ "codebot-team-webrtc",
+ "codebot-team-webrtc-native",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "windows 0.61.3",
+]
+
+[[package]]
 name = "codebot-bridge"
 version = "0.1.0"
 dependencies = [
