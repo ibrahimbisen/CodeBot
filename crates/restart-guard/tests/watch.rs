@@ -17,6 +17,8 @@ enum State {
     Stopped,
 }
 
+type Event = Box<dyn FnMut(&mut Fake)>;
+
 struct Fake {
     data: std::path::PathBuf,
     awake: Duration,
@@ -27,7 +29,7 @@ struct Fake {
     signals: Vec<(u32, Signal)>,
     launches: Vec<Duration>,
     /// What happens at a time (seconds of the wall clock).
-    events: Vec<(u64, Box<dyn FnMut(&mut Fake)>)>,
+    events: Vec<(u64, Event)>,
     /// A launched app registers and works; else it dies before it shows itself.
     launch_works: bool,
     next_pid: u32,

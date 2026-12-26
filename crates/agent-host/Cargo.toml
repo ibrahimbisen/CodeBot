@@ -27,7 +27,6 @@ codebot-contracts = { path = "../contracts" }
 codebot-db = { path = "../db" }
 # The list of working agents and the "continue" messages after a restart (restart_resume.rs).
 codebot-restart-guard = { path = "../restart-guard" }
-codebot-os = { path = "../os" }
 rusqlite = { version = "0.43", features = ["bundled"] }
 # The provider clients (Codex app-server), the model catalog and the CLI checks of ProviderRuntime (AGENT-PROV).
 codebot-providers = { path = "../providers" }

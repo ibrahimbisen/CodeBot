@@ -21,7 +21,6 @@ pub use codebot_runtime::delivery::AUTOMATIC_RESTART_PREFIX as MESSAGE_PREFIX;
 const BATCH: usize = 2;
 const BATCH_EVERY_MS: u64 = 20_000;
 /// No agent starts while less of the memory is free (percent).
-const MIN_FREE_PERCENT: u64 = 15;
 /// An end that is older than this is only shown.
 const TOO_OLD_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -190,7 +189,7 @@ pub async fn send_next(host: &Arc<AgentHost>, now: u64, free_memory_percent: Opt
         if sent >= BATCH || now < host.restart().inner().next_send_ms {
             break;
         }
-        if free_memory_percent.is_some_and(|free| free < MIN_FREE_PERCENT) {
+        if free_memory_percent.is_some_and(|free| free < codebot_claude::agent::MemoryHoldLimits::default().below_percent) {
             host.restart().inner().next_send_ms = now + BATCH_EVERY_MS;
             break;
         }

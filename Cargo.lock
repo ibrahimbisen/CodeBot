@@ -1026,7 +1026,6 @@ dependencies = [
  "codebot-db",
  "codebot-host-admin",
  "codebot-mcp",
- "codebot-os",
  "codebot-providers",
  "codebot-restart-guard",
  "codebot-runtime",

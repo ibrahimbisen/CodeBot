@@ -89,10 +89,8 @@ impl Resume {
     /// Adds a unit of the end `(ended_at, started_at)`: one item for each agent. A newer end replaces an older item; in
     /// one end, the main chat wins over a side thread, and both over work for a group chat. An agent that waits for the person gets none.
     pub fn add(&mut self, unit: Unit, (ended_at, started_at): (u64, u64)) {
-        if unit.waiting {
-            if !self.waiting.contains(&unit.agent_id) {
-                self.waiting.push(unit.agent_id.clone());
-            }
+        if unit.waiting && !self.waiting.contains(&unit.agent_id) {
+            self.waiting.push(unit.agent_id.clone());
         }
         if self.waiting.contains(&unit.agent_id) {
             self.items.retain(|item| item.unit.agent_id != unit.agent_id);
