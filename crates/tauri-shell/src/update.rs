@@ -2094,8 +2094,9 @@ fn writable(path: &Path) -> std::io::Result<()> {
     if metadata.permissions().readonly() { Err(std::io::Error::other("read-only")) } else { Ok(()) }
 }
 
-/// `parseSiblingInstances`: the lines of `/bin/ps -ax -o pid=,ppid=,uid=,comm=` that run this executable, without this
+/// `parseSiblingInstances`: the lines of `/bin/ps -axww -o pid=,ppid=,uid=,command=` that run this executable, without this
 /// process and the processes that it started (`excludedPids`: the servers on this computer; also the voice hosts).
+/// The restart watcher is not a copy of the app: it can be a child of an earlier run.
 pub fn parse_siblings(output: &str, executable: &str, current_pid: u32) -> Vec<Sibling> {
     if executable.trim().is_empty() {
         return Vec::new();
@@ -2113,6 +2114,7 @@ pub fn parse_siblings(output: &str, executable: &str, current_pid: u32) -> Vec<S
         })
         .collect();
     let parents: HashMap<u32, u32> = processes.iter().map(|(pid, parent, ..)| (*pid, *parent)).collect();
+    let watcher = format!("{executable} {} ", codebot_restart_guard::WATCHER_FLAG);
     let started_here = |pid: u32| {
         std::iter::successors(Some(pid), |pid| parents.get(pid).copied().filter(|parent| parent != pid))
             .take(parents.len())
@@ -2121,7 +2123,9 @@ pub fn parse_siblings(output: &str, executable: &str, current_pid: u32) -> Vec<S
     processes
         .iter()
         .filter(|(pid, _, _, command)| {
-            (*command == executable || command.starts_with(&format!("{executable} "))) && !started_here(*pid)
+            (*command == executable || command.starts_with(&format!("{executable} ")))
+                && !command.starts_with(&watcher)
+                && !started_here(*pid)
         })
         .map(|(pid, _, uid, _)| Sibling { pid: *pid, uid: *uid })
         .collect()
@@ -2512,7 +2516,7 @@ impl Host for ShellHost {
             }
             let executable = std::env::current_exe().map_err(|_| text::SIBLING_CHECK_FAILED.to_owned())?;
             let output = tokio::process::Command::new("/bin/ps")
-                .args(["-ax", "-o", "pid=,ppid=,uid=,comm="])
+                .args(["-axww", "-o", "pid=,ppid=,uid=,command="])
                 .output()
                 .await
                 .ok()

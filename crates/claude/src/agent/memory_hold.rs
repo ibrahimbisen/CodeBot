@@ -22,7 +22,7 @@ impl Default for MemoryHoldLimits {
 }
 
 const READ_WITHIN: Duration = Duration::from_secs(8);
-const EPISODE_ENDS_AFTER: Duration = Duration::from_secs(2 * 60);
+const EPISODE_ENDS_AFTER: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Default)]
 pub(crate) struct MemoryHold {
@@ -96,6 +96,14 @@ mod tests {
         }
         assert!(!hold.holds(minutes(10)));
         assert!(!hold.holds(minutes(11)));
-        assert!(hold.holds(minutes(20)), "no low reading for some minutes: a new time");
+        assert!(hold.holds(minutes(50)), "no low reading for half an hour: a new time");
+    }
+
+    #[test]
+    fn a_command_that_is_tried_again_after_some_minutes_is_not_held_for_ever() {
+        let mut hold = MemoryHold::default();
+        let start = Instant::now();
+        let held: Vec<bool> = [0, 6, 12, 18].map(|minute| hold.holds(start + Duration::from_secs(minute * 60))).to_vec();
+        assert_eq!(held, [true, true, false, false]);
     }
 }

@@ -297,10 +297,15 @@ impl<W: World> Watch<'_, W> {
                 continue;
             }
             self.silent += step;
-            if self.counts
-                && self.silent >= self.config.frozen_after
-                && let Some(end) = self.restart(Reason::Froze)
-            {
+            if !self.counts || self.silent < self.config.frozen_after {
+                continue;
+            }
+            if write(&file(&self.data, "probe.json"), &now_wall).is_err() {
+                self.world.log("no file can be saved, so a missing heartbeat tells nothing");
+                self.silent = Duration::ZERO;
+                continue;
+            }
+            if let Some(end) = self.restart(Reason::Froze) {
                 return end;
             }
         }

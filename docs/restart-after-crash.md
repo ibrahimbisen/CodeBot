@@ -11,6 +11,8 @@ macOS desktop app only. Code: `crates/restart-guard`, `features/restart_guard.rs
 - Only a missing sign of life counts, not the process state. A frozen app restarts after 30 minutes
   of awake time. An app that is gone without a quit restarts after 1 minute.
 - A quit, an update and a shutdown of the computer do not cause a restart.
+- While the data folder takes no new file (a full disk), a missing sign of life does not count.
+- The update check for other copies of the app does not count the watcher.
 - At most 3 restarts in 2 hours.
 - The watcher ends only processes that it saw come from the app (process number and start time).
 

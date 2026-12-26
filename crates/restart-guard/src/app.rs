@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{WATCHER_FLAG, file, now_ms, read, write};
+use crate::{WATCHER_FLAG, file, now_ms, read, replace};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,7 +22,7 @@ pub fn heartbeat(data: &Path) -> Option<Heartbeat> {
 }
 
 pub fn save_heartbeat(data: &Path, heartbeat: &Heartbeat) -> std::io::Result<()> {
-    write(&file(data, "heartbeat.json"), heartbeat)
+    replace(&file(data, "heartbeat.json"), heartbeat, false)
 }
 
 struct App {

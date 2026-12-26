@@ -680,11 +680,21 @@ fn a_server_on_this_computer_does_not_stop_an_update() {
     );
 }
 
+#[test]
+fn the_restart_watcher_does_not_stop_an_update() {
+    let exe = "/Applications/CodeBot.app/Contents/MacOS/codebot-tauri-shell";
+    let flag = codebot_restart_guard::WATCHER_FLAG;
+    let processes = format!("   44     1   501 {exe}\n  90     1   501 {exe} {flag} /Users/a/Library/Application Support/CodeBot\n");
+    assert_eq!(parse_siblings(&processes, exe, 44), []);
+    let other = format!("{processes}  200     1   501 {exe} --hidden\n");
+    assert_eq!(parse_siblings(&other, exe, 44), [Sibling { pid: 200, uid: 501 }]);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_child_of_this_process_is_not_another_copy_of_the_app() {
     let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
-    let output = std::process::Command::new("/bin/ps").args(["-ax", "-o", "pid=,ppid=,uid=,comm="]).output().unwrap();
+    let output = std::process::Command::new("/bin/ps").args(["-axww", "-o", "pid=,ppid=,uid=,command="]).output().unwrap();
     let output = String::from_utf8_lossy(&output.stdout).into_owned();
     let program = "/bin/sleep";
     let others = parse_siblings(&output, program, std::process::id());

@@ -41,6 +41,10 @@ pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
 }
 
 pub(crate) fn write(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
+    replace(path, value, true)
+}
+
+pub(crate) fn replace(path: &Path, value: &impl Serialize, durable: bool) -> std::io::Result<()> {
     use std::io::Write as _;
     let content = serde_json::to_vec(value)?;
     if let Some(parent) = path.parent() {
@@ -53,7 +57,9 @@ pub(crate) fn write(path: &Path, value: &impl Serialize) -> std::io::Result<()> 
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(&temporary)?;
     file.write_all(&content)?;
-    file.sync_data()?;
+    if durable {
+        file.sync_data()?;
+    }
     drop(file);
     std::fs::rename(&temporary, path)
 }

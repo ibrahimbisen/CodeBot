@@ -353,3 +353,14 @@ fn there_is_one_watcher_for_a_data_folder() {
     drop(first);
     assert!(watcher_lock(one.path()).is_some(), "a watcher that is gone can start again");
 }
+
+#[test]
+fn an_app_that_cannot_save_its_heartbeat_is_not_ended() {
+    let data = tempfile::tempdir().unwrap();
+    let mut fake = Fake::new(data.path());
+    let probe = data.path().join("restart-guard").join("probe.json");
+    std::fs::create_dir_all(&probe).unwrap();
+    fake.at(100, |fake| fake.state = State::Frozen);
+    assert_eq!(run(&mut fake, 5000), End::CleanQuit);
+    assert!(fake.launches.is_empty() && fake.signals.is_empty());
+}
