@@ -74,6 +74,14 @@ jobs:
           CODEBOT_X11_TEST: "1"
         run: cargo test -p codebot-screen-x11
 
+      - name: Make and remove the user service for access before sign-in
+        if: matrix.system == 'linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          sleep 3
+          CODEBOT_SYSTEMD_TEST=1 cargo test -p codebot-screen-x11 --test service
+
       - name: Set up Bun and Node
         uses: ./.github/actions/setup-bun
         with:
@@ -102,6 +110,12 @@ jobs:
       - name: Build the app of the tests
         if: matrix.build == 'app'
         run: cargo build --locked -p codebot-tauri-shell --features tauri/custom-protocol
+
+      - name: The app starts on its own virtual desktop
+        if: ${{ matrix.build == 'app' && matrix.system == 'linux' }}
+        run: |
+          sudo apt-get install -y -q --no-install-recommends openbox x11-utils
+          scripts/linux-virtual-desktop-e2e.sh "$CODEBOT_E2E_SHELL_BIN"
 
       - name: The page rule
         if: matrix.build == 'app'

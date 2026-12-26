@@ -1834,6 +1834,7 @@ dependencies = [
  "codebot-remote",
  "codebot-runtime",
  "codebot-screen-windows",
+ "codebot-screen-x11",
  "codebot-team-webrtc",
  "codebot-team-webrtc-native",
  "codebot-velm-host",

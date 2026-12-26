@@ -692,6 +692,9 @@ export const messages = defineMessages("server", {
   "server.desktop.lockedRemoteAllow": "Allow",
   "server.desktop.lockedRemoteUnavailable":
     "Could not read the locked-screen setting of {name}. If its CodeBot is older, update it first in Updates.",
+  "server.desktop.beforeSignInLabel": "Allow access before sign-in",
+  "server.desktop.lockedDescriptionLinux":
+    "Off by default. When on, CodeBot starts after a restart on a virtual desktop of its own, without a sign-in, and remote desktop shows that desktop. Use it on a computer at whose screen nobody signs in. It needs Xvfb and a small desktop (xfce4 or openbox), which CodeBot does not install.",
   "server.desktop.lockedUpdate":
     "The locked-screen helper is older than this app. Update it so that remote desktop keeps working while this computer is locked.",
   "server.desktop.lockedUpdateWindows":

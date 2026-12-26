@@ -12,9 +12,15 @@ interface LockedScreenAccessState {
 }
 
 function descriptionKey(status: LockedScreenAccessStatus): AppTextKey {
+  if (status.platform === "linux") return "server.desktop.lockedDescriptionLinux";
   return status.platform === "win32"
     ? "server.desktop.lockedDescriptionWindows"
     : "server.desktop.lockedDescriptionMac";
+}
+
+/** A Linux computer has no lock screen part: its switch is about the time before somebody signs in. */
+function labelKey(status: LockedScreenAccessStatus): AppTextKey {
+  return status.platform === "linux" ? "server.desktop.beforeSignInLabel" : "server.desktop.lockedLabel";
 }
 
 export function LockedScreenAccessField() {
@@ -76,7 +82,7 @@ export function LockedScreenAccessField() {
                 checked={status().state !== "off"}
                 disabled={state.busy}
                 onChange={(enabled) => void change(enabled)}
-                label={t("server.desktop.lockedLabel")}
+                label={t(labelKey(status()))}
                 description={t(descriptionKey(status()))}
               />
               <Show when={status().state === "update"}>
