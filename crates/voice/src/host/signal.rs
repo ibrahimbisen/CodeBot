@@ -17,7 +17,7 @@ pub struct Parts {
 }
 
 pub const WINDOWED_PARTS: Parts = Parts { maximum_samples: 28 * SAMPLE_RATE, split_search_samples: 4 * SAMPLE_RATE };
-pub const TRANSDUCER_PARTS: Parts = Parts { maximum_samples: 90 * SAMPLE_RATE, split_search_samples: 20 * SAMPLE_RATE };
+pub const TRANSDUCER_PARTS: Parts = Parts { maximum_samples: 20 * SAMPLE_RATE, split_search_samples: 8 * SAMPLE_RATE };
 
 /// `toSamples(pcm, leadingSilence)`: 16-bit little-endian PCM as floats, after `leading_silence` zero samples.
 pub fn to_samples(pcm: &[u8], leading_silence: usize) -> Vec<f32> {

@@ -367,20 +367,20 @@ const RemoteDesktop = createSimpleContext({
       if (!serverId) return;
       stopRemoteDesktopReconnect();
       remoteDesktopViewerConnected = false;
-      const request = ++remoteDesktopConnectionRequest;
+      ++remoteDesktopConnectionRequest;
       clearRemoteDesktopConnectionError();
       setRemoteDesktopSessionEstablished(false);
       setRemoteDesktopViewerFailed(false);
       const session = latestRemoteDesktopSession(serverId);
-      if (session) await disconnectRemoteDesktop(session.id);
-      else await remoteDesktopConnectPromise;
-      if (request !== remoteDesktopConnectionRequest) return;
+      const connecting = remoteDesktopConnectPromise;
       remoteDesktopConnectPromise = null;
       setRemoteDesktopConnectingServerId(null);
       setRemoteDesktopWorkspaceVisible(false);
       setRemoteDesktopWorkspaceServerId(null);
       if (restoreFocus) restoreRemoteDesktopFocus();
       else remoteDesktopRestoreTarget = null;
+      if (session) await disconnectRemoteDesktop(session.id);
+      else await connecting;
     }
     async function releaseRemoteDesktop(serverId: string): Promise<void> {
       if (remoteDesktopWorkspaceServerId() === serverId) await disconnectRemoteDesktopWorkspace();

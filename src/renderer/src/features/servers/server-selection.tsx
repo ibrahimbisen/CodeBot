@@ -71,8 +71,7 @@ const ServerSelection = createSimpleContext({
         if (switchingServers) {
           stopComposerTyping();
           setDirectTyping(false);
-          await disconnectRemoteDesktopWorkspace(false);
-          if (!selectionIsCurrent()) return false;
+          void disconnectRemoteDesktopWorkspace(false).catch(() => undefined);
           await serversPort()
             .browser.setVisible({ visible: false })
             .catch(() => undefined);

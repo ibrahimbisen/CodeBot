@@ -4,6 +4,7 @@ use super::signal::{self, SAMPLE_RATE};
 use super::sherpa::{Api, Detector, OfflineRecognizerConfig, Recognizer, Strings, VadModelConfig};
 use super::{Failure, Libraries, MAXIMUM_THREADS, answer, integer, is_session_config, pcm, provider_for, request_id, string};
 use serde_json::{Map, Value};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
 const WHISPER_TOKENS_PER_SECOND: &str = "15";
@@ -71,6 +72,51 @@ struct Loaded {
     language: String,
     num_threads: i32,
     provider: String,
+    finished: Vec<FinishedPart>,
+}
+
+struct FinishedPart {
+    fingerprint: u64,
+    text: String,
+}
+
+fn fingerprint(part: &[f32], language: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    language.hash(&mut hasher);
+    part.len().hash(&mut hasher);
+    for sample in part {
+        sample.to_bits().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn decode_parts(
+    finished: &mut Vec<FinishedPart>,
+    samples: &[f32],
+    parts: signal::Parts,
+    language: &str,
+    mut decode: impl FnMut(&[f32]) -> Result<String, Failure>,
+) -> Result<String, Failure> {
+    let ranges = signal::split_into_parts(samples, parts);
+    let mut kept = Vec::new();
+    let mut text = String::new();
+    for (index, (start, end)) in ranges.iter().enumerate() {
+        let part = &samples[*start..*end];
+        let decoded = if index + 1 == ranges.len() {
+            decode(part)?
+        } else {
+            let fingerprint = fingerprint(part, language);
+            let decoded = match finished.iter().find(|known| known.fingerprint == fingerprint) {
+                Some(known) => known.text.clone(),
+                None => decode(part)?,
+            };
+            kept.push(FinishedPart { fingerprint, text: decoded.clone() });
+            decoded
+        };
+        text = signal::join_text(&text, &decoded);
+    }
+    *finished = kept;
+    Ok(text)
 }
 
 #[derive(Default)]
@@ -154,12 +200,12 @@ impl Host {
             None => &recording[..],
         };
         let parts = if loaded.engine == Engine::NemoTransducer { signal::TRANSDUCER_PARTS } else { signal::WINDOWED_PARTS };
-        let mut text = String::new();
-        for (start, end) in signal::split_into_parts(samples, parts) {
-            let part = &samples[start..end];
-            let decoded = if speech.is_some() { decode(loaded, &signal::with_end_silence(part))? } else { decode(loaded, part)? };
-            text = signal::join_text(&text, &decoded);
-        }
+        let mut finished = std::mem::take(&mut loaded.finished);
+        let text = decode_parts(&mut finished, samples, parts, &loaded.language, |part| {
+            if speech.is_some() { decode(loaded, &signal::with_end_silence(part)) } else { decode(loaded, part) }
+        });
+        loaded.finished = finished;
+        let text = text?;
         Ok(text)
     }
 
@@ -185,6 +231,7 @@ impl Host {
             language: request.language.clone(),
             num_threads: request.num_threads,
             provider,
+            finished: Vec::new(),
         });
         Ok(())
     }
@@ -307,5 +354,49 @@ mod tests {
         assert_eq!(text(transducer.model_config.model_type).as_deref(), Some("nemo_transducer"));
         assert_eq!(transducer.feat_config.sample_rate, 16_000);
         let _ = super::super::sherpa::library_name();
+    }
+
+    fn recording(seconds: usize) -> Vec<f32> {
+        (0..seconds * SAMPLE_RATE).map(|index| ((index % 997) as f32 / 997.0) - 0.5).collect()
+    }
+
+    #[test]
+    fn a_growing_recording_is_decoded_in_short_parts_and_finished_parts_only_once() {
+        let whole = recording(123);
+        let mut finished = Vec::new();
+        let mut decoded = Vec::new();
+        for seconds in 1..=123 {
+            decode_parts(&mut finished, &whole[..seconds * SAMPLE_RATE], signal::TRANSDUCER_PARTS, "", |part| {
+                decoded.push(part.len());
+                Ok("x".to_owned())
+            })
+            .unwrap();
+        }
+        let longest = decoded.iter().max().copied().unwrap_or_default();
+        assert!(longest <= 20 * SAMPLE_RATE, "a part of {} s", longest / SAMPLE_RATE);
+        let parts = signal::split_into_parts(&whole, signal::TRANSDUCER_PARTS).len();
+        assert!(decoded.len() < 123 + parts, "{} decodes for {parts} parts", decoded.len());
+    }
+
+    #[test]
+    fn finished_parts_keep_their_text_and_another_recording_or_language_does_not_get_it() {
+        let parts = signal::Parts { maximum_samples: 2 * SAMPLE_RATE, split_search_samples: SAMPLE_RATE };
+        let first = recording(5);
+        let mut finished = Vec::new();
+        let mut number = 0;
+        let mut decode = |_: &[f32]| {
+            number += 1;
+            Ok(number.to_string())
+        };
+        let text = decode_parts(&mut finished, &first, parts, "de", &mut decode).unwrap();
+        let again = decode_parts(&mut finished, &first, parts, "de", &mut decode).unwrap();
+        assert_eq!(text.split(' ').count(), again.split(' ').count());
+        assert_eq!(text.split(' ').next(), again.split(' ').next());
+        assert_ne!(text.split(' ').last(), again.split(' ').last());
+        let other = decode_parts(&mut finished, &first, parts, "en", &mut decode).unwrap();
+        assert_ne!(other.split(' ').next(), text.split(' ').next());
+        let silence = vec![0.0; 5 * SAMPLE_RATE];
+        let quiet = decode_parts(&mut finished, &silence, parts, "en", &mut decode).unwrap();
+        assert_ne!(quiet.split(' ').next(), other.split(' ').next());
     }
 }
