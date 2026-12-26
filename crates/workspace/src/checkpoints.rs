@@ -243,7 +243,9 @@ impl Checkpoints {
     }
 
     fn with_index<T>(&self, repo: &Repository, work: impl FnOnce(&str) -> Outcome<T>) -> Outcome<T> {
-        let index = std::env::temp_dir().join(format!("codebot-checkpoint-{}{}.index", suffix(), suffix()));
+        // Beside the index of the repository: on the same disk the system clones the file. A copy to the temporary folder
+        // writes the whole index again at each checkpoint of a project on another disk, hundreds of MB over a day.
+        let index = repo.index.with_file_name(format!("codebot-checkpoint-{}{}.index", suffix(), suffix()));
         let _ = std::fs::copy(&repo.index, &index);
         let result = work(&index.to_string_lossy());
         let _ = std::fs::remove_file(&index);
@@ -445,6 +447,20 @@ mod tests {
         let undo = checkpoints.restore(Some(&folder), "agent-1", &result.safety.unwrap().id).unwrap();
         assert_eq!(undo.changed_files, 2);
         assert!(root.join("new/b.txt").exists());
+    }
+
+    #[test]
+    fn the_temporary_index_is_on_the_disk_of_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q"]);
+        std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        git(dir.path(), &["add", "a.txt"]);
+        let checkpoints = Checkpoints::new("git", None);
+        let repo = checkpoints.repository(Some(&dir.path().to_string_lossy()), "agent-1").unwrap_or_else(|_| panic!("a repository"));
+        let used = checkpoints.with_index(&repo, |index| Ok(PathBuf::from(index))).unwrap_or_else(|_| panic!("a path"));
+        assert_eq!(used.parent(), repo.index.parent());
+        assert_ne!(used, repo.index);
+        assert!(!used.exists(), "removed after the work");
     }
 
     #[test]

@@ -11,3 +11,4 @@
 - The log says when the whole app did not run for a time. A notification that hangs does not stop the watch of the app.
 - With many subagents, the app does much less work: their new steps reach the chat at most once each second.
 - The app no longer reads a whole subagent transcript again and again when its model has no effort setting.
+- A project on another disk no longer makes the app write the whole Git index again for each checkpoint.
