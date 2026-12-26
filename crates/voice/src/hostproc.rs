@@ -143,6 +143,8 @@ impl HostClient {
             .stderr(Stdio::null())
             .kill_on_drop(true);
         codebot_bridge::process::hide_console(command.as_std_mut());
+        #[cfg(target_os = "macos")]
+        command.env("MallocLargeCache", "0");
         let Ok(mut child) = command.spawn() else { return false };
         let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.start_kill();

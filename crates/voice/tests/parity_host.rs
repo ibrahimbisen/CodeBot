@@ -74,9 +74,8 @@ fn speech_trimming_and_parts_match_the_typescript_host() {
             None => (0, &recording[..]),
         };
         assert_eq!(ranges(&signal::split_into_parts(base, signal::WINDOWED_PARTS), offset), record["whisperParts"], "{name} whisper parts");
-        let ninety_seconds = signal::Parts { maximum_samples: 90 * 16_000, split_search_samples: 20 * 16_000 };
         assert_eq!(
-            ranges(&signal::split_into_parts(&recording, ninety_seconds), 0),
+            ranges(&signal::split_into_parts(&recording, signal::TRANSDUCER_PARTS), 0),
             record["transducerParts"],
             "{name} transducer parts"
         );
