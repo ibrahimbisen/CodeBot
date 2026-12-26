@@ -90,6 +90,8 @@ const viewerLockedSchema = z.object({
   sessionId: z.string().min(1),
   locked: z.boolean(),
   detail: z.string().max(300).optional(),
+  /** The owner can allow the lock screen of a Mac from here. */
+  allow: z.boolean().optional(),
 });
 const viewerLockPartSchema = z.object({
   source: z.literal("codebot-moonlight"),
@@ -117,6 +119,7 @@ const viewerInputSchema = z.object({
 type ViewerInput = z.infer<typeof viewerInputSchema>;
 type ViewerOrder =
   | RemoteViewerCommand
+  | { type: "allow-locked-access" }
   | { type: "input-options"; control: boolean; macShortcuts: boolean; actualSize: boolean };
 const viewerAudioMessageSchema = z.object({
   source: z.literal("codebot-moonlight"),
@@ -134,6 +137,8 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
   const [hostLocked, setHostLocked] = createSignal(false);
   const [lockedDetail, setLockedDetail] = createSignal<string | null>(null);
   const [lockPartNotice, setLockPartNotice] = createSignal<string | null>(null);
+  const [lockedOffer, setLockedOffer] = createSignal(false);
+  const [lockedConfirm, setLockedConfirm] = createSignal(false);
   const [soundAvailable, setSoundAvailable] = createSignal(false);
   const [viewerStats, setViewerStats] = createSignal<ViewerStats | null>(null);
   const [viewerInput, setViewerInput] = createSignal<ViewerInput | null>(null);
@@ -186,6 +191,8 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
         setLockPartNotice(null);
         setHomeNetwork(false);
         setHostLocked(false);
+        setLockedOffer(false);
+        setLockedConfirm(false);
         setViewerError(null);
         setViewerState(
           session.phase === "connected" ? "connected" : session.phase === "error" ? "error" : "connecting",
@@ -382,6 +389,9 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
       if (lock.data.sessionId === session.id) {
         setLockedDetail(lock.data.locked ? (lock.data.detail ?? null) : null);
         setHostLocked(lock.data.locked);
+        const offer = lock.data.locked && lock.data.allow === true;
+        setLockedOffer(offer);
+        if (!offer) setLockedConfirm(false);
       }
       return;
     }
@@ -746,6 +756,32 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
                   : props.server.name}
               </strong>
               <span>{lockedDetail() ?? t("remoteDesktop.lockedMessage")}</span>
+              <Show when={lockedOffer() && !props.viewOnly}>
+                <Show
+                  when={lockedConfirm()}
+                  fallback={
+                    <Button type="button" size="sm" onClick={() => setLockedConfirm(true)}>
+                      {t("remoteDesktop.lockedAllow")}
+                    </Button>
+                  }
+                >
+                  <span>{t("remoteDesktop.lockedAllowConfirm", { name: props.server.name })}</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setLockedOffer(false);
+                      setLockedConfirm(false);
+                      sendToViewer({ type: "allow-locked-access" });
+                    }}
+                  >
+                    {t("remoteDesktop.lockedAllowYes")}
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setLockedConfirm(false)}>
+                    {t("common.cancel")}
+                  </Button>
+                </Show>
+              </Show>
             </div>
           </Show>
           <Show when={notice() === "connecting"}>

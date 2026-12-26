@@ -510,7 +510,19 @@ export function createMockTeam(
     },
   };
 
+  let remoteLockedAccess = false;
+  const lockedAccess = () => ({
+    state: remoteLockedAccess ? ("on" as const) : ("off" as const),
+    platform: "darwin",
+    screenRecording: true,
+    accessibility: true,
+  });
   const remoteDesktop: CodeBotDesktopApi["remoteDesktop"] = {
+    getLockedAccess: async () => lockedAccess(),
+    setLockedAccess: async (input) => {
+      remoteLockedAccess = input.enabled;
+      return lockedAccess();
+    },
     checkSetup: async () => ({
       platform: "darwin",
       hostName: "Mac mini",

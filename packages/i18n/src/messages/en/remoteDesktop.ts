@@ -36,7 +36,12 @@ export const messages = defineMessages("remoteDesktop", {
   "remoteDesktop.notAllowed":
     "The owner of {name} does not let your role control it. An owner can change this in Server Settings > Remote desktop.",
   "remoteDesktop.lockedTitle": "The screen on {name} is locked",
-  "remoteDesktop.lockedMessage": "The screen shows again when someone unlocks it. CodeBot does not unlock it.",
+  "remoteDesktop.lockedMessage":
+    "Unlock it at that computer. To control it while it is locked, update CodeBot there (Server Settings > Updates), then allow access when locked.",
+  "remoteDesktop.lockedAllow": "Allow access when locked",
+  "remoteDesktop.lockedAllowConfirm":
+    "Only you, the owner of this server, can then see the lock screen of {name} and type there. It stays on until you turn it off in Server Settings > Remote desktop.",
+  "remoteDesktop.lockedAllowYes": "Allow",
   "remoteDesktop.notSharingTitle": "{name} is not sharing its screen",
   "remoteDesktop.notSharingDescription":
     "The server blocks CodeBot from recording its screen. On that server, open System Settings → Privacy & Security → Screen Recording, turn on CodeBot, then try again here.",

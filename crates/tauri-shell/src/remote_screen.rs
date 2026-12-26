@@ -105,6 +105,8 @@ impl MacScreen {
             app: app.clone(),
             locked,
             lock_display: Mutex::default(),
+            lock_watch: Mutex::default(),
+            lock_failure: Mutex::default(),
             asked: AtomicBool::new(false),
             hands: hands::Hands::default(),
             shapes: pointer::Shapes::default(),
@@ -120,6 +122,10 @@ struct MacScreen {
     locked: Arc<lock::Setting>,
     /// The display whose lock screen the owner sees.
     lock_display: Mutex<Option<u32>>,
+    /// The frames of that lock screen, to see a black picture and keys that do nothing.
+    lock_watch: Mutex<Option<lock::Watch>>,
+    /// Why the last try gave no picture of the lock screen.
+    lock_failure: Mutex<Option<lock::NoPicture>>,
     /// The permission questions were shown in this run.
     asked: AtomicBool,
     hands: hands::Hands,
@@ -154,6 +160,21 @@ impl MacScreen {
         let keys = Arc::new(tokio::time::timeout(Duration::from_secs(2), rx).await.ok().and_then(Result::ok).unwrap_or_default());
         *self.layout.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), Arc::clone(&keys)));
         keys
+    }
+
+    /// A text of the lock screen with the name of this computer.
+    fn lock_text(&self, key: &str) -> String {
+        text_with(key, &[("name", host_name().as_str().into())])
+    }
+
+    /// Keeps and logs why there is no picture of the lock screen (each reason once, without private data).
+    fn no_picture(&self, why: lock::NoPicture) -> String {
+        let mut last = self.lock_failure.lock().unwrap_or_else(PoisonError::into_inner);
+        if *last != Some(why) {
+            tracing::warn!("remote screen: no picture of the lock screen: {}", why.log_text());
+            *last = Some(why);
+        }
+        self.lock_text(why.text_key())
     }
 
     /// One input of the viewer on the display.
@@ -271,22 +292,57 @@ impl ScreenPort for MacScreen {
     }
 
     fn locked_message_for(&self, owner: bool) -> Option<String> {
-        lock::notice_key(owner, self.locked.on()).map(|key| text_with(key, &[("name", host_name().as_str().into())]))
+        lock::notice_key(owner, self.locked.on(), mac::screen_access_granted(), input::trusted()).map(|key| self.lock_text(key))
+    }
+
+    fn secure_offer(&self) -> bool {
+        !self.locked.on() && mac::screen_access_granted() && input::trusted()
     }
 
     fn secure_screen(&self) -> bool {
         self.locked.on() && session::screen_locked()
     }
 
+    /// The display wakes and the capture starts, but no frame came.
     fn secure_picture_missing(&self) -> Option<String> {
-        Some(text_with("status.remote.macLockScreenNoPicture", &[("name", host_name().as_str().into())]))
+        let kept = *self.lock_failure.lock().unwrap_or_else(PoisonError::into_inner);
+        let display = *self.lock_display.lock().unwrap_or_else(PoisonError::into_inner);
+        let why = match kept {
+            Some(why) if why != lock::NoPicture::Nothing => why,
+            _ if display.is_some_and(lock::display_asleep) => lock::NoPicture::DisplayAsleep,
+            _ => lock::NoPicture::Nothing,
+        };
+        Some(self.no_picture(why))
+    }
+
+    /// The owner reads this over the picture of the lock screen: what macOS does not do there.
+    fn lock_part_notice(&self) -> Option<String> {
+        let mut watch = self.lock_watch.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.secure_screen() {
+            *watch = None;
+            return None;
+        }
+        if !input::trusted() {
+            return Some(self.lock_text("status.remote.macLockScreenNoAccessibility"));
+        }
+        let trouble = watch.as_mut()?.trouble(Instant::now(), lock::is_black)?;
+        let (key, log) = match trouble {
+            lock::Trouble::Black => ("status.remote.macLockScreenBlack", "the picture is black"),
+            lock::Trouble::NoKeys => ("status.remote.macLockScreenNoKeys", "input dropped: the screen did not change after a key"),
+        };
+        let asleep = self.lock_display.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(lock::display_asleep);
+        tracing::warn!("remote screen: the lock screen: {log} (display asleep: {asleep})");
+        Some(self.lock_text(key))
     }
 
     fn secure_frames(&self, display_id: Option<String>, sink: FrameSink) -> BoxFuture<'_, Result<StreamGuard, String>> {
         Box::pin(async move {
-            let missing = || self.secure_picture_missing().unwrap_or_default();
-            if !self.secure_screen() || !mac::screen_access_granted() {
-                return Err(missing());
+            *self.lock_watch.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            if !self.secure_screen() {
+                return Err("The screen is not locked now.".into());
+            }
+            if !mac::screen_access_granted() {
+                return Err(self.no_picture(lock::NoPicture::CaptureRefused));
             }
             let awake = lock::Awake::hold();
             // A display that was off takes a moment to come back.
@@ -299,19 +355,26 @@ impl ScreenPort for MacScreen {
                     .find(|display| wanted == Some(display.id.to_string().as_str()))
                     .or_else(|| displays.iter().find(|display| display.primary))
                     .cloned();
-                if let Some(display) = found {
-                    break display;
+                if let Some(display) = found.as_ref().filter(|display| !lock::display_asleep(display.id)) {
+                    break display.clone();
                 }
                 if tokio::time::Instant::now() >= deadline {
-                    return Err(missing());
+                    // A display that reports sleep can still give frames: then the capture is tried.
+                    match found {
+                        Some(display) => break display,
+                        None => return Err(self.no_picture(lock::NoPicture::DisplayAsleep)),
+                    }
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
             };
             *self.lock_display.lock().unwrap_or_else(PoisonError::into_inner) = Some(display.id);
+            let frames = sink.subscribe();
             let stream = self.stream(display.id.to_string(), LOCK_WIDTH, FRAME_RATE, sink).await.map_err(|error| {
-                tracing::warn!("remote screen: no stream of the lock screen: {error}");
-                missing()
+                tracing::warn!("remote screen: the stream of the lock screen did not start: {error}");
+                self.no_picture(lock::NoPicture::CaptureRefused)
             })?;
+            *self.lock_failure.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            *self.lock_watch.lock().unwrap_or_else(PoisonError::into_inner) = Some(lock::Watch::new(frames));
             Ok(Box::new((stream, awake)) as StreamGuard)
         })
     }
@@ -323,7 +386,15 @@ impl ScreenPort for MacScreen {
             }
             let display = *self.lock_display.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(display) = display else { return Err("The lock screen is not shown yet.".into()) };
+            if !input::trusted() {
+                return Err("Accessibility is not allowed.".into());
+            }
             lock::wake();
+            if lock::shows_a_character(&value)
+                && let Some(watch) = self.lock_watch.lock().unwrap_or_else(PoisonError::into_inner).as_mut()
+            {
+                watch.typed(Instant::now());
+            }
             // Text (a phone keyboard, a paste) goes in key by key: the password field takes keys, and nothing goes
             // to the clipboard.
             if value.get("type").and_then(Value::as_str) == Some("text") {

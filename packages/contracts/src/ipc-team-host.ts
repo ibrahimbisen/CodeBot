@@ -527,6 +527,19 @@ export interface LockedScreenAccessStatus {
   platform: "darwin" | "win32" | "linux";
 }
 
+/** "Allow access when this computer is locked" of a joined Mac, as its owner reads it from another computer. */
+export interface RemoteLockedAccess {
+  state: LockedScreenAccessState;
+  platform: string;
+  screenRecording: boolean;
+  accessibility: boolean;
+}
+
+export interface SetRemoteLockedAccessInput {
+  serverId: string;
+  enabled: boolean;
+}
+
 export interface SetLockedScreenAccessInput {
   enabled: boolean;
 }

@@ -38,6 +38,7 @@ import {
   parseReorderServers,
   parseSendDirectMessage,
   parseSetLockedScreenAccess,
+  parseSetRemoteLockedAccess,
   parseSetServerHidden,
   parseSetServerMuted,
   parseSetServerNotificationLevel,
@@ -278,6 +279,13 @@ export function teamIpcHandlers({
           remote: () => runCauseEffect(remoteServers.testRemoteDesktop(input)),
         }),
       ),
+      // Only the shipped Rust app reads and changes this on a joined computer.
+      getLockedAccess: payloadHandler(stringPayload("serverId"), () => {
+        throw new Error(sourceText("error.remote.lockedAccessUnsupported"));
+      }),
+      setLockedAccess: payloadHandler(parseSetRemoteLockedAccess, () => {
+        throw new Error(sourceText("error.remote.lockedAccessUnsupported"));
+      }),
       list: handler(() => remoteDesktop.list()),
       connect: payloadHandler(parseRemoteDesktopConnect, (request) => runCauseEffect(remoteDesktop.connect(request))),
       selectDisplay: payloadHandler(parseRemoteDesktopDisplay, (request) =>

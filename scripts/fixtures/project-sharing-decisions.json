@@ -695,6 +695,8 @@
     "/v1/remote-screen/": "role",
     "/v1/remote-screen/capabilities": "role",
     "/v1/remote-screen/display": "role",
+    "/v1/remote-screen/locked-access": "role",
+    "/v1/remote-screen/locked-access/status": "role",
     "/v1/remote-screen/sessions": "role",
     "/v1/remote-screen/sessions/": "role",
     "/v1/remote-screen/sessions/ab_1/viewer": "role",

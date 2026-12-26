@@ -44,15 +44,17 @@ impl LockedNotice {
             None => port.locked_message_for(out.owner),
         };
         let message = detail.clone().unwrap_or_else(|| text_with("status.remote.screenLocked", &[("name", port.names().0.as_str().into())]));
-        if self.0.as_ref() == Some(&message) {
+        let allow = out.owner && port.secure_offer();
+        let key = format!("{allow}{message}");
+        if self.0.as_ref() == Some(&key) {
             return;
         }
-        let mut told = json!({ "type": "locked", "locked": true, "message": message });
+        let mut told = json!({ "type": "locked", "locked": true, "message": message, "allow": allow });
         if let Some(detail) = detail {
             told["detail"] = detail.into();
         }
         out.sender.send_text(told.to_string());
-        self.0 = Some(message);
+        self.0 = Some(key);
     }
 
     pub fn clear(&mut self, out: &FrameOut) {

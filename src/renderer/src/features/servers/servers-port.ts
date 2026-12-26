@@ -55,7 +55,7 @@ export interface ServersPort {
   notifications: Pick<CodeBotDesktopApi["notifications"], "onOpened" | "onWorkflowOpened">;
   remoteDesktop: Pick<
     CodeBotDesktopApi["remoteDesktop"],
-    "checkSetup" | "connect" | "disconnect" | "list" | "openSetup" | "test"
+    "checkSetup" | "connect" | "disconnect" | "getLockedAccess" | "list" | "openSetup" | "setLockedAccess" | "test"
   >;
   servers: Pick<
     CodeBotDesktopApi["servers"],

@@ -18,6 +18,7 @@ import {
   type RemoteDesktopConnectResult,
   type RemoteDesktopDisplay,
   type RemoteDesktopSession,
+  type RemoteLockedAccess,
   type ScopedDirectMessageEvent,
   type ScopedDirectTypingEvent,
   type ScopedTeamPresenceSnapshot,
@@ -131,6 +132,15 @@ export function decodeRemoteControlPolicy(value: unknown): RemoteControlPolicy {
   const policy = decodeRecord(value, "remote control policy");
   if (!isRemoteControlAccess(policy.access)) throw new Error("Invalid remote control access.");
   return { access: policy.access, askOnHost: requiredBoolean(policy, "askOnHost") };
+}
+
+export function decodeRemoteLockedAccess(value: unknown): RemoteLockedAccess {
+  const status = decodeLockedScreenAccessStatus(value);
+  const record: { screenRecording?: unknown; accessibility?: unknown } =
+    typeof value === "object" && value !== null ? value : {};
+  if (typeof record.screenRecording !== "boolean" || typeof record.accessibility !== "boolean")
+    throw new Error("Invalid locked screen access state.");
+  return { ...status, screenRecording: record.screenRecording, accessibility: record.accessibility };
 }
 
 export function decodeLockedScreenAccessStatus(value: unknown): LockedScreenAccessStatus {

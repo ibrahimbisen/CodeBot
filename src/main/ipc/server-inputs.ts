@@ -14,6 +14,7 @@ import type {
   ReorderServersInput,
   SendDirectMessageInput,
   SetLockedScreenAccessInput,
+  SetRemoteLockedAccessInput,
   SetServerHiddenInput,
   SetServerMutedInput,
   SetServerNotificationLevelInput,
@@ -255,6 +256,11 @@ export function parseRemoteControlPolicy(value: unknown): RemoteControlPolicy {
 export function parseSetLockedScreenAccess(value: unknown): SetLockedScreenAccessInput {
   if (!isObject(value) || !isBoolean(value.enabled)) throw new Error("Invalid locked screen access change.");
   return { enabled: value.enabled };
+}
+
+export function parseSetRemoteLockedAccess(value: unknown): SetRemoteLockedAccessInput {
+  if (!isObject(value) || !isBoolean(value.enabled)) throw new Error("Invalid locked screen access change.");
+  return { serverId: requireString(value.serverId, "serverId", INPUT_LIMITS.identifier), enabled: value.enabled };
 }
 
 export function parseRemoteDesktopSetupAction(value: unknown): RemoteDesktopSetupAction {

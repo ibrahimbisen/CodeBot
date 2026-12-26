@@ -13,7 +13,7 @@ use codebot_bridge::protocol::RpcError;
 use serde_json::{Value, json};
 
 /// The request channels of the group, in the order of the contract.
-pub const REQUESTS: [&str; 7] = [
+pub const REQUESTS: [&str; 9] = [
     "remote-desktop:check-setup",
     "remote-desktop:open-setup",
     "remote-desktop:test",
@@ -21,6 +21,8 @@ pub const REQUESTS: [&str; 7] = [
     "remote-desktop:connect",
     "remote-desktop:select-display",
     "remote-desktop:disconnect",
+    "remote-desktop:get-locked-access",
+    "remote-desktop:set-locked-access",
 ];
 
 /// The event of the group: the session list, to the main window only (`forwardRemoteDesktopSessions`).
@@ -101,6 +103,23 @@ async fn remote_test(services: &AppServices, input: &TestInput) -> Outcome<Value
         .map_err(service_failure)
 }
 
+/// "Allow access when this computer is locked" of a joined computer. The host answers only its owner. This computer's
+/// own setting is in the `host` group.
+async fn locked_access(services: &AppServices, server_id: &str, enabled: Option<bool>) -> Outcome<Value> {
+    if server_id == LOCAL_SERVER_ID {
+        return Err(Failure::plain(text("error.remote.lockedAccessUnsupported")));
+    }
+    let (route, body) = match enabled {
+        Some(enabled) => (routes::LOCKED_ACCESS, json!({ "enabled": enabled })),
+        None => (routes::LOCKED_ACCESS_STATUS, json!({})),
+    };
+    services
+        .servers()
+        .request_decoded(server_id, route, RemoteRequestInit::post(body), |value| Ok(value.clone()))
+        .await
+        .map_err(service_failure)
+}
+
 /// Answers a request channel of the group (`params`: the renderer's argument).
 pub async fn handle(
     services: &AppServices,
@@ -148,6 +167,17 @@ pub async fn handle(
             let session_id = require_string(Some(params), "sessionId", IDENTIFIER_LIMIT)?;
             manager.disconnect(&session_id).await;
             Ok(Value::Null)
+        }
+        "remote-desktop:get-locked-access" => {
+            let server_id = require_string(Some(params), "serverId", IDENTIFIER_LIMIT)?;
+            locked_access(services, &server_id, None).await
+        }
+        "remote-desktop:set-locked-access" => {
+            let server_id = require_string(params.get("serverId"), "serverId", IDENTIFIER_LIMIT)?;
+            let Some(enabled) = params.get("enabled").and_then(Value::as_bool) else {
+                return refuse("The locked computer setting is required.");
+            };
+            locked_access(services, &server_id, Some(enabled)).await
         }
         other => Err(Failure::plain(format!("No handler for {other}."))),
     }
