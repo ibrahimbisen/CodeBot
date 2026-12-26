@@ -178,7 +178,7 @@ pub(crate) fn close_when_done(inner: &Arc<Inner>, runtime: &mut Runtime) {
         let mut state = inner.lock();
         let done = |runtime: &&Runtime| runtime.serial == serial && runtime.detached.is_some() && runtime.background_tasks == 0;
         if state.threads.get(&thread_id).filter(done).is_some() {
-            close_runtime(&inner, &mut state, &thread_id, End::Closed, false);
+            close_runtime(&inner, &mut state, &thread_id, End::Closed, false, "left chat done");
         }
     });
 }
@@ -213,7 +213,7 @@ impl ClaudeAgentClient {
         if tasks > 0 {
             runtime.detached = Some(Detached::default());
         } else {
-            close_runtime(&self.inner, &mut state, thread_id, End::Closed, false);
+            close_runtime(&self.inner, &mut state, thread_id, End::Closed, false, "chat left");
         }
         Ok(json!({ "tasks": tasks }))
     }

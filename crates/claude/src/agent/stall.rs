@@ -50,7 +50,7 @@ pub(crate) async fn watch(inner: Arc<Inner>, thread_id: String, serial: u64) {
             "Closed a Claude query that sent nothing past the stall limit."
         );
         turn.stalled = true;
-        close_runtime(&inner, &mut state, &thread_id, End::Closed, true);
+        close_runtime(&inner, &mut state, &thread_id, End::Closed, true, "no output past the stall limit");
         return;
     }
 }

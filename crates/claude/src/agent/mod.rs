@@ -669,6 +669,7 @@ impl ClaudeAgentClient {
             let ids: Vec<String> = state.threads.keys().cloned().collect();
             for id in ids {
                 if let Some(runtime) = state.threads.get(&id) {
+                    closing::log_end(runtime, "provider client stopped");
                     stopped_work::record(&config_directory, runtime);
                 }
                 turn::stop_background_cards(&self.inner.emitter, &mut state, &id);
@@ -1264,7 +1265,7 @@ impl ClaudeAgentClient {
                     return Ok(());
                 }
                 tracing::info!(thread_id, reason = "configuration-change", "Restarting a Claude query.");
-                closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false);
+                closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false, "settings changed");
             }
         }
         self.start_thread(thread_id, config, Opening::Resume).await
@@ -1284,7 +1285,7 @@ impl ClaudeAgentClient {
             config.model = runtime.config.model.clone();
             config.effort = runtime.config.effort.clone();
             tracing::info!(thread_id, reason = "configuration-change", "Restarting a Claude query.");
-            closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false);
+            closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false, "settings changed");
             config
         };
         self.start_thread(thread_id, config, Opening::Resume).await
@@ -1468,7 +1469,7 @@ impl ClaudeAgentClient {
             let restart = restart(&state);
             if restart.is_some() {
                 tracing::info!(thread_id, reason = "ultracode", "Restarting a Claude query.");
-                closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, true);
+                closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, true, "ultracode");
             }
             restart
         };

@@ -48,7 +48,7 @@ fn release(inner: &Inner, state: &mut State, thread_id: &str) {
     if let Some(runtime) = state.threads.get_mut(thread_id) {
         runtime.unreported_tasks.clear();
     }
-    close_runtime(inner, state, thread_id, End::Closed, true);
+    close_runtime(inner, state, thread_id, End::Closed, true, "idle");
     tracing::info!(thread_id, "Released an idle Claude process.");
 }
 

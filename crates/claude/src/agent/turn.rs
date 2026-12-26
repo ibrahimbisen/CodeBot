@@ -1905,7 +1905,7 @@ pub(crate) fn close_if_stop_ignored(inner: Arc<Inner>, thread_id: String, serial
             return;
         }
         tracing::warn!(thread_id, "Closed a Claude query that did not end its turn after a stop.");
-        close_runtime(&inner, &mut state, &thread_id, End::Closed, true);
+        close_runtime(&inner, &mut state, &thread_id, End::Closed, true, "stop not confirmed");
     });
 }
 
