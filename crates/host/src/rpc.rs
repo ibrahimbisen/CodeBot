@@ -299,7 +299,11 @@ pub async fn handle(service: &Arc<HostService>, channel: &str, payload: &Value) 
         "host:get-locked-screen-access" => service.get_locked_screen_access().await,
         "host:set-locked-screen-access" => {
             let enabled = parse_set_locked_screen_access(payload)?;
-            service.set_locked_screen_access(enabled).await
+            match payload.get("beforeSignIn") {
+                None => service.set_locked_screen_access(enabled).await,
+                Some(Value::Bool(before)) => service.set_access_before_sign_in(*before).await,
+                Some(_) => Err(fail("Invalid locked screen access change.")),
+            }
         }
         "host:list-invites" => service.list_invites().await,
         "host:revoke-invite" => {

@@ -352,6 +352,11 @@ pub trait LockedScreenAccess: Send + Sync {
     fn status(&self) -> BoxFuture<'_, HostResult<Value>>;
     /// `set(enabled)`.
     fn set(&self, enabled: bool) -> BoxFuture<'_, HostResult<Value>>;
+    /// Turns access before sign-in on (or renews it) or off; answers the status. A platform that has it also answers
+    /// `beforeSignIn` in [`status`](Self::status).
+    fn set_before_sign_in(&self, _enabled: bool) -> BoxFuture<'_, HostResult<Value>> {
+        ready(Err(HostError::text("error.remote.lockedAccessUnsupported")))
+    }
     fn install(&self, access: Arc<dyn LockedScreenAccess>) {
         let _ = access;
     }
@@ -381,6 +386,9 @@ impl LockedScreenAccess for AppLockedAccess {
     }
     fn set(&self, enabled: bool) -> BoxFuture<'_, HostResult<Value>> {
         self.now().set(enabled)
+    }
+    fn set_before_sign_in(&self, enabled: bool) -> BoxFuture<'_, HostResult<Value>> {
+        self.now().set_before_sign_in(enabled)
     }
     fn install(&self, access: Arc<dyn LockedScreenAccess>) {
         let _ = self.installed.set(access);

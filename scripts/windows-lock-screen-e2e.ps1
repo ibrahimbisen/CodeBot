@@ -255,6 +255,64 @@ Set-AuthenticodeSignature $app -Certificate $certificate | Out-Null
 Probe 'a new version with the same publisher may connect' $app @('open', 'Ok')
 Remove-Item $trusted.PSPath
 
+# Access before sign-in: the second service. The runner has a signed-in user, so the lock screen service never
+# starts it here; it is started by hand once, with a setup file that no account knows.
+$reachName = 'CodeBotBeforeSignIn'
+$reachFolder = Join-Path $installed 'before-sign-in'
+$reachRecord = Join-Path $reachFolder 'record.json'
+Copy-Item (Join-Path $Binaries 'codebot-before-sign-in.exe') (Join-Path $folder 'codebot-before-sign-in.exe')
+$setup = Join-Path $folder 'before-sign-in.setup'
+$accountUrl = (Select-String -Path (Join-Path $PSScriptRoot '..\crates\account\src\settings.rs') -Pattern 'DEFAULT_URL: &str = "([^"]+)"').Matches[0].Groups[1].Value
+$member = @{ id = 'm1'; username = 'owner'; role = 'owner'; createdAt = '2026-01-01T00:00:00.000Z'; accountId = 'u1' }
+$team = @{ version = 1; serverId = 'h1'; serverName = 'CI'; publicKey = 'public'; privateKey = 'private'; members = @($member); invites = @(); sessions = @() }
+@{ version = 1; accountUrl = $accountUrl; hostId = 'h1'; machineToken = 'test'; team = @{ version = 2; activeAccountId = 'u1'; hosts = @($team) } } |
+  ConvertTo-Json -Depth 8 -Compress | Set-Content -Path $setup -NoNewline -Encoding ascii
+function BeforeOn { (Start-Process $service -ArgumentList 'before-sign-in-on', "`"$setup`"" -Wait -PassThru).ExitCode -eq 0 }
+function ReachIsGone { ($null -eq (Get-Service $reachName -ErrorAction SilentlyContinue)) -and -not (Test-Path $reachFolder) -and -not (Test-Path (Join-Path $installed 'codebot-before-sign-in.exe')) }
+function StartMode { (Get-CimInstance Win32_Service -Filter "Name='$serviceName'").StartMode }
+
+Check 'access before sign-in is turned on' (BeforeOn)
+$reach = Get-CimInstance Win32_Service -Filter "Name='$reachName'"
+Check 'the second service has its own account and starts on demand' ($reach.StartName -eq "NT SERVICE\$reachName" -and $reach.StartMode -eq 'Manual')
+sc.exe qprivs $reachName | Out-Host
+Check 'the lock screen service now starts with Windows' ((StartMode) -eq 'Auto')
+$reachSid = ((sc.exe showsid $reachName) | Select-String 'S-1-5-80-[0-9-]+').Matches[0].Value
+Check 'the second service may only start and read the lock screen service' (((sc.exe sdshow $serviceName) -join '').Contains($reachSid))
+$readers = (Get-Acl $reachFolder).Access | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique
+Write-Host "Access to the record: $($readers -join ', ')"
+Check 'only the system, administrators and the second service reach the record' (-not ($readers | Where-Object { $_ -notmatch "SYSTEM|Administrators|$reachName" }))
+$try = Join-Path $public 'read.ps1'
+Set-Content $try "try { Get-Content '$reachRecord' -ErrorAction Stop | Out-Null; exit 1 } catch { exit 0 }"
+$read = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $try -Credential $other -WorkingDirectory $public -Wait -PassThru
+Check 'another user cannot read the record' ($read.ExitCode -eq 0)
+Start-Sleep -Seconds 4
+Check 'the second service does not run while a user is signed in' ((Get-Service $reachName).Status -eq 'Stopped')
+
+$again = Start-Process $service -ArgumentList 'install' -Wait -PassThru
+Check 'an installation with approval keeps access before sign-in' ($again.ExitCode -eq 0 -and (Test-Path $reachRecord) -and (StartMode) -eq 'Auto')
+
+# The account service is not asked: its name leads to this computer while the second service runs.
+$hosts = Join-Path $env:windir 'System32\drivers\etc\hosts'
+$hostsBefore = Get-Content $hosts -Raw
+Add-Content $hosts "`r`n127.0.0.1 $(([uri]$accountUrl).Host)"
+Stop-Service $serviceName -Force
+Start-Service $reachName
+Start-Sleep -Seconds 8
+$reach = Get-CimInstance Win32_Service -Filter "Name='$reachName'"
+Check 'the second service reads its record and runs' ($reach.State -eq 'Running')
+Check 'the second service can write its state' (Test-Path (Join-Path $reachFolder 'state\team.json'))
+$listens = @(Get-NetTCPConnection -OwningProcess $reach.ProcessId -State Listen -ErrorAction SilentlyContinue)
+$listens | ForEach-Object { Write-Host "Listens on $($_.LocalAddress):$($_.LocalPort)" }
+Check 'the second service listens on this computer only' (-not ($listens | Where-Object { $_.LocalAddress -ne '127.0.0.1' }))
+Stop-Service $reachName -Force
+Set-Content $hosts $hostsBefore -NoNewline
+
+$off = Start-Process $service -ArgumentList 'before-sign-in-off' -Wait -PassThru
+Check 'access before sign-in is turned off' ($off.ExitCode -eq 0)
+Check 'nothing of it is left' (ReachIsGone)
+Check 'the lock screen service starts on demand again' ((StartMode) -eq 'Manual' -and -not ((sc.exe sdshow $serviceName) -join '').Contains($reachSid))
+Check 'access before sign-in is turned on for the removal test' (BeforeOn)
+
 $events = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'CodeBot Lock Screen' } -ErrorAction SilentlyContinue
 $events | ForEach-Object { Write-Host "EVENT $($_.LevelDisplayName) $($_.Message)" }
 Check 'the event log has the sessions and the refusals' (($events.Message -match 'started').Count -gt 0 -and ($events.Message -match 'refused').Count -gt 0)
@@ -265,6 +323,7 @@ Probe 'the part is off at the end' $app @('state', 'Off')
 Start-Sleep -Seconds 5
 Check 'the service is gone' ($null -eq (Get-Service $serviceName -ErrorAction SilentlyContinue))
 Check 'the folder is gone' (-not (Test-Path $installed))
+Check 'the removal of the part removes access before sign-in too' (ReachIsGone)
 Check 'the policy for Ctrl+Alt+Del is as before' ((Policy) -eq $policyBefore)
 Check 'no process is left' ($null -eq (Get-Process 'codebot-lock-screen-service' -ErrorAction SilentlyContinue))
 Remove-LocalUser 'lockother'

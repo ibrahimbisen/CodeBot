@@ -36,13 +36,15 @@ export function LockedScreenAccessField() {
       );
   });
 
-  async function change(enabled: boolean): Promise<void> {
+  async function change(enabled: boolean, beforeSignIn?: boolean): Promise<void> {
     setState((draft) => {
       draft.busy = true;
       draft.error = null;
     });
     try {
-      const status = await serversPort().host.setLockedScreenAccess({ enabled });
+      const status = await serversPort().host.setLockedScreenAccess(
+        beforeSignIn === undefined ? { enabled } : { enabled, beforeSignIn },
+      );
       setState((draft) => {
         draft.status = status;
       });
@@ -96,6 +98,45 @@ export function LockedScreenAccessField() {
                     </Button>
                   </ItemActions>
                 </Item>
+              </Show>
+              <Show when={status().state !== "off" && status().beforeSignIn}>
+                {(before) => (
+                  <Show when={before().state !== "unsupported"}>
+                    <SwitchField
+                      checked={before().state !== "off"}
+                      disabled={state.busy}
+                      onChange={(beforeSignIn) => void change(true, beforeSignIn)}
+                      label={t("server.desktop.beforeSignInLabel")}
+                      description={t("server.desktop.beforeSignInDescription")}
+                    />
+                    <Show when={before().state !== "off"}>
+                      <Item>
+                        <ItemContent>
+                          <ItemDescription>{t("server.desktop.beforeSignInAllowed")}</ItemDescription>
+                          <ItemDescription>
+                            {t(
+                              before().openAtLogin
+                                ? "server.desktop.beforeSignInOpenAtLogin"
+                                : "server.desktop.beforeSignInNotOpenAtLogin",
+                            )}
+                          </ItemDescription>
+                        </ItemContent>
+                      </Item>
+                    </Show>
+                    <Show when={before().state === "update"}>
+                      <Item>
+                        <ItemContent>
+                          <ItemDescription>{t("server.desktop.beforeSignInUpdate")}</ItemDescription>
+                        </ItemContent>
+                        <ItemActions>
+                          <Button type="button" size="sm" disabled={state.busy} onClick={() => void change(true, true)}>
+                            {t("server.desktop.lockedUpdateAction")}
+                          </Button>
+                        </ItemActions>
+                      </Item>
+                    </Show>
+                  </Show>
+                )}
               </Show>
               <Show when={state.busy}>
                 <Item>

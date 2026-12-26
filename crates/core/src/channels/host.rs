@@ -215,6 +215,25 @@ pub fn install_team_screen(context: &Context, port: Arc<dyn codebot_host::remote
     });
 }
 
+/// The setup file of the host for the screen before sign-in (`codebot-preboot-host`): the host credential of this
+/// computer's own server, its key and its owner. `None`: there is no server of an account yet, or the account service
+/// gave it no credential. The bytes are secret.
+pub async fn preboot_setup(context: &Context) -> Option<Vec<u8>> {
+    let app = app_host(context);
+    let team = app.service.store().lock().owner_only_file()?;
+    let host_id = team.hosts.first()?.server_id.clone();
+    let credential = context.services.account().host_site_credential(&host_id).await?;
+    let provision = codebot_preboot_host::Provision {
+        version: codebot_preboot_host::PROVISION_VERSION,
+        account_url: codebot_account::settings::DEFAULT_URL.to_string(),
+        host_id,
+        machine_token: credential.machine_token,
+        team,
+    };
+    provision.check().ok()?;
+    serde_json::to_vec(&provision).ok()
+}
+
 pub fn install_locked_access(context: &Context, access: Arc<dyn codebot_host::ports::LockedScreenAccess>) {
     let app = app_host(context);
     app.team_api().install_routes(|routes| {

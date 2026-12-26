@@ -118,13 +118,15 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Lint the lock screen part
-        run: cargo clippy -p codebot-lock-screen --no-deps --all-targets --features host -- -D warnings
+        run: cargo clippy -p codebot-lock-screen -p codebot-preboot-host -p codebot-before-sign-in --no-deps --all-targets --features codebot-lock-screen/host -- -D warnings
 
-      - name: Test the rules and the messages
-        run: cargo test -p codebot-lock-screen
+      - name: Test the rules, the messages and the host before sign-in
+        run: cargo test -p codebot-lock-screen -p codebot-preboot-host -p codebot-before-sign-in
 
       - name: Build the service and the probe
-        run: cargo build -p codebot-lock-screen --features host --bins --examples
+        run: |
+          cargo build -p codebot-lock-screen --features host --bins --examples
+          cargo build -p codebot-before-sign-in
 
       - name: Install, use and remove the service
         shell: pwsh

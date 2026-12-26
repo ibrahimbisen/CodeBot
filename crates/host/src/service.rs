@@ -632,6 +632,16 @@ impl HostService {
         Ok(status)
     }
 
+    /// `setLockedScreenAccess({ enabled, beforeSignIn })`: the access before sign-in of this computer.
+    pub async fn set_access_before_sign_in(&self, enabled: bool) -> HostResult<Value> {
+        let Some(access) = &self.ports.locked else {
+            return Err(HostError::text("error.remote.lockedAccessUnsupported"));
+        };
+        let status = access.set_before_sign_in(enabled).await?;
+        self.emit_changed();
+        Ok(status)
+    }
+
     /// `stopRemoteControl()`.
     pub async fn stop_remote_control(&self) -> HostResult<Value> {
         let _operation = self.operation();

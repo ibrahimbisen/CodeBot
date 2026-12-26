@@ -525,10 +525,18 @@ export type LockedScreenAccessState = (typeof LOCKED_SCREEN_ACCESS_STATES)[numbe
 export interface LockedScreenAccessStatus {
   state: LockedScreenAccessState;
   platform: "darwin" | "win32" | "linux";
+  /** Access before sign-in. Absent: this computer does not have it. */
+  beforeSignIn?: {
+    state: LockedScreenAccessState;
+    /** CodeBot starts when the owner signs in, so it can take over from the part that works before sign-in. */
+    openAtLogin: boolean;
+  };
 }
 
 export interface SetLockedScreenAccessInput {
   enabled: boolean;
+  /** Present: this change is for access before sign-in, and `enabled` stays `true`. */
+  beforeSignIn?: boolean;
 }
 
 export function isLockedScreenAccessState(value: unknown): value is LockedScreenAccessState {

@@ -29,6 +29,7 @@ codebot-services = { path = "../services" }
 codebot-team = { path = "../team" }
 # The team host of this computer (`channels::host`, `channels::events`; owner SRV2).
 codebot-host = { path = "../host" }
+codebot-preboot-host = { path = "../preboot-host" }
 # The page that the app lends to the servers on this computer (`channels::local_servers`).
 codebot-team-webrtc = { path = "../team-webrtc" }
 codebot-tls = { path = "../tls" }

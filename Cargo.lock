@@ -1330,6 +1330,7 @@ dependencies = [
  "codebot-messaging",
  "codebot-messaging-app",
  "codebot-os",
+ "codebot-preboot-host",
  "codebot-provider-admin",
  "codebot-providers",
  "codebot-remote",
