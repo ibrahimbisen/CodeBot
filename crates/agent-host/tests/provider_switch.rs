@@ -24,7 +24,7 @@ use codebot_app_services::AppServices;
 use codebot_db::endpoints::MainDb;
 use codebot_runtime::agent_client::Capabilities;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -69,6 +69,24 @@ struct Scripted {
     running: AtomicBool,
     gate: Option<Arc<Semaphore>>,
     signed_out: Arc<AtomicBool>,
+    checks: Checks,
+}
+
+type Checks = Arc<Mutex<VecDeque<Check>>>;
+
+#[derive(Clone, Copy)]
+enum Check {
+    SignedOut,
+    Failed,
+}
+
+impl Scripted {
+    fn next_check(&self) -> Option<Check> {
+        if self.provider != "kimi" {
+            return None;
+        }
+        lock(&self.checks).pop_front()
+    }
 }
 
 #[async_trait]
@@ -95,7 +113,11 @@ impl RuntimeClient for Scripted {
                 Ok(json!({}))
             }
             "account/read" if self.signed_out.load(Ordering::SeqCst) => Ok(json!({ "account": null })),
-            "account/read" => Ok(json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } })),
+            "account/read" => match self.next_check() {
+                Some(Check::SignedOut) => Ok(json!({ "account": null })),
+                Some(Check::Failed) => Err(ClientFailure::Other("The check did not finish.".into())),
+                None => Ok(json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } })),
+            },
             "model/list" => Err(ClientFailure::Other("The scripted CLI lists no models.".into())),
             _ => Ok(json!({})),
         }
@@ -119,6 +141,7 @@ struct Factory {
     made: Mutex<Vec<(String, Arc<dyn RuntimeClient>)>>,
     scripts: Mutex<Vec<Arc<Scripted>>>,
     signed_out: Arc<AtomicBool>,
+    checks: Checks,
 }
 
 impl Factory {
@@ -155,6 +178,7 @@ impl ClientFactory for Factory {
                 running: AtomicBool::new(false),
                 gate: self.gated.get(provider).cloned(),
                 signed_out: Arc::clone(&self.signed_out),
+                checks: Arc::clone(&self.checks),
             });
             lock(&self.scripts).push(Arc::clone(&script));
             script
@@ -389,6 +413,30 @@ async fn the_own_process_of_an_agent_ends_when_its_provider_is_signed_out() {
     host.run(|host| async move { host.providers().provider_key_changed("kimi").await }).await.expect("run");
     assert!(!host.providers().runs_on_own_process(&id), "the key is gone");
     assert_eq!(world.factory.running(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_sign_out_that_a_second_check_finds_ends_the_provider() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let factory = Factory { scripted: codebot_agent_host::providers::drivers::BUILT_IN_PROVIDERS.map(String::from).to_vec(), ..Factory::default() };
+    let world = open(folder.path(), factory, Lookup::default(), Vec::new());
+    let host = &world.host;
+    start_provider(host, "kimi").await;
+    let running = || lock(&world.factory.scripts).iter().filter(|client| client.provider == "kimi" && client.running()).count();
+    let kept = || (world.factory.made("kimi"), running()) == (1, 1);
+    let refresh = async |checks: &[Check]| {
+        lock(&world.factory.checks).extend(checks.iter().copied());
+        let _ = host.run(|host| async move { host.providers().refresh_providers(false).await.map(drop) }).await.expect("run");
+    };
+
+    refresh(&[Check::Failed]).await;
+    assert!(kept(), "a failed check");
+    refresh(&[Check::SignedOut]).await;
+    assert!(kept(), "the second check finds the sign-in");
+    refresh(&[Check::SignedOut, Check::Failed]).await;
+    assert!(kept(), "the second check fails");
+    refresh(&[Check::SignedOut, Check::SignedOut, Check::SignedOut]).await;
+    assert_eq!(running(), 0, "both checks find no sign-in");
 }
 
 /// Before, the own processes of all agents started one after the other, so one that never answered held back the others.

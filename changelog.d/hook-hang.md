@@ -12,3 +12,5 @@
 - With many subagents, the app does much less work: their new steps reach the chat at most once each second.
 - The app no longer reads a whole subagent transcript again and again when its model has no effort setting.
 - A project on another disk no longer makes the app write the whole Git index again for each checkpoint.
+- A check of the Claude or ChatGPT account that fails or is unclear no longer stops the chats and their subagents. A
+  sign-out stops them only when a second check, 3 seconds later, also finds it.
