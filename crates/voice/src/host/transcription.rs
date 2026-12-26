@@ -361,11 +361,11 @@ mod tests {
     }
 
     #[test]
-    fn a_growing_recording_is_decoded_in_short_parts_and_finished_parts_only_once() {
-        let whole = recording(123);
+    fn a_growing_recording_is_decoded_in_parts_and_finished_parts_only_once() {
+        let whole = recording(200);
         let mut finished = Vec::new();
         let mut decoded = Vec::new();
-        for seconds in 1..=123 {
+        for seconds in 1..=200 {
             decode_parts(&mut finished, &whole[..seconds * SAMPLE_RATE], signal::TRANSDUCER_PARTS, "", |part| {
                 decoded.push(part.len());
                 Ok("x".to_owned())
@@ -373,9 +373,9 @@ mod tests {
             .unwrap();
         }
         let longest = decoded.iter().max().copied().unwrap_or_default();
-        assert!(longest <= 20 * SAMPLE_RATE, "a part of {} s", longest / SAMPLE_RATE);
+        assert!(longest <= signal::TRANSDUCER_PARTS.maximum_samples, "a part of {} s", longest / SAMPLE_RATE);
         let parts = signal::split_into_parts(&whole, signal::TRANSDUCER_PARTS).len();
-        assert!(decoded.len() < 123 + parts, "{} decodes for {parts} parts", decoded.len());
+        assert!(parts > 2 && decoded.len() < 200 + parts, "{} decodes for {parts} parts", decoded.len());
     }
 
     #[test]
