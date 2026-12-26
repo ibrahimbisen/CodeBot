@@ -148,7 +148,7 @@ export function LockedScreenAccessField() {
                   </Show>
                 )}
               </Show>
-              <Show when={state.busy}>
+              <Show when={state.busy && status().platform !== "linux"}>
                 <Item>
                   <ItemContent>
                     <ItemDescription>{t("server.desktop.lockedWaiting")}</ItemDescription>

@@ -4,22 +4,26 @@ import { useText } from "@codebot/ui/text";
 import { createStore, onSettled, Show } from "solid-js";
 import { serversPort } from "./servers-port";
 
+const FAILURES = {
+  load: "server.desktop.beforeSignInLoadFailed",
+  change: "server.desktop.beforeSignInSaveFailed",
+} as const;
+
+type Work = keyof typeof FAILURES;
+
 interface LoginWindowAccessState {
   status: LoginWindowAccessStatus | null;
-  busy: boolean;
+  busy: Work | null;
   error: string | null;
 }
 
 export function LoginWindowAccessField() {
   const { t, errorMessage } = useText();
-  const [state, setState] = createStore<LoginWindowAccessState>({ status: null, busy: false, error: null });
+  const [state, setState] = createStore<LoginWindowAccessState>({ status: null, busy: null, error: null });
 
-  async function run(
-    work: () => Promise<LoginWindowAccessStatus>,
-    failure: "server.desktop.beforeSignInLoadFailed" | "server.desktop.beforeSignInSaveFailed",
-  ): Promise<void> {
+  async function run(kind: Work, work: () => Promise<LoginWindowAccessStatus>): Promise<void> {
     setState((draft) => {
-      draft.busy = true;
+      draft.busy = kind;
       draft.error = null;
     });
     try {
@@ -29,18 +33,18 @@ export function LoginWindowAccessField() {
       });
     } catch (error) {
       setState((draft) => {
-        draft.error = errorMessage(error, t(failure));
+        draft.error = errorMessage(error, t(FAILURES[kind]));
       });
     } finally {
       setState((draft) => {
-        draft.busy = false;
+        draft.busy = null;
       });
     }
   }
 
-  const load = () => run(() => serversPort().host.getLoginWindowAccess(), "server.desktop.beforeSignInLoadFailed");
+  const load = () => run("load", () => serversPort().host.getLoginWindowAccess());
   const change = (action: SetLoginWindowAccessInput["action"]) =>
-    run(() => serversPort().host.setLoginWindowAccess({ action }), "server.desktop.beforeSignInSaveFailed");
+    run("change", () => serversPort().host.setLoginWindowAccess({ action }));
 
   onSettled(() => {
     void load();
@@ -71,7 +75,7 @@ export function LoginWindowAccessField() {
           <>
             <SwitchField
               checked={status().state !== "off"}
-              disabled={state.busy}
+              disabled={state.busy !== null}
               onChange={(enabled) => void change(enabled ? "on" : "off")}
               label={t("server.desktop.beforeSignInLabel")}
               description={t("server.desktop.beforeSignInDescriptionMac")}
@@ -89,7 +93,7 @@ export function LoginWindowAccessField() {
                   <ItemDescription>{t("server.desktop.beforeSignInUpdate")}</ItemDescription>
                 </ItemContent>
                 <ItemActions>
-                  <Button type="button" size="sm" disabled={state.busy} onClick={() => void change("on")}>
+                  <Button type="button" size="sm" disabled={state.busy !== null} onClick={() => void change("on")}>
                     {t("server.desktop.lockedUpdateAction")}
                   </Button>
                 </ItemActions>
@@ -114,17 +118,28 @@ export function LoginWindowAccessField() {
                     <ItemDescription>{t("server.desktop.beforeSignInPermissionHelp")}</ItemDescription>
                   </ItemContent>
                   <ItemActions>
-                    <Button type="button" size="sm" disabled={state.busy} onClick={() => void change("permissions")}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={state.busy !== null}
+                      onClick={() => void change("permissions")}
+                    >
                       {t("server.desktop.beforeSignInAsk")}
                     </Button>
-                    <Button type="button" size="sm" variant="outline" disabled={state.busy} onClick={() => void load()}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={state.busy !== null}
+                      onClick={() => void load()}
+                    >
                       {t("server.desktop.beforeSignInCheck")}
                     </Button>
                   </ItemActions>
                 </Item>
               </Show>
             </Show>
-            <Show when={state.busy}>
+            <Show when={state.busy === "change"}>
               <Item>
                 <ItemContent>
                   <ItemDescription>{t("server.desktop.lockedWaiting")}</ItemDescription>
