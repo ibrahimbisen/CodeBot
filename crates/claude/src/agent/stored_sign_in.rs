@@ -160,6 +160,9 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnreadableSignIn;
+
 fn read_text(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
@@ -240,7 +243,7 @@ fn read_credential_text(
     config_directory: &Path,
     custom_config_directory: bool,
     credential_manager: bool,
-) -> Option<String> {
+) -> Result<Option<String>, UnreadableSignIn> {
     let suffix = if custom_config_directory {
         let digest = Sha256::digest(config_directory.to_string_lossy().as_bytes());
         let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -251,20 +254,24 @@ fn read_credential_text(
     let service = format!("Claude Code-credentials{suffix}");
     if machine.platform == Platform::Windows && credential_manager {
         if let Some(stored) = store.windows_credential(&service) {
-            return Some(stored);
+            return Ok(Some(stored));
         }
     }
     if machine.platform == Platform::Darwin {
         match store.macos_keychain(&service, &keychain_account(machine)) {
             KeychainRead::Found(output) => {
                 let text = output.trim();
-                return Some(decode_hex_text(text));
+                return Ok(Some(decode_hex_text(text)));
             }
             KeychainRead::NotFound => {}
-            KeychainRead::Failed => return None,
+            KeychainRead::Failed => return Err(UnreadableSignIn),
         }
     }
-    read_text(&config_directory.join(".credentials.json"))
+    match std::fs::read_to_string(config_directory.join(".credentials.json")) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(UnreadableSignIn),
+    }
 }
 
 /// `/^(?:[0-9a-f]{2})+$/iu` then `Buffer.from(text, "hex").toString("utf8")`.
@@ -277,22 +284,26 @@ fn decode_hex_text(text: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// `readClaudeStoredSignIn(environment)`: the sign-in record (`loggedIn`, `authMethod`, `email`, `orgId`, `orgName`,
-/// `subscriptionType`), or `None`.
-pub fn read_claude_stored_sign_in(machine: &Machine<'_>, store: &dyn CredentialStore) -> Option<Map<String, Value>> {
+pub fn read_claude_stored_sign_in(machine: &Machine<'_>, store: &dyn CredentialStore) -> Result<Option<Map<String, Value>>, UnreadableSignIn> {
     if AUTH_OVERRIDE_VARIABLES.iter().any(|name| truthy_env(machine.env, name)) {
-        return None;
+        return Ok(None);
     }
     let custom = truthy_env(machine.env, "CLAUDE_CONFIG_DIR");
     let configured = machine.env.get("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()).cloned();
     let directory: String = configured.unwrap_or_else(|| machine.home.join(".claude").to_string_lossy().into_owned()).nfc().collect();
     let config_directory = Path::new(&directory);
     if settings_sign_in(config_directory) {
-        return None;
+        return Ok(None);
     }
     let settings = read_settings(machine, config_directory);
-    let text = read_credential_text(machine, store, config_directory, custom, settings.credential_manager)?;
-    let credential = parse(&text)?;
+    let Some(text) = read_credential_text(machine, store, config_directory, custom, settings.credential_manager)? else {
+        return Ok(None);
+    };
+    let credential = parse(&text).ok_or(UnreadableSignIn)?;
+    Ok(signed_in_record(&credential, &settings, machine.now_ms))
+}
+
+fn signed_in_record(credential: &Value, settings: &Settings, now_ms: f64) -> Option<Map<String, Value>> {
     let oauth = credential.get("claudeAiOauth")?.as_object()?;
     let refresh_token = oauth.get("refreshToken")?.as_str()?;
     let subscription = match oauth.get("subscriptionType") {
@@ -305,7 +316,7 @@ pub fn read_claude_stored_sign_in(machine: &Machine<'_>, store: &dyn CredentialS
         Some(Value::Number(number)) => Some(number.as_f64()?),
         Some(_) => return None,
     };
-    if refresh_token.is_empty() || expires_at.is_some_and(|at| at <= machine.now_ms) {
+    if refresh_token.is_empty() || expires_at.is_some_and(|at| at <= now_ms) {
         return None;
     }
     let field = |key: &str| settings.account.as_ref().and_then(|account| account.get(key)).cloned().filter(Value::is_string).unwrap_or(Value::Null);
@@ -361,7 +372,7 @@ mod tests {
 
     fn run(platform: Platform, env: &[(&str, &str)], home: &Path, store: &Fake) -> Option<Map<String, Value>> {
         let env: HashMap<String, String> = env.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect();
-        read_claude_stored_sign_in(&Machine { env: &env, home, os_user: Some("osuser"), platform, now_ms: NOW }, store)
+        read_claude_stored_sign_in(&Machine { env: &env, home, os_user: Some("osuser"), platform, now_ms: NOW }, store).ok().flatten()
     }
 
     #[test]
@@ -393,6 +404,17 @@ mod tests {
         let other = Fake::new(KeychainRead::Failed);
         assert!(run(Platform::Linux, &[], home.path(), &other).is_some(), "Linux reads the file and never the Keychain");
         assert!(other.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_locked_store_and_a_half_written_file_are_unreadable_and_no_file_is_not() {
+        let home = tempfile::tempdir().unwrap();
+        let env = HashMap::new();
+        let machine = Machine { env: &env, home: home.path(), os_user: Some("osuser"), platform: Platform::Darwin, now_ms: NOW };
+        assert_eq!(read_claude_stored_sign_in(&machine, &Fake::new(KeychainRead::NotFound)), Ok(None));
+        assert_eq!(read_claude_stored_sign_in(&machine, &Fake::new(KeychainRead::Failed)), Err(UnreadableSignIn));
+        let half = Fake::new(KeychainRead::Found("{\"claudeAiOauth\":".into()));
+        assert_eq!(read_claude_stored_sign_in(&machine, &half), Err(UnreadableSignIn));
     }
 
     #[test]

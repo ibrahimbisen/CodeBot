@@ -6,7 +6,7 @@
 
 use super::options::{self, CODEBOT_CLAUDE_CLIENT, env_get, env_set};
 use super::private_files::PrivateFile;
-use super::stored_sign_in::{Machine, SystemCredentialStore, os_user, read_claude_stored_sign_in};
+use super::stored_sign_in::{Machine, SystemCredentialStore, UnreadableSignIn, os_user, read_claude_stored_sign_in};
 use super::{ClaudeAgentClient, ClaudeFailure, Inner, now_ms, other};
 use crate::launch::{Launch, cli_spawn_target};
 use crate::lock::Platform;
@@ -203,14 +203,14 @@ impl Inner {
 }
 
 /// `readClaudeStoredSignIn(environment)`; the read of the Keychain waits for another program.
-async fn stored_sign_in(environment: &[(String, String)], home: PathBuf) -> Option<Map<String, Value>> {
+async fn stored_sign_in(environment: &[(String, String)], home: PathBuf) -> Result<Option<Map<String, Value>>, UnreadableSignIn> {
     let env: HashMap<String, String> = environment.iter().cloned().collect();
     let read = move || {
         let user = os_user();
         let machine = Machine { env: &env, home: &home, os_user: user.as_deref(), platform: platform(), now_ms: now_ms() as f64 };
         read_claude_stored_sign_in(&machine, &SystemCredentialStore)
     };
-    tokio::task::spawn_blocking(read).await.ok().flatten()
+    tokio::task::spawn_blocking(read).await.unwrap_or(Err(UnreadableSignIn))
 }
 
 impl ClaudeAgentClient {
@@ -221,9 +221,16 @@ impl ClaudeAgentClient {
         for (key, value) in inner.environment(with_api_key) {
             env_set(&mut env, &key, &value);
         }
-        if !with_api_key && let Some(stored) = stored_sign_in(&env, inner.host.os_home()).await {
-            inner.keep_sign_in(&stored);
-            return Ok(stored);
+        let mut unreadable = false;
+        if !with_api_key {
+            match stored_sign_in(&env, inner.host.os_home()).await {
+                Ok(Some(stored)) => {
+                    inner.keep_sign_in(&stored);
+                    return Ok(stored);
+                }
+                Ok(None) => {}
+                Err(UnreadableSignIn) => unreadable = true,
+            }
         }
         let argv = ["auth".to_string(), "status".to_string(), "--json".to_string()];
         let target = cli_spawn_target(&inner.cli.executable, &argv, platform(), None);
@@ -256,6 +263,9 @@ impl ClaudeAgentClient {
         if let Some(status) = status
             && (failure.is_none() || status.get("loggedIn") == Some(&Value::Bool(false)))
         {
+            if unreadable && !logged_in(&status) && inner.last_sign_in().is_some_and(|last| logged_in(&last)) {
+                return Err(other("The stored sign-in of Claude could not be read."));
+            }
             if !with_api_key {
                 inner.keep_sign_in(&status);
             }

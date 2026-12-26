@@ -45,6 +45,12 @@ if (args[0] === "auth") {
   const status = key
     ? { loggedIn: true, authMethod: "api_key", apiKeySource: "ANTHROPIC_API_KEY", apiProvider: "firstParty" }
     : { loggedIn: false, authMethod: "none", apiProvider: "firstParty" };
+  if (saved === "!hang") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+  if (saved === "!killed") process.kill(process.pid, "SIGKILL");
+  if (saved?.startsWith("!fail:")) {
+    fs.writeSync(1, saved.slice("!fail:".length));
+    process.exit(1);
+  }
   fs.writeSync(1, saved ?? JSON.stringify(status));
   process.exit(saved !== null || status.loggedIn ? 0 : 1);
 }

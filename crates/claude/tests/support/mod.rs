@@ -108,6 +108,10 @@ impl World {
         std::fs::write(format!("{}.auth", self.log.display()), text).expect("auth status");
     }
 
+    pub fn folder(&self) -> &Path {
+        self.folder.path()
+    }
+
     pub fn cwd(&self) -> PathBuf {
         self.folder.path().join("work")
     }
