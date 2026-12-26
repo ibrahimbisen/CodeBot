@@ -22,7 +22,7 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 const TRANSCRIPT_FLUSH: Duration = Duration::from_secs(1);
@@ -1225,8 +1225,15 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
         }
         if let (Some(parent), Some(uuid)) = (parent.and_then(Value::as_str), s(message, "uuid")) {
             let body = message.get("message").unwrap_or(&Value::Null);
-            let change = subagent_cards.get_mut(thread_id).and_then(|cards| cards.fold_message(parent, uuid, body, &now_iso()));
-            emit_subagents(em, thread_id, change);
+            if let Some(cards) = subagent_cards.get_mut(thread_id)
+                && let Some(change) = cards.fold_message(parent, uuid, body, &now_iso())
+            {
+                let (now, later) = cards.pace_steps(change, Instant::now());
+                emit_subagents(em, thread_id, now);
+                if let Some(wait) = later {
+                    send_subagent_steps_later(inner.clone(), thread_id.to_string(), wait);
+                }
+            }
             if subagent_cards.get(thread_id).is_some_and(|cards| cards.lacks_effort()) {
                 fill_subagent_efforts_soon(inner.clone(), thread_id.to_string());
             }
@@ -1906,6 +1913,15 @@ fn fill_subagent_efforts(inner: &Inner, subagent_cards: &mut HashMap<String, Sub
         subagent_transcript::first_reply(&subagent_transcript::path_of(session.as_deref()?, task_id)?)
     });
     emit_subagents(&inner.emitter, thread_id, filled);
+}
+
+fn send_subagent_steps_later(inner: Arc<Inner>, thread_id: String, wait: Duration) {
+    tokio::spawn(async move {
+        tokio::time::sleep(wait).await;
+        let mut state = inner.lock();
+        let Some(cards) = state.subagent_cards.get_mut(&thread_id) else { return };
+        emit_subagents(&inner.emitter, &thread_id, cards.unsent_steps(Instant::now()));
+    });
 }
 
 fn fill_subagent_efforts_soon(inner: Arc<Inner>, thread_id: String) {
