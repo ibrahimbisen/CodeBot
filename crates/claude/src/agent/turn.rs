@@ -1574,24 +1574,48 @@ fn is_external_tool(tool: &str) -> bool {
 
 const HOOK_CHECK_WITHIN: Duration = Duration::from_secs(30);
 
+/// The host's check of a tool of another server, away from the task that reads the requests of the chat: it reads the
+/// app's state, and the hooks of the chat and of its subagents wait behind that task. No answer in time refuses.
+async fn external_refusal(inner: Arc<Inner>, thread_id: String, turn_id: String) -> Option<String> {
+    let check = tokio::task::spawn_blocking(move || inner.host.external_tool_refusal(&thread_id, &turn_id));
+    match tokio::time::timeout(HOOK_CHECK_WITHIN, check).await {
+        Ok(Ok(refusal)) => refusal,
+        _ => {
+            tracing::error!("The check before a tool call gave no answer in time.");
+            Some(source_text("error.lock.hookTimedOut", &[]))
+        }
+    }
+}
+
 fn answer_external_hook(inner: Arc<Inner>, thread_id: String, turn_id: String, query: Arc<super::query::Query>, request_id: String) {
     tokio::spawn(async move {
         let asked = std::time::Instant::now();
-        let check = tokio::task::spawn_blocking(move || inner.host.external_tool_refusal(&thread_id, &turn_id));
-        let refusal = match tokio::time::timeout(HOOK_CHECK_WITHIN, check).await {
-            Ok(Ok(refusal)) => refusal,
-            _ => {
-                tracing::error!("The check before a tool call gave no answer in time.");
-                Some(source_text("error.lock.hookTimedOut", &[]))
-            }
-        };
-        let answer = match refusal {
+        let answer = match external_refusal(inner, thread_id, turn_id).await {
             Some(text) => json!({
                 "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text }
             }),
             None => json!({}),
         };
         record_hook_time(asked);
+        query.respond(&request_id, Ok(answer));
+    });
+}
+
+/// `can_use_tool` of a tool of another server: `allow` only after the host's check.
+fn answer_external_permission(
+    inner: Arc<Inner>,
+    thread_id: String,
+    turn_id: String,
+    query: Arc<super::query::Query>,
+    request_id: String,
+    allow: Value,
+    tool_use_id: Value,
+) {
+    tokio::spawn(async move {
+        let answer = match external_refusal(inner, thread_id, turn_id).await {
+            Some(text) => json!({"behavior": "deny", "message": text, "toolUseID": tool_use_id}),
+            None => allow,
+        };
         query.respond(&request_id, Ok(answer));
     });
 }
@@ -1653,10 +1677,8 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
                 query.respond(&call.request_id, Ok(refuse("Profile generation has no tools.".into())));
                 return;
             }
-            if is_external_tool(&tool)
-                && let Some(text) = inner.host.external_tool_refusal(thread_id, &turn)
-            {
-                query.respond(&call.request_id, Ok(refuse(text)));
+            if is_external_tool(&tool) {
+                answer_external_permission(inner.clone(), thread_id.to_string(), turn, query.clone(), call.request_id, allow, tool_use_id);
                 return;
             }
             if gate.as_ref().is_some_and(|gate| gate.shell == super::lock_gate::Shell::Ask) && super::lock_gate::is_shell_tool(&tool) {

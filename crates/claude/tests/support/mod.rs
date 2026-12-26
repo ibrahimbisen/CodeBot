@@ -18,6 +18,8 @@ pub struct Host {
     pub environment: Mutex<Vec<(String, String)>>,
     pub servers: Mutex<Vec<(String, Value)>>,
     pub api_key: Mutex<Option<String>>,
+    /// While set, the check of a tool of another server waits for this channel and gives what it sends.
+    pub gate: Mutex<Option<std::sync::mpsc::Receiver<Option<String>>>>,
 }
 
 #[async_trait]
@@ -33,6 +35,10 @@ impl ClaudeHost for Host {
     }
     fn os_home(&self) -> PathBuf {
         self.home.clone()
+    }
+    fn external_tool_refusal(&self, _thread_id: &str, _turn_id: &str) -> Option<String> {
+        let gate = self.gate.lock().unwrap().take()?;
+        gate.recv_timeout(PATIENCE * 2).unwrap_or(None)
     }
     fn private_file_directory(&self) -> PathBuf {
         self.home.join("provider-state")
