@@ -68,6 +68,12 @@ jobs:
       - name: Install the Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
 
+      - name: Test the screen, the input and the clipboard on a virtual display
+        if: matrix.system == 'linux'
+        env:
+          CODEBOT_X11_TEST: "1"
+        run: cargo test -p codebot-screen-x11
+
       - name: Set up Bun and Node
         uses: ./.github/actions/setup-bun
         with:
