@@ -639,6 +639,8 @@
   "/v1/remote-screen/": "skip",
   "/v1/remote-screen/capabilities": "write",
   "/v1/remote-screen/display": "write",
+  "/v1/remote-screen/locked-access": "write",
+  "/v1/remote-screen/locked-access/status": "write",
   "/v1/remote-screen/sessions": "write",
   "/v1/remote-screen/sessions/": "skip",
   "/v1/remote-screen/setup": "write",

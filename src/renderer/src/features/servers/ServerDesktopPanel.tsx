@@ -17,6 +17,7 @@ import { useText } from "@codebot/ui/text";
 import { Show } from "solid-js";
 import { RemoteControlPolicySection } from "./RemoteControlPolicySection";
 import { RemoteDesktopSetup } from "./RemoteDesktopSetup";
+import { RemoteLockedAccessField } from "./RemoteLockedAccessField";
 import { hostIsOlder, serverSupportsCapability } from "./server-capabilities";
 
 const ISSUE_TITLES = {
@@ -144,6 +145,9 @@ export function ServerDesktopPanel(props: {
           </Item>
         </Show>
       </ItemGroup>
+      <Show when={!local() && props.server.role === "owner" && status().offered}>
+        <RemoteLockedAccessField server={props.server} />
+      </Show>
       <Show when={local()}>
         <RemoteControlPolicySection
           activeSessions={props.hostStatus?.remoteDesktopActiveSessions ?? 0}

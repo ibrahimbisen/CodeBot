@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-use crate::ports::BoxFuture;
+use crate::ports::{BoxFuture, HostResult, LockedScreenAccess};
 use crate::remote_screen::{CapturedFrame, FrameSink, InputAbilities, RemoteScreenGateway, ScreenPort, StreamGuard};
 
 const NORMAL: u8 = 1;
@@ -24,10 +24,41 @@ struct Pc {
     /// The lock screen part ends each try without a picture.
     gone: AtomicBool,
     part_off: AtomicBool,
+    /// A port with its own text for a lock screen without a picture (the Mac).
+    own_text: AtomicBool,
     normal_input: Mutex<Vec<Value>>,
     secure_input: Mutex<Vec<Value>>,
     attention: AtomicBool,
     clipboard: AtomicBool,
+    no_screen: AtomicBool,
+    no_input: AtomicBool,
+}
+
+/// The setting of a computer whose owner can turn it on from another computer.
+struct Switch(Arc<Pc>);
+
+impl LockedScreenAccess for Switch {
+    fn active(&self) -> bool {
+        self.0.installed.load(Ordering::SeqCst)
+    }
+    fn status(&self) -> BoxFuture<'_, HostResult<Value>> {
+        let state = if self.active() { "on" } else { "off" };
+        Box::pin(std::future::ready(Ok(json!({ "state": state, "platform": "darwin" }))))
+    }
+    fn set(&self, enabled: bool) -> BoxFuture<'_, HostResult<Value>> {
+        self.0.installed.store(enabled, Ordering::SeqCst);
+        self.status()
+    }
+}
+
+/// A Mac whose lock screen is locked and not allowed yet.
+fn mac() -> (Arc<Pc>, Arc<RemoteScreenGateway>) {
+    let pc = Arc::new(Pc::default());
+    pc.secure.store(true, Ordering::SeqCst);
+    let access: Arc<dyn LockedScreenAccess> = Arc::new(Switch(Arc::clone(&pc)));
+    let gateway = RemoteScreenGateway::new("darwin", Some(access));
+    gateway.set_port(Arc::new(PcPort(Arc::clone(&pc))));
+    (pc, gateway)
 }
 
 struct PcPort(Arc<Pc>);
@@ -57,10 +88,13 @@ impl ScreenPort for PcPort {
         Box::pin(std::future::ready(found))
     }
     fn screen_allowed(&self) -> bool {
-        true
+        !self.0.no_screen.load(Ordering::SeqCst)
     }
     fn input_allowed(&self) -> bool {
-        true
+        !self.0.no_input.load(Ordering::SeqCst)
+    }
+    fn secure_offer(&self) -> bool {
+        !self.0.installed.load(Ordering::SeqCst)
     }
     fn ask_permissions(&self) {}
     fn screen_locked(&self) -> bool {
@@ -71,6 +105,9 @@ impl ScreenPort for PcPort {
     }
     fn lock_part_notice(&self) -> Option<String> {
         self.0.part_off.load(Ordering::SeqCst).then(|| "press Update".into())
+    }
+    fn secure_picture_missing(&self) -> Option<String> {
+        self.0.own_text.load(Ordering::SeqCst).then(|| "the Mac gives none".into())
     }
     fn secure_screen(&self) -> bool {
         self.0.secure.load(Ordering::SeqCst) && self.0.installed.load(Ordering::SeqCst)
@@ -376,4 +413,65 @@ async fn a_lock_screen_without_a_picture_gets_a_reason() {
     pc.gone.store(false, Ordering::SeqCst);
     assert!(matches!(viewer.next().await, Seen::Locked(false, _)));
     assert!(viewer.picture_of(SECURE).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_says_in_its_own_words_that_its_lock_screen_gives_no_picture() {
+    let (pc, gateway) = pc();
+    pc.secure.store(true, Ordering::SeqCst);
+    pc.gone.store(true, Ordering::SeqCst);
+    pc.own_text.store(true, Ordering::SeqCst);
+    let mut viewer = Viewer::connect(&gateway, Some(TeamRole::Owner)).await;
+    let told = tokio::time::timeout(Duration::from_secs(15), viewer.next()).await.expect("a text in time");
+    assert!(matches!(told, Seen::Locked(true, message) if message == "the Mac gives none"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_allows_the_lock_screen_from_the_locked_page() {
+    let (pc, gateway) = mac();
+    let mut viewer = Viewer::connect(&gateway, Some(TeamRole::Owner)).await;
+    assert!(matches!(viewer.next().await, Seen::Locked(true, message) if message == "turn it on"));
+    viewer.say(json!({ "type": "allowLockedAccess" })).await;
+    assert!(viewer.picture_of(SECURE).await);
+    assert!(pc.installed.load(Ordering::SeqCst));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_but_the_owner_allows_the_lock_screen() {
+    for member in [Some(TeamRole::Admin), Some(TeamRole::Member), None] {
+        let (pc, gateway) = mac();
+        let mut viewer = Viewer::connect(&gateway, member).await;
+        assert!(matches!(viewer.next().await, Seen::Locked(true, _)));
+        viewer.say(json!({ "type": "allowLockedAccess" })).await;
+        assert!(tokio::time::timeout(Duration::from_millis(600), viewer.next()).await.is_err(), "{member:?} got a picture");
+        assert!(!pc.installed.load(Ordering::SeqCst), "{member:?}");
+    }
+}
+
+#[tokio::test]
+async fn it_is_not_allowed_from_afar_without_the_permissions() {
+    let (pc, gateway) = mac();
+    pc.no_input.store(true, Ordering::SeqCst);
+    let refused = gateway.set_locked_access(true).await.expect_err("refused");
+    assert!(refused.message.contains("Accessibility"), "{}", refused.message);
+    pc.no_screen.store(true, Ordering::SeqCst);
+    let refused = gateway.set_locked_access(true).await.expect_err("refused");
+    assert!(refused.message.contains("Screen & System Audio Recording"), "{}", refused.message);
+    assert!(!pc.installed.load(Ordering::SeqCst));
+    let now = gateway.locked_access_value().await.expect("the state");
+    assert_eq!(now, json!({ "state": "off", "platform": "darwin", "screenRecording": false, "accessibility": false }));
+    pc.no_screen.store(false, Ordering::SeqCst);
+    pc.no_input.store(false, Ordering::SeqCst);
+    assert_eq!(gateway.set_locked_access(true).await.expect("on")["state"], "on");
+    assert_eq!(gateway.set_locked_access(false).await.expect("off")["state"], "off");
+}
+
+#[tokio::test]
+async fn a_windows_pc_does_not_change_its_part_from_afar() {
+    let pc = Arc::new(Pc::default());
+    let access: Arc<dyn LockedScreenAccess> = Arc::new(Switch(Arc::clone(&pc)));
+    let gateway = RemoteScreenGateway::new("win32", Some(access));
+    gateway.set_port(Arc::new(PcPort(Arc::clone(&pc))));
+    assert!(gateway.set_locked_access(true).await.is_err());
+    assert!(!pc.installed.load(Ordering::SeqCst));
 }

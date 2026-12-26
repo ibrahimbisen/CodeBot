@@ -1366,6 +1366,26 @@ impl Inner {
                 Err(error) => fail(error),
             };
         }
+        // "Allow access when this computer is locked", for the owner at another computer.
+        if method == "POST" && (path == "/v1/remote-screen/locked-access" || path == "/v1/remote-screen/locked-access/status") {
+            if member.role != TeamRole::Owner {
+                return fail(ScreenError { status: 403, code: None, message: text("error.remote.lockedAccessOwnerOnly") });
+            }
+            let Some(screen) = screen else { return fail(unavailable("error.remote.controlUnavailable")) };
+            let body = self.body(request, path, protocol)?;
+            let answer = if path.ends_with("status") {
+                screen.locked_access_value().await
+            } else {
+                let Some(enabled) = body.get("enabled").and_then(Value::as_bool) else {
+                    return Err(HttpError::new(400, "A valid JSON object is required."));
+                };
+                screen.set_locked_access(enabled).await
+            };
+            return match answer {
+                Ok(value) => Ok(Some(Answer::Json(200, value))),
+                Err(error) => fail(error),
+            };
+        }
         if method == "GET" && path == "/v1/remote-screen/capabilities" {
             let Some(screen) = screen else { return fail(unavailable("error.remote.controlUnavailable")) };
             return match screen.capabilities_value().await {

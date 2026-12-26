@@ -20,7 +20,7 @@ pub(super) fn start(app: &AppHandle) {
         Ok("picture") => false,
         _ => return,
     };
-    super::install(app, Arc::new(TestScreen { screen: real.then(|| MacScreen::new(app)), folder }));
+    super::install(app, Arc::new(TestScreen { screen: real.then(|| MacScreen::new(app, Arc::new(super::lock::Setting::load(folder.join(super::lock::FILE))))), folder }));
 }
 
 struct TestScreen {

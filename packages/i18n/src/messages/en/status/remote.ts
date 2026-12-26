@@ -12,6 +12,22 @@ export const messages = defineMessages("status.remote", {
   "status.remote.switchingMonitor": "Switching the shared monitor…",
   "status.remote.controlConnected": "Remote control connected.",
   "status.remote.screenLocked": "The screen on {name} is locked",
+  "status.remote.macLockScreenOff":
+    "{name} is locked. Allow access when locked to see its lock screen and type the password from here.",
+  "status.remote.macLockScreenNoScreenRecording":
+    "{name} is locked. To control it from here, a person at that Mac must first turn on CodeBot in System Settings > Privacy & Security > Screen & System Audio Recording.",
+  "status.remote.macLockScreenNoAccessibility":
+    "{name} is locked. To control it from here, a person at that Mac must first turn on CodeBot in System Settings > Privacy & Security > Accessibility.",
+  "status.remote.macLockScreenOwnerOnly": "{name} is locked. Only the owner can see and control its lock screen.",
+  "status.remote.macLockScreenNoPicture":
+    "{name} is locked, and macOS gives no picture of its lock screen. CodeBot tries again.",
+  "status.remote.macLockScreenAsleep":
+    "{name} is locked and its display does not wake up, so there is no picture of the lock screen. CodeBot tries again.",
+  "status.remote.macLockScreenRefused":
+    "{name} is locked, and macOS refuses to record its lock screen. CodeBot tries again. Until it works, unlock that Mac at its screen.",
+  "status.remote.macLockScreenBlack": "macOS gives only a black picture of the lock screen of {name}.",
+  "status.remote.macLockScreenNoKeys":
+    "The lock screen of {name} did not react to your key. macOS may not take keys from CodeBot there. Click the password field and try again.",
   "status.remote.windowsSessionDisconnected":
     "The Windows session on {name} is disconnected. Sign in at that PC, or connect its console session again.",
   "status.remote.windowsNoMonitor":
