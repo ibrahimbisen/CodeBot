@@ -58,7 +58,7 @@ impl ProviderRuntime {
             || (provider != "claude" && waiting_since.elapsed() < PROVIDER_BACKGROUND_WORK_WAIT && self.runs_background_work(provider)))
     }
 
-    fn runs_background_work(&self, provider: &str) -> bool {
+    pub(in crate::providers::runtime) fn runs_background_work(&self, provider: &str) -> bool {
         self.state().client(provider).is_some_and(|client| client.client.runs_background_work())
     }
 

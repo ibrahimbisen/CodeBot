@@ -3803,6 +3803,8 @@ impl ProviderRuntime {
             return Ok(());
         }
         if let Some(previous) = previous.filter(|previous| previous.id != client.id) {
+            let background_work = previous.client.runs_background_work();
+            tracing::info!(provider, background_work, "A provider CLI replaced the one that ran.");
             previous.client.stop().await;
             self.hooks().on_client_stopped(&previous).await;
         }
@@ -3947,7 +3949,8 @@ impl ProviderRuntime {
             }
             return "not-running";
         }
-        if self.hooks().is_provider_busy(harness) {
+        // A new process would end the subagents and background commands of Claude. The reload waits, as for a turn.
+        if self.hooks().is_provider_busy(harness) || (harness == "claude" && self.runs_background_work(harness)) {
             self.state().environment_reload_pending.insert(harness.to_string());
             return "skipped-busy";
         }
