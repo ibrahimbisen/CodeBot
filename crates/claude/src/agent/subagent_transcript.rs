@@ -42,15 +42,17 @@ pub(crate) struct FirstReply {
 
 pub(crate) fn first_reply(path: &Path) -> Option<FirstReply> {
     use std::io::{BufRead, BufReader};
-    BufReader::new(std::fs::File::open(path).ok()?).lines().map_while(Result::ok).find_map(|line| {
+    let mut rows = BufReader::new(std::fs::File::open(path).ok()?).lines().map_while(Result::ok);
+    // The first reply of a model decides. A search of the later rows would read the whole file, which can be many
+    // megabytes, at each message of a subagent whose model has no effort.
+    let row = rows.find_map(|line| {
         let row = serde_json::from_str::<Value>(&line).ok()?;
-        if row.get("type").and_then(Value::as_str) != Some("assistant") {
-            return None;
-        }
-        let effort = row.get("effort").and_then(Value::as_str).filter(|effort| !effort.is_empty())?;
-        let model = row.pointer("/message/model").and_then(Value::as_str).filter(|model| !model.starts_with('<'));
-        Some(FirstReply { effort: effort.to_string(), model: model.map(str::to_string) })
-    })
+        let model = row.pointer("/message/model").and_then(Value::as_str);
+        (row.get("type").and_then(Value::as_str) == Some("assistant") && !model.is_some_and(|model| model.starts_with('<'))).then_some(row)
+    })?;
+    let effort = row.get("effort").and_then(Value::as_str).filter(|effort| !effort.is_empty())?;
+    let model = row.pointer("/message/model").and_then(Value::as_str);
+    Some(FirstReply { effort: effort.to_string(), model: model.map(str::to_string) })
 }
 
 pub(crate) fn read(path: &Path) -> std::io::Result<Value> {
@@ -153,6 +155,17 @@ mod tests {
         assert_eq!(first_reply(&file), Some(FirstReply { effort: "xhigh".into(), model: Some("claude-haiku-5-5".into()) }));
         std::fs::remove_file(&file).expect("remove");
         assert_eq!(first_reply(&file), None);
+    }
+
+    #[test]
+    fn a_first_reply_without_effort_ends_the_search() {
+        let file = std::env::temp_dir().join(format!("codebot-no-effort-{}.jsonl", std::process::id()));
+        let row = |model: &str, effort: Option<&str>| json!({ "type": "assistant", "effort": effort, "message": { "model": model } });
+        std::fs::write(&file, format!("{}\n{}\n", row("<synthetic>", None), row("m", Some("high")))).expect("write");
+        assert_eq!(first_reply(&file).map(|reply| reply.effort).as_deref(), Some("high"));
+        std::fs::write(&file, format!("{}\n{}\n", row("m", None), row("m", Some("high")))).expect("write");
+        assert_eq!(first_reply(&file), None);
+        std::fs::remove_file(&file).expect("remove");
     }
 
     #[test]

@@ -16,6 +16,8 @@ use rewind::Opening;
 mod command_time;
 mod stall;
 pub use stall::StallLimits;
+mod memory_hold;
+pub use memory_hold::{MemoryHoldLimits, system_free_memory_percent};
 mod stored_sign_in;
 mod subagent_cards;
 mod subagent_transcript;
@@ -153,6 +155,11 @@ pub trait ClaudeHost: Send + Sync {
     /// The refusal text for a tool that the Claude process runs itself (an `mcp__` tool of the user's servers or of a
     /// browser plugin) in this turn, `None` when the call may run.
     fn external_tool_refusal(&self, _thread_id: &str, _turn_id: &str) -> Option<String> {
+        None
+    }
+    /// The free memory of the computer in percent, to hold back new commands while it is almost out of memory. `None`:
+    /// nothing is held back.
+    async fn free_memory_percent(&self) -> Option<u64> {
         None
     }
     fn sdk_mcp_servers(&self, _thread_id: &str, _channel_tools: bool) -> Vec<(String, Value)> {
@@ -416,6 +423,7 @@ pub(crate) struct Inner {
     pub openings: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) idle_release: Mutex<idle_release::IdleRelease>,
     pub(crate) stall_limits: Mutex<StallLimits>,
+    pub(crate) memory_hold: Mutex<memory_hold::MemoryHold>,
     /// The app's answers that the CLI's tool calls wait for (`item/tool/call` server requests), by request id.
     pub(crate) server_requests: codebot_tools::Pending,
 }
@@ -634,6 +642,7 @@ impl ClaudeAgentClient {
             openings: Mutex::new(HashMap::new()),
             idle_release: Mutex::default(),
             stall_limits: Mutex::default(),
+            memory_hold: Mutex::default(),
             server_requests: codebot_tools::Pending::default(),
         };
         (Self { inner: Arc::new(inner) }, rx)
@@ -649,6 +658,10 @@ impl ClaudeAgentClient {
 
     pub fn set_stall_limits(&self, limits: StallLimits) {
         *self.inner.stall_limits.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = limits;
+    }
+
+    pub fn set_memory_hold_limits(&self, limits: MemoryHoldLimits) {
+        self.inner.memory_hold.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).limits = limits;
     }
 
     pub fn running(&self) -> bool {
@@ -669,6 +682,7 @@ impl ClaudeAgentClient {
             let ids: Vec<String> = state.threads.keys().cloned().collect();
             for id in ids {
                 if let Some(runtime) = state.threads.get(&id) {
+                    closing::log_end(runtime, "provider client stopped");
                     stopped_work::record(&config_directory, runtime);
                 }
                 turn::stop_background_cards(&self.inner.emitter, &mut state, &id);
@@ -1264,7 +1278,7 @@ impl ClaudeAgentClient {
                     return Ok(());
                 }
                 tracing::info!(thread_id, reason = "configuration-change", "Restarting a Claude query.");
-                closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false);
+                closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false, "settings changed");
             }
         }
         self.start_thread(thread_id, config, Opening::Resume).await
@@ -1284,7 +1298,7 @@ impl ClaudeAgentClient {
             config.model = runtime.config.model.clone();
             config.effort = runtime.config.effort.clone();
             tracing::info!(thread_id, reason = "configuration-change", "Restarting a Claude query.");
-            closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false);
+            closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false, "settings changed");
             config
         };
         self.start_thread(thread_id, config, Opening::Resume).await
@@ -1468,7 +1482,7 @@ impl ClaudeAgentClient {
             let restart = restart(&state);
             if restart.is_some() {
                 tracing::info!(thread_id, reason = "ultracode", "Restarting a Claude query.");
-                closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, true);
+                closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, true, "ultracode");
             }
             restart
         };

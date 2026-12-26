@@ -20,6 +20,30 @@ const STEP: Duration = Duration::from_secs(5);
 const STEPS: u32 = 12;
 const CHECKS_PER_RECORD: u64 = 20;
 const CHECKS_PER_MEMORY_READ: u64 = 4;
+const PULSE: Duration = Duration::from_secs(5);
+/// A pulse that comes this much late means that the whole app did not run.
+const STOOD_STILL: Duration = Duration::from_secs(30);
+
+fn stood_still(pulse_took: Duration) -> Option<u64> {
+    (pulse_took >= PULSE + STOOD_STILL).then_some(pulse_took.as_secs())
+}
+
+/// A thread that does nothing but sleep: when the system pauses the app, or all of it waits for memory, its log line
+/// says for how long. On macOS and Linux the time that the computer sleeps does not count.
+fn pulse() {
+    let started = std::thread::Builder::new().name("codebot-pulse".into()).spawn(|| {
+        loop {
+            let before = Instant::now();
+            std::thread::sleep(PULSE);
+            if let Some(seconds) = stood_still(before.elapsed()) {
+                tracing::warn!(seconds, "The app did not run for a time.");
+            }
+        }
+    });
+    if let Err(error) = started {
+        tracing::warn!(%error, "The pulse of the app did not start.");
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 enum Answer {
@@ -64,6 +88,7 @@ fn watch(
     pages: impl Fn() -> Option<HashSet<u32>> + Send + 'static,
     close_links: impl Fn() + Send + 'static,
 ) {
+    pulse();
     let (services, runtime) = (core.app_services(), core.runtime_handle());
     let agents_silent = core.context().map(codebot_core::channels::host::agents_silent_teller);
     let started = std::thread::Builder::new().name("codebot-core-watch".into()).spawn(move || {
@@ -105,7 +130,8 @@ fn watch(
                     }
                     if let Some((program, bytes)) = biggest {
                         tracing::warn!(program, memory_mb = bytes >> 20, "The computer is almost out of memory.");
-                        low_memory::show(&program, bytes);
+                        // The notification service of a full computer can be slow or stuck: the watch does not wait for it.
+                        std::thread::spawn(move || low_memory::show(&program, bytes));
                     }
                     continue;
                 }
@@ -155,6 +181,12 @@ fn sample(logs: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_long_gap_of_the_pulse_is_told() {
+        assert_eq!(stood_still(PULSE + Duration::from_secs(2)), None);
+        assert_eq!(stood_still(Duration::from_secs(24_000)), Some(24_000));
+    }
 
     #[test]
     fn a_silent_core_is_late_and_an_answer_or_a_stop_is_seen() {

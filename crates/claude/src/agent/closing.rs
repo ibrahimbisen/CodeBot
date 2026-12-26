@@ -106,9 +106,25 @@ fn end_turn(inner: &Inner, state: &mut State, thread_id: &str, end: End) {
     turn::complete_turn(inner, state, thread_id, status, error, true);
 }
 
+/// Why the app ends the process of a chat or takes its end, and the background work that goes with it. No name, path or
+/// text of the chat.
+pub(crate) fn log_end(rt: &Runtime, why: &str) {
+    let tasks = stopped_work::running(rt);
+    let subagents = tasks.iter().filter(|task| task.kind == "local_agent").count();
+    let other_tasks = tasks.len() - subagents;
+    let thread_id = rt.id.as_str();
+    let during_turn = rt.active_turn.is_some();
+    if tasks.is_empty() {
+        tracing::info!(thread_id, why, subagents, other_tasks, during_turn, "A Claude process of a chat ends.");
+    } else {
+        tracing::warn!(thread_id, why, subagents, other_tasks, during_turn, "A Claude process with background work ends.");
+    }
+}
+
 /// Ends the process of a chat, and tells the app what ends with it. With `keep` the next message opens the session again.
-pub(crate) fn close_runtime(inner: &Inner, state: &mut State, thread_id: &str, end: End, keep: bool) {
+pub(crate) fn close_runtime(inner: &Inner, state: &mut State, thread_id: &str, end: End, keep: bool, why: &str) {
     let Some(rt) = state.threads.get_mut(thread_id) else { return };
+    log_end(rt, why);
     stopped_work::record(&inner.config_directory(), rt);
     rt.query.close();
     let serial = rt.serial;
@@ -151,7 +167,9 @@ pub(crate) fn end_failed_query(inner: &Inner, state: &mut State, thread_id: &str
     if let Some(lost) = lost_work(rt) {
         state.lost_work.insert(thread_id.to_string(), lost);
     }
-    close_runtime(inner, state, thread_id, End::Failed(error), true);
+    // The text of an ended process has its exit code or signal; its error output is in the line above, redacted.
+    let why = redact_text(error.split(". stderr:").next().unwrap_or_default());
+    close_runtime(inner, state, thread_id, End::Failed(error), true, &why);
 }
 
 /// `releaseThread(threadId, resumes)`: the process of the chat ends. The app opens the session again with `resumes`; else the
@@ -159,7 +177,7 @@ pub(crate) fn end_failed_query(inner: &Inner, state: &mut State, thread_id: &str
 pub(crate) fn release_thread(inner: &Inner, state: &mut State, thread_id: &str, resumes: bool) {
     state.released.remove(thread_id);
     state.lost_work.remove(thread_id);
-    close_runtime(inner, state, thread_id, End::Closed, false);
+    close_runtime(inner, state, thread_id, End::Closed, false, "released by the app");
     if !resumes {
         state.turn_context.forget(thread_id);
         state.taken_prompts.remove(thread_id);

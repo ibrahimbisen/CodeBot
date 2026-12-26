@@ -4,12 +4,15 @@ use codebot_runtime::turn_lifecycle::subagents::{
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 pub(crate) const SUBAGENTS_UPDATED_METHOD: &str = "turn/subagents/updated";
 pub(crate) const RESUME_SUBAGENT_TOOL: &str = "SendMessage";
 
 const SUBAGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
 const FINISHED_TURN_LIMIT: usize = 40;
+/// The app saves and sends the whole chat for each card change, so the new steps of subagents go out at most this often.
+const STEP_PACE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Default)]
 struct SubagentTurn {
@@ -24,6 +27,8 @@ pub(crate) struct SubagentCards {
     turn_of: HashMap<String, String>,
     aliases: HashMap<String, String>,
     runs: HashMap<String, String>,
+    steps_sent: Option<Instant>,
+    unsent: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -167,6 +172,28 @@ impl SubagentCards {
             self.aliases.retain(|_, id| turn_of.contains_key(id));
         }
         Some(SubagentChange { turn_id, subagents })
+    }
+
+    /// A change that has only new steps: it goes out now, or with the next [`Self::unsent_steps`]. The duration says when
+    /// to call that, and comes once per wait.
+    pub(crate) fn pace_steps(&mut self, change: SubagentChange, now: Instant) -> (Option<SubagentChange>, Option<Duration>) {
+        let left = self.steps_sent.map_or(Duration::ZERO, |sent| STEP_PACE.saturating_sub(now.duration_since(sent)));
+        // A turn that is gone has no later change, so this one must go out.
+        if self.turn_at(&change.turn_id).is_none() || (left.is_zero() && self.unsent.is_empty()) {
+            self.steps_sent = Some(now);
+            return (Some(change), None);
+        }
+        let first = self.unsent.is_empty();
+        if !self.unsent.contains(&change.turn_id) {
+            self.unsent.push(change.turn_id);
+        }
+        (None, first.then_some(left))
+    }
+
+    /// The cards, as they are now, of the turns whose new steps waited.
+    pub(crate) fn unsent_steps(&mut self, now: Instant) -> Vec<SubagentChange> {
+        self.steps_sent = Some(now);
+        std::mem::take(&mut self.unsent).iter().filter_map(|turn_id| self.change(Some(turn_id))).collect()
     }
 
     fn change_of(&mut self, id: &str) -> Option<SubagentChange> {

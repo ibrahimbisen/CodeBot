@@ -22,7 +22,7 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 const TRANSCRIPT_FLUSH: Duration = Duration::from_secs(1);
@@ -1225,8 +1225,15 @@ pub(crate) fn handle_message(inner: &Arc<Inner>, state: &mut State, thread_id: &
         }
         if let (Some(parent), Some(uuid)) = (parent.and_then(Value::as_str), s(message, "uuid")) {
             let body = message.get("message").unwrap_or(&Value::Null);
-            let change = subagent_cards.get_mut(thread_id).and_then(|cards| cards.fold_message(parent, uuid, body, &now_iso()));
-            emit_subagents(em, thread_id, change);
+            if let Some(cards) = subagent_cards.get_mut(thread_id)
+                && let Some(change) = cards.fold_message(parent, uuid, body, &now_iso())
+            {
+                let (now, later) = cards.pace_steps(change, Instant::now());
+                emit_subagents(em, thread_id, now);
+                if let Some(wait) = later {
+                    send_subagent_steps_later(inner.clone(), thread_id.to_string(), wait);
+                }
+            }
             if subagent_cards.get(thread_id).is_some_and(|cards| cards.lacks_effort()) {
                 fill_subagent_efforts_soon(inner.clone(), thread_id.to_string());
             }
@@ -1574,24 +1581,64 @@ fn is_external_tool(tool: &str) -> bool {
 
 const HOOK_CHECK_WITHIN: Duration = Duration::from_secs(30);
 
+/// The host's check of a tool of another server, away from the task that reads the requests of the chat: it reads the
+/// app's state, and the hooks of the chat and of its subagents wait behind that task. No answer in time refuses.
+async fn external_refusal(inner: Arc<Inner>, thread_id: String, turn_id: String) -> Option<String> {
+    let check = tokio::task::spawn_blocking(move || inner.host.external_tool_refusal(&thread_id, &turn_id));
+    match tokio::time::timeout(HOOK_CHECK_WITHIN, check).await {
+        Ok(Ok(refusal)) => refusal,
+        _ => {
+            tracing::error!("The check before a tool call gave no answer in time.");
+            Some(source_text("error.lock.hookTimedOut", &[]))
+        }
+    }
+}
+
 fn answer_external_hook(inner: Arc<Inner>, thread_id: String, turn_id: String, query: Arc<super::query::Query>, request_id: String) {
     tokio::spawn(async move {
         let asked = std::time::Instant::now();
-        let check = tokio::task::spawn_blocking(move || inner.host.external_tool_refusal(&thread_id, &turn_id));
-        let refusal = match tokio::time::timeout(HOOK_CHECK_WITHIN, check).await {
-            Ok(Ok(refusal)) => refusal,
-            _ => {
-                tracing::error!("The check before a tool call gave no answer in time.");
-                Some(source_text("error.lock.hookTimedOut", &[]))
-            }
-        };
-        let answer = match refusal {
+        let answer = match external_refusal(inner, thread_id, turn_id).await {
             Some(text) => json!({
                 "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text }
             }),
             None => json!({}),
         };
         record_hook_time(asked);
+        query.respond(&request_id, Ok(answer));
+    });
+}
+
+/// `can_use_tool` of a tool of another server: `allow` only after the host's check.
+fn answer_external_permission(
+    inner: Arc<Inner>,
+    thread_id: String,
+    turn_id: String,
+    query: Arc<super::query::Query>,
+    request_id: String,
+    allow: Value,
+    tool_use_id: Value,
+) {
+    tokio::spawn(async move {
+        let answer = match external_refusal(inner, thread_id, turn_id).await {
+            Some(text) => json!({"behavior": "deny", "message": text, "toolUseID": tool_use_id}),
+            None => allow,
+        };
+        query.respond(&request_id, Ok(answer));
+    });
+}
+
+fn answer_memory_hook(inner: Arc<Inner>, thread_id: String, turn_id: Option<String>, query: Arc<super::query::Query>, request_id: String) {
+    tokio::spawn(async move {
+        // The turn is not silent while its command waits for memory.
+        let wait = HostWait::new(&inner, &thread_id, turn_id.as_deref(), false);
+        let refusal = super::memory_hold::hold(&inner).await;
+        drop(wait);
+        let answer = match refusal {
+            Some(text) => json!({
+                "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text }
+            }),
+            None => json!({}),
+        };
         query.respond(&request_id, Ok(answer));
     });
 }
@@ -1653,10 +1700,8 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
                 query.respond(&call.request_id, Ok(refuse("Profile generation has no tools.".into())));
                 return;
             }
-            if is_external_tool(&tool)
-                && let Some(text) = inner.host.external_tool_refusal(thread_id, &turn)
-            {
-                query.respond(&call.request_id, Ok(refuse(text)));
+            if is_external_tool(&tool) {
+                answer_external_permission(inner.clone(), thread_id.to_string(), turn, query.clone(), call.request_id, allow, tool_use_id);
                 return;
             }
             if gate.as_ref().is_some_and(|gate| gate.shell == super::lock_gate::Shell::Ask) && super::lock_gate::is_shell_tool(&tool) {
@@ -1708,8 +1753,14 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
                     Ok(answer)
                 }
                 (super::lock_gate::EXTERNAL_HOOK, _) => {
-                    if is_external_tool(s(&input, "tool_name").unwrap_or("")) {
+                    let tool = s(&input, "tool_name").unwrap_or("");
+                    if is_external_tool(tool) {
                         answer_external_hook(inner.clone(), thread_id.to_string(), turn_id.unwrap_or_default(), query.clone(), call.request_id);
+                        return;
+                    }
+                    // This hook runs for every tool, also of subagents.
+                    if super::memory_hold::starts_work(tool) {
+                        answer_memory_hook(inner.clone(), thread_id.to_string(), turn_id, query.clone(), call.request_id);
                         return;
                     }
                     Ok(json!({}))
@@ -1864,6 +1915,15 @@ fn fill_subagent_efforts(inner: &Inner, subagent_cards: &mut HashMap<String, Sub
     emit_subagents(&inner.emitter, thread_id, filled);
 }
 
+fn send_subagent_steps_later(inner: Arc<Inner>, thread_id: String, wait: Duration) {
+    tokio::spawn(async move {
+        tokio::time::sleep(wait).await;
+        let mut state = inner.lock();
+        let Some(cards) = state.subagent_cards.get_mut(&thread_id) else { return };
+        emit_subagents(&inner.emitter, &thread_id, cards.unsent_steps(Instant::now()));
+    });
+}
+
 fn fill_subagent_efforts_soon(inner: Arc<Inner>, thread_id: String) {
     tokio::spawn(async move {
         tokio::time::sleep(TRANSCRIPT_FLUSH).await;
@@ -1883,7 +1943,7 @@ pub(crate) fn close_if_stop_ignored(inner: Arc<Inner>, thread_id: String, serial
             return;
         }
         tracing::warn!(thread_id, "Closed a Claude query that did not end its turn after a stop.");
-        close_runtime(&inner, &mut state, &thread_id, End::Closed, true);
+        close_runtime(&inner, &mut state, &thread_id, End::Closed, true, "stop not confirmed");
     });
 }
 

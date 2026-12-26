@@ -341,6 +341,20 @@ async fn an_update_waits_for_the_work_of_the_provider_and_can_be_cancelled() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_of_the_custom_providers_waits_for_the_background_work_of_claude() {
+    let world = open("1.0.0");
+    world.download("1.0.0");
+    assert!(world.start("claude").await);
+    world.script.background.store(true, Ordering::SeqCst);
+    let reload = || world.host.run(|host| async move { host.providers().reload_custom_provider_config("claude").await });
+    assert_eq!(reload().await.expect("the agent thread runs"), "skipped-busy");
+    assert_eq!(*lock(&world.script.started), ["1.0.0"], "no new process");
+    world.script.background.store(false, Ordering::SeqCst);
+    assert_eq!(reload().await.expect("the agent thread runs"), "restarted");
+    assert_eq!(*lock(&world.script.started), ["1.0.0", "1.0.0"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn background_commands_of_claude_go_on_after_an_update() {
     let world = open("1.0.0");
     world.download("1.0.0");
