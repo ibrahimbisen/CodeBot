@@ -1581,8 +1581,6 @@ fn is_external_tool(tool: &str) -> bool {
 
 const HOOK_CHECK_WITHIN: Duration = Duration::from_secs(30);
 
-/// The host's check of a tool of another server, away from the task that reads the requests of the chat: it reads the
-/// app's state, and the hooks of the chat and of its subagents wait behind that task. No answer in time refuses.
 async fn external_refusal(inner: Arc<Inner>, thread_id: String, turn_id: String) -> Option<String> {
     let check = tokio::task::spawn_blocking(move || inner.host.external_tool_refusal(&thread_id, &turn_id));
     match tokio::time::timeout(HOOK_CHECK_WITHIN, check).await {
@@ -1608,7 +1606,6 @@ fn answer_external_hook(inner: Arc<Inner>, thread_id: String, turn_id: String, q
     });
 }
 
-/// `can_use_tool` of a tool of another server: `allow` only after the host's check.
 fn answer_external_permission(
     inner: Arc<Inner>,
     thread_id: String,
@@ -1629,7 +1626,6 @@ fn answer_external_permission(
 
 fn answer_memory_hook(inner: Arc<Inner>, thread_id: String, turn_id: Option<String>, query: Arc<super::query::Query>, request_id: String) {
     tokio::spawn(async move {
-        // The turn is not silent while its command waits for memory.
         let wait = HostWait::new(&inner, &thread_id, turn_id.as_deref(), false);
         let refusal = super::memory_hold::hold(&inner).await;
         drop(wait);
@@ -1758,7 +1754,6 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
                         answer_external_hook(inner.clone(), thread_id.to_string(), turn_id.unwrap_or_default(), query.clone(), call.request_id);
                         return;
                     }
-                    // This hook runs for every tool, also of subagents.
                     if super::memory_hold::starts_work(tool) {
                         answer_memory_hook(inner.clone(), thread_id.to_string(), turn_id, query.clone(), call.request_id);
                         return;

@@ -11,7 +11,6 @@ pub(crate) const RESUME_SUBAGENT_TOOL: &str = "SendMessage";
 
 const SUBAGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
 const FINISHED_TURN_LIMIT: usize = 40;
-/// The app saves and sends the whole chat for each card change, so the new steps of subagents go out at most this often.
 const STEP_PACE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Default)]
@@ -174,11 +173,8 @@ impl SubagentCards {
         Some(SubagentChange { turn_id, subagents })
     }
 
-    /// A change that has only new steps: it goes out now, or with the next [`Self::unsent_steps`]. The duration says when
-    /// to call that, and comes once per wait.
     pub(crate) fn pace_steps(&mut self, change: SubagentChange, now: Instant) -> (Option<SubagentChange>, Option<Duration>) {
         let left = self.steps_sent.map_or(Duration::ZERO, |sent| STEP_PACE.saturating_sub(now.duration_since(sent)));
-        // A turn that is gone has no later change, so this one must go out.
         if self.turn_at(&change.turn_id).is_none() || (left.is_zero() && self.unsent.is_empty()) {
             self.steps_sent = Some(now);
             return (Some(change), None);
@@ -190,7 +186,6 @@ impl SubagentCards {
         (None, first.then_some(left))
     }
 
-    /// The cards, as they are now, of the turns whose new steps waited.
     pub(crate) fn unsent_steps(&mut self, now: Instant) -> Vec<SubagentChange> {
         self.steps_sent = Some(now);
         std::mem::take(&mut self.unsent).iter().filter_map(|turn_id| self.change(Some(turn_id))).collect()

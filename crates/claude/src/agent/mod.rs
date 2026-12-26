@@ -157,8 +157,6 @@ pub trait ClaudeHost: Send + Sync {
     fn external_tool_refusal(&self, _thread_id: &str, _turn_id: &str) -> Option<String> {
         None
     }
-    /// The free memory of the computer in percent, to hold back new commands while it is almost out of memory. `None`:
-    /// nothing is held back.
     async fn free_memory_percent(&self) -> Option<u64> {
         None
     }

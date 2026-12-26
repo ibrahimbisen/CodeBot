@@ -1,4 +1,3 @@
-//! The hooks of a chat are answered while other requests of the CLI wait.
 #![cfg(unix)]
 
 mod support;
@@ -20,7 +19,6 @@ fn ask(id: &str, request: Value) -> Value {
     json!({"ask": request, "id": id, "goOn": true})
 }
 
-/// Many subagents ask at the same time, and one question for the person stays open.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn many_hooks_are_answered_while_a_permission_question_is_open() {
     let mut world = World::new();
@@ -44,8 +42,6 @@ async fn many_hooks_are_answered_while_a_permission_question_is_open() {
     assert_eq!(all, 400);
 }
 
-/// The check of a tool of another server reads the app's state, which can be slow. It must not hold the other requests of
-/// the chat, and its own request stays without permission until the check answers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slow_permission_check_does_not_hold_the_hooks() {
     let world = World::new();
@@ -90,7 +86,6 @@ fn decision(answer: &Value) -> &Value {
     &answer["response"]["hookSpecificOutput"]["permissionDecision"]
 }
 
-/// Low memory refuses a new command and a new subagent with the reason; reading a file goes on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn low_memory_holds_back_new_commands_and_subagents() {
     let world = World::new();
@@ -108,7 +103,6 @@ async fn low_memory_holds_back_new_commands_and_subagents() {
     }
 }
 
-/// A command that waits starts when the memory is free again, with no permission of its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_command_goes_on_when_memory_is_free_again() {
     let world = World::new();

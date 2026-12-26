@@ -106,8 +106,6 @@ fn end_turn(inner: &Inner, state: &mut State, thread_id: &str, end: End) {
     turn::complete_turn(inner, state, thread_id, status, error, true);
 }
 
-/// Why the app ends the process of a chat or takes its end, and the background work that goes with it. No name, path or
-/// text of the chat.
 pub(crate) fn log_end(rt: &Runtime, why: &str) {
     let tasks = stopped_work::running(rt);
     let subagents = tasks.iter().filter(|task| task.kind == "local_agent").count();
@@ -167,7 +165,6 @@ pub(crate) fn end_failed_query(inner: &Inner, state: &mut State, thread_id: &str
     if let Some(lost) = lost_work(rt) {
         state.lost_work.insert(thread_id.to_string(), lost);
     }
-    // The text of an ended process has its exit code or signal; its error output is in the line above, redacted.
     let why = redact_text(error.split(". stderr:").next().unwrap_or_default());
     close_runtime(inner, state, thread_id, End::Failed(error), true, &why);
 }

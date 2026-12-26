@@ -3959,7 +3959,6 @@ impl ProviderRuntime {
             }
             return "not-running";
         }
-        // A new process would end the subagents and background commands of Claude. The reload waits, as for a turn.
         if self.hooks().is_provider_busy(harness) || (harness == "claude" && self.runs_background_work(harness)) {
             self.state().environment_reload_pending.insert(harness.to_string());
             return "skipped-busy";

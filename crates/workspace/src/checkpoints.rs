@@ -243,8 +243,6 @@ impl Checkpoints {
     }
 
     fn with_index<T>(&self, repo: &Repository, work: impl FnOnce(&str) -> Outcome<T>) -> Outcome<T> {
-        // Beside the index of the repository: on the same disk the system clones the file. A copy to the temporary folder
-        // writes the whole index again at each checkpoint of a project on another disk, hundreds of MB over a day.
         let index = repo.index.with_file_name(format!("codebot-checkpoint-{}{}.index", suffix(), suffix()));
         let _ = std::fs::copy(&repo.index, &index);
         let result = work(&index.to_string_lossy());
