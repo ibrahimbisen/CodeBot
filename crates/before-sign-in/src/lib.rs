@@ -15,6 +15,7 @@ pub fn allowed(method: &str, path: &str, upgrade: bool) -> bool {
     match path {
         "/v1/compatibility" | "/v1/identity" | "/v1/remote-screen/capabilities" => method == "GET",
         "/v1/remote-screen/setup" => method == "POST",
+        "/v1/remote-screen/display" => method == "PUT",
         _ => session && matches!(method, "GET" | "POST" | "DELETE"),
     }
 }

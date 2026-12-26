@@ -30,6 +30,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tracing = "0.1"
 
 [dev-dependencies]
+codebot-bridge = { path = "../bridge" }
+futures-util = "0.3"
+tokio-tungstenite = "0.30"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 
 [target.'cfg(windows)'.dependencies]
