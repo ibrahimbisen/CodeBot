@@ -85,6 +85,11 @@ function end(uuid, extra = {}) {
 
 async function run(steps, uuid) {
   for (const step of steps) {
+    // Claude can catch SIGTERM and leave with a code of its own.
+    if (step.onTerm !== undefined) {
+      process.on("SIGTERM", () => process.exit(step.onTerm));
+      continue;
+    }
     if (step.exit !== undefined) {
       await new Promise((done) => process.stdout.write("", done));
       process.exit(step.exit);
