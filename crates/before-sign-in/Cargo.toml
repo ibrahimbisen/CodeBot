@@ -21,21 +21,13 @@ workspace = true
 codebot-account = { path = "../account" }
 codebot-host = { path = "../host" }
 codebot-lock-screen = { path = "../lock-screen" }
-codebot-team = { path = "../team" }
-codebot-team-webrtc = { path = "../team-webrtc" }
-codebot-team-webrtc-native = { path = "../team-webrtc-native" }
-async-trait = "0.1"
+codebot-preboot-host = { path = "../preboot-host" }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tracing = "0.1"
 
-[dev-dependencies]
-codebot-bridge = { path = "../bridge" }
-futures-util = "0.3"
-tokio-tungstenite = "0.30"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
-
 [target.'cfg(windows)'.dependencies]
 codebot-lock-screen = { path = "../lock-screen", features = ["host"] }
 codebot-screen-windows = { path = "../screen-windows" }
+codebot-team-webrtc-native = { path = "../team-webrtc-native" }
 windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_EventLog", "Win32_System_Services"] }

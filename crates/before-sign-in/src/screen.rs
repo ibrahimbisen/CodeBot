@@ -103,3 +103,40 @@ impl SecureDesktop for codebot_lock_screen::host::SecureScreen {
         Self::attention(self)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Desktop(Mutex<Vec<Value>>);
+
+    impl SecureDesktop for Desktop {
+        fn frames(&self, _display_id: Option<&str>, sink: FrameSink) -> Result<StreamGuard, String> {
+            Ok(Box::new(sink))
+        }
+        fn input(&self, input: &Value) -> Result<(), String> {
+            self.0.lock().unwrap().push(input.clone());
+            Ok(())
+        }
+        fn release(&self) {}
+        fn attention(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_secure_desktop_is_there() {
+        let desktop = Arc::new(Desktop::default());
+        let screen = SignInScreen { secure: Arc::clone(&desktop), computer: "PC".into() };
+        assert!(screen.screen_locked() && screen.secure_screen());
+        screen.secure_input(json!({ "type": "text" })).await.unwrap();
+        assert!(screen.input("DISPLAY1".into(), json!({ "type": "text" })).await.is_err());
+        assert!(screen.capture("DISPLAY1".into(), 100).await.is_err());
+        assert_eq!(screen.clipboard_text().await, None);
+        assert_eq!(screen.set_clipboard("text".into()).await, None);
+        assert_eq!(desktop.0.lock().unwrap().len(), 1);
+    }
+}

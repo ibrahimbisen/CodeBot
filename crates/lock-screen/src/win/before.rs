@@ -21,7 +21,9 @@ use super::install::{Service, failed, manager, open, protect, stop};
 use super::package::{bytes_of, open_plain, read_program};
 use super::people::{console, sid_of_name, user_of_token};
 use super::{Handle, allowed_now, code_of, installed_folder, wide};
-use crate::before_sign_in::{ACCOUNT, FOLDER, PROGRAM, RECORD_BYTES, RECORD_FILE, Record, SERVICE_NAME, STAMP_FILE, folder_access, may_run};
+use crate::before_sign_in::{
+    ACCOUNT, FOLDER, PROGRAM, RECORD_BYTES, RECORD_FILE, SERVICE_NAME, STAMP_FILE, STATE_FOLDER, folder_access, may_run, stamp, state_access,
+};
 
 const WATCH_PAUSE: Duration = Duration::from_secs(2);
 
@@ -168,7 +170,7 @@ pub(crate) fn enroll(file: &Path, source: &Path) -> Result<(), String> {
     let allowed = allowed_now().ok_or("turn on access while the computer is locked first")?;
     let installed = installed_folder().ok_or("the Program Files folder was not found")?;
     let bytes = open_plain(file).and_then(|file| bytes_of(&file, RECORD_BYTES as u64)).ok_or("the record was not read")?;
-    let record = Record::from_bytes(&bytes).ok_or("the record is not valid")?;
+    let record_stamp = stamp(&bytes).ok_or("the record is not valid")?;
     let manager = manager()?;
     withdraw()?;
     let program_bytes = read_program(source).ok_or("the program for access before sign-in was not read")?;
@@ -178,8 +180,9 @@ pub(crate) fn enroll(file: &Path, source: &Path) -> Result<(), String> {
     let account = sid_of_name(ACCOUNT).ok_or("the account of the service was not found")?;
     let folder = installed.join(FOLDER);
     make_folder(&folder, &folder_access(&account).ok_or("the account is not valid")?)?;
-    std::fs::write(folder.join(RECORD_FILE), record.to_json().to_string()).map_err(|error| format!("the record was not written: {error}"))?;
-    std::fs::write(installed.join(STAMP_FILE), record.stamp()).map_err(|error| format!("the stamp was not written: {error}"))?;
+    make_folder(&folder.join(STATE_FOLDER), &state_access(&account).ok_or("the account is not valid")?)?;
+    std::fs::write(folder.join(RECORD_FILE), &bytes).map_err(|error| format!("the record was not written: {error}"))?;
+    std::fs::write(installed.join(STAMP_FILE), record_stamp).map_err(|error| format!("the stamp was not written: {error}"))?;
     let system = open(&manager)?.ok_or("the lock screen service is missing")?;
     stop(&system)?;
     protect(&system, &allowed.user, Some(&account))?;

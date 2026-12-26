@@ -15,63 +15,29 @@ pub const RECORD_FILE: &str = "record.json";
 pub const STAMP_FILE: &str = "before-sign-in.stamp";
 pub const RECORD_BYTES: usize = 64 * 1024;
 
-/// What the program needs to be reachable for the owner: no password and no account session.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Record {
-    pub server_id: String,
-    /// The host credential of this server at the account service.
-    pub machine_token: String,
-    pub owner_user_id: String,
-    /// The team file with this server only, the owner as its only member, no invitations and no sessions.
-    pub team: Value,
+/// Beside [`RECORD_FILE`], the only folder that the program can write.
+pub const STATE_FOLDER: &str = "state";
+
+fn text<'a>(record: &'a Value, pointer: &str) -> Option<&'a str> {
+    record.pointer(pointer)?.as_str().filter(|text| !text.is_empty())
 }
 
-impl std::fmt::Debug for Record {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Record").field("server_id", &self.server_id).finish_non_exhaustive()
+/// What the setting compares to see that the installed record is still the one of this server. The record is the
+/// setup file of `codebot-preboot-host`, which checks it in full. `None`: it is not such a file.
+///
+/// The stamp holds no secret: the host credential has too much chance in it to be guessed from a hash.
+pub fn stamp(record: &[u8]) -> Option<String> {
+    if record.len() > RECORD_BYTES {
+        return None;
     }
-}
-
-fn plain(text: &str) -> bool {
-    !text.is_empty() && text.len() <= 512 && !text.chars().any(char::is_control)
-}
-
-/// The team file reduced to what the host needs to prove who it is. `None`: the server or its owner is not in it.
-pub fn reduced_team(team_file: &Value, server_id: &str) -> Option<Value> {
-    let host = team_file.get("hosts")?.as_array()?.iter().find(|host| host.get("serverId").and_then(Value::as_str) == Some(server_id))?;
-    let owner = host.get("members")?.as_array()?.iter().find(|member| member.get("role").and_then(Value::as_str) == Some("owner"))?;
-    let mut kept = serde_json::Map::new();
-    for key in ["version", "serverId", "serverName", "enabledOnLaunch", "publicKey", "privateKey"] {
-        kept.insert(key.to_string(), host.get(key)?.clone());
-    }
-    let mut owner = owner.as_object()?.clone();
-    owner.remove("passwordSalt");
-    owner.remove("passwordHash");
-    let account = owner.get("accountId").cloned().unwrap_or(Value::Null);
-    kept.insert("members".into(), json!([owner]));
-    kept.insert("invites".into(), json!([]));
-    kept.insert("sessions".into(), json!([]));
-    Some(json!({ "version": 2, "activeAccountId": account, "hosts": [kept] }))
-}
-
-impl Record {
-    pub fn to_json(&self) -> Value {
-        json!({ "version": 1, "serverId": self.server_id, "machineToken": self.machine_token, "ownerUserId": self.owner_user_id, "team": self.team })
-    }
-
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() > RECORD_BYTES {
-            return None;
-        }
-        let value: Value = serde_json::from_slice(bytes).ok()?;
-        if value.get("version").and_then(Value::as_u64) != Some(1) {
-            return None;
-        }
-        let text = |name: &str| value.get(name).and_then(Value::as_str).filter(|text| plain(text)).map(str::to_string);
-        let server_id = text("serverId")?;
-        let team = reduced_team(value.get("team")?, &server_id)?;
-        Some(Self { server_id, machine_token: text("machineToken")?, owner_user_id: text("ownerUserId")?, team })
-    }
+    let record: Value = serde_json::from_slice(record).ok()?;
+    let parts = [
+        text(&record, "/hostId")?,
+        text(&record, "/machineToken")?,
+        text(&record, "/team/activeAccountId")?,
+        text(&record, "/team/hosts/0/publicKey")?,
+    ];
+    Some(Sha256::digest(json!(parts).to_string().as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// The program runs only while nobody uses the screen and the owner has no Windows session: with one, the app of
@@ -80,61 +46,35 @@ pub fn may_run(console: &Console, owner_has_session: bool) -> bool {
     console.session.is_some() && console.user == ConsoleUser::Nobody && !owner_has_session
 }
 
-/// The access list of the folder of the record: the system and administrators, and the program may read.
-pub fn folder_access(program: &str) -> Option<String> {
-    valid_sid(program).then(|| format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;{program})"))
+fn access(program: &str, rights: &str) -> Option<String> {
+    valid_sid(program).then(|| format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;{rights};;;{program})"))
 }
 
-impl Record {
-    /// What the setting compares to see that the installed record is still the one of this server. It holds no
-    /// secret: the credential has too much chance in it to be guessed from a hash.
-    pub fn stamp(&self) -> String {
-        let public_key = self.team.pointer("/hosts/0/publicKey").and_then(Value::as_str).unwrap_or_default();
-        let text = json!([self.server_id, self.owner_user_id, self.machine_token, public_key]).to_string();
-        Sha256::digest(text.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
-    }
+/// The access list of the folder of the record: the system and administrators, and the program may read.
+pub fn folder_access(program: &str) -> Option<String> {
+    access(program, "0x1200a9")
+}
+
+/// The access list of [`STATE_FOLDER`]: the program may also write there.
+pub fn state_access(program: &str) -> Option<String> {
+    access(program, "0x1301bf")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn team() -> Value {
-        json!({ "version": 2, "activeAccountId": "u1", "hosts": [
-            { "version": 1, "serverId": "other", "serverName": "o", "publicKey": "p", "privateKey": "OTHER", "members": [], "invites": [], "sessions": [] },
-            { "version": 1, "serverId": "h1", "serverName": "PC", "enabledOnLaunch": true, "publicKey": "P", "privateKey": "K",
-              "members": [
-                { "id": "m2", "username": "guest", "role": "member", "createdAt": "x" },
-                { "id": "m1", "username": "me", "role": "owner", "createdAt": "x", "accountId": "u1", "passwordHash": "HASH", "passwordSalt": "SALT" }
-              ],
-              "invites": [{ "tokenHash": "INVITE" }], "sessions": [{ "tokenHash": "SESSION" }], "serverLogo": "LOGO" }
-        ] })
-    }
-
     #[test]
-    fn the_record_keeps_only_the_server_and_its_owner() {
-        let text = reduced_team(&team(), "h1").unwrap().to_string();
-        for secret in ["OTHER", "HASH", "SALT", "INVITE", "SESSION", "LOGO", "guest"] {
-            assert!(!text.contains(secret), "{secret}");
-        }
-        assert!(text.contains("\"privateKey\":\"K\""));
-        assert!(reduced_team(&team(), "h2").is_none());
-        assert!(reduced_team(&team(), "other").is_none(), "a server without an owner");
-    }
-
-    #[test]
-    fn a_record_survives_its_file_and_wrong_files_are_refused() {
-        let record = Record { server_id: "h1".into(), machine_token: "t".into(), owner_user_id: "u1".into(), team: reduced_team(&team(), "h1").unwrap() };
-        let bytes = record.to_json().to_string().into_bytes();
-        assert_eq!(Record::from_bytes(&bytes), Some(record.clone()));
-        assert!(!format!("{record:?}").contains("\"t\""));
-        for name in ["version", "serverId", "machineToken", "ownerUserId", "team"] {
-            let mut value = record.to_json();
-            value.as_object_mut().unwrap().remove(name);
-            assert!(Record::from_bytes(value.to_string().as_bytes()).is_none(), "{name}");
-        }
-        assert!(Record::from_bytes(b"[]").is_none());
-        assert!(Record::from_bytes(&vec![b' '; RECORD_BYTES + 1]).is_none());
+    fn the_stamp_follows_the_server_and_its_credential() {
+        let record = |token: &str| {
+            json!({ "version": 1, "hostId": "h1", "machineToken": token, "team": { "activeAccountId": "u1", "hosts": [{ "publicKey": "P" }] } })
+                .to_string()
+        };
+        assert_eq!(stamp(record("a").as_bytes()), stamp(record("a").as_bytes()));
+        assert_ne!(stamp(record("a").as_bytes()), stamp(record("b").as_bytes()));
+        assert!(stamp(record("").as_bytes()).is_none());
+        assert!(stamp(b"[]").is_none());
+        assert!(stamp(&vec![b' '; RECORD_BYTES + 1]).is_none());
     }
 
     #[test]
@@ -153,5 +93,6 @@ mod tests {
         assert!(access.starts_with("D:P"), "nothing is inherited");
         assert!(!access.contains(";BU)") && !access.contains(";WD)") && !access.contains(";AU)"));
         assert!(folder_access("Everyone").is_none());
+        assert!(state_access("Everyone").is_none());
     }
 }

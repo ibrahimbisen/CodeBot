@@ -4,12 +4,17 @@ use std::ffi::c_void;
 use std::process::ExitCode;
 use std::sync::{Arc, OnceLock};
 
+use std::time::Duration;
+
+use codebot_before_sign_in::provision;
 use codebot_before_sign_in::screen::SignInScreen;
-use codebot_before_sign_in::serve::serve;
-use codebot_lock_screen::before_sign_in::{FOLDER, RECORD_FILE, Record, SERVICE_NAME};
+use codebot_lock_screen::before_sign_in::{FOLDER, RECORD_FILE, SERVICE_NAME, STATE_FOLDER};
 use codebot_lock_screen::host::SecureScreen;
+use codebot_preboot_host::{HostOptions, Link, PrebootHost};
+use codebot_team_webrtc_native::NativePageHost;
 use tokio::sync::Notify;
 use windows::Win32::Foundation::NO_ERROR;
+use windows::Win32::System::EventLog::{DeregisterEventSource, EVENTLOG_WARNING_TYPE, RegisterEventSourceW, ReportEventW};
 use windows::Win32::System::Services::{
     RegisterServiceCtrlHandlerExW, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP, SERVICE_RUNNING, SERVICE_STATUS,
     SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE, SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS, SetServiceStatus,
@@ -49,10 +54,21 @@ unsafe extern "system" fn control(code: u32, _kind: u32, _data: *mut c_void, _co
     NO_ERROR.0
 }
 
+const RETRY: [u64; 4] = [2, 5, 15, 60];
+
+/// A line in the Application event log. It never holds a secret.
+fn note(text: &str) {
+    let name = wide(SERVICE_NAME);
+    let Ok(source) = (unsafe { RegisterEventSourceW(PCWSTR::null(), PCWSTR(name.as_ptr())) }) else { return };
+    let text = wide(text);
+    let _ = unsafe { ReportEventW(source, EVENTLOG_WARNING_TYPE, 0, 0, None, 0, Some(&[PCWSTR(text.as_ptr())]), None) };
+    let _ = unsafe { DeregisterEventSource(source) };
+}
+
 fn host() -> Result<(), String> {
     let folder = std::env::current_exe().map_err(|error| error.to_string())?.with_file_name(FOLDER);
     let bytes = std::fs::read(folder.join(RECORD_FILE)).map_err(|error| format!("the record was not read: {error}"))?;
-    let record = Record::from_bytes(&bytes).ok_or("the record is not valid")?;
+    let provision = provision(&bytes)?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|error| error.to_string())?;
     let stop = Arc::clone(STOP.get_or_init(Arc::default));
     runtime.block_on(async {
@@ -61,8 +77,37 @@ fn host() -> Result<(), String> {
         // the service starts again.
         let clicked = Arc::clone(&stop);
         let secure = Arc::new(SecureScreen::new(Arc::new(move || clicked.notify_one())));
-        let screen = Arc::new(SignInScreen { secure, computer: codebot_screen_windows::computer_name() });
-        serve(record, screen, folder.clone(), async move { stop.notified().await }).await
+        let host = PrebootHost::open(HostOptions {
+            provision,
+            folder: folder.join(STATE_FOLDER),
+            app_version: env!("CODEBOT_APP_VERSION").to_string(),
+            screen: Arc::new(SignInScreen { secure, computer: codebot_screen_windows::computer_name() }),
+            page: Arc::new(NativePageHost),
+            transport: None,
+            report: Arc::new(|link| {
+                if link == Link::Refused {
+                    note("The account service does not accept this computer. Turn access before sign-in off and on again.");
+                }
+            }),
+        })
+        .await?;
+        let connect = async {
+            // After a restart the network can come late.
+            for attempt in 0.. {
+                match host.connect().await {
+                    Ok(()) => break,
+                    Err(reason) => tracing::warn!("The computer is not reachable yet: {reason}"),
+                }
+                tokio::time::sleep(Duration::from_secs(RETRY[attempt.min(RETRY.len() - 1)])).await;
+            }
+            std::future::pending::<()>().await;
+        };
+        tokio::select! {
+            () = stop.notified() => {}
+            () = connect => {}
+        }
+        host.close().await;
+        Ok(())
     })
 }
 
@@ -73,7 +118,7 @@ unsafe extern "system" fn service_main(_count: u32, _words: *mut PWSTR) {
     let _ = STOP.set(Arc::default());
     tell(SERVICE_RUNNING);
     if let Err(reason) = host() {
-        tracing::warn!("Access before sign-in stopped: {reason}");
+        note(&format!("Access before sign-in stopped: {reason}"));
     }
     tell(SERVICE_STOPPED);
 }
