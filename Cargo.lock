@@ -1792,6 +1792,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "codebot-restart-guard"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+]
+
+[[package]]
 name = "codebot-runtime"
 version = "0.1.0"
 dependencies = [
