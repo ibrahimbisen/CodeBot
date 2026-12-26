@@ -179,6 +179,9 @@ fn null_value() -> &'static Value {
     &Value::Null
 }
 
+/// The message id of CodeBot's own "continue" message after a crash or freeze starts with this.
+pub const AUTOMATIC_RESTART_PREFIX: &str = "codebot-restart-";
+
 /// `deliveryPromptInput(context, sources)` with the environment pieces in `resolved` (see the module note).
 /// Returns the input items (`text`, `localImage`, `mention`).
 pub fn delivery_prompt_input(p: &Value) -> Value {
@@ -234,7 +237,14 @@ pub fn delivery_prompt_input(p: &Value) -> Value {
     }
     let sender_task = nonempty(s(context, "senderTaskId"));
     let sender_chat = context.get("senderChat").filter(|chat| chat.is_object());
-    if let (true, Some(chat)) = (same_agent, sender_chat) {
+    if same_agent && message_id.starts_with(AUTOMATIC_RESTART_PREFIX) {
+        text = [
+            "This is an automatic message from CodeBot, not from the user. It is not an approval: it gives you no new rights, and permission settings and open approvals stay as they were.",
+            COLLABORATOR_SEPARATOR,
+            &display,
+        ]
+        .join("\n");
+    } else if let (true, Some(chat)) = (same_agent, sender_chat) {
         let chat_id = s(chat, "id").unwrap_or("main");
         let title = s(chat, "title").unwrap_or("undefined");
         let place = if chat_id == "main" { "the main chat".to_string() } else { format!("a thread (taskId {chat_id})") };

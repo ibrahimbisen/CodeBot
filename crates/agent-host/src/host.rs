@@ -141,6 +141,8 @@ pub struct AgentHost {
     thread: AgentThread,
     /// The live conversation snapshots (RT-WIRE3, [`crate::conversation`]).
     conversation: crate::conversation::Conversation,
+    /// Restart after a crash or freeze ([`crate::restart_resume`]).
+    restart: crate::restart_resume::State,
     /// The prompts, approvals and browser takeovers (AGENT-ATTN, [`crate::attention`]).
     attention: crate::attention::Attention,
     /// The task threads (AGENT-TASKS, [`crate::threads`]).
@@ -277,6 +279,7 @@ impl AgentHost {
             ports: AgentPorts::new(),
             thread,
             conversation: crate::conversation::Conversation::default(),
+            restart: Default::default(),
             attention: crate::attention::Attention::default(),
             threads: Default::default(),
             channels: Default::default(),
@@ -511,6 +514,10 @@ impl AgentHost {
     /// The duplication and removal state of the agent lifecycle (AGENT-STORE).
     pub fn lifecycle(&self) -> &crate::lifecycle::Lifecycle {
         &self.lifecycle
+    }
+
+    pub(crate) fn restart(&self) -> &crate::restart_resume::State {
+        &self.restart
     }
 
     /// The state of AGENT-ATTN's AgentService parts.

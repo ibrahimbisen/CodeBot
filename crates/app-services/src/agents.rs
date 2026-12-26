@@ -940,6 +940,12 @@ pub trait AgentService: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Restart after a crash or freeze: writes which agents work now, and tells agents of an unclean end to go on.
+    /// True when the agent thread answered: the caller counts this as a sign of life.
+    async fn restart_tick(&self) -> bool {
+        false
+    }
+
     /// `workingAgents(): AgentSummary[]`: the agents with a running turn (HEADLESS: the WORKING lines of the local
     /// server child, `reportLocalServerWorkingAgents`). Not ready: no agent works.
     async fn working_agents(&self) -> Vec<Value> {

@@ -1022,6 +1022,19 @@ impl AgentService for AgentHost {
         .unwrap_or_default()
     }
 
+    async fn restart_tick(&self) -> bool {
+        let free = codebot_os::machine::read_memory()
+            .await
+            .filter(|memory| memory.total_bytes > 0)
+            .map(|memory| memory.available_bytes.saturating_mul(100) / memory.total_bytes);
+        on_agent_thread(self, move |host| async move {
+            crate::restart_resume::tick(&host, codebot_restart_guard::now_ms(), free).await;
+            Ok(())
+        })
+        .await
+        .is_ok()
+    }
+
     async fn interrupt_all(&self) {
         let _ = on_agent_thread(self, |host| async move {
             let active = host.conversation().with(&host, |runtime| runtime.active_snapshots()).unwrap_or_default();

@@ -2625,3 +2625,123 @@ async fn only_the_user_widens_the_limits_of_an_agent_through_a_project() {
     asked_tool(&mut client, &factory, "update_project", json!({ "projectId": "p1", "name": "Shop 2" }), None).await;
     assert_eq!(sent(), ["projects:update"], "a new name does not change the limits");
 }
+
+/// Restart after a crash or freeze (`restart_resume.rs`): an app on this folder that already started, and a client.
+fn start_app(folder: &Path) -> (Arc<AgentHost>, Arc<FakeFactory>, Client) {
+    let (host, factory) = open(folder);
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    (host, factory, Client::start(registry))
+}
+
+async fn restart_tick(host: &Arc<AgentHost>, now: u64) {
+    let tick = move |host: Arc<AgentHost>| async move { codebot_agent_host::restart_resume::tick(&host, now, Some(50)).await };
+    host.run(tick).await.expect("the tick");
+}
+
+fn automatic_turns(log: &Log) -> Vec<(String, String, String)> {
+    turns_with_any(log, "automatic message from CodeBot")
+}
+
+/// Agent-1 hangs in a turn and a second agent is idle; then the app ends without a quit. Gives the modes of that turn.
+async fn crash_while_one_agent_works(folder: &Path) -> Vec<Value> {
+    let (host, factory, mut client) = start_app(folder);
+    idle_main(&mut client).await;
+    let worker = make_worker(&mut client).await;
+    worker_is_idle(&host, &factory.log, &worker).await;
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+    until("the turn runs", || !turns_with_any(&factory.log, "please hang").is_empty()).await;
+    until("the turn is shown", || !live_chat(&host, "agent-1")["activeTurnId"].is_null()).await;
+    restart_tick(&host, codebot_restart_guard::now_ms()).await;
+    let working = codebot_restart_guard::plan::working(&folder.join("userData"));
+    assert_eq!(working.units.iter().map(|unit| unit.agent_id.as_str()).collect::<Vec<_>>(), ["agent-1"]);
+    modes_with(&factory.log, "please hang")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_a_crash_only_the_agent_that_worked_is_told_once_to_go_on() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let data = folder.path().join("userData");
+    let mode_before = crash_while_one_agent_works(folder.path()).await;
+    let now = codebot_restart_guard::now_ms();
+    assert_eq!(codebot_restart_guard::plan::at_start(&data, Some(now - 60_000), now).agents, 1);
+    // The app stops again before anything was sent: still one message for the agent.
+    assert_eq!(codebot_restart_guard::plan::at_start(&data, Some(now - 30_000), now).agents, 1);
+
+    let (host, factory, mut client) = start_app(folder.path());
+    client.call("agent:list", Value::Null).await.expect("the app starts");
+    let chat = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+    // Not while the memory is low.
+    let low = |host: Arc<AgentHost>| async move { codebot_agent_host::restart_resume::tick(&host, codebot_restart_guard::now_ms(), Some(5)).await };
+    host.run(low).await.expect("the tick");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(automatic_turns(&factory.log).is_empty());
+    restart_tick(&host, codebot_restart_guard::now_ms() + 60_000).await;
+    until("the agent goes on", || !automatic_turns(&factory.log).is_empty()).await;
+    let prompt = automatic_turns(&factory.log)[0].2.clone();
+    assert!(prompt.contains("It is not an approval"), "{prompt}");
+    assert!(prompt.contains("CodeBot stopped unexpectedly at "), "{prompt}");
+    for minute in 1..4 {
+        restart_tick(&host, codebot_restart_guard::now_ms() + minute * 60_000).await;
+    }
+    until("the turn ends", || is_idle(&host, "agent-1")).await;
+    assert_eq!(automatic_turns(&factory.log).len(), 1);
+    assert!(codebot_restart_guard::plan::resume(&data).items.is_empty());
+    let chat_after = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+    let messages = chat_after["messages"].as_array().expect("messages");
+    let line: Vec<&Value> = messages.iter().filter(|m| m["text"].as_str().is_some_and(|t| t.starts_with("CodeBot stopped"))).collect();
+    assert_eq!(line.len(), 1, "{messages:#?}");
+    assert_eq!((&line[0]["author"], &line[0]["itemType"]), (&json!("system"), &json!("plan-continuation")));
+    assert!(line[0]["senderAgentId"].is_null() && line[0]["exchange"].is_null());
+    let closed = "CodeBot closed before the agent finished";
+    assert!(!messages.iter().any(|m| m["text"].as_str().is_some_and(|t| t.starts_with(closed))), "{chat} {messages:#?}");
+    assert_eq!(modes_with(&factory.log, "automatic message from CodeBot")[..1], mode_before[..1], "the mode stays as it was");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_a_waiting_and_an_old_piece_of_work_are_not_started_again() {
+    for case in ["stopped", "waiting", "old"] {
+        let folder = tempfile::tempdir().expect("a temp folder");
+        let data = folder.path().join("userData");
+        {
+            let (host, factory, mut client) = start_app(folder.path());
+            idle_main(&mut client).await;
+            let message = match case {
+                "waiting" => new_agent_call(json!({ "name": "Third", "description": "Helps", "initialMessage": "hi", "provider": "codex", "model": "gpt-5.5" })),
+                _ => json!({ "agentId": "agent-1", "text": "please hang" }),
+            };
+            client.call("agent:send-message", message).await.expect("queued");
+            until("the turn runs", || !live_chat(&host, "agent-1")["activeTurnId"].is_null()).await;
+            if case == "waiting" {
+                let deadline = Instant::now() + Duration::from_secs(20);
+                loop {
+                    let snapshot = client.call("agent:get-runtime-snapshot", Value::Null).await.expect("the snapshot");
+                    if snapshot["pendingApprovals"][0].is_object() {
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "no approval card");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+            if case == "stopped" {
+                until("the provider has it", || !turns_with_any(&factory.log, "please hang").is_empty()).await;
+                let turn = live_chat(&host, "agent-1")["activeTurnId"].as_str().expect("turn").to_string();
+                client.call("agent:interrupt", json!({ "agentId": "agent-1", "turnId": turn })).await.expect("stopped");
+            }
+            restart_tick(&host, codebot_restart_guard::now_ms()).await;
+        }
+        let now = codebot_restart_guard::now_ms();
+        let ended = if case == "old" { now - 25 * 60 * 60 * 1000 } else { now - 60_000 };
+        codebot_restart_guard::plan::at_start(&data, Some(ended), now);
+        let (host, factory, mut client) = start_app(folder.path());
+        client.call("agent:list", Value::Null).await.expect("the app starts");
+        client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+        restart_tick(&host, codebot_restart_guard::now_ms()).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(automatic_turns(&factory.log).is_empty(), "{case}");
+        assert!(codebot_restart_guard::plan::resume(&data).items.is_empty(), "{case}");
+        let chat = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+        let told = chat.to_string().contains("more than a day ago");
+        assert_eq!(told, case == "old", "{case}: {chat}");
+    }
+}

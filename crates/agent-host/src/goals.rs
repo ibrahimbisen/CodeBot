@@ -409,7 +409,7 @@ pub fn recover(host: &Arc<AgentHost>) -> AgentResult<()> {
         (active.map(|(agent_id, _)| agent_id.clone()).collect::<Vec<_>>(), goals.len() != before)
     });
     for agent_id in agents {
-        if !has_queued_message(host, &agent_id) {
+        if !has_queued_message(host, &agent_id) && !crate::restart_resume::will_continue(host, &agent_id) {
             stop_active(host, &agent_id, "interrupted", None);
         }
     }

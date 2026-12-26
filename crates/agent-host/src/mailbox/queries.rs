@@ -1026,6 +1026,20 @@ impl MailboxStore {
                 if let Some(turn) = turn {
                     item.insert("turnId".into(), json!(turn));
                 }
+                if id.starts_with(crate::restart_resume::MESSAGE_PREFIX) {
+                    item.insert("author".into(), json!("system"));
+                    item.insert("source".into(), json!("system"));
+                    item.insert("itemType".into(), json!("plan-continuation"));
+                    item.insert("status".into(), json!("completed"));
+                    item.insert("text".into(), message.get("text").cloned().unwrap_or(Value::Null));
+                    item.insert("createdAt".into(), message.get("createdAt").cloned().unwrap_or(Value::Null));
+                    item.insert(
+                        "delivery".into(),
+                        json!({ "id": delivery.get("id"), "status": delivery.get("status"), "position": delivery.get("position") }),
+                    );
+                    items.push(Value::Object(item));
+                    continue;
+                }
                 item.insert("author".into(), json!(if kind == "agent" { "agent" } else { "user" }));
                 item.insert(
                     "source".into(),
@@ -1941,6 +1955,17 @@ impl MailboxStore {
     /// `hasQueuedDelivery(agentId)`.
     pub fn has_queued_delivery(&self, agent_id: &str) -> bool {
         self.state.deliveries.iter().any(|d| s(d, "recipientAgentId") == agent_id && status(d) == "queued")
+    }
+
+    /// A message waits that goes on with work a restart of the app cut off: the "continue" message of
+    /// [`crate::restart_resume`], or a teammate result or routine run that was put back.
+    pub fn has_queued_restart_work(&self, agent_id: &str) -> bool {
+        self.state.deliveries.iter().any(|d| {
+            s(d, "recipientAgentId") == agent_id
+                && status(d) == "queued"
+                && (s(d, "messageId").starts_with(crate::restart_resume::MESSAGE_PREFIX)
+                    || self.state.idempotency_get(&format!("{}{}", super::store::RESTARTED_RESULT_KEY_PREFIX, s(d, "id"))).is_some())
+        })
     }
 
     /// `hasStartedDelivery(agentId)`.

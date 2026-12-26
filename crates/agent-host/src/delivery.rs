@@ -399,6 +399,7 @@ async fn stop_turn(
     execution_thread: Option<&str>,
     keeps_background_work: bool,
 ) -> AgentResult<bool> {
+    host.restart().note_stopped(turn_id);
     let store = host.store()?;
     let agent = store.existing(agent_id)?;
     let turns = host.turns();

@@ -11,6 +11,10 @@ use std::sync::Arc;
 /// After `recoverPersistedTurns`: every message that a turn had and that has no end yet.
 pub fn tell(host: &Arc<AgentHost>) -> AgentResult<()> {
     for context in host.mailbox().with(|mailbox| mailbox.unresolved_deliveries())? {
+        // The agent gets a message that tells it to go on; this line would ask the person to do that.
+        if crate::restart_resume::will_continue(host, context["delivery"]["recipientAgentId"].as_str().unwrap_or_default()) {
+            continue;
+        }
         if let Err(error) = tell_chat(host, &context) {
             tracing::warn!(error = %error.message, "A chat could not say that its turn ended with the app.");
         }
