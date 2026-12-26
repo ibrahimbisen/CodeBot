@@ -207,6 +207,7 @@
     "./features/conversation/MessageRendering": "./src/features/conversation/MessageRendering.tsx",
     "./features/conversation/BackdropBubbles": "./src/features/conversation/BackdropBubbles.tsx",
     "./features/conversation/chat-backdrop": "./src/features/conversation/chat-backdrop.ts",
+    "./features/conversation/cross-server": "./src/features/conversation/cross-server.tsx",
     "./features/conversation/ChatBackdrop": "./src/features/conversation/ChatBackdrop.tsx",
     "./features/conversation/CustomBackdrop": "./src/features/conversation/CustomBackdrop.tsx",
     "./features/conversation/own-bubble": "./src/features/conversation/own-bubble.ts",

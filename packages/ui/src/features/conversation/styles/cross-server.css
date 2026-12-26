@@ -1,0 +1,292 @@
+/* Messages between agents on different servers. The server colour is only the frame and a light tint:
+   every text stays in the text colours of the theme, and arrow, word, server icon and shape say the same. */
+.cross-server {
+  display: flex;
+  width: calc(100% - var(--codebot-space-6));
+  max-width: var(--codebot-chat-marker-width);
+  min-width: 0;
+  flex-direction: column;
+  margin: 0 auto;
+  color: var(--codebot-text-primary);
+  font-size: var(--codebot-text-sm);
+  line-height: 20px;
+  text-align: start;
+  container-type: inline-size;
+  --cross-server-edge: color-mix(in srgb, var(--cross-server-color) 76%, var(--codebot-text-primary));
+  /* Nearly opaque also over a picture backdrop, so that the text stays clear. */
+  --cross-server-surface: color-mix(in srgb, var(--window-solid-surface, var(--codebot-bg-surface)) 92%, transparent);
+  --cross-server-tint: color-mix(in srgb, var(--cross-server-color) 16%, var(--cross-server-surface));
+}
+
+/* The controls of this block are plain text until a look frames them. */
+.cross-server .ui-button {
+  height: auto;
+  min-height: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.cross-server .ui-button:disabled {
+  opacity: 1;
+}
+
+.cross-server-direction {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  font-weight: 600;
+}
+
+.cross-server-direction svg,
+.cross-server-chevron {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+.cross-server-who,
+.cross-server-place {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.cross-server-name,
+.cross-server-server {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cross-server-name {
+  font-weight: 600;
+}
+
+/* Long names of the agent and of the server are both cut, and both keep a readable part. */
+.cross-server-who .cross-server-name {
+  flex: 0 1 auto;
+}
+
+.cross-server-who .cross-server-server {
+  flex: 0 1 auto;
+  text-align: start;
+}
+
+.cross-server-logo {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  place-items: center;
+}
+
+.cross-server-logo > * {
+  width: 18px;
+  height: 18px;
+}
+
+.cross-server-logo img {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--codebot-radius-xs);
+  object-fit: contain;
+}
+
+.cross-server-logo[data-removed] {
+  filter: grayscale(1);
+}
+
+.cross-server-state,
+.cross-server-time {
+  flex: 0 0 auto;
+  color: color-mix(in srgb, var(--codebot-text-primary) 72%, transparent);
+  font-weight: 400;
+}
+
+.cross-server-time {
+  white-space: nowrap;
+}
+
+.cross-server-body {
+  min-width: 0;
+  padding: 8px 14px 10px;
+  font-size: var(--codebot-text-md, 14px);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.cross-server-card {
+  min-width: 0;
+  overflow: hidden;
+  background: var(--cross-server-surface);
+}
+
+/* A: today's one line, as a framed label. */
+.cross-server[data-look="line"] {
+  align-items: center;
+  gap: 6px;
+  margin-block: 4px;
+}
+
+.cross-server[data-look="line"] .ui-button.cross-server-pill {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1.5px solid var(--cross-server-edge);
+  border-radius: var(--codebot-radius-pill);
+  background: var(--cross-server-tint);
+}
+
+.cross-server[data-look="line"] .cross-server-card {
+  align-self: stretch;
+  border-inline-start: 4px solid var(--cross-server-edge);
+  border-radius: var(--codebot-radius-sm) var(--codebot-radius-card) var(--codebot-radius-card) var(--codebot-radius-sm);
+}
+
+/* B: a framed bubble with a label bar; received on the left, sent on the right. */
+.cross-server[data-look="bubble"] {
+  margin-block: 4px;
+  align-items: flex-start;
+}
+
+.cross-server[data-look="bubble"][data-direction="outgoing"] {
+  align-items: flex-end;
+}
+
+.cross-server[data-look="bubble"] .cross-server-card {
+  max-width: min(84%, 620px);
+  border: 2px solid var(--cross-server-edge);
+  border-radius: var(--codebot-radius-xs) var(--codebot-radius-xl) var(--codebot-radius-xl);
+}
+
+.cross-server[data-look="bubble"][data-direction="outgoing"] .cross-server-card {
+  border-radius: var(--codebot-radius-xl) var(--codebot-radius-xs) var(--codebot-radius-xl) var(--codebot-radius-xl);
+}
+
+.cross-server[data-look="bubble"] .cross-server-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--cross-server-edge);
+  background: var(--cross-server-tint);
+}
+
+/* C: a card with a dashed frame that names both ends. */
+.cross-server[data-look="route"] {
+  margin-block: 4px;
+}
+
+.cross-server[data-look="route"] .cross-server-card {
+  border: 2px dashed var(--cross-server-edge);
+  border-radius: var(--codebot-radius-lg);
+}
+
+.cross-server[data-look="route"] .cross-server-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--cross-server-edge);
+  background: var(--cross-server-tint);
+}
+
+.cross-server .ui-button.cross-server-end {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border-radius: var(--codebot-radius-sm);
+  text-align: start;
+}
+
+.cross-server-end > :first-child {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+}
+
+.cross-server-end-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  line-height: 17px;
+}
+
+.cross-server-arrow {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+.cross-server-kind {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-inline-start: auto;
+  font-weight: 600;
+  line-height: 17px;
+}
+
+@container (max-width: 420px) {
+  .cross-server[data-look="route"] .cross-server-head {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .cross-server-kind {
+    flex-direction: row;
+    gap: 6px;
+  }
+}
+
+.cross-server-fold {
+  max-height: 160px;
+  overflow: hidden;
+}
+
+.cross-server-fold[data-open] {
+  max-height: none;
+}
+
+.cross-server-fold[data-cut] {
+  mask-image: linear-gradient(currentcolor 70%, transparent);
+}
+
+.cross-server .ui-button.cross-server-more {
+  display: block;
+  padding: 2px 14px 8px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+/* Narrow: agent and server get a line of their own, so that both names stay readable. */
+@container (max-width: 440px) {
+  .cross-server[data-look="line"] .ui-button.cross-server-pill,
+  .cross-server[data-look="bubble"] .cross-server-head {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    row-gap: 2px;
+  }
+
+  .cross-server[data-look="line"] .ui-button.cross-server-pill {
+    border-radius: var(--codebot-radius-card);
+  }
+
+  .cross-server[data-look="line"] .cross-server-who,
+  .cross-server[data-look="bubble"] .cross-server-who {
+    order: 3;
+    flex-basis: 100%;
+  }
+}

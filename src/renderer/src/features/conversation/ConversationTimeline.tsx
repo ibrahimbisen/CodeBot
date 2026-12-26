@@ -32,6 +32,7 @@ import { ReplyReturnButton, ScrollToLatestButton } from "@codebot/ui/features/co
 import {
   DeleteMessageDialog,
   MessageActions,
+  MessageBody,
   MessageMenu,
   MessageMenuItems,
   type MessageMenuItemsProps,
@@ -486,7 +487,7 @@ export function ConversationTimeline() {
       ? { agentId: exchange.senderAgentId, taskId: exchange.senderTaskId }
       : undefined;
   };
-  const agentMessageText = (messageId: string) => {
+  const agentMessageText = (messageId: string, bare?: boolean) => {
     const message = () => agentMessagesByExchangeId().get(messageId);
     const quietAnswers = () => updateAnswers().get(messageId) ?? [];
     const request = () => exchangeRequest(message()?.exchange?.replyToMessageId);
@@ -500,6 +501,32 @@ export function ConversationTimeline() {
       const current = request();
       return current && requestAuthorName(current);
     };
+    if (bare) {
+      return (
+        <Show when={message()}>
+          {(current) => (
+            <MessageBody
+              message={{
+                id: current().id,
+                author: "agent",
+                body: current().body,
+                time: current().time,
+                kind: "text",
+                ...(current().attachments === undefined ? {} : { attachments: current().attachments }),
+              }}
+              agents={props.agents}
+              onSelectAgent={props.onSelectAgent}
+              onOpenLink={(url) => void openExternalMessageUrl(url)}
+              onPreview={(attachment) => void previewAttachment(attachment)}
+              onAttachmentAction={attachmentAction}
+              onOpenQuote={openQuote}
+              onOpenTag={openTaggedReference}
+              macWindowControls={props.platform === "darwin"}
+            />
+          )}
+        </Show>
+      );
+    }
     return (
       <>
         <Show when={message()}>

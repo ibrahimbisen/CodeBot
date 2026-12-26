@@ -10,6 +10,7 @@ interface AgentMessageRow {
 export function groupAgentMessageMarkers(
   messages: readonly AgentMessage[],
   firstUnreadMessageId?: string | null,
+  standalone?: (marker: AgentMessageMarkerModel) => boolean,
 ): AgentMessage[] {
   const rows: AgentMessage[] = [];
   let run: AgentMessageRow[] = [];
@@ -35,7 +36,7 @@ export function groupAgentMessageMarkers(
 
   for (const message of messages) {
     const marker = groupableMarker(message);
-    if (!marker) {
+    if (!marker || standalone?.(marker)) {
       closeRun();
       rows.push(message);
       continue;

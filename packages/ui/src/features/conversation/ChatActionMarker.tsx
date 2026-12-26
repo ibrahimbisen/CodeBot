@@ -38,6 +38,7 @@ import { prefersReducedMotion } from "../../utils";
 import { AgentAvatar } from "../agents/AgentAvatar";
 import type { AgentInstructionsFileCalls } from "./AgentInstructionsView";
 import { formatChatTimestamp } from "./chat-timestamp";
+import { CrossServerMessage, isCrossServerMarker, useCrossServer } from "./cross-server";
 import { FeedbackSentCard } from "./FeedbackSentCard";
 import { InstructionsChangeActions } from "./InstructionsChangeActions";
 import { MAIN_THREAD_ID } from "./threads/thread-types";
@@ -58,7 +59,7 @@ interface ChatActionMarkerProps {
   onRequestFeedbackChange?: ((request: { number: number; change: "fix" | "remove" }) => void) | undefined;
   onToggleRoutineRun?: ((marker: RoutineRunToggleMarkerModel) => void) | undefined;
   onToggleAgentMessage?: ((messageId: string) => void) | undefined;
-  agentMessageText?: ((messageId: string) => JSX.Element) | undefined;
+  agentMessageText?: ((messageId: string, bare?: boolean) => JSX.Element) | undefined;
   instructions?: AgentInstructionsFileCalls | undefined;
   onOpenInstructions?: ((agentId: string) => void) | undefined;
   onSignInProvider?: ((provider: AgentProviderId) => void) | undefined;
@@ -109,6 +110,23 @@ function singleMarker(marker: ChatActionMarkerModel): SingleChatActionMarkerMode
 }
 
 export function ChatActionMarker(props: ChatActionMarkerProps) {
+  const crossServer = useCrossServer();
+  const cross = untrack(() =>
+    crossServer && props.marker.kind === "agent-message" && isCrossServerMarker(props.marker) ? props.marker : null,
+  );
+  if (cross) {
+    // The text of a sent message never changes; only "expanded" does, so the row reads the marker again.
+    const marker = () => (props.marker.kind === "agent-message" ? props.marker : cross);
+    return (
+      <CrossServerMessage
+        marker={marker()}
+        agents={props.agents}
+        onSelectAgent={props.onSelectAgent}
+        onToggle={props.onToggleAgentMessage}
+        text={props.agentMessageText}
+      />
+    );
+  }
   const drawnEntryCount = untrack(() => {
     if (props.announce) return 0;
     return agentMessageGroup(props.marker)?.messages.length ?? routineRunGroup(props.marker)?.runs.length ?? 1;
