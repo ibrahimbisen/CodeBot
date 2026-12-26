@@ -2,7 +2,7 @@
 //! nobody is signed in.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{ERROR_SERVICE_ALREADY_RUNNING, HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
@@ -18,14 +18,17 @@ use windows::Win32::System::Services::{
 use windows::core::{PCWSTR, PWSTR};
 
 use super::install::{Service, failed, manager, open, protect, stop};
-use super::package::{bytes_of, open_plain, read_program};
+use super::package::{bytes_of, folder_of_the_app, open_plain, read_program};
 use super::people::{console, sid_of_name, user_of_token};
 use super::{Handle, allowed_now, code_of, installed_folder, wide};
 use crate::before_sign_in::{
-    ACCOUNT, FOLDER, PROGRAM, RECORD_BYTES, RECORD_FILE, SERVICE_NAME, STAMP_FILE, STATE_FOLDER, folder_access, may_run, stamp, state_access,
+    ACCOUNT, FOLDER, PROGRAM, RECORD_BYTES, RECORD_FILE, SERVICE_NAME, STAMP_FILE, STATE_FOLDER, folder_access, may_install, may_run, record_digest, stamp, state_access,
 };
 
 const WATCH_PAUSE: Duration = Duration::from_secs(2);
+/// After the program ended by itself (a damaged record, a crash), so that it does not start and write to the event
+/// log every two seconds.
+const RESTART_PAUSE: Duration = Duration::from_secs(30);
 
 pub(crate) fn folder() -> Option<PathBuf> {
     installed_folder().map(|folder| folder.join(FOLDER))
@@ -64,7 +67,10 @@ pub(crate) fn wanted(user: &str) -> bool {
     may_run(&console(), has_session(user))
 }
 
-fn set_running(running: bool) {
+fn set_running(running: bool, started: &mut Option<Instant>) {
+    if !running {
+        *started = None;
+    }
     let Ok(manager) = manager() else { return };
     let Ok(Some(service)) = open_named(&manager) else { return };
     let mut status = SERVICE_STATUS::default();
@@ -73,6 +79,10 @@ fn set_running(running: bool) {
     }
     let stopped = status.dwCurrentState == SERVICE_STOPPED;
     if running && stopped {
+        if started.is_some_and(|at| at.elapsed() < RESTART_PAUSE) {
+            return;
+        }
+        *started = Some(Instant::now());
         if let Err(error) = unsafe { StartServiceW(service.0, None) }
             && error.code() != ERROR_SERVICE_ALREADY_RUNNING.to_hresult()
         {
@@ -89,8 +99,9 @@ fn warn(text: &str) {
 
 /// Runs in the system service until it ends.
 pub(crate) fn watch(user: &str, ended: &AtomicBool) {
+    let mut started = None;
     while !ended.load(Ordering::SeqCst) {
-        set_running(wanted(user));
+        set_running(wanted(user), &mut started);
         std::thread::sleep(WATCH_PAUSE);
     }
 }
@@ -128,7 +139,7 @@ fn make_service(manager: &Service, program: &Path) -> Result<Service, String> {
     }
     let (name, label, account) = (wide(SERVICE_NAME), wide("CodeBot access before sign-in"), wide(ACCOUNT));
     let line = wide(&format!("\"{}\" service", program.display()));
-    let until = std::time::Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(20);
     let service = loop {
         let made = unsafe {
             CreateServiceW(
@@ -149,7 +160,7 @@ fn make_service(manager: &Service, program: &Path) -> Result<Service, String> {
         };
         match made {
             Ok(service) => break Service(service),
-            Err(_) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(200)),
+            Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(200)),
             Err(error) => return Err(failed("the service was not made")(error)),
         }
     };
@@ -165,15 +176,29 @@ fn make_service(manager: &Service, program: &Path) -> Result<Service, String> {
     Ok(service)
 }
 
-/// Turns the part on with the record in `file`. The lock screen part must be on already.
-pub(crate) fn enroll(file: &Path, source: &Path) -> Result<(), String> {
+/// The record that the app wrote for this approval. `digest` came with the request: a file that another program
+/// changed before or during the Windows prompt is refused.
+pub(crate) fn record_of(file: &Path, digest: &str) -> Result<Vec<u8>, String> {
+    let bytes = open_plain(file).and_then(|file| bytes_of(&file, RECORD_BYTES as u64)).ok_or("the record was not read")?;
+    if record_digest(&bytes) != digest {
+        return Err("the record is not the one that the app wrote".into());
+    }
+    Ok(bytes)
+}
+
+/// Turns the part on. The lock screen part must be on already. The program comes from the folder of the recorded app;
+/// with a signed release, only the listed program is taken.
+pub(crate) fn enroll(bytes: &[u8], app_folder: &Path) -> Result<(), String> {
     let allowed = allowed_now().ok_or("turn on access while the computer is locked first")?;
     let installed = installed_folder().ok_or("the Program Files folder was not found")?;
-    let bytes = open_plain(file).and_then(|file| bytes_of(&file, RECORD_BYTES as u64)).ok_or("the record was not read")?;
-    let record_stamp = stamp(&bytes).ok_or("the record is not valid")?;
+    let record_stamp = stamp(bytes).ok_or("the record is not valid")?;
+    let program_bytes = read_program(&app_folder.join(PROGRAM)).ok_or("the program for access before sign-in was not read")?;
+    let package = folder_of_the_app(app_folder).package;
+    if !may_install(allowed.floor, package.as_ref().map(|package| &package.release), &program_bytes) {
+        return Err("the program for access before sign-in is not the one of the release".into());
+    }
     let manager = manager()?;
     withdraw()?;
-    let program_bytes = read_program(source).ok_or("the program for access before sign-in was not read")?;
     let target = installed.join(PROGRAM);
     std::fs::write(&target, program_bytes).map_err(|error| format!("the program was not copied: {error}"))?;
     make_service(&manager, &target)?;
@@ -181,13 +206,19 @@ pub(crate) fn enroll(file: &Path, source: &Path) -> Result<(), String> {
     let folder = installed.join(FOLDER);
     make_folder(&folder, &folder_access(&account).ok_or("the account is not valid")?)?;
     make_folder(&folder.join(STATE_FOLDER), &state_access(&account).ok_or("the account is not valid")?)?;
-    std::fs::write(folder.join(RECORD_FILE), &bytes).map_err(|error| format!("the record was not written: {error}"))?;
+    std::fs::write(folder.join(RECORD_FILE), bytes).map_err(|error| format!("the record was not written: {error}"))?;
     std::fs::write(installed.join(STAMP_FILE), record_stamp).map_err(|error| format!("the stamp was not written: {error}"))?;
     let system = open(&manager)?.ok_or("the lock screen service is missing")?;
     stop(&system)?;
     protect(&system, &allowed.user, Some(&account))?;
     start_type(&system, SERVICE_AUTO_START)?;
     unsafe { StartServiceW(system.0, None) }.map_err(failed("the lock screen service did not start"))
+}
+
+/// Whether anything of the part is on this computer.
+pub(crate) fn present() -> bool {
+    installed_folder().is_some_and(|installed| [FOLDER, PROGRAM, STAMP_FILE].iter().any(|name| installed.join(name).exists()))
+        || manager().is_ok_and(|manager| !matches!(open_named(&manager), Ok(None)))
 }
 
 /// Turns the part off and removes its service, record and program.
@@ -212,9 +243,9 @@ pub(crate) fn withdraw() -> Result<(), String> {
     }
     for name in [PROGRAM, STAMP_FILE] {
         let path = installed.join(name);
-        let until = std::time::Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + Duration::from_secs(20);
         while path.exists() && std::fs::remove_file(&path).is_err() {
-            if std::time::Instant::now() > until {
+            if Instant::now() > until {
                 return Err(format!("{name} was not removed"));
             }
             std::thread::sleep(Duration::from_millis(200));

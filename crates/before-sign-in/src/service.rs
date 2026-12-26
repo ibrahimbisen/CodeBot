@@ -73,9 +73,9 @@ fn host() -> Result<(), String> {
     let stop = Arc::clone(STOP.get_or_init(Arc::default));
     runtime.block_on(async {
         codebot_screen_windows::make_dpi_aware();
-        // The sign on the sign-in screen: a person at the PC ends the remote control, and this host with it until
-        // the service starts again.
-        let clicked = Arc::clone(&stop);
+        // The sign on the sign-in screen: a person at the PC ends the remote control.
+        let pressed = Arc::new(Notify::new());
+        let clicked = Arc::clone(&pressed);
         let secure = Arc::new(SecureScreen::new(Arc::new(move || clicked.notify_one())));
         let host = PrebootHost::open(HostOptions {
             provision,
@@ -102,9 +102,15 @@ fn host() -> Result<(), String> {
             }
             std::future::pending::<()>().await;
         };
+        let person = async {
+            loop {
+                pressed.notified().await;
+                host.stop_control().await;
+            }
+        };
         tokio::select! {
             () = stop.notified() => {}
-            () = connect => {}
+            () = async { tokio::join!(connect, person); } => {}
         }
         host.close().await;
         Ok(())

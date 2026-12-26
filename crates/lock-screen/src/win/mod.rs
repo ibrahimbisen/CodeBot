@@ -79,9 +79,10 @@ pub fn program() -> ExitCode {
         ["desktop"] => desktop::run(),
         ["install"] => install::run(install::install),
         ["remove"] => install::run(install::remove),
-        ["before-sign-in-on", file] => install::run(|| {
-            let own = std::env::current_exe().map_err(|error| error.to_string())?;
-            before::enroll(std::path::Path::new(file), &own.with_file_name(crate::before_sign_in::PROGRAM))
+        ["before-sign-in-on", file, digest] => install::run(|| {
+            let app = allowed_now().ok_or("turn on access while the computer is locked first")?.app;
+            let folder = std::path::Path::new(&app).parent().ok_or("the folder of the app was not found")?;
+            before::enroll(&before::record_of(std::path::Path::new(file), digest)?, folder)
         }),
         ["before-sign-in-off"] => install::run(before::withdraw),
         ["check"] if key_of(RELEASE_KEY).is_some() => ExitCode::SUCCESS,

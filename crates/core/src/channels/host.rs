@@ -219,6 +219,12 @@ pub fn install_team_screen(context: &Context, port: Arc<dyn codebot_host::remote
 /// computer's own server, its key and its owner. `None`: there is no server of an account yet, or the account service
 /// gave it no credential. The bytes are secret.
 pub async fn preboot_setup(context: &Context) -> Option<Vec<u8>> {
+    // The host before sign-in trusts only the built-in account service, and the credential of another one must not
+    // go there.
+    let account_url = context.services.account().resolve_api_url("/").await.ok()?;
+    if account_url.trim_end_matches('/') != codebot_account::settings::DEFAULT_URL {
+        return None;
+    }
     let app = app_host(context);
     let team = app.service.store().lock().owner_only_file()?;
     let host_id = team.hosts.first()?.server_id.clone();

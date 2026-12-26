@@ -23,7 +23,7 @@ use super::update::{remove_leftovers, write_record};
 use super::people::{elevated, user_of_this_session};
 use super::signature::{hash_of, publisher_of};
 use super::{allowed_now, code_of, installed_folder, text_of, wide};
-use crate::before_sign_in::{PROGRAM, RECORD_FILE};
+use crate::before_sign_in::RECORD_FILE;
 use crate::release::Version;
 use crate::rules::{ALLOWED_FILE, APP_PROGRAM, Allowed, FOLDER_NAME, Proof, SERVICE_NAME, SERVICE_PROGRAM, policy_after_removal, policy_with_services, service_access};
 
@@ -231,11 +231,9 @@ pub(crate) fn install() -> Result<(), String> {
             return super::before::withdraw();
         }
         drop(service);
-        let kept = folder.join("kept-record.json");
-        std::fs::copy(&record, &kept).map_err(|error| format!("the record was not kept: {error}"))?;
-        let done = super::before::enroll(&kept, &own.with_file_name(PROGRAM));
-        let _ = std::fs::remove_file(&kept);
-        return done;
+        // Kept in memory: a copy in this folder would be readable for each user of the computer.
+        let kept = std::fs::read(&record).map_err(|error| format!("the record was not kept: {error}"))?;
+        return super::before::enroll(&kept, own.parent().ok_or("the folder of the app was not found")?);
     }
     Ok(())
 }
@@ -260,7 +258,7 @@ fn delete_later(program: &Path, folder: &Path) {
 
 pub(crate) fn remove() -> Result<(), String> {
     let folder = installed_folder().ok_or("the Program Files folder was not found")?;
-    if folder.exists() {
+    if super::before::present() {
         super::before::withdraw()?;
     }
     let manager = manager()?;

@@ -54,12 +54,13 @@ impl LockAccess {
                     std::fs::File::create_new(&file)
                         .and_then(|mut created| created.write_all(&setup))
                         .map_err(|error| format!("the setup file was not written: {error}"))
+                        .and_then(|()| codebot_lock_screen::change_before_sign_in(Some((&file, &setup))).map_err(|error| format!("{error:?}")))
                         .and_then(|()| {
                             // So that CodeBot takes over after the sign-in.
-                            if let Some(item) = login_item::create(packaged(), &app_variant()) {
-                                item.write(true)?;
+                            match login_item::create(packaged(), &app_variant()) {
+                                Some(item) => item.write(true),
+                                None => Ok(()),
                             }
-                            codebot_lock_screen::change_before_sign_in(Some(&file)).map_err(|error| format!("{error:?}"))
                         })
                 }
                 None => codebot_lock_screen::change_before_sign_in(None).map_err(|error| format!("{error:?}")),
@@ -69,7 +70,7 @@ impl LockAccess {
         })
         .await;
         match changed {
-            Ok(Ok(_)) => Ok(()),
+            Ok(Ok(())) => Ok(()),
             Ok(Err(reason)) => {
                 tracing::warn!("remote screen: access before sign-in was not changed: {reason}");
                 Err(HostError::text("error.remote.lockedAccessChangeFailed"))
@@ -79,7 +80,9 @@ impl LockAccess {
     }
 
     async fn with_before_sign_in(&self, mut status: Value) -> Value {
-        if let Some(status) = status.as_object_mut() {
+        // Without access while the computer is locked there is nothing to read, and the status stays as it was.
+        let locked_access = matches!(status.get("state").and_then(Value::as_str), Some("on" | "update"));
+        if locked_access && let Some(status) = status.as_object_mut() {
             status.insert("beforeSignIn".into(), self.before_sign_in().await);
         }
         status

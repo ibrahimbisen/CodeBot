@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::release::{Release, Version, listed_hash};
 use crate::rules::{Console, ConsoleUser, valid_sid};
 
 pub const PROGRAM: &str = "codebot-before-sign-in.exe";
@@ -20,6 +21,21 @@ pub const STATE_FOLDER: &str = "state";
 
 fn text<'a>(record: &'a Value, pointer: &str) -> Option<&'a str> {
     record.pointer(pointer)?.as_str().filter(|text| !text.is_empty())
+}
+
+/// Of the record, for the request to an administrator: the elevated program takes the file only when it has this.
+pub fn record_digest(record: &[u8]) -> String {
+    Sha256::digest(record).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Whether `program` may become the program of the second service. `floor`: the newest release of the app that the
+/// lock screen part accepted. Above 0.0.0 the app is a signed release, and only the program of its signed list is
+/// taken; a test build has no list.
+pub fn may_install(floor: Option<Version>, release: Option<&Release>, program: &[u8]) -> bool {
+    if floor.is_none_or(|floor| floor == Version::default()) {
+        return true;
+    }
+    release.is_some_and(|release| Some(release.version) >= floor && release.hash_of(PROGRAM) == Some(listed_hash(program.to_vec()).as_str()))
 }
 
 /// What the setting compares to see that the installed record is still the one of this server. The record is the
@@ -85,6 +101,25 @@ mod tests {
         assert!(!may_run(&console(ConsoleUser::User("S-1-5-21-1".into())), false));
         assert!(!may_run(&console(ConsoleUser::Unknown), false));
         assert!(!may_run(&Console { session: None, user: ConsoleUser::Nobody }, false));
+    }
+
+    #[test]
+    fn a_signed_release_installs_only_its_listed_program() {
+        let keys = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let program = b"the program".to_vec();
+        let list = format!(
+            r#"{{"product":"{}","version":"2.0.0","files":{{"{PROGRAM}":"{}"}}}}"#,
+            crate::release::RELEASE_PRODUCT,
+            listed_hash(program.clone())
+        );
+        let release = crate::release::verified(list.as_bytes(), &crate::release::tests::signed(&list, &keys), &crate::release::tests::public(&keys)).unwrap();
+        let floor = Version::of("2.0.0");
+        assert!(may_install(floor, Some(&release), &program));
+        assert!(!may_install(floor, Some(&release), b"another program"));
+        assert!(!may_install(floor, None, &program), "the list is gone");
+        assert!(!may_install(Version::of("3.0.0"), Some(&release), &program), "an older release");
+        assert!(may_install(Some(Version::default()), None, &program), "a test build");
+        assert_ne!(record_digest(b"a"), record_digest(b"b"));
     }
 
     #[test]

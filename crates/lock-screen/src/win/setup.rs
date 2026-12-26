@@ -7,7 +7,7 @@ use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject}
 use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{PCWSTR, w};
-use crate::before_sign_in::{PROGRAM, STAMP_FILE};
+use crate::before_sign_in::{PROGRAM, STAMP_FILE, record_digest};
 
 use super::caller::full_path;
 use super::package::{folder_of_the_app, open_plain, program_hash};
@@ -188,17 +188,15 @@ pub fn before_sign_in_state(stamp: Option<&str>) -> State {
     }
 }
 
-/// Turns access before sign-in on with the record in `file`, or off. Windows asks for an administrator.
-pub fn change_before_sign_in(file: Option<&Path>) -> Result<(), SetupError> {
-    let (_, service) = own_paths().filter(|(_, service)| service.is_file()).ok_or_else(|| SetupError::Failed("the service program is missing".into()))?;
-    match file {
-        Some(file) => {
+/// Turns access before sign-in on with the record (its file and the bytes that the app wrote there), or off. Windows
+/// asks for an administrator. The program that runs is the installed one, which only an administrator can change.
+pub fn change_before_sign_in(record: Option<(&Path, &[u8])>) -> Result<(), SetupError> {
+    let installed = installed_program().filter(|program| program.is_file()).ok_or_else(|| SetupError::Failed("the lock screen part is not installed".into()))?;
+    match record {
+        Some((file, bytes)) => {
             let file = file.to_str().filter(|file| !file.contains('"')).ok_or_else(|| SetupError::Failed("the path of the record is not text".into()))?;
-            run_as_administrator(&service, &format!("before-sign-in-on \"{file}\""))
+            run_as_administrator(&installed, &format!("before-sign-in-on \"{file}\" {}", record_digest(bytes)))
         }
-        None => {
-            let installed = installed_program().filter(|program| program.is_file()).unwrap_or(service);
-            run_as_administrator(&installed, "before-sign-in-off")
-        }
+        None => run_as_administrator(&installed, "before-sign-in-off"),
     }
 }

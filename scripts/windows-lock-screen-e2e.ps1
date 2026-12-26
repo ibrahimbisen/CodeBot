@@ -267,10 +267,11 @@ $member = @{ id = 'm1'; username = 'owner'; role = 'owner'; createdAt = '2026-01
 $team = @{ version = 1; serverId = 'h1'; serverName = 'CI'; publicKey = 'public'; privateKey = 'private'; members = @($member); invites = @(); sessions = @() }
 @{ version = 1; accountUrl = $accountUrl; hostId = 'h1'; machineToken = 'test'; team = @{ version = 2; activeAccountId = 'u1'; hosts = @($team) } } |
   ConvertTo-Json -Depth 8 -Compress | Set-Content -Path $setup -NoNewline -Encoding ascii
-function BeforeOn { (Start-Process $service -ArgumentList 'before-sign-in-on', "`"$setup`"" -Wait -PassThru).ExitCode -eq 0 }
+function BeforeOn([string]$Digest = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()) { (Start-Process $program -ArgumentList 'before-sign-in-on', "`"$setup`"", $Digest -Wait -PassThru).ExitCode -eq 0 }
 function ReachIsGone { ($null -eq (Get-Service $reachName -ErrorAction SilentlyContinue)) -and -not (Test-Path $reachFolder) -and -not (Test-Path (Join-Path $installed 'codebot-before-sign-in.exe')) }
 function StartMode { (Get-CimInstance Win32_Service -Filter "Name='$serviceName'").StartMode }
 
+Check 'a setup file that changed after the request is refused' (-not (BeforeOn ('0' * 64)))
 Check 'access before sign-in is turned on' (BeforeOn)
 $reach = Get-CimInstance Win32_Service -Filter "Name='$reachName'"
 Check 'the second service has its own account and starts on demand' ($reach.StartName -eq "NT SERVICE\$reachName" -and $reach.StartMode -eq 'Manual')

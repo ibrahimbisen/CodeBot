@@ -189,6 +189,7 @@ pub struct PrebootHost {
     account: CentralAuth,
     gateway: HostGateway,
     api: Arc<LoopbackTeamApi>,
+    screen: Arc<RemoteScreenGateway>,
     host_id: String,
     port: u16,
     report: Report,
@@ -252,14 +253,23 @@ impl PrebootHost {
             None,
         ));
         api.restrict(allowed_route);
+        let stopping = Arc::clone(&screen);
         api.install_routes(|routes| routes.set_remote_screen(screen));
         let port = api.start().await.map_err(|error| error.message)?.ok_or("The Team API has no port.")?;
-        Ok(Self { account, gateway, api, host_id: provision.host_id, port, report, refused })
+        Ok(Self { account, gateway, api, screen: stopping, host_id: provision.host_id, port, report, refused })
     }
 
     /// The port of the Team API on 127.0.0.1.
     pub fn api_port(&self) -> u16 {
         self.port
+    }
+
+    /// A person at this computer ends the remote control. As in the app, the same person gets no new session for a
+    /// short time; the host stays reachable after that.
+    pub async fn stop_control(&self) {
+        if let Err(error) = RemoteScreen::stop_all(self.screen.as_ref()).await {
+            tracing::warn!("preboot: the remote control did not stop: {}", error.message);
+        }
     }
 
     /// The account service refused the computer's credential.

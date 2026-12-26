@@ -203,11 +203,14 @@ account session and no password. The file is in `%ProgramFiles%\CodeBot Lock Scr
 Only SYSTEM, administrators and the service `CodeBotBeforeSignIn` can read it. Users cannot read it. DPAPI with machine
 scope is not used: each program on the PC can decrypt such data, thus the access list is the protection in both cases.
 
-The app writes the file to its data folder for the moment of the administrator prompt, and then deletes it.
+The app writes the file to its data folder for the moment of the administrator prompt, and then deletes it. The request
+to the administrator has the SHA-256 of the file, and the installed service program takes no other file. It takes the
+second program from the folder of the recorded app; with a signed release, only the program of the signed list.
 
 To remove it, turn the switch off. This removes the service, the file and the program. The first switch and the
-uninstaller of the app do the same. To make the host credential and the key useless also on a copy, remove the server
-from the account or change the identity key.
+uninstaller of the app do the same. This does not change the host credential or the key, so a copy of the file made
+earlier still works. To make the host credential useless, remove the server from the account. That works also while the
+PC is off. To sign out of the app does not remove the access: the owner can still reach the PC before sign-in.
 
 "Update" shows when the server, its key or its credential is not the one of the file any more.
 
@@ -216,11 +219,11 @@ from the account or change the identity key.
 | Threat | Answer | What remains |
 |---|---|---|
 | A person on the network attacks the host. | The host is not SYSTEM. It listens on 127.0.0.1 only. A session needs a ticket that the account service signed for the owner. | An error in the host gives the attacker the sign-in screen and its keyboard, and the secret above. The attacker still needs the Windows password. |
-| A program of a user reads the secret. | Access list of the folder. | Administrators can read it. A copy of the disk can be read without BitLocker. |
+| A program of a user reads the secret. | Access list of the folder. No other copy of the file is made in Program Files. | Administrators can read it. A copy of the disk can be read without BitLocker. |
 | A program of a user gets SYSTEM through the new parts. | SYSTEM reads the file only at the setup, and copies it. The first service starts only fixed names. The pipe admits the second service by its account and its program file. | The first installation copies the programs from the app's folder, which the user can change. |
-| A program of the same user changes the setup file before the administrator prompt. | The program accepts only the built-in account service. | Such a program can put another owner or key in the file. It can already control the app (see above). |
-| A person takes the secret. | It is good for this one server only. | The person can pretend to be this computer until the server is removed from the account. |
-| A person at the PC does not know about the control. | The sign on the sign-in screen. A click ends the control. The part starts again after some seconds. | As above. |
+| A program of the same user changes the setup file or the second program before the administrator prompt. | The elevated program is the installed one. It checks the SHA-256 of the file and, with a signed release, of the program. | A program that controls the app can write the request itself (see above). |
+| A person takes the secret. | It is good for this one server only, not for the account. | Until the server is removed from the account, the person can pretend to be this computer, also to show a false sign-in screen that takes the password, and can use what the account service lets the host of this server do: spend the credits of the server, publish its websites and make its webhook and chat routes. |
+| A person at the PC does not know about the control. | The sign on the sign-in screen. A click ends the control, and the owner gets no new session for 30 seconds, as in the app. | As above. |
 
 ### Not covered
 

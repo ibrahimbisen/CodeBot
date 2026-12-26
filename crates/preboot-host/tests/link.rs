@@ -388,6 +388,11 @@ async fn the_owner_sees_the_screen_and_types_and_reaches_nothing_else() {
     assert_eq!(screen.inputs.lock().unwrap()[0]["code"], "KeyA");
     assert_eq!(screen.clipboard_writes.load(Ordering::SeqCst), 0);
 
+    // A person at the computer stops the control: the same person gets no new session for a short time.
+    host.stop_control().await;
+    let refused = client.request("r6", "POST", "/v1/remote-screen/sessions").await;
+    assert_ne!(refused["result"]["status"], 201, "{refused}");
+
     client.bridge.stop().await.unwrap();
     host.close().await;
 }
