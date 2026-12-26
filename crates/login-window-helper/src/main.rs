@@ -29,9 +29,13 @@ mod stream;
 mod video;
 
 #[cfg(target_os = "macos")]
+mod net;
+#[cfg(target_os = "macos")]
 mod screen;
 #[cfg(target_os = "macos")]
 mod serve;
+#[cfg(target_os = "macos")]
+mod split;
 
 #[cfg(target_os = "macos")]
 use jpeg::jpeg_size;
