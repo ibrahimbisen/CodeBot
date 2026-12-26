@@ -137,6 +137,10 @@ impl<W: World> Watch<'_, W> {
         self.last_alive_at = heartbeat.at;
     }
 
+    fn registered(&mut self, heartbeat: &Heartbeat) -> bool {
+        self.world.processes().iter().any(|p| p.pid == heartbeat.pid && p.started == heartbeat.process_started)
+    }
+
     fn look(&mut self) -> bool {
         let processes = self.world.processes();
         let own = self.world.own_pid();
@@ -250,10 +254,10 @@ impl<W: World> Watch<'_, W> {
                 return End::Disabled;
             }
             let heartbeat = heartbeat(&self.data);
-            if let Some(heartbeat) = heartbeat {
-                if self.app.is_some() || self.world.processes().iter().any(|p| p.pid == heartbeat.pid && p.started == heartbeat.process_started) {
-                    self.follow(heartbeat);
-                }
+            if let Some(heartbeat) = heartbeat
+                && (self.app.is_some() || self.registered(&heartbeat))
+            {
+                self.follow(heartbeat);
             }
             let mut alive = self.look();
             if let (Some((pid, _)), Some(heartbeat)) = (self.app, heartbeat)
