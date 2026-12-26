@@ -277,6 +277,78 @@ async fn signs_in_forwards_requests_and_streams_events() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_that_comes_before_all_channels_are_open_waits_for_them() {
+    let (client_public, client_private) = generate_key_pair().unwrap();
+    let expires = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 3_600) as i64;
+    let mut store = TeamStore::new(MemoryIo::new(), || NOW_MS);
+    store.initialize().unwrap();
+    store.configure("Loopback Server", "Owner.One", "a long enough password").unwrap();
+    let owner = store.owner_member_id().unwrap();
+    let hooks = Arc::new(Hooks {
+        ticket: VerifiedTicket {
+            session_id: "session-1".into(),
+            host_id: "host-1".into(),
+            user_id: "user-1".into(),
+            membership_id: owner.clone(),
+            role: Role::Member,
+            session_expires_at: expires as f64,
+            client_public_key: client_public.clone(),
+        },
+        members: Mutex::new(Vec::new()),
+    });
+    let (bridge, mut commands, poster) = open_bridge().await;
+    let config = Arc::new(HostPeerConfig {
+        bridge,
+        store: SharedTeamStore::new(store),
+        app_version: "9.9.9".into(),
+        transfer_directory: test_data("host-peer-early-sign-in"),
+        hooks,
+    });
+    let peer = HostPeer::new(config, "peer-1", "host-1", 9);
+
+    for (attempt, host_fingerprint) in [(1, "host-fp-1"), (2, "host-fp-2")] {
+        peer.incoming(IncomingConnection {
+            host_id: "host-1".into(),
+            connection_id: format!("connection-{attempt}"),
+            session_id: "session-1".into(),
+            user_id: "user-1".into(),
+            membership_id: owner.clone(),
+            role: Role::Member,
+            session_expires_at: expires,
+        })
+        .await;
+        let nonce = format!("client-nonce-000000000{attempt}");
+        let transcript = authentication_transcript(&AuthTranscript {
+            host_id: "host-1",
+            session_id: "session-1",
+            ticket: "ticket-1",
+            client_public_key: &client_public,
+            client_nonce: &nonce,
+            host_nonce: None,
+            client_fingerprint: "client-fp",
+            host_fingerprint,
+        });
+        let signature = sign_message(&client_private, &transcript).unwrap();
+        data(
+            &poster,
+            "rpc",
+            json!({ "version": 2, "type": "auth-init", "ticket": "ticket-1", "clientPublicKey": client_public, "clientNonce": nonce, "signature": signature }),
+        );
+        let early = tokio::time::timeout(Duration::from_millis(200), commands.recv()).await;
+        assert!(early.is_err(), "attempt {attempt}: {:?}", early.map(|command| command.map(|command| command.fields)));
+        poster.post(
+            json!({ "type": "peer-connected", "peerId": "peer-1", "localFingerprint": host_fingerprint, "remoteFingerprint": "client-fp" }),
+            None,
+        );
+        let (channel, ready) = next_send(&mut commands).await;
+        assert_eq!((channel.as_str(), &ready["type"], &ready["clientNonce"]), ("rpc", &json!("auth-ready"), &json!(nonce)));
+        poster.post(json!({ "type": "peer-disconnected", "peerId": "peer-1" }), None);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    peer.dispose().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_request_before_the_sign_in_ends_the_connection() {
     let store = SharedTeamStore::new(TeamStore::new(MemoryIo::new(), || NOW_MS));
     let hooks = Arc::new(Hooks {

@@ -143,6 +143,7 @@ struct State {
     session_preparation: Option<Preparation>,
     pending_connection: Option<(u64, IncomingConnection)>,
     peer_binding: Option<(u64, Binding)>,
+    early_sign_in: Option<AuthFrame>,
     session_binding: Option<Binding>,
     authentication_completion: Option<Completion>,
     disposing: bool,
@@ -536,7 +537,10 @@ impl HostPeer {
             let Some(inner) = weak.upgrade() else { return };
             let peer = HostPeer(inner);
             match event {
-                BridgeEvent::Connected { peer_id, binding } => peer.on_connected(peer_id, binding.clone()),
+                BridgeEvent::Connected { peer_id, binding } => {
+                    peer.on_connected(peer_id, binding.clone());
+                    peer.continue_early_sign_in(peer_id);
+                }
                 BridgeEvent::Data { peer_id, channel, data } => peer.on_data(peer_id, *channel, data.clone()),
                 BridgeEvent::Disconnected { peer_id } => peer.on_disconnected(peer_id),
                 BridgeEvent::PathLost { peer_id } => peer.on_path(peer_id, true),
@@ -662,6 +666,7 @@ impl HostPeer {
             state.peer_id = None;
             state.pending_connection = None;
             state.peer_binding = None;
+            state.early_sign_in = None;
             state.disposing = true;
         }
         let peer = self.clone();
@@ -744,11 +749,15 @@ impl HostPeer {
         let peer_id = peer_id.to_string();
         match auth {
             Some(frame @ AuthFrame::Init { .. }) => {
-                self.dispatch(async move {
-                    if let Err(error) = peer.handle_authentication(&peer_id, frame).await {
-                        peer.reject_authentication(&peer_id, "auth-init", &error).await;
+                {
+                    let mut state = self.state();
+                    if state.pending_connection.is_some() && state.peer_binding.is_none() {
+                        state.early_sign_in = Some(frame);
+                        tracing::debug!(target: LOG, "A sign-in message came before all channels were open. It waits for them.");
+                        return;
                     }
-                });
+                }
+                self.start_authentication(&peer_id, frame);
                 return;
             }
             Some(frame @ AuthFrame::Complete { .. }) => {
@@ -790,6 +799,28 @@ impl HostPeer {
         }
     }
 
+    fn start_authentication(&self, peer_id: &str, frame: AuthFrame) {
+        let (peer, peer_id) = (self.clone(), peer_id.to_string());
+        self.dispatch(async move {
+            if let Err(error) = peer.handle_authentication(&peer_id, frame).await {
+                peer.reject_authentication(&peer_id, "auth-init", &error).await;
+            }
+        });
+    }
+
+    fn continue_early_sign_in(&self, peer_id: &str) {
+        let frame = {
+            let mut state = self.state();
+            if state.peer_id.as_deref() != Some(peer_id) {
+                return;
+            }
+            state.early_sign_in.take()
+        };
+        if let Some(frame) = frame {
+            self.start_authentication(peer_id, frame);
+        }
+    }
+
     /// `#onDisconnected(peerId)`.
     fn on_disconnected(&self, peer_id: &str) {
         if self.state().peer_id.as_deref() != Some(peer_id) {
@@ -801,6 +832,7 @@ impl HostPeer {
             state.session_preparation = None;
             state.pending_connection = None;
             state.peer_binding = None;
+            state.early_sign_in = None;
             state.peer_capabilities.clear();
             state.authentication_completion = None;
         }
