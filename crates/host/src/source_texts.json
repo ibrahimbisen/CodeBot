@@ -1818,6 +1818,7 @@
  "error.remote.localServersReadOnly": "This version of CodeBot cannot read the list of servers on this computer. Update CodeBot.",
  "error.remote.localTestListenerUnavailable": "The local test listener is unavailable.",
  "error.remote.localTestNotFound": "Local test session not found.",
+ "error.remote.linuxNotShared": "Remote desktop is off on this Linux computer. The owner of this server can turn it on in Server Settings, Remote desktop.",
  "error.remote.lockedAccessBusy": "A change to locked-screen access is already in progress.",
  "error.remote.lockedAccessChangeFailed": "The change to locked-screen access did not complete. If the computer asked for administrator approval, approve it, then try again.",
  "error.remote.lockedAccessNoAccessibility": "Accessibility is not allowed on that Mac. A person at that Mac must turn on CodeBot in System Settings > Privacy & Security > Accessibility.",

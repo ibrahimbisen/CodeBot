@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use codebot_host::ports::{BoxFuture, is_x11_session};
 use codebot_host::remote_screen::{CapturedFrame, FrameSink, InputAbilities, ScreenPort, StreamGuard};
+use codebot_host::texts::text;
 use codebot_screen_x11::virtual_desktop::{VirtualDisplay, graphical_session, missing};
-use codebot_screen_x11::{Clipboard, Screen, event_of, service, start_stream};
+use codebot_screen_x11::{Clipboard, Screen, Share, event_of, service, start_stream};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
@@ -61,9 +62,11 @@ pub fn start(app: &AppHandle) {
     }
     let Some(core) = app.try_state::<Arc<crate::core::Core>>() else { return };
     let Some(context) = core.context() else { return };
-    if service::supported() {
-        codebot_core::channels::host::install_locked_access(context, Arc::new(access::DesktopAccess::default()));
-    }
+    let own_desktop = VIRTUAL.lock().unwrap_or_else(PoisonError::into_inner).is_some();
+    let share = Arc::new(Share::read(&context.user_data, own_desktop));
+    // Also without X11: access before sign-in must stay visible, so that it can be turned off.
+    let access = Arc::new(access::DesktopAccess::new(Arc::clone(&share)));
+    codebot_core::channels::host::install_locked_access(context, access);
     if !is_x11_session(|name| std::env::var(name).ok()) {
         tracing::info!("remote screen: this is not an X11 session, so the screen is not shown");
         return;
@@ -79,13 +82,25 @@ pub fn start(app: &AppHandle) {
             None
         }
     };
-    codebot_core::channels::host::install_team_screen(context, Arc::new(LinuxScreen { app: app.clone(), screen, clipboard }));
+    codebot_core::channels::host::install_team_screen(context, Arc::new(LinuxScreen { app: app.clone(), screen, clipboard, share }));
 }
 
 struct LinuxScreen {
     app: AppHandle,
     screen: Arc<Screen>,
     clipboard: Option<Arc<Clipboard>>,
+    share: Arc<Share>,
+}
+
+/// Every way to the screen, the input and the clipboard asks the switch, also in a session that is open.
+impl LinuxScreen {
+    fn allowed(&self) -> Result<(), String> {
+        if self.share.allowed() { Ok(()) } else { Err(text("error.remote.linuxNotShared")) }
+    }
+
+    fn clipboard(&self) -> Option<Arc<Clipboard>> {
+        self.share.allowed().then(|| self.clipboard.clone()).flatten()
+    }
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
@@ -117,31 +132,48 @@ impl ScreenPort for LinuxScreen {
 
     fn ask_permissions(&self) {}
 
+    /// Off reads like a locked screen: the viewer gets the text, and no picture and no input.
+    fn screen_locked(&self) -> bool {
+        !self.share.allowed()
+    }
+
+    fn locked_message(&self) -> Option<String> {
+        (!self.share.allowed()).then(|| text("error.remote.linuxNotShared"))
+    }
+
     fn capture(&self, _display_id: String, max_width: u32) -> BoxFuture<'_, Result<CapturedFrame, String>> {
         let screen = Arc::clone(&self.screen);
-        Box::pin(async move { blocking(move || screen.capture_jpeg(max_width)).await.map(captured) })
+        let allowed = self.allowed();
+        Box::pin(async move {
+            allowed?;
+            blocking(move || screen.capture_jpeg(max_width)).await.map(captured)
+        })
     }
 
     fn stream(&self, _display_id: String, max_width: u32, fps: u32, sink: FrameSink) -> BoxFuture<'_, Result<StreamGuard, String>> {
         let screen = Arc::clone(&self.screen);
+        let allowed = self.allowed();
+        let share = Arc::clone(&self.share);
         Box::pin(async move {
-            let handle = blocking(move || start_stream(screen, max_width, fps, move |frame| sink.send(Some(Arc::new(captured(frame)))).is_ok())).await?;
+            allowed?;
+            let send = move |frame| share.allowed() && sink.send(Some(Arc::new(captured(frame)))).is_ok();
+            let handle = blocking(move || start_stream(screen, max_width, fps, send)).await?;
             Ok(Box::new(handle) as StreamGuard)
         })
     }
 
     fn clipboard_count(&self) -> BoxFuture<'_, i64> {
-        let clipboard = self.clipboard.clone();
+        let clipboard = self.clipboard();
         Box::pin(async move { blocking(move || Ok(clipboard.map_or(0, |clipboard| clipboard.count()))).await.unwrap_or(0) })
     }
 
     fn clipboard_text(&self) -> BoxFuture<'_, Option<String>> {
-        let clipboard = self.clipboard.clone();
+        let clipboard = self.clipboard();
         Box::pin(async move { blocking(move || Ok(clipboard.and_then(|clipboard| clipboard.text()))).await.ok().flatten() })
     }
 
     fn set_clipboard(&self, text: String) -> BoxFuture<'_, Option<i64>> {
-        let clipboard = self.clipboard.clone();
+        let clipboard = self.clipboard();
         Box::pin(async move { blocking(move || Ok(clipboard.and_then(|clipboard| clipboard.set(&text)))).await.ok().flatten() })
     }
 
@@ -152,7 +184,9 @@ impl ScreenPort for LinuxScreen {
 
     fn input(&self, _display_id: String, value: Value) -> BoxFuture<'_, Result<(), String>> {
         let screen = Arc::clone(&self.screen);
+        let allowed = self.allowed();
         Box::pin(async move {
+            allowed?;
             let Some(event) = event_of(&value) else { return Ok(()) };
             blocking(move || screen.play(&event)).await
         })

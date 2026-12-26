@@ -12,15 +12,15 @@ interface LockedScreenAccessState {
 }
 
 function descriptionKey(status: LockedScreenAccessStatus): AppTextKey {
-  if (status.platform === "linux") return "server.desktop.lockedDescriptionLinux";
+  if (status.platform === "linux") return "server.desktop.linuxShareDescription";
   return status.platform === "win32"
     ? "server.desktop.lockedDescriptionWindows"
     : "server.desktop.lockedDescriptionMac";
 }
 
-/** A Linux computer has no lock screen part: its switch is about the time before somebody signs in. */
+/** A Linux computer has no lock screen part: its switch is about its screen at all. */
 function labelKey(status: LockedScreenAccessStatus): AppTextKey {
-  return status.platform === "linux" ? "server.desktop.beforeSignInLabel" : "server.desktop.lockedLabel";
+  return status.platform === "linux" ? "server.desktop.linuxShareLabel" : "server.desktop.lockedLabel";
 }
 
 export function LockedScreenAccessField() {
@@ -113,9 +113,13 @@ export function LockedScreenAccessField() {
                       disabled={state.busy}
                       onChange={(beforeSignIn) => void change(true, beforeSignIn)}
                       label={t("server.desktop.beforeSignInLabel")}
-                      description={t("server.desktop.beforeSignInDescriptionWindows")}
+                      description={t(
+                        status().platform === "linux"
+                          ? "server.desktop.beforeSignInDescriptionLinux"
+                          : "server.desktop.beforeSignInDescriptionWindows",
+                      )}
                     />
-                    <Show when={before().state !== "off"}>
+                    <Show when={status().platform === "win32" && before().state !== "off"}>
                       <Item>
                         <ItemContent>
                           <ItemDescription>{t("server.desktop.beforeSignInApproved")}</ItemDescription>

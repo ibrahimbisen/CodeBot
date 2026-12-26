@@ -36,6 +36,8 @@ export const messages = defineMessages("error.remote", {
     "Accessibility is not allowed on that Mac. A person at that Mac must turn on CodeBot in System Settings > Privacy & Security > Accessibility.",
   "error.remote.linuxDesktopMissing":
     "Install these programs on that computer, then turn the switch on again: {programs}. On Debian: sudo apt install xvfb xfce4",
+  "error.remote.linuxNotShared":
+    "Remote desktop is off on this Linux computer. The owner of this server can turn it on in Server Settings, Remote desktop.",
   "error.remote.linuxDesktopFailed":
     "The service for access before sign-in was not changed. It needs a systemd user session and lingering (loginctl enable-linger).",
   "error.remote.lockedAccessUnsupported": "This computer cannot give remote desktop access while it is locked.",

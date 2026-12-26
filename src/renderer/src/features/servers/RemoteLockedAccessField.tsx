@@ -11,7 +11,7 @@ interface FieldState {
   error: string | null;
 }
 
-/** "Allow access when this computer is locked" of a joined Mac, for its owner. */
+/** The remote desktop switch of a joined Mac (access when it is locked) or Linux computer (its screen), for its owner. */
 export function RemoteLockedAccessField(props: { server: ServerSummary }) {
   const { t, errorMessage } = useText();
   const [state, setState] = createStore<FieldState>({ access: null, confirming: false, busy: false, error: null });
@@ -62,11 +62,13 @@ export function RemoteLockedAccessField(props: { server: ServerSummary }) {
     if (!access.accessibility) return t("error.remote.lockedAccessNoAccessibility");
     return null;
   };
-  // Only a Mac can change this from here: Windows asks for an administrator at the PC.
+  // Windows asks for an administrator at the PC, so it cannot be changed from here.
   const shown = () => {
     const access = state.access;
-    return access?.platform === "darwin" && access.state !== "unsupported" ? access : null;
+    if (!access || access.state === "unsupported") return null;
+    return access.platform === "darwin" || access.platform === "linux" ? access : null;
   };
+  const linux = () => state.access?.platform === "linux";
 
   return (
     <Show when={shown() || state.error}>
@@ -93,8 +95,11 @@ export function RemoteLockedAccessField(props: { server: ServerSummary }) {
                       draft.confirming = true;
                     });
                 }}
-                label={t("server.desktop.lockedLabel")}
-                description={t("server.desktop.lockedRemoteDescription", { name: name() })}
+                label={t(linux() ? "server.desktop.linuxShareLabel" : "server.desktop.lockedLabel")}
+                description={t(
+                  linux() ? "server.desktop.linuxShareRemoteDescription" : "server.desktop.lockedRemoteDescription",
+                  { name: name() },
+                )}
               />
               <Show when={missing()}>
                 {(message) => (
@@ -108,7 +113,11 @@ export function RemoteLockedAccessField(props: { server: ServerSummary }) {
               <Show when={state.confirming}>
                 <Item>
                   <ItemContent>
-                    <ItemDescription>{t("server.desktop.lockedRemoteConfirm", { name: name() })}</ItemDescription>
+                    <ItemDescription>
+                      {t(linux() ? "server.desktop.linuxShareRemoteConfirm" : "server.desktop.lockedRemoteConfirm", {
+                        name: name(),
+                      })}
+                    </ItemDescription>
                   </ItemContent>
                   <ItemActions>
                     <Button type="button" size="sm" disabled={state.busy} onClick={() => void change(true)}>

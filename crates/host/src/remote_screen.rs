@@ -499,8 +499,8 @@ impl RemoteScreenGateway {
     pub async fn set_locked_access(&self, enabled: bool) -> Result<Value, ScreenError> {
         let (Some(port), Some(locked)) = (self.port.get(), &self.locked) else { return Err(Self::unavailable()) };
         let status = locked.status().await.map_err(|_| Self::unavailable())?;
-        // Only macOS: Windows asks for an administrator at the PC to change its part.
-        if self.platform != "darwin" || status.get("state").and_then(Value::as_str) == Some("unsupported") {
+        // macOS and Linux: Windows asks for an administrator at the PC to change its part.
+        if !matches!(self.platform.as_str(), "darwin" | "linux") || status.get("state").and_then(Value::as_str) == Some("unsupported") {
             return Err(ScreenError::refused("error.remote.lockedAccessUnsupported"));
         }
         if enabled {

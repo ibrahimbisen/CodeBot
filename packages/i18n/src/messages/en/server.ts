@@ -701,8 +701,14 @@ export const messages = defineMessages("server", {
   "server.desktop.beforeSignInOpenAtLogin": "Start at sign-in: on",
   "server.desktop.beforeSignInNotOpenAtLogin":
     "Start at sign-in: off. CodeBot cannot take over after you sign in. Turn on “Open at login” in Settings.",
-  "server.desktop.lockedDescriptionLinux":
-    "Off by default. When on, CodeBot starts after a restart on a virtual desktop of its own, without a sign-in, and remote desktop shows that desktop. Use it on a computer at whose screen nobody signs in. It needs Xvfb and a small desktop (xfce4 or openbox), which CodeBot does not install.",
+  "server.desktop.linuxShareLabel": "Allow remote desktop on this computer",
+  "server.desktop.linuxShareDescription":
+    "Off by default. When on, the owner of this server can see and control the screen of this computer and use its clipboard from another computer. Admins and members can too if Remote control above includes them. It needs an X11 session.",
+  "server.desktop.linuxShareRemoteDescription":
+    "Off by default. When on, you, the owner of this server, can see and control the screen of {name} and use its clipboard from another computer.",
+  "server.desktop.linuxShareRemoteConfirm": "Allow remote desktop on {name}?",
+  "server.desktop.beforeSignInDescriptionLinux":
+    "Off by default. When on, the whole CodeBot app, with its agents and routines, starts after a restart without a sign-in, on a virtual desktop of its own, and keeps running when you sign out. Remote desktop then shows that virtual desktop. Use it on a computer at whose screen nobody signs in. It needs Xvfb and a small desktop (xfce4 or openbox), which CodeBot does not install.",
   "server.desktop.lockedUpdate":
     "The locked-screen helper is older than this app. Update it so that remote desktop keeps working while this computer is locked.",
   "server.desktop.lockedUpdateWindows":

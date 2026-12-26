@@ -148,7 +148,11 @@ export function decodeLockedScreenAccessStatus(value: unknown): LockedScreenAcce
   if (!isLockedScreenAccessState(status.state)) throw new Error("Invalid locked screen access state.");
   if (status.platform !== "darwin" && status.platform !== "win32" && status.platform !== "linux")
     throw new Error("Invalid locked screen access platform.");
-  return { state: status.state, platform: status.platform };
+  const decoded: LockedScreenAccessStatus = { state: status.state, platform: status.platform };
+  if (status.beforeSignIn === undefined) return decoded;
+  const before = decodeRecord(status.beforeSignIn, "access before sign-in");
+  if (!isLockedScreenAccessState(before.state)) throw new Error("Invalid access before sign-in state.");
+  return { ...decoded, beforeSignIn: { state: before.state, openAtLogin: requiredBoolean(before, "openAtLogin") } };
 }
 
 export function decodeLoginWindowAccessStatus(value: unknown): LoginWindowAccessStatus {

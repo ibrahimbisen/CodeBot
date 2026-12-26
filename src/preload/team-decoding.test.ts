@@ -30,6 +30,7 @@ import {
   decodeInvitePreview,
   decodeInviteSummary,
   decodeInviteUrl,
+  decodeLockedScreenAccessStatus,
   decodePendingInvite,
   decodeRemoteControlPolicy,
   decodeRemoteDesktopConnectResult,
@@ -210,6 +211,13 @@ const typingEvent = {
 } satisfies ScopedDirectTypingEvent;
 
 describe("team decoders", () => {
+  it("keeps access before sign-in of a locked screen status, which the switch needs", () => {
+    const status = { state: "on", platform: "win32", beforeSignIn: { state: "off", openAtLogin: false } };
+    expect(decodeLockedScreenAccessStatus(status)).toEqual(status);
+    expect(decodeLockedScreenAccessStatus({ state: "off", platform: "linux" })).not.toHaveProperty("beforeSignIn");
+    expect(() => decodeLockedScreenAccessStatus({ ...status, beforeSignIn: { state: "on" } })).toThrow();
+  });
+
   it.each([
     ["host status", decodeHostStatus, hostStatus],
     ["team member", decodeTeamMember, member],

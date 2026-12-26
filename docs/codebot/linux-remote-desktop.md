@@ -3,12 +3,24 @@
 The app shows the X11 display that it runs on: the screen, the mouse, the keys and the text clipboard. A Wayland
 session is not shown. Code: `crates/screen-x11`, `crates/tauri-shell/src/remote_screen_linux`.
 
+## The two switches
+
+Server Settings > Remote desktop. Both are off after an installation and after an update.
+
+- "Allow remote desktop on this computer" (file `remote-screen-share` in the app's data folder). While it is off, no
+  picture, input or clipboard leaves the computer; the viewer reads why. The owner can turn it on at the computer or
+  from another computer. Who then gets in follows the remote control setting of the server (the owner by default).
+- "Allow access before sign-in", inside the first one. Only at the computer itself.
+
 ## Access before sign-in
 
-Server Settings > Remote desktop > "Allow access before sign-in", off by default. It writes the systemd user unit
+"Allow access before sign-in" writes the systemd user unit
 `~/.config/systemd/user/codebot-desktop.service` and turns lingering on for the user. It needs no root and installs
 no program. It needs `Xvfb` and one of `startxfce4`, `openbox-session`, `openbox`, `fluxbox`, `icewm-session`
 (Debian: `sudo apt install xvfb xfce4`).
+
+This starts the whole app before anybody signs in, with its agents and routines, not only remote desktop as on
+Windows and the Mac.
 
 After a restart the unit starts `codebot --virtual-desktop`. The app starts `Xvfb` and the desktop, and then runs as
 usual in it. It does not start while the user has a graphical session. Turning the switch off removes the unit, and

@@ -7,8 +7,10 @@ mod clipboard;
 mod keys;
 mod screen;
 pub mod service;
+mod share;
 pub mod virtual_desktop;
 
 pub use clipboard::Clipboard;
 pub use codebot_screen_windows::event::{Event, event_of};
 pub use screen::{Frame, Screen, StreamHandle, start_stream};
+pub use share::Share;
