@@ -1,5 +1,5 @@
 ### Added
 
-- Remote desktop to a Linux computer (X11): the owner sees its screen, types, clicks and shares the clipboard. With "Allow access
-  before sign-in" (Server Settings > Remote desktop, off by default) it also works after a restart, on a virtual desktop of
-  CodeBot.
+- Remote desktop to a Linux computer (X11): the owner sees its screen, types, clicks and shares the clipboard. It is
+  off until you turn on "Allow remote desktop on this computer" (Server Settings > Remote desktop). With "Allow access
+  before sign-in" in it, it also works after a restart, on a virtual desktop of CodeBot.

@@ -240,7 +240,8 @@ mod mac {
             Action::Off => {
                 let removed = blocking(|| as_root(&helper::remove_script(&helper::Layout::system()))).await??;
                 if removed
-                    && let Some(context) = app.try_state::<Arc<crate::core::Core>>().and_then(|core| core.context())
+                    && let Some(core) = app.try_state::<Arc<crate::core::Core>>()
+                    && let Some(context) = core.context()
                 {
                     codebot_core::channels::host::renew_host_credential(context).await;
                 }
