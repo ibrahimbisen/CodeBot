@@ -1637,6 +1637,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "codebot-preboot-host"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "codebot-account",
+ "codebot-host",
+ "codebot-team",
+ "codebot-team-webrtc",
+ "codebot-team-webrtc-native",
+ "futures-util",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "codebot-provider-admin"
 version = "0.1.0"
 dependencies = [
