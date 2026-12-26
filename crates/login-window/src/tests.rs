@@ -129,6 +129,7 @@ impl Sandbox {
             app: app.to_string_lossy().into_owned(),
             host_id: "host".into(),
             key: "key".into(),
+            private_network: false,
         };
         let requirement = format!("identifier \"{LABEL}\"");
         self.run(&install_script(
@@ -241,6 +242,7 @@ fn the_helper_updates_only_to_a_newer_genuine_version() {
             app: app.to_string_lossy().into_owned(),
             host_id: "h".into(),
             key: "k".into(),
+            private_network: false,
         };
         std::fs::write(
             layout.public(),

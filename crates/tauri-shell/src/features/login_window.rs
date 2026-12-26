@@ -72,7 +72,7 @@ mod mac {
         helper::plist_string(&plist, "CFBundleShortVersionString")
     }
 
-    pub(super) fn state(layout: &helper::Layout, app: Option<&Path>) -> &'static str {
+    pub(super) fn state(layout: &helper::Layout, app: Option<&Path>, private_network: bool) -> &'static str {
         if !layout.installed() {
             return if app.is_some() { "off" } else { "unsupported" };
         }
@@ -81,8 +81,10 @@ mod mac {
             .zip(version_of(&layout.helper))
             .is_some_and(|(bundled, installed)| helper::newer(&bundled, &installed));
         let refused = layout.read_status().is_some_and(|status| status.link == "refused");
-        let moved = layout.read_public().is_none_or(|installed| Path::new(&installed.app) != app);
-        if older || refused || moved { "update" } else { "on" }
+        let changed = layout
+            .read_public()
+            .is_none_or(|installed| Path::new(&installed.app) != app || installed.private_network != private_network);
+        if older || refused || changed { "update" } else { "on" }
     }
 
     fn permissions(bundle: &Path) -> Option<(bool, bool)> {
@@ -122,9 +124,9 @@ mod mac {
         Ok(folder)
     }
 
-    fn status(layout: &helper::Layout) -> Value {
+    fn status(layout: &helper::Layout, private_network: bool) -> Value {
         let app = app_bundle();
-        let state = state(layout, app.as_deref());
+        let state = state(layout, app.as_deref(), private_network);
         let allowed = match state {
             "on" | "update" => permissions(&layout.helper),
             _ => None,
@@ -146,8 +148,12 @@ mod mac {
         tauri::async_runtime::spawn_blocking(work).await.map_err(|error| error.to_string())
     }
 
-    pub async fn get(_app: &AppHandle) -> Result<Value, String> {
-        blocking(|| status(&helper::Layout::system())).await
+    pub async fn get(app: &AppHandle) -> Result<Value, String> {
+        let private_network = app
+            .try_state::<Arc<crate::core::Core>>()
+            .and_then(|core| core.context().map(codebot_core::channels::host::private_network_only))
+            .unwrap_or_default();
+        blocking(move || status(&helper::Layout::system(), private_network)).await
     }
 
     fn as_root(script: &str) -> Result<bool, String> {
@@ -191,6 +197,7 @@ mod mac {
                     app: app.to_string_lossy().into_owned(),
                     host_id: provision.host_id.clone(),
                     key: public_key,
+                    private_network: provision.private_network,
                 };
                 let script = helper::install_script(
                     &layout,
@@ -220,6 +227,7 @@ mod mac {
                     account_url: seed.account_url,
                     host_id: seed.host_id,
                     machine_token: seed.machine_token,
+                    private_network: seed.private_network,
                     team: seed.team,
                 };
                 provision.check()?;
@@ -277,8 +285,8 @@ mod mac {
                 data: folder.path().join("data"),
             };
             let app = folder.path().join("CodeBot.app");
-            assert_eq!(state(&layout, None), "unsupported");
-            assert_eq!(state(&layout, Some(&app)), "off");
+            assert_eq!(state(&layout, None, false), "unsupported");
+            assert_eq!(state(&layout, Some(&app), false), "off");
 
             let plist = |bundle: &Path, version: &str| {
                 std::fs::create_dir_all(bundle.join("Contents/MacOS")).expect("bundle");
@@ -295,16 +303,18 @@ mod mac {
                     app: app.to_string_lossy().into_owned(),
                     host_id: "h".into(),
                     key: "k".into(),
+                    private_network: false,
                 };
                 std::fs::write(layout.public(), serde_json::to_vec(&installed).expect("json")).expect("public");
             };
             public(&app);
-            assert_eq!(state(&layout, Some(&app)), "on");
+            assert_eq!(state(&layout, Some(&app), false), "on");
+            assert_eq!(state(&layout, Some(&app), true), "update");
             plist(&app.join("Contents").join(helper::IN_APP_BUNDLE), "1.0.2");
-            assert_eq!(state(&layout, Some(&app)), "update");
+            assert_eq!(state(&layout, Some(&app), false), "update");
             plist(&app.join("Contents").join(helper::IN_APP_BUNDLE), "1.0.1");
             public(&folder.path().join("Elsewhere.app"));
-            assert_eq!(state(&layout, Some(&app)), "update");
+            assert_eq!(state(&layout, Some(&app), false), "update");
         }
 
         #[test]

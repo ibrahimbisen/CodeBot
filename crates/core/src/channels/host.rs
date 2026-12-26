@@ -92,7 +92,7 @@ pub(crate) fn host_core(context: &Context) -> Arc<HostApp> {
             // `privateNetwork: () => remoteNetworkRoute.get().route === "private"`.
             private_network: Some({
                 let route = super::app::network_route(context);
-                Arc::new(move || route.get().is_ok_and(|value| value["route"] == "private"))
+                Arc::new(move || is_private(&route))
             }),
             // `preferredSignalHome` and `signalHomeAnswers`: the choice of Server settings > Signal server.
             signal_home: Some({
@@ -120,6 +120,14 @@ pub(crate) fn host_core(context: &Context) -> Arc<HostApp> {
         }));
         app
     }))
+}
+
+fn is_private(route: &crate::app_prefs::Preference) -> bool {
+    route.get().is_ok_and(|value| value["route"] == "private")
+}
+
+pub fn private_network_only(context: &Context) -> bool {
+    is_private(&super::app::network_route(context))
 }
 
 /// The app's host with its Team API routes.
@@ -234,6 +242,7 @@ pub async fn preboot_setup(context: &Context) -> Option<Vec<u8>> {
         account_url: codebot_account::settings::DEFAULT_URL.to_string(),
         host_id,
         machine_token: credential.machine_token,
+        private_network: private_network_only(context),
         team,
     };
     provision.check().ok()?;
@@ -263,6 +272,7 @@ pub struct LoginWindowSeed {
     pub host_id: String,
     pub machine_token: String,
     pub public_key: String,
+    pub private_network: bool,
     pub team: codebot_team::store::StoredTeamFile,
 }
 
@@ -275,7 +285,8 @@ pub async fn login_window_seed(context: &Context) -> Result<LoginWindowSeed, Str
     let account_url = account.resolve_api_url("/").await.map_err(|_| NOT_PUBLISHED)?;
     let team = app.service.store().lock().owner_only_file().ok_or(NOT_PUBLISHED)?;
     let public_key = app.service.store().lock().identity().ok_or(NOT_PUBLISHED)?.public_key;
-    Ok(LoginWindowSeed { account_url, host_id, machine_token: credential.machine_token, public_key, team })
+    let private_network = private_network_only(context);
+    Ok(LoginWindowSeed { account_url, host_id, machine_token: credential.machine_token, public_key, private_network, team })
 }
 
 fn register(registry: &mut Registry, context: &Context) {

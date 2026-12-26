@@ -53,7 +53,8 @@ pub fn stamp(record: &[u8]) -> Option<String> {
         text(&record, "/team/activeAccountId")?,
         text(&record, "/team/hosts/0/publicKey")?,
     ];
-    Some(Sha256::digest(json!(parts).to_string().as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect())
+    let private_network = record["privateNetwork"].as_bool().unwrap_or_default();
+    Some(Sha256::digest(json!([parts, private_network]).to_string().as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// The program runs only while nobody uses the screen and the owner has no Windows session: with one, the app of
@@ -88,6 +89,8 @@ mod tests {
         };
         assert_eq!(stamp(record("a").as_bytes()), stamp(record("a").as_bytes()));
         assert_ne!(stamp(record("a").as_bytes()), stamp(record("b").as_bytes()));
+        let private = record("a").replacen('{', r#"{"privateNetwork":true,"#, 1);
+        assert_ne!(stamp(record("a").as_bytes()), stamp(private.as_bytes()));
         assert!(stamp(record("").as_bytes()).is_none());
         assert!(stamp(b"[]").is_none());
         assert!(stamp(&vec![b' '; RECORD_BYTES + 1]).is_none());

@@ -68,6 +68,8 @@ pub struct Installed {
     pub app: String,
     pub host_id: String,
     pub key: String,
+    #[serde(default)]
+    pub private_network: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

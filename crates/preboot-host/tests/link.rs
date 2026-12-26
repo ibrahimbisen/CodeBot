@@ -37,12 +37,17 @@ type Peers = Arc<Mutex<HashMap<&'static str, mpsc::UnboundedSender<Option<Value>
 
 /// A Signal service that gives the device that connects the role `role`.
 async fn relay(role: &'static str) -> String {
+    relay_with(role, json!([])).await
+}
+
+async fn relay_with(role: &'static str, ice_servers: Value) -> String {
     let peers = Peers::default();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://127.0.0.1:{}/v1/signal", listener.local_addr().unwrap().port());
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let peers = peers.clone();
+            let ice_servers = ice_servers.clone();
             tokio::spawn(async move {
                 let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
                 let Some(Ok(Message::Text(hello))) = socket.next().await else { return };
@@ -51,8 +56,9 @@ async fn relay(role: &'static str) -> String {
                 let other = if side == "host" { "client" } else { "host" };
                 let (sender, mut outgoing) = mpsc::unbounded_channel();
                 peers.lock().unwrap().insert(side, sender.clone());
+                let ice_servers = if side == "host" { ice_servers } else { json!([]) };
                 let ready = |connection: Value| {
-                    json!({ "type": "ready", "version": 1, "connectionId": connection, "resumeToken": "resume", "iceServers": [] })
+                    json!({ "type": "ready", "version": 1, "connectionId": connection, "resumeToken": "resume", "iceServers": ice_servers })
                 };
                 if side == "host" {
                     sender.send(Some(ready(Value::Null))).unwrap();
@@ -196,7 +202,7 @@ fn keys_and_provision(folder: &std::path::Path) -> (Keys, Provision, Value) {
     for left_out in ["guest", "member-2", "tokenHash", "passwordHash", "\"hash\""] {
         assert!(!text.contains(left_out), "{left_out}");
     }
-    let provision = Provision { version: 1, account_url: "https://account.test".into(), host_id: HOST_ID.into(), machine_token: TOKEN.into(), team };
+    let provision = Provision { version: 1, account_url: "https://account.test".into(), host_id: HOST_ID.into(), machine_token: TOKEN.into(), private_network: false, team };
     let random = SystemRandom::new();
     let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &random).unwrap();
     let signer = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &random).unwrap();
@@ -407,6 +413,26 @@ async fn a_member_and_an_admin_get_no_session() {
         host.connect().await.expect("connect");
         let (client, signed_in) = Client::sign_in(&url, &keys, role).await;
         assert!(!signed_in, "{role}");
+        client.bridge.stop().await.unwrap();
+        host.close().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_the_choice_private_network_the_host_asks_no_server_for_a_way() {
+    for private_network in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let (keys, mut provision, jwks) = keys_and_provision(folder.path());
+        provision.private_network = private_network;
+        let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("stun:127.0.0.1:{}", server.local_addr().unwrap().port());
+        let url = relay_with("owner", json!([{ "urls": [address] }])).await;
+        let (host, _) = host(folder.path(), &url, provision, jwks, Arc::new(Screen::default())).await;
+        host.connect().await.expect("connect");
+        let (client, signed_in) = Client::sign_in(&url, &keys, "owner").await;
+        assert!(signed_in, "private network: {private_network}");
+        let asked = tokio::time::timeout(Duration::from_secs(2), server.recv_from(&mut [0u8; 64])).await.is_ok();
+        assert_eq!(asked, !private_network, "private network: {private_network}");
         client.bridge.stop().await.unwrap();
         host.close().await;
     }

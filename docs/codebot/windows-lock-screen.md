@@ -212,7 +212,9 @@ uninstaller of the app do the same. This does not change the host credential or 
 earlier still works. To make the host credential useless, remove the server from the account. That works also while the
 PC is off. To sign out of the app does not remove the access: the owner can still reach the PC before sign-in.
 
-"Update" shows when the server, its key or its credential is not the one of the file any more.
+"Update" shows when the server, its key or its credential is not the one of the file any more, or when "How devices
+connect" was changed. The file holds that choice: with "Private network" the host before sign-in uses only addresses
+of private networks and no relay server.
 
 ### Threats of access before sign-in
 

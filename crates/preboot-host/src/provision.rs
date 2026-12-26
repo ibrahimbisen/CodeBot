@@ -15,6 +15,8 @@ pub struct Provision {
     pub account_url: String,
     pub host_id: String,
     pub machine_token: String,
+    #[serde(default)]
+    pub private_network: bool,
     pub team: StoredTeamFile,
 }
 

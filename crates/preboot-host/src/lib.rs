@@ -124,10 +124,15 @@ pub enum Link {
 struct Hooks {
     account: CentralAuth,
     owner: Owner,
+    private_network: bool,
     report: Report,
 }
 
 impl HostHooks for Hooks {
+    fn private_network(&self) -> bool {
+        self.private_network
+    }
+
     fn accepts_files(&self) -> bool {
         false
     }
@@ -240,7 +245,12 @@ impl PrebootHost {
             store: store.clone(),
             app_version: options.app_version.clone(),
             transfer_directory: options.folder.join("transfers"),
-            hooks: Arc::new(Hooks { account: account.clone(), owner, report: Arc::clone(&report) }),
+            hooks: Arc::new(Hooks {
+                account: account.clone(),
+                owner,
+                private_network: provision.private_network,
+                report: Arc::clone(&report),
+            }),
         });
 
         // The remote control policy stays the default: the owner only.
