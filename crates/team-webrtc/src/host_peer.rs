@@ -632,7 +632,7 @@ impl HostPeer {
 
     /// `#setPeerAuthenticated(peerId, authenticated)`.
     fn set_peer_authenticated(&self, peer_id: &str, authenticated: bool) {
-        self.0.files.set_peer_authenticated(peer_id, authenticated);
+        self.0.files.set_peer_authenticated(peer_id, authenticated && self.hooks().accepts_files());
         let membership = if authenticated { self.state().session_membership_id.clone() } else { None };
         self.hooks().peer_member_changed(peer_id, membership.as_deref());
     }

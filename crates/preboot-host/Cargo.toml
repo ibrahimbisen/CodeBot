@@ -1,0 +1,36 @@
+[package]
+name = "codebot-preboot-host"
+description = "The small host that serves the screen of a computer before anybody signs in: owner only, remote screen only"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "codebot_preboot_host"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+codebot-account = { path = "../account" }
+codebot-host = { path = "../host" }
+codebot-team = { path = "../team" }
+codebot-team-webrtc = { path = "../team-webrtc" }
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
+tracing = "0.1"
+url = "2"
+
+[dev-dependencies]
+async-trait = "0.1"
+base64 = "0.22"
+codebot-team-webrtc-native = { path = "../team-webrtc-native" }
+futures-util = { version = "0.3", features = ["sink"] }
+ring = "0.17"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+tokio-tungstenite = "0.30"

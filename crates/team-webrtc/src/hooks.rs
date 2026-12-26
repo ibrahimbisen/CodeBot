@@ -45,6 +45,11 @@ pub struct SignalBootstrap {
 
 /// The app side of the host's WebRTC transport.
 pub trait HostHooks: Send + Sync {
+    /// Whether a signed-in client may send files to this host (default: yes).
+    fn accepts_files(&self) -> bool {
+        true
+    }
+
     /// `closeSession(sessionId)`: the remote session ended (default: nothing).
     fn close_session(&self, _session_id: String) -> BoxFuture<'static, RtcResult<()>> {
         Box::pin(async { Ok(()) })

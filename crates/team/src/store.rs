@@ -1090,6 +1090,33 @@ impl TeamStore {
         self.host().ok().and_then(owner_of).and_then(|owner| owner.email.clone())
     }
 
+    /// The active host as a file of its own that holds its identity and its owner, and nothing else: no other member,
+    /// no invitation, no session, no password. For the helper that serves this computer before anybody signs in.
+    pub fn owner_only_file(&self) -> Option<StoredTeamFile> {
+        let host = self.host().ok()?;
+        let mut owner = owner_of(host)?.clone();
+        let account_id = owner.account_id.clone()?;
+        owner.password_salt = None;
+        owner.password_hash = None;
+        owner.extra = Map::new();
+        let team = StoredTeam {
+            version: host.version,
+            server_id: host.server_id.clone(),
+            server_name: host.server_name.clone(),
+            enabled_on_launch: false,
+            public_key: host.public_key.clone(),
+            private_key: host.private_key.clone(),
+            server_logo: None,
+            server_appearance: None,
+            members: vec![owner],
+            invites: Vec::new(),
+            sessions: Vec::new(),
+            pending_key_rotation: None,
+            extra: Map::new(),
+        };
+        Some(StoredTeamFile { active_account_id: Some(account_id), hosts: vec![team], ..StoredTeamFile::empty() })
+    }
+
     pub fn owner_member_id(&self) -> Option<String> {
         self.host().ok().and_then(owner_of).map(|owner| owner.id.clone())
     }

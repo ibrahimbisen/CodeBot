@@ -114,6 +114,9 @@ fn guest_front_config(app_version: Option<String>) -> FrontConfig {
     FrontConfig { served_capabilities: Some(served), ..front_config(app_version, false, false, &RouteServices::default()) }
 }
 
+/// Whether a server answers a request with this method and path.
+pub type RouteGate = fn(&str, &str) -> bool;
+
 /// The Team API server of the host.
 pub struct LoopbackTeamApi {
     inner: Arc<Inner>,
@@ -154,6 +157,8 @@ struct Inner {
     guests: Option<Arc<GuestGate>>,
     /// The agent service gives no answer ([`LoopbackTeamApi::set_agents_silent`]).
     agents_silent: AtomicBool,
+    /// The only requests that this server answers ([`LoopbackTeamApi::restrict`]); all of them when not set.
+    allowed: OnceLock<RouteGate>,
 }
 
 #[derive(Default)]
@@ -214,11 +219,17 @@ impl LoopbackTeamApi {
                 routes: RouteServices::default(),
                 guests,
                 agents_silent: AtomicBool::new(false),
+                allowed: OnceLock::new(),
             }),
             server: tokio::sync::Mutex::new(None),
             port: Mutex::new(None),
             heartbeat: Mutex::new(None),
         }
+    }
+
+    /// From now on every request that `gate` (method, path) does not allow gets "not found", also a socket.
+    pub fn restrict(&self, gate: RouteGate) {
+        let _ = self.inner.allowed.set(gate);
     }
 
     /// The host service whose `createInvite`, `updateMember` and `removeMember` the member routes call.
@@ -930,6 +941,15 @@ fn base_headers() -> Vec<(String, String)> {
 
 impl Inner {
     async fn answer(self: Arc<Self>, request: HttpRequest) -> HttpResponse {
+        if let Some(allowed) = self.allowed.get()
+            && !split_target(&request.target).is_some_and(|(path, _)| allowed(&request.method, &path))
+        {
+            return if request.upgrade {
+                HttpResponse::refused_upgrade(404)
+            } else {
+                HttpResponse { status: 404, headers: base_headers(), body: Vec::new(), accept: None }
+            };
+        }
         if request.upgrade {
             return self.upgrade(&request);
         }
