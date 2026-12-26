@@ -34,6 +34,7 @@ use tokio::time::Instant;
 const START_ACCOUNT_READ_TIMEOUT: Duration = Duration::from_millis(5_000);
 const CODEX_START_ACCOUNT_READ_TIMEOUT: Duration = Duration::from_millis(20_000);
 const REFRESH_ACCOUNT_READ_TIMEOUT: Duration = Duration::from_millis(5_000);
+const SIGN_OUT_CONFIRM_DELAY: Duration = Duration::from_millis(3_000);
 const LONG_START_TIMEOUT: Duration = Duration::from_millis(180_000);
 const PROVIDER_IDLE_RELEASE: Duration = Duration::from_millis(10 * 60_000);
 const CODEX_IDLE_RELEASE: Duration = Duration::from_millis(30 * 60_000);
@@ -1769,14 +1770,22 @@ impl ProviderRuntime {
         Ok(self.status())
     }
 
+    async fn read_running_account(&self, provider: &str, client: &Arc<ClientHandle>) -> Result<drivers::AccountRead, ProviderError> {
+        let answer = client
+            .client
+            .request("account/read", json!({ "refreshToken": false }), Some(REFRESH_ACCOUNT_READ_TIMEOUT))
+            .await?;
+        drivers::decode_account_for(provider, &answer).map_err(ProviderError::Other)
+    }
+
     /// `#refreshAccount(provider, client)`.
     async fn refresh_account(&self, provider: &str, client: &Arc<ClientHandle>) {
         let result: Result<(), ProviderError> = async {
-            let answer = client
-                .client
-                .request("account/read", json!({ "refreshToken": false }), Some(REFRESH_ACCOUNT_READ_TIMEOUT))
-                .await?;
-            let account = drivers::decode_account_for(provider, &answer).map_err(ProviderError::Other)?;
+            let mut account = self.read_running_account(provider, client).await?;
+            if account.account.is_none() && provider != "acp" && self.state().is_current(provider, client) {
+                tokio::time::sleep(SIGN_OUT_CONFIRM_DELAY).await;
+                account = self.read_running_account(provider, client).await?;
+            }
             if !self.state().is_current(provider, client) {
                 return Ok(());
             }
@@ -1801,6 +1810,7 @@ impl ProviderRuntime {
                 );
                 return Ok(());
             }
+            tracing::warn!(provider, "The account check found no sign-in. The app stops the processes of this provider.");
             let version = {
                 let mut state = self.state();
                 let version = state.cli_version(provider);
