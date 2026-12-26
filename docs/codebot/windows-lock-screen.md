@@ -179,15 +179,52 @@ The same switch removes all of it. The uninstaller of the app also removes it an
 The helper uses GDI, which reads the picture that Windows makes and needs no monitor. When GDI gives a black picture or
 none, it uses Desktop Duplication. The helper wakes the display at its start and keeps it awake while it runs.
 
-## The sign-in screen after a restart
+<a id="before-sign-in"></a>
 
-Not built. After a restart nobody is signed in, and the CodeBot app does not run: it is a program of the user. The
-service alone cannot help, because it has no connection to the Mac. To build this, a part of the host must run before
-the sign-in: the account, the encrypted connection, the session rules and the owner list. That puts the network and
-the account keys in a program with high rights, and it needs its own design and its own approval.
+## Access before sign-in
 
-The sign-in screen does work while the app still runs: after "Switch user", or with the user signed in and locked.
+A second switch, "Allow access before sign-in", off by default. It needs the first switch. With it, the owner can
+reach the PC after a restart or a sign-out, see the sign-in screen and sign in from there.
 
-After a planned restart Windows can sign the user in and lock the PC by itself: Settings > Accounts > Sign-in options
-> "Use my sign-in info to automatically finish setting up after an update", then `shutdown /g /t 0`. If CodeBot starts
-with Windows, the lock screen can then be controlled. This way is not tested. A power failure does not do this.
+| Part | Runs as | Does |
+|---|---|---|
+| `codebot-lock-screen-service.exe service` | SYSTEM | Now starts with Windows. Starts the second service only while the console shows nobody and the owner has no Windows session, and stops it else. It still has no network code. |
+| `codebot-before-sign-in.exe`, service `CodeBotBeforeSignIn` | its own account `NT SERVICE\CodeBotBeforeSignIn`, one privilege (walk folders) | The host of `crates/preboot-host`: the encrypted connection and the remote screen. It gets the sign-in screen from the pipe of the first service. |
+
+The host before sign-in answers only the routes of the remote screen. It has no agents, files, terminals, settings or
+clipboard. Only a signed ticket of the owner gives a session. After the sign-in the app is the host again: it must
+start at sign-in, so the switch also turns on "Open at login". The connection ends at this change, and the viewer
+connects again.
+
+### The secret
+
+The host needs the host credential of this one server, the key pair of the server and the owner's record. It gets no
+account session and no password. The file is in `%ProgramFiles%\CodeBot Lock Screen\before-sign-in\record.json`.
+Only SYSTEM, administrators and the service `CodeBotBeforeSignIn` can read it. Users cannot read it. DPAPI with machine
+scope is not used: each program on the PC can decrypt such data, thus the access list is the protection in both cases.
+
+The app writes the file to its data folder for the moment of the administrator prompt, and then deletes it.
+
+To remove it, turn the switch off. This removes the service, the file and the program. The first switch and the
+uninstaller of the app do the same. To make the host credential and the key useless also on a copy, remove the server
+from the account or change the identity key.
+
+"Update" shows when the server, its key or its credential is not the one of the file any more.
+
+### Threats of access before sign-in
+
+| Threat | Answer | What remains |
+|---|---|---|
+| A person on the network attacks the host. | The host is not SYSTEM. It listens on 127.0.0.1 only. A session needs a ticket that the account service signed for the owner. | An error in the host gives the attacker the sign-in screen and its keyboard, and the secret above. The attacker still needs the Windows password. |
+| A program of a user reads the secret. | Access list of the folder. | Administrators can read it. A copy of the disk can be read without BitLocker. |
+| A program of a user gets SYSTEM through the new parts. | SYSTEM reads the file only at the setup, and copies it. The first service starts only fixed names. The pipe admits the second service by its account and its program file. | The first installation copies the programs from the app's folder, which the user can change. |
+| A program of the same user changes the setup file before the administrator prompt. | The program accepts only the built-in account service. | Such a program can put another owner or key in the file. It can already control the app (see above). |
+| A person takes the secret. | It is good for this one server only. | The person can pretend to be this computer until the server is removed from the account. |
+| A person at the PC does not know about the control. | The sign on the sign-in screen. A click ends the control. The part starts again after some seconds. | As above. |
+
+### Not covered
+
+- A PC that is off or asleep, or that waits for a BitLocker PIN.
+- A Wi-Fi network that Windows saved for one user only: the PC has no network before that user signs in.
+- A second person who is signed in: the console shows their session, and it is never shown.
+- Programs that run as administrator on the normal desktop (for example Task Manager) take no input.
