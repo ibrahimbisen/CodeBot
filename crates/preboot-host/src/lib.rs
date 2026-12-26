@@ -85,9 +85,10 @@ impl SessionCipher for NoCipher {
 }
 
 fn account_error(error: AuthError) -> RtcError {
-    match error.api() {
-        Some(api) => RtcError::request(api.status, String::new(), error.text()),
-        None => RtcError::plain(error.text()),
+    match &error {
+        AuthError::Api(api) => RtcError::request(api.status, String::new(), error.text()),
+        AuthError::Fetch(Some(cause)) => RtcError::plain(format!("The account service was not reached ({cause}).")),
+        _ => RtcError::plain(error.text()),
     }
 }
 

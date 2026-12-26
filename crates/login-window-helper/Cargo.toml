@@ -14,10 +14,12 @@ path = "src/main.rs"
 workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+codebot-account = { path = "../account" }
 codebot-host = { path = "../host" }
 codebot-login-window = { path = "../login-window" }
 codebot-preboot-host = { path = "../preboot-host" }
 codebot-team-webrtc-native = { path = "../team-webrtc-native" }
+codebot-tls = { path = "../tls" }
 block2 = "0.6"
 dispatch2 = "0.3"
 libc = "0.2"

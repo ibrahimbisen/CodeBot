@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use codebot_account::http::BundledRootsFirst;
 use codebot_preboot_host::{HostOptions, Link, PrebootHost, Provision};
 use codebot_team_webrtc_native::NativePageHost;
 use tokio::sync::watch;
@@ -29,6 +30,7 @@ pub fn main() -> ExitCode {
         .with_ansi(false)
         .with_writer(std::io::stderr)
         .try_init();
+    codebot_tls::use_bundled_roots_first();
     let code = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => {
             let code = runtime.block_on(run());
@@ -93,7 +95,7 @@ async fn run() -> i32 {
         app_version: version,
         screen: Arc::clone(&port) as Arc<dyn codebot_host::remote_screen::ScreenPort>,
         page: Arc::new(NativePageHost),
-        transport: None,
+        transport: Some(Arc::new(BundledRootsFirst::default())),
         report: Arc::new(move |now| *reported.lock().unwrap_or_else(PoisonError::into_inner) = Some(now)),
     })
     .await;

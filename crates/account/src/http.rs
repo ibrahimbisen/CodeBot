@@ -88,7 +88,11 @@ impl Default for HttpTransport {
 
 impl HttpTransport {
     pub fn new() -> Self {
-        let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
+        Self::trusting(ureq::tls::RootCerts::PlatformVerifier)
+    }
+
+    fn trusting(roots: ureq::tls::RootCerts) -> Self {
+        let tls = ureq::tls::TlsConfig::builder().root_certs(roots).build();
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .tls_config(tls)
@@ -106,6 +110,35 @@ impl Transport for HttpTransport {
         tokio::task::spawn_blocking(move || send_blocking(&agent, request))
             .await
             .unwrap_or(Err(FetchError::Network(None)))
+    }
+}
+
+pub struct BundledRootsFirst {
+    bundled: HttpTransport,
+    system: HttpTransport,
+}
+
+impl Default for BundledRootsFirst {
+    fn default() -> Self {
+        Self { bundled: HttpTransport::trusting(ureq::tls::RootCerts::WebPki), system: HttpTransport::new() }
+    }
+}
+
+#[async_trait]
+impl Transport for BundledRootsFirst {
+    async fn fetch(&self, request: Request) -> Result<Response, FetchError> {
+        let answer = self.bundled.fetch(request.clone()).await;
+        let Some(reason) = certificate_reason(&answer) else { return answer };
+        tracing::info!("The bundled roots do not accept the certificate of the account service ({reason}), so the system checks it.");
+        let checked = self.system.fetch(request).await;
+        if certificate_reason(&checked).is_some() { answer } else { checked }
+    }
+}
+
+fn certificate_reason(answer: &Result<Response, FetchError>) -> Option<&str> {
+    match answer {
+        Err(FetchError::Network(Some(reason))) if reason.starts_with("ERR_CERT_") => Some(reason),
+        _ => None,
     }
 }
 
@@ -181,6 +214,7 @@ fn chromium_net_error(error: &ureq::Error) -> Option<&'static str> {
         ureq::Error::BodyExceedsLimit(_) => "ERR_FILE_TOO_BIG",
         ureq::Error::Rustls(tls) => return certificate_error(tls),
         ureq::Error::Tls(_) => "ERR_SSL_PROTOCOL_ERROR",
+        ureq::Error::Io(io) if tls_error(io).is_some() => return tls_error(io).and_then(certificate_error),
         ureq::Error::Io(io) => match io.kind() {
             ErrorKind::ConnectionRefused => "ERR_CONNECTION_REFUSED",
             ErrorKind::ConnectionReset => "ERR_CONNECTION_RESET",
@@ -197,6 +231,10 @@ fn chromium_net_error(error: &ureq::Error) -> Option<&'static str> {
         },
         _ => return None,
     })
+}
+
+fn tls_error(error: &std::io::Error) -> Option<&rustls::Error> {
+    error.get_ref()?.downcast_ref()
 }
 
 /// A TLS failure: the certificate errors as Chromium names them (`ERR_CERT_*`), else a protocol error.

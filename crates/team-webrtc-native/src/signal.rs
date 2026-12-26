@@ -79,7 +79,10 @@ async fn run(url: String, mut commands: mpsc::UnboundedReceiver<SocketCommand>, 
             tracing::warn!(target: "team-webrtc-host", "The Signal connection did not open: {error}");
             return events(SocketEvent::Closed(ABNORMAL_CLOSE));
         }
-        Err(_) => return events(SocketEvent::Closed(ABNORMAL_CLOSE)),
+        Err(_) => {
+            tracing::warn!(target: "team-webrtc-host", "The Signal connection did not open in {} s", CONNECT_TIMEOUT.as_secs());
+            return events(SocketEvent::Closed(ABNORMAL_CLOSE));
+        }
     };
     events(SocketEvent::Open);
     loop {

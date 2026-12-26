@@ -994,6 +994,7 @@ dependencies = [
  "httpdate",
  "percent-encoding",
  "rand 0.9.5",
+ "rcgen",
  "regex",
  "ring",
  "rustls",
@@ -1531,10 +1532,12 @@ name = "codebot-login-window-helper"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "codebot-account",
  "codebot-host",
  "codebot-login-window",
  "codebot-preboot-host",
  "codebot-team-webrtc-native",
+ "codebot-tls",
  "dispatch2",
  "libc",
  "objc2",
