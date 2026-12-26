@@ -3,7 +3,9 @@
 
 mod support;
 
+use codebot_claude::agent::MemoryHoldLimits;
 use serde_json::{Value, json};
+use std::time::Duration;
 use support::World;
 
 fn hook(callback: &str) -> Value {
@@ -70,4 +72,52 @@ async fn a_checked_tool_of_another_server_is_allowed() {
     world.play(&thread, json!([ask("permission", tool)])).await;
     let allowed = world.answer("permission").await;
     assert_eq!(allowed["response"], json!({"behavior": "allow", "updatedInput": {"a": 1}, "toolUseID": "toolu_1"}));
+}
+
+fn tool_hook(tool: &str) -> Value {
+    json!({"subtype": "hook_callback", "callback_id": "codebot_external", "input": {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {}}})
+}
+
+fn quick_hold(world: &World, wait: Duration) {
+    world.client.set_memory_hold_limits(MemoryHoldLimits {
+        wait,
+        check_every: Duration::from_millis(50),
+        ..MemoryHoldLimits::default()
+    });
+}
+
+fn decision(answer: &Value) -> &Value {
+    &answer["response"]["hookSpecificOutput"]["permissionDecision"]
+}
+
+/// Low memory refuses a new command and a new subagent with the reason; reading a file goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn low_memory_holds_back_new_commands_and_subagents() {
+    let world = World::new();
+    quick_hold(&world, Duration::from_millis(300));
+    *world.host.free_memory.lock().unwrap() = Some(3);
+    let thread = world.start(json!({})).await;
+    let steps = json!([ask("command", tool_hook("Bash")), ask("subagent", tool_hook("Agent")), ask("read", tool_hook("Read"))]);
+    world.play(&thread, steps).await;
+    assert_eq!(world.answer("read").await["response"], json!({}));
+    for id in ["command", "subagent"] {
+        let answer = world.answer(id).await;
+        assert_eq!(decision(&answer), "deny", "{answer}");
+        let reason = answer["response"]["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap_or_default();
+        assert!(reason.contains("almost out of memory (3% free)"), "{reason}");
+    }
+}
+
+/// A command that waits starts when the memory is free again, with no permission of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_command_goes_on_when_memory_is_free_again() {
+    let world = World::new();
+    quick_hold(&world, Duration::from_secs(10));
+    *world.host.free_memory.lock().unwrap() = Some(3);
+    let thread = world.start(json!({})).await;
+    world.play(&thread, json!([ask("command", tool_hook("Bash"))])).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(world.log().iter().all(|entry| entry["to"] != json!("command")), "held");
+    *world.host.free_memory.lock().unwrap() = Some(40);
+    assert_eq!(world.answer("command").await["response"], json!({}));
 }

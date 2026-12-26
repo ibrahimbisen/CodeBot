@@ -64,6 +64,9 @@ impl ClaudeHost for Host {
     fn private_file_directory(&self) -> PathBuf {
         self.private_files.clone()
     }
+    async fn free_memory_percent(&self) -> Option<u64> {
+        codebot_claude::agent::system_free_memory_percent().await
+    }
     fn external_tool_refusal(&self, thread_id: &str, turn_id: &str) -> Option<String> {
         self.gate.as_ref()?.refusal(thread_id, turn_id)
     }

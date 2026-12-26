@@ -1,0 +1,10 @@
+### Changed
+
+- While the computer is almost out of memory (less than 8% free), a new command or subagent of a Claude agent waits up to
+  30 seconds and is then refused with the reason. Commands that run are not stopped. After 10 minutes of low memory,
+  commands start again.
+
+### Fixed
+
+- A slow check of a tool of another server no longer holds back the other commands of a Claude chat and of its subagents.
+- The log now says why a Claude process ends and how much background work ends with it.

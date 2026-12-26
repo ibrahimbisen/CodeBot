@@ -18,6 +18,8 @@ pub struct Host {
     pub environment: Mutex<Vec<(String, String)>>,
     pub servers: Mutex<Vec<(String, Value)>>,
     pub api_key: Mutex<Option<String>>,
+    /// The free memory that the client sees, in percent. `None`: not known.
+    pub free_memory: Mutex<Option<u64>>,
     /// While set, the check of a tool of another server waits for this channel and gives what it sends.
     pub gate: Mutex<Option<std::sync::mpsc::Receiver<Option<String>>>>,
 }
@@ -35,6 +37,9 @@ impl ClaudeHost for Host {
     }
     fn os_home(&self) -> PathBuf {
         self.home.clone()
+    }
+    async fn free_memory_percent(&self) -> Option<u64> {
+        *self.free_memory.lock().unwrap()
     }
     fn external_tool_refusal(&self, _thread_id: &str, _turn_id: &str) -> Option<String> {
         let gate = self.gate.lock().unwrap().take()?;

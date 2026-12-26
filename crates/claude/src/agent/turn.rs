@@ -1620,6 +1620,22 @@ fn answer_external_permission(
     });
 }
 
+fn answer_memory_hook(inner: Arc<Inner>, thread_id: String, turn_id: Option<String>, query: Arc<super::query::Query>, request_id: String) {
+    tokio::spawn(async move {
+        // The turn is not silent while its command waits for memory.
+        let wait = HostWait::new(&inner, &thread_id, turn_id.as_deref(), false);
+        let refusal = super::memory_hold::hold(&inner).await;
+        drop(wait);
+        let answer = match refusal {
+            Some(text) => json!({
+                "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text }
+            }),
+            None => json!({}),
+        };
+        query.respond(&request_id, Ok(answer));
+    });
+}
+
 fn record_hook_time(asked: std::time::Instant) {
     super::LONGEST_HOOK_MS.fetch_max(asked.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
 }
@@ -1730,8 +1746,14 @@ fn handle_control(inner: &Arc<Inner>, thread_id: &str, serial: u64, call: Contro
                     Ok(answer)
                 }
                 (super::lock_gate::EXTERNAL_HOOK, _) => {
-                    if is_external_tool(s(&input, "tool_name").unwrap_or("")) {
+                    let tool = s(&input, "tool_name").unwrap_or("");
+                    if is_external_tool(tool) {
                         answer_external_hook(inner.clone(), thread_id.to_string(), turn_id.unwrap_or_default(), query.clone(), call.request_id);
+                        return;
+                    }
+                    // This hook runs for every tool, also of subagents.
+                    if super::memory_hold::starts_work(tool) {
+                        answer_memory_hook(inner.clone(), thread_id.to_string(), turn_id, query.clone(), call.request_id);
                         return;
                     }
                     Ok(json!({}))
