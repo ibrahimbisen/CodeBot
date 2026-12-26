@@ -1,4 +1,5 @@
-//! The watcher: waits, and restarts the app that is gone without a clean quit or that gives no heartbeat.
+//! The watcher: waits, and restarts the app that is gone without a clean quit or that gives no heartbeat. Only the
+//! missing heartbeat counts: whether the system shows the process as stopped or active does not matter.
 //!
 //! The time it counts is awake time: each look adds at most twice the time between two looks, and sleep (a jump of the
 //! wall clock against the awake clock, or one very long step) starts the silence again.
@@ -111,10 +112,14 @@ fn marker_runs(data: &Path) -> Option<bool> {
     Some(marker.state == "running" && !marker.os_shutdown)
 }
 
-/// The process that holds the app lock of the data folder (the first line of the file).
-fn lock_holder(data: &Path) -> Option<u32> {
-    let text = std::fs::read_to_string(data.join("migration").join("app.lock")).ok()?;
-    text.lines().next()?.trim().parse().ok()
+/// The process that the app lock of the data folder names (the first line of the file), and when it wrote that (Unix
+/// time, s). A process that started later has only the number of that one.
+fn lock_holder(data: &Path) -> Option<(u32, u64)> {
+    let path = data.join("migration").join("app.lock");
+    let written = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok()?;
+    let written = written.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let pid = std::fs::read_to_string(&path).ok()?.lines().next()?.trim().parse().ok()?;
+    Some((pid, written))
 }
 
 struct Watch<'a, W> {
@@ -129,8 +134,15 @@ struct Watch<'a, W> {
     gone: Duration,
     /// The heartbeat of this process moved at least once, or this watcher started the app.
     counts: bool,
-    /// The processes that came from the app, by number: when each started.
-    children: HashMap<u32, u64>,
+    /// The processes that came from the app, by number.
+    children: HashMap<u32, Child>,
+}
+
+#[derive(Clone, Copy)]
+struct Child {
+    started: u64,
+    /// The process number of the app run that it came from.
+    app: u32,
 }
 
 impl<W: World> Watch<'_, W> {
@@ -155,17 +167,33 @@ impl<W: World> Watch<'_, W> {
         let own = self.world.own_pid();
         let alive = self.app.is_some_and(|(pid, started)| processes.iter().any(|p| p.pid == pid && p.started == started));
         // Those that ended, or whose number another process has now, go.
-        self.children.retain(|pid, started| processes.iter().any(|p| p.pid == *pid && p.started == *started));
-        let mut parents: Vec<u32> = self.children.keys().copied().collect();
-        parents.extend(self.app.filter(|_| alive).map(|(pid, _)| pid));
-        while let Some(parent) = parents.pop() {
-            for child in processes.iter().filter(|p| p.parent == parent && p.pid != own && parent > 1) {
-                if Some((child.pid, child.started)) != self.app && self.children.insert(child.pid, child.started).is_none() {
-                    parents.push(child.pid);
+        self.children.retain(|pid, child| processes.iter().any(|p| p.pid == *pid && p.started == child.started));
+        let mut parents: Vec<(u32, u32)> = self.children.iter().map(|(pid, child)| (*pid, child.app)).collect();
+        parents.extend(self.app.filter(|_| alive).map(|(pid, _)| (pid, pid)));
+        while let Some((parent, app)) = parents.pop() {
+            for process in processes.iter().filter(|p| p.parent == parent && p.pid != own && parent > 1) {
+                if Some((process.pid, process.started)) != self.app && !self.children.contains_key(&process.pid) {
+                    self.children.insert(process.pid, Child { started: process.started, app });
+                    parents.push((process.pid, app));
                 }
             }
         }
         alive
+    }
+
+    /// Ends what came from the app and passes `pick` by the app run.
+    fn end_children(&mut self, pick: impl Fn(u32) -> bool) {
+        self.end_all(|watch| {
+            watch.children.iter().filter(|(_, child)| pick(child.app)).map(|(pid, child)| (*pid, child.started)).collect()
+        });
+        self.children.retain(|_, child| !pick(child.app));
+    }
+
+    /// The process of a new start of the app, which the person made: it holds the app lock of the folder.
+    fn other_start(&mut self) -> Option<Process> {
+        let (holder, written) = lock_holder(&self.data)?;
+        let old = self.app.map(|(pid, _)| pid);
+        self.world.processes().into_iter().find(|p| p.pid == holder && Some(p.pid) != old && p.started <= written)
     }
 
     /// Ends the processes: first the soft way (a stopped one goes on, so that it can act on it), then the hard way.
@@ -219,7 +247,9 @@ impl<W: World> Watch<'_, W> {
         self.look();
         self.end_all(|watch| watch.app.into_iter().collect());
         self.look();
-        self.end_all(|watch| watch.children.iter().map(|(pid, started)| (*pid, *started)).collect());
+        self.end_children(|_| true);
+        // The person can have started the app meanwhile: no second copy.
+        let started = self.other_start();
         history.restarts.push(now);
         history.gave_up = false;
         save_history(&self.data, &history);
@@ -228,7 +258,10 @@ impl<W: World> Watch<'_, W> {
         self.silent = Duration::ZERO;
         self.gone = Duration::ZERO;
         self.counts = true;
-        self.world.launch();
+        match started {
+            Some(found) => self.app = Some((found.pid, found.started)),
+            None => self.world.launch(),
+        }
         None
     }
 
@@ -248,17 +281,29 @@ impl<W: World> Watch<'_, W> {
             if !self.data.is_dir() || !crate::enabled(&self.data) {
                 return End::Disabled;
             }
-            if let Some(heartbeat) = heartbeat(&self.data) {
+            let heartbeat = heartbeat(&self.data);
+            if let Some(heartbeat) = heartbeat {
                 // An old file must not take the watcher back to a process that it ended.
                 if self.app.is_some() || self.world.processes().iter().any(|p| p.pid == heartbeat.pid && p.started == heartbeat.process_started) {
                     self.follow(heartbeat);
                 }
             }
             let mut alive = self.look();
+            // A new run after one that ended without a quit, for example after a force quit: what still runs from the
+            // old one must not work beside it. After a quit it stays, as the quit left it.
+            if let (Some((pid, _)), Some(heartbeat)) = (self.app, heartbeat)
+                && heartbeat.pid == pid
+                && self.children.values().any(|child| child.app != pid)
+            {
+                if heartbeat.after_unclean {
+                    self.end_children(|app| app != pid);
+                } else {
+                    self.children.retain(|_, child| child.app == pid);
+                }
+            }
             if !alive {
                 // A new start of the app that has not registered yet.
-                let holder = lock_holder(&self.data);
-                if let Some(found) = self.world.processes().into_iter().find(|p| Some(p.pid) == holder) {
+                if let Some(found) = self.other_start() {
                     self.app = Some((found.pid, found.started));
                     self.beat = u64::MAX;
                     self.gone = Duration::ZERO;
@@ -270,6 +315,8 @@ impl<W: World> Watch<'_, W> {
                 if runs != Some(true) {
                     return End::CleanQuit;
                 }
+                // What the app left behind holds memory and works on: it ends now, not only before the start.
+                self.end_children(|_| true);
                 self.gone += step;
                 let wait = if self.app.is_some() { self.config.crash_wait } else { self.config.start_wait };
                 if self.gone >= wait

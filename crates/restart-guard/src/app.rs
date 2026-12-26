@@ -15,6 +15,9 @@ pub struct Heartbeat {
     pub process_started: u64,
     pub beat: u64,
     pub at: u64,
+    /// This run of the app started after one that ended without a quit.
+    #[serde(default)]
+    pub after_unclean: bool,
 }
 
 pub fn heartbeat(data: &Path) -> Option<Heartbeat> {
@@ -41,10 +44,10 @@ fn process_started(pid: u32) -> u64 {
 }
 
 /// The start of the desktop app (only where the feature is on): registers this process for the data folder and starts
-/// its watcher.
-pub fn activate(data: &Path, program: &Path) {
+/// its watcher. `after_unclean`: the run before this one ended without a quit.
+pub fn activate(data: &Path, program: &Path, after_unclean: bool) {
     let pid = std::process::id();
-    let heartbeat = Heartbeat { pid, process_started: process_started(pid), beat: 0, at: now_ms() };
+    let heartbeat = Heartbeat { pid, process_started: process_started(pid), beat: 0, at: now_ms(), after_unclean };
     let app = App { data: data.to_path_buf(), program: program.to_path_buf(), heartbeat };
     let _ = save_heartbeat(data, &app.heartbeat);
     ensure_watcher(&app);

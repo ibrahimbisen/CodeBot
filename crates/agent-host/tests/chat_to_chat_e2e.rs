@@ -2745,3 +2745,28 @@ async fn a_stopped_a_waiting_and_an_old_piece_of_work_are_not_started_again() {
         assert_eq!(told, case == "old", "{case}: {chat}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_blocked_thread_of_the_agents_gives_no_sign_of_life() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let data = folder.path().join("userData");
+    let (host, _factory, mut client) = start_app(folder.path());
+    idle_main(&mut client).await;
+    codebot_restart_guard::app::activate(&data, Path::new("/usr/bin/true"), false);
+    let beat = || codebot_restart_guard::app::heartbeat(&data).expect("a heartbeat").beat;
+    restart_tick(&host, codebot_restart_guard::now_ms()).await;
+    let before = beat();
+    assert!(before > 0);
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let blocker = host.clone();
+    let blocked = tokio::task::spawn_blocking(move || {
+        blocker.run_blocking(move |_| {
+            let _ = held.recv_timeout(Duration::from_secs(20));
+        })
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let tick = tokio::time::timeout(Duration::from_millis(500), restart_tick(&host, codebot_restart_guard::now_ms())).await;
+    assert!(tick.is_err() && beat() == before, "the tick waits for the thread of the agents");
+    release.send(()).expect("released");
+    blocked.await.expect("joined").expect("the host runs");
+}

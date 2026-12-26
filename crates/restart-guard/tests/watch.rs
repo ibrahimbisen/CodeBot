@@ -31,6 +31,7 @@ struct Fake {
     /// A launched app registers and works; else it dies before it shows itself.
     launch_works: bool,
     next_pid: u32,
+    after_unclean: bool,
 }
 
 fn process(pid: u32, parent: u32) -> Process {
@@ -52,13 +53,14 @@ impl Fake {
             events: Vec::new(),
             launch_works: true,
             next_pid: 1000,
+            after_unclean: false,
         };
         fake.heartbeat(APP);
         fake
     }
 
     fn heartbeat(&mut self, pid: u32) {
-        let beat = Heartbeat { pid, process_started: u64::from(pid), beat: self.beat, at: self.wall };
+        let beat = Heartbeat { pid, process_started: u64::from(pid), beat: self.beat, at: self.wall, after_unclean: self.after_unclean };
         save_heartbeat(&self.data, &beat).unwrap();
     }
 
@@ -148,6 +150,7 @@ impl World for Fake {
             self.state = State::Works;
             marker(&self.data, "running", false);
             self.beat = 0;
+            self.after_unclean = true;
             self.heartbeat(pid);
         }
     }
@@ -231,6 +234,35 @@ fn a_crashed_app_starts_again_after_a_minute_and_its_orphans_end() {
     assert!((250..300).contains(&at), "{at} {:?}", fake.signals);
     assert!(!fake.running(200) && !fake.running(201));
     assert_eq!(restart_record(data.path()).unwrap().reason, Reason::Crashed);
+}
+
+/// The person force quits the frozen app and starts it again. The app lock names the new process.
+fn start_by_the_person(fake: &mut Fake, pid: u32) {
+    fake.end(APP);
+    fake.processes.push(process(pid, 1));
+    std::fs::create_dir_all(fake.data.join("migration")).unwrap();
+    std::fs::write(fake.data.join("migration/app.lock"), format!("{pid}\n")).unwrap();
+    fake.launches.push(Duration::ZERO);
+    fake.next_pid = pid;
+    fake.state = State::Works;
+    fake.after_unclean = true;
+    fake.beat = 0;
+    fake.heartbeat(pid);
+}
+
+#[test]
+fn a_force_quit_and_a_start_by_the_person_get_no_second_copy_and_the_old_children_end() {
+    for wait in [0, 30] {
+        let data = tempfile::tempdir().unwrap();
+        let mut fake = Fake::new(data.path());
+        fake.processes.extend([process(200, APP), process(300, 1)]);
+        fake.at(100, |fake| fake.state = State::Frozen);
+        fake.at(600, |fake| fake.end(APP));
+        fake.at(600 + wait, |fake| start_by_the_person(fake, 500));
+        assert_eq!(run(&mut fake, 4000), End::CleanQuit);
+        assert_eq!(fake.launches.len(), 1, "only the start of the person: {wait}");
+        assert!(!fake.running(200) && fake.running(300), "{wait}");
+    }
 }
 
 #[test]
