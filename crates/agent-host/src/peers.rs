@@ -438,6 +438,7 @@ async fn report_failure(host: &Arc<AgentHost>, delivery: &PeerDelivery, failure:
         reply_to_message_id: Some(str_of(message, "id").to_string()),
         expects_reply: Some(false),
         audience_ids: Some(Vec::new()),
+        peers: peer.map(|peer| json!([peer])),
         task_id: task,
         idempotency_key: Some(format!("peer-failed:{}", delivery.delivery_id)),
         ..EnqueueInput::default()

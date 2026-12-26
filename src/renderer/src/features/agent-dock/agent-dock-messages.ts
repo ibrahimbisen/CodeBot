@@ -1,8 +1,13 @@
 import type { AgentProviderRef } from "@codebot/contracts/agent-providers";
 import { INPUT_LIMITS } from "@codebot/contracts/input-limits";
-import { type AgentDockMessage, isAttachmentSummary } from "@codebot/contracts/ipc";
+import { AGENT_DOCK_LIMITS, type AgentDockMessage, isAttachmentSummary } from "@codebot/contracts/ipc";
 import type { AgentMessage } from "@codebot/ui/data";
-import { isDockDivider, isDockMessage, isDockVisualReply } from "@codebot/ui/features/agent-dock/AgentDockChat";
+import {
+  isDockDivider,
+  isDockMessage,
+  isDockPeerMessage,
+  isDockVisualReply,
+} from "@codebot/ui/features/agent-dock/AgentDockChat";
 import { narrationRows, placeTurnRowsByTime } from "../conversation/narration-rows";
 
 export function dockMessage(message: AgentMessage): AgentDockMessage {
@@ -27,6 +32,27 @@ export function dockMessage(message: AgentMessage): AgentDockMessage {
     body: message.body.slice(0, INPUT_LIMITS.messageText),
     attachments,
     ...(isDockVisualReply({ ...message, attachments }) ? { visual: true } : {}),
+    ...dockExchange(message),
+  };
+}
+
+function dockExchange(message: AgentMessage): Pick<AgentDockMessage, "exchange"> {
+  const marker = message.actionMarker;
+  if (marker?.kind !== "agent-message" || !isDockPeerMessage(message)) return {};
+  return {
+    exchange: {
+      direction: marker.direction,
+      sourceAgentId: marker.sourceAgentId.slice(0, INPUT_LIMITS.identifier),
+      targetDeliveries: marker.targetDeliveries
+        .slice(0, AGENT_DOCK_LIMITS.peers)
+        .map(({ agentId, status }) => ({ agentId: agentId.slice(0, INPUT_LIMITS.identifier), status })),
+      peers: (marker.peers ?? []).slice(0, AGENT_DOCK_LIMITS.peers).map((peer) => ({
+        id: peer.id.slice(0, INPUT_LIMITS.identifier),
+        name: peer.name.slice(0, INPUT_LIMITS.agentName),
+        server: peer.server.slice(0, INPUT_LIMITS.agentName),
+      })),
+      timestamp: marker.timestamp,
+    },
   };
 }
 

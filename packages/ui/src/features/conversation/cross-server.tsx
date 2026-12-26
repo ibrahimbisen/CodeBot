@@ -1,277 +1,203 @@
 import { serverPlushHex } from "@codebot/brand/bloub-avatar";
 import type { ServerAppearance } from "@codebot/contracts/team-protocol/host-appearance-v1";
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, Button, ChevronDown } from "@codebot/ui";
+import { ArrowDownLeft, ArrowUpRight, Button, ChevronDown, CirclePause, Clock3, TriangleAlert } from "@codebot/ui";
 import type { JSX } from "@solidjs/web";
 import { Dynamic } from "@solidjs/web";
-import { createContext, createEffect, createSignal, Show, useContext } from "solid-js";
-import type { AgentMessageMarkerModel, AgentProfile } from "../../data";
+import { createContext, createSignal, createUniqueId, Show, useContext } from "solid-js";
+import type { AgentMessageMarkerModel } from "../../data";
 import { useText } from "../../text";
-import { AgentAvatar } from "../agents/AgentAvatar";
 import { ServerLogo } from "../servers/ServerLogo";
 import { formatChatTimestamp } from "./chat-timestamp";
 
-/**
- * Design preview of the messages between agents on different servers. Without a provider nothing changes:
- * only the preview story sets one.
- */
-export type CrossServerLook = "line" | "bubble" | "route";
-
+/** What the app knows now about a server that an agent of a message runs on. */
 export interface CrossServerServer {
-  name: string;
+  name: string | null;
   logoUrl: string | null;
   appearance?: ServerAppearance | null | undefined;
-  online: boolean;
+  state: "online" | "offline" | "removed";
 }
 
-export interface CrossServerSettings {
-  look: CrossServerLook;
-  /** `undefined` for a server that was removed. */
-  server: (serverId: string) => CrossServerServer | undefined;
+/** `undefined`: the app knows nothing about this server. */
+export type CrossServerDirectory = (serverId: string) => CrossServerServer | undefined;
+
+const CrossServerContext = createContext<CrossServerDirectory>(() => undefined);
+
+export function CrossServerProvider(props: { directory: CrossServerDirectory; children: JSX.Element }) {
+  return <CrossServerContext value={(serverId) => props.directory(serverId)}>{props.children}</CrossServerContext>;
 }
 
-const CrossServerContext = createContext<CrossServerSettings | null>(null);
-
-export function CrossServerPreview(props: { settings: CrossServerSettings | null; children: JSX.Element }) {
-  return <CrossServerContext value={props.settings}>{props.children}</CrossServerContext>;
+/**
+ * The directory of a list of servers. `mayBeRemoved` is for chats of this computer: their other servers are all in
+ * the list, so a missing one was removed. A chat of another computer can name a server that this list never had.
+ */
+export function crossServerDirectory(
+  servers: readonly (CrossServerServer & { id: string })[],
+  mayBeRemoved: boolean,
+): CrossServerDirectory {
+  return (serverId) =>
+    servers.find((server) => server.id === serverId) ??
+    (mayBeRemoved ? { name: null, logoUrl: null, state: "removed" } : undefined);
 }
 
-export function useCrossServer(): CrossServerSettings | null {
-  return useContext(CrossServerContext);
-}
-
+/** A message marker with an agent on another server than the agent of the chat: only its id has an `@`. */
 export function isCrossServerMarker(marker: AgentMessageMarkerModel): boolean {
   return marker.direction === "incoming"
     ? marker.sourceAgentId.includes("@")
     : marker.targetDeliveries.some((delivery) => delivery.agentId.includes("@"));
 }
 
+/** What a sent message still has to say about its way to the other server. */
+export function crossServerDelivery(marker: AgentMessageMarkerModel): "waiting" | "failed" | "stopped" | undefined {
+  if (marker.direction !== "outgoing") return undefined;
+  const statuses = marker.targetDeliveries
+    .filter((delivery) => delivery.agentId.includes("@"))
+    .map((delivery) => delivery.status);
+  if (statuses.some((status) => status === "failed" || status === "interrupted")) return "failed";
+  if (statuses.includes("cancelled")) return "stopped";
+  return statuses.includes("queued") ? "waiting" : undefined;
+}
+
+const DELIVERY = {
+  waiting: { icon: Clock3, text: "chat.crossServer.waiting" },
+  failed: { icon: TriangleAlert, text: "chat.crossServer.notDelivered" },
+  stopped: { icon: CirclePause, text: "chat.crossServer.stopped" },
+} as const;
+
 interface CrossServerMessageProps {
   marker: AgentMessageMarkerModel;
-  agents: AgentProfile[];
-  onSelectAgent: (agentId: string) => void;
+  agents: readonly { id: string; name: string }[];
+  announce?: boolean | undefined;
+  /** With `onToggle`, `marker.expanded` says if the text is open, and a marker without it has no text. */
   onToggle?: ((messageId: string) => void) | undefined;
-  text?: ((messageId: string, bare?: boolean) => JSX.Element) | undefined;
+  /** The text of the message inside `frame`, and after it what else today's opened message shows. */
+  text?: ((messageId: string, frame: (body: JSX.Element) => JSX.Element) => JSX.Element) | undefined;
 }
 
 export function CrossServerMessage(props: CrossServerMessageProps) {
-  const settings = useCrossServer();
+  const directory = useContext(CrossServerContext);
   const { t, format } = useText();
   const incoming = () => props.marker.direction === "incoming";
-  const remoteIds = () =>
-    (incoming() ? [props.marker.sourceAgentId] : props.marker.targetDeliveries.map((d) => d.agentId)).filter((id) =>
-      id.includes("@"),
-    );
-  const remoteId = () => remoteIds()[0] ?? "";
+  const agentIds = () =>
+    incoming() ? [props.marker.sourceAgentId] : props.marker.targetDeliveries.map((delivery) => delivery.agentId);
+  const remoteId = () => agentIds().find((id) => id.includes("@")) ?? "";
   const serverId = () => remoteId().slice(remoteId().indexOf("@") + 1);
-  const peer = () => props.marker.peers?.find((candidate) => candidate.id === remoteId());
-  const server = () => settings?.server(serverId());
-  const serverName = () => server()?.name ?? peer()?.server ?? serverId();
-  const remoteName = () => {
-    const name = peer()?.name ?? t("chat.marker.unavailableAgent");
-    const more = remoteIds().length - 1;
-    return more > 0 ? `${name} +${more}` : name;
-  };
-  const localAgent = () => {
-    const id = incoming() ? props.marker.targetDeliveries[0]?.agentId : props.marker.sourceAgentId;
-    return props.agents.find((agent) => agent.id === id);
-  };
-  const remoteAgent = () => props.agents.find((agent) => agent.id === remoteId());
+  const peer = (id: string) => props.marker.peers?.find((candidate) => candidate.id === id);
+  const server = () => directory(serverId());
+  const serverName = () => server()?.name || peer(remoteId())?.server || t("chat.crossServer.anotherServer");
+  const agentName = (id: string) =>
+    (id.includes("@") ? peer(id)?.name : props.agents.find((agent) => agent.id === id)?.name) ||
+    t("chat.marker.unavailableAgent");
+  const remoteName = () => agentName(remoteId());
+  const more = () => agentIds().length - 1;
   const state = () => {
-    const current = server();
-    if (!current) return t("chat.crossServer.removed");
-    return current.online ? undefined : t("chat.crossServer.offline");
+    const current = server()?.state;
+    if (current === "removed") return t("chat.crossServer.removed");
+    return current === "offline" ? t("chat.crossServer.offline") : undefined;
   };
-  const color = () =>
-    server() ? serverPlushHex(serverId(), server()?.appearance?.color) : "var(--codebot-text-muted)";
-  const time = () => formatChatTimestamp(new Date(props.marker.timestamp), format);
-  const style = () => `--cross-server-color: ${color()}`;
-  const label = () =>
-    `${t(incoming() ? "chat.crossServer.from" : "chat.crossServer.to")} ${t("chat.peer.agentOnServer", {
-      agent: remoteName(),
-      server: serverName(),
-    })}`;
+  const delivery = () => {
+    const current = crossServerDelivery(props.marker);
+    return current && { kind: current, ...DELIVERY[current] };
+  };
+  const known = () => {
+    const current = server();
+    return current && current.state !== "removed" ? current : undefined;
+  };
+  const color = () => (known() ? serverPlushHex(serverId(), known()?.appearance?.color) : "var(--codebot-text-muted)");
+  const direction = () => t(incoming() ? "chat.crossServer.from" : "chat.crossServer.to");
+  const label = () => {
+    const names =
+      more() > 0
+        ? agentIds()
+            .map((id) => agentName(id))
+            .join(", ")
+        : remoteName();
+    const parts = [`${direction()} ${t("chat.peer.agentOnServer", { agent: names, server: serverName() })}`, state()];
+    const sent = delivery();
+    if (sent) parts.push(t(sent.text));
+    return parts.filter(Boolean).join(", ");
+  };
 
-  const direction = () => (
-    <span class="cross-server-direction">
-      <Dynamic component={incoming() ? ArrowDownLeft : ArrowUpRight} aria-hidden="true" />
-      {t(incoming() ? "chat.crossServer.from" : "chat.crossServer.to")}
-    </span>
-  );
-  const logo = () => (
-    <span class="cross-server-logo" data-removed={server() ? undefined : ""}>
-      <ServerLogo serverId={serverId()} url={server()?.logoUrl ?? null} appearance={server()?.appearance} />
-    </span>
-  );
-  // Offline and removed stay whole: only the name of the server is cut.
-  const serverLabel = () => (
-    <>
-      <span class="cross-server-server">{serverName()}</span>
-      <Show when={state()}>{(text) => <span class="cross-server-state">({text()})</span>}</Show>
-    </>
-  );
-  const who = () => (
-    <span class="cross-server-who" title={label()}>
-      {logo()}
-      <span class="cross-server-name">{remoteName()}</span>
-      <span aria-hidden="true">·</span>
-      {serverLabel()}
-    </span>
-  );
-  const stamp = () => (
-    <time class="cross-server-time" datetime={props.marker.timestamp}>
-      {time()}
-    </time>
-  );
-  const body = () => <div class="cross-server-body">{props.text?.(props.marker.messageId, true)}</div>;
-  // The cards show the text without a press, so a long one is cut to a few lines.
-  const foldedBody = () => <FoldedBody>{body()}</FoldedBody>;
-
-  // The one-line look keeps the folded line of today: a press opens the text.
   const [openHere, setOpenHere] = createSignal(false);
-  const open = () => props.marker.expanded === true || openHere();
+  const openable = () => props.text !== undefined && (!props.onToggle || props.marker.expanded !== undefined);
+  const open = () => openable() && (props.onToggle ? props.marker.expanded === true : openHere());
   const toggle = () => {
-    if (props.onToggle && props.marker.expanded !== undefined) props.onToggle(props.marker.messageId);
+    if (props.onToggle) props.onToggle(props.marker.messageId);
     else setOpenHere(!openHere());
   };
+  const textId = createUniqueId();
 
-  const line = () => (
+  const face = () => (
     <>
-      <Button
-        variant="ghost"
-        type="button"
-        class="cross-server-pill"
-        aria-expanded={open() ? "true" : "false"}
-        onClick={toggle}
-      >
+      <span class="cross-server-direction">
+        <Dynamic component={incoming() ? ArrowDownLeft : ArrowUpRight} aria-hidden="true" />
         {direction()}
-        {who()}
-        {stamp()}
-        <ChevronDown class="cross-server-chevron" aria-hidden="true" />
-      </Button>
-      <Show when={open()}>
-        <div class="cross-server-card">{body()}</div>
+      </span>
+      <span class="cross-server-who">
+        <span class="cross-server-logo" data-removed={known() ? undefined : ""}>
+          <ServerLogo serverId={serverId()} url={known()?.logoUrl ?? null} appearance={known()?.appearance} />
+        </span>
+        <span class="cross-server-name">{remoteName()}</span>
+        <Show when={more() > 0}>
+          <span class="cross-server-state">+{more()}</span>
+        </Show>
+        <span aria-hidden="true">·</span>
+        <span class="cross-server-server">{serverName()}</span>
+        {/* Offline and removed stay whole: only the names are cut. */}
+        <Show when={state()}>{(text) => <span class="cross-server-state">({text()})</span>}</Show>
+      </span>
+      <Show when={delivery()}>
+        {(sent) => (
+          <span class="cross-server-delivery" data-delivery={sent().kind}>
+            <Dynamic component={sent().icon} aria-hidden="true" />
+            {t(sent().text)}
+          </span>
+        )}
       </Show>
+      <time class="cross-server-time" datetime={props.marker.timestamp}>
+        {formatChatTimestamp(new Date(props.marker.timestamp), format)}
+      </time>
     </>
   );
-  const bubble = () => (
-    <div class="cross-server-card">
-      <div class="cross-server-head">
-        {direction()}
-        {who()}
-        {stamp()}
-      </div>
-      {foldedBody()}
-    </div>
-  );
-  const end = (agent: AgentProfile | undefined, id: string, name: string, place: JSX.Element) => (
-    <Button
-      variant="ghost"
-      type="button"
-      class="cross-server-end"
-      disabled={!agent}
-      onClick={() => props.onSelectAgent(id)}
-    >
-      <AgentAvatar agent={agent} seed={id} />
-      <span class="cross-server-end-text">
-        <span class="cross-server-name">{name}</span>
-        {place}
-      </span>
-    </Button>
-  );
-  const route = () => {
-    const remote = () =>
-      end(
-        remoteAgent(),
-        remoteId(),
-        remoteName(),
-        <span class="cross-server-place">
-          {logo()}
-          {serverLabel()}
-        </span>,
-      );
-    const local = () =>
-      end(
-        localAgent(),
-        localAgent()?.id ?? "",
-        localAgent()?.name ?? t("chat.message.agentFallback"),
-        <span class="cross-server-place">{t("chat.crossServer.thisComputer")}</span>,
-      );
-    return (
-      <div class="cross-server-card">
-        <div class="cross-server-head">
-          <Show
-            when={incoming()}
-            fallback={
-              <>
-                {local()}
-                <ArrowRight class="cross-server-arrow" aria-hidden="true" />
-                {remote()}
-              </>
-            }
-          >
-            {remote()}
-            <ArrowRight class="cross-server-arrow" aria-hidden="true" />
-            {local()}
-          </Show>
-          <span class="cross-server-kind">
-            {t(incoming() ? "chat.crossServer.received" : "chat.crossServer.sent")}
-            {stamp()}
-          </span>
-        </div>
-        {foldedBody()}
-      </div>
-    );
-  };
 
   return (
-    <section
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset is for the controls of a form.
+    <div
       class="cross-server"
+      role="group"
+      aria-live={props.announce ? "polite" : "off"}
       aria-label={label()}
-      data-look={settings?.look}
       data-direction={props.marker.direction}
-      style={style()}
+      style={`--cross-server-color: ${color()}`}
     >
-      {settings?.look === "line" ? line() : settings?.look === "bubble" ? bubble() : route()}
-    </section>
-  );
-}
-
-function FoldedBody(props: { children: JSX.Element }) {
-  const { t } = useText();
-  const [box, setBox] = createSignal<HTMLDivElement>();
-  const [open, setOpen] = createSignal(false);
-  const [cut, setCut] = createSignal(false);
-  createEffect(box, (element) => {
-    const content = element?.firstElementChild;
-    if (!element || !content) return;
-    const observer = new ResizeObserver(() => {
-      if (!element.hasAttribute("data-open")) setCut(element.scrollHeight > element.clientHeight + 2);
-    });
-    observer.observe(element);
-    observer.observe(content);
-    return () => observer.disconnect();
-  });
-  return (
-    <>
-      <div
-        ref={setBox}
-        class="cross-server-fold"
-        data-open={open() ? "" : undefined}
-        data-cut={cut() && !open() ? "" : undefined}
+      <Show
+        when={openable()}
+        fallback={
+          <span class="cross-server-pill" title={label()}>
+            {face()}
+          </span>
+        }
       >
-        {props.children}
-      </div>
-      <Show when={cut()}>
         <Button
           variant="ghost"
           type="button"
-          class="cross-server-more"
+          class="cross-server-pill"
+          title={label()}
           aria-expanded={open() ? "true" : "false"}
-          onClick={() => setOpen(!open())}
+          aria-controls={open() ? textId : undefined}
+          data-cuelume-tap={open() ? "close" : "open"}
+          onClick={toggle}
         >
-          {t(open() ? "chat.message.showLess" : "chat.message.showFull")}
+          {face()}
+          <ChevronDown class="cross-server-chevron" aria-hidden="true" />
         </Button>
       </Show>
-    </>
+      <Show when={open()}>
+        <div class="cross-server-text" id={textId}>
+          {props.text?.(props.marker.messageId, (body) => (
+            <div class="cross-server-card">{body}</div>
+          ))}
+        </div>
+      </Show>
+    </div>
   );
 }

@@ -26,7 +26,7 @@ import {
   Plus,
   X,
 } from "@codebot/ui";
-import { createMemo, For, onCleanup, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { createScrollFades } from "../../components/createScrollFades";
 import { QuestionPromptBubble } from "../../components/QuestionPromptBubble";
 import { TypingDots } from "../../components/TypingDots";
@@ -41,6 +41,7 @@ import { ComposerEditor, type ComposerPasteResult, type ComposerSelection } from
 import { ApprovalCard, BrowserTakeoverCard } from "../conversation/ConversationPrompts";
 import { createClearScreen } from "../conversation/createClearScreen";
 import { createComposerRowsResize } from "../conversation/createComposerRowsResize";
+import { CrossServerMessage, isCrossServerMarker } from "../conversation/cross-server";
 import { MarkdownMessageText } from "../conversation/MarkdownMessageText";
 import { DRAFT_THREAD_ID } from "../conversation/threads/thread-types";
 import { ComposerVoiceControls, type VoicePhase } from "../conversation/VoiceRecordingMorph";
@@ -114,8 +115,13 @@ export function isDockDivider(message: AgentMessage): boolean {
   return message.kind === "action-marker" && message.actionMarker?.kind === "context-reset";
 }
 
+/** A message with an agent on another server: the floating chat shows its label. */
+export function isDockPeerMessage(message: AgentMessage): boolean {
+  return message.actionMarker?.kind === "agent-message" && isCrossServerMarker(message.actionMarker);
+}
+
 export function isDockRow(message: AgentMessage): boolean {
-  return isDockMessage(message) || isDockDivider(message);
+  return isDockMessage(message) || isDockDivider(message) || isDockPeerMessage(message);
 }
 
 export function isDockVisualReply(message: AgentMessage): boolean {
@@ -225,6 +231,19 @@ export function AgentDockChat(props: {
         ? seated
         : props.agents.find((candidate) => candidate.id === senderId);
     return chatBubbleColor(null, { kind: "agent", agent });
+  };
+  const [openPeerMessages, setOpenPeerMessages] = createSignal<ReadonlySet<string>>(new Set());
+  const togglePeerMessage = (id: string) =>
+    setOpenPeerMessages((open) => {
+      const next = new Set(open);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const peerMarker = (message: AgentMessage) => {
+    const marker = message.actionMarker;
+    if (marker?.kind !== "agent-message" || !isCrossServerMarker(marker)) return undefined;
+    if (message.body.trim() === "" && !message.attachments?.length) return marker;
+    return { ...marker, messageId: message.id, expanded: openPeerMessages().has(message.id) };
   };
   const approval = () => (props.answers ? (props.chat.approval ?? undefined) : undefined);
   const approvalKey = () => {
@@ -508,6 +527,38 @@ export function AgentDockChat(props: {
                       <p class="agent-dock-divider" data-clear-row={message.id}>
                         {t("chat.marker.contextReset")}
                       </p>
+                    );
+                  const peer = () => peerMarker(message);
+                  if (isDockPeerMessage(message))
+                    return (
+                      <div class="agent-dock-peer" data-clear-row={message.id}>
+                        <Show when={peer()}>
+                          {(marker) => (
+                            <CrossServerMessage
+                              marker={marker()}
+                              agents={props.agents}
+                              onToggle={togglePeerMessage}
+                              text={(_id, frame) =>
+                                frame(
+                                  <>
+                                    <div class="agent-dock-markdown message-markdown">
+                                      <MarkdownMessageText
+                                        body={dockBody(message.body, message.attachments) ?? ""}
+                                        agents={props.agents}
+                                        attachments={message.attachments}
+                                        onSelectAgent={(agentId) => props.onSelectAgent?.(agentId)}
+                                        onOpenAttachment={() => props.onOpenInMain()}
+                                        onOpenLink={(url) => props.onOpenLink?.(url)}
+                                      />
+                                    </div>
+                                    <DockImages images={message.attachments} onOpen={() => props.onOpenInMain()} />
+                                  </>,
+                                )
+                              }
+                            />
+                          )}
+                        </Show>
+                      </div>
                     );
                   const tint = createMemo(() => agentTint(message));
                   return (

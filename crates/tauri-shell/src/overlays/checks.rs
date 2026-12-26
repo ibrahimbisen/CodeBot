@@ -644,7 +644,7 @@ fn dock_message(value: Field<'_>) -> bool {
         && one_of(message.get("author"), &["you", "agent"])
         && nullable(message.get("senderAgentId"), identifier)
         && nullable(message.get("senderMember"), member)
-        && one_of(message.get("kind"), &["text", "error"])
+        && one_of(message.get("kind"), &["text", "error", "context-reset"])
         && bounded(message.get("body"), MESSAGE_TEXT)
         && list(message.get("attachments"), ATTACHMENTS, attachment)
         && optional_boolean(message.get("visual"))

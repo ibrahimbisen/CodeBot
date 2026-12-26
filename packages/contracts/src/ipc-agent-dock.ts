@@ -25,7 +25,9 @@ import {
   isAgentPromptQuestion,
   isConversationMessageSender,
 } from "./ipc-conversation-messages";
+import { QUEUE_DELIVERY_STATUSES, type QueueDeliveryStatus } from "./ipc-queue";
 import { isBoolean, isDynamicRecord, isOneOf, isString } from "./runtime-values";
+import type { ServerAppearance } from "./team-protocol/host-appearance-v1";
 
 export const AGENT_DOCK_LIMITS = {
   seats: 24,
@@ -49,6 +51,8 @@ export const AGENT_DOCK_LIMITS = {
   threads: 50,
   threadTime: 64,
   modelName: 200,
+  peers: 32,
+  peerServers: 100,
 } as const;
 
 export type AgentDockSeatRef = { kind: "agent"; id: string } | { kind: "channel"; id: string };
@@ -102,6 +106,25 @@ export interface AgentDockMessage {
   body: string;
   attachments: AttachmentSummary[];
   visual?: boolean;
+  /** Set for a message with an agent on another server. */
+  exchange?: AgentDockExchange;
+}
+
+export interface AgentDockExchange {
+  direction: "incoming" | "outgoing";
+  sourceAgentId: string;
+  targetDeliveries: Array<{ agentId: string; status: QueueDeliveryStatus }>;
+  peers: Array<{ id: string; name: string; server: string }>;
+  timestamp: string;
+}
+
+/** A server that an agent of a message can run on, by its host id. */
+export interface AgentDockPeerServer {
+  id: string;
+  name: string;
+  logoUrl: string | null;
+  appearance: ServerAppearance | null;
+  state: "online" | "offline";
 }
 
 export interface AgentDockApproval {
@@ -258,6 +281,7 @@ export interface AgentDockPresentation {
   results: AgentDockResult[];
   saved?: AgentDockSeatRef[] | null;
   ownSenderIds?: string[];
+  peerServers?: AgentDockPeerServer[];
 }
 
 export type AgentDockAction =
@@ -361,7 +385,8 @@ export function isAgentDockPresentation(value: unknown): value is AgentDockPrese
     (value.saved === undefined ||
       value.saved === null ||
       isList(value.saved, AGENT_DOCK_LIMITS.savedSeats, isSeatRef)) &&
-    (value.ownSenderIds === undefined || isList(value.ownSenderIds, AGENT_DOCK_LIMITS.ownSenders, isIdentifier))
+    (value.ownSenderIds === undefined || isList(value.ownSenderIds, AGENT_DOCK_LIMITS.ownSenders, isIdentifier)) &&
+    (value.peerServers === undefined || isList(value.peerServers, AGENT_DOCK_LIMITS.peerServers, isPeerServer))
   );
 }
 
@@ -731,7 +756,43 @@ function isMessage(value: unknown): value is AgentDockMessage {
     isOneOf(["text", "error", "context-reset"] as const, value.kind) &&
     isBoundedString(value.body, INPUT_LIMITS.messageText) &&
     isList(value.attachments, INPUT_LIMITS.attachments, isAttachmentSummary) &&
-    (value.visual === undefined || isBoolean(value.visual))
+    (value.visual === undefined || isBoolean(value.visual)) &&
+    (value.exchange === undefined || isExchange(value.exchange))
+  );
+}
+
+function isExchange(value: unknown): value is AgentDockExchange {
+  return (
+    isDynamicRecord(value) &&
+    isOneOf(["incoming", "outgoing"] as const, value.direction) &&
+    isIdentifier(value.sourceAgentId) &&
+    isList(value.targetDeliveries, AGENT_DOCK_LIMITS.peers, isExchangeDelivery) &&
+    isList(value.peers, AGENT_DOCK_LIMITS.peers, isExchangePeer) &&
+    isBoundedString(value.timestamp, AGENT_DOCK_LIMITS.threadTime)
+  );
+}
+
+function isExchangeDelivery(value: unknown): value is AgentDockExchange["targetDeliveries"][number] {
+  return isDynamicRecord(value) && isIdentifier(value.agentId) && isOneOf(QUEUE_DELIVERY_STATUSES, value.status);
+}
+
+function isExchangePeer(value: unknown): value is AgentDockExchange["peers"][number] {
+  return (
+    isDynamicRecord(value) &&
+    isIdentifier(value.id) &&
+    isBoundedString(value.name, INPUT_LIMITS.agentName) &&
+    isBoundedString(value.server, INPUT_LIMITS.agentName)
+  );
+}
+
+function isPeerServer(value: unknown): value is AgentDockPeerServer {
+  return (
+    isDynamicRecord(value) &&
+    isIdentifier(value.id) &&
+    isBoundedString(value.name, INPUT_LIMITS.browserUrl) &&
+    isNullableBoundedString(value.logoUrl, AGENT_DOCK_LIMITS.channelImageUrl) &&
+    (value.appearance === null || isDynamicRecord(value.appearance)) &&
+    isOneOf(["online", "offline"] as const, value.state)
   );
 }
 

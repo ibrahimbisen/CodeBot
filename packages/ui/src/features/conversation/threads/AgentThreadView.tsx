@@ -78,6 +78,7 @@ import {
 import {
   DeleteMessageDialog,
   MessageActions,
+  MessageBody,
   MessageMenu,
   MessageMenuItems,
   type MessageMenuItemsProps,
@@ -608,8 +609,37 @@ export function AgentThreadView(props: AgentThreadViewProps) {
       ? (path: string, asWritten?: string) => open("workspace", agentId, path, asWritten)
       : undefined;
   };
-  const agentMessageText = (messageId: string) => {
+  const agentMessageText = (messageId: string, frame?: (body: JSX.Element) => JSX.Element) => {
     const message = () => props.messages.find((candidate) => candidate.exchange?.messageId === messageId);
+    if (frame) {
+      return (
+        <Show when={message()}>
+          {(current) =>
+            frame(
+              <MessageBody
+                message={{
+                  id: current().id,
+                  author: "agent",
+                  body: current().body,
+                  time: current().time,
+                  kind: "text",
+                }}
+                agents={props.agents}
+                skills={props.skills}
+                onSelectAgent={(agentId) => props.onSelectAgent?.(agentId)}
+                onOpenTag={props.onOpenTag}
+                onOpenLink={props.onOpenLink}
+                onPreview={props.onPreview}
+                onAttachmentAction={props.onAttachmentAction}
+                onOpenSharedFile={sharedFileOpener(current().exchange?.senderAgentId)}
+                onOpenWorkspaceFile={workspaceFileOpener(current().exchange?.senderAgentId)}
+                macWindowControls={props.macWindowControls}
+              />,
+            )
+          }
+        </Show>
+      );
+    }
     return (
       <Show when={message()}>
         {(current) => (

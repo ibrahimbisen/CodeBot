@@ -5,7 +5,7 @@ import {
   chatHistoryBoundaryReached,
   createChatVirtualizer,
 } from "@codebot/ui/features/conversation/createChatVirtualizer";
-import { isCrossServerMarker, useCrossServer } from "@codebot/ui/features/conversation/cross-server";
+import { isCrossServerMarker } from "@codebot/ui/features/conversation/cross-server";
 import { scrollToLatestMessage } from "@codebot/ui/features/conversation/MessageNavigation";
 import {
   anchorNewMessages,
@@ -257,12 +257,11 @@ export function createScrollStore(deps: ScrollStoreDeps) {
     const drawn = new Set(drawnMessages().map((message) => message.id));
     return deps.props.messages.slice(start).find((message) => drawn.has(message.id))?.id ?? null;
   });
-  const crossServer = useCrossServer();
   const timelineMessages = createMemo(() => {
     const group = (messages: readonly AgentMessage[]) =>
       groupSkillInstallMarkers(
         groupRoutineRunMarkers(
-          groupAgentMessageMarkers(messages, unreadBoundaryMessageId(), crossServer ? isCrossServerMarker : undefined),
+          groupAgentMessageMarkers(messages, unreadBoundaryMessageId(), isCrossServerMarker),
           unreadBoundaryMessageId(),
         ),
         unreadBoundaryMessageId(),

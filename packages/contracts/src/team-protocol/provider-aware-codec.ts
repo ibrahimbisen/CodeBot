@@ -1732,13 +1732,30 @@ function projectProviderAwareExchange(value: DynamicRecord): TeamProtocolProvide
     "recipientBotIds",
     "replyToMessageId",
     "deliveries",
+    "peers",
   ]);
   if (Array.isArray(projected.deliveries)) {
     projected.deliveries = projected.deliveries.map((delivery) =>
       projectProviderAwareObject(delivery, ["id", "recipientBotId", "status", "position", "error"]),
     );
   }
+  // Optional, and only for the display: a bad entry is left out, the message stays.
+  if (Array.isArray(projected.peers)) {
+    projected.peers = projected.peers
+      .filter(isProviderAwareExchangePeer)
+      .slice(0, 100)
+      .map((peer) => projectProviderAwareObject(peer, ["id", "name", "server"]));
+  } else delete projected.peers;
   return projected;
+}
+
+function isProviderAwareExchangePeer(value: unknown): boolean {
+  return (
+    isDynamicRecord(value) &&
+    isProviderAwareIdentifier(value.id) &&
+    isProviderAwareBoundedString(value.name, 1_000) &&
+    isProviderAwareBoundedString(value.server, 1_000)
+  );
 }
 
 function projectProviderAwareReaction(value: unknown): TeamProtocolProviderAwareJsonObject {

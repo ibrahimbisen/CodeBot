@@ -47,6 +47,7 @@ import { UnreadMessagesBanner, UnreadMessagesDivider } from "@codebot/ui/feature
 import { VoicePlayer } from "@codebot/ui/features/conversation/VoicePlayer";
 import { teamMemberName } from "@codebot/ui/features/team/TeamPersonAvatar";
 import { useText } from "@codebot/ui/text";
+import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, Loading, onSettled, Show, untrack } from "solid-js";
 import { useShowAgentSteps } from "../../agent-steps-preference";
 import { planItems, planTitle, replacedPlanIds } from "../../app-message-projection";
@@ -487,7 +488,7 @@ export function ConversationTimeline() {
       ? { agentId: exchange.senderAgentId, taskId: exchange.senderTaskId }
       : undefined;
   };
-  const agentMessageText = (messageId: string, bare?: boolean) => {
+  const agentMessageText = (messageId: string, frame?: (body: JSX.Element) => JSX.Element) => {
     const message = () => agentMessagesByExchangeId().get(messageId);
     const quietAnswers = () => updateAnswers().get(messageId) ?? [];
     const request = () => exchangeRequest(message()?.exchange?.replyToMessageId);
@@ -501,81 +502,86 @@ export function ConversationTimeline() {
       const current = request();
       return current && requestAuthorName(current);
     };
-    if (bare) {
-      return (
-        <Show when={message()}>
-          {(current) => (
-            <MessageBody
-              message={{
-                id: current().id,
-                author: "agent",
-                body: current().body,
-                time: current().time,
-                kind: "text",
-                ...(current().attachments === undefined ? {} : { attachments: current().attachments }),
-              }}
-              agents={props.agents}
-              onSelectAgent={props.onSelectAgent}
-              onOpenLink={(url) => void openExternalMessageUrl(url)}
-              onPreview={(attachment) => void previewAttachment(attachment)}
-              onAttachmentAction={attachmentAction}
-              onOpenQuote={openQuote}
-              onOpenTag={openTaggedReference}
-              macWindowControls={props.platform === "darwin"}
-            />
-          )}
-        </Show>
-      );
-    }
     return (
       <>
         <Show when={message()}>
-          {(current) => (
-            <>
-              <ChatMessageRow
-                message={{
-                  id: current().id,
-                  author: "agent",
-                  body: current().body,
-                  time: current().time,
-                  ...(current().createdAt === undefined ? {} : { createdAt: current().createdAt }),
-                  kind: "text",
-                }}
-                author={exchangeAuthor(current())}
-                showAuthor
-                showTime
-                agents={props.agents}
-                referencedMessage={quoted()}
-                referencedAuthorName={quotedAuthorName()}
-                onSelectAgent={(agentId) =>
-                  agentId === current().exchange?.senderAgentId
-                    ? props.onSelectAgent(
-                        agentId,
-                        current().exchange?.senderChat?.id ?? current().exchange?.senderTaskId ?? MAIN_THREAD_ID,
-                      )
-                    : props.onSelectAgent(agentId)
-                }
-                onOpenLink={(url) => void openExternalMessageUrl(url)}
-                onPreview={(attachment) => void previewAttachment(attachment)}
-                onAttachmentAction={attachmentAction}
-                onOpenSharedFile={(path) => openFileLink({ kind: "shared", path }, () => openSharedFile(path))}
-                onOpenWorkspaceFile={(path) => {
-                  const agentId = current().exchange?.senderAgentId;
-                  const openInApp = () => openWorkspaceFile(path, undefined, agentId);
-                  if (agentId) openFileLink({ kind: "workspace", agentId, path }, openInApp);
-                  else openInApp();
-                }}
-                onOpenQuote={openQuote}
-                onOpenTag={openTaggedReference}
-                macWindowControls={props.platform === "darwin"}
-              />
-              <Show when={withheldThread(current())}>
-                {(thread) => (
-                  <WithheldThreadLink onOpen={() => props.onSelectAgent(thread().agentId, thread().taskId)} />
+          {(current) => {
+            const openWorkspaceFileOfSender = (path: string) => {
+              const agentId = current().exchange?.senderAgentId;
+              const openInApp = () => openWorkspaceFile(path, undefined, agentId);
+              if (agentId) openFileLink({ kind: "workspace", agentId, path }, openInApp);
+              else openInApp();
+            };
+            const openSharedFileOfSender = (path: string) =>
+              openFileLink({ kind: "shared", path }, () => openSharedFile(path));
+            return (
+              <>
+                {frame ? (
+                  frame(
+                    <MessageBody
+                      message={{
+                        id: current().id,
+                        author: "agent",
+                        body: current().body,
+                        time: current().time,
+                        kind: "text",
+                      }}
+                      referencedMessage={quoted()}
+                      referencedAuthorName={quotedAuthorName()}
+                      agents={props.agents}
+                      onSelectAgent={props.onSelectAgent}
+                      onOpenLink={(url) => void openExternalMessageUrl(url)}
+                      onPreview={(attachment) => void previewAttachment(attachment)}
+                      onAttachmentAction={attachmentAction}
+                      onOpenSharedFile={openSharedFileOfSender}
+                      onOpenWorkspaceFile={openWorkspaceFileOfSender}
+                      onOpenQuote={openQuote}
+                      onOpenTag={openTaggedReference}
+                      macWindowControls={props.platform === "darwin"}
+                    />,
+                  )
+                ) : (
+                  <ChatMessageRow
+                    message={{
+                      id: current().id,
+                      author: "agent",
+                      body: current().body,
+                      time: current().time,
+                      ...(current().createdAt === undefined ? {} : { createdAt: current().createdAt }),
+                      kind: "text",
+                    }}
+                    author={exchangeAuthor(current())}
+                    showAuthor
+                    showTime
+                    agents={props.agents}
+                    referencedMessage={quoted()}
+                    referencedAuthorName={quotedAuthorName()}
+                    onSelectAgent={(agentId) =>
+                      agentId === current().exchange?.senderAgentId
+                        ? props.onSelectAgent(
+                            agentId,
+                            current().exchange?.senderChat?.id ?? current().exchange?.senderTaskId ?? MAIN_THREAD_ID,
+                          )
+                        : props.onSelectAgent(agentId)
+                    }
+                    onOpenLink={(url) => void openExternalMessageUrl(url)}
+                    onPreview={(attachment) => void previewAttachment(attachment)}
+                    onAttachmentAction={attachmentAction}
+                    onOpenSharedFile={openSharedFileOfSender}
+                    onOpenWorkspaceFile={openWorkspaceFileOfSender}
+                    onOpenQuote={openQuote}
+                    onOpenTag={openTaggedReference}
+                    macWindowControls={props.platform === "darwin"}
+                  />
                 )}
-              </Show>
-            </>
-          )}
+                <Show when={withheldThread(current())}>
+                  {(thread) => (
+                    <WithheldThreadLink onOpen={() => props.onSelectAgent(thread().agentId, thread().taskId)} />
+                  )}
+                </Show>
+              </>
+            );
+          }}
         </Show>
         <For each={quietAnswers()}>
           {(answer) => (

@@ -25,6 +25,7 @@ import {
   agentDockBody,
   agentDockSeatKey,
 } from "@codebot/ui/features/agent-dock/AgentDock";
+import { CrossServerProvider, crossServerDirectory } from "@codebot/ui/features/conversation/cross-server";
 import { DRAFT_THREAD_ID } from "@codebot/ui/features/conversation/threads/thread-types";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, onSettled, Show } from "solid-js";
@@ -500,10 +501,14 @@ export function AgentDockSurface() {
     sync();
   });
 
+  const directory = createMemo(() =>
+    crossServerDirectory(presentation()?.peerServers ?? [], serverId() === LOCAL_SERVER_ID),
+  );
+
   return (
     <Show when={serverId()} keyed>
       {(server) => (
-        <>
+        <CrossServerProvider directory={(id) => directory()(id)}>
           <AgentDock
             seats={seats()}
             available={presentation()?.available ?? []}
@@ -646,7 +651,7 @@ export function AgentDockSurface() {
               }}
             />
           </Show>
-        </>
+        </CrossServerProvider>
       )}
     </Show>
   );
@@ -676,12 +681,25 @@ function shownMessage(message: AgentDockMessage): AgentMessage {
       body: "",
       time: "",
     };
+  const { exchange } = message;
   return {
     id: message.id,
     author: message.author,
+    ...(exchange
+      ? {
+          actionMarker: {
+            ...exchange,
+            kind: "agent-message" as const,
+            messageId: message.id,
+            status: "completed" as const,
+            replyToMessageId: null,
+            expectsReply: true,
+          },
+        }
+      : {}),
     ...(message.senderAgentId ? { senderAgentId: message.senderAgentId } : {}),
     ...(message.senderMember ? { senderMember: message.senderMember } : {}),
-    kind: message.kind,
+    kind: exchange ? "action-marker" : message.kind,
     body: message.body,
     time: "",
     attachments: message.attachments,

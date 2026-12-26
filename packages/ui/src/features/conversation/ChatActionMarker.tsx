@@ -38,7 +38,7 @@ import { prefersReducedMotion } from "../../utils";
 import { AgentAvatar } from "../agents/AgentAvatar";
 import type { AgentInstructionsFileCalls } from "./AgentInstructionsView";
 import { formatChatTimestamp } from "./chat-timestamp";
-import { CrossServerMessage, isCrossServerMarker, useCrossServer } from "./cross-server";
+import { CrossServerMessage, isCrossServerMarker } from "./cross-server";
 import { FeedbackSentCard } from "./FeedbackSentCard";
 import { InstructionsChangeActions } from "./InstructionsChangeActions";
 import { MAIN_THREAD_ID } from "./threads/thread-types";
@@ -59,7 +59,7 @@ interface ChatActionMarkerProps {
   onRequestFeedbackChange?: ((request: { number: number; change: "fix" | "remove" }) => void) | undefined;
   onToggleRoutineRun?: ((marker: RoutineRunToggleMarkerModel) => void) | undefined;
   onToggleAgentMessage?: ((messageId: string) => void) | undefined;
-  agentMessageText?: ((messageId: string, bare?: boolean) => JSX.Element) | undefined;
+  agentMessageText?: ((messageId: string, frame?: (body: JSX.Element) => JSX.Element) => JSX.Element) | undefined;
   instructions?: AgentInstructionsFileCalls | undefined;
   onOpenInstructions?: ((agentId: string) => void) | undefined;
   onSignInProvider?: ((provider: AgentProviderId) => void) | undefined;
@@ -110,18 +110,17 @@ function singleMarker(marker: ChatActionMarkerModel): SingleChatActionMarkerMode
 }
 
 export function ChatActionMarker(props: ChatActionMarkerProps) {
-  const crossServer = useCrossServer();
   const cross = untrack(() =>
-    crossServer && props.marker.kind === "agent-message" && isCrossServerMarker(props.marker) ? props.marker : null,
+    props.marker.kind === "agent-message" && isCrossServerMarker(props.marker) ? props.marker : null,
   );
   if (cross) {
-    // The text of a sent message never changes; only "expanded" does, so the row reads the marker again.
+    // The message of a row never changes its ends; "expanded" and the delivery status do.
     const marker = () => (props.marker.kind === "agent-message" ? props.marker : cross);
     return (
       <CrossServerMessage
         marker={marker()}
         agents={props.agents}
-        onSelectAgent={props.onSelectAgent}
+        announce={props.announce}
         onToggle={props.onToggleAgentMessage}
         text={props.agentMessageText}
       />

@@ -36,6 +36,7 @@ import { IslandProjectNames } from "./features/dynamic-island/IslandProjectNames
 import { SetupProvider } from "./features/onboarding/onboarding-context";
 import { ProjectsProvider } from "./features/projects/projects-context";
 import { RemoteDesktopProvider } from "./features/remote-desktop/remote-desktop-context";
+import { CrossServerServers } from "./features/servers/cross-server-servers";
 import { OwnServerReturn } from "./features/servers/OwnServerReturn";
 import { isGuestChatServer } from "./features/servers/server-capabilities";
 import { ServerScopeProvider } from "./features/servers/server-scope";
@@ -90,34 +91,36 @@ export function AppProviders(props: ParentProps<AppProps>): JSX.Element {
                       <CustomAgentsProvider>
                         <ProviderDetectionProvider>
                           <ServersProvider>
-                            <AdvancedFeaturesProvider>
-                              <DynamicIslandProvider>
-                                <ServerSettingsProvider>
-                                  <RemoteDesktopProvider>
-                                    <ServerSwitchProvider>
-                                      <AnsweredPromptsProvider>
-                                        <UiErrorsProvider>
-                                          <UsageProvider>
-                                            <AppHistoryProvider>
-                                              <WindowPageProvider>
-                                                <AgentReadTrackingProvider>
-                                                  <Show when={!props.chatWindow}>
-                                                    <AppBootstrap />
-                                                  </Show>
-                                                  <ServerScopeBoundary stableConversation={stableConversation}>
-                                                    {props.children}
-                                                  </ServerScopeBoundary>
-                                                </AgentReadTrackingProvider>
-                                              </WindowPageProvider>
-                                            </AppHistoryProvider>
-                                          </UsageProvider>
-                                        </UiErrorsProvider>
-                                      </AnsweredPromptsProvider>
-                                    </ServerSwitchProvider>
-                                  </RemoteDesktopProvider>
-                                </ServerSettingsProvider>
-                              </DynamicIslandProvider>
-                            </AdvancedFeaturesProvider>
+                            <CrossServerServers>
+                              <AdvancedFeaturesProvider>
+                                <DynamicIslandProvider>
+                                  <ServerSettingsProvider>
+                                    <RemoteDesktopProvider>
+                                      <ServerSwitchProvider>
+                                        <AnsweredPromptsProvider>
+                                          <UiErrorsProvider>
+                                            <UsageProvider>
+                                              <AppHistoryProvider>
+                                                <WindowPageProvider>
+                                                  <AgentReadTrackingProvider>
+                                                    <Show when={!props.chatWindow}>
+                                                      <AppBootstrap />
+                                                    </Show>
+                                                    <ServerScopeBoundary stableConversation={stableConversation}>
+                                                      {props.children}
+                                                    </ServerScopeBoundary>
+                                                  </AgentReadTrackingProvider>
+                                                </WindowPageProvider>
+                                              </AppHistoryProvider>
+                                            </UsageProvider>
+                                          </UiErrorsProvider>
+                                        </AnsweredPromptsProvider>
+                                      </ServerSwitchProvider>
+                                    </RemoteDesktopProvider>
+                                  </ServerSettingsProvider>
+                                </DynamicIslandProvider>
+                              </AdvancedFeaturesProvider>
+                            </CrossServerServers>
                           </ServersProvider>
                         </ProviderDetectionProvider>
                       </CustomAgentsProvider>

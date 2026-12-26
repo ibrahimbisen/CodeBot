@@ -85,6 +85,7 @@ import {
   confirmMessageModels,
   type ModelRuntime,
 } from "../model-confirm/model-confirm-state";
+import { peerServers } from "../servers/cross-server-servers";
 import { serverSupportsCapability } from "../servers/server-capabilities";
 import { useServerScope } from "../servers/server-scope";
 import { useServers } from "../servers/servers-context";
@@ -981,6 +982,7 @@ function ScreenAgentDock(props: { serverId: string }) {
   const dock = createServerDock(props.serverId, { readWhenHidden: true });
   const openTakeoverPage = useTakeoverPageOpener((agentId) => dock.mainTabOf(agentId));
   const scope = useServerScope();
+  const { servers, hostStatus } = useServers();
   let heldUntilLoaded = startsAfterRestart();
 
   const presentation = createMemo(
@@ -1027,6 +1029,7 @@ function ScreenAgentDock(props: { serverId: string }) {
       results: dock.results(),
       saved: dock.savedSeats()?.slice(0, AGENT_DOCK_LIMITS.savedSeats) ?? null,
       ownSenderIds: dock.ownSenderIds(),
+      peerServers: peerServers(servers(), hostStatus()).slice(0, AGENT_DOCK_LIMITS.peerServers),
     }),
   );
 

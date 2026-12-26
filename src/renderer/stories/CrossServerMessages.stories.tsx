@@ -1,9 +1,10 @@
 import type { AgentMessage } from "@codebot/ui/data";
+import { AgentDockChat } from "@codebot/ui/features/agent-dock/AgentDockChat";
 import { ChatBackdrop } from "@codebot/ui/features/conversation/ChatBackdrop";
 import {
-  type CrossServerLook,
-  CrossServerPreview,
-  type CrossServerSettings,
+  CrossServerProvider,
+  type CrossServerServer,
+  crossServerDirectory,
 } from "@codebot/ui/features/conversation/cross-server";
 import { onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
@@ -14,26 +15,37 @@ import { withPeerAgents } from "../src/features/conversation/peer-agents";
 import { PlatformProvider } from "../src/platform";
 import { setWindowGlass } from "../src/window-glass";
 import { CONVERSATION_STORY_ARGS, StoryAppProviders } from "./conversation-story-support";
-import { STORY_AGENTS } from "./fixtures";
+import { requireFixture, STORY_AGENTS } from "./fixtures";
 import { createMockCodeBot } from "./mock-codebot";
 
-// Design preview: how messages between agents on different servers can look. Example names and texts only.
+// Messages between agents on different servers. Example names and texts only.
 
-type Look = CrossServerLook | "today";
-
-const SERVERS: Record<string, ReturnType<CrossServerSettings["server"]>> = {
-  "h-studio": { name: "Studio PC", logoUrl: null, appearance: { shape: "hexagone", color: "#0f9d8a" }, online: true },
-  "h-office": { name: "Office Mac", logoUrl: null, appearance: { shape: "triangle", color: "#e0721f" }, online: true },
-  "h-long": {
+const SERVERS: (CrossServerServer & { id: string })[] = [
+  {
+    id: "h-studio",
+    name: "Studio PC",
+    logoUrl: null,
+    appearance: { shape: "hexagone", color: "#0f9d8a" },
+    state: "online",
+  },
+  {
+    id: "h-office",
+    name: "Office Mac",
+    logoUrl: null,
+    appearance: { shape: "triangle", color: "#e0721f" },
+    state: "online",
+  },
+  {
+    id: "h-long",
     name: "Render workstation in the upstairs editing room (second floor)",
     logoUrl: null,
     appearance: { shape: "losange", color: "#d6336c" },
-    online: false,
+    state: "offline",
   },
-};
+];
 
 function server(name: string) {
-  return SERVERS[name]?.name ?? "Old laptop";
+  return SERVERS.find((listed) => listed.id === name)?.name ?? "Old laptop";
 }
 
 // Today's date, so that the chat shows clock times only.
@@ -50,9 +62,10 @@ function exchange(
   other: string,
   time: string,
   body: string,
-  options: { name?: string; replyTo?: string } = {},
+  options: { name?: string; replyTo?: string; status?: "queued" | "completed" | "failed" } = {},
 ): AgentMessage {
   const at = minute(time);
+  const status = options.status ?? "completed";
   const source = direction === "outgoing" ? "chief" : other;
   const target = direction === "outgoing" ? other : "chief";
   const serverId = other.split("@")[1];
@@ -76,8 +89,8 @@ function exchange(
       kind: "agent-message",
       direction,
       sourceAgentId: source,
-      targetDeliveries: [{ agentId: target, status: "completed" }],
-      status: "completed",
+      targetDeliveries: [{ agentId: target, status }],
+      status,
       timestamp: at.createdAt,
       messageId: id,
       replyToMessageId: options.replyTo ?? null,
@@ -146,12 +159,29 @@ const STATES: AgentMessage[] = [
   exchange("removed", "incoming", "sol@h-gone", "10:04", "Backup finished.", { name: "Sol" }),
 ];
 
+const DELIVERIES: AgentMessage[] = [
+  exchange("waits", "outgoing", "nova@h-studio", "11:00", "Render the trailer when you can.", {
+    name: "Nova",
+    status: "queued",
+  }),
+  says("d1", "11:01", "Nova's computer has not taken it yet."),
+  exchange("failed", "outgoing", "mika@h-office", "11:02", "Copy the export to the shared drive.", {
+    name: "Mika",
+    status: "failed",
+  }),
+  says("d2", "11:03", "The second one did not arrive."),
+  exchange("waitsoff", "outgoing", "a@h-long", "11:04", "Send the last export again.", {
+    name: "Video production and colour grading assistant",
+    status: "queued",
+  }),
+];
+
 const CHAT_WINDOW: NonNullable<Parameters<typeof PlatformProvider>[0]["chatWindow"]> = {
   serverId: "local",
   agentId: "chief",
 };
 
-function Chat(props: { look: Look; messages: AgentMessage[] }) {
+function Chat(props: { messages: AgentMessage[] }) {
   const previousApi = window.codebot;
   const mock = createMockCodeBot();
   window.codebot = mock.api;
@@ -166,49 +196,73 @@ function Chat(props: { look: Look; messages: AgentMessage[] }) {
       <ConversationControllerProvider controller={controller}>
         {/* A chat window needs no projects or terminals around the chat. */}
         <PlatformProvider chatWindow={CHAT_WINDOW}>
-          <ConversationView {...CONVERSATION_STORY_ARGS} agents={agents} messages={props.messages} />
+          {/* Inside the app providers, so that the example servers win over the ones of the mock. */}
+          <CrossServerProvider directory={crossServerDirectory(SERVERS, true)}>
+            <ConversationView {...CONVERSATION_STORY_ARGS} agents={agents} messages={props.messages} />
+          </CrossServerProvider>
         </PlatformProvider>
       </ConversationControllerProvider>
     </StoryAppProviders>
   );
 }
 
-function Preview(props: { look: Look; messages: AgentMessage[] }) {
+function Preview(props: { messages: AgentMessage[] }) {
   // The same see-through window as the app has with a picture behind the chat.
   setWindowGlass("backdrop", true);
   onCleanup(() => setWindowGlass("backdrop", false));
-  const settings: CrossServerSettings | null =
-    props.look === "today" ? null : { look: props.look, server: (id) => SERVERS[id] };
   return (
     <div
       class="app-window conversation-story-frame"
       style={{ display: "block", height: "100vh", position: "relative", isolation: "isolate" }}
     >
       <ChatBackdrop scene="snowfall" />
-      <CrossServerPreview settings={settings}>
-        <Chat look={props.look} messages={props.messages} />
-      </CrossServerPreview>
+      <Chat messages={props.messages} />
     </div>
   );
 }
 
+const DOCK_AGENT = requireFixture(
+  STORY_AGENTS.find((agent) => agent.id === "chief"),
+  "chief",
+);
+
+function DockPreview() {
+  return (
+    <CrossServerProvider directory={crossServerDirectory(SERVERS, true)}>
+      <div class="app-window" style={{ width: "360px", height: "560px", display: "flex", "flex-direction": "column" }}>
+        <AgentDockChat
+          seat={{ kind: "agent", agent: DOCK_AGENT, mood: "idle", state: undefined, temporary: false }}
+          chat={{ messages: [...EXAMPLE.slice(3, 7), ...DELIVERIES.slice(0, 3)], working: false, wait: null }}
+          draft=""
+          pending={[]}
+          agents={STORY_AGENTS}
+          onDraftChange={() => undefined}
+          onSend={() => undefined}
+          error={null}
+          sending={false}
+          focusRequest={0}
+          onClose={() => undefined}
+          onRemove={() => undefined}
+          onAdd={() => undefined}
+          onOpenInMain={() => undefined}
+          onOpenTakeover={() => undefined}
+        />
+      </div>
+    </CrossServerProvider>
+  );
+}
+
 const meta = {
-  title: "Conversation/Cross server messages (design)",
+  title: "Conversation/Cross server messages",
   parameters: { layout: "fullscreen" },
 } satisfies Meta;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-const story = (look: Look, messages = EXAMPLE): Story => ({
-  render: () => <Preview look={look} messages={messages} />,
-});
+const story = (messages: AgentMessage[]): Story => ({ render: () => <Preview messages={messages} /> });
 
-export const Today = story("today");
-export const LineLabel = story("line");
-export const SideBubble = story("bubble");
-export const RouteCard = story("route");
-export const TodayStates = story("today", STATES);
-export const LineLabelStates = story("line", STATES);
-export const SideBubbleStates = story("bubble", STATES);
-export const RouteCardStates = story("route", STATES);
+export const Example = story(EXAMPLE);
+export const States = story(STATES);
+export const Deliveries = story(DELIVERIES);
+export const FloatingChat: Story = { render: () => <DockPreview /> };

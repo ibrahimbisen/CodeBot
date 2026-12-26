@@ -853,6 +853,12 @@ async fn the_switch_and_an_older_version_on_each_side_refuse_with_a_clear_text()
     assert!(ok, "{receipt}");
     until("A is told", || !a.turns("was not delivered").is_empty()).await;
     assert!(b.turns("to a closed door").is_empty());
+    // The note names the other server, so the chat can label it.
+    let shown = a.conversation().await;
+    assert!(
+        shown["messages"].as_array().expect("messages").iter().any(|message| message["exchange"]["direction"] == "incoming" && message["exchange"]["peers"][0]["server"] == "Desk"),
+        "{shown}"
+    );
 
     local(&b.registry, "agent:set-peer-messages", json!({ "enabled": true })).await.expect("on");
     pair.b.set(|link| link.capable = false);
