@@ -685,6 +685,13 @@ export const messages = defineMessages("server", {
     "Off by default. When on, the owner of this server can also see and control the lock screen and the administrator prompts of this PC, and send Ctrl+Alt+Del. Admins, members and guests cannot. CodeBot installs a Windows service that runs only when a remote session needs it. Windows asks for administrator approval. For Ctrl+Alt+Del it also sets the Windows policy that lets a service send it; turning this off restores the policy. After an app update, CodeBot updates this part by itself. After a restart or a sign-out, sign in at the PC first.",
   "server.desktop.lockedDescriptionMac":
     "Off by default. When on, the owner of this server can also see and control the lock screen of this Mac and type the password there. Admins, members and guests cannot. CodeBot stores no password. After the unlock, the Mac stays open for a person in the room, so lock it when you are done. After a restart or a sign-out, sign in at the Mac first.",
+  "server.desktop.lockedRemoteDescription":
+    "Off by default. When on, you, the owner of this server, can see and control the lock screen of {name} and type the password there from another computer. Admins, members and guests cannot. CodeBot stores no password. After the unlock, that Mac stays open for a person in the room, so lock it when you are done. It does not work before the first sign-in after a restart.",
+  "server.desktop.lockedRemoteConfirm":
+    "Allow access when {name} is locked? Only you, the owner of this server, can then see its lock screen and type there.",
+  "server.desktop.lockedRemoteAllow": "Allow",
+  "server.desktop.lockedRemoteUnavailable":
+    "Could not read the locked-screen setting of {name}. If its CodeBot is older, update it first in Updates.",
   "server.desktop.lockedUpdate":
     "The locked-screen helper is older than this app. Update it so that remote desktop keeps working while this computer is locked.",
   "server.desktop.lockedUpdateWindows":

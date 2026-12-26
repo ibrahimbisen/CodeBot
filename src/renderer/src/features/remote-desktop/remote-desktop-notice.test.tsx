@@ -88,4 +88,27 @@ describe("the notice over the remote desktop", () => {
     expect(screen.getByText("Test Box declined remote control.")).toBeTruthy();
     expect(screen.queryByText("Remote control failed. Reconnect and try again.")).toBeNull();
   });
+
+  it("offers the owner to allow the lock screen, asks first, and tells the viewer page", () => {
+    const frame = mount("online");
+    if (!frame.contentWindow) throw new Error("no viewer window");
+    const posted = vi.spyOn(frame.contentWindow, "postMessage");
+    tell(frame, { type: "viewer-locked", locked: true, detail: "Test Box is locked.", allow: true });
+    screen.getByRole("button", { name: "Allow access when locked" }).click();
+    flush();
+    expect(posted).not.toHaveBeenCalled();
+    screen.getByRole("button", { name: "Allow" }).click();
+    flush();
+    expect(posted).toHaveBeenCalledWith(
+      { source: "codebot-remote-desktop", type: "allow-locked-access" },
+      "https://viewer.test",
+    );
+    expect(screen.queryByRole("button", { name: "Allow access when locked" })).toBeNull();
+  });
+
+  it("offers nothing when the host does not allow it", () => {
+    const frame = mount("online");
+    tell(frame, { type: "viewer-locked", locked: true, detail: "Only the owner." });
+    expect(screen.queryByRole("button", { name: "Allow access when locked" })).toBeNull();
+  });
 });

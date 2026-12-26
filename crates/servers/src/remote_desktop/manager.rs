@@ -18,6 +18,8 @@ pub mod routes {
     pub const TEST: &str = "/v1/remote-screen/test";
     pub const SESSIONS: &str = "/v1/remote-screen/sessions";
     pub const DISPLAY: &str = "/v1/remote-screen/display";
+    pub const LOCKED_ACCESS: &str = "/v1/remote-screen/locked-access";
+    pub const LOCKED_ACCESS_STATUS: &str = "/v1/remote-screen/locked-access/status";
 
     /// `remoteScreen.session(sessionId)`.
     pub fn session(session_id: &str) -> String {

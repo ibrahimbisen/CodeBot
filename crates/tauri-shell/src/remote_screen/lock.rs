@@ -12,11 +12,16 @@ use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use codebot_host::error::HostError;
 use codebot_host::ports::{BoxFuture, HostResult, LockedScreenAccess};
+use codebot_host::remote_screen::CapturedFrame;
 use objc2_foundation::NSString;
 use serde_json::{Value, json};
+use tokio::sync::watch;
+
+use super::stream::Cf;
 
 /// The file of the setting in the app's data folder.
 pub const FILE: &str = "remote-locked-access.json";
@@ -99,12 +104,177 @@ impl LockedScreenAccess for Access {
 }
 
 /// What a viewer reads instead of the picture of the lock screen; `None` when the viewer gets the picture.
-pub fn notice_key(owner: bool, on: bool) -> Option<&'static str> {
+/// `screen` and `input`: macOS allows Screen Recording and Accessibility, which only a person at this Mac can change.
+pub fn notice_key(owner: bool, on: bool, screen: bool, input: bool) -> Option<&'static str> {
     match (owner, on) {
         (false, _) => Some("status.remote.macLockScreenOwnerOnly"),
+        (true, false) if !screen => Some("status.remote.macLockScreenNoScreenRecording"),
+        (true, false) if !input => Some("status.remote.macLockScreenNoAccessibility"),
         (true, false) => Some("status.remote.macLockScreenOff"),
         (true, true) => None,
     }
+}
+
+/// Why there is no picture of the lock screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoPicture {
+    /// The display did not wake.
+    DisplayAsleep,
+    /// macOS does not let the app record the lock screen.
+    CaptureRefused,
+    /// The capture started and gave nothing.
+    Nothing,
+}
+
+impl NoPicture {
+    pub fn text_key(self) -> &'static str {
+        match self {
+            Self::DisplayAsleep => "status.remote.macLockScreenAsleep",
+            Self::CaptureRefused => "status.remote.macLockScreenRefused",
+            Self::Nothing => "status.remote.macLockScreenNoPicture",
+        }
+    }
+
+    pub fn log_text(self) -> &'static str {
+        match self {
+            Self::DisplayAsleep => "display asleep",
+            Self::CaptureRefused => "capture refused",
+            Self::Nothing => "no frame from the capture",
+        }
+    }
+}
+
+/// How long the picture may stay the same after a typed character before the viewer is told that macOS may not take
+/// its keys. A character in the password field shows as a dot.
+const KEY_PATIENCE: Duration = Duration::from_secs(4);
+
+/// What the lock screen does with the picture and the keys: macOS can give a black picture or drop the keys without an
+/// error, so both are read from the frames. The stream gives a frame only when the screen changed.
+pub struct Watch {
+    frames: watch::Receiver<Option<Arc<CapturedFrame>>>,
+    /// When the first character without an answer was typed, and the frames as they were then.
+    typed: Option<(Instant, watch::Receiver<Option<Arc<CapturedFrame>>>)>,
+}
+
+/// What is wrong with a lock screen that has a picture.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Trouble {
+    Black,
+    NoKeys,
+}
+
+impl Watch {
+    pub fn new(frames: watch::Receiver<Option<Arc<CapturedFrame>>>) -> Self {
+        Self { frames, typed: None }
+    }
+
+    /// The viewer typed a character that shows on the screen.
+    pub fn typed(&mut self, now: Instant) {
+        if self.typed.is_none() {
+            let mut since = self.frames.clone();
+            since.mark_unchanged();
+            self.typed = Some((now, since));
+        }
+    }
+
+    pub fn trouble(&mut self, now: Instant, black: impl Fn(&[u8]) -> bool) -> Option<Trouble> {
+        let latest = self.frames.borrow().clone();
+        if latest.is_some_and(|frame| black(&frame.jpeg)) {
+            return Some(Trouble::Black);
+        }
+        let (since, frames) = self.typed.as_ref()?;
+        // A new frame, or a stream that ended: nothing to tell about that key.
+        if frames.has_changed().unwrap_or(true) {
+            self.typed = None;
+            return None;
+        }
+        (now.duration_since(*since) >= KEY_PATIENCE).then_some(Trouble::NoKeys)
+    }
+}
+
+/// Whether this input of a viewer puts a character on the screen.
+pub fn shows_a_character(input: &Value) -> bool {
+    let text = |name: &str| input.get(name).and_then(Value::as_str).unwrap_or_default();
+    match text("type") {
+        "text" => !text("text").is_empty(),
+        // 8 is Shift; with another modifier a key is a shortcut.
+        "key" => {
+            text("action") == "down"
+                && text("key").chars().count() == 1
+                && input.get("modifiers").and_then(Value::as_u64).unwrap_or(0) & !8 == 0
+        }
+        _ => false,
+    }
+}
+
+#[repr(C)]
+struct Rect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize) -> *mut c_void;
+}
+
+#[link(name = "ImageIO", kind = "framework")]
+unsafe extern "C" {
+    fn CGImageSourceCreateWithData(data: *const c_void, options: *const c_void) -> *mut c_void;
+    fn CGImageSourceCreateImageAtIndex(source: *mut c_void, index: usize, options: *const c_void) -> *mut c_void;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGDisplayIsAsleep(display: u32) -> u32;
+    fn CGColorSpaceCreateDeviceRGB() -> *mut c_void;
+    fn CGBitmapContextCreate(
+        data: *mut c_void,
+        width: usize,
+        height: usize,
+        bits_per_component: usize,
+        bytes_per_row: usize,
+        space: *mut c_void,
+        info: u32,
+    ) -> *mut c_void;
+    fn CGContextDrawImage(context: *mut c_void, rect: Rect, image: *mut c_void);
+}
+
+const SAMPLE: usize = 32;
+/// No colour of a black picture is brighter (of 255).
+const BLACK: u8 = 8;
+
+/// Whether the picture is black all over. A picture that cannot be read is not called black.
+pub fn is_black(picture: &[u8]) -> bool {
+    let mut pixels = vec![0u8; SAMPLE * SAMPLE * 4];
+    let Ok(length) = isize::try_from(picture.len()) else { return false };
+    // SAFETY: every object is made here and released by `Cf`; `pixels` outlives the context and has the size that the
+    // context is told.
+    unsafe {
+        let data = Cf(CFDataCreate(std::ptr::null(), picture.as_ptr(), length));
+        if data.0.is_null() {
+            return false;
+        }
+        let source = Cf(CGImageSourceCreateWithData(data.0, std::ptr::null()));
+        if source.0.is_null() {
+            return false;
+        }
+        let image = Cf(CGImageSourceCreateImageAtIndex(source.0, 0, std::ptr::null()));
+        let space = Cf(CGColorSpaceCreateDeviceRGB());
+        if image.0.is_null() || space.0.is_null() {
+            return false;
+        }
+        // 1: the alpha is the last of the four bytes.
+        let context = Cf(CGBitmapContextCreate(pixels.as_mut_ptr().cast(), SAMPLE, SAMPLE, 8, SAMPLE * 4, space.0, 1));
+        if context.0.is_null() {
+            return false;
+        }
+        let side = SAMPLE as f64;
+        CGContextDrawImage(context.0, Rect { x: 0.0, y: 0.0, width: side, height: side }, image.0);
+    }
+    pixels.chunks_exact(4).all(|pixel| pixel[..3].iter().all(|colour| *colour <= BLACK))
 }
 
 #[link(name = "IOKit", kind = "framework")]
@@ -134,6 +304,12 @@ pub fn wake() {
             IOPMAssertionRelease(id);
         }
     }
+}
+
+/// The display is off now.
+pub fn display_asleep(display: u32) -> bool {
+    // SAFETY: a plain question about a display number.
+    unsafe { CGDisplayIsAsleep(display) != 0 }
 }
 
 /// Keeps the display on until it is dropped.
@@ -196,9 +372,59 @@ mod tests {
 
     #[test]
     fn only_the_owner_with_the_switch_on_gets_the_picture() {
-        assert_eq!(notice_key(true, true), None);
-        assert_eq!(notice_key(true, false), Some("status.remote.macLockScreenOff"));
-        assert_eq!(notice_key(false, true), Some("status.remote.macLockScreenOwnerOnly"));
-        assert_eq!(notice_key(false, false), Some("status.remote.macLockScreenOwnerOnly"));
+        assert_eq!(notice_key(true, true, true, true), None);
+        assert_eq!(notice_key(true, false, true, true), Some("status.remote.macLockScreenOff"));
+        assert_eq!(notice_key(true, false, false, true), Some("status.remote.macLockScreenNoScreenRecording"));
+        assert_eq!(notice_key(true, false, true, false), Some("status.remote.macLockScreenNoAccessibility"));
+        assert_eq!(notice_key(false, true, true, true), Some("status.remote.macLockScreenOwnerOnly"));
+        assert_eq!(notice_key(false, false, false, false), Some("status.remote.macLockScreenOwnerOnly"));
+    }
+
+    fn frame(mark: u8) -> Option<Arc<CapturedFrame>> {
+        Some(Arc::new(CapturedFrame { width: 1, height: 1, jpeg: vec![mark] }))
+    }
+
+    #[test]
+    fn keys_that_change_nothing_on_the_screen_are_told() {
+        let (sink, frames) = watch::channel(frame(1));
+        let mut watching = Watch::new(frames);
+        let start = Instant::now();
+        let never = |_: &[u8]| false;
+        assert_eq!(watching.trouble(start, never), None);
+        watching.typed(start);
+        assert_eq!(watching.trouble(start + Duration::from_secs(1), never), None);
+        watching.typed(start + Duration::from_secs(3));
+        assert_eq!(watching.trouble(start + KEY_PATIENCE, never), Some(Trouble::NoKeys));
+        sink.send(frame(2)).expect("a new picture");
+        assert_eq!(watching.trouble(start + KEY_PATIENCE * 2, never), None);
+        assert_eq!(watching.trouble(start + KEY_PATIENCE * 3, never), None);
+        assert_eq!(watching.trouble(start, |picture| picture == [2]), Some(Trouble::Black));
+    }
+
+    #[test]
+    fn only_characters_are_expected_to_show() {
+        assert!(shows_a_character(&json!({ "type": "key", "action": "down", "key": "a" })));
+        assert!(shows_a_character(&json!({ "type": "key", "action": "down", "key": "A", "modifiers": 8 })));
+        assert!(shows_a_character(&json!({ "type": "text", "text": "a" })));
+        assert!(!shows_a_character(&json!({ "type": "key", "action": "up", "key": "a" })));
+        assert!(!shows_a_character(&json!({ "type": "key", "action": "down", "key": "Escape" })));
+        assert!(!shows_a_character(&json!({ "type": "key", "action": "down", "key": "a", "modifiers": 4 })));
+        assert!(!shows_a_character(&json!({ "type": "pointer", "action": "down" })));
+    }
+
+    fn picture(colour: u8) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 4, 4);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().expect("a header").write_image_data(&[colour; 48]).expect("pixels");
+        bytes
+    }
+
+    #[test]
+    fn a_black_picture_is_known() {
+        assert!(is_black(&picture(0)));
+        assert!(!is_black(&picture(60)));
+        assert!(!is_black(b"not a picture"));
     }
 }

@@ -27,6 +27,11 @@ export const messages = defineMessages("error.remote", {
     "Windows on the host does not let CodeBot record its screen. Unlock Windows at the screen of the host and close any administrator prompt, then try again. If this continues, restart the host.",
   "error.remote.lockedAccessPermissions":
     "Turn on CodeBot in System Settings > Privacy & Security, in “Screen & System Audio Recording” and in “Accessibility”. Then turn this switch on again.",
+  "error.remote.lockedAccessOwnerOnly": "Only the owner of this server can change access to a locked computer.",
+  "error.remote.lockedAccessNoScreenRecording":
+    "Screen Recording is not allowed on that Mac. A person at that Mac must turn on CodeBot in System Settings > Privacy & Security > Screen & System Audio Recording.",
+  "error.remote.lockedAccessNoAccessibility":
+    "Accessibility is not allowed on that Mac. A person at that Mac must turn on CodeBot in System Settings > Privacy & Security > Accessibility.",
   "error.remote.lockedAccessUnsupported": "This computer cannot give remote desktop access while it is locked.",
   "error.remote.lockedAccessBusy": "A change to locked-screen access is already in progress.",
   "error.remote.lockedAccessChangeFailed":

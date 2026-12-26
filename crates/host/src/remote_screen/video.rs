@@ -565,7 +565,7 @@ mod tests {
         socket.send(Message::text(json!({ "type": "hello", "video": ["h264"], "fps": 30, "width": 1920 }).to_string())).await.expect("hello");
         let mut next = async || tokio::time::timeout(Duration::from_secs(5), socket.next()).await.expect("a message in time").expect("open").expect("a message");
         let told: Value = serde_json::from_str(next().await.to_text().expect("text")).expect("json");
-        assert_eq!(told, json!({ "type": "locked", "locked": true, "message": "The screen on Mac is locked" }));
+        assert_eq!(told, json!({ "type": "locked", "locked": true, "message": "The screen on Mac is locked", "allow": false }));
         locked.store(false, Ordering::SeqCst);
         let open: Value = serde_json::from_str(next().await.to_text().expect("text")).expect("json");
         assert_eq!(open, json!({ "type": "locked", "locked": false }));
