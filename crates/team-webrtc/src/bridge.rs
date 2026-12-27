@@ -115,7 +115,7 @@ impl Bridge {
     fn log_drop(&self, peer_id: &str, code: &str, stalled_ms: Option<f64>) {
         let line = self.drops().dropped(peer_id, code, stalled_ms, drops::now_ms());
         if let Some(line) = line {
-            tracing::info!(target: LOG, "WebRTC {line}");
+            tracing::info!(target: LOG, peer = %peer_id, "WebRTC {line}");
         }
     }
 
@@ -666,7 +666,7 @@ impl Bridge {
                 (Some(local), Some(remote)) => {
                     let line = self.drops().connected(&peer_id, drops::now_ms());
                     if let Some(line) = line {
-                        tracing::info!(target: LOG, "WebRTC {line}");
+                        tracing::info!(target: LOG, peer = %peer_id, "WebRTC {line}");
                     }
                     BridgeEvent::Connected {
                         peer_id,
