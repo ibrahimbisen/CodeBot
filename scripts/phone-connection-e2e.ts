@@ -17,6 +17,7 @@ import { startSignal, stopSignal } from "./signal-e2e-support";
 const PASSWORD = "phone-connection-password-1";
 const EMAIL = "owner@example.com";
 const OUT = "phone-connection-e2e";
+const background = process.env.CODEBOT_E2E_BACKGROUND === "1";
 const soakMinutes = Number(process.env.SOAK_MINUTES ?? "0");
 const teamClient = process.env.CODEBOT_TEAM_CLIENT_SOURCE;
 const checks = new Checks();
@@ -105,10 +106,15 @@ async function main(): Promise<void> {
   let signal = await startSignal(signalInput);
   closers.push(() => stopSignal(signal));
 
-  const app = await startOwner(join(runDir, "owner"), service.origin.replace("127.0.0.1", "localhost"));
+  const app = await startOwner(
+    join(runDir, "owner"),
+    service.origin.replace("127.0.0.1", "localhost"),
+    SHELL,
+    background ? { CODEBOT_SHELL_TEST_BACKGROUND: "phone.test" } : {},
+  );
   closers.push(() => app.steps.stop());
   closers.push(() => {
-    if (app.child.pid) process.kill(-app.child.pid, "SIGTERM");
+    if (app.child.pid && app.child.signalCode === null) process.kill(-app.child.pid, "SIGTERM");
   });
   if (!(await app.steps.waitForHello(120_000))) throw new Error(`The page did not start. See ${app.log}.`);
   const call = <R>(source: string, arg?: unknown) => app.steps.run<R>(source, arg ?? null, 60_000);
@@ -308,6 +314,39 @@ async function main(): Promise<void> {
     again.ok && notes.split(text).length === 2,
     `${again.status}, ${notes.split(text).length - 1} copies`,
   );
+
+  if (background) {
+    await call(`async () => window.codebot.setAppBehaviorPreference({ backgroundEngine: true })`);
+    await staysUp("closing the window with Command+Q keeps the phone connected", async () => {
+      await call(`async () => window.__TAURI__.core.invoke("shell_test_menu", { id: "app-quit" })`);
+      await sleep(20_000);
+      const sent = await send(crypto.randomUUID(), "sent while the window is closed");
+      return `send ${sent.status}`;
+    });
+    const waitingCopy = app.again(["--codebot-background"]);
+    closers.push(() => {
+      if (waitingCopy.pid) process.kill(-waitingCopy.pid, "SIGTERM");
+    });
+    await sleep(5_000);
+    const killed = Date.now();
+    if (app.child.pid) process.kill(app.child.pid, "SIGKILL");
+    await sleep(2_000);
+    await page.evaluate(() => window.phone.networkMoved());
+    await until(
+      "the waiting copy serves the phone",
+      async () => {
+        const connected = await connect();
+        return connected.ok ? ask("GET", "/v1/channels") : connected;
+      },
+      (answer) => answer.status === 200,
+      120_000,
+    );
+    checks.add(
+      "the phone reaches the computer again after the app was killed",
+      true,
+      `${Math.round((Date.now() - killed) / 1000)} s`,
+    );
+  }
 
   if (soakMinutes > 0) {
     await online();
