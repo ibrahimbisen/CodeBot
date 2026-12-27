@@ -205,7 +205,9 @@ impl Inner {
         let authentication = lock(&self.connections)
             .issue_for(server_id)
             .is_some_and(|issue| issue.code == "authentication_required");
-        if authentication {
+        if !authentication {
+            self.retry_suspended_later(server_id);
+        } else {
             self.forget_pictures(server_id);
         }
     }

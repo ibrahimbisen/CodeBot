@@ -81,6 +81,7 @@ struct State {
     status: HostStatus,
     runtime_generation: u64,
     web_rtc_online: bool,
+    start_again_later: bool,
     unreached_signal_url: Option<String>,
     /// `#boundAccountId`: `None` is `undefined`, `Some(None)` is `null`.
     bound_account_id: Option<Option<String>>,
@@ -89,13 +90,12 @@ struct State {
     shutdown: Option<Shared<BoxFuture<'static, HostResult<()>>>>,
 }
 
-const REPUBLISH_DELAYS: [Duration; 6] = [
+const REPUBLISH_DELAYS: [Duration; 5] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
     Duration::from_secs(15),
     Duration::from_secs(30),
     Duration::from_secs(60),
-    Duration::from_secs(300),
 ];
 
 pub struct HostService {
@@ -294,6 +294,7 @@ impl HostService {
                 status,
                 runtime_generation: 0,
                 web_rtc_online: false,
+                start_again_later: false,
                 unreached_signal_url: None,
                 bound_account_id: None,
                 start_operation: None,
@@ -498,8 +499,16 @@ impl HostService {
                 if host.state().status.phase != HostPhase::Error {
                     break;
                 }
-                match host.publish_local_server().await {
-                    Ok(()) => tracing::info!("The host connection works again."),
+                let linked = host.state().web_rtc_online;
+                let outcome = if linked {
+                    host.publish_local_server().await
+                } else {
+                    host.start(true).await.map(|_| ())
+                };
+                let phase = host.state().status.phase;
+                match outcome {
+                    Ok(()) if phase == HostPhase::Online => tracing::info!("The host connection works again."),
+                    Ok(()) => {}
                     Err(error) => tracing::warn!(error = %error.message, "The host connection did not start again."),
                 }
             }
@@ -1109,7 +1118,11 @@ impl HostService {
         self.state().start_operation = Some((number, operation.clone()));
         // `Effect.forkIn(..., runtime.scope)`: the start goes on when the caller stops waiting.
         tokio::spawn(operation.clone());
-        operation.await
+        let outcome = operation.await;
+        if std::mem::take(&mut self.state().start_again_later) {
+            self.publish_until_the_link_works();
+        }
+        outcome
     }
 
     /// `#cancelSupersededStartEffect(generation)`.
@@ -1187,6 +1200,7 @@ impl HostService {
             });
             return Ok(self.status_value());
         }
+        self.state().start_again_later = error.status.is_none_or(|status| status >= 500 || status == 408 || status == 429);
         self.set_status(StatusPatch {
             phase: Some(HostPhase::Error),
             api_online: Some(false),
