@@ -79,6 +79,25 @@ fn threads_and_memory() -> (Option<u64>, Option<u64>) {
     (None, None)
 }
 
+#[allow(unsafe_code)]
+pub fn swap_used_mb() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut usage: libc::xsw_usage = unsafe { std::mem::zeroed() };
+        let mut size = std::mem::size_of::<libc::xsw_usage>();
+        let read = unsafe {
+            libc::sysctlbyname(c"vm.swapusage".as_ptr(), (&raw mut usage).cast(), &mut size, std::ptr::null_mut(), 0)
+        };
+        (read == 0).then_some(usage.xsu_used >> 20)
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+pub fn swaps_heavily(total_bytes: u64) -> bool {
+    swap_used_mb().is_some_and(|used| used > (total_bytes >> 20) / 2)
+}
+
 pub fn sample(working_agents: usize, core_answer_ms: u64, longest_hook_ms: u64) -> Value {
     let (threads, memory_mb) = threads_and_memory();
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs());
@@ -91,6 +110,7 @@ pub fn sample(working_agents: usize, core_answer_ms: u64, longest_hook_ms: u64) 
         "workingAgents": working_agents,
         "coreAnswerMs": core_answer_ms,
         "longestHookMs": longest_hook_ms,
+        "swapMb": swap_used_mb(),
     })
 }
 
@@ -114,6 +134,7 @@ mod tests {
         if cfg!(target_os = "macos") {
             assert!(line["openFiles"].as_u64() > Some(0) && line["threads"].as_u64() > Some(0));
             assert!(line["fileLimit"].as_u64() > Some(256));
+            assert!(line["swapMb"].is_u64());
         }
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join(FILE), vec![b'x'; LARGEST as usize]).unwrap();

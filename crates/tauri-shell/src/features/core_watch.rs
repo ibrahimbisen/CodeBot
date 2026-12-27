@@ -107,13 +107,20 @@ fn watch(
             match wait(&answer, STEP, STEPS) {
                 Answer::Came(working) => {
                     let answered = asked.elapsed().as_millis() as u64;
-                    let free = (notices && check % CHECKS_PER_MEMORY_READ == 0)
+                    let memory = (notices && check % CHECKS_PER_MEMORY_READ == 0)
                         .then(|| runtime.block_on(codebot_os::machine::read_memory()))
-                        .flatten()
+                        .flatten();
+                    let free = memory
                         .and_then(|memory| low_memory::free_percent(memory.available_bytes, memory.total_bytes));
-                    let biggest = free
-                        .filter(|free| notice.due(*free, Instant::now()))
-                        .and_then(|_| low_memory::biggest(&codebot_os::memory::all_processes()));
+                    let biggest = free.zip(memory).and_then(|(free, memory)| {
+                        let swaps = health::swaps_heavily(memory.total_bytes);
+                        if !swaps && !low_memory::is_short(free, false, 0, memory.total_bytes) {
+                            return None;
+                        }
+                        low_memory::biggest(&codebot_os::memory::all_processes())
+                            .filter(|(_, bytes)| low_memory::is_short(free, swaps, *bytes, memory.total_bytes))
+                            .filter(|_| notice.due(Instant::now()))
+                    });
                     if check % CHECKS_PER_RECORD == 0 || biggest.is_some() {
                         let mut line = health::sample(working, answered, codebot_claude::agent::take_longest_hook_ms());
                         merge(&mut line, low_memory::app_memory(pages().as_ref()));
@@ -135,7 +142,7 @@ fn watch(
                 Answer::Late => {}
             }
             tracing::error!("The core gave no answer for 60 seconds.");
-            sample(&logs);
+            sample_process(std::process::id(), &logs.join("hang-sample.txt"));
             tell(true);
             if answer.recv().is_err() {
                 return;
@@ -155,15 +162,14 @@ fn merge(line: &mut Value, more: Value) {
     }
 }
 
-fn sample(logs: &Path) {
+pub fn sample_process(pid: impl ToString, file: &Path) {
     if !cfg!(target_os = "macos") {
         return;
     }
-    let file: PathBuf = logs.join("hang-sample.txt");
     let written = std::process::Command::new("/usr/bin/sample")
-        .arg(std::process::id().to_string())
+        .arg(pid.to_string())
         .args(["3", "-mayDie", "-file"])
-        .arg(&file)
+        .arg(file)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();

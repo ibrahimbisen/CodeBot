@@ -319,6 +319,10 @@ pub fn end_stuck_page(app: &AppHandle, label: &str) {
     });
 }
 
+pub async fn page_process(app: &AppHandle, window: &WebviewWindow) -> Option<i32> {
+    own_content_process(app, window).await
+}
+
 /// The content process of a page when no other web view uses it.
 async fn own_content_process(app: &AppHandle, window: &WebviewWindow) -> Option<i32> {
     let main = app.get_webview(window.label())?;

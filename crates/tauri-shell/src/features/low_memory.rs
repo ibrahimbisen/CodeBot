@@ -19,10 +19,7 @@ pub struct Notice {
 }
 
 impl Notice {
-    pub fn due(&mut self, free_percent: u64, now: Instant) -> bool {
-        if free_percent >= LOW_PERCENT {
-            return false;
-        }
+    pub fn due(&mut self, now: Instant) -> bool {
         if self.told_at.is_some_and(|told| now.saturating_duration_since(told) < TELL_AGAIN_AFTER) {
             return false;
         }
@@ -41,6 +38,10 @@ pub fn biggest(processes: &[ProcessMemory]) -> Option<(String, u64)> {
         *programs.entry(program(&process.name)).or_default() += process.bytes;
     }
     programs.into_iter().max_by_key(|(_, bytes)| *bytes).map(|(name, bytes)| (name.to_owned(), bytes))
+}
+
+pub fn is_short(free_percent: u64, swaps_heavily: bool, biggest_bytes: u64, total_bytes: u64) -> bool {
+    free_percent < LOW_PERCENT || (swaps_heavily && biggest_bytes > total_bytes / 2)
 }
 
 pub fn size(bytes: u64) -> String {
@@ -89,10 +90,17 @@ mod tests {
     fn a_low_computer_is_told_once_an_hour() {
         let mut notice = Notice::default();
         let start = Instant::now();
-        assert!(!notice.due(free_percent(50, 100).unwrap(), start));
-        assert!(notice.due(free_percent(3, 100).unwrap(), start));
-        assert!(!notice.due(3, start + Duration::from_secs(60)));
-        assert!(notice.due(3, start + TELL_AGAIN_AFTER));
+        assert!(notice.due(start));
+        assert!(!notice.due(start + Duration::from_secs(60)));
+        assert!(notice.due(start + TELL_AGAIN_AFTER));
+    }
+
+    #[test]
+    fn a_computer_is_short_of_memory_with_little_free_or_one_program_that_fills_the_swap() {
+        assert!(is_short(free_percent(3, 100).unwrap(), false, 0, 24));
+        assert!(!is_short(50, false, 40, 24));
+        assert!(!is_short(31, true, 8, 24));
+        assert!(is_short(31, true, 43, 24));
     }
 
     #[test]

@@ -220,6 +220,7 @@ pub fn on_second_instance(app: &AppHandle, argv: &[String]) {
 /// exit (the Velm exit gate of `main.rs` can hold it).
 pub fn quit(app: &AppHandle, reason: &str) {
     tracing::info!(reason, "quit");
+    super::page_watch::note_at_quit(app);
     record_exit(reason);
     begin_quit(app);
     app.exit(0);

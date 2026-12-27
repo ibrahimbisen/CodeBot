@@ -24,6 +24,15 @@ macOS desktop app only. Code: `crates/restart-guard`, `features/restart_guard.rs
 - Agents start 2 at a time, and only while the free memory is above the limit of the memory hold.
 - An end that is older than 24 hours is only shown.
 
+## A frozen window
+
+This is separate from the watcher. The app itself asks each shown window every 5 seconds to run a small
+script (`features/page_watch.rs`). The window starts again, and the agents go on, when the page runs no
+script for 30 seconds, or draws no frame for 30 seconds while the user is at the computer. When the
+computer is short of memory the limit is 90 seconds. Before that, a sample of the page goes to
+`logs/main/window-stuck-sample.txt`. At most 3 times in 30 minutes.
+`scripts/window-freeze-e2e.ts` tests it.
+
 ## Test
 
 `scripts/restart-after-freeze-e2e.ts` runs a hidden app with its own data folder. Set
