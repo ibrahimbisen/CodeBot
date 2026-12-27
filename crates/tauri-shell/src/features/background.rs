@@ -74,7 +74,8 @@ impl FileService {
     }
 
     fn save(&self, registered: bool, starts: u64) -> Result<(), String> {
-        let value = serde_json::json!({ "label": self.label, "registered": registered, "starts": starts });
+        let refused = self.read()["refused"] == true;
+        let value = serde_json::json!({ "label": self.label, "registered": registered, "starts": starts, "refused": refused });
         crate::prefs::write_json_atomically(&self.path, &value).map_err(|error| error.to_string())
     }
 
@@ -222,6 +223,7 @@ fn number_in(path: &Path) -> Option<u64> {
 }
 
 fn write_mark(data: &Path, name: &str, value: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(folder(data))?;
     crate::prefs::write_atomically(&folder(data).join(name), value.as_bytes())
 }
 

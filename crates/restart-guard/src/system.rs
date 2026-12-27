@@ -15,6 +15,7 @@ struct Computer {
     program: PathBuf,
     system: System,
     start: Instant,
+    test: bool,
 }
 
 impl World for Computer {
@@ -64,7 +65,7 @@ impl World for Computer {
         if crate::background_stopped(&self.data) {
             return;
         }
-        if cfg!(target_os = "macos") && crate::background_enabled(&self.data) && crate::kickstart(crate::BACKGROUND_SERVICE_LABEL) {
+        if cfg!(target_os = "macos") && !self.test && crate::background_enabled(&self.data) && crate::kickstart(crate::BACKGROUND_SERVICE_LABEL) {
             return;
         }
         let user_data = std::env::var_os("CODEBOT_USER_DATA");
@@ -135,7 +136,7 @@ pub fn run_if_requested(test_times: Option<&str>) -> bool {
     }
     let Some(_lock) = crate::app::watcher_lock(&data) else { return true };
     let config = test_times.and_then(times).unwrap_or_default();
-    let mut computer = Computer { data: data.clone(), program, system: System::new(), start: Instant::now() };
+    let mut computer = Computer { data: data.clone(), program, system: System::new(), start: Instant::now(), test: test_times.is_some() };
     computer.log("watching");
     let end = watch(&data, config, &mut computer);
     computer.log(&format!("the watcher ends: {end:?}"));
