@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { makeFolders, type SessionFolders, writeCodexLauncher, writeProviderFakes } from "../e2e/harness/environment";
 import { REPO } from "../e2e/harness/paths";
@@ -122,9 +122,8 @@ export async function startOwner(
   const log = join(root, "shell.log");
   const fd = openSync(log, "w");
   logs.add(log);
-  const child = spawn(shell, [], {
+  const options = {
     cwd: folders.workspace,
-    stdio: ["ignore", fd, fd],
     detached: true,
     env: {
       ...systemEnvironment(folders),
@@ -153,8 +152,9 @@ export async function startOwner(
       CODEBOT_BROWSER_SYSTEM: "0",
       RUST_BACKTRACE: "1",
     },
-  });
-  closeSync(fd);
+  };
+  const again = (args: string[] = []) => spawn(shell, args, { ...options, stdio: ["ignore", fd, fd] });
+  const child = again();
   say(`${basename(root)} app: pid ${child.pid}, log ${log}`);
-  return { child, steps, log };
+  return { child, steps, log, again };
 }

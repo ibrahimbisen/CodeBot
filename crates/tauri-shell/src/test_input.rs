@@ -121,6 +121,9 @@ fn menu_item<R: tauri::Runtime>(items: Vec<MenuItemKind<R>>, id: &str) -> Option
 #[tauri::command]
 pub fn shell_test_menu(app: AppHandle, webview: tauri::Webview, id: String) -> Result<Value, String> {
     require_render_mode("shell_test_menu")?;
+    if id == app_menu::QUIT_ID || id == app_menu::QUIT_COMPLETELY_ID {
+        return click_later(app, id);
+    }
     if id != app_menu::SETTINGS_ID {
         return Err(format!("shell_test_menu clicks only {}.", app_menu::SETTINGS_ID));
     }
@@ -134,6 +137,21 @@ pub fn shell_test_menu(app: AppHandle, webview: tauri::Webview, id: String) -> R
     let window = app.get_webview_window(webview.label()).ok_or("The calling window is gone.")?;
     lifecycle::send_to_window(&window, app_menu::OPEN_SETTINGS, Value::Null);
     Ok(json!({ "item": item.text().map_err(|e| e.to_string())?, "window": window.label() }))
+}
+
+fn click_later(app: AppHandle, id: String) -> Result<Value, String> {
+    let menu = app.menu().ok_or("The app has no menu.")?;
+    if menu_item(menu.items().map_err(|e| e.to_string())?, &id).is_none() {
+        return Err(format!("The app menu has no item {id}."));
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = app_menu::handle(&handle, &id, None);
+        });
+    });
+    Ok(Value::Null)
 }
 
 #[tauri::command]

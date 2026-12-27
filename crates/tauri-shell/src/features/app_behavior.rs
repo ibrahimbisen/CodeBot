@@ -391,7 +391,7 @@ mod tests {
         let behavior = AppBehavior::load(path.clone(), Some(Box::new(FakeLogin(login.clone(), false))), Offers::desktop("macos"));
         assert_eq!(
             behavior.get(),
-            json!({"launchAtLogin": false, "keepRunningInBackground": true, "keepAwake": false, "keepAwakeOnBattery": false, "keepAwakeLidClosed": null, "quitGuard": "always", "restartAfterCrash": true})
+            json!({"launchAtLogin": false, "keepRunningInBackground": true, "keepAwake": false, "keepAwakeOnBattery": false, "keepAwakeLidClosed": null, "quitGuard": "always", "restartAfterCrash": true, "backgroundEngine": null})
         );
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
@@ -437,7 +437,7 @@ mod tests {
         assert_eq!(behavior.quit_guard(), QuitGuard::Always);
         assert_eq!(
             behavior.get(),
-            json!({"launchAtLogin": null, "keepRunningInBackground": true, "keepAwake": null, "keepAwakeOnBattery": null, "keepAwakeLidClosed": null, "quitGuard": null, "restartAfterCrash": null})
+            json!({"launchAtLogin": null, "keepRunningInBackground": true, "keepAwake": null, "keepAwakeOnBattery": null, "keepAwakeLidClosed": null, "quitGuard": null, "restartAfterCrash": null, "backgroundEngine": null})
         );
         let unchanged = behavior.set(&Change { keep_awake: Some(true), quit_guard: Some(QuitGuard::Never), ..Change::default() }).unwrap();
         assert_eq!(unchanged["keepAwake"], Value::Null);

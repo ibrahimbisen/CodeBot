@@ -686,6 +686,11 @@ fn the_restart_watcher_does_not_stop_an_update() {
     let flag = codebot_restart_guard::WATCHER_FLAG;
     let processes = format!("   44     1   501 {exe}\n  90     1   501 {exe} {flag} /Users/a/Library/Application Support/CodeBot\n");
     assert_eq!(parse_siblings(&processes, exe, 44), []);
+    let waiting = codebot_restart_guard::BACKGROUND_ARGUMENT;
+    let own = format!("{processes}  91     1   501 {exe} {waiting}\n");
+    assert_eq!(parse_siblings(&own, exe, 44), []);
+    let someone = format!("{processes}  92     1   502 {exe} {waiting}\n");
+    assert_eq!(parse_siblings(&someone, exe, 44), [Sibling { pid: 92, uid: 502 }]);
     let other = format!("{processes}  200     1   501 {exe} --hidden\n");
     assert_eq!(parse_siblings(&other, exe, 44), [Sibling { pid: 200, uid: 501 }]);
 }
