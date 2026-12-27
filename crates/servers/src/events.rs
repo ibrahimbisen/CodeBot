@@ -26,7 +26,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_util::sync::CancellationToken;
 
 const RECONNECT_BASE_MS: f64 = 1_000.0;
-const RECONNECT_MAX_MS: f64 = 60_000.0;
+const RECONNECT_MAX_MS: f64 = 30_000.0;
 /// The longest wait for a host that was online in the last 10 minutes: it is probably busy or restarts, so the
 /// connection must be back soon after it answers again (not in TS, where the wait grows to 60 s).
 const RECENT_HOST_RECONNECT_MAX_MS: f64 = 15_000.0;
@@ -37,8 +37,9 @@ const SERVICE_RETURN_SPREAD_MS: f64 = 1_000.0;
 const RETRY_LOST_PAUSE_MS: f64 = 5_000.0;
 const LINK_CHECK: Duration = Duration::from_secs(5);
 const LINK_CHECK_LATE: Duration = Duration::from_secs(15);
-const HOST_OFFLINE_RETRY_MS: f64 = 5.0 * 60_000.0;
-const HOST_OFFLINE_UNFOCUSED_RETRY_MS: f64 = 15.0 * 60_000.0;
+const HOST_OFFLINE_RETRY_MS: f64 = 30_000.0;
+const HOST_OFFLINE_UNFOCUSED_RETRY_MS: f64 = 60_000.0;
+const SUSPENDED_RETRY: Duration = Duration::from_secs(5 * 60);
 const HOST_RECENTLY_ONLINE_MS: f64 = 10.0 * 60_000.0;
 const HOSTED_SERVER_START_RETRY_MS: f64 = 5_000.0;
 const HEALTHY_MS: f64 = 30_000.0;
@@ -642,6 +643,19 @@ impl Inner {
         self.schedule_reconnect(server_id);
     }
 
+    pub(crate) fn retry_suspended_later(self: &Arc<Self>, server_id: &str) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        let (weak, id) = (Arc::downgrade(self), server_id.to_string());
+        runtime.spawn(async move {
+            tokio::time::sleep(SUSPENDED_RETRY).await;
+            let Some(this) = weak.upgrade() else { return };
+            if this.is_reconnect_suspended(&id) && lock(&this.store).has(&id) {
+                this.resume_reconnect(&id);
+                this.ensure(&id);
+            }
+        });
+    }
+
     /// `resumeReconnect(serverId)`.
     pub(crate) fn resume_reconnect(&self, server_id: &str) {
         self.stream().resume_reconnect(server_id);
@@ -1197,7 +1211,7 @@ mod tests {
     fn a_host_that_was_just_online_is_tried_often() {
         let waits = |recent| (1..=8).map(|attempt| reconnect_wait(attempt, recent)).collect::<Vec<_>>();
         assert_eq!(waits(true), [1e3, 2e3, 4e3, 8e3, 15e3, 15e3, 15e3, 15e3]);
-        assert_eq!(waits(false), [1e3, 2e3, 4e3, 8e3, 16e3, 32e3, 60e3, 60e3]);
+        assert_eq!(waits(false), [1e3, 2e3, 4e3, 8e3, 16e3, 30e3, 30e3, 30e3]);
     }
 
     #[test]
@@ -1210,6 +1224,46 @@ mod tests {
         assert!(at(5_000.0, home).needs_reconnect(at(0.0, None)));
         assert!(at(60_000.0, home).needs_reconnect(at(0.0, home)));
         assert!(!at(60_000.0, None).needs_reconnect(at(0.0, home)));
+    }
+
+    async fn tries_after_an_offline_answer(focused: bool, wait: u64) -> u32 {
+        const HOST: &str = "436be359-9459-41b2-9fb2-5db276b6d239";
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("servers.json");
+        let server = json!({
+            "id": HOST, "name": "Studio", "apiUrl": format!("webrtc://{HOST}"), "fingerprint": "", "username": "max@example.com",
+            "encryptedToken": "", "remoteDesktopAvailable": false, "logoVersion": null, "role": "member", "transport": "webrtc-v2",
+        });
+        std::fs::write(&path, serde_json::to_vec(&json!({ "version": 1, "activeServerId": "local", "servers": [server] })).unwrap()).unwrap();
+        let config = crate::manager::ManagerConfig::new(path, Arc::new(PlainCipher), codebot_app_services::AppServices::default());
+        let manager = RemoteServerManager::new(config);
+        manager.initialize().await.unwrap();
+        {
+            let mut stream = manager.0.stream();
+            stream.enabled = true;
+            stream.app_focused = focused;
+        }
+        manager.0.mark_host_offline(HOST);
+        manager.0.schedule_reconnect(HOST);
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        manager.0.stream().reconnect_attempts.get(HOST).copied().unwrap_or(0)
+    }
+
+    struct PlainCipher;
+    use crate::error::Outcome;
+    impl crate::store::TokenCipher for PlainCipher {
+        fn encrypt(&self, value: &str) -> Outcome<Vec<u8>> {
+            Ok(value.as_bytes().to_vec())
+        }
+        fn decrypt(&self, value: &[u8]) -> Outcome<String> {
+            Ok(String::from_utf8_lossy(value).into_owned())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_computer_that_the_service_calls_offline_is_tried_again_within_a_minute() {
+        assert!(tries_after_an_offline_answer(true, 37).await > 1);
+        assert!(tries_after_an_offline_answer(false, 73).await > 1);
     }
 
     #[test]

@@ -228,7 +228,43 @@ async function hoverRetry(): Promise<void> {
   checks.add("a retry by hand asks at once and answers", count > 0 && ms < TARGET_MS, `${count} asks; ${ms} ms`);
 }
 
+async function hostStartsWhileAway(): Promise<void> {
+  await until("online before the test", look, online, 120_000);
+  await world.host.quit();
+  await gate.close();
+  await world.stopSignalServer();
+  await world.stopAccount();
+  await world.startHostApp();
+  await sleep(45_000);
+  await servicesBack();
+  const ms = await timeToOnline(150_000);
+  checks.add(
+    "the other computer starts while the service is away: online again",
+    ms !== null,
+    ms === null ? "not online after 150 s" : `${ms} ms after the service is back`,
+  );
+}
+
+async function hostStopsAnswering(): Promise<void> {
+  await until("online before the test", look, online, 120_000);
+  await sleep(10_000);
+  world.host.freeze(true);
+  const frozen = Date.now();
+  await until("the client noticed", look, (seen) => !online(seen), 90_000).catch(() => undefined);
+  const noticed = Date.now() - frozen;
+  await sleep(Math.max(0, 60_000 - noticed));
+  world.host.freeze(false);
+  const ms = await timeToOnline(150_000);
+  checks.add(
+    "the other computer stops answering: shown as not connected, then online again",
+    noticed < 20_000 && ms !== null,
+    `not connected after ${noticed} ms; ${ms === null ? "not online after 150 s" : `online ${ms} ms after it answers again`}`,
+  );
+}
+
 const scenarios: Array<[string, () => Promise<void>]> = [
+  ["early", hostStartsWhileAway],
+  ["frozen", hostStopsAnswering],
   ["live", liveLink],
   ["lost", lostLink],
   ["first", clientStartsFirst],

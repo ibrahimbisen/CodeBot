@@ -1164,6 +1164,24 @@ mod tests {
         assert!(!manager.0.is_reconnect_suspended(HOST));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_computer_that_needs_an_update_is_tried_again_later() {
+        let account = Arc::new(Account::default());
+        let (manager, _folder) = joined(&account).await;
+        let needs_update = Failure::Request {
+            status: 426,
+            code: Some("host_update_required".into()),
+            message: "Update it.".into(),
+            reference: None,
+        };
+        lock(&manager.0.connections).report_error(HOST, &needs_update, Some("error"));
+        manager.0.suspend_server(HOST);
+        tokio::time::sleep(Duration::from_secs(299)).await;
+        assert!(manager.0.is_reconnect_suspended(HOST));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(!manager.0.is_reconnect_suspended(HOST));
+    }
+
     /// A host that advertises `remote-desktop` and is ready only after `ready` is set, as a computer whose screen
     /// capture starts late.
     #[tokio::test(flavor = "multi_thread")]

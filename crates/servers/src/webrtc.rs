@@ -274,9 +274,11 @@ async fn connected_or_offline(connecting: SharedConnect, mut host_waiting: watch
     }
 }
 
-const LINK_CHECK_EVERY: Duration = Duration::from_secs(2);
-const LINK_QUIET_AFTER: Duration = Duration::from_secs(8);
-const LINK_ANSWER_WITHIN: Duration = Duration::from_secs(20);
+const LINK_CHECK_EVERY: Duration = Duration::from_secs(1);
+const LINK_STALL: Duration = Duration::from_secs(6);
+const LINK_QUIET_AFTER: Duration = Duration::from_secs(5);
+const LINK_ANSWER_WITHIN: Duration = Duration::from_secs(9);
+const LIVE_CHECK_TIMEOUT_MS: u64 = 10_000;
 const LINK_ANSWER_WITHIN_A_TRANSFER: Duration = Duration::from_secs(60);
 
 struct Active {
@@ -553,7 +555,8 @@ impl Transport {
     async fn check(&self, host_id: &str, ask: Ask) -> Outcome<()> {
         let checked = lock(&self.0.state).active.get(host_id).filter(|active| active.connected).map(|active| active.attempt);
         if let Some(attempt) = checked {
-            let answer = self.0.clone().request_response(host_id.to_string(), COMPATIBILITY_PATH.into(), RequestOptions::default()).await;
+            let options = RequestOptions { timeout_ms: Some(LIVE_CHECK_TIMEOUT_MS), ..RequestOptions::default() };
+            let answer = self.0.clone().request_response(host_id.to_string(), COMPATIBILITY_PATH.into(), options).await;
             match answer {
                 Ok(_) => return Ok(()),
                 Err(Failure::Request { code: Some(code), .. }) if code == "remote_timeout" => {
@@ -1451,7 +1454,7 @@ impl TInner {
             loop {
                 tokio::time::sleep(LINK_CHECK_EVERY).await;
                 let Some(inner) = weak.upgrade() else { return };
-                let stalled = ticked_at.elapsed() > LINK_CHECK_EVERY * 3;
+                let stalled = ticked_at.elapsed() > LINK_STALL;
                 ticked_at = tokio::time::Instant::now();
                 let heard_at = {
                     let state = inner.state();
@@ -2118,11 +2121,22 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_host_that_answers_nothing_shows_as_offline_within_30_seconds() {
+    async fn a_host_that_answers_nothing_shows_as_offline_within_15_seconds() {
         let (manager, _folder) = linked_manager().await;
         manager.0.webrtc.0.watch_link("host-1", 1);
-        assert_eq!(state_of_host(&manager, Duration::from_secs(20)).await, "online");
-        assert_eq!(state_of_host(&manager, Duration::from_secs(12)).await, "offline");
+        assert_eq!(state_of_host(&manager, Duration::from_secs(12)).await, "online");
+        assert_eq!(state_of_host(&manager, Duration::from_millis(3_100)).await, "offline");
+    }
+
+    #[tokio::test]
+    async fn a_live_check_after_a_wake_gives_up_on_a_dead_link_within_11_seconds() {
+        let (manager, folder) = linked_manager().await;
+        let _files = linked_files(&manager, folder.path()).await;
+        let transport = manager.0.webrtc.clone();
+        let check = tokio::spawn(async move { transport.retry_when_online("host-1").await });
+        assert_eq!(state_of_host(&manager, Duration::from_secs(9)).await, "online");
+        assert_eq!(state_of_host(&manager, Duration::from_millis(2_000)).await, "offline");
+        check.abort();
     }
 
     #[tokio::test(start_paused = true)]

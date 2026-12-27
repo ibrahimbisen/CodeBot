@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use async_trait::async_trait;
 use codebot_app_services::{AppServices, CentralAuth, ServiceError};
 use codebot_host::app::open_team_store;
-use codebot_host::ports::{
+use codebot_host::ports::{WebRtcGateway, 
     BoxFuture, HostResult, IdleRemoteScreen, LocalTeamApi, LockedScreenAccess, MemberStores, NoBrowser, NoRuntimeLockedAccess, TeamApi,
 };
 use codebot_host::rpc;
@@ -61,6 +61,9 @@ impl CentralAuth for Account {
     }
     async fn resolve_api_url(&self, path: &str) -> Result<String, ServiceError> {
         codebot_app_services::account::resolve_url(self.api_url, path)
+    }
+    async fn issue_remote_host_ticket(&self, _host_id: &str, _home: Option<Value>) -> Result<Value, ServiceError> {
+        Ok(json!({ "signalUrl": "wss://signal.example.test", "ticket": "ticket" }))
     }
     async fn register_remote_host(&self, input: Value) -> Result<Value, ServiceError> {
         if *self.fail_register.lock().unwrap() {
@@ -209,6 +212,40 @@ async fn fixture(signed_in: bool) -> Fixture {
 }
 
 async fn fixture_at(signed_in: bool, api_url: &'static str) -> Fixture {
+    fixture_with(signed_in, api_url, None).await
+}
+
+struct Link;
+
+impl WebRtcGateway for Link {
+    fn prepare(&self) -> BoxFuture<'_, HostResult<()>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn start(&self, _host_id: String, _signal_url: String, _ticket: String, _local_api_port: Option<u16>) -> BoxFuture<'_, HostResult<()>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn stop(&self) -> BoxFuture<'_, HostResult<()>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn revoke_session(&self, _session_id: String) -> BoxFuture<'_, HostResult<()>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_that_fails_while_the_account_service_is_away_is_tried_again() {
+    let f = fixture_with(true, SELF_HOSTED_API_URL, Some(Arc::new(Link))).await;
+    rpc::handle(&f.service, "host:configure", &json!({ "serverName": "Studio" })).await.expect("configured");
+    *f.account.fail_register.lock().unwrap() = true;
+    let started = rpc::handle(&f.service, "host:start", &Value::Null).await.expect("a status");
+    assert_eq!(started["phase"], "error");
+    tokio::time::sleep(std::time::Duration::from_secs(200)).await;
+    *f.account.fail_register.lock().unwrap() = false;
+    tokio::time::sleep(std::time::Duration::from_secs(61)).await;
+    assert_eq!(f.service.get_status().to_value()["phase"], "online");
+}
+
+async fn fixture_with(signed_in: bool, api_url: &'static str, webrtc: Option<Arc<dyn WebRtcGateway>>) -> Fixture {
     let dir = tempfile::tempdir().expect("a temporary folder");
     let services = AppServices::not_ready();
     let account = Arc::new(Account { api_url, ..Account::default() });
@@ -229,7 +266,7 @@ async fn fixture_at(signed_in: bool, api_url: &'static str) -> Fixture {
         ports: HostPorts {
             screen: Arc::new(IdleRemoteScreen::new("darwin", false, false, Some(Arc::clone(&locked)))),
             api: api.clone(),
-            webrtc: None,
+            webrtc,
             browser: Arc::new(NoBrowser),
             locked: Some(locked),
             members: people.clone(),
