@@ -198,7 +198,6 @@ mod tests {
     /// The scoped requests that the app answers only for the computer that it runs on.
     const ONLY_HERE: &[&str] = &[
         "agent:read-subagent-transcript",
-        "agent:stop-subagents",
         "explorer:checkpoint-restore",
         "explorer:checkpoints",
         "explorer:git-action-plan",
