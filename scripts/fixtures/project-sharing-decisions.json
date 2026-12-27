@@ -353,6 +353,7 @@
     "/v1/agent-approvals/media/respond": "agent",
     "/v1/agent-approvals/read": "rule",
     "/v1/agent-approvals/send-phone-feedback": "rule",
+    "/v1/agent-background/stop": "agent",
     "/v1/agent-checkers/control": "agent",
     "/v1/agent-checkers/list": "agent",
     "/v1/agent-checkers/start": "agent",

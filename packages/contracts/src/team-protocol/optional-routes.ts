@@ -5,6 +5,7 @@ import { AGENT_ACCESS_CODECS } from "./agent-access-v1";
 import { AGENT_ACTIVE_QUEUES_CODECS } from "./agent-active-queues-v1";
 import { AGENT_ADMIN_CODECS } from "./agent-admin-v1";
 import { AGENT_ARCHIVED_THREADS_CODECS } from "./agent-archived-threads-v1";
+import { AGENT_BACKGROUND_STOP_CODECS } from "./agent-background-stop-v1";
 import { AGENT_BACKUP_MODELS_CODECS } from "./agent-backup-models-v1";
 import { AGENT_BUILTIN_MEMORY_CODECS } from "./agent-builtin-memory-v1";
 import { AGENT_CHECKER_CODECS } from "./agent-checker-v1";
@@ -408,6 +409,7 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...SIDE_QUESTION_CODECS,
   ...AGENT_CHECKER_CODECS,
   ...CHAT_REWIND_CODECS,
+  ...AGENT_BACKGROUND_STOP_CODECS,
   ...LIVE_VOICE_CODECS,
   ...LIVE_VOICE_ACCOUNT_CODECS,
   ...VOICE_TRANSCRIPTION_CODECS,

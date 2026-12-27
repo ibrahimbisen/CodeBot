@@ -36,6 +36,7 @@ pub const TURN_STEP_DETAILS: &str = "turn-step-details-v1";
 pub const BACKGROUND_PROCESSES: &str = "background-processes-v1";
 pub const AGENT_CHECKER: &str = "agent-checker-v1";
 pub const CHAT_REWIND: &str = "chat-rewind-v1";
+pub const BACKGROUND_STOP: &str = "agent-background-stop-v1";
 
 /// `AGENT_WELCOME_CAPABILITY`: `POST /v1/agents` keeps the first message of a new agent out of the chat.
 const AGENT_WELCOME: &str = "agent-welcome-v1";
@@ -56,6 +57,7 @@ pub const AGENT_CAPABILITIES: &[&str] = &[
     SIDE_QUESTION_THREADS,
     AGENT_CHECKER,
     CHAT_REWIND,
+    BACKGROUND_STOP,
 ];
 
 /// `AGENT_WAITS_REQUEST_TEXT_LIMIT`.
@@ -107,6 +109,7 @@ fn unsupported(path: &str) -> Option<(&'static str, &'static str)> {
         "/v1/agent-checkers/list" | "/v1/agent-checkers/start" | "/v1/agent-checkers/control" => {
             (AGENT_CHECKER, "error.team.checkerUnsupported")
         }
+        "/v1/agent-background/stop" => (BACKGROUND_STOP, "error.team.backgroundProcessesUnsupported"),
         "/v1/agents/turn-step-details" => (TURN_STEP_DETAILS, "error.project.replyUnsupported"),
         "/v1/admin/background-processes/list" | "/v1/admin/background-processes/stop" => {
             (BACKGROUND_PROCESSES, "error.team.backgroundProcessesUnsupported")
@@ -206,6 +209,12 @@ pub async fn route_chat_extras(
         "/v1/agent-context/compact" => {
             let agent_id = agent_of(&body, view, "chat")?;
             call("agent:compact-context", json!(agent_id)).await?;
+            done()
+        }
+        "/v1/agent-background/stop" => {
+            let agent_id = agent_of(&body, view, "manage")?;
+            let input = json!({ "agentId": agent_id, "taskIds": body.get("taskIds") });
+            call("agent:stop-subagents", input).await?;
             done()
         }
         "/v1/agent-context/compact-task" => {

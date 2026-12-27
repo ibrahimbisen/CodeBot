@@ -307,7 +307,7 @@ fn background_entries(entries: &Value, sending: bool) -> Res {
     Ok(Value::Array(projected.into_iter().filter(valid).collect()))
 }
 
-/// `withRuntimeSnapshotBackgroundWork`.
+/// `withRuntimeSnapshotBackgroundWork`. The commands themselves go along, so a joined computer can show them.
 fn with_runtime_snapshot_background_work(projected: &Value, source: &Value, sending: bool) -> Res {
     if type_of(projected) != Some("runtime-snapshot") {
         return Ok(projected.clone());
@@ -315,9 +315,20 @@ fn with_runtime_snapshot_background_work(projected: &Value, source: &Value, send
     let (Some(snapshot), Some(from_snapshot)) = (projected.get("snapshot").and_then(Value::as_object), source.get("snapshot").and_then(Value::as_object)) else {
         return Ok(projected.clone());
     };
-    let Some(work) = from_snapshot.get("backgroundWork") else { return Ok(projected.clone()) };
+    let (work, processes) = (from_snapshot.get("backgroundWork"), from_snapshot.get("backgroundProcesses"));
+    if work.is_none() && processes.is_none() {
+        return Ok(projected.clone());
+    }
     let mut snapshot = snapshot.clone();
-    snapshot.insert("backgroundWork".into(), background_entries(work, sending)?);
+    if let Some(work) = work {
+        snapshot.insert("backgroundWork".into(), background_entries(work, sending)?);
+    }
+    if let Some(processes) = processes {
+        if !processes.is_array() {
+            return err("Invalid background processes.");
+        }
+        snapshot.insert("backgroundProcesses".into(), processes.clone());
+    }
     Ok(with_key(projected, "snapshot", Value::Object(snapshot)))
 }
 

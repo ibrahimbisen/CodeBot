@@ -322,6 +322,7 @@
   "/v1/agent-active-queues/list": "read",
   "/v1/agent-approvals/read": "read",
   "/v1/agent-approvals/send-phone-feedback": "write",
+  "/v1/agent-background/stop": "write",
   "/v1/agent-checkers/control": "write",
   "/v1/agent-checkers/list": "read",
   "/v1/agent-checkers/start": "write",

@@ -21,6 +21,7 @@
     "./routine-schedule-draft": "./src/routine-schedule-draft.ts",
     "./routines-once": "./src/routines-once.ts",
     "./runtime-attention": "./src/runtime-attention.ts",
+    "./background-commands": "./src/background-commands.ts",
     "./agent-notifications": "./src/agent-notifications.ts",
     "./channel-notifications": "./src/channel-notifications.ts",
     "./webrtc-framing": "./src/webrtc-framing.ts",

@@ -343,6 +343,7 @@
     "/v1/agent-approvals/media/respond": "closed",
     "/v1/agent-approvals/read": "closed",
     "/v1/agent-approvals/send-phone-feedback": "closed",
+    "/v1/agent-background/stop": "closed",
     "/v1/agent-checkers/control": "closed",
     "/v1/agent-checkers/list": "closed",
     "/v1/agent-checkers/start": "closed",

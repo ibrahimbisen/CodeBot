@@ -9,6 +9,7 @@ import type {
   ScopedAgentEvent,
 } from "@codebot/contracts/ipc";
 import { cleanAgentMessageText } from "./agent-message-text";
+import { snapshotBackgroundProcesses } from "./background-commands";
 import {
   countDynamicIslandAttention,
   createDynamicIslandBoard,
@@ -631,11 +632,8 @@ function backgroundActivity(
     if (since === undefined || !Number.isFinite(since)) return;
     oldest[agentId] = Math.min(oldest[agentId] ?? since, since);
   };
-  for (const { agentId, since } of snapshot.backgroundWork ?? []) {
-    counts[agentId] = (counts[agentId] ?? 0) + 1;
-    note(agentId, since);
-  }
-  for (const job of snapshot.backgroundProcesses ?? []) {
+  for (const { agentId, since } of snapshot.backgroundWork ?? []) note(agentId, since);
+  for (const job of snapshotBackgroundProcesses(snapshot)) {
     if (job.status !== "running") continue;
     counts[job.agentId] = (counts[job.agentId] ?? 0) + 1;
     note(job.agentId, Date.parse(job.startedAt));

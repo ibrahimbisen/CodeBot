@@ -398,6 +398,12 @@ The optional `chat-rewind-v1` capability (protocol 10) adds `/v1/chat-rewind/rea
 own (else 403). A busy chat and an ended Undo answer 409. A client hides the action for a host without
 the capability.
 
+The optional `agent-background-stop-v1` capability (protocol 10) adds `/v1/agent-background/stop`
+(`agentId`, `taskIds`, at most 24), which stops running commands and subagents of an agent. The member
+needs `manage` on the agent. A client offers no Stop for a host without the capability. A joined
+computer gets the running commands in the runtime snapshot (`backgroundProcesses`, with
+`agent-background-work-v1`).
+
 The optional `message-delete-v1` capability (protocol 9 only) adds three POST routes that delete one
 message and return an empty acknowledgement: `/v1/messages/delete` (`agentId`, `messageId`),
 `/v1/messages/delete-task` (`agentId`, `taskId`, `messageId`) and `/v1/channels/messages/delete`
