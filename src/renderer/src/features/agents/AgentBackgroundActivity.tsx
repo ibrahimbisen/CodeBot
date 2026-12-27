@@ -9,6 +9,7 @@ import { useTurns } from "../../turns";
 import { useAgentTasks } from "../agent-tasks/agent-tasks-context";
 import { backgroundWorkKey } from "../conversation/background-work-key";
 import { canManageStorage, serverHasBackgroundProcesses } from "../files/storage-usage";
+import { serverCanAdminister } from "../servers/server-capabilities";
 import { useServers } from "../servers/servers-context";
 import { useRunningSubagents, useSubagentLists } from "./agent-activity";
 import { useAgents } from "./agents-context";
@@ -111,10 +112,13 @@ export function AgentBackgroundActivity(props: { agentId: string; conversation?:
       current = false;
     };
   });
-  // Only an agent on this computer has the controls; a joined server has no route for them. Claude stops one subagent by
-  // its task and keeps a transcript. Codex stops the child thread (the card ID) and keeps no transcript for the screen.
+  // Only an agent on this computer has the subagent controls; a joined server has no route for them, only one that
+  // stops a background command. Claude stops one subagent by its task and keeps a transcript. Codex stops the child thread (the card ID) and keeps no transcript for the screen.
   const provider = () =>
     activeServer()?.kind === "local" ? agentList().find((agent) => agent.id === props.agentId)?.provider : undefined;
+  const stopsCommands = () =>
+    serverCanAdminister(activeServer(), "agent-background-stop-v1") &&
+    agentList().find((agent) => agent.id === props.agentId)?.provider === "claude";
   const stopKey = (subagent: ConversationSubagent) => (provider() === "codex" ? subagent.id : subagent.taskId);
   const canStop = (subagent: ConversationSubagent) =>
     (provider() === "claude" || provider() === "codex") && stopKey(subagent) !== undefined;
@@ -138,7 +142,7 @@ export function AgentBackgroundActivity(props: { agentId: string; conversation?:
       programs={ownsProcesses() ? programs() : []}
       onStopSubagents={provider() === "claude" || provider() === "codex" ? stopSubagents : undefined}
       canStopSubagent={canStop}
-      onStopProcess={provider() === "claude" ? stopProcess : undefined}
+      onStopProcess={stopsCommands() ? stopProcess : undefined}
       readTranscript={provider() === "claude" ? readTranscript : undefined}
     />
   );

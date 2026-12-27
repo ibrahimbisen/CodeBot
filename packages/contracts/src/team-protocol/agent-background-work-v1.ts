@@ -32,6 +32,13 @@ function v1Entries(entries: unknown, sending: boolean): TeamProtocolV8BaseJsonVa
   return sending ? projected.filter(isV1Entry) : projected;
 }
 
+/** The commands themselves, so a joined computer can show them. The snapshot check validates each one. */
+function v1Processes(processes: unknown): TeamProtocolV8BaseJsonValue {
+  if (!Array.isArray(processes)) throw new Error("Invalid background processes.");
+  const json: TeamProtocolV8BaseJsonValue[] = JSON.parse(JSON.stringify(processes));
+  return json;
+}
+
 export function withRuntimeSnapshotBackgroundWork(
   projected: TeamProtocolV8BaseJsonValue,
   source: unknown,
@@ -42,11 +49,15 @@ export function withRuntimeSnapshotBackgroundWork(
   }
   const snapshot = projected.snapshot;
   const fromSnapshot = source.snapshot;
-  if (!isDynamicRecord(snapshot) || !isDynamicRecord(fromSnapshot) || fromSnapshot.backgroundWork === undefined) {
-    return projected;
-  }
+  if (!isDynamicRecord(snapshot) || !isDynamicRecord(fromSnapshot)) return projected;
+  const { backgroundWork, backgroundProcesses } = fromSnapshot;
+  if (backgroundWork === undefined && backgroundProcesses === undefined) return projected;
   return {
     ...projected,
-    snapshot: { ...snapshot, backgroundWork: v1Entries(fromSnapshot.backgroundWork, sending) },
+    snapshot: {
+      ...snapshot,
+      ...(backgroundWork === undefined ? {} : { backgroundWork: v1Entries(backgroundWork, sending) }),
+      ...(backgroundProcesses === undefined ? {} : { backgroundProcesses: v1Processes(backgroundProcesses) }),
+    },
   };
 }

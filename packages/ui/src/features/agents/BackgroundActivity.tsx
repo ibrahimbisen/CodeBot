@@ -5,6 +5,7 @@ import type {
   SubagentTranscript,
 } from "@codebot/contracts/ipc";
 import type { AppTranslate } from "@codebot/i18n";
+import { UNLISTED_BACKGROUND_KIND } from "@codebot/team-client/background-commands";
 import {
   ArrowLeft,
   Badge,
@@ -707,7 +708,9 @@ function ProcessItem(props: {
   const duration = useDuration();
   const exitCode = () =>
     props.process.exitCode === null ? null : t("agent.background.exitCode", { code: props.process.exitCode });
-  const title = () => props.process.title || props.process.command || props.process.id;
+  const unlisted = () => props.process.kind === UNLISTED_BACKGROUND_KIND;
+  const title = () =>
+    unlisted() ? t("agent.background.unlistedTitle") : props.process.title || props.process.command || props.process.id;
   const detail = () => {
     const command = props.process.command && props.process.command !== title() ? props.process.command : "";
     return [command, exitCode()].filter(Boolean).join(" · ");
@@ -748,7 +751,10 @@ function ProcessItem(props: {
           </Show>
         </DetailBlock>
       </Show>
-      <Show when={props.stop !== undefined && props.process.status === "running"}>
+      <Show when={unlisted()}>
+        <p class="background-activity-text background-activity-muted">{t("agent.background.unlistedNote")}</p>
+      </Show>
+      <Show when={props.stop !== undefined && props.process.status === "running" && !unlisted()}>
         <div class="background-activity-actions">
           <Button
             type="button"

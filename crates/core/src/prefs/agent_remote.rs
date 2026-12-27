@@ -60,6 +60,7 @@ pub const AGENT_ROUTED: &[&str] = &[
     "agent:delete-history",
     "agent:delete-conversation-message",
     "agent:read-chat-rewind",
+    "agent:stop-subagents",
     "agent:rewind-chat",
     "agent:undo-chat-rewind",
     "agent:acknowledge-failed-turn",

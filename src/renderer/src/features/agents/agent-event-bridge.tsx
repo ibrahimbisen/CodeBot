@@ -8,13 +8,14 @@ import {
 } from "@codebot/contracts/ipc";
 import { cleanAgentMessageText } from "@codebot/team-client/agent-message-text";
 import { agentNotificationLevel } from "@codebot/team-client/agent-notifications";
+import { snapshotBackgroundProcesses } from "@codebot/team-client/background-commands";
 import { reconcileQueuesWithRuntimeWork } from "@codebot/team-client/dynamic-island-coordinator";
 import { approvalIsCut } from "@codebot/team-client/runtime-attention";
 import { classifyFailure } from "@codebot/telemetry";
 import { toast } from "@codebot/ui";
 import { currentText } from "@codebot/ui/text";
 import { classifyUserError } from "@codebot/user-errors";
-import { flush, onSettled } from "solid-js";
+import { createEffect, flush, onSettled } from "solid-js";
 import { showNewAgentBackdrop } from "../../agent-backdrops";
 import { withoutAgent } from "../../app-message-projection";
 import { playCompletionSoundForAgentEvent, prepareCompletionSound } from "../../completion-sound";
@@ -645,7 +646,9 @@ export function AgentEventBridge() {
         ),
       ),
     );
-    setBackgroundProcesses((current) => keepEqualRecord(current, processesByAgent(snapshot.backgroundProcesses)));
+    setBackgroundProcesses((current) =>
+      keepEqualRecord(current, processesByAgent(snapshotBackgroundProcesses(snapshot))),
+    );
     setQueues((current) =>
       keepEqualRecord(current, reconcileQueuesWithRuntimeWork(current, snapshot.work, runtimeTurns)),
     );
@@ -657,6 +660,19 @@ export function AgentEventBridge() {
     });
     applyRuntimeMessages(snapshot.latestMessages);
   }
+
+  // A computer that is not connected cannot say what still runs on it. It sends a new snapshot when it is back.
+  createEffect(
+    () => {
+      const server = activeServer();
+      return server?.kind === "remote" && server.state !== "online";
+    },
+    (disconnected) => {
+      if (!disconnected) return;
+      setBackgroundWork({});
+      setBackgroundProcesses({});
+    },
+  );
 
   onSettled(() => {
     if (soundLevel(null) === "all" && !platform.chatWindow) prepareCompletionSound();

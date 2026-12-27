@@ -51,6 +51,7 @@ mod capability {
     pub const SIDE_QUESTION_THREADS: &str = "side-question-threads-v1";
     pub const AGENT_CHECKER: &str = "agent-checker-v1";
     pub const CHAT_REWIND: &str = "chat-rewind-v1";
+    pub const BACKGROUND_STOP: &str = "agent-background-stop-v1";
     pub const SKILL_LEARNING: &str = "skill-learning-v1";
     pub const CHANNEL_DELETE: &str = "channel-delete-v1";
     pub const MESSAGE_DELETE: &str = "message-delete-v1";
@@ -109,6 +110,7 @@ mod route {
     pub const CHAT_REWIND_READ: &str = "/v1/chat-rewind/read";
     pub const CHAT_REWIND_RUN: &str = "/v1/chat-rewind/run";
     pub const CHAT_REWIND_UNDO: &str = "/v1/chat-rewind/undo";
+    pub const BACKGROUND_STOP: &str = "/v1/agent-background/stop";
     pub const CHECKERS_LIST: &str = "/v1/agent-checkers/list";
     pub const CHECKERS_START: &str = "/v1/agent-checkers/start";
     pub const CHECKERS_CONTROL: &str = "/v1/agent-checkers/control";
@@ -925,6 +927,12 @@ pub(crate) fn answer(remote: &Remote<'_>, method: &str, payload: &Value) -> Opti
                 body["taskId"] = payload["taskId"].clone();
             }
             post_long(remote, route::SIDE_QUESTION, body, decode_side_question)
+        }),
+        "agent:stop-subagents" => checked(codebot_agent_host::subagent_control::parse_stop_subagents, payload).and_then(|_| {
+            if !remote.supports(capability::BACKGROUND_STOP) {
+                return Err(Failure::text(text("error.team.backgroundProcessesUnsupported")));
+            }
+            remote.post(route::BACKGROUND_STOP, payload.clone(), nothing)
         }),
         "agent:read-chat-rewind" => checked(codebot_agent_host::rewind::parse_read, payload).and_then(|_| {
             if !remote.supports(capability::CHAT_REWIND) {

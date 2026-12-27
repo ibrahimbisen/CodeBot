@@ -319,3 +319,51 @@ async fn another_computer_goes_back_in_a_chat_with_the_right_to_message_the_agen
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_computer_stops_background_work_only_with_the_right_to_manage_the_agent() {
+    for (level, wanted) in [("view", 403), ("chat", 403), ("manage", 200)] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut store = TeamStore::open(folder.path().join("codebot-team-server-v2.json"));
+        store.initialize().expect("initialize");
+        store.configure("Test Server", OWNER, PASSWORD).expect("configure");
+        let api = LoopbackTeamApi::new(
+            SharedTeamStore::new(store),
+            Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
+            Arc::new(NoBrowser),
+            None,
+            None,
+        );
+        let chat = Arc::new(Chat::default());
+        let installed = Arc::clone(&chat);
+        api.install_routes(move |routes| {
+            routes.set_agents(Arc::new(Agents(Some(level))));
+            routes.set_chat_agents(installed);
+        });
+        let port = api.start().await.expect("start").expect("a port");
+        let login = json!({ "username": OWNER, "password": PASSWORD }).to_string();
+        let base = [("CodeBot-Protocol-Version", "9"), ("CodeBot-App-Version", "1.2.3")];
+        let (status, body) = send(port, "POST", "/v1/auth/login", &base, Some(&login)).await;
+        assert_eq!(status, 200, "{body}");
+        let token: Value = serde_json::from_str(&body).unwrap();
+        let bearer = format!("Bearer {}", token["sessionToken"].as_str().unwrap());
+        let headers = [
+            ("CodeBot-Protocol-Version", "9"),
+            ("CodeBot-App-Version", "1.2.3"),
+            ("CodeBot-Capabilities", "agent-background-stop-v1"),
+            ("Authorization", bearer.as_str()),
+        ];
+        let stop = json!({ "agentId": "a1", "taskIds": ["t1"] }).to_string();
+        let (status, answer) = send(port, "POST", "/v1/agent-background/stop", &headers, Some(&stop)).await;
+        assert_eq!(status, wanted, "{level} {answer}");
+        let older = [headers[0], headers[1], headers[3]];
+        let (status, _) = send(port, "POST", "/v1/agent-background/stop", &older, Some(&stop)).await;
+        assert_eq!(status, 400);
+        let calls = chat.calls.lock().unwrap().clone();
+        if wanted == 200 {
+            assert_eq!(calls, [("agent:stop-subagents".to_string(), json!({ "agentId": "a1", "taskIds": ["t1"] }))]);
+        } else {
+            assert!(calls.is_empty(), "{calls:?}");
+        }
+    }
+}

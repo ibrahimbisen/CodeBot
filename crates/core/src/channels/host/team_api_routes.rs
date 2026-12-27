@@ -1215,6 +1215,15 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         })
                         .await
                 }
+                "agent:stop-subagents" => {
+                    use codebot_agent_host::subagent_control;
+                    let (agent_id, task_ids) = input(subagent_control::parse_stop_subagents(&payload))?;
+                    self.host
+                        .run(move |host| async move {
+                            subagent_control::stop(&host, &agent_id, &task_ids).await.map(|()| Value::Null)
+                        })
+                        .await
+                }
                 "agent:read-chat-rewind" | "agent:rewind-chat" | "agent:undo-chat-rewind" => {
                     use codebot_agent_host::{reads::message_deletion::Access, rewind};
                     let delete_any = payload["rewindAny"] == Value::Bool(true);

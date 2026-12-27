@@ -87,6 +87,15 @@ impl FakeCodex {
             if hang {
                 return;
             }
+            if text.contains("RUN_COMMAND") {
+                let process = json!({ "id": "b1", "kind": "local_bash", "title": "Dev server", "command": "npm run dev",
+                    "status": "running", "startedAt": "2026-12-25T09:00:00.000Z", "endedAt": null, "exitCode": null,
+                    "summary": null, "output": null });
+                note("codebot/background-process", json!({ "threadId": thread, "process": process }));
+                note("codebot/background-work", json!({ "threadId": thread, "running": true }));
+                note("turn/completed", json!({ "threadId": thread, "turn": { "id": turn, "status": "completed" } }));
+                return;
+            }
             let mut calls: Vec<Value> = Vec::new();
             if let Some(at) = text.find("TOOLCALL ").filter(|_| !text.contains("collaborator input")) {
                 let line = text[at + 9..].lines().next().unwrap_or_default();
@@ -159,6 +168,19 @@ impl RuntimeClient for FakeCodex {
     async fn request(&self, method: &str, params: Value, _timeout: Option<Duration>) -> Result<Value, ClientFailure> {
         lock(&self.requests).push(method.to_string());
         Ok(match method {
+            "codebot/subagents/stop" => {
+                let thread = lock(&self.log.turns).iter().rev().find(|(_, _, text)| text.contains("RUN_COMMAND")).map(|turn| turn.0.clone()).unwrap_or_default();
+                let process = json!({ "id": "b1", "kind": "local_bash", "title": "Dev server", "command": "npm run dev",
+                    "status": "stopped", "startedAt": "2026-12-25T09:00:00.000Z", "endedAt": "2026-12-25T09:05:00.000Z",
+                    "exitCode": null, "summary": null, "output": null });
+                for (method, params) in [
+                    ("codebot/background-process", json!({ "threadId": thread, "process": process })),
+                    ("codebot/background-work", json!({ "threadId": thread, "running": false })),
+                ] {
+                    let _ = self.sender.send(RuntimeEvent::Notification { method: method.into(), params });
+                }
+                json!({})
+            }
             "initialize" => json!({ "userAgent": "fake-codex/0" }),
             "account/read" => json!({ "account": { "type": "chatgpt", "email": "tester@example.test" } }),
             "model/list" => json!({
@@ -890,4 +912,80 @@ async fn messages_between_servers_stop_at_the_loop_limit() {
     assert!(b.turns("the answer").is_empty());
     a.stop().await;
     b.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_joined_computer_sees_a_background_command_that_runs_and_stops_it() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+    let (pair, a, b) = pair().await;
+    local(&a.registry, "agent:update", json!({ "agentId": a.agent, "provider": "claude", "model": "gpt-5.5" })).await.expect("a Claude agent");
+    local(&a.registry, "agent:send-message", json!({ "agentId": a.agent, "text": "RUN_COMMAND" })).await.expect("queued");
+    until("the command starts", || !a.turns("RUN_COMMAND").is_empty()).await;
+    a.idle().await;
+
+    // The other computer connects after the command started: the first snapshot of the socket has it.
+    let link = pair.a.link();
+    let mut request = format!("ws://127.0.0.1:{}/v1/events", link.port).into_client_request().expect("a request");
+    let protocols = format!("codebot-team-v1, codebot-token.{}", link.token);
+    request.headers_mut().insert("Sec-WebSocket-Protocol", protocols.parse().expect("a header"));
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.expect("the socket opens");
+    // What the app of the other computer declares.
+    let capabilities = codebot_team::capabilities::registry().for_protocol(Some(10));
+    let scope = json!({ "type": "agent-event-scope", "includeConversations": false, "capabilities": capabilities });
+    socket.send(Message::text(scope.to_string())).await.expect("the scope");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let asked = json!({ "type": "runtime-snapshot-request" });
+    socket.send(Message::text(asked.to_string())).await.expect("the request");
+
+    let running = |snapshot: &Value| {
+        snapshot["backgroundProcesses"].as_array().into_iter().flatten().filter(|process| process["status"] == "running").count()
+    };
+    let snapshot = next_snapshot(&mut socket, |snapshot| running(snapshot) == 1).await;
+    let process = &snapshot["backgroundProcesses"][0];
+    assert_eq!(process["agentId"], a.agent.as_str(), "{snapshot}");
+    assert_eq!(process["command"], "npm run dev", "{snapshot}");
+    assert_eq!(process["startedAt"], "2026-12-25T09:00:00.000Z", "{snapshot}");
+    assert_eq!(snapshot["backgroundWork"][0]["agentId"], a.agent.as_str(), "{snapshot}");
+
+    let (status, answer) = pair
+        .a
+        .call("owner", "POST", "/v1/agent-background/stop", Some(json!({ "agentId": a.agent, "taskIds": ["b1"] })))
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    // This harness does not push the host's events to the socket, so the computer asks again, as a switch does.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    socket.send(Message::text(asked.to_string())).await.expect("the request");
+    let stopped = next_snapshot(&mut socket, |snapshot| running(snapshot) == 0).await;
+    assert_eq!(stopped["backgroundWork"], json!([]), "{stopped}");
+    a.stop().await;
+    b.stop().await;
+}
+
+async fn next_snapshot<S>(socket: &mut S, wanted: impl Fn(&Value) -> bool) -> Value
+where
+    S: futures_util::Stream<Item = Result<tokio_tungstenite::tungstenite::Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    use codebot_team::event_adapter::{Version, decode_current_event};
+    use codebot_team::v1_http::events::EventDecode;
+    use futures_util::StreamExt;
+    let mut last = Value::Null;
+    let found = tokio::time::timeout(Duration::from_secs(20), async {
+        while let Some(message) = socket.next().await {
+            let Ok(text) = message.expect("a message").into_text() else { continue };
+            let Ok(value) = serde_json::from_str::<Value>(&text) else { continue };
+            // Decoded as the joined computer decodes it.
+            let Ok(EventDecode::Known(event)) = decode_current_event(Version::V8, &value) else { continue };
+            if event["type"] == "runtime-snapshot" {
+                last = event["snapshot"].clone();
+                if wanted(&last) {
+                    return last.clone();
+                }
+            }
+        }
+        panic!("the socket closed");
+    })
+    .await;
+    found.unwrap_or_else(|_| panic!("no such snapshot: {last}"))
 }

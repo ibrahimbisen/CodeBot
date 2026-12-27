@@ -63,6 +63,15 @@ async fn stop_codex_children(host: &Arc<AgentHost>, agent_id: &str, ids: &[Strin
     }
 }
 
+/// `agent:stop-subagents`: a subagent or a background command of the agent, by its task.
+pub async fn stop(host: &Arc<AgentHost>, agent_id: &str, task_ids: &[String]) -> AgentResult<()> {
+    let provider = host.store()?.existing(agent_id)?.get("provider").and_then(Value::as_str).unwrap_or_default().to_string();
+    if provider == "codex" {
+        return stop_codex_children(host, agent_id, task_ids).await;
+    }
+    ask(host, agent_id, "codebot/subagents/stop", json!({ "taskIds": task_ids })).await.map(drop)
+}
+
 /// Registers the channels.
 pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
     let stopping = Arc::clone(host);
@@ -71,14 +80,7 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         async move {
             host.remember(&call);
             let (agent_id, task_ids) = parse_stop_subagents(&scoped_payload(&call.params)?)?;
-            host.run(move |host| async move {
-                let provider = host.store()?.existing(&agent_id)?.get("provider").and_then(Value::as_str).unwrap_or_default().to_string();
-                if provider == "codex" {
-                    return stop_codex_children(&host, &agent_id, &task_ids).await;
-                }
-                ask(&host, &agent_id, "codebot/subagents/stop", json!({ "taskIds": task_ids })).await.map(drop)
-            })
-            .await??;
+            host.run(move |host| async move { stop(&host, &agent_id, &task_ids).await }).await??;
             Ok(Value::Null)
         }
     });

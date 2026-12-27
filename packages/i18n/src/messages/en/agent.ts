@@ -6,6 +6,8 @@ export const messages = defineMessages("agent", {
   "agent.background.open": "Show background work",
   "agent.background.subagents": "Subagents",
   "agent.background.processes": "Background processes",
+  "agent.background.unlistedTitle": "Background command",
+  "agent.background.unlistedNote": "No details. Update CodeBot on the computer of this agent to see the command.",
   "agent.background.programs": "Programs left running",
   "agent.background.pid": "Process ID {pid}",
   "agent.background.programNote": "This program runs on its own. To stop it, open Settings > Background processes.",
