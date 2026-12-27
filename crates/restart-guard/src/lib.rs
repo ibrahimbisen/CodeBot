@@ -12,6 +12,9 @@ use serde::de::DeserializeOwned;
 
 pub const WATCHER_FLAG: &str = "--codebot-restart-watcher";
 pub const SETTING_KEY: &str = "restartAfterCrash";
+pub const BACKGROUND_SETTING_KEY: &str = "backgroundEngine";
+pub const BACKGROUND_ARGUMENT: &str = "--codebot-background";
+pub const BACKGROUND_SERVICE_LABEL: &str = "app.codebot.desktop.engine";
 const SETTINGS_FILE: &str = "codebot-app-behavior-preference-v1.json";
 const RUN_MARKER_FILE: &str = "codebot-run-marker-v1.json";
 
@@ -34,6 +37,28 @@ pub fn now_ms() -> u64 {
 pub fn enabled(data: &Path) -> bool {
     let settings: Option<serde_json::Value> = read(&data.join(SETTINGS_FILE));
     settings.and_then(|settings| settings.get(SETTING_KEY).and_then(serde_json::Value::as_bool)).unwrap_or(true)
+}
+
+pub fn background_enabled(data: &Path) -> bool {
+    let settings: Option<serde_json::Value> = read(&data.join(SETTINGS_FILE));
+    settings.and_then(|settings| settings.get(BACKGROUND_SETTING_KEY).and_then(serde_json::Value::as_bool)).unwrap_or(false)
+}
+
+pub fn background_stopped(data: &Path) -> bool {
+    data.join("background").join("stopped").exists()
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)]
+pub fn kickstart(label: &str) -> bool {
+    let user = unsafe { libc::getuid() };
+    std::process::Command::new("/bin/launchctl")
+        .args(["kickstart", &format!("gui/{user}/{label}")])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {

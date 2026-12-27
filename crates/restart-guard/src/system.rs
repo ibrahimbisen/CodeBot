@@ -61,6 +61,12 @@ impl World for Computer {
     }
 
     fn launch(&mut self) {
+        if crate::background_stopped(&self.data) {
+            return;
+        }
+        if cfg!(target_os = "macos") && crate::background_enabled(&self.data) && crate::kickstart(crate::BACKGROUND_SERVICE_LABEL) {
+            return;
+        }
         let user_data = std::env::var_os("CODEBOT_USER_DATA");
         let line = launch_line(cfg!(target_os = "macos"), &self.program, user_data.as_deref());
         let mut command = Command::new(&line[0]);
