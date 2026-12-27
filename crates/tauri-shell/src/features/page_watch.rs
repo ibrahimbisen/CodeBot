@@ -1,6 +1,6 @@
 //! The watch for an app window that froze. Every `PING_EVERY` a shown window's page runs a small script: it answers
 //! only when its JavaScript runs, and it says how long the page waits for its next frame. After `STUCK_AFTER` without
-//! an answer, or without a frame while the user is at the computer, a sample of the page's process goes to the log
+//! an answer, or without a frame while the user is at the window, a sample of the page's process goes to the log
 //! folder, the process ends and `renderer_recovery` loads the page again. The agents keep working. A page that answers
 //! again during the sample stays. It also writes to the log when the main thread does not answer.
 use std::collections::{HashMap, HashSet};
@@ -260,7 +260,8 @@ fn ping(app: &AppHandle, watch: &Watch, user_here: bool, low: bool) {
         if told.blocked {
             tracing::warn!(window = %label, "The page of a window takes no presses and shows no dialog.");
         }
-        let Some((why, seconds)) = page.stuck(now, user_here, after) else {
+        let looks = user_here && (crate::shell::test_mode() || window.is_focused().unwrap_or(false));
+        let Some((why, seconds)) = page.stuck(now, looks, after) else {
             ask(&window, &page.inbox);
             continue;
         };
