@@ -12,6 +12,7 @@ export const messages = defineMessages("menu", {
   "menu.copyImage": "Copy Image",
   "menu.copyImageAddress": "Copy Image Address",
   "menu.quit": "Quit CodeBot",
+  "menu.quitCompletely": "Quit CodeBot Completely",
   "menu.quitConfirmTitle": "Quit CodeBot?",
   "menu.quitConfirmBody": "Agents and routines stop until you open CodeBot again.",
   "menu.quitConfirm": "Quit",

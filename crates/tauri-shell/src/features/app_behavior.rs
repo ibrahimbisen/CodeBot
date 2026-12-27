@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use super::background::Background;
 use super::lid::LidSwitch;
 use super::login_item::LoginItem;
 
@@ -79,6 +80,7 @@ pub struct Change {
     pub keep_awake_lid_closed: Option<bool>,
     pub quit_guard: Option<QuitGuard>,
     pub restart_after_crash: Option<bool>,
+    pub background_engine: Option<bool>,
 }
 
 /// `parseAppBehaviorPreferenceChange`.
@@ -100,6 +102,7 @@ pub fn parse_change(input: &Value) -> Result<Change, String> {
         keep_awake_lid_closed: switch("keepAwakeLidClosed")?,
         quit_guard: None,
         restart_after_crash: switch(codebot_restart_guard::SETTING_KEY)?,
+        background_engine: switch(codebot_restart_guard::BACKGROUND_SETTING_KEY)?,
     };
     if let Some(value) = record.get("quitGuard") {
         change.quit_guard = Some(QuitGuard::parse(value).ok_or_else(fail)?);
@@ -118,6 +121,7 @@ struct Values {
     keep_awake_lid_closed: bool,
     quit_guard: QuitGuard,
     restart_after_crash: bool,
+    background_engine: bool,
 }
 
 /// The read rules of `load`: version 1; on macOS `menuBar` (on unless `false`), else `keepRunningInBackground === true`.
@@ -134,6 +138,7 @@ fn decode(text: &str, menu_bar: bool) -> Option<Values> {
         keep_awake_lid_closed: flag("keepAwakeLidClosed"),
         quit_guard: parsed.get("quitGuard").and_then(QuitGuard::parse).unwrap_or_default(),
         restart_after_crash: parsed.get(codebot_restart_guard::SETTING_KEY) != Some(&Value::Bool(false)),
+        background_engine: flag(codebot_restart_guard::BACKGROUND_SETTING_KEY),
     })
 }
 
@@ -144,6 +149,7 @@ pub struct AppBehavior {
     path: PathBuf,
     login_item: Option<Box<dyn LoginItem>>,
     lid: Option<Box<dyn LidSwitch>>,
+    background: Option<Background>,
     offers: Offers,
     values: Mutex<Values>,
     writes: Mutex<()>,
@@ -160,6 +166,7 @@ impl AppBehavior {
             keep_awake_lid_closed: false,
             quit_guard: QuitGuard::default(),
             restart_after_crash: true,
+            background_engine: false,
         };
         match std::fs::read_to_string(&path) {
             Ok(text) => {
@@ -172,11 +179,36 @@ impl AppBehavior {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => tracing::error!(%error, "The app behavior settings could not be read."),
         }
-        Self { path, login_item, lid: None, offers, values: Mutex::new(values), writes: Mutex::new(()), listeners: Mutex::new(Vec::new()) }
+        Self { path, login_item, lid: None, background: None, offers, values: Mutex::new(values), writes: Mutex::new(()), listeners: Mutex::new(Vec::new()) }
     }
 
     pub fn with_lid(self, lid: Option<Box<dyn LidSwitch>>) -> Self {
         Self { lid, ..self }
+    }
+
+    pub fn with_background(self, background: Option<Background>) -> Self {
+        Self { background, ..self }
+    }
+
+    pub fn background_engine(&self) -> bool {
+        self.background.is_some() && self.values().background_engine
+    }
+
+    pub fn start_background_engine(&self) {
+        let _one_at_a_time = self.writes.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(background) = &self.background {
+            background.at_start(self.values().background_engine);
+        }
+    }
+
+    pub fn stay_stopped(&self) {
+        if let Some(background) = self.background.as_ref().filter(|_| self.background_engine()) {
+            background.stay_stopped();
+        }
+    }
+
+    pub fn background_at_exit(&self) -> Option<i32> {
+        self.background.as_ref().and_then(|background| background.at_exit(self.values().background_engine))
     }
 
     fn values(&self) -> Values {
@@ -215,9 +247,35 @@ impl AppBehavior {
             "keepAwake": self.offers.keep_awake.then_some(values.keep_awake),
             "keepAwakeOnBattery": self.offers.keep_awake.then_some(values.keep_awake_on_battery),
             "keepAwakeLidClosed": self.lid.as_ref().map(|_| self.keep_awake_lid_closed()),
-            "quitGuard": self.offers.quit_guard.then_some(values.quit_guard.name()),
+            "quitGuard": (self.offers.quit_guard && !self.background_engine()).then_some(values.quit_guard.name()),
             "restartAfterCrash": self.offers.restart.then_some(values.restart_after_crash),
+            "backgroundEngine": self
+                .background
+                .as_ref()
+                .filter(|background| background.available())
+                .map(|background| values.background_engine && background.allowed()),
         })
+    }
+
+    fn save(&self, next: Values) -> Result<(), String> {
+        let running_key = if self.offers.menu_bar { "menuBar" } else { "keepRunningInBackground" };
+        let mut file = json!({
+            "version": 1,
+            running_key: next.keep_running_in_background,
+            "keepAwake": next.keep_awake,
+            "keepAwakeOnBattery": next.keep_awake_on_battery,
+            "keepAwakeLidClosed": next.keep_awake_lid_closed,
+            "quitGuard": next.quit_guard.name(),
+        });
+        if self.offers.restart {
+            file[codebot_restart_guard::SETTING_KEY] = json!(next.restart_after_crash);
+        }
+        if next.background_engine {
+            file[codebot_restart_guard::BACKGROUND_SETTING_KEY] = json!(true);
+        }
+        crate::prefs::write_json_atomically(&self.path, &file).map_err(|error| error.to_string())?;
+        *self.values.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        Ok(())
     }
 
     /// `set`: the login item first, then the file, then the listeners; answers `get()`.
@@ -235,8 +293,9 @@ impl AppBehavior {
         let on_battery = change.keep_awake_on_battery.filter(|_| self.offers.keep_awake);
         let quit_guard = change.quit_guard.filter(|_| self.offers.quit_guard);
         let restart = change.restart_after_crash.filter(|_| self.offers.restart);
+        let engine = change.background_engine.filter(|_| self.background.is_some());
         let saves = keep_running.is_some() || keep_awake.is_some() || on_battery.is_some() || lid_closed.is_some();
-        if saves || quit_guard.is_some() || restart.is_some() {
+        if saves || quit_guard.is_some() || restart.is_some() || engine.is_some() {
             let current = self.values();
             let next = Values {
                 keep_running_in_background: keep_running.unwrap_or(current.keep_running_in_background),
@@ -245,21 +304,20 @@ impl AppBehavior {
                 keep_awake_lid_closed: lid_closed.unwrap_or(current.keep_awake_lid_closed),
                 quit_guard: quit_guard.unwrap_or(current.quit_guard),
                 restart_after_crash: restart.unwrap_or(current.restart_after_crash),
+                background_engine: engine.unwrap_or(current.background_engine),
             };
-            let running_key = if self.offers.menu_bar { "menuBar" } else { "keepRunningInBackground" };
-            let mut file = json!({
-                "version": 1,
-                running_key: next.keep_running_in_background,
-                "keepAwake": next.keep_awake,
-                "keepAwakeOnBattery": next.keep_awake_on_battery,
-                "keepAwakeLidClosed": next.keep_awake_lid_closed,
-                "quitGuard": next.quit_guard.name(),
-            });
-            if self.offers.restart {
-                file[codebot_restart_guard::SETTING_KEY] = json!(next.restart_after_crash);
+            self.save(next)?;
+            if let (Some(on), Some(background)) = (engine, &self.background) {
+                if on {
+                    if let Err(error) = background.turn_on() {
+                        background.turn_off();
+                        self.save(current)?;
+                        return Err(error);
+                    }
+                } else {
+                    background.turn_off();
+                }
             }
-            crate::prefs::write_json_atomically(&self.path, &file).map_err(|error| error.to_string())?;
-            *self.values.lock().unwrap_or_else(|e| e.into_inner()) = next;
             for listener in self.listeners.lock().unwrap_or_else(|e| e.into_inner()).iter() {
                 listener();
             }

@@ -8,6 +8,7 @@
 //!
 //! App channels of this module ([`handles`]): the four `take-pending` link channels and the app behaviour settings.
 pub mod app_behavior;
+pub mod background;
 pub mod app_icon;
 pub mod app_input;
 pub mod app_menu;
@@ -321,6 +322,7 @@ pub fn start(app: &AppHandle, user_data: &Path) {
     );
     #[cfg(target_os = "macos")]
     let behavior = behavior.with_lid(lid::create());
+    let behavior = behavior.with_background(background::service(user_data).map(|service| background::Background::new(user_data, service)));
     let behavior = Arc::new(behavior);
     let bounds = window_state::Recorder::new(user_data.join(window_state::MAIN_WINDOW_STATE_FILE));
     bounds.restore();
@@ -335,10 +337,25 @@ pub fn start(app: &AppHandle, user_data: &Path) {
     // `refreshLoginItem` once at the start, off the main thread.
     let refresh = Arc::clone(&behavior);
     std::thread::spawn(move || refresh.refresh_login_item());
+    let engine = Arc::clone(&behavior);
+    std::thread::spawn(move || engine.start_background_engine());
     // `tray.sync(appBehavior.keepRunningInBackground)` now and after each change.
     sync_tray(app);
     let handle = app.clone();
-    behavior.subscribe(move || sync_tray(&handle));
+    let menu_engine = AtomicBool::new(behavior.background_engine());
+    behavior.subscribe(move || {
+        sync_tray(&handle);
+        let on = background_engine_on(&handle);
+        if menu_engine.swap(on, Ordering::SeqCst) != on {
+            let app = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                if let Err(error) = app_menu::install_menu(&app) {
+                    tracing::warn!(%error, "the app menu could not be made");
+                }
+                power::sync(&app);
+            });
+        }
+    });
     if let Err(error) = app_menu::install(app) {
         tracing::warn!(%error, "the app menu could not be made");
     }
@@ -374,6 +391,37 @@ pub fn start(app: &AppHandle, user_data: &Path) {
 fn sync_tray(app: &AppHandle) {
     if let Some(started) = app.try_state::<Started>() {
         started.tray.sync(app, started.behavior.keep_running_in_background());
+        started.tray.set_background_engine(app, started.behavior.background_engine());
+    }
+}
+
+pub fn background_engine_on<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<Started>().is_some_and(|started| started.behavior.background_engine())
+}
+
+pub fn stay_stopped(app: &AppHandle) {
+    if let Some(started) = app.try_state::<Started>() {
+        started.behavior.stay_stopped();
+    }
+}
+
+pub fn background_at_exit(app: &AppHandle) -> Option<i32> {
+    app.try_state::<Started>().and_then(|started| started.behavior.background_at_exit())
+}
+
+pub fn restart_for_newer(app: &AppHandle, message: &single_instance::Message) {
+    if !background_engine_on(app) {
+        return;
+    }
+    let Some(version) = message.version.as_deref() else { return };
+    let same_program = std::env::current_exe().ok().zip(message.argv.first()).is_some_and(|(own, other)| own == Path::new(other));
+    if !same_program || !start_attempts::is_newer_release(version, &app.package_info().version.to_string()) {
+        return;
+    }
+    let Some(native) = app.try_state::<Arc<crate::native::Native>>() else { return };
+    tracing::info!(version, "a newer CodeBot was started; the running one restarts when no agent works");
+    if let Err(error) = native.updates().restart_when_idle(crate::update::IdleTarget::Relaunch) {
+        tracing::warn!(%error, "the restart into the newer version was not planned");
     }
 }
 

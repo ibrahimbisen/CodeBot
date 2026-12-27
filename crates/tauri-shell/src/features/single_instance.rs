@@ -38,6 +38,8 @@ const ANSWER: &[u8] = b"ok\n";
 pub struct Message {
     pub argv: Vec<String>,
     pub cwd: String,
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 /// Where the running app listens.
@@ -76,6 +78,16 @@ struct Held {
 }
 
 static HELD: Mutex<Option<Held>> = Mutex::new(None);
+static ADOPTED: Mutex<Option<(PathBuf, std::fs::File)>> = Mutex::new(None);
+
+pub fn adopt(data: &Path, lock: std::fs::File) {
+    *ADOPTED.lock().unwrap_or_else(|e| e.into_inner()) = Some((data_key(data), lock));
+}
+
+fn adopted(data: &Path) -> Option<std::fs::File> {
+    let mut held = ADOPTED.lock().unwrap_or_else(|e| e.into_inner());
+    if held.as_ref().is_some_and(|(key, _)| *key == data_key(data)) { held.take().map(|(_, file)| file) } else { None }
+}
 
 /// The plugin that makes the check (register it first).
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
@@ -93,6 +105,7 @@ fn take(app: &AppHandle) {
     let message = Message {
         argv: std::env::args().collect(),
         cwd: std::env::current_dir().map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default(),
+        version: Some(app.package_info().version.to_string()),
     };
     match claim(&data, &message, CLAIM_WAIT) {
         Claim::Owner(owner) => {
@@ -101,7 +114,10 @@ fn take(app: &AppHandle) {
             let handler: Handler = Arc::new(move |message: Message| {
                 tracing::info!(arguments = message.argv.len().saturating_sub(1), "a second start of this data folder gave its request");
                 let app = handle.clone();
-                let _ = handle.run_on_main_thread(move || super::lifecycle::on_second_instance(&app, &message.argv));
+                let _ = handle.run_on_main_thread(move || {
+                    super::lifecycle::on_second_instance(&app, &message.argv);
+                    super::restart_for_newer(&app, &message);
+                });
             });
             let task = tauri::async_runtime::spawn(serve(endpoint, handler));
             *HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some(Held { owner, task: Some(task) });
@@ -157,7 +173,7 @@ pub fn claim(data: &Path, message: &Message, wait: Duration) -> Claim {
     let deadline = Instant::now() + wait;
     let mut failures = 0;
     loop {
-        match codebot_migrate::engine::hold_app_lock(data) {
+        match adopted(data).map_or_else(|| codebot_migrate::engine::hold_app_lock(data), Ok) {
             Ok(mut file) => {
                 let key = data_key(data);
                 let endpoint = endpoint_for(&key);
@@ -340,7 +356,7 @@ mod tests {
     use std::sync::mpsc;
 
     fn message(link: &str) -> Message {
-        Message { argv: vec!["codebot".into(), link.into()], cwd: "/".into() }
+        Message { argv: vec!["codebot".into(), link.into()], cwd: "/".into(), version: None }
     }
 
     #[test]

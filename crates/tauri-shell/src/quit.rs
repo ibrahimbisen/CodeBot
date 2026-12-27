@@ -136,9 +136,13 @@ mod macos {
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::{MainThreadMarker, ffi, sel};
     use objc2_app_kit::{NSApplication, NSApplicationTerminateReply};
+    use objc2::msg_send;
+    use objc2::rc::Retained;
     use tauri::AppHandle;
 
     use super::Answer;
+    use crate::features;
+    use crate::features::background::SystemQuit;
 
     /// The types of the method: the reply (`NSUInteger`), `self`, `_cmd`, the sender.
     pub(super) const TYPES: &CStr = c"Q@:@";
@@ -201,10 +205,27 @@ mod macos {
             return NSApplicationTerminateReply::TerminateNow;
         };
         let answer = catch_unwind(AssertUnwindSafe(|| {
+            if features::background::refuse_quit(handle, quit_source()) {
+                return Answer::Stay;
+            }
             tracing::info!(reason = "system", "quit");
             super::requested(handle, Some(0), |_| reply_on_main_queue())
         }));
         reply(answer.unwrap_or(Answer::Now))
+    }
+
+    fn quit_source() -> SystemQuit {
+        const QUIT_REASON: u32 = u32::from_be_bytes(*b"why?");
+        let Some(class) = AnyClass::get(c"NSAppleEventManager") else { return SystemQuit::Program };
+        let manager: Option<Retained<AnyObject>> = unsafe { msg_send![class, sharedAppleEventManager] };
+        let Some(manager) = manager else { return SystemQuit::Program };
+        let event: Option<Retained<AnyObject>> = unsafe { msg_send![&*manager, currentAppleEvent] };
+        let Some(event) = event else { return SystemQuit::Program };
+        let attribute: Option<Retained<AnyObject>> =
+            unsafe { msg_send![&*event, attributeDescriptorForKeyword: QUIT_REASON] };
+        let parameter: Option<Retained<AnyObject>> =
+            unsafe { msg_send![&*event, paramDescriptorForKeyword: QUIT_REASON] };
+        if attribute.is_some() || parameter.is_some() { SystemQuit::SessionEnds } else { SystemQuit::Person }
     }
 
     /// The reply for an answer of [`super::requested`].
@@ -231,9 +252,8 @@ mod macos {
     #[cfg(test)]
     mod tests {
         use objc2::Encode;
-        use objc2::rc::Retained;
+        use objc2::ClassType;
         use objc2::runtime::ClassBuilder;
-        use objc2::{ClassType, msg_send};
         use objc2_foundation::NSObject;
 
         use super::*;

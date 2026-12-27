@@ -564,6 +564,7 @@ export function decodeAppBehaviorPreference(value: unknown): AppBehaviorPreferen
     keepAwakeLidClosed: nullableBoolean(preference, "keepAwakeLidClosed"),
     quitGuard: decodeQuitGuard(preference.quitGuard),
     restartAfterCrash: nullableBoolean(preference, "restartAfterCrash"),
+    backgroundEngine: nullableBoolean(preference, "backgroundEngine"),
   };
 }
 

@@ -98,6 +98,7 @@ export class AppBehaviorService {
       keepAwakeLidClosed: null,
       quitGuard: this.#offersQuitGuard ? this.#quitGuard : null,
       restartAfterCrash: null,
+      backgroundEngine: null,
     };
     return preference;
   });

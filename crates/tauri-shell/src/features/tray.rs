@@ -29,12 +29,16 @@ pub struct State {
     pub keep_running_in_background: bool,
     pub hidden_while_working: bool,
     pub remote_control: Vec<String>,
+    pub background_engine: bool,
 }
 
 impl State {
     /// `update`: the tray exists only for one of its three reasons.
     pub fn wanted(&self) -> bool {
-        self.keep_running_in_background || self.hidden_while_working || !self.remote_control.is_empty()
+        self.keep_running_in_background
+            || self.hidden_while_working
+            || self.background_engine
+            || !self.remote_control.is_empty()
     }
 }
 
@@ -46,7 +50,7 @@ pub enum Line {
 }
 
 /// `relabel`: the tooltip and the menu lines.
-pub fn menu_model(remote_control: &[String]) -> (&'static str, Vec<Line>) {
+pub fn menu_model(remote_control: &[String], background_engine: bool) -> (&'static str, Vec<Line>) {
     let mut lines = Vec::new();
     let controlled = !remote_control.is_empty();
     if controlled {
@@ -58,7 +62,8 @@ pub fn menu_model(remote_control: &[String]) -> (&'static str, Vec<Line>) {
     }
     lines.push(Line::Item { id: OPEN_ID.into(), label: text::TRAY_OPEN.into(), enabled: true });
     lines.push(Line::Separator);
-    lines.push(Line::Item { id: QUIT_ID.into(), label: text::TRAY_QUIT.into(), enabled: true });
+    let quit = if background_engine { text::QUIT_COMPLETELY } else { text::TRAY_QUIT };
+    lines.push(Line::Item { id: QUIT_ID.into(), label: quit.into(), enabled: true });
     (if controlled { text::REMOTE_TRAY_TOOLTIP } else { text::TRAY_TOOLTIP }, lines)
 }
 
@@ -83,6 +88,10 @@ impl Tray {
     /// calls it ([`watch_remote_control`]).
     pub fn set_remote_control(&self, app: &AppHandle, names: Vec<String>) {
         self.change(app, |state| state.remote_control = names);
+    }
+
+    pub fn set_background_engine(&self, app: &AppHandle, on: bool) {
+        self.change(app, |state| state.background_engine = on);
     }
 
     pub fn remote_controlled(&self) -> bool {
@@ -111,7 +120,7 @@ fn update(app: &AppHandle, state: &State) {
         let _ = app.remove_tray_by_id(TRAY_ID);
         return;
     }
-    let (tooltip, lines) = menu_model(&state.remote_control);
+    let (tooltip, lines) = menu_model(&state.remote_control, state.background_engine);
     let menu = match build_menu(app, &lines) {
         Ok(menu) => menu,
         Err(error) => {
@@ -186,6 +195,7 @@ fn create(app: &AppHandle, menu: Menu<tauri::Wry>, tooltip: &str) -> tauri::Resu
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id.as_ref() {
             OPEN_ID => super::lifecycle::reopen_main_window(app),
+            QUIT_ID if super::background_engine_on(app) => super::lifecycle::quit_completely(app),
             QUIT_ID => super::lifecycle::quit(app, "tray"),
             STOP_REMOTE_ID => super::stop_remote_control(app),
             _ => {}
@@ -283,7 +293,7 @@ mod tests {
 
     #[test]
     fn the_menu_follows_remote_control() {
-        let (tooltip, lines) = menu_model(&[]);
+        let (tooltip, lines) = menu_model(&[], false);
         assert_eq!(tooltip, "CodeBot");
         assert_eq!(
             lines,
@@ -293,7 +303,7 @@ mod tests {
                 Line::Item { id: QUIT_ID.into(), label: "Quit CodeBot".into(), enabled: true },
             ]
         );
-        let (tooltip, lines) = menu_model(&["Ada".into(), "Linus".into()]);
+        let (tooltip, lines) = menu_model(&["Ada".into(), "Linus".into()], false);
         assert_eq!(tooltip, "CodeBot: remote control is on");
         assert_eq!(lines[0], Line::Item { id: "tray-controlled-0".into(), label: "Ada controls this computer".into(), enabled: false });
         assert_eq!(lines[1], Line::Item { id: "tray-controlled-1".into(), label: "Linus controls this computer".into(), enabled: false });

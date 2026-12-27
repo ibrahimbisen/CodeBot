@@ -574,6 +574,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     keepAwakeLidClosed: false,
     quitGuard: "always",
     restartAfterCrash: true,
+    backgroundEngine: false,
   };
   let languagePreference = clone<AppLanguagePreference>(options.languagePreference ?? { language: "system" });
   const languageListeners = new Set<(preference: AppLanguagePreference) => void>();

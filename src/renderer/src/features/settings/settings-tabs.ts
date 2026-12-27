@@ -226,6 +226,11 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
         macOS: true,
       },
       { titleKey: "settings.keepRunning.title", descriptionKey: "settings.keepRunning.description", macOS: false },
+      {
+        titleKey: "settings.backgroundEngine.title",
+        descriptionKey: "settings.backgroundEngine.description",
+        macOS: true,
+      },
       { titleKey: "settings.menuBar.title", descriptionKey: "settings.menuBar.description", macOS: true },
       { titleKey: "settings.keepAwake.title", descriptionKey: "settings.keepAwake.description" },
       { titleKey: "settings.keepAwakeOnBattery.title", descriptionKey: "settings.keepAwakeOnBattery.description" },

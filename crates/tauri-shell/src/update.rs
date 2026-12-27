@@ -2120,11 +2120,14 @@ pub fn parse_siblings(output: &str, executable: &str, current_pid: u32) -> Vec<S
             .take(parents.len())
             .any(|pid| pid == current_pid)
     };
+    let waiting = format!("{executable} {}", codebot_restart_guard::BACKGROUND_ARGUMENT);
+    let own_user = processes.iter().find(|(pid, ..)| *pid == current_pid).map(|(_, _, uid, _)| *uid);
     processes
         .iter()
-        .filter(|(pid, _, _, command)| {
+        .filter(|(pid, _, uid, command)| {
             (*command == executable || command.starts_with(&format!("{executable} ")))
                 && !command.starts_with(&watcher)
+                && !(*command == waiting && Some(*uid) == own_user)
                 && !started_here(*pid)
         })
         .map(|(pid, _, uid, _)| Sibling { pid: *pid, uid: *uid })

@@ -30,6 +30,12 @@ pub fn set_serving(app: &AppHandle, on: bool) {
     }
 }
 
+pub fn sync(app: &AppHandle) {
+    if let Some(power) = app.try_state::<Power>() {
+        power.sync_keep_awake(app);
+    }
+}
+
 pub fn serving() -> bool {
     SERVING.load(Ordering::SeqCst)
 }
@@ -459,7 +465,8 @@ impl Power {
     /// The serve activity with the serving state, the "also on battery" setting and the battery state.
     fn sync_serve_awake(&self, app: &AppHandle) {
         let on_battery_too = app.try_state::<super::Started>().is_some_and(|started| started.behavior.keep_awake_on_battery());
-        let wanted = serve_hold(SERVING.load(Ordering::SeqCst), on_battery_too, self.on_battery.load(Ordering::SeqCst));
+        let wanted = serve_hold(SERVING.load(Ordering::SeqCst), on_battery_too, self.on_battery.load(Ordering::SeqCst))
+            .or_else(|| super::background_engine_on(app).then_some(false));
         if let Some(line) = self.serve_awake.sync(wanted) {
             tracing::info!("{line}");
         }

@@ -446,7 +446,7 @@ else
     # The version is in this config on purpose: cargo does not watch package.json, so with a warm cache the app would
     # keep the version of the last build inside and offer its own update for ever. A changed config rebuilds the shell.
     jq -n --arg key "$(tr -d '\n' < "$PUBKEY_FILE")" --arg version "$version" '{version: $version, plugins: {updater: {pubkey: $key}}}' > "$WORK/updater-key.json"
-    configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$WORK/updater-key.json" --config tauri.velm.conf.json --config tauri.cua-driver.mac.conf.json --config tauri.lid-helper.mac.conf.json --config tauri.login-window.mac.conf.json)
+    configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$WORK/updater-key.json" --config tauri.velm.conf.json --config tauri.cua-driver.mac.conf.json --config tauri.lid-helper.mac.conf.json --config tauri.login-window.mac.conf.json --config tauri.background.mac.conf.json)
     if [ -d ../../resources/project-template ]; then configs+=(--config tauri.template.conf.json); fi
     # The secrets are read here and exist only in the environment of this one command.
     TAURI_SIGNING_PRIVATE_KEY="$(cat "$KEY_FILE")" \

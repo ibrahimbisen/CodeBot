@@ -19,6 +19,7 @@ pub const CLOSE_WORKING_BODY: &str =
 pub const CLOSE_KEEP_RUNNING: &str = "Keep Running";
 pub const TRAY_OPEN: &str = "Open CodeBot";
 pub const TRAY_QUIT: &str = "Quit CodeBot";
+pub const QUIT_COMPLETELY: &str = "Quit CodeBot Completely";
 pub const TRAY_TOOLTIP: &str = "CodeBot";
 pub const CANCEL: &str = "Cancel";
 pub const OK: &str = "OK";
@@ -133,6 +134,7 @@ mod tests {
             ("menu.closeKeepRunning", CLOSE_KEEP_RUNNING),
             ("menu.trayOpen", TRAY_OPEN),
             ("menu.trayQuit", TRAY_QUIT),
+            ("menu.quitCompletely", QUIT_COMPLETELY),
             ("menu.trayTooltip", TRAY_TOOLTIP),
             ("menu.copyLink", COPY_LINK),
             ("menu.copyImage", COPY_IMAGE),

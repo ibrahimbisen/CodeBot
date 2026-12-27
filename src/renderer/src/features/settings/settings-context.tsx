@@ -181,6 +181,7 @@ const Settings = createSimpleContext({
     let keepAwakeLidClosedChanged = false;
     let quitGuardChanged = false;
     let restartAfterCrashChanged = false;
+    let backgroundEngineChanged = false;
 
     let dynamicIslandSaveCount = 0;
 
@@ -314,6 +315,17 @@ const Settings = createSimpleContext({
           "restartAfterCrash",
           settingsPort().setAppBehaviorPreference({ restartAfterCrash: value.restartAfterCrash }),
           (preference) => preference.restartAfterCrash,
+        );
+      }
+      if (value.backgroundEngine !== null && previous.backgroundEngine !== value.backgroundEngine) {
+        backgroundEngineChanged = true;
+        persistField(
+          "backgroundEngine",
+          settingsPort().setAppBehaviorPreference({ backgroundEngine: value.backgroundEngine }),
+          (preference) => {
+            setGeneralSettings((current) => ({ ...current, quitGuard: preference.quitGuard }));
+            return preference.backgroundEngine;
+          },
         );
       }
       if (!sameExternalLinkTarget(previous.externalLinkTarget, value.externalLinkTarget)) {
@@ -554,6 +566,7 @@ const Settings = createSimpleContext({
                 : preference.keepAwakeLidClosed,
               quitGuard: quitGuardChanged ? current.quitGuard : preference.quitGuard,
               restartAfterCrash: restartAfterCrashChanged ? current.restartAfterCrash : preference.restartAfterCrash,
+              backgroundEngine: backgroundEngineChanged ? current.backgroundEngine : preference.backgroundEngine,
             }));
           }),
         settingsPort()

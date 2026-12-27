@@ -548,6 +548,13 @@ fn main() {
     // First, while the process has one thread: the data folder (it can go into the environment).
     let chosen = migration::choose_user_data();
     init_logging();
+    let background = features::background::requested();
+    if background && let Some(data) = early_user_data(&context.config().identifier) {
+        match features::background::standby(&data) {
+            features::background::Standby::Run(lock) => features::single_instance::adopt(&data, lock),
+            features::background::Standby::End(code) => std::process::exit(code),
+        }
+    }
     if let Some(note) = bundle_note {
         tracing::info!("{note}");
     }
@@ -566,7 +573,7 @@ fn main() {
     // Test mode (`CODEBOT_SHELL_TEST`, see `shell::test_mode`): the start does not take the focus from the app the user
     // works in (tao `launched()` calls `activateIgnoringOtherApps` with this value).
     #[cfg(target_os = "macos")]
-    if shell::test_mode() {
+    if shell::test_mode() || background {
         builder = builder.activate_ignoring_other_apps(false);
     }
     // Single instance must be the first plugin. One app per data folder (Electron's `requestSingleInstanceLock`): a
@@ -699,7 +706,7 @@ fn main() {
     // Test mode: no Dock icon from the first moment. Set before `run`, so the event loop has it when macOS finishes
     // launching the app; `setup` runs later (at `RunEvent::Ready`), after the default Regular policy is applied.
     #[cfg(target_os = "macos")]
-    if shell::test_mode() {
+    if shell::test_mode() || background {
         app.set_activation_policy(tauri::ActivationPolicy::Accessory);
         app.set_dock_visibility(false);
     }

@@ -19,6 +19,7 @@ pub const STOP_ALL_AGENTS_ID: &str = "app-stop-all-agents";
 pub const CHECK_FOR_UPDATES_ID: &str = "app-check-for-updates";
 pub const SETTINGS_ID: &str = "app-settings";
 pub const QUIT_ID: &str = "app-quit";
+pub const QUIT_COMPLETELY_ID: &str = "app-quit-completely";
 pub const RELOAD_ID: &str = "view-reload";
 pub const FORCE_RELOAD_ID: &str = "view-force-reload";
 pub const TOGGLE_DEVTOOLS_ID: &str = "view-toggle-devtools";
@@ -124,12 +125,16 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         let hide_others = PredefinedMenuItem::hide_others(app, Some(roles::HIDE_OTHERS))?;
         let show_all = PredefinedMenuItem::show_all(app, Some(roles::SHOW_ALL))?;
         let quit = item(QUIT_ID, text::QUIT, Some(keys::QUIT_MACOS))?;
-        Submenu::with_items(
+        let menu = Submenu::with_items(
             app,
             name,
             true,
             &[&stop_all, &s1, &check, &s2, &settings, &s3, &hide, &hide_others, &show_all, &s4, &quit],
-        )?
+        )?;
+        if super::background_engine_on(app) {
+            menu.append(&item(QUIT_COMPLETELY_ID, text::QUIT_COMPLETELY, None)?)?;
+        }
+        menu
     } else {
         // Off macOS the hide roles do nothing (`app.hide` is macOS only) and their `Command+H` keys do not exist.
         let (label, key) = if cfg!(windows) { (roles::EXIT_WINDOWS, None) } else { (roles::QUIT_LINUX, Some(keys::QUIT_LINUX)) };
@@ -218,14 +223,19 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     }
 }
 
+pub fn install_menu(app: &AppHandle) -> tauri::Result<()> {
+    if cfg!(target_os = "macos") {
+        app.set_menu(build(app)?)?;
+    }
+    Ok(())
+}
+
 /// Installs the menu: the menu bar on macOS. The menu events go to [`handle`].
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     objc2_foundation::NSUserDefaults::standardUserDefaults()
         .setBool_forKey(false, objc2_foundation::ns_string!("NSFullScreenMenuItemEverywhere"));
-    if cfg!(target_os = "macos") {
-        app.set_menu(build(app)?)?;
-    }
+    install_menu(app)?;
     app.on_menu_event(|app, event| {
         let _ = handle(app, event.id().as_ref(), None);
     });
@@ -295,8 +305,11 @@ pub fn handle(app: &AppHandle, id: &str, focused: Option<&str>) -> bool {
                 send_to_page(app, &label, OPEN_SETTINGS);
             }
         }
+        QUIT_COMPLETELY_ID => lifecycle::quit_completely(app),
         QUIT_ID => {
-            if !cfg!(target_os = "macos") {
+            if super::background_engine_on(app) {
+                super::background::hide_all(app);
+            } else if !cfg!(target_os = "macos") {
                 lifecycle::quit(app, "quit");
             } else if !super::keys::quit_key_pressed() {
                 lifecycle::quit(app, "menu");

@@ -194,7 +194,16 @@ export function SettingsGeneralTab(props: SettingsGeneralTabProps) {
         <Show when={props.value.keepRunningInBackground !== null || props.value.keepAwake !== null}>
           <SettingsSection title={i18n.t("settings.appBehavior.backgroundTitle")}>
             <ItemGroup class="settings-modal-card">
-              <Show when={props.value.keepRunningInBackground !== null}>
+              <Show when={props.value.backgroundEngine !== null}>
+                <SwitchField
+                  data-settings-row="settings.backgroundEngine.title"
+                  checked={props.value.backgroundEngine === true}
+                  onChange={(checked) => props.onUpdateSetting("backgroundEngine", checked)}
+                  label={i18n.t("settings.backgroundEngine.title")}
+                  description={i18n.t("settings.backgroundEngine.description")}
+                />
+              </Show>
+              <Show when={props.value.keepRunningInBackground !== null && props.value.backgroundEngine !== true}>
                 <SwitchField
                   data-settings-row={backgroundRow().title}
                   checked={props.value.keepRunningInBackground === true}

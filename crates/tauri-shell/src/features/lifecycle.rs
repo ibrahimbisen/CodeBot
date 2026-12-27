@@ -133,7 +133,11 @@ pub fn close_confirmation_open(app: &AppHandle) -> bool {
 /// `showMainWindow`: not after the quit started; macOS shows the app first; a minimized window comes back. The test
 /// mode (`shell::test_mode`) never shows or focuses a window.
 pub fn show_main_window(app: &AppHandle, window: &WebviewWindow) {
-    if life(app).is_some_and(|early| early.life.kept_hidden()) || shell::test_mode() {
+    if life(app).is_some_and(|early| early.life.kept_hidden()) {
+        return;
+    }
+    super::background::shown(app);
+    if shell::test_mode() {
         return;
     }
     #[cfg(target_os = "macos")]
@@ -226,6 +230,11 @@ pub fn quit(app: &AppHandle, reason: &str) {
     app.exit(0);
 }
 
+pub fn quit_completely(app: &AppHandle) {
+    super::stay_stopped(app);
+    quit(app, "quit_completely");
+}
+
 /// The restart when idle with the target `relaunch` (`update-handlers.ts`: `relaunchApp()` when packaged, then
 /// `app.quit()`): the quit, and a packaged app starts again after the exit with its own arguments.
 pub fn relaunch(app: &AppHandle) {
@@ -316,7 +325,7 @@ fn force_exit_after_shutdown_deadline(app: &AppHandle) {
         }
         super::run_marker::quit_timed_out();
         start_relaunch(&app);
-        std::process::exit(0);
+        std::process::exit(super::background_at_exit(&app).unwrap_or(0));
     });
     if let Err(error) = started {
         tracing::warn!(%error, "the quit deadline did not start");
@@ -399,6 +408,9 @@ pub fn on_exit(app: &AppHandle) {
     super::run_marker::clean();
     super::single_instance::on_exit();
     start_relaunch(app);
+    if let Some(code) = super::background_at_exit(app) {
+        std::process::exit(code);
+    }
 }
 
 /// Starts the app again when a relaunch was asked (an update, a restart, a second launch during the quit). The single
