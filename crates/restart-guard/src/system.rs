@@ -162,6 +162,14 @@ pub fn run_if_requested(test_times: Option<&str>) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_free_memory_of_this_mac_is_read() {
+        let mut computer = Computer { data: PathBuf::new(), program: PathBuf::new(), system: System::new(), start: Instant::now(), test: true };
+        let free = computer.free_memory_percent().expect("vm_stat");
+        assert!(free <= 100, "{free}");
+    }
+
     #[test]
     fn a_bundle_starts_through_launch_services_and_a_test_has_short_times() {
         let program = Path::new("/Applications/CodeBot.app/Contents/MacOS/codebot-tauri-shell");
