@@ -1022,6 +1022,17 @@ impl AgentService for AgentHost {
         .unwrap_or_default()
     }
 
+    async fn restart_beat(&self) -> bool {
+        on_agent_thread(self, |host| async move {
+            if !host.is_stopping() {
+                codebot_restart_guard::app::beat(host.user_data());
+            }
+            Ok(())
+        })
+        .await
+        .is_ok()
+    }
+
     async fn restart_tick(&self) -> bool {
         let read = codebot_claude::agent::system_free_memory_percent();
         let free = tokio::time::timeout(std::time::Duration::from_secs(8), read).await.ok().flatten();

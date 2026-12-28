@@ -83,6 +83,17 @@ impl World for Computer {
         }
     }
 
+    fn free_memory_percent(&mut self) -> Option<u64> {
+        if !cfg!(target_os = "macos") {
+            return None;
+        }
+        self.system.refresh_memory();
+        let output = Command::new("/usr/bin/vm_stat").stdin(Stdio::null()).output().ok()?;
+        let text = String::from_utf8(output.stdout).ok()?;
+        let memory = codebot_os::machine::darwin_memory(&text, self.system.total_memory())?;
+        Some(memory.available_bytes.saturating_mul(100) / memory.total_bytes)
+    }
+
     fn log(&mut self, line: &str) {
         let path = file(&self.data, "watcher.log");
         if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_LIMIT) {
@@ -114,9 +125,13 @@ pub fn launch_line(macos: bool, program: &Path, user_data: Option<&std::ffi::OsS
 
 fn times(text: &str) -> Option<Config> {
     let mut parts = text.split(',').map(|part| part.parse::<u64>().ok().map(Duration::from_secs));
+    let tick = parts.next()??;
+    let frozen = parts.next()??;
     Some(Config {
-        tick: parts.next()??,
-        frozen_after: parts.next()??,
+        tick,
+        frozen_after: frozen,
+        frozen_after_background: frozen,
+        frozen_after_low_memory: frozen,
         crash_wait: parts.next()??,
         start_wait: Duration::from_secs(30),
         soft_wait: parts.next()??,

@@ -29,6 +29,8 @@ struct Fake {
     launch_works: bool,
     next_pid: u32,
     after_unclean: bool,
+    free_memory: Option<u64>,
+    wall_at_launch: Vec<u64>,
 }
 
 fn process(pid: u32, parent: u32) -> Process {
@@ -51,6 +53,8 @@ impl Fake {
             launch_works: true,
             next_pid: 1000,
             after_unclean: false,
+            free_memory: Some(50),
+            wall_at_launch: Vec::new(),
         };
         fake.heartbeat(APP);
         fake
@@ -138,6 +142,7 @@ impl World for Fake {
     }
     fn launch(&mut self) {
         self.launches.push(self.awake);
+        self.wall_at_launch.push(self.wall);
         if self.launch_works {
             self.next_pid += 1;
             let pid = self.next_pid;
@@ -148,6 +153,9 @@ impl World for Fake {
             self.after_unclean = true;
             self.heartbeat(pid);
         }
+    }
+    fn free_memory_percent(&mut self) -> Option<u64> {
+        self.free_memory
     }
     fn log(&mut self, _line: &str) {}
 }
@@ -363,4 +371,76 @@ fn an_app_that_cannot_save_its_heartbeat_is_not_ended() {
     fake.at(100, |fake| fake.state = State::Frozen);
     assert_eq!(run(&mut fake, 5000), End::CleanQuit);
     assert!(fake.launches.is_empty() && fake.signals.is_empty());
+}
+
+fn background(data: &Path, on: bool) {
+    let settings = serde_json::json!({ "version": 1, "backgroundEngine": on });
+    std::fs::write(data.join("codebot-app-behavior-preference-v1.json"), settings.to_string()).unwrap();
+}
+
+fn restarted_after(prepare: impl FnOnce(&mut Fake)) -> u64 {
+    let data = tempfile::tempdir().unwrap();
+    let mut fake = Fake::new(data.path());
+    fake.at(100, |fake| fake.state = State::Frozen);
+    prepare(&mut fake);
+    run(&mut fake, 4000);
+    fake.launches.first().expect("a restart").as_secs()
+}
+
+#[test]
+fn with_the_background_switch_a_frozen_app_starts_again_after_five_minutes() {
+    let off = restarted_after(|_| {});
+    assert!((1890..1950).contains(&off), "off: {off}");
+    let on = restarted_after(|fake| background(&fake.data, true));
+    assert!((390..450).contains(&on), "on: {on}");
+}
+
+#[test]
+fn a_change_of_the_switch_counts_while_the_app_runs() {
+    let on = restarted_after(|fake| fake.at(300, |fake| background(&fake.data, true)));
+    assert!((390..450).contains(&on), "turned on: {on}");
+    let off = restarted_after(|fake| {
+        background(&fake.data, true);
+        fake.at(300, |fake| background(&fake.data, false));
+    });
+    assert!((1890..1950).contains(&off), "turned off: {off}");
+}
+
+#[test]
+fn with_little_free_memory_the_limit_is_fifteen_minutes() {
+    let short = restarted_after(|fake| {
+        background(&fake.data, true);
+        fake.free_memory = Some(7);
+    });
+    assert!((990..1050).contains(&short), "{short}");
+    let unknown = restarted_after(|fake| {
+        background(&fake.data, true);
+        fake.free_memory = None;
+    });
+    assert!((390..450).contains(&unknown), "{unknown}");
+}
+
+#[test]
+fn a_new_process_has_the_long_limit_until_its_first_heartbeat() {
+    let data = tempfile::tempdir().unwrap();
+    background(data.path(), true);
+    let mut fake = Fake::new(data.path());
+    fake.at(100, |fake| fake.state = State::Frozen);
+    fake.at(150, |fake| start_by_the_person(fake, 500));
+    fake.at(150, |fake| fake.state = State::Frozen);
+    assert_eq!(run(&mut fake, 4000), End::CleanQuit);
+    let restarted = fake.launches[1].as_secs();
+    assert!(restarted >= 1900, "a slow start is not ended after five minutes: {restarted}");
+}
+
+#[test]
+fn sleep_does_not_count_for_the_short_limit() {
+    let data = tempfile::tempdir().unwrap();
+    background(data.path(), true);
+    let mut fake = Fake::new(data.path());
+    fake.at(100, |fake| fake.state = State::Frozen);
+    fake.at(300, |fake| fake.wall += 8 * 3600 * 1000);
+    run(&mut fake, 10 * 3600);
+    let restarted = (fake.wall_at_launch.first().expect("a restart") - 1_000_000) / 1000;
+    assert!(restarted >= 8 * 3600 + 590, "the count starts again after sleep: {restarted}");
 }

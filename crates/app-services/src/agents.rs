@@ -944,6 +944,10 @@ pub trait AgentService: Send + Sync {
         false
     }
 
+    async fn restart_beat(&self) -> bool {
+        false
+    }
+
     /// `workingAgents(): AgentSummary[]`: the agents with a running turn (HEADLESS: the WORKING lines of the local
     /// server child, `reportLocalServerWorkingAgents`). Not ready: no agent works.
     async fn working_agents(&self) -> Vec<Value> {

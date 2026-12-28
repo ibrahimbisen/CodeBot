@@ -64,6 +64,7 @@ pub fn start(handle: &AppHandle) {
     let runtime = core.runtime_handle();
     let block = codebot_restart_guard::folder(&user_data).join(TEST_BLOCK);
     core.runtime_handle().spawn(async move {
+        let mut work = None;
         loop {
             tokio::time::sleep(TICK_EVERY).await;
             if test_times().is_some() && std::fs::remove_file(&block).is_ok() {
@@ -71,9 +72,19 @@ pub fn start(handle: &AppHandle) {
                     runtime.spawn(async { std::thread::sleep(Duration::from_secs(3600)) });
                 }
             }
-            services.agents().restart_tick().await;
+            let agents = services.agents();
+            agents.restart_beat().await;
+            start_when_done(&mut work, async move {
+                agents.restart_tick().await;
+            });
         }
     });
+}
+
+fn start_when_done(running: &mut Option<tokio::task::JoinHandle<()>>, work: impl Future<Output = ()> + Send + 'static) {
+    if running.as_ref().is_none_or(tokio::task::JoinHandle::is_finished) {
+        *running = Some(tokio::spawn(work));
+    }
 }
 
 fn tell(handle: &AppHandle, user_data: &Path) {
@@ -106,5 +117,28 @@ fn tell(handle: &AppHandle, user_data: &Path) {
             0,
             |_| {},
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn slow_work_does_not_hold_the_beat_and_runs_once_at_a_time() {
+        let (release, wait) = tokio::sync::oneshot::channel::<()>();
+        let mut running = None;
+        start_when_done(&mut running, async move {
+            let _ = wait.await;
+        });
+        let second = Arc::new(AtomicBool::new(false));
+        let ran = Arc::clone(&second);
+        start_when_done(&mut running, async move { ran.store(true, Ordering::SeqCst) });
+        tokio::task::yield_now().await;
+        assert!(!second.load(Ordering::SeqCst), "no second send beside the first one");
+        let _ = release.send(());
+        if let Some(first) = running.take() {
+            first.await.unwrap();
+        }
     }
 }

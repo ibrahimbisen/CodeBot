@@ -9,11 +9,14 @@ use crate::plan::{self, Reason, Restart};
 use crate::{file, read, write};
 
 const LONG_STEP: Duration = Duration::from_secs(5 * 60);
+const LOW_MEMORY_PERCENT: u64 = 8;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     pub tick: Duration,
     pub frozen_after: Duration,
+    pub frozen_after_background: Duration,
+    pub frozen_after_low_memory: Duration,
     pub crash_wait: Duration,
     pub start_wait: Duration,
     pub soft_wait: Duration,
@@ -26,6 +29,8 @@ impl Default for Config {
         Self {
             tick: Duration::from_secs(10),
             frozen_after: Duration::from_secs(30 * 60),
+            frozen_after_background: Duration::from_secs(5 * 60),
+            frozen_after_low_memory: Duration::from_secs(15 * 60),
             crash_wait: Duration::from_secs(60),
             start_wait: Duration::from_secs(5 * 60),
             soft_wait: Duration::from_secs(20),
@@ -57,6 +62,7 @@ pub trait World {
     fn processes(&mut self) -> Vec<Process>;
     fn signal(&mut self, pid: u32, signal: Signal);
     fn launch(&mut self);
+    fn free_memory_percent(&mut self) -> Option<u64>;
     fn log(&mut self, line: &str);
 }
 
@@ -113,6 +119,7 @@ struct Watch<'a, W> {
     silent: Duration,
     gone: Duration,
     counts: bool,
+    beaten: bool,
     children: HashMap<u32, Child>,
 }
 
@@ -127,12 +134,14 @@ impl<W: World> Watch<'_, W> {
         if self.app != Some((heartbeat.pid, heartbeat.process_started)) {
             self.app = Some((heartbeat.pid, heartbeat.process_started));
             self.beat = heartbeat.beat;
+            self.beaten = heartbeat.beat > 0;
             self.silent = Duration::ZERO;
             self.gone = Duration::ZERO;
         } else if self.beat != heartbeat.beat && heartbeat.beat > 0 {
             self.beat = heartbeat.beat;
             self.silent = Duration::ZERO;
             self.counts = true;
+            self.beaten = true;
         }
         self.last_alive_at = heartbeat.at;
     }
@@ -231,11 +240,23 @@ impl<W: World> Watch<'_, W> {
         self.silent = Duration::ZERO;
         self.gone = Duration::ZERO;
         self.counts = true;
+        self.beaten = false;
         match started {
             Some(found) => self.app = Some((found.pid, found.started)),
             None => self.world.launch(),
         }
         None
+    }
+
+    fn frozen(&mut self) -> bool {
+        let short = self.beaten && crate::background_enabled(&self.data);
+        let limit = if short { self.config.frozen_after_background } else { self.config.frozen_after };
+        if !self.counts || self.silent < limit {
+            return false;
+        }
+        !short
+            || self.silent >= self.config.frozen_after_low_memory
+            || self.world.free_memory_percent().is_none_or(|free| free >= LOW_MEMORY_PERCENT)
     }
 
     fn run(&mut self) -> End {
@@ -273,6 +294,7 @@ impl<W: World> Watch<'_, W> {
             if !alive && let Some(found) = self.other_start() {
                 self.app = Some((found.pid, found.started));
                 self.beat = u64::MAX;
+                self.beaten = false;
                 self.gone = Duration::ZERO;
                 alive = true;
             }
@@ -297,7 +319,7 @@ impl<W: World> Watch<'_, W> {
                 continue;
             }
             self.silent += step;
-            if !self.counts || self.silent < self.config.frozen_after {
+            if !self.frozen() {
                 continue;
             }
             if write(&file(&self.data, "probe.json"), &now_wall).is_err() {
@@ -323,6 +345,7 @@ pub fn watch(data: &Path, config: Config, world: &mut impl World) -> End {
         silent: Duration::ZERO,
         gone: Duration::ZERO,
         counts: false,
+        beaten: false,
         children: HashMap::new(),
     };
     if let Some(heartbeat) = heartbeat(data) {

@@ -1797,6 +1797,7 @@ dependencies = [
 name = "codebot-restart-guard"
 version = "0.1.0"
 dependencies = [
+ "codebot-os",
  "libc",
  "serde",
  "serde_json",
