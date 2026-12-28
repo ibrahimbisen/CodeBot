@@ -153,7 +153,8 @@ export async function startOwner(
       RUST_BACKTRACE: "1",
     },
   };
-  const again = (args: string[] = []) => spawn(shell, args, { ...options, stdio: ["ignore", fd, fd] });
+  const again = (args: string[] = [], argv0?: string) =>
+    spawn(shell, args, { ...options, argv0, stdio: ["ignore", fd, fd] });
   const child = again();
   say(`${basename(root)} app: pid ${child.pid}, log ${log}`);
   return { child, steps, log, again };

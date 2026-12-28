@@ -56,7 +56,7 @@ function playLaunchd(app: App) {
     seen = state.starts;
     if (job || (!asked && !again)) return;
     again = false;
-    const started = app.again(["--codebot-background"]);
+    const started = app.again(["--codebot-background"], "codebot-tauri-shell");
     job = started;
     jobs.push(started);
     started.once("exit", (code, signal) => {
@@ -169,6 +169,23 @@ try {
   check("after Command+Q the windows are closed", lines(app.log, "CodeBot runs in the background") === 1);
   await works();
 
+  say("--- the Command+Q keys in a window");
+  const press = () =>
+    call(`async (event) => window.__TAURI__.core.invoke("shell_test_input", { events: [event] })`, {
+      kind: "key",
+      chars: "q",
+      code: 12,
+      modifiers: ["meta"],
+      queued: true,
+    });
+  await press();
+  await sleep(500);
+  await press();
+  await sleep(8_000);
+  check("Command+Q twice in a window does not end CodeBot", alive(first) && owner() === first);
+  check("Command+Q in a window closes the windows", lines(app.log, "CodeBot runs in the background") >= 2);
+  await works();
+
   say("--- a second start shows the window");
   const second = app.again();
   extras.push(second);
@@ -193,7 +210,21 @@ try {
       lines(app.log, "a quit request closed the windows") === 1,
       `${lines(app.log, "a quit request closed the windows")}`,
     );
+    check("the request names its sender", lines(app.log, "a quit request from the system") === 1);
   }
+
+  say("--- the service is turned off in System Settings");
+  const serviceFile = join(background, "test-service.json");
+  const allowed = text(serviceFile);
+  writeFileSync(serviceFile, JSON.stringify({ ...JSON.parse(allowed), refused: true }));
+  const disallowed = await get();
+  check(
+    "turned off by macOS: the switch and the quit warning behave as off",
+    disallowed.backgroundEngine === false && disallowed.quitGuard !== null,
+    JSON.stringify(disallowed),
+  );
+  writeFileSync(serviceFile, allowed);
+  await get();
 
   say("--- the page process of the window is killed");
   const killed = await call<number>(
@@ -222,7 +253,14 @@ try {
     (count) => count >= 1,
     90_000,
   );
-  check("the agent is told to go on", true);
+  await sleep(15_000);
+  const told = lines(join(root, "claude.jsonl"), "start them again if you still need them");
+  check("the agent is told to go on exactly once", told === 1, `${told}`);
+  const count = () => (json<number[]>(join(background, "takeovers.json")) ?? []).length;
+  await sleep(3_000);
+  check("the takeover is counted and stays counted", count() === 1, `${count()}`);
+  const command = () => spawnSync("ps", ["-o", "command=", "-p", `${owner()}`], { encoding: "utf8" }).stdout.trim();
+  check("the service copy shows its full program path", command().startsWith(`${SHELL} `), command());
   check("the takeover has no visible window", lines(app.log, "the window is opened from the background") === 1);
 
   say("--- the service copy is killed");
@@ -236,6 +274,8 @@ try {
     `${Math.round((Date.now() - killedAgain) / 1000)} s`,
   );
   await page();
+  await sleep(3_000);
+  check("a restart of the service copy is counted too", count() === 2, `${count()}`);
 
   say("--- SIGTERM");
   process.kill(restarted, "SIGTERM");
