@@ -545,6 +545,13 @@ else
   check "login window helper is the signed build" cmp "$login/Contents/MacOS/codebot-login-window" \
     "$APP_SRC/.codebot-build/tauri-resources/login-window/CodeBotLoginWindow.app/Contents/MacOS/codebot-login-window"
   [ -s "$APP/Contents/Resources/login-window.sig" ] && ok "login-window.sig present" || bad "login-window.sig missing"
+  engine="$APP/Contents/Library/LaunchAgents/app.codebot.desktop.engine.plist"
+  check "background service entry is a valid plist" plutil -lint "$engine"
+  engine_label="$(/usr/libexec/PlistBuddy -c 'Print :Label' "$engine" 2>/dev/null || true)"
+  [ "$engine_label" = "app.codebot.desktop.engine" ] && ok "background service label" || bad "background service label is '$engine_label'"
+  engine_program="$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "$engine" 2>/dev/null || true)"
+  [ -n "$engine_program" ] && [ -f "$APP/$engine_program" ] && [ -x "$APP/$engine_program" ] \
+    && ok "background service program $engine_program" || bad "background service program is '$engine_program'"
   for key in CFBundleName CFBundleDisplayName; do
     value="$(/usr/libexec/PlistBuddy -c "Print :$key" "$plist" 2>/dev/null || true)"
     [ "$value" = "CodeBot" ] && ok "$key=CodeBot" || bad "$key=$value (want CodeBot)"

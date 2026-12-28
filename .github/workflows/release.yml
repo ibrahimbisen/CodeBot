@@ -492,7 +492,7 @@ jobs:
           # The Tauri bundler notarizes whenever these variables exist, even empty: drop them for a signed-only build.
           if [ -z "$APPLE_ID" ] || [ -z "$APPLE_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; fi
           jq -n --arg key "$CODEBOT_UPDATER_PUBKEY" '{plugins: {updater: {pubkey: $key}}}' > "$RUNNER_TEMP/updater-key.json"
-          configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$RUNNER_TEMP/updater-key.json" --config tauri.cua-driver.mac.conf.json)
+          configs=(--config tauri.release.conf.json --config tauri.updater.conf.json --config "$RUNNER_TEMP/updater-key.json" --config tauri.cua-driver.mac.conf.json --config tauri.background.mac.conf.json)
           if [ "$VELM_RELEASE" != "0" ]; then configs+=(--config tauri.velm.conf.json); fi
           # The project template (CLAUDE.md and .claude) is bundled when resources/project-template is in the checkout.
           if [ -d ../../resources/project-template ]; then configs+=(--config tauri.template.conf.json); fi
