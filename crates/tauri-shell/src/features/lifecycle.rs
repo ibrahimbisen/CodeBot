@@ -98,7 +98,8 @@ impl Life {
     }
 
     /// `relaunchRequested`: only the first request counts.
-    pub fn request_relaunch(&self, arguments: Vec<String>) -> bool {
+    pub fn request_relaunch(&self, mut arguments: Vec<String>) -> bool {
+        arguments.retain(|argument| argument != codebot_restart_guard::BACKGROUND_ARGUMENT);
         let mut relaunch = self.relaunch.lock().unwrap_or_else(|e| e.into_inner());
         if relaunch.is_some() {
             return false;
@@ -827,6 +828,8 @@ mod tests {
         assert!(life.request_relaunch(vec![]));
         assert!(!life.request_relaunch(vec!["x".into()]), "only the first relaunch counts");
         assert_eq!(life.take_relaunch(), Some(vec![]));
+        assert!(life.request_relaunch(vec![codebot_restart_guard::BACKGROUND_ARGUMENT.into(), "--flag".into()]));
+        assert_eq!(life.take_relaunch(), Some(vec!["--flag".into()]), "a relaunch is a normal start");
     }
 
     /// A quit step that hangs does not hold the quit; the deadline can name the step that did not end.

@@ -191,7 +191,7 @@ impl AppBehavior {
     }
 
     pub fn background_engine(&self) -> bool {
-        self.background.is_some() && self.values().background_engine
+        self.values().background_engine && self.background.as_ref().is_some_and(Background::allowed)
     }
 
     pub fn start_background_engine(&self) {
@@ -309,6 +309,7 @@ impl AppBehavior {
             self.save(next)?;
             if let (Some(on), Some(background)) = (engine, &self.background) {
                 if on {
+                    background.forget_takeovers();
                     if let Err(error) = background.turn_on() {
                         background.turn_off();
                         self.save(current)?;

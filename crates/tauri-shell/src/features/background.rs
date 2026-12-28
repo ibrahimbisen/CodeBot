@@ -240,6 +240,7 @@ fn count_takeover(data: &Path) -> bool {
     let path = folder(data).join(TAKEOVERS_FILE);
     let old: Vec<u64> = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
     let Some(recent) = takeovers_within(&old, now_ms()) else { return false };
+    let _ = std::fs::create_dir_all(folder(data));
     let _ = crate::prefs::write_json_atomically(&path, &serde_json::json!(recent));
     true
 }
@@ -323,12 +324,22 @@ pub fn standby(data: &Path) -> Standby {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemQuit {
     SessionEnds,
+    Dock,
     Person,
     Program,
 }
 
+pub fn system_quit(has_reason: bool, sender: Option<&str>) -> SystemQuit {
+    match sender {
+        _ if has_reason => SystemQuit::SessionEnds,
+        Some("com.apple.loginwindow") => SystemQuit::SessionEnds,
+        Some("com.apple.dock") => SystemQuit::Dock,
+        _ => SystemQuit::Person,
+    }
+}
+
 pub fn keeps_running_after(quit: SystemQuit, asked_again: bool) -> bool {
-    quit == SystemQuit::Person && !asked_again
+    quit == SystemQuit::Dock || (quit == SystemQuit::Person && !asked_again)
 }
 
 pub fn refuse_quit(app: &AppHandle, quit: SystemQuit) -> bool {
@@ -341,7 +352,9 @@ pub fn refuse_quit(app: &AppHandle, quit: SystemQuit) -> bool {
     }
     let mut asked = ASKED_TO_QUIT.lock().unwrap_or_else(PoisonError::into_inner);
     let again = asked.is_some_and(|at| at.elapsed() < SECOND_QUIT_WINDOW);
-    *asked = Some(Instant::now());
+    if quit == SystemQuit::Person {
+        *asked = Some(Instant::now());
+    }
     let refused = keeps_running_after(quit, again);
     if refused {
         tracing::info!("a quit request closed the windows; CodeBot keeps running in the background");
@@ -353,11 +366,12 @@ pub fn refuse_quit(app: &AppHandle, quit: SystemQuit) -> bool {
 pub struct Background {
     data: PathBuf,
     service: Box<dyn ServiceManager>,
+    started_by_service: bool,
 }
 
 impl Background {
     pub fn new(data: &Path, service: Box<dyn ServiceManager>) -> Self {
-        Self { data: data.to_path_buf(), service }
+        Self { data: data.to_path_buf(), service, started_by_service: requested() }
     }
 
     pub fn available(&self) -> bool {
@@ -370,7 +384,6 @@ impl Background {
 
     pub fn turn_on(&self) -> Result<(), String> {
         let _ = std::fs::remove_file(folder(&self.data).join(STOPPED_FILE));
-        let _ = std::fs::remove_file(folder(&self.data).join(TAKEOVERS_FILE));
         write_mark(&self.data, REGISTERED_FILE, "1").map_err(|error| error.to_string())?;
         if self.service.state()? != State::Enabled {
             self.service.register().map_err(|error| if self.allowed() { error } else { NEEDS_APPROVAL.into() })?;
@@ -378,7 +391,7 @@ impl Background {
         if !self.allowed() {
             return Err(NEEDS_APPROVAL.into());
         }
-        if !requested()
+        if !self.started_by_service
             && let Err(error) = self.service.start()
         {
             tracing::warn!(%error, "the background service waits for the next sign-in");
@@ -388,9 +401,13 @@ impl Background {
 
     pub fn turn_off(&self) {
         let _ = std::fs::remove_file(folder(&self.data).join(STOPPED_FILE));
-        if !requested() {
+        if !self.started_by_service {
             self.remove();
         }
+    }
+
+    pub fn forget_takeovers(&self) {
+        let _ = std::fs::remove_file(folder(&self.data).join(TAKEOVERS_FILE));
     }
 
     fn remove(&self) {
@@ -407,9 +424,16 @@ impl Background {
 
     pub fn at_start(&self, enabled: bool) {
         if !enabled {
-            if !requested() {
+            if !self.started_by_service {
                 self.remove();
             }
+            return;
+        }
+        if !self.started_by_service {
+            self.forget_takeovers();
+        }
+        if !self.allowed() {
+            tracing::warn!("CodeBot is turned off in System Settings > General > Login Items");
             return;
         }
         if let Err(error) = self.turn_on() {
@@ -429,7 +453,7 @@ impl Background {
             return None;
         }
         let stopped = folder(&self.data).join(STOPPED_FILE).exists();
-        (requested() && !stopped).then_some(EXIT_START_AGAIN)
+        (self.started_by_service && !stopped).then_some(EXIT_START_AGAIN)
     }
 
     pub fn stay_stopped(&self) {
@@ -454,10 +478,28 @@ pub fn shown(app: &AppHandle) {
     let _ = app;
 }
 
+fn closes_with_the_windows(label: &str) -> bool {
+    shell::is_app_window(label) || label.starts_with(shell::PAGE_WINDOW_PREFIX) || label == crate::browser::WINDOW_LABEL
+}
+
+#[cfg(unix)]
+pub fn show_full_program_path() {
+    use std::os::unix::process::CommandExt as _;
+    let Ok(program) = std::env::current_exe() else { return };
+    let mut arguments = std::env::args_os();
+    if arguments.next().is_none_or(|first| Path::new(&first).is_absolute()) {
+        return;
+    }
+    let error = std::process::Command::new(program).args(arguments).exec();
+    tracing::warn!(%error, "the program keeps its short name in the process list");
+}
+
 pub fn hide_all(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
-        if shell::is_app_window(&label) {
+        if label == shell::MAIN_LABEL {
             let _ = window.hide();
+        } else if closes_with_the_windows(&label) {
+            let _ = window.close();
         }
     }
     HIDDEN.store(true, Ordering::SeqCst);
@@ -466,5 +508,35 @@ pub fn hide_all(app: &AppHandle) {
     if !shell::test_mode() {
         let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
         let _ = app.set_dock_visibility(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn by_service(data: &Path) -> Background {
+        Background { started_by_service: true, ..Background::new(data, Box::new(FileService::new(data, "test".into()))) }
+    }
+
+    #[test]
+    fn a_start_by_the_service_keeps_the_count_of_takeovers() {
+        let data = tempfile::tempdir().unwrap();
+        assert!(count_takeover(data.path()));
+        by_service(data.path()).at_start(true);
+        assert!(folder(data.path()).join(TAKEOVERS_FILE).exists(), "else a crash after the start loops for ever");
+        Background::new(data.path(), Box::new(FileService::new(data.path(), "test".into()))).at_start(true);
+        assert!(!folder(data.path()).join(TAKEOVERS_FILE).exists(), "an open by the user starts a new count");
+    }
+
+    #[test]
+    fn the_dock_never_ends_it_and_a_session_end_always_does() {
+        let dock = system_quit(false, Some("com.apple.dock"));
+        assert!(keeps_running_after(dock, false) && keeps_running_after(dock, true));
+        for ending in [system_quit(true, None), system_quit(true, Some("com.apple.dock")), system_quit(false, Some("com.apple.loginwindow"))] {
+            assert!(!keeps_running_after(ending, false), "{ending:?}");
+        }
+        let other = system_quit(false, None);
+        assert!(keeps_running_after(other, false) && !keeps_running_after(other, true));
     }
 }

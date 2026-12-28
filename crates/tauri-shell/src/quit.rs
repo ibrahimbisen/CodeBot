@@ -136,6 +136,7 @@ mod macos {
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::{MainThreadMarker, ffi, sel};
     use objc2_app_kit::{NSApplication, NSApplicationTerminateReply};
+    use objc2_foundation::NSString;
     use objc2::msg_send;
     use objc2::rc::Retained;
     use tauri::AppHandle;
@@ -225,7 +226,19 @@ mod macos {
             unsafe { msg_send![&*event, attributeDescriptorForKeyword: QUIT_REASON] };
         let parameter: Option<Retained<AnyObject>> =
             unsafe { msg_send![&*event, paramDescriptorForKeyword: QUIT_REASON] };
-        if attribute.is_some() || parameter.is_some() { SystemQuit::SessionEnds } else { SystemQuit::Person }
+        let sender = sender_of(&event);
+        features::background::system_quit(attribute.is_some() || parameter.is_some(), sender.as_deref())
+    }
+
+    fn sender_of(event: &AnyObject) -> Option<String> {
+        const SENDER_PID: u32 = u32::from_be_bytes(*b"spid");
+        let attribute: Option<Retained<AnyObject>> = unsafe { msg_send![event, attributeDescriptorForKeyword: SENDER_PID] };
+        let pid: i32 = unsafe { msg_send![&*attribute?, int32Value] };
+        tracing::info!(sender = pid, "a quit request from the system");
+        let class = AnyClass::get(c"NSRunningApplication")?;
+        let app: Option<Retained<AnyObject>> = unsafe { msg_send![class, runningApplicationWithProcessIdentifier: pid] };
+        let identifier: Option<Retained<NSString>> = unsafe { msg_send![&*app?, bundleIdentifier] };
+        identifier.map(|identifier| identifier.to_string())
     }
 
     /// The reply for an answer of [`super::requested`].

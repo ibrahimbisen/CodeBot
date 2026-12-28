@@ -94,7 +94,7 @@ export const messages = defineMessages("settings", {
   "settings.keepRunning.description": "Keep active tasks running after you close the window.",
   "settings.backgroundEngine.title": "Keep CodeBot running in the background",
   "settings.backgroundEngine.description":
-    "Agents and connections go on when you close CodeBot. To stop them, choose Quit CodeBot Completely.",
+    "Agents and connections go on when you close CodeBot or press ⌘Q. To stop them, choose Quit CodeBot Completely from the CodeBot icon in the menu bar.",
   "settings.menuBar.title": "Show CodeBot in the menu bar",
   "settings.menuBar.description": "Open or quit CodeBot from an icon in the menu bar.",
   "settings.keepAwake.title": "Keep this computer awake",

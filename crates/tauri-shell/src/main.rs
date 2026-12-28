@@ -542,6 +542,10 @@ fn main() {
     if let Some(child) = codebot_local_server::take_child() {
         std::process::exit(run_local_server_child(child, context.package_info()));
     }
+    #[cfg(unix)]
+    if features::background::requested() {
+        features::background::show_full_program_path();
+    }
     // macOS: an installed `OpenBot Code.app` (the name before 2026-12-15) becomes `CodeBot.app`, and the app starts
     // again from there. While the process has one thread, before the lock and the data folder.
     let bundle_note = bundle_name::move_to_new_name();
