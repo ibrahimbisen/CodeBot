@@ -207,6 +207,7 @@ pub struct Context {
     pub guard: QuitGuard,
     pub working_agents: Vec<Value>,
     pub fullscreen: bool,
+    pub background: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -312,7 +313,7 @@ impl QuitShortcut {
         }
         let double_press = self.last_press.as_ref().is_some_and(|(last, at)| last == window && now.saturating_sub(*at) <= DOUBLE_PRESS_MS);
         self.last_press = Some((window.to_owned(), now));
-        let choice = if double_press { QuitGuard::Never } else { context.guard };
+        let choice = if double_press || context.background { QuitGuard::Never } else { context.guard };
         let agents = if choice == QuitGuard::Never { Vec::new() } else { context.working_agents.clone() };
         let guarded = choice.guards();
         self.serial += 1;
@@ -481,12 +482,13 @@ mod macos {
         all.iter().find(|(label, _)| label == window).map(|(_, focus)| *focus).unwrap_or_default()
     }
 
-    fn context(app: &AppHandle, label: &str) -> Context {
+    fn context(app: &AppHandle, label: &str, input: &Input) -> Context {
         Context {
             quitting: super::super::lifecycle::quitting(app),
             guard: app.try_state::<super::super::Started>().map_or_else(Default::default, |started| started.behavior.quit_guard()),
             working_agents: super::super::working_agents(app),
             fullscreen: app.get_window(label).and_then(|window| window.is_fullscreen().ok()).unwrap_or(false),
+            background: is_quit_shortcut(input) && super::super::background_engine_on(app),
         }
     }
 
@@ -506,10 +508,26 @@ mod macos {
                         let _ = target.set_ignore_cursor_events(true);
                     }
                 }
+                Effect::Quit if super::super::background_engine_on(app) => {
+                    super::super::background::hide_all(app);
+                    reveal(app);
+                }
                 Effect::Quit => super::super::lifecycle::quit(app, "shortcut"),
                 Effect::HintTimer { generation, after_ms } => later(app, after_ms, move |shortcut| shortcut.hint_timer(generation)),
                 Effect::ReleaseTimer { generation, after_ms } => later(app, after_ms, move |shortcut| shortcut.release_timer(generation)),
             }
+        }
+    }
+
+    fn reveal(app: &AppHandle) {
+        for (label, window) in app.windows() {
+            if !shell::is_app_window(&label) {
+                continue;
+            }
+            if let Ok(ns_window) = window.ns_window() {
+                let _: () = unsafe { objc2::msg_send![&*ns_window.cast::<objc2::runtime::AnyObject>(), setAlphaValue: 1.0f64] };
+            }
+            let _ = window.set_ignore_cursor_events(false);
         }
     }
 
@@ -741,7 +759,7 @@ mod macos {
             }
             match app_window_label(&handle, event) {
                 Some(label) => {
-                    let context = context(&handle, &label);
+                    let context = context(&handle, &label, &input);
                     let (taken, effects) = with_shortcut(|shortcut| shortcut.handle_input(&label, &input, now_ms(), &context));
                     run(&handle, effects);
                     if taken { std::ptr::null_mut() } else { pointer }
@@ -775,7 +793,19 @@ mod tests {
     }
 
     fn context(guard: QuitGuard, agents: usize) -> Context {
-        Context { quitting: false, guard, working_agents: (0..agents).map(|index| json!({"id": index})).collect(), fullscreen: false }
+        Context { quitting: false, guard, working_agents: (0..agents).map(|index| json!({"id": index})).collect(), fullscreen: false, background: false }
+    }
+
+    #[test]
+    fn in_the_background_command_q_closes_at_once_and_never_warns() {
+        let mut shortcut = QuitShortcut::default();
+        let background = Context { background: true, ..context(QuitGuard::Always, 2) };
+        let (taken, effects) = shortcut.handle_input("main", &press("q", false), 0, &background);
+        assert!(taken);
+        assert!(!effects.iter().any(|effect| matches!(effect, Effect::Hint { agents: Some(_), .. })), "{effects:?}");
+        assert!(effects.contains(&Effect::Conceal { window: "main".into() }));
+        let (_, effects) = shortcut.handle_input("main", &release("q"), 50, &background);
+        assert!(effects.contains(&Effect::Quit));
     }
 
     #[test]
