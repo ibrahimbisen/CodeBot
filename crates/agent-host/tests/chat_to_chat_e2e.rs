@@ -293,6 +293,9 @@ impl RuntimeClient for FakeCodex {
             "turn/steer" => {
                 lock(&self.log.modes).push((input_text(&params), params["permissionMode"].clone()));
                 lock(&self.log.steers).push(input_text(&params));
+                if input_text(&params).contains("please never confirm") {
+                    return Err(ClientFailure::TimedOut("The turn gave no answer.".into()));
+                }
                 if input_text(&params).contains("please refuse") {
                     return Err(ClientFailure::Rpc { code: -32600, message: "The turn takes no more messages.".into(), data: None });
                 }
@@ -2311,6 +2314,59 @@ async fn the_work_in_a_channel_does_not_stay_open_after_its_process_ended() {
     }
 }
 
+#[tokio::test]
+async fn a_correction_without_an_answer_does_not_hold_the_group_chat() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (host, factory) = open(dir.path());
+    stand_in_ports(&host);
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, host.clone());
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let draft = json!({ "name": "room", "title": "Room", "instructions": "", "members": [{ "agentId": "agent-1" }], "leadAgentId": "agent-1" });
+    client
+        .call("agent:channels:command", json!({ "type": "save", "operationId": "s1", "channelId": "c1", "draft": draft }))
+        .await
+        .expect("a channel");
+    let line = |id: &str, text: &str| {
+        json!({ "type": "send", "operationId": id, "channelId": "c1", "text": text, "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [] })
+    };
+    let rows = |host: &Arc<AgentHost>| {
+        let host = host.clone();
+        async move {
+            let read = |host: Arc<AgentHost>| async move {
+                let store = codebot_agent_host::channels::store::store(&host);
+                (store.tasks("c1").expect("the tasks"), store.assignments("c1").expect("the assignments"))
+            };
+            host.run(read).await.expect("the host runs")
+        }
+    };
+    client.call("agent:channels:command", line("m1", "please hang")).await.expect("a message");
+    until("the turn runs", || !turns_with_any(&factory.log, "please hang").is_empty()).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while rows(&host).await.1.first().is_none_or(|item| item["state"] != "running" || item["turnId"].is_null()) {
+        assert!(Instant::now() < deadline, "the assignment does not run");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    client.call("agent:channels:command", line("m2", "also please never confirm")).await.expect("a correction");
+    let (tasks, assignments) = rows(&host).await;
+    assert_eq!((&tasks[0]["state"], &assignments[0]["state"]), (&json!("paused"), &json!("running")), "{tasks:?} {assignments:?}");
+
+    let (thread, turn, _) = turns_with_any(&factory.log, "please hang")[0].clone();
+    end_turn(&factory.newest(), &thread, &turn, None, "counted");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while rows(&host).await.1[0]["state"] != "completed" {
+        assert!(Instant::now() < deadline, "the assignment stays open: {:?}", rows(&host).await);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(rows(&host).await.0[0]["state"], "paused", "the task goes on only when the user says so");
+    assert_eq!(turns_with_any(&factory.log, "never confirm").len(), 0, "the correction ran a second time");
+
+    client.call("agent:channels:command", line("m3", "write the report")).await.expect("a new task");
+    until("the next task starts", || !turns_with_any(&factory.log, "write the report").is_empty()).await;
+}
+
 /// Sends a line in the channel "c1", waits for the turn of its agent and for the end of the work; gives the turn.
 async fn said_in_the_room(client: &mut Client, host: &Arc<AgentHost>, log: &Log, text: &str) -> (String, String, String) {
     let line = json!({ "type": "send", "operationId": text, "channelId": "c1", "text": text, "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [] });
@@ -2716,7 +2772,8 @@ async fn after_a_crash_each_chat_that_does_not_go_on_says_that_it_stopped() {
     client.call("agent:list", Value::Null).await.expect("the app starts");
     let main = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
     let thread = client.call("agent:tasks:read", json!({ "agentId": "agent-1", "taskId": task })).await.expect("the thread");
-    let told = |chat: &Value| chat["messages"].as_array().into_iter().flatten().filter(|message| message["text"] == CLOSED).count();
+    let told =
+        |chat: &Value| chat["messages"].as_array().into_iter().flatten().filter(|message| message["text"] == CLOSED).count();
     assert_eq!((told(&main), told(&thread)), (0, 1), "{main} {thread}");
     restart_tick(&host, codebot_restart_guard::now_ms() + 60_000).await;
     until("the main chat goes on", || !automatic_turns(&factory.log).is_empty()).await;
