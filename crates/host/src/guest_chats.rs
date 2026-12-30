@@ -442,8 +442,9 @@ impl GuestChats {
                 record.levels.remove(id);
             }
         })?;
-        if known.iter().any(|id| self.state().leaving.remove(id)) {
+        if known.iter().any(|id| self.state().leaving.contains(id)) {
             tokio::time::sleep(LEAVE_PAUSE).await;
+            self.state().leaving.retain(|id| !known.contains(id));
         }
         for id in &known {
             if let Err(error) = door.service.end_member_sessions(id).await {
