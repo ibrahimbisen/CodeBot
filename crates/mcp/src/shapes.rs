@@ -112,7 +112,9 @@ impl Platform {
     /// The process's platform: `os.homedir()` (`HOME`) and the launch path that [`set_process_launch_path`] set
     /// (none before that: the app's own `PATH` is used).
     pub fn current() -> Self {
-        let home = env_value("HOME").filter(|home| !home.is_empty()).unwrap_or_else(|| "/".to_owned());
+        let home = std::env::home_dir()
+            .filter(|home| !home.as_os_str().is_empty())
+            .map_or_else(|| "/".to_owned(), |home| home.to_string_lossy().into_owned());
         let source = process_launch_path().lock().unwrap_or_else(PoisonError::into_inner).clone();
         Self { home, launch_path: source.unwrap_or_else(|| Arc::new(|| Box::pin(async { None }))) }
     }
@@ -560,6 +562,12 @@ mod tests {
         let gone = usable_mcp_server(&stdio("/no/such/file"), &tools, None, None, &platform).await.expect("lookup");
         assert!(matches!(gone, UsableMcpServer::Unusable { .. }));
         clear_mcp_command_cache();
+    }
+
+    #[test]
+    fn the_process_has_the_home_folder_of_the_system() {
+        let home = std::env::home_dir().unwrap();
+        assert_eq!(Platform::current().home, home.to_string_lossy());
     }
 
     #[test]
