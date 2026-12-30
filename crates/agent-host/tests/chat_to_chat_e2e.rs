@@ -2695,6 +2695,37 @@ async fn after_a_crash_only_the_agent_that_worked_is_told_once_to_go_on() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_a_crash_each_chat_that_does_not_go_on_says_that_it_stopped() {
+    const CLOSED: &str = "CodeBot closed before the agent finished. Send a message to continue.";
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let data = folder.path().join("userData");
+    let task = {
+        let (host, factory, mut client) = start_app(folder.path());
+        idle_main(&mut client).await;
+        client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+        turn_runs(&mut client).await;
+        let input = json!({ "agentId": "agent-1", "text": "please hang in the thread", "clientMessageId": "t1" });
+        let task = client.call("agent:tasks:start", input).await.expect("thread");
+        until("the thread works", || !turns_with_any(&factory.log, "please hang in the thread").is_empty()).await;
+        restart_tick(&host, codebot_restart_guard::now_ms()).await;
+        task["id"].as_str().expect("the thread").to_string()
+    };
+    let now = codebot_restart_guard::now_ms();
+    codebot_restart_guard::plan::at_start(&data, Some(now - 60_000), now);
+    let (host, factory, mut client) = start_app(folder.path());
+    client.call("agent:list", Value::Null).await.expect("the app starts");
+    let main = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+    let thread = client.call("agent:tasks:read", json!({ "agentId": "agent-1", "taskId": task })).await.expect("the thread");
+    let told = |chat: &Value| chat["messages"].as_array().into_iter().flatten().filter(|message| message["text"] == CLOSED).count();
+    assert_eq!((told(&main), told(&thread)), (0, 1), "{main} {thread}");
+    restart_tick(&host, codebot_restart_guard::now_ms() + 60_000).await;
+    until("the main chat goes on", || !automatic_turns(&factory.log).is_empty()).await;
+    until("the turn ends", || is_idle(&host, "agent-1")).await;
+    restart_tick(&host, codebot_restart_guard::now_ms() + 120_000).await;
+    assert_eq!(automatic_turns(&factory.log).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stopped_a_waiting_and_an_old_piece_of_work_are_not_started_again() {
     for case in ["stopped", "waiting", "old"] {
         let folder = tempfile::tempdir().expect("a temp folder");

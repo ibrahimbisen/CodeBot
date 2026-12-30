@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{file, read, write};
 
+const STOPPED_TURNS_KEPT: usize = 100;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Unit {
@@ -67,6 +69,19 @@ pub fn resume(data: &Path) -> Resume {
 
 pub fn save_resume(data: &Path, resume: &Resume) -> std::io::Result<()> {
     write(&file(data, "resume.json"), resume)
+}
+
+pub fn stopped_turns(data: &Path) -> Vec<String> {
+    read(&file(data, "stopped.json")).unwrap_or_default()
+}
+
+pub fn note_stopped_turn(data: &Path, turn_id: &str) -> std::io::Result<()> {
+    let mut turns = stopped_turns(data);
+    turns.retain(|known| known != turn_id);
+    turns.push(turn_id.to_string());
+    let surplus = turns.len().saturating_sub(STOPPED_TURNS_KEPT);
+    turns.drain(..surplus);
+    write(&file(data, "stopped.json"), &turns)
 }
 
 impl Resume {
@@ -175,6 +190,19 @@ mod tests {
         write(&file(data.path(), "restart.json"), &record).unwrap();
         assert_eq!(at_start(data.path(), None, 90), Found { restarted: Some(Reason::Froze), agents: 1 });
         assert_eq!(restart_record(data.path()), None);
+    }
+
+    #[test]
+    fn the_newest_stopped_turns_are_on_the_disk() {
+        let data = tempfile::tempdir().unwrap();
+        assert!(stopped_turns(data.path()).is_empty());
+        for turn in 0..=STOPPED_TURNS_KEPT {
+            note_stopped_turn(data.path(), &format!("turn-{turn}")).unwrap();
+        }
+        note_stopped_turn(data.path(), "turn-1").unwrap();
+        let kept = stopped_turns(data.path());
+        assert_eq!(kept.len(), STOPPED_TURNS_KEPT);
+        assert_eq!((kept[0].as_str(), kept.last().map(String::as_str)), ("turn-2", Some("turn-1")));
     }
 
     #[test]

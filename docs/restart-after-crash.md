@@ -23,6 +23,10 @@ macOS desktop app only. Code: `crates/restart-guard`, `features/restart_guard.rs
   the message is never an approval. The chat shows it as a CodeBot line.
 - Agents start 2 at a time, and only while the free memory is above the limit of the memory hold.
 - An end that is older than 24 hours is only shown.
+- An agent that worked in more than one chat gets the message in one of them, its own chat first. Each
+  other chat shows "CodeBot closed before the agent finished", and its work waits for the user.
+- A turn that the user stopped is not started again. `restart-guard/stopped.json` keeps the newest 100
+  stopped turns, because the app can end before the provider confirms the stop.
 
 ## A frozen window
 

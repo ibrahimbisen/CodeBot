@@ -11,7 +11,9 @@ use std::sync::Arc;
 /// After `recoverPersistedTurns`: every message that a turn had and that has no end yet.
 pub fn tell(host: &Arc<AgentHost>) -> AgentResult<()> {
     for context in host.mailbox().with(|mailbox| mailbox.unresolved_deliveries())? {
-        if crate::restart_resume::will_continue(host, context["delivery"]["recipientAgentId"].as_str().unwrap_or_default()) {
+        let text = |name: &str| context["delivery"][name].as_str().unwrap_or_default();
+        let task_id = host.mailbox().with(|mailbox| mailbox.task_id_for_delivery(text("id")));
+        if crate::restart_resume::will_continue(host, text("recipientAgentId"), task_id.as_deref()) {
             continue;
         }
         if let Err(error) = tell_chat(host, &context) {

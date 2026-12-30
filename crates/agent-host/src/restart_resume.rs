@@ -31,9 +31,34 @@ impl State {
     fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
 
-    pub fn note_stopped(&self, turn_id: &str) {
-        self.inner().stopped.insert(turn_id.to_string());
+pub fn note_stopped(host: &Arc<AgentHost>, turn_id: &str) {
+    let listed = {
+        let state = host.restart();
+        let mut inner = state.inner();
+        inner.stopped.insert(turn_id.to_string());
+        inner.written.is_some()
+    };
+    if let Err(error) = plan::note_stopped_turn(host.user_data(), turn_id) {
+        tracing::warn!(%error, "A stopped turn was not saved for a restart.");
+    }
+    if listed {
+        write_working(host);
+    }
+}
+
+fn write_working(host: &Arc<AgentHost>) {
+    match working(host) {
+        Ok(working) => {
+            if host.restart().inner().written.as_ref() != Some(&working) {
+                match plan::save_working(host.user_data(), &working) {
+                    Ok(()) => host.restart().inner().written = Some(working),
+                    Err(error) => tracing::warn!(%error, "The list of working agents was not saved."),
+                }
+            }
+        }
+        Err(error) => tracing::warn!(error = %error.message, "The working agents could not be read."),
     }
 }
 
@@ -53,7 +78,7 @@ fn delivery_units(host: &Arc<AgentHost>) -> AgentResult<Vec<Unit>> {
     for context in contexts {
         let delivery = &context["delivery"];
         let (Some(id), Some(agent_id)) = (delivery["id"].as_str(), delivery["recipientAgentId"].as_str()) else { continue };
-        if delivery["turnId"].as_str().is_some_and(|turn| stopped.contains(turn)) {
+        if stopped.contains(id) || delivery["turnId"].as_str().is_some_and(|turn| stopped.contains(turn)) {
             continue;
         }
         units.push(Unit {
@@ -99,6 +124,7 @@ pub fn working(host: &Arc<AgentHost>) -> AgentResult<Working> {
 
 pub fn before_recovery(host: &Arc<AgentHost>) {
     let data = host.user_data();
+    host.restart().inner().stopped.extend(plan::stopped_turns(data));
     let mut resume = plan::resume(data);
     let Some(end) = resume.open_end.take() else { return };
     match delivery_units(host) {
@@ -110,12 +136,13 @@ pub fn before_recovery(host: &Arc<AgentHost>) {
     }
 }
 
-pub fn will_continue(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+pub fn will_continue(host: &Arc<AgentHost>, agent_id: &str, task_id: Option<&str>) -> bool {
     let now = codebot_restart_guard::now_ms();
     plan::resume(host.user_data())
         .items
         .iter()
-        .any(|item| item.unit.agent_id == agent_id && now.saturating_sub(item.ended_at) <= TOO_OLD_MS)
+        .filter(|item| item.unit.agent_id == agent_id && item.unit.task_id.as_deref() == task_id)
+        .any(|item| now.saturating_sub(item.ended_at) <= TOO_OLD_MS)
 }
 
 pub async fn tick(host: &Arc<AgentHost>, now: u64, free_memory_percent: Option<u64>) {
@@ -126,17 +153,7 @@ pub async fn tick(host: &Arc<AgentHost>, now: u64, free_memory_percent: Option<u
     if !*host.initialization().lock().await {
         return;
     }
-    match working(host) {
-        Ok(working) => {
-            if host.restart().inner().written.as_ref() != Some(&working) {
-                match plan::save_working(host.user_data(), &working) {
-                    Ok(()) => host.restart().inner().written = Some(working),
-                    Err(error) => tracing::warn!(%error, "The list of working agents was not saved."),
-                }
-            }
-        }
-        Err(error) => tracing::warn!(error = %error.message, "The working agents could not be read."),
-    }
+    write_working(host);
     send_next(host, now, free_memory_percent).await;
 }
 
