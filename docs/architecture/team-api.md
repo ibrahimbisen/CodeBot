@@ -381,6 +381,19 @@ refusal of protocols 1-9 and that no file of the profile changes.
 
 Capabilities describe additive behavior. The client sends its capability list when it sets the event scope. The host sends optional events only when the client declared the related capability. A missing capability disables only that feature. An unknown optional event is ignored. A malformed known event closes the connection as `protocol_error` because the client cannot safely apply it.
 
+The optional `conversation-changes-v1` capability (protocol 10) adds no route, so a host does not
+advertise it. A client that declares it gets `conversation-changes` in place of `conversation`,
+`agent-task-conversation` and `agents-changed`. The event has `state` (the name of this state), `base`
+(the name of the state that it changes, or `null` for a whole list), `event` (the original event with an
+empty list), `messages` (the new list: an object is a new item, `[from, count]` is a range of the base
+list) and an optional `forget` (states that the host does not use again). The states belong to one
+connection. After an `event-reset` or a new connection the host starts with a whole list. A client that
+does not know `base` must not guess: it connects again and gets whole lists. The host makes the changes
+from the event that this client may see, so the access rules do not change. The code is
+`crates/team/src/conversation_changes.rs` and `conversation-changes-v1.ts` in the contracts. A direct
+socket client that reads too slowly is disconnected when 32 MB of events wait for it; it connects again
+and gets the current state.
+
 The optional `agent-memories-v1` capability adds three POST routes. `/v1/agent-memories/page`
 returns up to 256 memories. `/v1/agent-memories/selection` returns up to 256 selection records,
 the agent ID, and essential-memory byte usage. Both use ascending memory IDs and an `after`

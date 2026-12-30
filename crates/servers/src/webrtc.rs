@@ -23,6 +23,7 @@ use crate::trace::{ConnectTrace, Phase};
 use crate::texts::text;
 use base64::Engine;
 use codebot_app_services::AppServices;
+use codebot_team::conversation_changes::{Received, ReceivedConversations};
 use codebot_team::framing::{self, AuthFrame, AuthTranscript, EventFrame, RpcFrame};
 use codebot_team_webrtc::bridge::{Bridge, ListenerId};
 use codebot_team_webrtc::files::{FileTransfer, IncomingWatch, Progress};
@@ -368,6 +369,7 @@ struct State {
     repairs: HashMap<String, tokio::time::Instant>,
     repaired_at: HashMap<String, tokio::time::Instant>,
     last_event_sequence: HashMap<String, u64>,
+    received_conversations: HashMap<String, ReceivedConversations>,
     ack_scheduled: HashSet<String>,
     last_typing: HashMap<String, (Option<String>, bool, f64)>,
     typing_in_flight: HashMap<String, (u64, Option<String>, bool)>,
@@ -1090,6 +1092,7 @@ impl TInner {
             let mut state = self.state();
             if started_new {
                 state.last_event_sequence.remove(&host_id);
+                state.received_conversations.remove(&host_id);
             }
             state.signal_url = Some(signal_url.clone());
             let host_starts = state.wait_for_host.contains(&host_id);
@@ -1593,6 +1596,7 @@ impl TInner {
             state.repairs.remove(host_id);
             state.repaired_at.remove(host_id);
             state.last_event_sequence.remove(host_id);
+            state.received_conversations.remove(host_id);
             state.ack_scheduled.remove(host_id);
             state.last_typing.remove(host_id);
             state.typing_in_flight.remove(host_id);
@@ -1732,7 +1736,11 @@ impl TInner {
         };
         match frame {
             EventFrame::Reset { next_sequence } => {
-                self.state().last_event_sequence.insert(host_id.to_string(), next_sequence.saturating_sub(1));
+                {
+                    let mut state = self.state();
+                    state.last_event_sequence.insert(host_id.to_string(), next_sequence.saturating_sub(1));
+                    state.received_conversations.remove(host_id);
+                }
                 self.schedule_ack(host_id);
                 let control = json!({ "version": 2, "type": "event-control", "control": { "type": "runtime-snapshot-request" } });
                 if let Ok(frame) = framing::encode_frame_value(&control) {
@@ -1748,6 +1756,12 @@ impl TInner {
                 if sequence != last + 1 {
                     return self.connect_again(host_id, &text("error.remote.eventGap"));
                 }
+                let conversation = self.state().received_conversations.entry(host_id.to_string()).or_default().read(&payload);
+                let payload = match conversation {
+                    Received::Other => payload,
+                    Received::Event(event) => event,
+                    Received::Lost => return self.connect_again(host_id, &text("error.remote.eventGap")),
+                };
                 let decoded = match codebot_team::events::optional_team_event(&payload, true) {
                     Ok(Some(optional)) => Some(codebot_team::events::optional_team_event_to_current(&optional)),
                     Ok(None) | Err(_) => {
@@ -2127,6 +2141,60 @@ mod tests {
         }
         let expected: Vec<Value> = sent.iter().map(|event| json!(["host-1", event])).collect();
         assert_eq!(*lock(&seen), expected);
+    }
+
+    #[tokio::test]
+    async fn the_window_gets_whole_conversations_from_the_changes_of_a_host() {
+        use codebot_team::conversation_changes::SentConversations;
+        let folder = tempfile::tempdir().unwrap();
+        let config = ManagerConfig::new(folder.path().join("servers.json"), Arc::new(Cipher), AppServices::default());
+        let manager = RemoteServerManager::new(config);
+        let transport = &manager.0.webrtc.0;
+        let at = "2026-12-30T10:00:00.000Z";
+        let conversation = |revision: usize| {
+            let message = |id: usize| {
+                json!({ "id": format!("m{id}"), "turnId": "t1", "author": "assistant", "text": format!("Answer {id}"),
+                    "createdAt": at, "status": "completed" })
+            };
+            json!({ "type": "conversation", "snapshot": { "agentId": "a1", "threadId": "th1", "activeTurnId": null,
+                "revision": revision, "messages": (0..revision).map(message).collect::<Vec<_>>() } })
+        };
+        let texts_of = |event: &Value| -> Vec<String> {
+            let messages = event["snapshot"]["messages"].as_array().cloned().unwrap_or_default();
+            messages.iter().filter_map(|message| message["text"].as_str().map(str::to_string)).collect()
+        };
+        let seen: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+        let events = Arc::clone(&seen);
+        manager
+            .hub()
+            .subscribe(move |name, args| {
+                if name == "agent" && args[1]["type"] == "conversation" {
+                    lock(&events).push(texts_of(&args[1]));
+                }
+            })
+            .keep();
+        let mut sent = SentConversations::default();
+        let mut frames = Vec::new();
+        for revision in 1..6 {
+            let payload = sent.changes(&conversation(revision)).unwrap();
+            frames.push(json!({ "version": 2, "type": "event", "sequence": revision, "payload": payload }).to_string());
+        }
+        for frame in &frames[..3] {
+            transport.handle_event("host-1", frame);
+        }
+        for _ in 0..100 {
+            if lock(&seen).len() >= 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let expected: Vec<Vec<String>> = (1..4).map(|revision| texts_of(&conversation(revision))).collect();
+        assert_eq!(*lock(&seen), expected);
+        assert_eq!(transport.state().last_event_sequence.get("host-1"), Some(&3));
+
+        let skipped = frames[4].replace("\"sequence\":5", "\"sequence\":4");
+        transport.handle_event("host-1", &skipped);
+        assert_eq!(transport.state().last_event_sequence.get("host-1"), Some(&3), "a state with an unknown base is not taken");
     }
 
     #[tokio::test]

@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use codebot_team::capabilities::{TEAM_PROTOCOL_V1_WEBSOCKET, registry};
 use codebot_team::client_events::{self, ClientEvent};
+use codebot_team::conversation_changes::{CONVERSATION_CHANGES_CAPABILITY, SentConversations};
 use codebot_team::event_adapter::{
     EventOptions, Version, encode_current_event, encode_v1_current_event, is_current_event_type,
 };
@@ -75,7 +76,18 @@ struct Client {
     direct_typing_turn: u64,
     chat_colors_sent: Option<String>,
     agent_colors_sent: Option<String>,
+    sent_conversations: SentConversations,
     sender: SocketSender,
+}
+
+impl Client {
+    fn with_conversation_changes(&mut self, payload: String) -> String {
+        if !self.capabilities.contains(CONVERSATION_CHANGES_CAPABILITY) {
+            return payload;
+        }
+        let Ok(event) = serde_json::from_str::<Value>(&payload) else { return payload };
+        self.sent_conversations.changes(&event).map_or(payload, |changes| codebot_team::js::stringify(&changes))
+    }
 }
 
 /// The broken link of a session.
@@ -483,6 +495,7 @@ impl Inner {
             direct_typing_turn: 0,
             chat_colors_sent: None,
             agent_colors_sent: None,
+            sent_conversations: SentConversations::default(),
             sender: sender.clone(),
         });
         if let Some(session_id) = session_id.as_deref() {
@@ -670,7 +683,7 @@ impl Inner {
                 send_colors(&mut clients, id, Some(agents), &members);
             }
         }
-        for client in self.events.lock().iter() {
+        for client in self.events.lock().iter_mut() {
             if !client.sender.is_open() || member_id.is_some_and(|member| member != client.member_id) {
                 continue;
             }
@@ -692,6 +705,8 @@ impl Inner {
             let payload = sidebar_folders_payload(visible, &client.capabilities)
                 .or_else(|| encode_for(visible, &client.capabilities));
             if let Some(payload) = payload {
+                let listed = conversation || kind == "agents-changed";
+                let payload = if listed { client.with_conversation_changes(payload) } else { payload };
                 client.sender.send_text(payload);
             }
         }

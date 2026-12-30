@@ -9,6 +9,7 @@ import type {
 import { decodeRecord } from "@codebot/contracts/ipc-decoding";
 import { isString } from "@codebot/contracts/runtime-values";
 import { TEAM_API_ROUTES } from "@codebot/contracts/team-api-routes";
+import { withoutConversationChanges } from "@codebot/contracts/team-protocol/conversation-changes-v1";
 import {
   supportsTeamCapability,
   type TeamCurrentCapability,
@@ -685,8 +686,8 @@ export class RemoteEventStream {
         includeConversations: this.#servers.activeServerId === serverId || this.#chatWindowServerIds.has(serverId),
         ...(this.#appVersion
           ? {
-              capabilities: teamCapabilitiesForProtocol(
-                this.#connections.compatibilityFor(serverId)?.negotiatedProtocol,
+              capabilities: withoutConversationChanges(
+                teamCapabilitiesForProtocol(this.#connections.compatibilityFor(serverId)?.negotiatedProtocol),
               ),
             }
           : {}),

@@ -12,6 +12,7 @@ use crate::texts::text;
 use crate::{decode, http, js};
 use codebot_team::capabilities::TEAM_PROTOCOL_V1_WEBSOCKET;
 use codebot_team::client_events::{ClientEvent, Form};
+use codebot_team::conversation_changes::{self, ReceivedConversations};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -302,17 +303,23 @@ pub(crate) fn projects_wire_event(value: &Value) -> Option<Value> {
 /// What a message of the socket is.
 enum Received {
     Ignore,
+    Lost,
     Protocol(&'static str, &'static str),
     Event(Value, Value),
     Project(Value),
 }
 
-fn read_message(text: &str) -> Received {
+fn read_message(text: &str, conversations: &mut ReceivedConversations) -> Received {
     if text.len() > PAYLOAD_LIMIT {
         return Received::Protocol("error.remote.eventTooLarge", "Event payload is too large");
     }
     let invalid = Received::Protocol("error.remote.invalidJson", "Invalid event payload");
     let Some(value) = js::parse(text) else { return invalid };
+    let value = match conversations.read(&value) {
+        conversation_changes::Received::Other => value,
+        conversation_changes::Received::Event(event) => event,
+        conversation_changes::Received::Lost => return Received::Lost,
+    };
     if let Some(project) = projects_wire_event(&value) {
         return Received::Project(project);
     }
@@ -349,7 +356,7 @@ impl Inner {
         self.stream().enabled
     }
 
-    fn spawn_task(self: &Arc<Self>, task: impl std::future::Future<Output = ()> + Send + 'static) {
+    pub(crate) fn spawn_task(self: &Arc<Self>, task: impl std::future::Future<Output = ()> + Send + 'static) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
         let handle = runtime.spawn(task);
         let mut stream = self.stream();
@@ -997,6 +1004,7 @@ impl Inner {
             }
             let mut closing = false;
             let mut close_deadline: Option<tokio::time::Instant> = None;
+            let mut conversations = ReceivedConversations::default();
             let error = loop {
                 let next = tokio::select! {
                     () = cancel.cancelled(), if !closing => {
@@ -1029,8 +1037,13 @@ impl Inner {
                         if closing {
                             continue;
                         }
-                        match read_message(message.as_str()) {
+                        match read_message(message.as_str(), &mut conversations) {
                             Received::Ignore => {}
+                            Received::Lost => {
+                                socket.close("A conversation state is missing");
+                                closing = true;
+                                close_deadline = Some(tokio::time::Instant::now() + CLOSE_WAIT);
+                            }
                             Received::Protocol(key, reason) => {
                                 protocol_failed = true;
                                 self.report_error(&server_id, &Failure::protocol(ProtocolCode::ProtocolError, text(key)), None);
@@ -1179,6 +1192,7 @@ mod tests {
 
     #[test]
     fn messages_are_read_as_the_typescript_stream_reads_them() {
+        let read_message = |text: &str| read_message(text, &mut ReceivedConversations::default());
         assert!(matches!(read_message("{"), Received::Protocol("error.remote.invalidJson", _)));
         assert!(matches!(read_message(&"x".repeat(PAYLOAD_LIMIT + 1)), Received::Protocol("error.remote.eventTooLarge", _)));
         assert!(matches!(read_message(r#"{"type":"no-such-event"}"#), Received::Ignore));
@@ -1190,6 +1204,7 @@ mod tests {
 
     #[test]
     fn the_events_of_a_group_chat_reach_the_window_as_agent_events() {
+        let read_message = |text: &str| read_message(text, &mut ReceivedConversations::default());
         let typing = r#"{"type":"channel-typing","channelId":"c1","memberId":"m2","typing":true}"#;
         let people = r#"{"type":"channel-people-changed","channelId":"c1"}"#;
         let changed = r#"{"type":"channels-changed","channelId":"c1","revision":4}"#;

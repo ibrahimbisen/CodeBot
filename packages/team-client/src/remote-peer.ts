@@ -34,6 +34,7 @@ import {
   teamProtocolV2AuthenticationTranscript,
   teamWebRtcClientProtocol,
 } from "@codebot/contracts/team-protocol";
+import { ReceivedConversations } from "@codebot/contracts/team-protocol/conversation-changes-v1";
 import type { LiveVoiceEvent } from "@codebot/contracts/team-protocol/live-voice-v1";
 import { optionalTeamEvent, optionalTeamEventToCurrent } from "@codebot/contracts/team-protocol/optional-events";
 import { type RemoteProjectEvent, remoteProjectEvent } from "@codebot/contracts/team-protocol/project-sharing-v1";
@@ -373,6 +374,7 @@ interface PeerState {
   iceServers: RTCIceServer[];
   restartIceOnReady: boolean;
   lastEventSequence: number;
+  readonly receivedConversations: ReceivedConversations;
   eventAckTimer: ReturnType<typeof setTimeout> | null;
   needsResync: boolean;
   connected: Deferred.Deferred<void, RemotePeerError> | null;
@@ -1113,6 +1115,7 @@ export function createRemoteTeamPeer(
         iceServers: [],
         restartIceOnReady: false,
         lastEventSequence: 0,
+        receivedConversations: new ReceivedConversations(),
         eventAckTimer: null,
         needsResync: false,
         connected: null,
@@ -1816,10 +1819,11 @@ export function createRemoteTeamPeer(
         return;
       }
       if (kind !== "events") return;
-      const frame = yield* peerDecode(() => decodeTeamProtocolV2EventFrame(data));
-      if (frame.type === "event-reset") {
-        diagnose(state, "event-reset", `after ${state.lastEventSequence}, next ${frame.nextSequence}`);
-        state.lastEventSequence = frame.nextSequence - 1;
+      const received = yield* peerDecode(() => decodeTeamProtocolV2EventFrame(data));
+      if (received.type === "event-reset") {
+        diagnose(state, "event-reset", `after ${state.lastEventSequence}, next ${received.nextSequence}`);
+        state.lastEventSequence = received.nextSequence - 1;
+        state.receivedConversations.clear();
         yield* RemotePeerIO.use((io) =>
           io.connectionUpdate({
             hostId: state.hostId,
@@ -1831,16 +1835,22 @@ export function createRemoteTeamPeer(
         scheduleEventAck(state);
         return;
       }
-      if (frame.type !== "event")
+      if (received.type !== "event")
         return yield* new RemotePeerError({ message: "The host returned an invalid event frame." });
-      if (frame.sequence <= state.lastEventSequence) {
+      if (received.sequence <= state.lastEventSequence) {
         scheduleEventAck(state);
         return;
       }
-      if (frame.sequence !== state.lastEventSequence + 1) {
-        diagnose(state, "event-gap", `expected ${state.lastEventSequence + 1}, got ${frame.sequence}`);
+      if (received.sequence !== state.lastEventSequence + 1) {
+        diagnose(state, "event-gap", `expected ${state.lastEventSequence + 1}, got ${received.sequence}`);
         return yield* new RemotePeerError({ message: sourceText("error.remote.eventStreamGap") });
       }
+      const conversation = state.receivedConversations.read(received.payload);
+      if (conversation.status === "lost") {
+        diagnose(state, "event-gap", "a conversation state is missing");
+        return yield* new RemotePeerError({ message: sourceText("error.remote.eventStreamGap") });
+      }
+      const frame = conversation.status === "event" ? { ...received, payload: conversation.payload } : received;
       const read = yield* readEvent(frame).pipe(Effect.result);
       if (Result.isFailure(read) || read.success.status === "invalid") {
         diagnose(state, "event-skipped", eventName(frame.payload));

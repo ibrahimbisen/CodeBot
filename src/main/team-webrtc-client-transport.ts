@@ -2,6 +2,7 @@ import { generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { AgentEvent, TeamRealtimeEvent } from "@codebot/contracts/ipc";
 import { isDynamicRecord, isNumber, isString } from "@codebot/contracts/runtime-values";
+import { withoutConversationChanges } from "@codebot/contracts/team-protocol/conversation-changes-v1";
 import {
   decodeTeamProtocolSupportExpanded,
   teamCapabilitiesForProtocol,
@@ -542,7 +543,10 @@ export class TeamWebRtcClientTransport extends EventEmitter<TeamWebRtcClientTran
                         : { preserveSemanticTags: init.preserveSemanticTags }),
                       ...(init.agentCreateModel === undefined ? {} : { agentCreateModel: init.agentCreateModel }),
                     }),
-              ...teamCapabilityLists(capabilityProtocol, teamCapabilitiesForProtocol(capabilityProtocol)),
+              ...teamCapabilityLists(
+                capabilityProtocol,
+                withoutConversationChanges(teamCapabilitiesForProtocol(capabilityProtocol)),
+              ),
               ...(bodyTransferId ? { bodyTransferId } : {}),
               ...(init.contentType ? { contentType: init.contentType } : {}),
             },
