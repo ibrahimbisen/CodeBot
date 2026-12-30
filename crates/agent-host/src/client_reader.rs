@@ -130,6 +130,7 @@ fn handle(host: &Arc<AgentHost>, client: &SharedClient, event: &ClientEvent) {
 fn notify(host: &Arc<AgentHost>, client: &SharedClient, notification: &Notification) {
     let provider = lock(client).capabilities().provider.clone();
     let started = notification.method == "turn/started";
+    host.turn_origins().note(&notification.method, &notification.params);
     if provider == "codex" && (started || notification.method == "turn/completed") {
         let thread = notification.params.get("threadId").and_then(Value::as_str).filter(|thread| !thread.is_empty());
         if let Some(thread) = thread {

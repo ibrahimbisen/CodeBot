@@ -387,7 +387,7 @@ pub fn audience(env: &dyn ToolEnv, agent_id: &str, thread_id: &str, turn_id: &st
 pub fn askers(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
     let mut ids: Vec<String> = Vec::new();
     add_all(&mut ids, turn::member_requesters_in(env, agent_id, turn_id)?);
-    for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
+    for context in env.asking_deliveries(agent_id, turn_id)? {
         if context.pointer("/delivery/sender/kind").and_then(Value::as_str) != Some("agent") {
             let delivery_id = context.pointer("/delivery/id").and_then(Value::as_str).unwrap_or_default();
             add_all(&mut ids, env.channel_limited_askers(agent_id, delivery_id)?);

@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::mailbox::{EnqueueInput, Io};
+use crate::tools::env::ToolEnv;
+use crate::tools::host_env::HostEnv;
 
 pub use codebot_runtime::delivery::AUTOMATIC_RESTART_PREFIX as MESSAGE_PREFIX;
 
@@ -46,6 +48,42 @@ fn waits(host: &Arc<AgentHost>, agent_id: &str) -> bool {
     crate::goals::waiting_for_user(host, agent_id).is_some()
 }
 
+fn people_of(host: &Arc<AgentHost>, agent_id: &str, turn_id: Option<&str>, delivery: Option<&Value>) -> Option<Vec<String>> {
+    let mut deliveries: Vec<Value> = delivery.into_iter().cloned().collect();
+    if let Some(turn_id) = turn_id {
+        let asked = crate::turn_origins::asked_by_turn(host, agent_id, turn_id).ok()?;
+        if !asked.complete {
+            return None;
+        }
+        deliveries.extend(asked.deliveries);
+    }
+    let asked = crate::turn_origins::with_requests_of_waits(host, deliveries).ok()?;
+    if !asked.complete {
+        return None;
+    }
+    limiting_people(host, &asked.deliveries)
+}
+
+fn limiting_people(host: &Arc<AgentHost>, deliveries: &[Value]) -> Option<Vec<String>> {
+    let env = HostEnv::detached(host);
+    let mut people = crate::member_rules::people_behind_deliveries(host, &env, deliveries).ok()?;
+    people.retain(|person| host.is_member(person) || env.remote_person(person).unwrap_or(true));
+    people.sort();
+    Some(people)
+}
+
+fn join_same_chats(mut units: Vec<Unit>) -> Vec<Unit> {
+    units.sort_by(|a, b| (&a.agent_id, a.channel, &a.task_id).cmp(&(&b.agent_id, b.channel, &b.task_id)));
+    units.dedup_by(|next, kept| {
+        let same = kept.same_chat(next);
+        if same {
+            kept.also_for(next.people.take());
+        }
+        same
+    });
+    units
+}
+
 fn delivery_units(host: &Arc<AgentHost>) -> AgentResult<Vec<Unit>> {
     let stopped = host.restart().inner().stopped.clone();
     let contexts = host.mailbox().with(|mailbox| mailbox.unresolved_deliveries())?;
@@ -61,6 +99,7 @@ fn delivery_units(host: &Arc<AgentHost>) -> AgentResult<Vec<Unit>> {
             task_id: host.mailbox().with(|mailbox| mailbox.task_id_for_delivery(id)),
             channel: !context["channelId"].is_null(),
             waiting: false,
+            people: people_of(host, agent_id, delivery["turnId"].as_str(), Some(&context)),
         });
     }
     Ok(units)
@@ -81,20 +120,19 @@ pub fn working(host: &Arc<AgentHost>) -> AgentResult<Working> {
             Some(thread) => crate::threads::tasks::store(host).task_for_thread(thread)?.map(|task| task.task_id),
             None => None,
         };
-        units.push(Unit { agent_id, task_id, channel: false, waiting: false });
+        let people = people_of(host, &agent_id, Some(turn), None);
+        units.push(Unit { agent_id, task_id, channel: false, waiting: false, people });
     }
     for agent_id in host.turns().background_agent_ids() {
         if units.iter().all(|unit| unit.agent_id != agent_id) {
-            units.push(Unit { agent_id, task_id: None, channel: false, waiting: false });
+            units.push(Unit { agent_id, task_id: None, channel: false, waiting: false, people: None });
         }
     }
     units.retain(|unit| agent_of(host, &unit.agent_id).is_some());
     for unit in &mut units {
         unit.waiting = waits(host, &unit.agent_id);
     }
-    units.sort_by(|a, b| (&a.agent_id, a.channel, &a.task_id).cmp(&(&b.agent_id, b.channel, &b.task_id)));
-    units.dedup();
-    Ok(Working { units })
+    Ok(Working { units: join_same_chats(units) })
 }
 
 pub fn before_recovery(host: &Arc<AgentHost>) {
@@ -226,9 +264,17 @@ async fn send(host: &Arc<AgentHost>, item: &Item) -> AgentResult<bool> {
         Ok(Err(error)) => tracing::warn!(provider, error = %error.message(), "The provider of an agent did not start."),
         Err(_) => tracing::warn!(provider, "The provider of an agent is slow to start."),
     }
+    let people = match &item.unit.people {
+        Some(people) => people.clone(),
+        None => {
+            let deliveries = host.mailbox().with(|mailbox| mailbox.a_delivery_of_each_asker(&agent_id))?;
+            limiting_people(host, &deliveries).ok_or_else(|| AgentError::new("The people of the stopped work could not be read."))?
+        }
+    };
     host.mailbox()
         .enqueue(
             EnqueueInput {
+                requester_ids: Some(people),
                 sender: json!({ "kind": "agent", "agentId": agent_id }),
                 recipient_agent_ids: vec![agent_id.clone()],
                 task_id: item.unit.task_id.clone(),

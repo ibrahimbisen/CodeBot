@@ -237,6 +237,12 @@ pub trait ToolEnv {
     fn find_deliveries_by_turn(&self, agent_id: &str, turn_id: &str) -> Res<Vec<Value>> {
         gap("mailbox.findDeliveriesByTurn")
     }
+    fn origin_deliveries(&self, agent_id: &str, turn_id: &str) -> Res<Vec<Value>> {
+        self.find_deliveries_by_turn(agent_id, turn_id)
+    }
+    fn asking_deliveries(&self, agent_id: &str, turn_id: &str) -> Res<Vec<Value>> {
+        self.origin_deliveries(agent_id, turn_id)
+    }
     fn sender_member(&self, message_id: &str) -> Res<Option<Value>> {
         gap("mailbox.senderMember")
     }

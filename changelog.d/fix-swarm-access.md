@@ -4,3 +4,6 @@
 - A message that continues on your other computer at a usage limit runs on one computer only. Your own work there goes
   on. The messages of members, and agents with limits that the other computer cannot keep, stay on this computer. A long
   message arrives complete.
+- A request of a server member keeps the rights of that member until the work is done, also after a wait, background
+  work or a restart, and when another agent takes it over.
+- A server member can ask an agent to make, change, delete or test a routine only when the member may change that agent.

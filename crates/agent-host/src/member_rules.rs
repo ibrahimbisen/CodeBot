@@ -4,6 +4,8 @@ use codebot_runtime::tools::ToolError;
 use serde_json::Value;
 use std::sync::Arc;
 
+pub const UNKNOWN_OWNER: &str = "unknown-owner:";
+
 pub trait MemberRules: Send + Sync {
     fn member_of_agent(&self, agent_id: &str) -> Option<String>;
     fn member_of_mcp_server(&self, mcp_server_id: &str) -> Option<String>;
@@ -34,7 +36,7 @@ pub(crate) fn member_behind_turn(host: &Arc<AgentHost>, env: &dyn ToolEnv, agent
     if let Some(member) = host.member_of_agent(agent_id) {
         return Ok(Some(member));
     }
-    Ok(members_behind_turn(host, env, agent_id, turn_id)?.into_iter().next())
+    Ok(members_who_limit_turn(host, env, agent_id, turn_id)?.into_iter().next())
 }
 
 pub(crate) fn members_behind_turn(host: &Arc<AgentHost>, env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
@@ -43,9 +45,19 @@ pub(crate) fn members_behind_turn(host: &Arc<AgentHost>, env: &dyn ToolEnv, agen
     Ok(people)
 }
 
+pub(crate) fn members_who_limit_turn(host: &Arc<AgentHost>, env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
+    let mut people = people_behind_deliveries(host, env, &env.asking_deliveries(agent_id, turn_id)?)?;
+    people.retain(|person| host.is_member(person));
+    Ok(people)
+}
+
 pub(crate) fn people_behind_turn(host: &Arc<AgentHost>, env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
+    people_behind_deliveries(host, env, &env.origin_deliveries(agent_id, turn_id)?)
+}
+
+pub(crate) fn people_behind_deliveries(host: &Arc<AgentHost>, env: &dyn ToolEnv, deliveries: &[Value]) -> Res<Vec<String>> {
     let mut found: Vec<String> = Vec::new();
-    for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
+    for context in deliveries {
         let text = |path: &str| context.pointer(path).and_then(Value::as_str).unwrap_or_default();
         let sender_agent = Some(text("/delivery/sender/agentId")).filter(|_| text("/delivery/sender/kind") == "agent");
         let mut people = people_behind_message(host, env, text("/delivery/messageId"), sender_agent)?;

@@ -1504,6 +1504,37 @@ impl MailboxStore {
         self.contexts(&found)
     }
 
+    pub fn every_delivery_of_turn(&self, agent_id: &str, turn_id: &str) -> AgentResult<Vec<Value>> {
+        let of_turn = |delivery: &Value| {
+            str_of(delivery, "turnId") == Some(turn_id)
+                || previous_turn_ids(delivery).iter().any(|turn| turn == turn_id)
+                || plan_turn_ids(delivery).iter().any(|turn| turn == turn_id)
+        };
+        let found: Vec<&Value> =
+            self.state.deliveries.iter().filter(|d| s(d, "recipientAgentId") == agent_id && of_turn(d)).collect();
+        self.contexts(&found)
+    }
+
+    pub fn a_delivery_of_each_asker(&self, agent_id: &str) -> AgentResult<Vec<Value>> {
+        let messages = self.msgs();
+        let mut people: HashSet<String> = HashSet::new();
+        let mut group_work = 0;
+        let mut found: Vec<&Value> = Vec::new();
+        for delivery in self.state.deliveries.iter().rev().filter(|d| s(d, "recipientAgentId") == agent_id) {
+            let Some(message) = messages.get(s(delivery, "messageId")) else { continue };
+            let mut ids = strings_of(message, "requesterIds");
+            ids.extend(message.get("senderMember").and_then(|member| str_of(member, "id")).map(str::to_string));
+            ids.extend(sender_agent(message).map(|id| format!("agent:{id}")));
+            let adds_person = ids.into_iter().fold(false, |added, id| people.insert(id) || added);
+            let in_group = truthy(message, "channelId") && group_work < 20;
+            group_work += usize::from(in_group);
+            if adds_person || in_group {
+                found.push(delivery);
+            }
+        }
+        self.contexts(&found)
+    }
+
     /// `completedDeliveriesOfTurn(agentId, turnId)`.
     pub fn completed_deliveries_of_turn(&self, agent_id: &str, turn_id: &str) -> AgentResult<Vec<Value>> {
         let found: Vec<&Value> = self

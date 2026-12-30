@@ -62,7 +62,7 @@ pub fn turn_requesters(cx: &Cx<'_>, agent_id: &str, turn_id: &str) -> Res<Vec<St
 /// [`turn_requesters`] with only the services.
 pub fn turn_requesters_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
     let mut ids: Vec<String> = Vec::new();
-    for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
+    for context in env.asking_deliveries(agent_id, turn_id)? {
         if sender_kind(&context) != "user" {
             continue;
         }
@@ -90,7 +90,7 @@ pub fn member_requesters_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) ->
             ids.push(id);
         }
     };
-    for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
+    for context in env.asking_deliveries(agent_id, turn_id)? {
         let message_id = delivery_text(&context, "messageId");
         if sender_kind(&context) == "agent" {
             for id in env.requester_ids(message_id)? {
@@ -108,7 +108,7 @@ pub fn member_requesters_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) ->
 }
 
 pub fn asking_agents(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
-    let deliveries = env.find_deliveries_by_turn(agent_id, turn_id)?;
+    let deliveries = env.origin_deliveries(agent_id, turn_id)?;
     let asking = deliveries.iter().filter(|context| sender_kind(context) == "agent");
     Ok(asking.filter_map(|context| context.pointer("/delivery/sender/agentId")?.as_str()).map(str::to_string).collect())
 }
@@ -117,7 +117,7 @@ pub fn asking_agents(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Ve
 /// agent message carries). A thread that the turn starts is recorded for the limited ones of them.
 pub fn message_senders_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
     let mut ids: Vec<String> = Vec::new();
-    for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
+    for context in env.asking_deliveries(agent_id, turn_id)? {
         if sender_kind(&context) != "user" {
             continue;
         }
@@ -138,12 +138,7 @@ pub fn from_remote_member(cx: &Cx<'_>, agent_id: &str, turn_id: &str) -> Res<boo
 
 /// [`from_remote_member`] with only the services (the engine's `velm.fromRemoteMember` port).
 pub fn from_remote_member_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<bool> {
-    for context in env.find_deliveries_by_turn(agent_id, turn_id)? {
-        if remote_member_in(env, delivery_text(&context, "messageId"))? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(!member_requesters_in(env, agent_id, turn_id)?.is_empty())
 }
 
 /// `#servesTeammateRequest(agentId, turnId, executionThreadId)`.

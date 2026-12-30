@@ -498,6 +498,14 @@ impl ToolEnv for HostEnv {
         self.mailbox(|mailbox| mailbox.find_deliveries_by_turn(agent_id, turn_id)).map_err(failed)
     }
 
+    fn origin_deliveries(&self, agent_id: &str, turn_id: &str) -> Res<Vec<Value>> {
+        crate::turn_origins::asked_by_turn(&self.host, agent_id, turn_id).map(|asked| asked.deliveries).map_err(failed)
+    }
+
+    fn asking_deliveries(&self, agent_id: &str, turn_id: &str) -> Res<Vec<Value>> {
+        crate::turn_origins::asked_or_every_asker(&self.host, agent_id, turn_id).map_err(failed)
+    }
+
     fn sender_member(&self, message_id: &str) -> Res<Option<Value>> {
         Ok(self.mailbox(|mailbox| mailbox.sender_member(message_id)))
     }
