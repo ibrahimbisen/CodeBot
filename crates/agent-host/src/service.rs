@@ -1821,6 +1821,12 @@ mod tests {
         set_project_context_source(&host, Some(Arc::new(NotRead)));
         services.agents().agent_project_changed(vec![id.clone()]).await.unwrap();
         assert!(store.active_provider_session(&id).unwrap().is_some());
+        let saved = Value::Object(store.get(&id).unwrap());
+        assert_eq!(crate::engine_routes::workspace::agent_lock_level(&host, &saved), "strict");
+        let lock = crate::engine_routes::workspace::agent_folder_lock(&host, &saved, &json!("/shared")).expect("a lock");
+        assert_eq!(lock["allowedFolders"], json!([saved["workspacePath"]]));
+        set_project_context_source(&host, None);
+        assert!(crate::engine_routes::workspace::agent_folder_lock(&host, &saved, &json!("/shared")).is_none());
     }
 
     #[tokio::test]

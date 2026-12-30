@@ -21,3 +21,9 @@
 - Saved API keys of agents stay hidden in chats, activity and logs after a restart. More usual ways to write a password
   or key are hidden too. A short Vault password no longer hides parts of file names and other words.
 - Claude ends its turn when it gives the result of a channel task, as the other providers do.
+- An approval that a side chat or a helper of an agent asks for shows in the chat where the work belongs.
+- When an agent proposes a new agent with another model, the card shows that model, and you decide on the card.
+- Reading a large picture no longer slows down the other agents.
+- While CodeBot has not read the projects yet, an agent of a project stays in its own folder. If the projects cannot be
+  read, the agent tells you.
+- A chat no longer shortens its context before the cache expires while a background command of the agent still works.
