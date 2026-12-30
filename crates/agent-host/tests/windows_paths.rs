@@ -133,6 +133,26 @@ async fn open(port: u16) -> bool {
     tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_ok()
 }
 
+async fn port_report(port: u16) -> String {
+    let mut report = format!("port {port} answers: {}", open(port).await);
+    let filter = format!("-iTCP:{port}");
+    let probes: [(&str, Vec<&str>); 2] = if cfg!(windows) {
+        [("netstat", vec!["-ano"]), ("tasklist", vec![])]
+    } else {
+        [("lsof", vec!["-nP", filter.as_str()]), ("ps", vec!["-A", "-o", "pid,ppid,pgid,stat,command"])]
+    };
+    for (program, args) in probes {
+        let output = tokio::time::timeout(Duration::from_secs(20), tokio::process::Command::new(program).args(&args).kill_on_drop(true).output()).await;
+        let text = match output {
+            Ok(Ok(output)) => format!("{}\n{}{}", output.status, String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)),
+            Ok(Err(error)) => error.to_string(),
+            Err(_) => "no answer in 20 s".to_owned(),
+        };
+        report.push_str(&format!("\n--- {program} {}: {text}", args.join(" ")));
+    }
+    report
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_web_server_shows_its_port_stops_with_its_children_and_starts_again() {
     let holder = tempfile::tempdir().unwrap();
@@ -147,7 +167,10 @@ async fn a_web_server_shows_its_port_stops_with_its_children_and_starts_again() 
         let info = dev_servers().wait_for_port(&id, Duration::from_secs(30)).await.unwrap();
         let log = dev_servers().logs(&id, None).unwrap();
         assert_eq!(info["status"], "running", "{round}: {log}");
-        assert_eq!(info["ports"], serde_json::json!([port]), "{round}: {log}");
+        if info["ports"] != serde_json::json!([port]) {
+            let report = port_report(port).await;
+            panic!("{round}: the ports are {}: {log}\n{report}", info["ports"]);
+        }
         assert!(open(port).await, "{round}");
         if round == "start" {
             dev_servers().restart(&id).await.unwrap();
