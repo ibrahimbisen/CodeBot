@@ -245,7 +245,11 @@ impl SlackAdapter {
         &self,
         channel: &str,
         thread_key: &str,
+        between: Option<(Option<&str>, &str)>,
     ) -> AdapterResult<Vec<Map<String, Value>>> {
+        let (oldest, latest) = between.map_or((None, None), |(after, before)| (after, Some(before)));
+        let inclusive = latest.map(|_| false);
+        let retries = if latest.is_some() { None } else { Some(0) };
         let mut messages = Vec::new();
         let mut cursor: Option<String> = None;
         for page in 0..RECENT_THREAD_PAGES {
@@ -253,8 +257,11 @@ impl SlackAdapter {
                 .api
                 .call(
                     "conversations.replies",
-                    json!({"channel": channel, "ts": thread_key, "limit": RECENT_THREAD_LIMIT, "cursor": cursor}),
-                    Some(0),
+                    json!({
+                        "channel": channel, "ts": thread_key, "limit": RECENT_THREAD_LIMIT, "cursor": cursor,
+                        "oldest": oldest, "latest": latest, "inclusive": inclusive,
+                    }),
+                    retries,
                 )
                 .await;
             let response = match read {
@@ -514,19 +521,11 @@ impl MessagingAdapter for SlackAdapter {
         before_id: &str,
     ) -> AdapterResult<Vec<ContextEntry>> {
         let after = after_id.filter(|a| !a.is_empty());
-        let response = self
-            .api
-            .call(
-                "conversations.replies",
-                json!({
-                    "channel": platform_channel_id, "ts": thread_key, "latest": before_id, "oldest": after,
-                    "inclusive": false, "limit": HISTORY_LIMIT,
-                }),
-                None,
-            )
+        let replies = self
+            .thread_replies(platform_channel_id, thread_key, Some((after, before_id)))
             .await?;
         let bot = self.bot();
-        let kept: Vec<_> = records(response.get("messages"))
+        let mut kept: Vec<_> = replies
             .into_iter()
             .filter(|message| {
                 let (Some(ts), Some(user)) = (text_of(message, "ts"), text_of(message, "user"))
@@ -539,7 +538,8 @@ impl MessagingAdapter for SlackAdapter {
                 number(ts) < number(before_id) && !after.is_some_and(|a| number(ts) <= number(a))
             })
             .collect();
-        Ok(self.entries(kept, false).await)
+        let newest = kept.split_off(kept.len().saturating_sub(HISTORY_LIMIT));
+        Ok(self.entries(newest, false).await)
     }
 
     async fn recent(
@@ -550,7 +550,7 @@ impl MessagingAdapter for SlackAdapter {
         _filter: &HistoryFilter,
     ) -> AdapterResult<RecentMessages> {
         let messages = match thread_key.filter(|t| !t.is_empty()) {
-            Some(thread) => self.thread_replies(platform_channel_id, thread).await?,
+            Some(thread) => self.thread_replies(platform_channel_id, thread, None).await?,
             None => records(
                 self.api
                     .call(

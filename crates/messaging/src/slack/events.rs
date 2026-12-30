@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 pub const SLACK_ACTION_ACCEPT: &str = "codebot_accept";
 pub const SLACK_ACTION_DECLINE: &str = "codebot_decline";
 pub const SLACK_ACTION_STOP: &str = "codebot_stop";
+const USER_SUBTYPES: [&str; 2] = ["file_share", "thread_broadcast"];
 
 static MENTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<@([A-Z0-9]+)(?:\|[^>]*)?>").unwrap());
@@ -57,8 +58,9 @@ pub fn slack_inbound_message(
     if event.get("bot_id").is_some() || user == bot_user_id {
         return None;
     }
-    if event.get("subtype").is_some()
-        && event.get("subtype").and_then(Value::as_str) != Some("file_share")
+    if event
+        .get("subtype")
+        .is_some_and(|subtype| !subtype.as_str().is_some_and(|s| USER_SUBTYPES.contains(&s)))
     {
         return None;
     }
@@ -271,6 +273,19 @@ mod tests {
         .unwrap();
         assert!(reply.requires_link);
         assert_eq!(reply.target.reply_thread_id.as_deref(), Some("1.1"));
+        let shared_with_channel = slack_inbound_message(
+            &payload(json!({"type": "message", "subtype": "thread_broadcast", "channel": "C1", "ts": "3.4", "thread_ts": "1.1", "user": "U1", "text": "for all"})),
+            "T1",
+            "U0BOT",
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                shared_with_channel.text.as_str(),
+                shared_with_channel.thread_key.as_str()
+            ),
+            ("for all", "1.1")
+        );
         // a reply that mentions the bot arrives as app_mention, a reply that starts with another mention is skipped
         let skipped = slack_inbound_message(
             &payload(
