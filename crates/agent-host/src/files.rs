@@ -53,8 +53,8 @@ fn unix_errno(number: i32) -> Option<(&'static str, &'static str)> {
 }
 
 #[cfg(not(unix))]
-fn unix_errno(_number: i32) -> Option<(&'static str, &'static str)> {
-    None
+fn unix_errno(number: i32) -> Option<(&'static str, &'static str)> {
+    codebot_bridge::files::windows_errno(number)
 }
 
 /// The kinds of the numbers that differ between systems (and every Windows error).
@@ -299,11 +299,6 @@ pub fn read_preference<T>(path: &Path, decode: impl FnOnce(&Value) -> Option<T>)
 /// `HELD_TARGET_WAITS_MS`: Windows can refuse a rename while another program holds the target.
 const HELD_TARGET_WAITS_MS: [u64; 5] = [10, 50, 100, 250, 500];
 
-/// `isHeldTargetError`: only on Windows.
-fn is_held_target(error: &io::Error) -> bool {
-    cfg!(windows) && matches!(error.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy)
-}
-
 /// The paths written in place since a rename over them failed (`inPlacePaths`).
 fn in_place_paths() -> &'static Mutex<HashSet<PathBuf>> {
     static PATHS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
@@ -374,7 +369,7 @@ fn write_then_rename(temporary: &Path, path: &Path, content: &[u8]) -> io::Resul
     loop {
         match std::fs::rename(temporary, path) {
             Ok(()) => return Ok(()),
-            Err(error) if is_held_target(&error) => match waits.next() {
+            Err(error) if codebot_bridge::files::held_by_another_program(&error) => match waits.next() {
                 Some(wait) => std::thread::sleep(std::time::Duration::from_millis(*wait)),
                 None => return write_in_place(path, content),
             },
@@ -407,6 +402,23 @@ mod tests {
         assert_eq!(read.to_string(), "EISDIR: illegal operation on a directory, read");
         #[cfg(windows)]
         assert!(read.to_string().starts_with("EACCES"), "{read}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_save_waits_while_another_program_holds_the_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.json");
+        write_json_atomically(&path, &json!(1), false).unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            drop(held);
+        });
+        write_json_atomically(&path, &json!(2), false).unwrap();
+        release.join().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "2\n");
     }
 
     #[test]

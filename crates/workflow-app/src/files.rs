@@ -21,11 +21,6 @@ fn write_and_flush(path: &Path, content: &[u8]) -> std::io::Result<()> {
     file.sync_all()
 }
 
-fn held_target(error: &std::io::Error) -> bool {
-    cfg!(windows)
-        && matches!(error.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy)
-}
-
 /// A failed file step, as Node reports it: `<CODE>: <text>, <syscall> '<path>'` (a rename adds ` -> '<target>'`).
 #[derive(Debug)]
 pub struct FileFailure {
@@ -61,7 +56,7 @@ pub fn write_atomic(path: &Path, content: &[u8]) -> Result<(), FileFailure> {
         loop {
             match std::fs::rename(&temporary, path) {
                 Ok(()) => return Ok(()),
-                Err(error) if held_target(&error) => match HELD_TARGET_WAITS_MS.get(attempt) {
+                Err(error) if codebot_bridge::files::held_by_another_program(&error) => match HELD_TARGET_WAITS_MS.get(attempt) {
                     Some(wait) => std::thread::sleep(std::time::Duration::from_millis(*wait)),
                     None => return write_and_flush(path, content).map_err(|e| FileFailure::new(e, "open", path)),
                 },

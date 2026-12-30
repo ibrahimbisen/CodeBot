@@ -55,7 +55,7 @@ fn write_then_rename(temporary: &Path, path: &Path, content: &[u8]) -> std::io::
     loop {
         match std::fs::rename(temporary, path) {
             Ok(()) => return Ok(()),
-            Err(error) if held_target(&error) => match waits.next() {
+            Err(error) if codebot_bridge::files::held_by_another_program(&error) => match waits.next() {
                 Some(wait) => std::thread::sleep(*wait),
                 None => {
                     let _ = std::fs::remove_file(temporary);
@@ -78,12 +78,6 @@ fn write_and_flush(path: &Path, content: &[u8]) -> std::io::Result<()> {
     let mut file = options.open(path)?;
     file.write_all(content)?;
     file.sync_all()
-}
-
-/// `isHeldTargetError`: EPERM, EACCES or EBUSY on Windows only.
-fn held_target(error: &std::io::Error) -> bool {
-    cfg!(windows)
-        && (error.kind() == std::io::ErrorKind::PermissionDenied || error.kind() == std::io::ErrorKind::ResourceBusy)
 }
 
 /// `NotificationPreference` of the IPC contract plus the stored `permissionRequested` flag.
