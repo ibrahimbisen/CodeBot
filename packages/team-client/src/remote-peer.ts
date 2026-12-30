@@ -108,6 +108,7 @@ export type RemoteLargeDownload = {
 export type RemoteTeamCommand =
   | { id: string; type: "connect"; hostId: string; hostPublicKey: string }
   | { id: string; type: "disconnect" }
+  | { id: string; type: "leave" }
   | {
       id: string;
       type: "request";
@@ -210,7 +211,8 @@ export function decodeRemoteTeamCommand(value: unknown): {
   if (!isDynamicRecord(value) || !isString(value.id)) return { command: null, commandId: null };
   const id = value.id;
   const invalid = { command: null, commandId: id };
-  if (value.type === "disconnect") return { command: { id, type: "disconnect" }, commandId: id };
+  if (value.type === "disconnect" || value.type === "leave")
+    return { command: { id, type: value.type }, commandId: id };
   if (value.type === "connect")
     return isString(value.hostId) && isString(value.hostPublicKey)
       ? { command: { id, type: "connect", hostId: value.hostId, hostPublicKey: value.hostPublicKey }, commandId: id }
@@ -285,6 +287,7 @@ export interface RemoteTeamDiagnostic {
     | "ice-recovery"
     | "channels-open"
     | "authenticated"
+    | "leave"
     | "stalled"
     | "failed";
   detail?: string;
@@ -988,6 +991,14 @@ export function createRemoteTeamPeer(
           yield* closePeer(actions.current.endSession);
           yield* releaseRetainedSession(actions.current.endSession);
           return { commandId: command.id, ok: true };
+        }
+        if (command.type === "leave") {
+          const stays = active || pendingRequests.size > 0;
+          if (!stays) {
+            if (peer) tellHostGoodbye(peer);
+            yield* closePeer(actions.current.endSession, true);
+          }
+          return { commandId: command.id, ok: true, kept: stays };
         }
         let reported = -1;
         let downloaded = -1;
@@ -2277,6 +2288,12 @@ export function createRemoteTeamPeer(
     const socket = state.socket;
     if (!socket || !canSignal(state)) throw new Error(sourceText("error.remote.signalOffline"));
     socket.send(JSON.stringify(message));
+  }
+
+  function tellHostGoodbye(state: PeerState): void {
+    if (!state.connectionId || !canSignal(state)) return;
+    diagnose(state, "leave");
+    sendSignal(state, { type: "disconnect", version: SIGNAL_PROTOCOL_VERSION, connectionId: state.connectionId });
   }
 
   function scheduleReconnect(state: PeerState, actions: ActionsRef): void {
