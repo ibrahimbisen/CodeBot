@@ -57,6 +57,12 @@ pub trait Session: Send + Sync {
     async fn flush(&self);
     async fn rest(&self) -> Rest;
     fn restored(&self) -> bool;
+    fn lost(&self) -> Vec<bool> {
+        Vec::new()
+    }
+    fn document(&self) -> String {
+        String::new()
+    }
     async fn dispose(&self);
 }
 

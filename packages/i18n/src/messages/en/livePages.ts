@@ -61,4 +61,5 @@ export const messages = defineMessages("livePages", {
   "livePages.phase.crashed": "This page stopped working",
   "livePages.phase.signedOut": "Signed out of Cloud Sync",
   "livePages.phase.failed": "This page failed to load",
+  "livePages.keptChanges": "Some earlier changes were not added. They stay on this computer.",
 });

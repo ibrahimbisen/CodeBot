@@ -5,7 +5,7 @@ use super::file::{
 use super::scope::{TaskScope, within};
 use super::text::decode_live_text;
 use super::types::{AppPage, LiveDav, Session, Status, StatusListener, TryLive};
-use super::unsaved::{Rest, Unsaved};
+use super::unsaved::{Rest, Unsaved, merge_kept};
 use crate::dav::{Failure, LiveFile, MAX_FILE_BYTES, Reason, phase_of_failure};
 use crate::js;
 use async_trait::async_trait;
@@ -66,6 +66,10 @@ struct State {
     page: Storage,
     unconfirmed: Vec<Unconfirmed>,
     can_edit: bool,
+    could_edit: bool,
+    document: String,
+    refused: Option<Storage>,
+    left: Option<(Storage, Storage)>,
     busy: bool,
     syncs: u64,
     page_gen: u64,
@@ -92,10 +96,29 @@ impl State {
     fn accept(&mut self, storage: Storage) -> bool {
         self.oversize = live_storage_size(&storage) > LIVE_STORAGE_MAX_BYTES;
         if self.oversize {
+            self.refused = Some(storage).filter(|storage| !(storage.len() == 1 && storage.contains_key("")));
             return false;
         }
+        self.refused = None;
         self.page = storage;
         true
+    }
+
+    fn leave_edit(&mut self) {
+        let may_have_edited = self.can_edit || self.could_edit;
+        if may_have_edited && !same_live_storage(&merge_live_storage(&self.base, &self.page, &self.server), &self.server) {
+            self.left = Some((self.base.clone(), self.page.clone()));
+        }
+    }
+
+    fn edit(&self) -> Option<(Storage, Storage)> {
+        if let Some(refused) = &self.refused {
+            return Some((self.base.clone(), refused.clone()));
+        }
+        if !same_live_storage(&self.page, &self.server) {
+            return Some((self.base.clone(), self.page.clone()));
+        }
+        self.left.clone()
     }
 }
 
@@ -108,6 +131,7 @@ struct Inner {
     scope: TaskScope,
     busy: watch::Sender<bool>,
     restored: bool,
+    lost: Vec<bool>,
     state: Mutex<State>,
 }
 
@@ -143,16 +167,20 @@ impl AppSession {
             Contents::Unreadable { html } => (Storage::new(), true, html),
             Contents::Page => (Storage::new(), false, text),
         };
-        let merged = options.restore.iter().fold(server.clone(), |now, (base, page)| merge_live_storage(base, page, &now));
-        let restored = !options.restore.is_empty() && !unreadable && live_storage_size(&merged) <= LIVE_STORAGE_MAX_BYTES;
+        let restored = !options.restore.is_empty() && !unreadable;
+        let (page, lost) = if restored { merge_kept(&server, &options.restore) } else { (server.clone(), Vec::new()) };
         let state = State {
             html,
             etag: options.file.etag,
             base: server.clone(),
-            page: if restored { merged } else { server.clone() },
+            page,
             server,
             unconfirmed: Vec::new(),
             can_edit: true,
+            could_edit: false,
+            document: String::new(),
+            refused: None,
+            left: None,
             busy: false,
             syncs: 0,
             page_gen: 0,
@@ -179,6 +207,7 @@ impl AppSession {
             scope: TaskScope::new(),
             busy: watch::channel(false).0,
             restored,
+            lost,
             state: Mutex::new(state),
         }))
     }
@@ -189,6 +218,9 @@ impl AppSession {
             let mut state = self.0.lock();
             if state.gone {
                 return;
+            }
+            if state.page_stale {
+                state.leave_edit();
             }
             let load = if state.page_stale || (!state.busy && same_live_storage(&state.page, &state.server)) {
                 let server = state.server.clone();
@@ -307,13 +339,22 @@ impl Session for AppSession {
 
     async fn rest(&self) -> Rest {
         let state = self.0.lock();
-        if state.gone || state.unreadable || state.page_stale || state.oversize || !state.can_edit {
+        if state.gone || !(state.can_edit || state.could_edit) {
             return Rest::Unknown;
         }
-        if !same_live_storage(&state.page, &state.server) {
-            return Rest::Unsaved(Unsaved::App { base: state.base.clone(), page: state.page.clone() });
+        if let Some((base, page)) = state.edit() {
+            return Rest::Unsaved(Unsaved::App { base, page });
         }
-        if state.block_missing { Rest::Unknown } else { Rest::Saved }
+        let unsure = state.unreadable || state.page_stale || state.oversize || state.block_missing || !state.can_edit;
+        if unsure { Rest::Unknown } else { Rest::Saved }
+    }
+
+    fn lost(&self) -> Vec<bool> {
+        self.0.lost.clone()
+    }
+
+    fn document(&self) -> String {
+        self.0.lock().document.clone()
     }
 
     fn restored(&self) -> bool {
@@ -367,6 +408,7 @@ impl Inner {
         state.documents += 1;
         state.page = data.clone();
         state.oversize = false;
+        state.refused = None;
         state.page_stale = state.unreadable;
         state.code_changed = false;
         state.reload_pending = keep_base
@@ -492,6 +534,7 @@ impl Inner {
                 }
                 let Some(answer) = answer else { return };
                 if answer == TryLive::Live {
+                    state.leave_edit();
                     state.base = next.clone();
                     state.page = next.clone();
                     state.page_gen += 1;
@@ -536,6 +579,7 @@ impl Inner {
             if moved(&state) {
                 return;
             }
+            state.leave_edit();
             let load = Inner::load(&mut state, next, restore, false);
             self.idle_status(&mut state, "live");
             load
@@ -578,6 +622,10 @@ impl Inner {
                 Ok(head) => {
                     state.missing = 0;
                     state.can_edit = head.can_edit;
+                    state.could_edit |= head.can_edit;
+                    if state.document.is_empty() {
+                        state.document = head.file_id;
+                    }
                     if head.etag != state.etag {
                         Some(true)
                     } else if state.can_edit && !state.unreadable && state.unsaved() {

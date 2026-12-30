@@ -5,7 +5,7 @@ use super::host::{AppEvents, Bounds, CloseView, DocEvents, PageHost, WindowLoss}
 use super::scope::{TaskScope, within};
 use super::text::decode_live_text;
 use super::types::{LiveDav, Session, Status, StatusListener};
-use super::unsaved::{self, Rest, Unsaved};
+use super::unsaved::{self, Kept, Rest, Unsaved};
 use crate::dav::{Failure, List, LiveFile, MAX_FILE_BYTES, Reason, phase_of_failure};
 use crate::live_keys::{Account, LocalKeys};
 use crate::service::{CloudSync, same};
@@ -25,11 +25,16 @@ pub struct PageState {
     pub kind: Option<&'static str>,
     pub phase: &'static str,
     pub can_edit: bool,
+    pub kept_changes: bool,
 }
 
 impl PageState {
     pub fn json(&self) -> Value {
-        json!({ "path": self.path, "name": self.name, "kind": self.kind, "phase": self.phase, "canEdit": self.can_edit })
+        let mut state = json!({ "path": self.path, "name": self.name, "kind": self.kind, "phase": self.phase, "canEdit": self.can_edit });
+        if self.kept_changes {
+            state["keptChanges"] = json!(true);
+        }
+        state
     }
 }
 
@@ -58,6 +63,7 @@ struct OpenPage {
     reload: Option<AppSession>,
     close_view: CloseView,
     account: Account,
+    document: String,
     found: Mutex<Vec<PathBuf>>,
     kept: Mutex<Vec<PathBuf>>,
 }
@@ -66,7 +72,14 @@ impl OpenPage {
     fn forget_kept(&self) {
         let mut old = std::mem::take(&mut *guard(&self.kept));
         if self.session.restored() {
-            old.append(&mut guard(&self.found));
+            let lost = self.session.lost();
+            for (index, path) in std::mem::take(&mut *guard(&self.found)).into_iter().enumerate() {
+                if lost.get(index).copied().unwrap_or(false) {
+                    set_aside(&path);
+                } else {
+                    old.push(path);
+                }
+            }
         }
         for path in old {
             if let Err(error) = std::fs::remove_file(&path)
@@ -76,6 +89,23 @@ impl OpenPage {
             }
         }
     }
+}
+
+fn set_aside(path: &std::path::Path) {
+    if let Err(error) = unsaved::set_aside(path) {
+        tracing::warn!(cause = %error, "The kept changes of a live page could not be set aside.");
+    }
+}
+
+fn of_this_document(found: Vec<Kept>, document: &str) -> (Vec<Kept>, bool) {
+    if document.is_empty() {
+        return (Vec::new(), !found.is_empty());
+    }
+    let (same, other): (Vec<Kept>, Vec<Kept>) = found.into_iter().partition(|kept| kept.document == document);
+    for kept in &other {
+        set_aside(&kept.path);
+    }
+    (same, !other.is_empty())
 }
 
 pub struct LivePagesOptions {
@@ -292,7 +322,7 @@ impl LivePagesService {
         self.close_now().await;
         let record = self.cloud_sync.record();
         let shown = |phase: &'static str| {
-            self.show(PageState { path: path.to_owned(), name: page_name(path), kind: None, phase, can_edit: false })
+            self.show(PageState { path: path.to_owned(), name: page_name(path), kind: None, phase, can_edit: false, kept_changes: false })
         };
         let Some(record) = record else { return shown("signed-out") };
         if turn != self.turn.load(Ordering::SeqCst) || self.disposed.load(Ordering::SeqCst) {
@@ -303,14 +333,14 @@ impl LivePagesService {
             let file = self.dav.get(path, MAX_FILE_BYTES).await?;
             let text = decode_live_text(&file.bytes);
             let app = is_live_app(&text) || is_live_html(&text);
-            let can_edit = if app { false } else { self.dav.head(path).await?.can_edit };
-            Ok::<_, Failure>((file, app, can_edit))
+            let head = if app { None } else { Some(self.dav.head(path).await?) };
+            Ok::<_, Failure>((file, app, head))
         }
         .await;
         if turn != self.turn.load(Ordering::SeqCst) || self.disposed.load(Ordering::SeqCst) {
             return closed_state(path);
         }
-        let (file, app, can_edit) = match read {
+        let (file, app, head) = match read {
             Ok(read) => read,
             Err(failure) => return shown(failure_phase(&failure)),
         };
@@ -321,14 +351,19 @@ impl LivePagesService {
         let id = self.ids.fetch_add(1, Ordering::SeqCst) + 1;
         let (folder, key) = self.keys.unsaved_place(&account, path);
         let found = tokio::task::spawn_blocking(move || unsaved::read(&folder, &key)).await.unwrap_or_default();
+        let head = if app && !found.is_empty() { self.dav.head(path).await.ok() } else { head };
+        let can_edit = !app && head.as_ref().is_some_and(|head| head.can_edit);
+        let document = head.map(|head| head.file_id).unwrap_or_default();
+        let (found, other_document) = of_this_document(found, &document);
         let open = if app {
-            self.open_app(id, account, path, file, found)
+            self.open_app(id, account, path, file, document, found)
         } else {
-            self.open_doc(id, account, path, file, can_edit, found)
+            self.open_doc(id, account, path, file, can_edit, document, found)
         };
         let Some(open) = open else { return shown("failed") };
+        let kept_changes = other_document || open.session.lost().contains(&true);
         *guard(&self.open) = Some(Arc::clone(&open));
-        self.show(PageState { kind: Some(if app { "app" } else { "doc" }), ..loading.clone() });
+        self.show(PageState { kind: Some(if app { "app" } else { "doc" }), kept_changes, ..loading.clone() });
         let session = Arc::clone(&open.session);
         self.scope.spawn(async move { session.start().await });
         guard(&self.state).clone().unwrap_or(loading)
@@ -343,13 +378,13 @@ impl LivePagesService {
         })
     }
 
-    fn open_app(&self, id: u64, account: Account, path: &str, file: LiveFile, found: Vec<(PathBuf, Unsaved)>) -> Option<Arc<OpenPage>> {
+    fn open_app(&self, id: u64, account: Account, path: &str, file: LiveFile, document: String, found: Vec<Kept>) -> Option<Arc<OpenPage>> {
         let slot = Arc::new(OnceLock::new());
         let opened = self.host.open_app(account.clone(), path, Arc::new(AppHooks(Arc::clone(&slot))))?;
         let (mut files, mut restore) = (Vec::new(), Vec::new());
-        for (file, unsaved) in found {
-            if let Unsaved::App { base, page } = unsaved {
-                files.push(file);
+        for kept in found {
+            if let Unsaved::App { base, page } = kept.unsaved {
+                files.push(kept.path);
                 restore.push((base, page));
             }
         }
@@ -370,11 +405,13 @@ impl LivePagesService {
             reload: Some(session),
             close_view: opened.close,
             account,
+            document,
             found: Mutex::new(files),
             kept: Mutex::default(),
         }))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn open_doc(
         &self,
         id: u64,
@@ -382,15 +419,16 @@ impl LivePagesService {
         path: &str,
         file: LiveFile,
         can_edit: bool,
-        found: Vec<(PathBuf, Unsaved)>,
+        document: String,
+        found: Vec<Kept>,
     ) -> Option<Arc<OpenPage>> {
         let slot = Arc::new(OnceLock::new());
         let hooks = DocHooks { session: Arc::clone(&slot), service: self.me.clone(), id };
         let opened = self.host.open_doc(Arc::new(hooks))?;
         let (mut files, mut restore) = (Vec::new(), Vec::new());
-        for (file, unsaved) in found {
-            if let Unsaved::Doc(text) = unsaved {
-                files.push(file);
+        for kept in found {
+            if let Unsaved::Doc(text) = kept.unsaved {
+                files.push(kept.path);
                 restore.push(text);
             }
         }
@@ -413,6 +451,7 @@ impl LivePagesService {
             reload: None,
             close_view: opened.close,
             account,
+            document,
             found: Mutex::new(files),
             kept: Mutex::default(),
         }))
@@ -436,7 +475,8 @@ impl LivePagesService {
             Rest::Unknown => return,
         };
         let (folder, key) = self.keys.unsaved_place(&open.account, &open.path);
-        match tokio::task::spawn_blocking(move || unsaved::write(&folder, &key, &unsaved)).await {
+        let document = if open.document.is_empty() { open.session.document() } else { open.document.clone() };
+        match tokio::task::spawn_blocking(move || unsaved::write(&folder, &key, &document, &unsaved)).await {
             Ok(Ok(path)) => {
                 open.forget_kept();
                 guard(&open.kept).push(path);
@@ -476,7 +516,7 @@ impl LivePagesService {
 }
 
 fn closed_state(path: &str) -> PageState {
-    PageState { path: path.to_owned(), name: page_name(path), kind: None, phase: "loading", can_edit: false }
+    PageState { path: path.to_owned(), name: page_name(path), kind: None, phase: "loading", can_edit: false, kept_changes: false }
 }
 
 #[cfg(test)]
@@ -501,7 +541,7 @@ mod tests {
         use crate::live::file::{Contents, encode_live_app, parse_live_app};
         use crate::live::host::{Handle, LossListener};
         use crate::live::types::{AppPage, DocPage, TryLive};
-        use crate::live::unsaved::UNSAVED_FOLDER;
+        use crate::live::unsaved::{SET_ASIDE_SUFFIX, UNSAVED_FOLDER};
         use crate::store::{Record, SharedCipher, Store};
         use async_trait::async_trait;
         use codebot_services::FakeCipher;
@@ -524,6 +564,8 @@ mod tests {
             text: Mutex<String>,
             version: AtomicU64,
             refuses: AtomicBool,
+            locked: AtomicBool,
+            replaced: AtomicBool,
         }
 
         impl Server {
@@ -548,12 +590,16 @@ mod tests {
             }
 
             async fn head(&self, _path: &str) -> Result<Head, Failure> {
-                Ok(Head { etag: self.etag(), can_edit: true })
+                let file_id = if self.replaced.load(Ordering::SeqCst) { "8" } else { "7" };
+                Ok(Head { etag: self.etag(), can_edit: !self.locked.load(Ordering::SeqCst), file_id: file_id.into() })
             }
 
             async fn put(&self, _path: &str, text: &str, if_match: Option<&str>) -> Result<String, Failure> {
                 if self.refuses.load(Ordering::SeqCst) {
                     return Err(Failure { reason: Reason::Unreachable, message: "offline".into() });
+                }
+                if self.locked.load(Ordering::SeqCst) {
+                    return Err(Failure { reason: Reason::Forbidden, message: "read only".into() });
                 }
                 if if_match != Some(self.etag().as_str()) {
                     return Err(Failure { reason: Reason::Precondition, message: "changed".into() });
@@ -659,8 +705,21 @@ mod tests {
         }
 
         impl Setup {
+            fn files(&self, end: &str) -> usize {
+                let Ok(entries) = std::fs::read_dir(self.folder.path().join(UNSAVED_FOLDER)) else { return 0 };
+                entries.filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().ends_with(end)).count()
+            }
+
             fn kept(&self) -> usize {
-                std::fs::read_dir(self.folder.path().join(UNSAVED_FOLDER)).map_or(0, |entries| entries.count())
+                self.files(".json")
+            }
+
+            fn set_aside(&self) -> usize {
+                self.files(SET_ASIDE_SUFFIX)
+            }
+
+            fn says_that_changes_are_kept(&self) -> bool {
+                guard(&self.service.state).as_ref().unwrap().json()["keptChanges"] == json!(true)
             }
         }
 
@@ -716,8 +775,9 @@ mod tests {
             setup.service.open(PATH).await;
             until("both changes are on the server", || guard(&setup.server.text).ends_with("first\nmine\ntheirs")).await;
             until("the kept copy is removed", || setup.kept() == 0).await;
+            assert!(!setup.says_that_changes_are_kept());
             setup.service.close().await;
-            assert_eq!(setup.kept(), 0);
+            assert_eq!((setup.kept(), setup.set_aside()), (0, 0));
         }
 
         #[tokio::test]
@@ -741,6 +801,90 @@ mod tests {
             .await;
             setup.service.close().await;
             assert_eq!(setup.kept(), 0);
+        }
+
+        fn note(text: &str) -> Storage {
+            [("note".to_owned(), text.to_owned())].into_iter().collect()
+        }
+
+        fn note_on(server: &Server) -> String {
+            let Contents::App { storage, .. } = parse_live_app(&guard(&server.text)) else { panic!("no page app") };
+            storage["note"].clone()
+        }
+
+        #[tokio::test]
+        async fn newer_text_on_the_server_stays_and_the_edit_is_set_aside() {
+            let setup = setup(&encode_live_app("<p>app</p>", &note("old"))).await;
+            open(&setup).await;
+            setup.server.refuses.store(true, Ordering::SeqCst);
+            guard(&setup.host.page().storage).insert("note".into(), "mine".into());
+            setup.service.close().await;
+            assert_eq!(setup.kept(), 1);
+            setup.server.set(&encode_live_app("<p>app</p>", &note("theirs")));
+            setup.server.refuses.store(false, Ordering::SeqCst);
+            open(&setup).await;
+            assert!(setup.says_that_changes_are_kept());
+            assert_eq!(guard(&setup.host.page().storage)["note"], "theirs");
+            setup.service.close().await;
+            assert_eq!(note_on(&setup.server), "theirs");
+            assert_eq!((setup.kept(), setup.set_aside()), (0, 1));
+            open(&setup).await;
+            assert!(!setup.says_that_changes_are_kept());
+            setup.service.close().await;
+            assert_eq!((setup.kept(), setup.set_aside()), (0, 1));
+        }
+
+        #[tokio::test]
+        async fn a_new_document_at_the_same_path_does_not_get_the_old_changes() {
+            let doc = setup(&format!("{MARK}\nfirst")).await;
+            let app = setup(&encode_live_app("<p>app</p>", &note("old"))).await;
+            for setup in [&doc, &app] {
+                open(setup).await;
+                setup.server.refuses.store(true, Ordering::SeqCst);
+                guard(&setup.host.page().lines).insert("mine".into());
+                guard(&setup.host.page().storage).insert("note".into(), "mine".into());
+                setup.service.close().await;
+                assert_eq!(setup.kept(), 1);
+                setup.server.replaced.store(true, Ordering::SeqCst);
+                setup.server.refuses.store(false, Ordering::SeqCst);
+                open(setup).await;
+                assert!(setup.says_that_changes_are_kept());
+                setup.service.close().await;
+                assert!(!guard(&setup.server.text).contains("mine"));
+                assert_eq!((setup.kept(), setup.set_aside()), (0, 1));
+            }
+        }
+
+        #[tokio::test]
+        async fn changes_stay_when_the_edit_right_is_taken_away() {
+            let doc = setup(&format!("{MARK}\nfirst")).await;
+            let app = setup(&encode_live_app("<p>app</p>", &note("old"))).await;
+            for setup in [&doc, &app] {
+                open(setup).await;
+                setup.server.locked.store(true, Ordering::SeqCst);
+                guard(&setup.host.page().lines).insert("mine".into());
+                guard(&setup.host.page().storage).insert("note".into(), "mine".into());
+                setup.service.close().await;
+                assert_eq!(setup.kept(), 1);
+                setup.service.open(PATH).await;
+                setup.service.close().await;
+                assert_eq!(setup.kept(), 1, "a page that is read only keeps the file");
+                setup.server.locked.store(false, Ordering::SeqCst);
+                setup.service.open(PATH).await;
+                until("the change is on the server", || guard(&setup.server.text).contains("mine")).await;
+                setup.service.close().await;
+                assert_eq!((setup.kept(), setup.set_aside()), (0, 0));
+            }
+        }
+
+        #[tokio::test]
+        async fn a_change_that_makes_the_page_too_large_stays_on_this_computer() {
+            let setup = setup(&encode_live_app("<p>app</p>", &note("old"))).await;
+            open(&setup).await;
+            guard(&setup.host.page().storage).insert("note".into(), "x".repeat(LIVE_STORAGE_MAX_BYTES + 1));
+            setup.service.close().await;
+            assert_eq!(note_on(&setup.server), "old");
+            assert_eq!(setup.kept(), 1);
         }
 
         #[tokio::test]

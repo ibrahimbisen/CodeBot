@@ -36,6 +36,7 @@ fn is_known(text: &str) -> bool {
 struct State {
     etag: String,
     can_edit: bool,
+    could_edit: bool,
     content: Content,
     refused_etag: Option<String>,
     loaded: bool,
@@ -97,6 +98,7 @@ impl DocSession {
         let state = State {
             etag: options.file.etag.clone(),
             can_edit: options.can_edit,
+            could_edit: options.can_edit,
             content: Content::Known,
             refused_etag: None,
             loaded: false,
@@ -127,11 +129,14 @@ impl DocSession {
     pub fn page_saved(&self, text: String) {
         {
             let mut state = self.0.lock();
-            if state.gone || !state.can_edit {
+            if state.gone || !state.could_edit {
+                return;
+            }
+            state.latest = Some(text);
+            if !state.can_edit {
                 return;
             }
             state.dirty = true;
-            state.latest = Some(text);
         }
         let inner = Arc::clone(&self.0);
         self.0.scope.spawn(async move { inner.save().await });
@@ -154,6 +159,7 @@ impl Session for DocSession {
             let mut state = inner.lock();
             state.content = Content::Unknown;
             state.can_edit = false;
+            state.could_edit = false;
             false
         };
         let opened = inner.page.load(&text, editable, &inner.title).await;
@@ -217,7 +223,7 @@ impl Session for DocSession {
         let inner = &self.0;
         {
             let state = inner.lock();
-            if !state.loaded || !state.writable() || state.gone {
+            if !state.loaded || !state.could_edit || state.gone {
                 return Rest::Unknown;
             }
         }
@@ -227,7 +233,7 @@ impl Session for DocSession {
         match text {
             Some(text) if changed || state.last_saved.as_deref() != Some(text.as_str()) => Rest::Unsaved(Unsaved::Doc(text)),
             Some(_) => Rest::Saved,
-            None => match state.latest.clone().filter(|_| changed) {
+            None => match state.latest.clone().filter(|latest| changed || state.last_saved.as_ref() != Some(latest)) {
                 Some(text) => Rest::Unsaved(Unsaved::Doc(text)),
                 None => Rest::Unknown,
             },
