@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-const LATE_START_MS: i64 = 10 * 60 * 1000;
+pub(crate) const LATE_START_MS: i64 = 10 * 60 * 1000;
 
 fn s<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()

@@ -233,23 +233,35 @@ async fn deliver(host: &Arc<AgentHost>, run: &Value, record: Option<&Value>, wai
         return Err(error);
     }
     // Open waits that this run answers (`wakeForRun`): each continues in the chat of its request.
-    let in_request_chats = crate::waits::wake_for_run(host, &agent_id, &routine_id, &delivery_id, wait_id, task_id.as_deref())?;
+    let in_request_chats = crate::waits::wake_for_run(host, &agent_id, &routine_id, &delivery_id, wait_id, task_id.as_deref()).unwrap_or_else(|error| {
+        tracing::warn!(%agent_id, error = %error.message, "The open waits of a routine run were not continued.");
+        Default::default()
+    });
     for (request_task, wait_ids) in &in_request_chats {
         wake_in_request_chat(host, run, &agent_id, thread_id.as_deref(), request_task.as_deref(), wait_ids, &delivery_id).await;
     }
     if task_id.is_none() {
-        let mut snapshot = ensure_snapshot(host, &agent_id, thread_id.as_deref())?;
-        crate::mailbox::sync::sync_mailbox_messages(host, &mut snapshot);
-        put_back(host, &agent_id, &snapshot)?;
         let detail = json!({ "routineId": routine_id, "runId": run_id });
-        host.conversation()
-            .with(host, |runtime| runtime.emit_conversation(&Target::Agent(agent_id.clone()), Some("routine.run-queued"), Some(detail)))
-            .and_then(|emitted| emitted)
-            .map_err(failed)?;
+        show_queued(host, &agent_id, thread_id.as_deref(), Some("routine.run-queued"), Some(detail));
     }
     crate::mailbox::sync::emit_queue(host, &agent_id);
     host.schedule_drain(&agent_id);
     Ok(())
+}
+
+fn show_queued(host: &Arc<AgentHost>, agent_id: &str, thread_id: Option<&str>, event_type: Option<&str>, detail: Option<Value>) {
+    let show = || -> AgentResult<()> {
+        let mut snapshot = ensure_snapshot(host, agent_id, thread_id)?;
+        crate::mailbox::sync::sync_mailbox_messages(host, &mut snapshot);
+        put_back(host, agent_id, &snapshot)?;
+        host.conversation()
+            .with(host, |runtime| runtime.emit_conversation(&Target::Agent(agent_id.to_owned()), event_type, detail))
+            .and_then(|emitted| emitted)
+            .map_err(failed)
+    };
+    if let Err(error) = show() {
+        tracing::warn!(agent_id, error = %error.message, "A queued routine message is not in the chat yet.");
+    }
 }
 
 pub async fn enqueue_handoff(host: &Arc<AgentHost>, input: &Value) -> AgentResult<String> {
@@ -282,14 +294,10 @@ pub async fn enqueue_handoff(host: &Arc<AgentHost>, input: &Value) -> AgentResul
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| failed("Unable to create the routine handoff delivery."))?;
-    let mut snapshot = ensure_snapshot(host, &agent_id, thread_id.as_deref())?;
-    crate::mailbox::sync::sync_mailbox_messages(host, &mut snapshot);
-    put_back(host, &agent_id, &snapshot)?;
-    crate::lifecycle::emit_agents_changed(host)?;
-    host.conversation()
-        .with(host, |runtime| runtime.emit_conversation(&Target::Agent(agent_id.clone()), None, None))
-        .and_then(|emitted| emitted)
-        .map_err(failed)?;
+    show_queued(host, &agent_id, thread_id.as_deref(), None, None);
+    if let Err(error) = crate::lifecycle::emit_agents_changed(host) {
+        tracing::warn!(%agent_id, error = %error.message, "The list of agents was not sent again.");
+    }
     crate::mailbox::sync::emit_queue(host, &agent_id);
     host.schedule_drain(&agent_id);
     Ok(delivery_id)

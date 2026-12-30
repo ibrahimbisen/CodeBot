@@ -803,6 +803,51 @@ async fn a_channel_result_returns_to_the_agent_that_asked_for_it() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_result_that_could_not_be_saved_is_sent_again_once() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let worker_id = make_worker(&mut client).await;
+    let draft = json!({ "name": "room", "title": "Room", "instructions": "", "members": [{ "agentId": worker_id }], "leadAgentId": worker_id });
+    client
+        .call("agent:channels:command", json!({ "type": "save", "operationId": "s1", "channelId": "c1", "draft": draft }))
+        .await
+        .expect("a channel");
+    let full = "CREATE TRIGGER full_disk BEFORE INSERT ON projection_mailbox_messages WHEN NEW.text LIKE '%send_to_channel request%'
+        BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+    host.with_db(|db| db.connection().execute_batch(full)).expect("the database").expect("a full disk");
+    let request = json!({ "operationId": "h1", "channelId": "c1", "text": "count the files", "recipientAgentIds": [worker_id],
+        "senderAgentId": "agent-1" });
+    host.run(move |host| async move { codebot_agent_host::tools::channel_agent::handoff(&host, &request).await })
+        .await
+        .expect("the host runs")
+        .expect("the request is in the channel");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let read = |host: Arc<AgentHost>| async move { codebot_agent_host::channels::store::store(&host).tasks("c1").expect("the tasks") };
+        if host.run(read).await.expect("the host runs")[0]["state"] == "completed" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the work in the channel does not end");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let returned = "This answers your codebot.send_to_channel request.";
+    assert!(turns_with_any(&factory.log, returned).is_empty(), "the result could not be saved");
+
+    host.with_db(|db| db.connection().execute_batch("DROP TRIGGER full_disk")).expect("the database").expect("space again");
+    for _ in 0..2 {
+        host.run(|host| async move { codebot_agent_host::channels::returns::reconcile(&host, "c1") }).await.expect("the host runs");
+    }
+    until("the asking agent gets the result", || !turns_with_any(&factory.log, returned).is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert_eq!(turns_with_any(&factory.log, returned).len(), 1, "the result came more than once");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agent_waits_for_a_webhook_and_the_event_wakes_it() {
     let folder = tempfile::tempdir().expect("a temp folder");
     let (host, factory) = open(folder.path());
@@ -2314,13 +2359,12 @@ async fn the_work_in_a_channel_does_not_stay_open_after_its_process_ended() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_correction_without_an_answer_does_not_hold_the_group_chat() {
-    let dir = tempfile::tempdir().expect("a folder");
-    let (host, factory) = open(dir.path());
-    stand_in_ports(&host);
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
     let mut registry = Registry::new();
-    codebot_agent_host::register(&mut registry, host.clone());
+    codebot_agent_host::register(&mut registry, &host);
     let mut client = Client::start(registry);
     idle_main(&mut client).await;
     let draft = json!({ "name": "room", "title": "Room", "instructions": "", "members": [{ "agentId": "agent-1" }], "leadAgentId": "agent-1" });

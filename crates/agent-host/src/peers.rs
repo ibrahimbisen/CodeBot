@@ -573,6 +573,9 @@ async fn accept(host: &Arc<AgentHost>, peer: &Peer, message: &Value, files: Inco
             .with(|mailbox| mailbox.answer_task_id(&address, reply, &recipients))
             .filter(|task| host.mailbox().task_open(task))
     });
+    let with_files = files.draft_ids.is_some() || files.source_paths.is_some();
+    let length = codebot_runtime::js_text::utf16_len(&incoming.text);
+    let final_failure = with_files || incoming.text.trim().is_empty() || length > crate::mailbox::store::MESSAGE_TEXT_LIMIT;
     let input = EnqueueInput {
         sender: json!({ "kind": "agent", "agentId": address }),
         recipient_agent_ids: vec![incoming.recipient.clone()],
@@ -590,7 +593,7 @@ async fn accept(host: &Arc<AgentHost>, peer: &Peer, message: &Value, files: Inco
         ..EnqueueInput::default()
     };
     if !deliver_local(host, &incoming.recipient, input).await {
-        return refused("invalid");
+        return refused(if final_failure { "invalid" } else { "rateLimit" });
     }
     let kept = save(host, |file| {
         let seen = file.entry("seen").or_insert_with(|| json!({}));

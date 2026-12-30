@@ -172,12 +172,24 @@ pub async fn start_task(
         deps::forget_idempotency_key(host, &key)?;
     }
     pending_starts(host).insert(key.clone(), Vec::new());
+    let _in_flight = StartInFlight { host: Arc::clone(host), key: key.clone() };
     let result = start_new_task(host, &input, sender, timezone, from_chrome).await;
     let waiters = pending_starts(host).remove(&key).unwrap_or_default();
     for waiter in waiters {
         let _ = waiter.send(result.clone());
     }
     result
+}
+
+struct StartInFlight {
+    host: Arc<AgentHost>,
+    key: String,
+}
+
+impl Drop for StartInFlight {
+    fn drop(&mut self) {
+        pending_starts(&self.host).remove(&self.key);
+    }
 }
 
 /// `#pendingTaskStarts`.

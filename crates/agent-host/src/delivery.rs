@@ -636,6 +636,17 @@ fn join_or_start(sends: &mut SendWaiters, key: &str) -> Option<oneshot::Receiver
     Some(receiver)
 }
 
+struct SendInFlight {
+    host: Arc<AgentHost>,
+    key: String,
+}
+
+impl Drop for SendInFlight {
+    fn drop(&mut self) {
+        self.host.delivery().state().pending_user_sends.remove(&self.key);
+    }
+}
+
 /// `#sendMessageOnce(input, sender, timezone)`: a client message id sends once; a second send with the same id (while
 /// the first runs, or within a day) gets the first receipt.
 async fn send_message_once(
@@ -652,6 +663,7 @@ async fn send_message_once(
     if let Some(receiver) = waiting {
         return receiver.await.unwrap_or_else(|_| Err(AgentError::text("error.app.notReady")));
     }
+    let _in_flight = SendInFlight { host: Arc::clone(host), key: key.clone() };
     let stored = host.mailbox().with(|mailbox| {
         mailbox.forget_idempotency_keys("user-send:", now_ms() - USER_SEND_RETRY_WINDOW_MS);
         mailbox.receipt_for_key(&key)
@@ -743,7 +755,7 @@ async fn send_user_message(
         crate::plan_mode::mark(host, std::slice::from_ref(&delivery_id));
     }
     if let Some(task) = &task
-        && tasks::thread_id(host, &task.task_id)?.is_none()
+        && matches!(tasks::thread_id(host, &task.task_id), Ok(None))
     {
         crate::mailbox::queue_controls::cancel(host, &agent_id, &delivery_id)
             .map_err(|failure| AgentError::new(failure.message))?;
@@ -762,35 +774,41 @@ async fn send_user_message(
         Some(task) => Some(task.thread_id.clone()),
         None => agent.get("threadId").and_then(Value::as_str).map(str::to_string),
     };
-    let (target, snapshot) = live_snapshot(host, &agent_id, target_thread_id.as_deref())?;
-    let snapshot = if task.is_none() { sync_live_snapshot(host, &target, snapshot)? } else { snapshot };
-    if task.is_none() && !input.welcome {
-        update_preview(host, &store, &agent_id, &delivery);
-    }
-    let waiting_turn_id = codebot_runtime::snapshot_cache::active_turn_id(&snapshot).map(str::to_string);
-    let task_id = task.as_ref().map(|task| task.task_id.clone());
-    let release = {
-        let host = Arc::clone(host);
-        let agent_id = agent_id.clone();
-        let thread_id = target_thread_id.clone();
-        let welcome = input.welcome || input.late_answer; // GAPS2; a late answer closes no question
-        move || {
-            release_questions(&host, &agent_id, task_id.as_deref(), thread_id.as_deref(), waiting_turn_id.as_deref(), welcome)
+    let shown = async {
+        let (target, snapshot) = live_snapshot(host, &agent_id, target_thread_id.as_deref())?;
+        let snapshot = if task.is_none() { sync_live_snapshot(host, &target, snapshot)? } else { snapshot };
+        if task.is_none() && !input.welcome {
+            update_preview(host, &store, &agent_id, &delivery);
         }
+        let waiting_turn_id = codebot_runtime::snapshot_cache::active_turn_id(&snapshot).map(str::to_string);
+        let task_id = task.as_ref().map(|task| task.task_id.clone());
+        let release = {
+            let host = Arc::clone(host);
+            let agent_id = agent_id.clone();
+            let thread_id = target_thread_id.clone();
+            let welcome = input.welcome || input.late_answer;
+            move || {
+                release_questions(&host, &agent_id, task_id.as_deref(), thread_id.as_deref(), waiting_turn_id.as_deref(), welcome)
+            }
+        };
+        let sent_mode = input.busy_message_mode.as_deref();
+        if provider == "claude" {
+            steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, false, Some(Box::new(release))).await;
+        } else {
+            release();
+            steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, false, None).await;
+        }
+        if task.is_none() {
+            crate::lifecycle::emit_agents_changed(host)?;
+            host.conversation()
+                .with(host, |runtime| runtime.emit_conversation(&target, None, None))
+                .and_then(|emitted| emitted)
+                .map_err(AgentError::new)?;
+        }
+        Ok::<(), AgentError>(())
     };
-    let sent_mode = input.busy_message_mode.as_deref();
-    if provider == "claude" {
-        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, false, Some(Box::new(release))).await;
-    } else {
-        release();
-        steer_when_busy(host, &agent, task.as_ref(), &snapshot, &delivery_id, sent_mode, false, None).await;
-    }
-    if task.is_none() {
-        crate::lifecycle::emit_agents_changed(host)?;
-        host.conversation()
-            .with(host, |runtime| runtime.emit_conversation(&target, None, None))
-            .and_then(|emitted| emitted)
-            .map_err(AgentError::new)?;
+    if let Err(error) = shown.await {
+        tracing::warn!(%agent_id, error = %error.message, "A queued message is not in the chat yet.");
     }
     crate::mailbox::sync::emit_queue(host, &agent_id);
     host.usage_limits().retry(&agent_id);

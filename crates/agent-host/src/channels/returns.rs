@@ -9,12 +9,14 @@ use codebot_runtime::js_text::js_trim;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 const RETURN_KEY_PREFIX: &str = "channel-request-result:";
 const RETURNED_STATES: [&str; 4] = ["completed", "failed", "cancelled", "paused"];
 const RECENT_MESSAGES: i64 = 400;
 const ERROR_CHARACTERS: usize = 2_000;
 const ANSWER_CHARACTERS: usize = 90_000;
+const RETRY: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub struct ReturnState(Mutex<Returned>);
@@ -24,6 +26,7 @@ struct Returned {
     restored: bool,
     handled: HashSet<String>,
     noted: HashSet<String>,
+    retrying: HashSet<String>,
 }
 
 impl ReturnState {
@@ -53,7 +56,7 @@ pub fn restore(host: &Arc<AgentHost>) -> AgentResult<()> {
             noted.insert(s(task, "id").to_string());
         }
     }
-    *host.channels().returns.lock() = Returned { restored: true, handled, noted };
+    *host.channels().returns.lock() = Returned { restored: true, handled, noted, retrying: HashSet::new() };
     Ok(())
 }
 
@@ -63,41 +66,62 @@ pub fn reconcile(host: &Arc<AgentHost>, channel_id: &str) {
     }
     let channel_id = channel_id.to_string();
     host.spawn(move |host| async move {
-        let pending = match pending(&host, &channel_id) {
-            Ok(pending) => pending,
-            Err(error) => return report(&host, &error.message),
-        };
-        for item in &pending {
-            if let Err(error) = send(&host, &channel_id, item).await {
-                report(&host, &error);
+        let Err(error) = return_results(&host, &channel_id).await else { return };
+        report(&host, &error);
+        if !host.channels().returns.lock().retrying.insert(channel_id.clone()) {
+            return;
+        }
+        loop {
+            tokio::time::sleep(RETRY).await;
+            match return_results(&host, &channel_id).await {
+                Ok(()) => break,
+                Err(error) => tracing::warn!(%error, "A channel result is not sent yet."),
             }
         }
+        host.channels().returns.lock().retrying.remove(&channel_id);
     });
+}
+
+async fn return_results(host: &Arc<AgentHost>, channel_id: &str) -> Result<(), String> {
+    let channels = store(host);
+    let tasks = channels.exists(channel_id).and_then(|exists| if exists { channels.tasks(channel_id) } else { Ok(Vec::new()) });
+    let mut failure = None;
+    for task in tasks.map_err(|error| error.message)? {
+        let key = return_key(&task);
+        if !take(&mut host.channels().returns.lock(), &task, &key) {
+            continue;
+        }
+        let sent = match pending(host, channel_id, &task, &key) {
+            Ok(Some(item)) => send(host, channel_id, &item).await,
+            Ok(None) => Ok(()),
+            Err(error) => Err(error.message),
+        };
+        if let Err(error) = sent {
+            give_back(&mut host.channels().returns.lock(), &task, &key);
+            failure = Some(error);
+        }
+    }
+    failure.map_or(Ok(()), Err)
 }
 
 fn report(host: &Arc<AgentHost>, message: &str) {
     host.emit_error("channel_request_return_failed", &ReportedError::error(message, None), None, None, None);
 }
 
-fn pending(host: &Arc<AgentHost>, channel_id: &str) -> AgentResult<Vec<PendingReturn>> {
-    let channels = store(host);
-    if !channels.exists(channel_id)? {
-        return Ok(Vec::new());
+fn pending(host: &Arc<AgentHost>, channel_id: &str, task: &Value, key: &str) -> AgentResult<Option<PendingReturn>> {
+    let routed = store(host).message(channel_id, s(task, "requestMessageId"))?;
+    if routed.is_some_and(|routed| moved_to_open_task(task, &routed)) {
+        return Ok(None);
     }
-    let mut pending = Vec::new();
-    for task in channels.tasks(channel_id)? {
-        let key = return_key(&task);
-        if !take(&mut host.channels().returns.lock(), &task, &key) {
-            continue;
-        }
-        let routed = channels.message(channel_id, s(&task, "requestMessageId"))?;
-        if routed.is_some_and(|routed| moved_to_open_task(&task, &routed)) {
-            continue;
-        }
-        let Some((request, requester_id)) = handoff_request(host, channel_id, &task)? else { continue };
-        pending.push(PendingReturn { key, task, request, requester_id });
+    let request = handoff_request(host, channel_id, task)?;
+    Ok(request.map(|(request, requester_id)| PendingReturn { key: key.to_string(), task: task.clone(), request, requester_id }))
+}
+
+fn give_back(state: &mut Returned, task: &Value, key: &str) {
+    state.handled.remove(key);
+    if task["state"] == "paused" {
+        state.noted.remove(s(task, "id"));
     }
-    Ok(pending)
 }
 
 fn take(state: &mut Returned, task: &Value, key: &str) -> bool {

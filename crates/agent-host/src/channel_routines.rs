@@ -377,13 +377,31 @@ async fn issue(host: &Arc<AgentHost>, run: &Value) -> AgentResult<Value> {
     Ok(routines(host, |store| store.run_by_id(text(run, "id")))?.unwrap_or_else(|| run.clone()))
 }
 
+fn requested(host: &AgentHost, channel_id: &str, run: &Value) -> AgentResult<bool> {
+    let Some(request_id) = handle(run) else { return Ok(false) };
+    let actor_id = format!("routine:{}", text(run, "routineId"));
+    Ok(committed(host, &actor_id, &operation_id(run))? || (store(host).exists(channel_id)? && store(host).message(channel_id, request_id)?.is_some()))
+}
+
+fn made_long_ago(run: &Value) -> bool {
+    codebot_db::schema::parse_iso_millis(text(run, "createdAt")).is_some_and(|made| now_ms() - made > crate::channels::recover::LATE_START_MS)
+}
+
 /// `resumePendingRuns()`: runs that had no request when the app stopped go into their channels.
 pub async fn resume_pending_runs(host: &Arc<AgentHost>) -> AgentResult<()> {
-    for run in routines(host, |store| store.pending_runs())? {
+    for run in routines(host, |store| store.queued_runs())? {
         let channel_id = text(&run, "ownerId").to_owned();
+        if requested(host, &channel_id, &run)? {
+            continue;
+        }
         let excluded = store(host).archived_ids()?.contains(&channel_id);
         if excluded || !store(host).exists(&channel_id)? {
             settle(host, &run, "cancelled", None)?;
+            continue;
+        }
+        if handle(&run).is_some() && made_long_ago(&run) {
+            settle(host, &run, "failed", Some(&crate::texts::text("error.backend.channelStartTooLate")))?;
+            changed(host, &channel_id);
             continue;
         }
         if let Err(error) = issue_run(host, &run).await {
