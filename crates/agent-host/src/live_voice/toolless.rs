@@ -116,10 +116,30 @@ pub fn make_toolless_directory() -> Result<PathBuf, String> {
 }
 
 /// `removeToollessDirectory(cwd)`: `rm(cwd, { recursive: true, force: true })`.
-pub fn remove_toolless_directory(path: &Path) -> Result<(), String> {
+fn remove(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_dir_all(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.to_string()),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
+}
+
+const REMOVE_AGAIN_AFTER_SECONDS: [u64; 5] = [1, 2, 5, 15, 60];
+
+pub fn discard_toolless_directory(path: PathBuf) {
+    let Err(error) = remove(&path) else { return };
+    if !codebot_bridge::files::held_by_another_program(&error) {
+        tracing::warn!(%error, "A temporary folder without tools was not removed.");
+        return;
+    }
+    tokio::spawn(async move {
+        let mut last = error;
+        for seconds in REMOVE_AGAIN_AFTER_SECONDS {
+            tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+            match remove(&path) {
+                Ok(()) => return,
+                Err(error) => last = error,
+            }
+        }
+        tracing::warn!(error = %last, "A temporary folder without tools was not removed.");
+    });
 }

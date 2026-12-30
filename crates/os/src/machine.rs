@@ -420,6 +420,16 @@ pub async fn read_memory() -> Option<MemoryReading> {
     Some(MemoryReading { available_bytes: total.available_memory(), total_bytes: total.total_memory() })
 }
 
+pub fn free_memory_percent(memory: &MemoryReading) -> Option<u64> {
+    if memory.total_bytes == 0 {
+        return None;
+    }
+    let free = memory.available_bytes.saturating_mul(100) / memory.total_bytes;
+    #[cfg(windows)]
+    let free = crate::windows::free_commit_percent().map_or(free, |commit| commit.min(free));
+    Some(free)
+}
+
 /// Port of `darwinMemory` on the text of `vm_stat`.
 pub fn darwin_memory(text: &str, total_bytes: u64) -> Option<MemoryReading> {
     // `/page size of (\d+) bytes/`

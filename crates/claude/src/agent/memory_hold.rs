@@ -46,8 +46,7 @@ pub(crate) fn starts_work(tool: &str) -> bool {
 }
 
 pub async fn system_free_memory_percent() -> Option<u64> {
-    let memory = codebot_os::machine::read_memory().await?;
-    (memory.total_bytes > 0).then(|| memory.available_bytes.saturating_mul(100) / memory.total_bytes)
+    codebot_os::machine::free_memory_percent(&codebot_os::machine::read_memory().await?)
 }
 
 pub(crate) async fn hold(inner: &Arc<Inner>) -> Option<String> {

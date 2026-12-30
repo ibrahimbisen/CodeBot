@@ -12,6 +12,7 @@
 //! - `stub` and `conformance`: fixture replay (see `tests/conformance`).
 pub mod app_image;
 pub mod conformance;
+pub mod files;
 pub mod framing;
 pub mod handlers;
 /// Lenient reading of lines that JavaScript wrote (crate `codebot-line-json`).

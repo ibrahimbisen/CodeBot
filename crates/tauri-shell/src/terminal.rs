@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
-use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Window, WindowEvent};
 
@@ -35,7 +35,7 @@ const MAX_SIZE: u16 = 1000;
 
 struct Session {
     window: String,
-    master: Box<dyn MasterPty + Send>,
+    master: Option<Box<dyn MasterPty + Send>>,
     input: Input,
     output: Arc<Output>,
     killer: Box<dyn ChildKiller + Send + Sync>,
@@ -45,6 +45,17 @@ impl Session {
     fn end(mut self) {
         self.output.close();
         let _ = self.killer.kill();
+        if let Some(master) = self.master.take() {
+            close_console(master);
+        }
+    }
+}
+
+fn close_console(master: Box<dyn MasterPty + Send>) {
+    if cfg!(windows) {
+        let _ = std::thread::Builder::new()
+            .name("terminal-close".into())
+            .spawn(move || drop(master));
     }
 }
 
@@ -263,7 +274,7 @@ fn open(app: &AppHandle, label: &str, input: &Value) -> Result<Value, String> {
         .take_writer()
         .map_err(|error| format!("terminal: {error}"))?;
     let input = Input::start(writer)?;
-    let mut child = pair
+    let child = pair
         .slave
         .spawn_command(command)
         .map_err(|error| format!("terminal: {error}"))?;
@@ -275,7 +286,7 @@ fn open(app: &AppHandle, label: &str, input: &Value) -> Result<Value, String> {
         id.clone(),
         Session {
             window: label.to_owned(),
-            master: pair.master,
+            master: Some(pair.master),
             input,
             output: Arc::clone(&output),
             killer,
@@ -285,11 +296,15 @@ fn open(app: &AppHandle, label: &str, input: &Value) -> Result<Value, String> {
     let spawned = std::thread::Builder::new()
         .name("terminal-read".into())
         .spawn(move || {
-            pump(reader, &output, |data| {
+            let ended = session.clone();
+            let close = move || {
+                let master = sessions().get_mut(&ended).and_then(|session| session.master.take());
+                drop(master);
+            };
+            let code = follow(reader, child, &output, close, |data| {
                 let event = json!({ "id": session, "data": data });
                 crate::shell::emit_to_window(&events, &window, DATA, event).is_ok()
             });
-            let code = child.wait().map(|status| status.exit_code()).ok();
             sessions().remove(&session);
             let _ = crate::shell::emit_to_window(
                 &events,
@@ -305,6 +320,29 @@ fn open(app: &AppHandle, label: &str, input: &Value) -> Result<Value, String> {
         return Err(format!("terminal: {error}"));
     }
     Ok(json!({ "id": id, "shell": shell, "cwd": cwd.to_string_lossy() }))
+}
+
+fn follow(
+    mut reader: impl Read,
+    mut child: Box<dyn Child + Send + Sync>,
+    output: &Output,
+    close: impl FnOnce() + Send + 'static,
+    send: impl Fn(&str) -> bool,
+) -> Option<u32> {
+    if !cfg!(windows) {
+        pump(&mut reader, output, send);
+        return child.wait().map(|status| status.exit_code()).ok();
+    }
+    let waiter = std::thread::Builder::new()
+        .name("terminal-wait".into())
+        .spawn(move || {
+            let code = child.wait().map(|status| status.exit_code()).ok();
+            close();
+            code
+        });
+    pump(&mut reader, output, send);
+    let _ = std::io::copy(&mut reader, &mut std::io::sink());
+    waiter.ok()?.join().ok().flatten()
 }
 
 fn pump(mut reader: impl Read, output: &Output, send: impl Fn(&str) -> bool) {
@@ -385,10 +423,12 @@ fn shown(label: &str, input: &Value) {
 fn resize(label: &str, input: &Value) -> Result<(), String> {
     let size = size_of(input)?;
     with_session(label, input, |session| {
-        session
-            .master
-            .resize(size)
-            .map_err(|error| format!("terminal: {error}"))
+        match &session.master {
+            Some(master) => master
+                .resize(size)
+                .map_err(|error| format!("terminal: {error}")),
+            None => Ok(()),
+        }
     })
 }
 
@@ -528,5 +568,77 @@ mod tests {
         }
         assert!(input.send(&paste).is_err());
         drop(program_ends);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    const LIMIT: Duration = Duration::from_secs(20);
+    const CURSOR: &str = "\u{1b}[1;1R";
+
+    struct Run {
+        session: Arc<Mutex<Option<Session>>>,
+        text: Arc<Mutex<String>>,
+        code: mpsc::Receiver<Option<u32>>,
+    }
+
+    fn start(line: &str) -> Run {
+        let size = PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 };
+        let pair = native_pty_system().openpty(size).unwrap();
+        let reader = pair.master.try_clone_reader().unwrap();
+        let input = Input::start(pair.master.take_writer().unwrap()).unwrap();
+        input.send(CURSOR).unwrap();
+        let mut command = CommandBuilder::new("cmd.exe");
+        command.args(["/d", "/c", line]);
+        let child = pair.slave.spawn_command(command).unwrap();
+        drop(pair.slave);
+        let output = Arc::new(Output::default());
+        let session = Arc::new(Mutex::new(Some(Session {
+            window: "main".to_owned(),
+            master: Some(pair.master),
+            input,
+            output: Arc::clone(&output),
+            killer: child.clone_killer(),
+        })));
+        let text = Arc::new(Mutex::new(String::new()));
+        let (done, code) = mpsc::channel();
+        let (ended, shown) = (Arc::clone(&session), Arc::clone(&text));
+        std::thread::spawn(move || {
+            let close = move || {
+                let master = ended.lock().unwrap().as_mut().and_then(|session| session.master.take());
+                drop(master);
+            };
+            let code = follow(reader, child, &output, close, |data| {
+                shown.lock().unwrap().push_str(data);
+                output.shown(data.encode_utf16().count());
+                true
+            });
+            let _ = done.send(code);
+        });
+        Run { session, text, code }
+    }
+
+    #[test]
+    fn a_shell_that_exits_ends_its_terminal() {
+        let run = start("echo hello & exit 7");
+        assert_eq!(run.code.recv_timeout(LIMIT), Ok(Some(7)));
+        assert!(run.text.lock().unwrap().contains("hello"));
+    }
+
+    #[test]
+    fn a_terminal_that_still_writes_closes_at_once() {
+        let run = start("for /l %i in (1,0,2) do @echo hello");
+        let started = std::time::Instant::now();
+        while !run.text.lock().unwrap().contains("hello") {
+            assert!(started.elapsed() < LIMIT, "no output");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let session = run.session.lock().unwrap().take().unwrap();
+        let closing = std::time::Instant::now();
+        session.end();
+        assert!(closing.elapsed() < Duration::from_secs(1), "the close waited for the output");
+        assert!(run.code.recv_timeout(LIMIT).is_ok());
     }
 }

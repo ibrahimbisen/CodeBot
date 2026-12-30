@@ -251,7 +251,7 @@ fn rename_copied_folder(from: &Path, to: &Path) -> AgentResult<()> {
     let mut waits = HELD_COPIED_FOLDER_WAITS_MS.iter();
     loop {
         let Err(error) = std::fs::rename(from, to) else { return Ok(()) };
-        let held = cfg!(windows) && matches!(error.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy);
+        let held = codebot_bridge::files::held_by_another_program(&error);
         match waits.next() {
             Some(wait) if held => std::thread::sleep(std::time::Duration::from_millis(*wait)),
             _ => return Err(crate::files::io_failure(crate::files::node_error(error, "rename", Some(from), Some(to)))),

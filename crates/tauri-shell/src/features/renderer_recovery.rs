@@ -24,7 +24,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 
 use crate::shell;
 
-use super::text;
+use super::{text, window_rebuild};
 
 /// `RENDERER_RELOAD_MAX`.
 pub const RELOAD_MAX: usize = 3;
@@ -40,6 +40,7 @@ pub const RELOAD_DELAYS: [Duration; RELOAD_MAX] = [Duration::ZERO, Duration::fro
 pub const SCREEN_RETRY: Duration = Duration::from_secs(300);
 /// The page that a window shows after its page stopped again and again (`web/stopped.html`).
 pub const STOPPED_PAGE: &str = "/stopped.html";
+pub const START_RETRY: Duration = Duration::from_secs(60);
 /// How often the wait looks at the page's state.
 const EXIT_POLL: Duration = Duration::from_millis(25);
 
@@ -212,6 +213,14 @@ pub fn recovers(label: &str) -> bool {
     label == shell::MAIN_LABEL || label.starts_with(shell::CHAT_PREFIX) || label.starts_with(shell::REMOTE_WINDOW_PREFIX)
 }
 
+pub fn page_stopped(app: &AppHandle, label: &str) -> bool {
+    with_page(app, label, |state| state.crashed).unwrap_or(false)
+}
+
+pub fn known_url(app: &AppHandle, label: &str) -> Option<url::Url> {
+    with_page(app, label, |state| state.url.clone()).flatten()
+}
+
 pub fn page_stopped_or_loading(app: &AppHandle, label: &str) -> bool {
     with_page(app, label, |state| state.busy()).unwrap_or(true)
 }
@@ -268,10 +277,10 @@ pub fn main_page_navigated_at(app: &AppHandle) -> Option<Instant> {
 pub fn reload_main_in_new_process(app: &AppHandle) -> impl Future<Output = Result<(), String>> + Send + 'static {
     let app = app.clone();
     async move {
-        let Some(window) = app.get_webview_window(shell::MAIN_LABEL) else {
+        if app.get_webview(shell::MAIN_LABEL).is_none() {
             return Err("The main window is gone.".to_owned());
-        };
-        let own = own_content_process(&app, &window).await;
+        }
+        let own = own_content_process(&app, shell::MAIN_LABEL).await;
         let Some(pid) = own else {
             tracing::info!("The main window shares its renderer process, so it loads again in the same process.");
             return load_restarted(&app);
@@ -289,7 +298,7 @@ pub fn reload_main_in_new_process(app: &AppHandle) -> impl Future<Output = Resul
         }
         with_state(&app, |state| state.expected_exit = false);
         ended?;
-        if app.get_webview_window(shell::MAIN_LABEL).is_none() {
+        if app.get_webview(shell::MAIN_LABEL).is_none() {
             return Ok(());
         }
         load_restarted(&app)
@@ -310,8 +319,10 @@ fn report_content_process(app: &AppHandle, label: &str, url: &url::Url) {
 pub fn end_stuck_page(app: &AppHandle, label: &str) {
     let (app, label) = (app.clone(), label.to_owned());
     tauri::async_runtime::spawn(async move {
-        let Some(window) = app.get_webview_window(&label) else { return };
-        match own_content_process(&app, &window).await.map(end_process) {
+        if app.get_webview(&label).is_none() {
+            return;
+        }
+        match own_content_process(&app, &label).await.map(end_process) {
             Some(Ok(())) => {}
             Some(Err(error)) => tracing::warn!(window = %label, %error, "The page was not ended"),
             None => reload(&app, &label),
@@ -319,13 +330,13 @@ pub fn end_stuck_page(app: &AppHandle, label: &str) {
     });
 }
 
-pub async fn page_process(app: &AppHandle, window: &WebviewWindow) -> Option<i32> {
-    own_content_process(app, window).await
+pub async fn page_process(app: &AppHandle, label: &str) -> Option<i32> {
+    own_content_process(app, label).await
 }
 
 /// The content process of a page when no other web view uses it.
-async fn own_content_process(app: &AppHandle, window: &WebviewWindow) -> Option<i32> {
-    let main = app.get_webview(window.label())?;
+async fn own_content_process(app: &AppHandle, label: &str) -> Option<i32> {
+    let main = app.get_webview(label)?;
     let pid = content_process_id(&main).await?;
     for other in app.webviews().into_values() {
         if other.label() != main.label() && content_process_id(&other).await == Some(pid) {
@@ -378,7 +389,7 @@ fn end_process(_pid: i32) -> Result<(), String> {
 fn load_restarted(app: &AppHandle) -> Result<(), String> {
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let Some(window) = handle.get_webview_window(shell::MAIN_LABEL) else { return };
+        let Some(window) = handle.get_webview(shell::MAIN_LABEL) else { return };
         let loaded = window.url().map(|url| restarted_url(url, &shell::render_mode())).and_then(|url| window.navigate(url));
         if let Err(error) = loaded.or_else(|_| window.reload()) {
             tracing::error!(%error, "Could not load the main window again");
@@ -439,9 +450,12 @@ pub fn gone(app: &AppHandle, label: &str, reason: Reason) {
         Some(Step::Screen) => show_stopped(app, label),
         Some(Step::Ask) if label == shell::MAIN_LABEL => ask(app),
         Some(Step::Ask) => {
-            if let Some(window) = app.get_webview_window(label) {
+            if let Some(window) = app.get_window(label) {
                 let _ = window.destroy();
             }
+        }
+        Some(Step::Ignore) if cfg!(windows) && reason == Reason::LaunchFailed && !quitting => {
+            window_rebuild::start_later(app, label, START_RETRY);
         }
         Some(Step::Ignore) | None => {}
     }
@@ -460,7 +474,7 @@ fn reload_after(app: &AppHandle, label: &str, delay: Duration) {
 fn reload(app: &AppHandle, label: &str) {
     let (handle, label) = (app.clone(), label.to_owned());
     let _ = app.run_on_main_thread(move || {
-        let Some(window) = handle.get_webview_window(&label) else { return };
+        let Some(window) = handle.get_webview(&label) else { return };
         let known = with_page(&handle, &label, |state| state.url.clone()).flatten().map_or_else(|| window.url(), Ok);
         let main = label == shell::MAIN_LABEL;
         let loaded =
@@ -476,7 +490,7 @@ fn show_stopped(app: &AppHandle, label: &str) {
     let _ = app.run_on_main_thread({
         let label = label.clone();
         move || {
-            let Some(window) = handle.get_webview_window(&label) else { return };
+            let Some(window) = handle.get_webview(&label) else { return };
             let known = with_page(&handle, &label, |state| state.url.clone()).flatten().map_or_else(|| window.url(), Ok);
             let shown = known.and_then(|url| window.navigate(stopped_url(url)));
             if let Err(error) = shown {
@@ -509,7 +523,7 @@ pub fn restarted_url(mut url: url::Url, mode: &str) -> url::Url {
 
 /// `askAfterRendererStopped`: a warning with Reload (default, and the answer of Escape) and Quit.
 fn ask(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(shell::MAIN_LABEL) else { return };
+    let Some(window) = app.get_window(shell::MAIN_LABEL) else { return };
     let visible = window.is_visible().unwrap_or(false);
     if with_state(app, |state| state.may_ask(visible)) != Some(true) {
         return;
@@ -519,7 +533,7 @@ fn ask(app: &AppHandle) {
     super::lifecycle::ask(
         app,
         tauri_plugin_dialog::MessageDialogKind::Warning,
-        Some(&window),
+        app.get_webview_window(shell::MAIN_LABEL).as_ref(),
         text::RENDERER_STOPPED_TITLE,
         text::RENDERER_STOPPED_BODY,
         &buttons,
@@ -527,7 +541,7 @@ fn ask(app: &AppHandle) {
         move |response| {
             let quit = response == 1;
             with_state(&handle, |state| state.answered(!quit));
-            if handle.get_webview_window(shell::MAIN_LABEL).is_none() || super::lifecycle::quitting(&handle) {
+            if handle.get_webview(shell::MAIN_LABEL).is_none() || super::lifecycle::quitting(&handle) {
                 return;
             }
             if quit {
@@ -548,7 +562,8 @@ fn watch(_window: &WebviewWindow) {}
 #[allow(unsafe_code)]
 fn watch(window: &WebviewWindow) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_REASON, ICoreWebView2ProcessFailedEventArgs2,
     };
     use windows_core::Interface;
@@ -559,6 +574,10 @@ fn watch(window: &WebviewWindow) {
             let Some(args) = args else { return Ok(()) };
             let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
             args.ProcessFailedKind(&mut kind)?;
+            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                window_rebuild::start(&app, window_rebuild::Why::BrowserEnded);
+                return Ok(());
+            }
             if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
                 return Ok(());
             }

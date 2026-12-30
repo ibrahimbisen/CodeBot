@@ -162,6 +162,7 @@ pub(crate) fn builder<'a>(app: &'a AppHandle, label: &str, query: &str) -> Webvi
     // throttling, and puts the window in the window list after `build`, invisible.
     let unseen = test_mode() || crate::features::background::hidden();
     let builder = if unseen { builder.visible(false).focused(false) } else { builder };
+    let builder = if crate::features::window_rebuild::runs() { builder.focused(false) } else { builder };
     let builder =
         if crate::test_render::stays_hidden(label) { builder } else { crate::test_render::builder_options(builder) };
     // Test mode: the web data store of the data folder (`web_data`).

@@ -28,6 +28,7 @@ import type { AgentProfile } from "@codebot/ui/data";
 import { useText } from "@codebot/ui/text";
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createMemo, createSignal, createStore, For, Show } from "solid-js";
+import { HAS_FINDER } from "../../file-manager";
 import { fileBadge } from "../conversation/AttachmentCards";
 import { attachmentReferenceTone } from "../conversation/AttachmentReference";
 import {
@@ -546,7 +547,7 @@ export function FileRowMenu(props: {
             </DropdownMenu.Item>
             <DropdownMenu.Item onSelect={() => props.onAction("reveal")}>
               <FolderOpen aria-hidden="true" />
-              {t("files.action.reveal")}
+              {t(HAS_FINDER ? "files.action.reveal" : "files.action.revealInFolder")}
             </DropdownMenu.Item>
           </Show>
           <Show when={status() === "available" || status() === "remote"}>

@@ -286,6 +286,20 @@ fn exists(path: &Path) -> AgentError {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_that_another_program_uses_is_busy() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("agent");
+        mkdir(&path).unwrap();
+        std::fs::write(path.join("f"), "x").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(path.join("f")).unwrap();
+        assert_eq!(code(&rm_all(&path).unwrap_err()), Some("EBUSY"));
+        drop(held);
+        rm_all(&path).unwrap();
+    }
+
     #[test]
     fn removal_and_texts() {
         let folder = tempfile::tempdir().unwrap();

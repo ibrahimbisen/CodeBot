@@ -191,7 +191,13 @@ pub(crate) fn agent_environment(context: &Context, git: AgentGitConfig) -> Vec<(
     let certificates = context.shared(|context| AgentCertificates::read(&context.user_data));
     let mut environment = crate::channels::vault::connectors(context).agent_environment(None, form);
     environment.extend(certificates.environment());
+    environment.extend(python_text(cfg!(windows), |name| std::env::var_os(name).is_some()));
     environment
+}
+
+fn python_text(windows: bool, chosen: impl Fn(&str) -> bool) -> Option<(String, String)> {
+    let free = !["PYTHONUTF8", "PYTHONIOENCODING"].into_iter().any(chosen);
+    (windows && free).then(|| ("PYTHONUTF8".to_owned(), "1".to_owned()))
 }
 
 /// The app's side of the provider runtime (`ProviderContext`): what Electron's agent service gets from
@@ -564,10 +570,19 @@ mod tests {
         let mut expected =
             crate::channels::vault::connectors(&context).agent_environment(None, GitConfigForm::Parameters);
         expected.extend(AgentCertificates::read(folder.path()).environment());
+        expected.extend(python_text(cfg!(windows), |name| std::env::var_os(name).is_some()));
         assert_eq!(environment, expected);
         assert!(environment.iter().all(|(name, _)| !name.starts_with("GIT_CONFIG")), "{environment:?}");
         assert_eq!(reply_rule(&host, "agent-1"), "Reply in French.");
         tokio::time::timeout(std::time::Duration::from_secs(10), services.background.shutdown()).await.unwrap();
+    }
+
+    #[test]
+    fn python_of_an_agent_on_windows_writes_utf8_unless_the_user_chose_an_encoding() {
+        assert_eq!(python_text(true, |_| false), Some(("PYTHONUTF8".to_owned(), "1".to_owned())));
+        assert_eq!(python_text(true, |name| name == "PYTHONUTF8"), None);
+        assert_eq!(python_text(true, |name| name == "PYTHONIOENCODING"), None);
+        assert_eq!(python_text(false, |_| false), None);
     }
 
     /// The agent store's `agentDefaults()` reads the app's agent defaults preference once connected (TS

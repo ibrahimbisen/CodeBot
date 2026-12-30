@@ -9,6 +9,9 @@ use crate::host::AgentHost;
 use async_trait::async_trait;
 use codebot_app_services::{AgentService, ServiceError};
 use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 impl From<AgentError> for ServiceError {
     /// The text and the reference of the Electron error. The tagged name is not part of a service error: the dependent
@@ -16,6 +19,20 @@ impl From<AgentError> for ServiceError {
     fn from(error: AgentError) -> Self {
         Self { message: error.message, reference: error.reference }
     }
+}
+
+const BACKGROUND_WORK_LOG_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+fn note_background_work(agents: &HashSet<String>) {
+    static LOGGED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut logged_at = LOGGED_AT.lock().unwrap_or_else(PoisonError::into_inner);
+    if logged_at.is_some_and(|at| at.elapsed() < BACKGROUND_WORK_LOG_INTERVAL) {
+        return;
+    }
+    *logged_at = Some(Instant::now());
+    let mut agents: Vec<&str> = agents.iter().map(String::as_str).collect();
+    agents.sort_unstable();
+    tracing::info!(agents = %agents.join(","), "Background work of these agents makes a restart wait.");
 }
 
 #[async_trait]
@@ -1075,6 +1092,7 @@ impl AgentService for AgentHost {
             // uses the name `drain-task` of `HOST_UPDATE_WAIT_REASONS`, whose text is "background agent work": a new
             // name would reach older clients as "other work".
             if host.turns().has_background_work() {
+                note_background_work(&host.turns().background_agent_ids());
                 reasons.push("drain-task".to_string());
             }
             if crate::channels::has_active_work(&host).unwrap_or(false) {

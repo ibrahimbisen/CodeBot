@@ -1213,7 +1213,7 @@ impl ProviderRuntime {
         let (cli, env) = (self.account_cli(&account, cli), self.account_environment(&account)?);
         let spawned = if acp {
             // `startAcpAuthentication(...)` with the account's folder; an account that signs in again signs out first.
-            let page = (provider == "antigravity").then_some(open);
+            let page = (provider == "antigravity" && si::google_sign_in_by_codebot(cfg!(windows), on_host)).then_some(open);
             si::start_acp_authentication(&self.io, provider, &cli, !added, page, false, &env).await
         } else {
             let capture = on_host || provider == "claude";

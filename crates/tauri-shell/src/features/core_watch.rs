@@ -110,8 +110,7 @@ fn watch(
                     let memory = (notices && check % CHECKS_PER_MEMORY_READ == 0)
                         .then(|| runtime.block_on(codebot_os::machine::read_memory()))
                         .flatten();
-                    let free = memory
-                        .and_then(|memory| low_memory::free_percent(memory.available_bytes, memory.total_bytes));
+                    let free = memory.as_ref().and_then(codebot_os::machine::free_memory_percent);
                     let biggest = free.zip(memory).and_then(|(free, memory)| {
                         let swaps = health::swaps_heavily(memory.total_bytes);
                         if !swaps && !low_memory::is_short(free, false, 0, memory.total_bytes) {

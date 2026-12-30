@@ -70,12 +70,34 @@ unsafe extern "system" {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> i32;
     fn GetDiskFreeSpaceExW(
         directory: *const u16,
         free_bytes_available_to_caller: *mut u64,
         total_number_of_bytes: *mut u64,
         total_number_of_free_bytes: *mut u64,
     ) -> i32;
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct MemoryStatus {
+    length: u32,
+    load: u32,
+    total_physical: u64,
+    available_physical: u64,
+    total_commit: u64,
+    available_commit: u64,
+    total_virtual: u64,
+    available_virtual: u64,
+    available_extended_virtual: u64,
+}
+
+pub fn free_commit_percent() -> Option<u64> {
+    let mut status = MemoryStatus { length: std::mem::size_of::<MemoryStatus>() as u32, ..MemoryStatus::default() };
+    // SAFETY: `status` is a MEMORYSTATUSEX with its length set, as the call needs.
+    let read = unsafe { GlobalMemoryStatusEx(&mut status) } != 0 && status.total_commit > 0;
+    read.then(|| status.available_commit.saturating_mul(100) / status.total_commit)
 }
 
 /// The numbers of `GetDiskFreeSpaceExW` for the volume that holds a folder.

@@ -15,7 +15,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
-use codebot_team::client::ice_diagnostics::{ice_server_error_detail, known_ice_candidate_route};
+use codebot_team::client::ice_diagnostics::{ice_server_error_detail, is_other_adapter_error, known_ice_candidate_route};
 
 use crate::drops::{self, Drops};
 use crate::error::{RtcError, RtcResult};
@@ -727,16 +727,18 @@ impl Bridge {
             },
             Some("ice-candidate-error") => {
                 if let Some(error_code) = message.error_code {
-                    tracing::warn!(
-                        target: LOG,
-                        "WebRTC {} connection cannot use {}",
-                        message.side.map_or("unknown", |side| side.as_str()),
-                        ice_server_error_detail(
-                            message.url.as_deref().unwrap_or_default(),
-                            error_code as f64,
-                            message.error_text.as_deref().unwrap_or_default()
-                        )
+                    let side = message.side.map_or("unknown", |side| side.as_str());
+                    let error = message.error_text.as_deref().unwrap_or_default();
+                    let detail = ice_server_error_detail(
+                        message.url.as_deref().unwrap_or_default(),
+                        error_code as f64,
+                        error,
                     );
+                    if is_other_adapter_error(error) {
+                        tracing::debug!(target: LOG, "WebRTC {side} connection does not use {detail}");
+                    } else {
+                        tracing::warn!(target: LOG, "WebRTC {side} connection cannot use {detail}");
+                    }
                 }
                 return;
             }
