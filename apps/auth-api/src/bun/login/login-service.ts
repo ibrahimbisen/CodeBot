@@ -14,6 +14,7 @@ import type { AuthUser, MobileAuthDeviceIdentity } from "../../server/types";
 import type { AccountConfig } from "../config";
 import type { Logger } from "../logging";
 import type { IdentityStore } from "./identity-store";
+import { KnownAddresses } from "./known-addresses";
 import { type IdentityProvider, type ProviderFailure, ProviderLoginRefused, ProviderUnavailable } from "./provider";
 import { enforceRateLimit, RateLimited } from "./rate-limit";
 
@@ -32,6 +33,10 @@ const STATE_PATTERN = /^[A-Za-z0-9._~-]{16,128}$/u;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/u;
 const LOOPBACK_REDIRECT_PATTERN = /^http:\/\/127\.0\.0\.1:([0-9]{1,5})(\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*)?$/u;
 const DEVICE_NAME_LIMIT = 80;
+// Sign-in attempts for one email address in each window: from one network address, and from all addresses together
+// that did not sign in to the account before.
+const SIGN_IN_ATTEMPTS_PER_ADDRESS = 10;
+const SIGN_IN_ATTEMPTS_FROM_NEW_ADDRESSES = 50;
 
 export class LoginError extends Schema.TaggedError<LoginError>()("LoginError", {
   status: Schema.Number,
@@ -141,6 +146,7 @@ export class LoginService {
   readonly #database: D1Database;
   readonly #provider: IdentityProvider | null;
   readonly #identities: IdentityStore;
+  readonly #knownAddresses: KnownAddresses;
   readonly #publicUrl: string;
   readonly #providerName: string | null;
   readonly #signUp: boolean;
@@ -162,6 +168,7 @@ export class LoginService {
     this.#database = input.database;
     this.#provider = input.provider;
     this.#identities = input.identities;
+    this.#knownAddresses = new KnownAddresses(input.database, input.config.secretKey);
     this.#publicUrl = input.config.publicUrl;
     this.#providerName = input.config.login.providerName;
     this.#signUp = input.config.login.signUp;
@@ -620,6 +627,15 @@ export class LoginService {
     if (this.#provider) {
       return yield* new LoginError(404, "password_login_unavailable", "This server signs in through its provider.");
     }
+    // Before the account: a refused device must not leave a new account behind.
+    const givenDevice = input.device;
+    // A device (the phone app, the browser extension) gets a mobile session, the same kind as `/v1/auth/oidc/exchange`.
+    const device = givenDevice
+      ? yield* Effect.try({
+          try: () => normalizeMobileDevice(givenDevice),
+          catch: () => new LoginError(400, "invalid_mobile_device", "The mobile device is not valid."),
+        })
+      : null;
     const shownEmail = input.email.trim().slice(0, 254);
     const shownName = input.name.trim().slice(0, 80);
     const userId = yield* this.#ownAccountUser(
@@ -634,14 +650,6 @@ export class LoginService {
         "The sign-in was refused.",
       );
     }
-    const givenDevice = input.device;
-    // A device (the phone app, the browser extension) gets a mobile session, the same kind as `/v1/auth/oidc/exchange`.
-    const device = givenDevice
-      ? yield* Effect.try({
-          try: () => normalizeMobileDevice(givenDevice),
-          catch: () => new LoginError(400, "invalid_mobile_device", "The mobile device is not valid."),
-        })
-      : null;
     const now = this.#now();
     const session = { id: crypto.randomUUID(), token: randomToken() };
     const tokenHash = yield* hash(session.token);
@@ -690,16 +698,29 @@ export class LoginService {
     input: { email: string; password: string; sourceIp: string },
     problem: (value: OwnLoginProblem) => OwnSubmitResult,
   ): Effect.fn.Return<string | OwnSubmitResult, LoginFailure> {
-    const limited = yield* Effect.result(this.#limit(`login:own:email:${input.email}`, 10));
+    const { email, sourceIp } = input;
+    const limited = yield* Effect.result(
+      this.#limit(`login:own:email-ip:${email}\n${sourceIp}`, SIGN_IN_ATTEMPTS_PER_ADDRESS),
+    );
     if (Result.isFailure(limited)) return problem("rate_limited");
     const account = yield* this.#identities
-      .findOwnAccount(input.email)
+      .findOwnAccount(email)
       .pipe(Effect.mapError(() => new LoginOperationError({})));
+    const known = account
+      ? yield* this.#knownAddresses
+          .has(account.userId, sourceIp, this.#now())
+          .pipe(Effect.mapError(() => new LoginOperationError({})))
+      : false;
+    if (!known) {
+      const total = yield* Effect.result(this.#limit(`login:own:email:${email}`, SIGN_IN_ATTEMPTS_FROM_NEW_ADDRESSES));
+      if (Result.isFailure(total)) return problem("rate_limited");
+    }
     const password = input.password.slice(0, PASSWORD_MAX_LENGTH + 1);
     const stored = account?.passwordHash ?? (yield* this.#missingHash());
     const matches = yield* storeCall(() => Bun.password.verify(password, stored));
     if (!account || !matches) return problem("wrong_password");
     if (account.status !== "active") return { kind: "failed", code: "account_disabled" };
+    yield* this.#rememberAddress(account.userId, sourceIp);
     return account.userId;
   });
 
@@ -726,7 +747,18 @@ export class LoginService {
       .pipe(Effect.mapError(() => new LoginOperationError({})));
     if (userId === null) return problem("email_taken");
     this.#logger.info("An account was created.", { userId });
+    yield* this.#rememberAddress(userId, input.sourceIp);
     return userId;
+  });
+
+  readonly #rememberAddress = Effect.fn("LoginService.rememberAddress")(function* (
+    this: LoginService,
+    userId: string,
+    sourceIp: string,
+  ) {
+    yield* this.#knownAddresses
+      .add(userId, sourceIp, this.#now())
+      .pipe(Effect.mapError(() => new LoginOperationError({})));
   });
 
   #missingHash(): Effect.Effect<string, LoginOperationError> {
@@ -744,6 +776,7 @@ export class LoginService {
           .prepare("DELETE FROM account_login_codes WHERE expires_at <= ? OR redeemed_at IS NOT NULL")
           .bind(now),
         this.#database.prepare("DELETE FROM account_device_logins WHERE expires_at <= ?").bind(now),
+        this.#knownAddresses.pruneStatement(now),
       ]),
     );
   });
