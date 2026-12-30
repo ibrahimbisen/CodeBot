@@ -124,7 +124,15 @@ pub fn software_rendering(os: &str, variable: impl Fn(&str) -> Option<String>) -
     os == "linux" && (set("WEBKIT_DISABLE_COMPOSITING_MODE") || set("LIBGL_ALWAYS_SOFTWARE"))
 }
 
-pub const DRAWS_ON_CPU_SCRIPT: &str = "window.__CODEBOT_DRAWS_ON_CPU__ = true;";
+pub fn tell_page_about_cpu_drawing(
+    builder: tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
+) -> tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle> {
+    if cfg!(target_os = "linux") && draws_on_cpu() {
+        builder.initialization_script("window.__CODEBOT_DRAWS_ON_CPU__ = true;")
+    } else {
+        builder
+    }
+}
 
 pub fn draws_on_cpu() -> bool {
     static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

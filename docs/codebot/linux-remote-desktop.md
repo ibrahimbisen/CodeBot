@@ -30,8 +30,9 @@ After an update or a restart in the app, systemd starts the service again: the a
 unit has `Restart=on-failure`. The app starts no new process itself there, because systemd ends all processes of the
 unit when the app ends. If the switch was turned off while the service ran, systemd does not start it again.
 
-The virtual desktop has no graphics card. The app keeps the blur and the ambient motion off there, and stops the
-spinners after 30 seconds without input.
+The virtual desktop has no graphics card. The app keeps the blur and the ambient motion off there, also in the dock
+and the Dynamic Island, and stops the spinners and the seconds counter after 30 seconds without input. This is also so
+in every other session on Linux where the app cannot use a graphics card.
 
 ## Threats
 
