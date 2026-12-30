@@ -1,8 +1,10 @@
 use crate::js;
+use crate::live::unsaved::UNSAVED_FOLDER;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -36,6 +38,7 @@ struct State {
 pub struct LocalKeys {
     path: PathBuf,
     state: Mutex<State>,
+    unread: AtomicBool,
     writing: tokio::sync::Mutex<()>,
 }
 
@@ -76,17 +79,25 @@ fn number(value: f64) -> Value {
 
 impl LocalKeys {
     pub fn new(path: PathBuf) -> Arc<Self> {
-        Arc::new(Self { path, state: Mutex::new(State::default()), writing: tokio::sync::Mutex::new(()) })
+        Arc::new(Self { path, state: Mutex::new(State::default()), unread: AtomicBool::new(false), writing: tokio::sync::Mutex::new(()) })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub(crate) fn unsaved_place(&self, account: &Account, path: &str) -> (PathBuf, String) {
+        (self.path.with_file_name(UNSAVED_FOLDER), page_key(account, path))
+    }
+
     pub async fn load(&self) {
+        self.unread.store(true, Ordering::SeqCst);
         let source = match tokio::fs::read(&self.path).await {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.unread.store(false, Ordering::SeqCst);
+                return;
+            }
             Err(error) => {
                 tracing::warn!(cause = %error, "The live page file could not be read.");
                 return;
@@ -103,8 +114,27 @@ impl LocalKeys {
         let mut state = self.lock();
         for (key, saved_at, values) in pages {
             let bytes = storage_bytes(&values);
-            state.pages.insert(key, SavedPage { saved_at, values, bytes });
+            state.pages.entry(key).or_insert(SavedPage { saved_at, values, bytes });
         }
+        drop_oldest(&mut state.pages);
+        self.unread.store(false, Ordering::SeqCst);
+    }
+
+    async fn keep_what_did_not_read(&self) -> bool {
+        if !self.unread.load(Ordering::SeqCst) {
+            return true;
+        }
+        self.load().await;
+        if self.unread.load(Ordering::SeqCst) {
+            let mut kept = self.path.as_os_str().to_owned();
+            kept.push(format!(".corrupt-{}", js::now_ms() as u64));
+            if let Err(error) = tokio::fs::copy(&self.path, &kept).await {
+                tracing::warn!(cause = %error, "The live page file could not be kept.");
+                return false;
+            }
+            self.unread.store(false, Ordering::SeqCst);
+        }
+        true
     }
 
     pub fn read(&self, account: &Account, path: &str) -> Storage {
@@ -137,6 +167,14 @@ impl LocalKeys {
 
     pub async fn flush(&self) {
         let keys = self.writing.lock().await;
+        if !self.lock().dirty {
+            self.lock().scheduled = false;
+            return;
+        }
+        if !self.keep_what_did_not_read().await {
+            self.lock().scheduled = false;
+            return;
+        }
         let pages: Vec<Value> = {
             let mut state = self.lock();
             state.scheduled = false;
@@ -211,6 +249,46 @@ mod tests {
         again.load().await;
         assert_eq!(again.read(&account(), "/a.live"), values);
         assert!(again.read(&account(), "/b.live").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_file_that_did_not_read_is_kept_before_the_first_write() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("keys.json");
+        std::fs::write(&path, "{half").unwrap();
+        let keys = LocalKeys::new(path.clone());
+        keys.load().await;
+        let values: Storage = [("a".to_owned(), "1".to_owned())].into_iter().collect();
+        keys.save(&account(), "/a.live", values.clone());
+        keys.flush().await;
+        let kept: Vec<PathBuf> = std::fs::read_dir(folder.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.to_string_lossy().contains(".corrupt-"))
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), "{half");
+        let again = LocalKeys::new(path);
+        again.load().await;
+        assert_eq!(again.read(&account(), "/a.live"), values);
+    }
+
+    #[tokio::test]
+    async fn pages_that_can_be_read_later_are_not_lost() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("keys.json");
+        std::fs::create_dir(&path).unwrap();
+        let keys = LocalKeys::new(path.clone());
+        keys.load().await;
+        std::fs::remove_dir(&path).unwrap();
+        let old = page_key(&account(), "/old.live");
+        std::fs::write(&path, json!({ "version": 1, "pages": [{ "key": old, "savedAt": 1, "values": [["b", "2"]] }] }).to_string()).unwrap();
+        keys.save(&account(), "/a.live", [("a".to_owned(), "1".to_owned())].into_iter().collect());
+        keys.flush().await;
+        let again = LocalKeys::new(path);
+        again.load().await;
+        assert_eq!(again.read(&account(), "/old.live").get("b").map(String::as_str), Some("2"));
+        assert_eq!(again.read(&account(), "/a.live").get("a").map(String::as_str), Some("1"));
     }
 
     #[test]

@@ -2,8 +2,10 @@ use super::file::is_live_doc;
 use super::scope::{TaskScope, within};
 use super::text::decode_live_text;
 use super::types::{DocPage, LiveDav, Session, Status, StatusListener};
+use super::unsaved::{Rest, Unsaved};
 use crate::dav::{Failure, LiveFile, MAX_FILE_BYTES, Reason, phase_of_failure};
 use async_trait::async_trait;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -41,6 +43,7 @@ struct State {
     dirty: bool,
     missing: u64,
     last_saved: Option<String>,
+    latest: Option<String>,
     gone: bool,
     shown: Option<Status>,
 }
@@ -61,6 +64,8 @@ struct Inner {
     poll: Duration,
     scope: TaskScope,
     saving: watch::Sender<bool>,
+    restore: Vec<String>,
+    restored: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -73,6 +78,7 @@ pub struct DocSessionOptions {
     pub can_edit: bool,
     pub on_status: StatusListener,
     pub poll: Option<Duration>,
+    pub restore: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -98,6 +104,7 @@ impl DocSession {
             dirty: false,
             missing: 0,
             last_saved: None,
+            latest: None,
             gone: false,
             shown: None,
         };
@@ -111,17 +118,20 @@ impl DocSession {
             poll: options.poll.unwrap_or(Duration::from_millis(1000)),
             scope: TaskScope::new(),
             saving: watch::channel(false).0,
+            restore: options.restore,
+            restored: AtomicBool::new(false),
             state: Mutex::new(state),
         }))
     }
 
-    pub fn page_saved(&self) {
+    pub fn page_saved(&self, text: String) {
         {
             let mut state = self.0.lock();
             if state.gone || !state.can_edit {
                 return;
             }
             state.dirty = true;
+            state.latest = Some(text);
         }
         let inner = Arc::clone(&self.0);
         self.0.scope.spawn(async move { inner.save().await });
@@ -158,9 +168,11 @@ impl Session for DocSession {
             }
         }
         let last_saved = inner.serialize(PAGE_ANSWER).await.unwrap_or(None);
+        let restored = editable && inner.merge_restored().await;
         {
             let mut state = inner.lock();
             state.last_saved = last_saved;
+            state.dirty |= restored;
             if state.gone {
                 return;
             }
@@ -201,6 +213,31 @@ impl Session for DocSession {
         inner.when_idle().await;
     }
 
+    async fn rest(&self) -> Rest {
+        let inner = &self.0;
+        {
+            let state = inner.lock();
+            if !state.loaded || !state.writable() || state.gone {
+                return Rest::Unknown;
+            }
+        }
+        let text = inner.serialize(FLUSH_SERIALIZE).await.unwrap_or(None);
+        let state = inner.lock();
+        let changed = state.dirty || state.saving;
+        match text {
+            Some(text) if changed || state.last_saved.as_deref() != Some(text.as_str()) => Rest::Unsaved(Unsaved::Doc(text)),
+            Some(_) => Rest::Saved,
+            None => match state.latest.clone().filter(|_| changed) {
+                Some(text) => Rest::Unsaved(Unsaved::Doc(text)),
+                None => Rest::Unknown,
+            },
+        }
+    }
+
+    fn restored(&self) -> bool {
+        self.0.restored.load(Ordering::SeqCst)
+    }
+
     async fn dispose(&self) {
         self.0.lock().gone = true;
         self.0.scope.close().await;
@@ -235,6 +272,19 @@ impl Inner {
     fn failure_status(&self, state: &mut State, reason: Reason) {
         let unsaved = state.dirty && state.writable();
         self.status(state, phase_of_failure(reason, unsaved));
+    }
+
+    async fn merge_restored(&self) -> bool {
+        if self.restore.is_empty() {
+            return false;
+        }
+        for text in &self.restore {
+            if self.page.remote(text).await.is_err() {
+                return false;
+            }
+        }
+        self.restored.store(true, Ordering::SeqCst);
+        true
     }
 
     async fn serialize(&self, wait: Duration) -> Result<Option<String>, Failure> {

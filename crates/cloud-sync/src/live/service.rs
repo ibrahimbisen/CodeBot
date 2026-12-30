@@ -5,16 +5,18 @@ use super::host::{AppEvents, Bounds, CloseView, DocEvents, PageHost, WindowLoss}
 use super::scope::{TaskScope, within};
 use super::text::decode_live_text;
 use super::types::{LiveDav, Session, Status, StatusListener};
+use super::unsaved::{self, Rest, Unsaved};
 use crate::dav::{Failure, List, LiveFile, MAX_FILE_BYTES, Reason, phase_of_failure};
 use crate::live_keys::{Account, LocalKeys};
 use crate::service::{CloudSync, same};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 const CLOSE_FLUSH_LIMIT: Duration = Duration::from_secs(8);
-const SIGN_OUT_LIMIT: Duration = Duration::from_secs(10);
+const SIGN_OUT_LIMIT: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageState {
@@ -55,6 +57,25 @@ struct OpenPage {
     session: Arc<dyn Session>,
     reload: Option<AppSession>,
     close_view: CloseView,
+    account: Account,
+    found: Mutex<Vec<PathBuf>>,
+    kept: Mutex<Vec<PathBuf>>,
+}
+
+impl OpenPage {
+    fn forget_kept(&self) {
+        let mut old = std::mem::take(&mut *guard(&self.kept));
+        if self.session.restored() {
+            old.append(&mut guard(&self.found));
+        }
+        for path in old {
+            if let Err(error) = std::fs::remove_file(&path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(cause = %error, "The kept changes of a live page could not be removed.");
+            }
+        }
+    }
 }
 
 pub struct LivePagesOptions {
@@ -138,9 +159,9 @@ impl DocHooks {
 }
 
 impl DocEvents for DocHooks {
-    fn saved(&self, _text: String) {
+    fn saved(&self, text: String) {
         if let Some(session) = self.session.get() {
-            session.page_saved();
+            session.page_saved(text);
         }
     }
 
@@ -298,7 +319,13 @@ impl LivePagesService {
         }
         let account = Account { server_url: record.server_url.clone(), user_id: record.user_id.clone() };
         let id = self.ids.fetch_add(1, Ordering::SeqCst) + 1;
-        let open = if app { self.open_app(id, account, path, file) } else { self.open_doc(id, path, file, can_edit) };
+        let (folder, key) = self.keys.unsaved_place(&account, path);
+        let found = tokio::task::spawn_blocking(move || unsaved::read(&folder, &key)).await.unwrap_or_default();
+        let open = if app {
+            self.open_app(id, account, path, file, found)
+        } else {
+            self.open_doc(id, account, path, file, can_edit, found)
+        };
         let Some(open) = open else { return shown("failed") };
         *guard(&self.open) = Some(Arc::clone(&open));
         self.show(PageState { kind: Some(if app { "app" } else { "doc" }), ..loading.clone() });
@@ -316,9 +343,16 @@ impl LivePagesService {
         })
     }
 
-    fn open_app(&self, id: u64, account: Account, path: &str, file: LiveFile) -> Option<Arc<OpenPage>> {
+    fn open_app(&self, id: u64, account: Account, path: &str, file: LiveFile, found: Vec<(PathBuf, Unsaved)>) -> Option<Arc<OpenPage>> {
         let slot = Arc::new(OnceLock::new());
-        let opened = self.host.open_app(account, path, Arc::new(AppHooks(Arc::clone(&slot))))?;
+        let opened = self.host.open_app(account.clone(), path, Arc::new(AppHooks(Arc::clone(&slot))))?;
+        let (mut files, mut restore) = (Vec::new(), Vec::new());
+        for (file, unsaved) in found {
+            if let Unsaved::App { base, page } = unsaved {
+                files.push(file);
+                restore.push((base, page));
+            }
+        }
         let session = AppSession::new(AppSessionOptions {
             dav: Arc::clone(&self.dav),
             page: opened.page,
@@ -326,6 +360,7 @@ impl LivePagesService {
             file,
             on_status: self.status_listener(id),
             poll: self.poll,
+            restore,
         });
         let _ = slot.set(session.clone());
         Some(Arc::new(OpenPage {
@@ -334,13 +369,31 @@ impl LivePagesService {
             session: Arc::new(session.clone()),
             reload: Some(session),
             close_view: opened.close,
+            account,
+            found: Mutex::new(files),
+            kept: Mutex::default(),
         }))
     }
 
-    fn open_doc(&self, id: u64, path: &str, file: LiveFile, can_edit: bool) -> Option<Arc<OpenPage>> {
+    fn open_doc(
+        &self,
+        id: u64,
+        account: Account,
+        path: &str,
+        file: LiveFile,
+        can_edit: bool,
+        found: Vec<(PathBuf, Unsaved)>,
+    ) -> Option<Arc<OpenPage>> {
         let slot = Arc::new(OnceLock::new());
         let hooks = DocHooks { session: Arc::clone(&slot), service: self.me.clone(), id };
         let opened = self.host.open_doc(Arc::new(hooks))?;
+        let (mut files, mut restore) = (Vec::new(), Vec::new());
+        for (file, unsaved) in found {
+            if let Unsaved::Doc(text) = unsaved {
+                files.push(file);
+                restore.push(text);
+            }
+        }
         let session = DocSession::new(DocSessionOptions {
             dav: Arc::clone(&self.dav),
             page: opened.page,
@@ -350,6 +403,7 @@ impl LivePagesService {
             can_edit,
             on_status: self.status_listener(id),
             poll: self.poll,
+            restore,
         });
         let _ = slot.set(session.clone());
         Some(Arc::new(OpenPage {
@@ -358,16 +412,37 @@ impl LivePagesService {
             session: Arc::new(session),
             reload: None,
             close_view: opened.close,
+            account,
+            found: Mutex::new(files),
+            kept: Mutex::default(),
         }))
     }
 
     async fn close_now(&self) {
         let Some(open) = guard(&self.open).clone() else { return };
+        self.keep_unsaved(&open).await;
         self.flush().await;
+        self.keep_unsaved(&open).await;
         *guard(&self.open) = None;
         *guard(&self.state) = None;
         open.session.dispose().await;
         (open.close_view)();
+    }
+
+    async fn keep_unsaved(&self, open: &OpenPage) {
+        let unsaved = match open.session.rest().await {
+            Rest::Unsaved(unsaved) => unsaved,
+            Rest::Saved => return open.forget_kept(),
+            Rest::Unknown => return,
+        };
+        let (folder, key) = self.keys.unsaved_place(&open.account, &open.path);
+        match tokio::task::spawn_blocking(move || unsaved::write(&folder, &key, &unsaved)).await {
+            Ok(Ok(path)) => {
+                open.forget_kept();
+                guard(&open.kept).push(path);
+            }
+            _ => tracing::warn!("The unsaved changes of a live page could not be kept."),
+        }
     }
 
     async fn sign_out(&self) {
@@ -379,9 +454,9 @@ impl LivePagesService {
     }
 
     fn show_status(&self, id: u64, status: Status) {
-        let current = guard(&self.open).as_ref().is_some_and(|open| open.id == id);
-        if !current {
-            return;
+        let Some(open) = guard(&self.open).clone().filter(|open| open.id == id) else { return };
+        if status.phase == "saved" {
+            open.forget_kept();
         }
         let Some(state) = guard(&self.state).clone() else { return };
         self.show(PageState { phase: status.phase, can_edit: status.can_edit, ..state });
@@ -416,5 +491,266 @@ mod tests {
         assert_eq!(page_name("/a/"), "");
         assert_eq!(page_name("/a/é.live"), "é");
         assert_eq!(page_name(".live"), "");
+    }
+
+    mod unsaved_changes {
+        use super::super::*;
+        use crate::dav::Head;
+        use crate::effects::EffectSlot;
+        use crate::http::{Fetch, Request, Response};
+        use crate::live::file::{Contents, encode_live_app, parse_live_app};
+        use crate::live::host::{Handle, LossListener};
+        use crate::live::types::{AppPage, DocPage, TryLive};
+        use crate::live::unsaved::UNSAVED_FOLDER;
+        use crate::store::{Record, SharedCipher, Store};
+        use async_trait::async_trait;
+        use codebot_services::FakeCipher;
+        use std::collections::BTreeSet;
+
+        const MARK: &str = "<div id=\"cloudsync-live-state\" hidden></div>";
+        const PATH: &str = "/Live Pages/Plan.live";
+
+        struct NoFetch;
+
+        #[async_trait]
+        impl Fetch for NoFetch {
+            async fn fetch(&self, _request: Request) -> Result<Response, String> {
+                Err("offline".into())
+            }
+        }
+
+        #[derive(Default)]
+        struct Server {
+            text: Mutex<String>,
+            version: AtomicU64,
+            refuses: AtomicBool,
+        }
+
+        impl Server {
+            fn etag(&self) -> String {
+                format!("e{}", self.version.load(Ordering::SeqCst))
+            }
+
+            fn set(&self, text: &str) {
+                *guard(&self.text) = text.to_owned();
+                self.version.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        #[async_trait]
+        impl LiveDav for Server {
+            async fn search(&self) -> Result<List, Failure> {
+                Ok(List { pages: Vec::new(), complete: true })
+            }
+
+            async fn get(&self, _path: &str, _max_bytes: usize) -> Result<LiveFile, Failure> {
+                Ok(LiveFile { bytes: guard(&self.text).clone().into_bytes(), etag: self.etag() })
+            }
+
+            async fn head(&self, _path: &str) -> Result<Head, Failure> {
+                Ok(Head { etag: self.etag(), can_edit: true })
+            }
+
+            async fn put(&self, _path: &str, text: &str, if_match: Option<&str>) -> Result<String, Failure> {
+                if self.refuses.load(Ordering::SeqCst) {
+                    return Err(Failure { reason: Reason::Unreachable, message: "offline".into() });
+                }
+                if if_match != Some(self.etag().as_str()) {
+                    return Err(Failure { reason: Reason::Precondition, message: "changed".into() });
+                }
+                self.set(text);
+                Ok(self.etag())
+            }
+        }
+
+        #[derive(Default)]
+        struct Page {
+            lines: Mutex<BTreeSet<String>>,
+            storage: Mutex<Storage>,
+        }
+
+        fn lines(text: &str) -> BTreeSet<String> {
+            text.lines().filter(|line| *line != MARK).map(str::to_owned).collect()
+        }
+
+        impl Page {
+            fn text(&self) -> String {
+                let lines: Vec<String> = guard(&self.lines).iter().cloned().collect();
+                format!("{MARK}\n{}", lines.join("\n"))
+            }
+        }
+
+        #[async_trait]
+        impl DocPage for Page {
+            async fn load(&self, text: &str, _editable: bool, _title: &str) -> Result<(), Failure> {
+                *guard(&self.lines) = lines(text);
+                Ok(())
+            }
+
+            async fn remote(&self, text: &str) -> Result<(), Failure> {
+                guard(&self.lines).append(&mut lines(text));
+                Ok(())
+            }
+
+            async fn serialize(&self) -> Result<Option<String>, Failure> {
+                Ok(Some(self.text()))
+            }
+        }
+
+        #[async_trait]
+        impl AppPage for Page {
+            fn load(&self, _html: &str, storage: &Storage, _restore: Option<&str>) {
+                *guard(&self.storage) = storage.clone();
+            }
+
+            async fn dump(&self) -> Option<Storage> {
+                Some(guard(&self.storage).clone())
+            }
+
+            async fn editing(&self) -> bool {
+                false
+            }
+
+            async fn try_live(&self, _next: &Storage, _previous: &Storage) -> TryLive {
+                TryLive::Reload
+            }
+
+            async fn ui_state(&self) -> Option<String> {
+                None
+            }
+        }
+
+        #[derive(Default)]
+        struct Host(Mutex<Arc<Page>>);
+
+        impl Host {
+            fn page(&self) -> Arc<Page> {
+                guard(&self.0).clone()
+            }
+
+            fn fresh(&self) -> Arc<Page> {
+                let page = Arc::new(Page::default());
+                *guard(&self.0) = Arc::clone(&page);
+                page
+            }
+        }
+
+        impl PageHost for Host {
+            fn open_app(&self, _account: Account, _path: &str, _events: Arc<dyn AppEvents>) -> Option<Handle<dyn AppPage>> {
+                Some(Handle { page: self.fresh(), close: Arc::new(|| {}) })
+            }
+
+            fn open_doc(&self, _events: Arc<dyn DocEvents>) -> Option<Handle<dyn DocPage>> {
+                Some(Handle { page: self.fresh(), close: Arc::new(|| {}) })
+            }
+
+            fn place(&self, _bounds: Option<Bounds>) {}
+
+            fn dispose(&self) {}
+
+            fn on_window_unavailable(&self, _listener: LossListener) {}
+        }
+
+        struct Setup {
+            folder: tempfile::TempDir,
+            server: Arc<Server>,
+            host: Arc<Host>,
+            service: Arc<LivePagesService>,
+        }
+
+        impl Setup {
+            fn kept(&self) -> usize {
+                std::fs::read_dir(self.folder.path().join(UNSAVED_FOLDER)).map_or(0, |entries| entries.count())
+            }
+        }
+
+        async fn setup(text: &str) -> Setup {
+            let folder = tempfile::tempdir().unwrap();
+            let cipher: SharedCipher = Arc::new(FakeCipher { persist: true });
+            let store = Store::new(folder.path().join("sync.json"), cipher);
+            let record = Record {
+                server_url: "https://cloud.example".into(),
+                login_name: "me".into(),
+                user_id: "me".into(),
+                app_password: "app-password-123".into(),
+            };
+            store.write(record).await.unwrap();
+            let server = Arc::new(Server::default());
+            server.set(text);
+            let host = Arc::new(Host::default());
+            let service = LivePagesService::new(LivePagesOptions {
+                dav: Arc::clone(&server) as Arc<dyn LiveDav>,
+                host: Arc::clone(&host) as Arc<dyn PageHost>,
+                keys: LocalKeys::new(folder.path().join("keys.json")),
+                cloud_sync: CloudSync::new(store, Arc::new(NoFetch), EffectSlot::default()),
+                poll: Some(Duration::from_millis(10)),
+            });
+            Setup { folder, server, host, service }
+        }
+
+        async fn until(what: &str, done: impl Fn() -> bool) {
+            for _ in 0..500 {
+                if done() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("{what}");
+        }
+
+        async fn open(setup: &Setup) {
+            setup.service.open(PATH).await;
+            until("the page opens", || guard(&setup.service.state).as_ref().is_some_and(|state| state.phase == "live" || state.phase == "saved")).await;
+        }
+
+        #[tokio::test]
+        async fn a_document_that_did_not_save_gets_its_changes_back() {
+            let setup = setup(&format!("{MARK}\nfirst")).await;
+            open(&setup).await;
+            setup.server.refuses.store(true, Ordering::SeqCst);
+            guard(&setup.host.page().lines).insert("mine".into());
+            setup.service.close().await;
+            assert_eq!(setup.kept(), 1);
+            setup.server.set(&format!("{MARK}\nfirst\ntheirs"));
+            setup.server.refuses.store(false, Ordering::SeqCst);
+            setup.service.open(PATH).await;
+            until("both changes are on the server", || guard(&setup.server.text).ends_with("first\nmine\ntheirs")).await;
+            until("the kept copy is removed", || setup.kept() == 0).await;
+            setup.service.close().await;
+            assert_eq!(setup.kept(), 0);
+        }
+
+        #[tokio::test]
+        async fn a_page_app_that_did_not_save_gets_its_changes_back() {
+            let one = |name: &str| -> Storage { [(name.to_owned(), "1".to_owned())].into_iter().collect() };
+            let setup = setup(&encode_live_app("<p>app</p>", &one("first"))).await;
+            open(&setup).await;
+            setup.server.refuses.store(true, Ordering::SeqCst);
+            guard(&setup.host.page().storage).insert("mine".into(), "1".into());
+            setup.service.close().await;
+            assert_eq!(setup.kept(), 1);
+            let mut newer = one("first");
+            newer.insert("theirs".into(), "1".into());
+            setup.server.set(&encode_live_app("<p>app</p>", &newer));
+            setup.server.refuses.store(false, Ordering::SeqCst);
+            setup.service.open(PATH).await;
+            until("both changes are on the server", || {
+                let Contents::App { storage, .. } = parse_live_app(&guard(&setup.server.text)) else { return false };
+                ["first", "mine", "theirs"].iter().all(|name| storage.contains_key(*name))
+            })
+            .await;
+            setup.service.close().await;
+            assert_eq!(setup.kept(), 0);
+        }
+
+        #[tokio::test]
+        async fn a_saved_document_leaves_no_copy() {
+            let setup = setup(&format!("{MARK}\nfirst")).await;
+            open(&setup).await;
+            guard(&setup.host.page().lines).insert("mine".into());
+            setup.service.close().await;
+            assert!(guard(&setup.server.text).contains("mine"));
+            assert_eq!(setup.kept(), 0);
+        }
     }
 }

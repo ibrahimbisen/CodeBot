@@ -5,6 +5,7 @@ use super::file::{
 use super::scope::{TaskScope, within};
 use super::text::decode_live_text;
 use super::types::{AppPage, LiveDav, Session, Status, StatusListener, TryLive};
+use super::unsaved::{Rest, Unsaved};
 use crate::dav::{Failure, LiveFile, MAX_FILE_BYTES, Reason, phase_of_failure};
 use crate::js;
 use async_trait::async_trait;
@@ -106,6 +107,7 @@ struct Inner {
     poll: Duration,
     scope: TaskScope,
     busy: watch::Sender<bool>,
+    restored: bool,
     state: Mutex<State>,
 }
 
@@ -116,6 +118,7 @@ pub struct AppSessionOptions {
     pub file: LiveFile,
     pub on_status: StatusListener,
     pub poll: Option<Duration>,
+    pub restore: Vec<(Storage, Storage)>,
 }
 
 #[derive(Clone)]
@@ -140,11 +143,13 @@ impl AppSession {
             Contents::Unreadable { html } => (Storage::new(), true, html),
             Contents::Page => (Storage::new(), false, text),
         };
+        let merged = options.restore.iter().fold(server.clone(), |now, (base, page)| merge_live_storage(base, page, &now));
+        let restored = !options.restore.is_empty() && !unreadable && live_storage_size(&merged) <= LIVE_STORAGE_MAX_BYTES;
         let state = State {
             html,
             etag: options.file.etag,
             base: server.clone(),
-            page: server.clone(),
+            page: if restored { merged } else { server.clone() },
             server,
             unconfirmed: Vec::new(),
             can_edit: true,
@@ -173,6 +178,7 @@ impl AppSession {
             poll: options.poll.unwrap_or(Duration::from_millis(1000)),
             scope: TaskScope::new(),
             busy: watch::channel(false).0,
+            restored,
             state: Mutex::new(state),
         }))
     }
@@ -262,8 +268,8 @@ impl Session for AppSession {
     async fn start(&self) {
         let load = {
             let mut state = self.0.lock();
-            let server = state.server.clone();
-            Inner::load(&mut state, server, None, false)
+            let page = state.page.clone();
+            Inner::load(&mut state, page, None, self.0.restored)
         };
         self.0.show(load);
         {
@@ -297,6 +303,21 @@ impl Session for AppSession {
         }
         inner.sync(false).await;
         inner.when_idle().await;
+    }
+
+    async fn rest(&self) -> Rest {
+        let state = self.0.lock();
+        if state.gone || state.unreadable || state.page_stale || state.oversize || !state.can_edit {
+            return Rest::Unknown;
+        }
+        if !same_live_storage(&state.page, &state.server) {
+            return Rest::Unsaved(Unsaved::App { base: state.base.clone(), page: state.page.clone() });
+        }
+        if state.block_missing { Rest::Unknown } else { Rest::Saved }
+    }
+
+    fn restored(&self) -> bool {
+        self.0.restored
     }
 
     async fn dispose(&self) {
