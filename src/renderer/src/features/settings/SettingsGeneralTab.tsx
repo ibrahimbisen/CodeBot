@@ -33,6 +33,7 @@ import { setAllAccountsUsage, useAllAccountsUsage } from "../../all-accounts-usa
 import { useInstalledFonts } from "../../app-fonts";
 import { changeAgentRowSize, useAgentRowSize, useAppearanceChoice } from "../../appearance-choice";
 import { setChatBubbleStyle, useChatBubbleStyle } from "../../chat-bubble-style-preference";
+import { setComputerUsage, useComputerUsage } from "../../computer-usage-preference";
 import { useI18n } from "../../i18n-context";
 import { useInterfaceSizeChoice } from "../../interface-size";
 import { useLayout } from "../../layout";
@@ -62,6 +63,7 @@ export function SettingsGeneralTab(props: SettingsGeneralTabProps) {
   const i18n = useI18n();
   const layout = useLayout();
   const allAccountsUsage = useAllAccountsUsage();
+  const computerUsage = useComputerUsage();
   const backgroundRow = () =>
     props.platform === "darwin"
       ? ({ title: "settings.menuBar.title", description: "settings.menuBar.description" } as const)
@@ -249,6 +251,13 @@ export function SettingsGeneralTab(props: SettingsGeneralTabProps) {
               onChange={setAllAccountsUsage}
               label={i18n.t("settings.allAccountsUsage.title")}
               description={i18n.t("settings.allAccountsUsage.description")}
+            />
+            <SwitchField
+              data-settings-row="settings.computerUsage.title"
+              checked={computerUsage()}
+              onChange={setComputerUsage}
+              label={i18n.t("settings.computerUsage.title")}
+              description={i18n.t("settings.computerUsage.description")}
             />
           </ItemGroup>
         </SettingsSection>

@@ -11,6 +11,7 @@ import {
   serverSupportsCapability,
 } from "../servers/server-capabilities";
 import type { ComputerUpdate } from "./computer-update";
+import type { ComputerUsageState } from "./computer-usage-model";
 
 export const COMPUTER_STATS_REFRESH_MS = 5_000;
 
@@ -71,6 +72,7 @@ export interface ComputerRow {
   thisComputer: boolean;
   platform: ComputerPlatform | null;
   stats: ComputerStats | null;
+  usage?: ComputerUsageState | null;
   block: RemoteDesktopBlock | null;
   settings: ComputerSettings;
   /** The CodeBot version, the update and restart actions, and the update stage of the row. */
