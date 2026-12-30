@@ -560,6 +560,7 @@ impl ThreadLifecycle {
         let env = json!({
             "platform": context_of("platform"),
             "browserAllowed": context_of("browserAllowed"),
+            "routinesOff": context_of("routinesOff"),
             "project": context_of("project"),
             "folders": context_of("folders"),
             "excluded": context_of("excluded"),
