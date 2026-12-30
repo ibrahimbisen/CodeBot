@@ -1,5 +1,6 @@
 import type { ServerSummary } from "@codebot/contracts/ipc";
 import { createEffect, createMemo } from "solid-js";
+import { pollWhileVisible } from "../../poll-while-visible";
 import { useAuth } from "../account/account-context";
 import { type InvitablePerson, mergeInvitablePeople } from "../people/invitable-people";
 import { useKnownPeople } from "../people/use-known-people";
@@ -34,8 +35,7 @@ export function useServerAppInvites(input: {
     ({ open: wanted }) => {
       if (!wanted) return undefined;
       void store.load();
-      const timer = setInterval(() => void store.load(), REFRESH_MS);
-      return () => clearInterval(timer);
+      return pollWhileVisible(() => void store.load(), REFRESH_MS);
     },
   );
   const people = createMemo(() => {

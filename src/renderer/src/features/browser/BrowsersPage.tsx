@@ -4,6 +4,7 @@ import type { JSX } from "@solidjs/web";
 import { createSignal, onSettled } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { useNavigation } from "../../navigation";
+import { pollWhileVisible } from "../../poll-while-visible";
 import { useAdvancedFeatures } from "../advanced/advanced-features-context";
 import { useAgents } from "../agents/agents-context";
 import { useConversationController } from "../conversation/conversation-controller-context";
@@ -43,8 +44,7 @@ export function BrowsersPage(): JSX.Element {
 
   onSettled(() => {
     refresh();
-    const timer = window.setInterval(refresh, REFRESH_MS);
-    return () => window.clearInterval(timer);
+    return pollWhileVisible(refresh, REFRESH_MS);
   });
 
   async function close(tabIds: readonly string[]): Promise<void> {

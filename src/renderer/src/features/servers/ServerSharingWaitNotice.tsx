@@ -3,6 +3,7 @@ import type { AppTextKey } from "@codebot/i18n";
 import { Button, Hourglass } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createSignal, onSettled, Show, untrack } from "solid-js";
+import { pollWhileVisible } from "../../poll-while-visible";
 
 const POLL_MS = 20_000;
 
@@ -36,10 +37,7 @@ export function ServerSharingWaitNotice(props: { serverId: string | null; onOpen
     (serverId) => load(serverId),
   );
 
-  onSettled(() => {
-    const timer = window.setInterval(() => load(untrack(() => props.serverId)), POLL_MS);
-    return () => window.clearInterval(timer);
-  });
+  onSettled(() => pollWhileVisible(() => load(untrack(() => props.serverId)), POLL_MS));
 
   return (
     <Show when={status()?.borrowable === false ? status() : null}>
