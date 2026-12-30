@@ -127,7 +127,8 @@ admin, every 10 seconds while the page is open and the window is visible; a memb
 system of a joined server is the `platform` of its `GET /v1/remote-screen/capabilities` answer, which
 the client already reads to check remote desktop. The client keeps it as `hostPlatform` in
 `codebot-remote-servers-v1.json` and sends it as `ServerSummary.platform`, so an offline computer
-still shows its system. The page adds no Team API route. Its "Remote desktop" button opens the
+still shows its system. The division by agent comes from `machine-usage-v1`
+([Use of each computer by agent](computer-use-by-agent.md)); a member sees it too. Its "Remote desktop" button opens the
 existing remote desktop view. It is off, with the reason next to it, for this computer and the
 servers on it, while the Remote desktop switch is off, for an offline or signed-out server, a host
 or client that needs an update, and a host whose remote desktop is not ready. The client cannot read
@@ -1303,6 +1304,7 @@ host advertises a capability only when its `TeamApiAdmin` member exists.
 | `live-voice-v1` | Start and stop Codex live voice with an agent, with the host's Codex sign-in; the `live-voice` event goes to the member who started it. Protocol 9 only | none: each member who can chat with the agent |
 | `machine-resources-v1` | Read the disk, memory and CPU use of the host machine; read and set the alert levels and the owner or admin who gets the `machine-alert` event | `storage`, `hostAdmin` |
 | `machine-load-v1` | Read only the CPU, memory and GPU load of the host machine for the Auto computer choice. An owner or admin always; a member only while the Sharing rule of `host-borrow-v1` lets that member use the computer. Protocol 10 only | `storage.getMachineLoad` |
+| `machine-usage-v1` | Read the CPU and memory of the host machine, divided by agent. The host leaves out the names of agents that a member cannot see, and program names for all members. Protocol 10 only | none: each member, filtered by the host |
 | `prompt-cache-ttl-v1` | Read and set how long Claude keeps the prompt cache of the host's agents | `hostAdmin` |
 | `claude-compact-window-v1` | Read and set the size at which Claude Code compacts the chats of the host's agents. Protocol 9 only | `hostAdmin` |
 | `media-approval-credits-v1` | Read and set the CodeBot credits that one `generate_image` or `generate_video` call of the host's agents can spend before the user must approve it, and the default image and video model. Protocol 10 only | `hostAdmin` |

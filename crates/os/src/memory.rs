@@ -20,11 +20,11 @@ pub struct ProcessMemory {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Process {
-    pid: u32,
-    parent: u32,
-    started: u64,
-    name: String,
+pub(crate) struct Process {
+    pub(crate) pid: u32,
+    pub(crate) parent: u32,
+    pub(crate) started: u64,
+    pub(crate) name: String,
 }
 
 pub fn app_processes(root: u32, known: &HashSet<u32>) -> Vec<ProcessMemory> {
@@ -75,9 +75,13 @@ fn members(all: &[Process], root: u32, belongs: impl Fn(u32, u32) -> bool) -> Ve
     }
 }
 
+pub fn belongs_to(pid: u32, root: u32) -> bool {
+    system::belongs_to(pid, root)
+}
+
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
-mod system {
+pub(crate) mod system {
     use super::Process;
     use std::ffi::{CStr, c_char, c_void};
     use std::mem::size_of;
@@ -104,7 +108,7 @@ mod system {
         CStr::from_bytes_until_nul(&bytes).map(|text| text.to_string_lossy().into_owned()).unwrap_or_default()
     }
 
-    fn describe(pid: i32) -> Option<Process> {
+    pub(crate) fn describe(pid: i32) -> Option<Process> {
         let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
         let size = i32::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
         let read =
@@ -117,16 +121,22 @@ mod system {
         Some(Process { pid: pid.cast_unsigned(), parent: info.pbi_ppid, started, name })
     }
 
-    pub fn read() -> (Vec<Process>, impl Fn(u32) -> Option<u64>) {
+    pub(crate) fn pids() -> Vec<i32> {
         let wanted = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
         let mut pids = vec![0_i32; usize::try_from(wanted).unwrap_or(0) + 64];
         let size = i32::try_from(pids.len() * size_of::<i32>()).unwrap_or(0);
         let found = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast::<c_void>(), size) };
         pids.truncate(usize::try_from(found).unwrap_or(0));
-        (pids.into_iter().filter(|pid| *pid > 0).filter_map(describe).collect(), footprint)
+        pids.retain(|pid| *pid > 0);
+        pids
     }
 
-    fn footprint(pid: u32) -> Option<u64> {
+    pub fn read() -> (Vec<Process>, impl Fn(u32) -> Option<u64>) {
+        let footprint = |pid| resources(pid).map(|used| used.ri_phys_footprint);
+        (pids().into_iter().filter_map(describe).collect(), footprint)
+    }
+
+    pub(crate) fn resources(pid: u32) -> Option<libc::rusage_info_v2> {
         let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
         let result = unsafe {
             libc::proc_pid_rusage(
@@ -135,7 +145,7 @@ mod system {
                 (&raw mut info).cast::<libc::rusage_info_t>(),
             )
         };
-        (result == 0).then_some(info.ri_phys_footprint)
+        (result == 0).then_some(info)
     }
 }
 

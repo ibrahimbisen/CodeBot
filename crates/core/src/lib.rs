@@ -38,6 +38,7 @@ pub mod app_config;
 pub mod app_prefs;
 pub mod appearance;
 pub mod channels;
+pub mod computer_usage;
 // M2: the start, life and stop of the app's background services, in Electron main's order (CORE3-C).
 pub mod lifecycle;
 pub mod member_rules;

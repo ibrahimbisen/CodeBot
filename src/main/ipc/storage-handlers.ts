@@ -1,6 +1,7 @@
 import {
   assertStorageUsageScope,
   decodeChannelStorageUsage,
+  decodeComputerUsage,
   decodeLibraryFoldersSnapshot,
   decodeMachineLoadReading,
   decodeMachineMetrics,
@@ -26,6 +27,7 @@ import {
   MACHINE_RESOURCES_CAPABILITY,
   MACHINE_RESOURCES_ROUTES,
 } from "@codebot/contracts/team-protocol/machine-resources-v1";
+import { MACHINE_USAGE_CAPABILITY, MACHINE_USAGE_ROUTES } from "@codebot/contracts/team-protocol/machine-usage-v1";
 import {
   STORAGE_CHANNEL_CAPABILITY,
   STORAGE_CHANNEL_ROUTES,
@@ -171,6 +173,18 @@ export function storageIpcHandlers({
               (value) => machineLoadReading(decodeMachineMetrics(value)),
               { method: "POST", body: {} },
             ),
+          );
+        },
+      }),
+      getComputerUsage: scopedQueryHandler({
+        local: () => null,
+        remote: (serverId) => {
+          if (!remoteServers.supportsCapability(serverId, MACHINE_USAGE_CAPABILITY)) return null;
+          return runCauseEffect(
+            remoteServers.request(serverId, MACHINE_USAGE_ROUTES.usage, decodeComputerUsage, {
+              method: "POST",
+              body: {},
+            }),
           );
         },
       }),

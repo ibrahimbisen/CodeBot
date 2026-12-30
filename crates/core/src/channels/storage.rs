@@ -18,6 +18,7 @@ use crate::agent_groups::{Failure, inputs};
 use codebot_app_services::{AppServices, RemoteRequestInit};
 use codebot_bridge::protocol::RpcError;
 use codebot_bridge::server::{Call, Registry};
+use codebot_host::api_routes::machine_usage;
 use serde_json::{Map, Value, json};
 use codebot_provider_admin::manager::RemovableRuntimes;
 use std::collections::HashSet;
@@ -37,6 +38,7 @@ pub const DISK_ROUTE: &str = "/v1/storage/disk";
 pub const REMOTE_MACHINE_LOAD: &str = "storage:machine.remoteLoad";
 pub const MACHINE_LOAD_CAPABILITY: &str = "machine-load-v1";
 pub const MACHINE_LOAD_ROUTE: &str = "/v1/host/machine/load";
+pub const GET_COMPUTER_USAGE: &str = "storage:get-computer-usage";
 /// The internal method of the shell's `storage:get-machine-metrics` for another server without `machine-load-v1`: the
 /// whole metrics of its older `machine-resources-v1` admin route, or `null` when the server gives neither.
 pub const REMOTE_MACHINE_RESOURCES: &str = "storage:machine.remoteResources";
@@ -58,6 +60,7 @@ pub const GROUP: Group = Group {
     requests: &[
         "storage:get-usage",
         "storage:get-disk",
+        "storage:get-computer-usage",
         "storage:delete-file",
         "storage:clear",
         "storage:open-location",
@@ -70,6 +73,7 @@ pub const GROUP: Group = Group {
     remote: &[
         "storage:get-usage",
         "storage:get-disk",
+        "storage:get-computer-usage",
         "storage:delete-file",
         "storage:clear",
         "storage:open-file",
@@ -302,6 +306,10 @@ fn register_rest(registry: &mut Registry, context: &Context) {
     let services = context.services.clone();
     let disk_services = services.clone();
     registry.register(GET_DISK, move |call: Call| get_disk(data.clone(), disk_services.clone(), call.params));
+    let (usage, usage_services) = (crate::computer_usage::shared(context), services.clone());
+    registry.register(GET_COMPUTER_USAGE, move |call: Call| {
+        get_computer_usage(Arc::clone(&usage), usage_services.clone(), call.params)
+    });
     let load_services = services.clone();
     registry.register(REMOTE_MACHINE_LOAD, move |call: Call| remote_machine_load(load_services.clone(), call.params));
     let resources_services = services.clone();
@@ -369,6 +377,28 @@ async fn get_disk(data: PathBuf, services: AppServices, params: Value) -> Result
     };
     let init = RemoteRequestInit { timeout_ms: Some(REMOTE_MACHINE_LOAD_TIMEOUT_MS), ..RemoteRequestInit::post(json!({})) };
     Ok(servers.request_decoded(&server, route, init, decode_disk).await?)
+}
+
+async fn get_computer_usage(
+    usage: Arc<crate::computer_usage::ComputerUsage>,
+    services: AppServices,
+    params: Value,
+) -> Result<Value, RpcError> {
+    let server = inputs::agent_scope(&params).map_err(|text| RpcError::from(Failure::plain(text)))?;
+    if server == inputs::LOCAL_SERVER_ID {
+        return Ok(usage.read_for_owner().await);
+    }
+    let servers = services.servers();
+    if !servers.supports_capability(&server, machine_usage::CAPABILITY).await {
+        return Ok(Value::Null);
+    }
+    let init = RemoteRequestInit { timeout_ms: Some(REMOTE_MACHINE_LOAD_TIMEOUT_MS), ..RemoteRequestInit::post(json!({})) };
+    Ok(servers.request_decoded(&server, machine_usage::ROUTE, init, decode_computer_usage).await?)
+}
+
+pub fn decode_computer_usage(value: &Value) -> Result<Value, String> {
+    let codec = codebot_team::wire::route_codec(machine_usage::ROUTE).ok_or("Computer use has no codec.")?;
+    codec.decode_response(200, value).map_err(|_| "Invalid computer use.".to_owned())
 }
 
 async fn remote_machine_load(services: AppServices, params: Value) -> Result<Value, RpcError> {
@@ -601,6 +631,18 @@ mod tests {
         assert!(decode_machine_load(&json!({ "cpuMillicores": 1 })).unwrap().get("gpus").is_none());
         assert!(decode_machine_load(&json!({ "cpuPercent": 1 })).is_err());
         assert!(decode_machine_load(&json!([])).is_err());
+    }
+
+    #[test]
+    fn the_use_of_another_server_is_checked() {
+        let part = json!({ "kind": "agent", "share": 10_000, "agents": [{ "id": "a", "name": "A", "avatarSeed": "s:1", "avatarHue": 30 }] });
+        let answer = json!({ "cpu": { "parts": [part] }, "memory": null, "memoryTotalBytes": 16 });
+        assert_eq!(decode_computer_usage(&answer), Ok(answer.clone()));
+        let mut extra = answer.clone();
+        extra["cpu"]["parts"][0]["path"] = json!("/work");
+        assert_eq!(decode_computer_usage(&extra), Ok(answer));
+        assert!(decode_computer_usage(&json!({ "cpu": null })).is_err());
+        assert!(decode_computer_usage(&json!({ "cpu": { "parts": [{ "kind": "robot", "share": 1, "agents": [] }] }, "memory": null, "memoryTotalBytes": null })).is_err());
     }
 
     #[test]

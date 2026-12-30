@@ -17,6 +17,7 @@ import {
   Progress,
   RefreshCw,
   Settings,
+  SlidingTabs,
 } from "@codebot/ui";
 import { MACHINE_METRIC_ICONS, MACHINE_METRIC_LABELS } from "@codebot/ui/features/files/machine-metric";
 import { RemoteStreamMenuItems } from "@codebot/ui/features/remote-desktop/RemoteStreamMenu";
@@ -27,6 +28,8 @@ import { PageHeader, type PageHeaderFrame } from "@codebot/ui/features/window/Pa
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createSignal, createStore, For, Match, Show, Switch } from "solid-js";
+import { ComputerUsageView } from "./ComputerUsageView";
+import { COMPUTER_USAGE_METRICS, type ComputerUsageMetric } from "./computer-usage-model";
 import {
   COMPUTER_PLATFORM_TEXT,
   COMPUTER_STATS_SHOWN,
@@ -45,6 +48,7 @@ export interface ComputersPageViewProps {
   checking: boolean;
   opening: string | null;
   frame?: PageHeaderFrame | undefined;
+  agentPicture?: ((serverId: string, agentId: string) => string | null) | undefined;
   onBack: () => void;
   onOpen: (serverId: string, trigger: HTMLElement) => void;
   onOpenWindow?: ((serverId: string) => void) | undefined;
@@ -69,6 +73,11 @@ const STATE_TEXT = {
   error: "remoteDesktop.computers.state.error",
   incompatible: "remoteDesktop.computers.state.incompatible",
 } as const satisfies Record<ServerConnectionState, AppTextKey>;
+
+const METRIC_TEXT = {
+  cpu: "remoteDesktop.computers.usage.cpu",
+  memory: "remoteDesktop.computers.usage.memory",
+} as const satisfies Record<ComputerUsageMetric, AppTextKey>;
 
 type StatKind = MachineMetric | "gpu";
 
@@ -372,6 +381,7 @@ function RenameDialog(props: {
 export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
   const { t, errorMessage } = useText();
   const [rename, setRename] = createStore<RenameState>({ serverId: null, name: "", error: null, trigger: null });
+  const [metric, setMetric] = createSignal<ComputerUsageMetric>("cpu");
   const online = () => props.computers.filter((computer) => computer.server.state === "online").length;
 
   /** "Updating… 40%", "Restarting…", or the connection state with the CodeBot version ("Online · v0.80.250"). */
@@ -438,6 +448,22 @@ export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
           <p class="computers-page-summary" role="status">
             {t("remoteDesktop.computers.summary", { count: props.computers.length, online: online() })}
           </p>
+          <Show when={props.computers.some((computer) => computer.usage)}>
+            <SlidingTabs.Root
+              class="computers-page-metric"
+              value={metric()}
+              onChange={(value) => {
+                const next = COMPUTER_USAGE_METRICS.find((candidate) => candidate === value);
+                if (next) setMetric(next);
+              }}
+            >
+              <SlidingTabs.List aria-label={t("remoteDesktop.computers.usage.metric")}>
+                <For each={COMPUTER_USAGE_METRICS}>
+                  {(item) => <SlidingTabs.Trigger value={item}>{t(METRIC_TEXT[item])}</SlidingTabs.Trigger>}
+                </For>
+              </SlidingTabs.List>
+            </SlidingTabs.Root>
+          </Show>
           <Button size="sm" variant="ghost" loading={props.checking} onClick={props.onCheckAgain}>
             <Show when={!props.checking}>
               <RefreshCw aria-hidden="true" />
@@ -501,7 +527,19 @@ export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
                           })()}
                         </span>
                       </span>
-                      <ComputerStatsView stats={computer().stats} />
+                      <Show when={computer().stats?.kind !== "admin-only" || !computer().usage}>
+                        <ComputerStatsView stats={computer().stats} />
+                      </Show>
+                      <Show when={computer().usage}>
+                        {(usage) => (
+                          <ComputerUsageView
+                            name={computer().server.name}
+                            state={usage()}
+                            metric={metric()}
+                            picture={(agentId) => props.agentPicture?.(computer().server.id, agentId) ?? null}
+                          />
+                        )}
+                      </Show>
                     </div>
                     <div class="computers-page-row-actions">
                       <div class="computers-page-row-buttons">
