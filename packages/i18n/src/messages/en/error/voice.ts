@@ -46,6 +46,12 @@ export const messages = defineMessages("error.voice", {
     "OpenAI refused to start live voice. Try again later, or turn off live voice in Settings to talk by voice.",
   "error.voice.live.off": "Codex live voice is off. Turn it on in Settings → Voice.",
   "error.voice.server.routeOff": "The voice server is not set up for this. Check Settings → Voice.",
+  "error.voice.server.computerOffline":
+    "The computer with your voice server is not connected. Try again when it is online.",
+  "error.voice.server.computerUpdate": "Update CodeBot on the computer with your voice server, then try again.",
+  "error.voice.server.computerNotSetUp":
+    "That computer has no voice server. Set one up in Settings → Voice on that computer first.",
+  "error.voice.server.computerAnswer": "The computer with your voice server sent an answer that CodeBot cannot use.",
   "error.voice.server.keyRefused": "{host} refused the API key.",
   "error.voice.server.invalidAnswer": "{host} did not send an OpenAI-compatible answer.",
   "error.voice.server.invalidAudio": "{host} sent audio that CodeBot cannot play. Use a server that sends WAV.",

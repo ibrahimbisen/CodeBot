@@ -11,6 +11,7 @@ pub mod host;
 pub mod hostproc;
 pub mod http;
 pub mod inputs;
+pub mod joined;
 pub mod js;
 pub mod live;
 pub mod models;
@@ -215,7 +216,8 @@ impl Voice {
         let server_preferences = Arc::new(VoiceServerPreferenceStore::new(user_data.join("voice-server.json")));
         server_preferences.load()?;
         let server_keys = key_store("voice-server-key.json")?;
-        let mut server = server::VoiceServerService::new(server_preferences, server_keys, events.clone());
+        let mut server = server::VoiceServerService::new(server_preferences, server_keys, events.clone())
+            .with_services(config.services.clone());
         if let Some(secrets) = config.secrets.clone() {
             server = server.with_secret_sink(secrets);
         }

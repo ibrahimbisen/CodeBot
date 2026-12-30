@@ -432,6 +432,10 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
     return () => window.removeEventListener("message", receiveViewerState);
   });
 
+  const directPathText = () => {
+    if (props.server.connectionPath === "tailscale") return "remoteDesktop.stats.tailscale";
+    return homeNetwork() ? "remoteDesktop.stats.directHome" : "remoteDesktop.stats.direct";
+  };
   const statsLine = (stats: ViewerStats) =>
     stats.encoder ? `${statsBase(stats)} · ${stats.encoder}` : statsBase(stats);
   const statsBase = (stats: ViewerStats) =>
@@ -447,7 +451,7 @@ export function RemoteDesktopWorkspace(props: RemoteDesktopWorkspaceProps) {
           : t("remoteDesktop.stats.roundTrip", { ms: String(stats.rttMs) }),
       path:
         stats.path === "p2p"
-          ? t(homeNetwork() ? "remoteDesktop.stats.directHome" : "remoteDesktop.stats.direct")
+          ? t(directPathText())
           : stats.path === "relay"
             ? t("remoteDesktop.stats.relay")
             : t("remoteDesktop.stats.pathUnknown"),

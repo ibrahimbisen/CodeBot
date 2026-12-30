@@ -29,6 +29,7 @@ the Team API). Server mode uses this path and adds no second one.
 | Reply rule and step details of a reply | `reply-rule-v1`, `turn-step-details-v1` | `route-replies.ts` | `reply-handlers.ts` |
 | Live Pages of the host's Cloud Sync account (read-only: list, folders, pictures, page) | `live-pages-v1` | `crates/host/src/api_routes/live_pages.rs` | none (the phone app) |
 | Velm boards of the host (read-only: state, board list, a picture of one board) | `velm-v1` | `crates/host/src/api_routes/velm.rs` | none (the phone app) |
+| Voice server of the host for dictation and spoken replies of another computer | `voice-server-v1` | `crates/host/src/api_routes/voice_server.rs` | `crates/voice/src/joined.rs` |
 | Working style | `working-style-v1` | `route-working-style.ts` | `reply-handlers.ts` |
 | Folder lock level | `projects-v1` (access level of the project) | enforced by the engine on the server | none needed |
 | Status of the engine and usage | existing `/v1/agents/status` and usage routes | existing | existing |
@@ -36,6 +37,12 @@ the Team API). Server mode uses this path and adds no second one.
 The new routes need an administrator of the server. A member gets 403 and a client without the
 capability gets 400 with a catalog message. The contracts are in `packages/contracts/src/team-protocol/`
 (`explorer-v1.ts`, `slash-commands-v1.ts`, `replies-v1.ts`).
+
+In Settings → Voice → Voice server, a person can choose a computer in place of an address. Their recordings and the text
+of the replies then go to that computer over the encrypted connection, and it calls the voice server in its own settings.
+The request never has an address, a key or a model, so it cannot make the host open another device of the network. A
+computer does not pass on a voice server that it uses through a third computer. The choice shows only for an online
+computer that the person owns or administers and that has the capability.
 
 Limits on a joined server:
 

@@ -109,6 +109,19 @@ fn phone_velm_requests_decode() {
     assert!(boards.decode_response(200, &json!({ "state": "running", "boards": [], "spaces": [] })).is_ok());
 }
 
+#[test]
+fn voice_server_requests_decode_without_an_address() {
+    use serde_json::json;
+    let speak = route_codec("/v1/voice-server/speak").expect("a codec");
+    let sent = json!({ "text": "Hello", "address": "http://192.168.1.1/" });
+    assert_eq!(speak.decode_request(&sent).expect("a request"), json!({ "text": "Hello" }));
+    let status = route_codec("/v1/voice-server/status").expect("a codec");
+    let routes = json!({ "dictation": true, "speech": false, "transcriptionModel": "whisper", "speechModel": null, "voice": null });
+    assert_eq!(status.decode_response(200, &routes).expect("an answer"), routes);
+    let transcribe = route_codec("/v1/voice-server/transcribe").expect("a codec");
+    assert_eq!(transcribe.decode_response(200, &json!({ "text": "Hi" })).expect("an answer"), json!({ "text": "Hi" }));
+}
+
 /// The sidebar archive routes (the phone reads them) must pass the wire decoder; before the table had them, the host
 /// refused them as "Invalid Team protocol v1 HTTP request.".
 #[test]

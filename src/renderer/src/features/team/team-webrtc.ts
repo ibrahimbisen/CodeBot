@@ -15,6 +15,7 @@ import { encodeTeamWebRtcPayload, TeamWebRtcPayloadDecoder } from "./team-webrtc
 import {
   isHomeNetworkPath,
   isPrivateNetworkCandidate,
+  isTailscalePath,
   lanHostCandidate,
   privateNetworkSdp,
 } from "./team-webrtc-private-network";
@@ -1334,10 +1335,11 @@ interface SelectedPath {
   path: "relay" | "p2p";
   route: string;
   home: boolean;
+  tailscale: boolean;
 }
 
 function pathKey(selected: SelectedPath): string {
-  return `${selected.path} ${selected.route} ${selected.home}`;
+  return `${selected.path} ${selected.route} ${selected.home} ${selected.tailscale}`;
 }
 
 function notePath(state: PeerState, selected: SelectedPath): void {
@@ -1356,10 +1358,12 @@ async function selectedPath(connection: RTCPeerConnection): Promise<SelectedPath
     [...stats.values()].find((report) => report.type === "candidate-pair" && report.state === "succeeded");
   const local = pair ? stats.get(pair.localCandidateId) : null;
   const remote = pair ? stats.get(pair.remoteCandidateId) : null;
+  const path = local?.candidateType === "relay" || remote?.candidateType === "relay" ? "relay" : "p2p";
   return {
-    path: local?.candidateType === "relay" || remote?.candidateType === "relay" ? "relay" : "p2p",
+    path,
     route: iceCandidateRoute(local, remote),
     home: isHomeNetworkPath(local, remote, pair?.currentRoundTripTime),
+    tailscale: path === "p2p" && isTailscalePath(local, remote),
   };
 }
 

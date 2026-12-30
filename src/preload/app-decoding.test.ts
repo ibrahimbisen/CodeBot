@@ -143,6 +143,11 @@ const valid: [string, (value: unknown) => unknown, unknown][] = [
   ["a voice server", decodeVoiceServerSettings, voiceServer],
   ["no voice server", decodeVoiceServerSettings, null],
   [
+    "the voice server of another computer",
+    decodeVoiceServerSettings,
+    { ...voiceServer, address: "", serverId: "mini" },
+  ],
+  [
     "a voice server test that found models",
     decodeVoiceServerProbe,
     { ok: true, models: { transcription: ["whisper-1"], speech: ["kokoro"], voices: ["af_heart"] } },
@@ -466,6 +471,7 @@ const malformed: [string, (value: unknown) => unknown, unknown][] = [
     decodeAppInfo,
     { name: "CodeBot", version: "1.0.0", platform: "linux", variant: "production", dynamicIslandUnavailable: "yes" },
   ],
+  ["a voice server of a computer with no id", decodeVoiceServerSettings, { ...voiceServer, serverId: "" }],
   ["a voice server with its key", decodeVoiceServerSettings, { ...voiceServer, apiKey: "sk-secret" }],
   [
     "a voice server that dictates with no model",

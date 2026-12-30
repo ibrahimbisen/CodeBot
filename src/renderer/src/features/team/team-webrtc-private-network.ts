@@ -58,4 +58,19 @@ export function isHomeNetworkPath(
   );
 }
 
+export function isTailscalePath(
+  local: PathCandidate | null | undefined,
+  remote: PathCandidate | null | undefined,
+): boolean {
+  const addresses = [local, remote].map((candidate) => candidate?.address ?? "");
+  return (
+    addresses.some(isTailscaleAddress) &&
+    addresses.every((address) => !address || address.endsWith(".local") || isTailscaleAddress(address))
+  );
+}
+
+function isTailscaleAddress(address: string): boolean {
+  return /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])(\.\d{1,3}){2}$|^fd7a:115c:a1e0:/iu.test(address);
+}
+
 const HOME_ROUND_TRIP_SECONDS = 0.05;

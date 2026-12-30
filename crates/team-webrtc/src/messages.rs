@@ -84,6 +84,31 @@ impl PathKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkPath {
+    Direct,
+    Tailscale,
+    Relay,
+}
+
+impl LinkPath {
+    pub fn of(path: PathKind, tailscale: bool) -> Self {
+        match path {
+            PathKind::Relay => LinkPath::Relay,
+            PathKind::P2p if tailscale => LinkPath::Tailscale,
+            PathKind::P2p => LinkPath::Direct,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LinkPath::Direct => "direct",
+            LinkPath::Tailscale => "tailscale",
+            LinkPath::Relay => "relay",
+        }
+    }
+}
+
 /// Which side a page peer is (`"host" | "client"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeerSide {
@@ -343,6 +368,7 @@ pub struct BridgeMessage {
     pub interrupted_ms: Option<f64>,
     pub stalled_ms: Option<f64>,
     pub home: Option<bool>,
+    pub tailscale: Option<bool>,
 }
 
 /// JavaScript's `Number.isSafeInteger`.
@@ -423,6 +449,11 @@ pub fn decode_bridge_message(message: &PageMessage) -> Result<BridgeMessage, Str
         None => None,
         Some(Value::Bool(value)) => Some(*value),
         Some(_) => return fail("home"),
+    };
+    out.tailscale = match fields.get("tailscale") {
+        None => None,
+        Some(Value::Bool(value)) => Some(*value),
+        Some(_) => return fail("tailscale"),
     };
     out.role = match fields.get("role") {
         None => None,

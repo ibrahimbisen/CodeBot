@@ -159,6 +159,7 @@ const remoteServer = {
   },
   issue: { code: "host_update_required", message: "The host must update.", retryable: false },
   connectionSequence: 2,
+  connectionPath: "tailscale",
 } satisfies ServerSummary;
 
 const invitePreview = {
@@ -348,6 +349,7 @@ describe("team decoders", () => {
       decodeServer,
       { ...remoteServer, compatibility: { ...remoteServer.compatibility, localProtocol: { minimum: 1 } } },
     ],
+    ["server with an unknown connection path", decodeServer, { ...remoteServer, connectionPath: "vpn" }],
     ["server with a text connection sequence", decodeServer, { ...remoteServer, connectionSequence: "2" }],
     ["server with a false capability wait", decodeServer, { ...remoteServer, capabilitiesPending: false }],
     ["server on this computer marked false", decodeServer, { ...remoteServer, thisComputer: false }],

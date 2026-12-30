@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use codebot_team_webrtc::bridge::fake::{FakeHost, FakePage};
 use codebot_team_webrtc::bridge::{Bridge, COMMAND_TIMEOUT, LIVENESS_INTERVAL};
-use codebot_team_webrtc::messages::{BridgeEvent, IcePolicy};
+use codebot_team_webrtc::messages::{BridgeEvent, IcePolicy, LinkPath};
 use serde_json::{Value, json};
 
 /// The result of `wait`, or a failure after 60 s of the paused clock (at once in real time).
@@ -137,5 +137,26 @@ async fn a_part_of_a_large_answer_and_a_broken_path_are_events() {
     ] {
         page.post(json!({ "type": kind, "peerId": "peer-1" }), None);
         assert_eq!(within("the event of the page", events.recv()).await, Some(expected));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_path_of_a_connection_follows_the_reports_of_the_page() {
+    let (bridge, page) = open().await;
+    let poster = page.poster();
+    assert_eq!(bridge.link_path("peer-1"), None);
+    for (path, tailscale, expected) in [
+        ("p2p", json!(false), LinkPath::Direct),
+        ("p2p", json!(true), LinkPath::Tailscale),
+        ("relay", json!(true), LinkPath::Relay),
+        ("p2p", Value::Null, LinkPath::Direct),
+    ] {
+        let mut report = json!({ "type": "ice-path", "peerId": "peer-1", "side": "client", "path": path });
+        if !tailscale.is_null() {
+            report["tailscale"] = tailscale;
+        }
+        poster.post(report, None);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(bridge.link_path("peer-1"), Some(expected));
     }
 }
