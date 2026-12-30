@@ -21,7 +21,7 @@ use crate::drops::{self, Drops};
 use crate::error::{RtcError, RtcResult};
 use crate::messages::{
     BridgeEvent, BridgeMessage, Channel, Command, ConnectInput, IceServer, IcePolicy, IncomingConnection,
-    decode_bridge_message,
+    PathKind, decode_bridge_message,
 };
 use crate::page::{PageEvent, PageHost, PageInbox, PageMessage, PagePort, Payload};
 use crate::texts;
@@ -683,8 +683,18 @@ impl Bridge {
                 BridgeEvent::Disconnected { peer_id }
             }
             Some("peer-heard") => BridgeEvent::Heard { peer_id },
-            Some("peer-path-lost") => BridgeEvent::PathLost { peer_id },
-            Some("peer-path-restored") => BridgeEvent::PathRestored { peer_id },
+            Some("peer-input-lane") => {
+                self.drops().has_input_lane(&peer_id);
+                return;
+            }
+            Some("peer-path-lost") => {
+                self.drops().path_lost(&peer_id, drops::now_ms());
+                BridgeEvent::PathLost { peer_id }
+            }
+            Some("peer-path-restored") => {
+                self.drops().path_restored(&peer_id);
+                BridgeEvent::PathRestored { peer_id }
+            }
             Some("ice-path") => match message.path {
                 Some(path) => {
                     let home = message.home == Some(true);
@@ -693,12 +703,12 @@ impl Bridge {
                     } else {
                         self.state().home.remove(&peer_id);
                     }
+                    let route = known_ice_candidate_route(message.route.as_deref());
+                    let line = self.drops().path(&peer_id, path == PathKind::Relay, route);
                     tracing::info!(
                         target: LOG,
-                        "WebRTC {} connection uses {}: {}{}.{}{}",
-                        message.side.map_or("unknown", |side| side.as_str()),
-                        path.as_str(),
-                        known_ice_candidate_route(message.route.as_deref()),
+                        peer = %peer_id,
+                        "WebRTC {line}: {route}{}.{}{}",
                         if home { ", home network" } else { "" },
                         drops::interrupted(message.interrupted_ms),
                         drops::stalled(message.stalled_ms)

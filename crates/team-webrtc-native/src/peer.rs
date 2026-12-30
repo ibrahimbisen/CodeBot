@@ -38,6 +38,7 @@ const LOG: &str = "team-webrtc-host";
 const TURN_REFRESH: Duration = Duration::from_secs(45 * 60);
 const SIGNAL_OPEN_PATIENCE: Duration = Duration::from_secs(10);
 const PART_REPORT_PAUSE: Duration = Duration::from_secs(1);
+const HEARD_IN_A_BREAK_AFTER: Duration = Duration::from_secs(2);
 const SIGNAL_READY_DEADLINE: Duration = Duration::from_secs(30);
 const SIGNAL_PROBE_INTERVAL: Duration = Duration::from_secs(45);
 const SIGNAL_PROBE_DEADLINE: Duration = Duration::from_secs(15);
@@ -199,6 +200,7 @@ struct Peer {
     restart_ice_on_ready: bool,
     path_lost: bool,
     client_lost_at: Option<Instant>,
+    silent_break_at: Option<Instant>,
     interrupted_at: Option<Instant>,
     relay_found: bool,
     timers: HashMap<Timer, (u64, AbortHandle)>,
@@ -242,6 +244,7 @@ impl Peer {
             restart_ice_on_ready: false,
             path_lost: false,
             client_lost_at: None,
+            silent_break_at: None,
             interrupted_at: None,
             relay_found: false,
             timers: HashMap::new(),
@@ -1188,6 +1191,7 @@ impl Actor {
         state.restarts = Restarts::default();
         state.connected_at = None;
         state.client_lost_at = None;
+        state.silent_break_at = None;
         state.interrupted_at = None;
         state.relay_found = false;
         state.open_channels.clear();
@@ -1400,6 +1404,7 @@ impl Actor {
                 let restored = std::mem::replace(&mut state.path_lost, false);
                 state.connected_at = Some(Instant::now());
                 state.client_lost_at = None;
+                state.silent_break_at = None;
                 state.end_repair();
                 self.report_path(peer, true).await;
                 for (index, delay) in PATH_CHECK_DELAYS.into_iter().enumerate() {
@@ -1412,6 +1417,7 @@ impl Actor {
             RTCPeerConnectionState::Disconnected | RTCPeerConnectionState::Failed => {
                 if before == RTCPeerConnectionState::Connected {
                     state.restarts.settle(Instant::now(), state.connected_at);
+                    state.silent_break_at = Some(Instant::now());
                 }
                 state.interrupted_at.get_or_insert_with(Instant::now);
                 let failed = connection_state == RTCPeerConnectionState::Failed;
@@ -1571,6 +1577,7 @@ impl Actor {
                 }
                 if kind == Kind::Input && state.role == Role::Host {
                     state.channels[&kind].send(vec![framing::Frame::Text(INPUT_READY_MARKER.to_string())], None);
+                    post(&self.inbox, json!({ "type": "peer-input-lane", "peerId": peer }));
                 }
                 if !state.open_channels.contains(&kind) {
                     state.open_channels.push(kind);
@@ -1595,6 +1602,15 @@ impl Actor {
                 }
             }
             ChannelEvent::Message { text, data } => {
+                if let Some(since) = state.silent_break_at.take_if(|since| since.elapsed() >= HEARD_IN_A_BREAK_AFTER) {
+                    tracing::info!(
+                        target: LOG,
+                        peer = %peer,
+                        "WebRTC {} connection: the path counts as lost, but data still arrives after {} s.",
+                        state.role.name(),
+                        since.elapsed().as_secs()
+                    );
+                }
                 let payload = if text {
                     String::from_utf8(data).map(|text| Some(Payload::Text(text))).map_err(|_| "A text frame is not UTF-8.")
                 } else if kind == Kind::Egress {

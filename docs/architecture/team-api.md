@@ -273,7 +273,13 @@ life for 30 s loses its connection; each frame of a large answer is a sign of li
 after 5 s as `connecting` and after 60 s as `offline` (`BREAK_SHOWN_AFTER`, `BREAK_OFFLINE_AFTER`). A path that
 comes back keeps its connection sequence, so the workspace does not load again.
 A Linux host holds a client whose path failed for up to 10 minutes, as long as Signal keeps its session. It
-holds at most 8 such clients after their first 60 s and ends the one lost longest first (`repair.rs`).
+holds at most 8 such clients after their first 60 s and ends the one lost longest first (`repair.rs`). The
+library `webrtc-ice` counts a path as failed 30 s after the last packet, so before this change a client that went
+silent just after it connected was dropped after about 90 s (30 s and 60 s).
+Each path line and drop line in the log has the number of the connection. The host side also has the device: a
+computer opens the input lane, a phone or the web app does not. The path tells how this side reaches its relay
+(UDP, TCP or TLS). The lines have no address and no name. The Linux host also logs when data still arrives on a
+path that counts as lost: then the two sides use different paths.
 A message to an agent that the break interrupted is sent again one time with the same `clientMessageId` after
 the next connection, when the host has the `message-client-id-v1` capability. The host stores that ID together
 with the message, so it gives the first receipt and does not add a second message.

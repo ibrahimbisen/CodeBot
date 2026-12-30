@@ -56,12 +56,25 @@ pub fn is_home_path(local: &RTCIceCandidate, remote: &RTCIceCandidate, round_tri
         && is_home_candidate(remote)
 }
 
+fn relay_protocol(priority: u32) -> &'static str {
+    match priority >> 8 {
+        65_535 => "udp",
+        64_535 => "tcp",
+        63_535 => "tls",
+        _ => "unknown",
+    }
+}
+
 pub fn route(local: Option<&RTCIceCandidate>, remote: Option<&RTCIceCandidate>) -> String {
     let side = |candidate: Option<&RTCIceCandidate>| match candidate {
         Some(candidate) => format!("{}/{}", candidate.typ, candidate.protocol),
         None => "unknown/unknown".to_string(),
     };
-    format!("{} -> {}", side(local), side(remote))
+    let own = match local {
+        Some(candidate) if candidate.typ.to_string() == "relay" => format!("relay/{}", relay_protocol(candidate.priority)),
+        _ => side(local),
+    };
+    format!("{own} -> {}", side(remote))
 }
 
 fn sdp_value<'a>(sdp: &'a str, attribute: &str) -> Option<&'a str> {
@@ -80,4 +93,23 @@ pub fn max_message_size(sdp: &str) -> usize {
     sdp_value(sdp, "a=max-message-size:")
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or(64 * 1024)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use webrtc::ice_transport::ice_candidate_type::RTCIceCandidateType;
+
+    #[test]
+    fn a_route_tells_how_this_side_reaches_its_relay() {
+        let relay = |local_preference: u32| RTCIceCandidate {
+            typ: RTCIceCandidateType::Relay,
+            priority: (local_preference << 8) + 255,
+            ..RTCIceCandidate::default()
+        };
+        for (local_preference, expected) in [(65_535, "udp"), (64_535, "tcp"), (63_535, "tls"), (1, "unknown")] {
+            let route = route(Some(&relay(local_preference)), None);
+            assert_eq!(route, format!("relay/{expected} -> unknown/unknown"));
+        }
+    }
 }

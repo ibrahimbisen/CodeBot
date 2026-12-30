@@ -919,6 +919,7 @@ function bindDataChannel(state: PeerState, kind: DataChannelKind, channel: RTCDa
   const announceInputLane = () => {
     if (kind !== "input" || state.role !== "host" || state.channels.input !== channel) return;
     void sendChannelPayload(state, channel, INPUT_READY_MARKER).catch(() => undefined);
+    post({ type: "peer-input-lane", peerId: state.id });
   };
   channel.onopen = () => {
     announceInputLane();

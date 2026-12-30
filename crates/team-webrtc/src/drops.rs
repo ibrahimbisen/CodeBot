@@ -45,6 +45,34 @@ struct Computer {
     number: usize,
     up_since: Option<u64>,
     down_since: Option<u64>,
+    lost_since: Option<u64>,
+    was_up: bool,
+    has_input_lane: bool,
+    last_path: Option<String>,
+}
+
+fn path_text(relay: bool, route: &str) -> String {
+    if !relay {
+        return "p2p".to_string();
+    }
+    let (local, remote) = route.split_once(" -> ").unwrap_or_default();
+    match local.strip_prefix("relay/") {
+        Some("udp") => "relay over UDP".to_string(),
+        Some("tcp") => "relay over TCP".to_string(),
+        Some("tls") => "relay over TLS".to_string(),
+        Some(_) => "relay".to_string(),
+        None if remote.starts_with("relay/") => "relay of the other side".to_string(),
+        None => "relay".to_string(),
+    }
+}
+
+fn name(side: &str, computer: &Computer) -> String {
+    let device = match (side, computer.has_input_lane, computer.was_up) {
+        ("host", true, _) => " (computer)",
+        ("host", false, true) => " (phone or web app)",
+        _ => "",
+    };
+    format!("{side} connection {}{device}", computer.number)
 }
 
 #[derive(Default)]
@@ -59,15 +87,41 @@ impl Drops {
     }
 
     pub(crate) fn connected(&mut self, peer_id: &str, now: u64) -> Option<String> {
-        let (side, key) = self.side_and_key(peer_id);
-        let number = self.computers.len() + 1;
-        let computer = self.computers.entry(key).or_insert(Computer { number, ..Computer::default() });
+        let (side, computer) = self.computer(peer_id);
+        computer.lost_since = None;
         if computer.up_since.is_some() {
             return None;
         }
         computer.up_since = Some(now);
+        computer.was_up = true;
         let away = computer.down_since.take()?;
-        Some(format!("{side} connection {} is up again after {}.", computer.number, seconds(now.saturating_sub(away))))
+        Some(format!("{} is up again after {}.", name(side, computer), seconds(now.saturating_sub(away))))
+    }
+
+    pub(crate) fn path(&mut self, peer_id: &str, relay: bool, route: &str) -> String {
+        let (side, computer) = self.computer(peer_id);
+        let path = path_text(relay, route);
+        let line = format!("{} uses {path}", name(side, computer));
+        computer.last_path = Some(path);
+        line
+    }
+
+    pub(crate) fn has_input_lane(&mut self, peer_id: &str) {
+        if let Some(computer) = self.known(peer_id) {
+            computer.has_input_lane = true;
+        }
+    }
+
+    pub(crate) fn path_lost(&mut self, peer_id: &str, now: u64) {
+        if let Some(computer) = self.known(peer_id) {
+            computer.lost_since.get_or_insert(now);
+        }
+    }
+
+    pub(crate) fn path_restored(&mut self, peer_id: &str) {
+        if let Some(computer) = self.known(peer_id) {
+            computer.lost_since = None;
+        }
     }
 
     pub(crate) fn dropped(&mut self, peer_id: &str, code: &str, stalled_ms: Option<f64>, now: u64) -> Option<String> {
@@ -76,9 +130,13 @@ impl Drops {
         let computer = self.computers.get_mut(&key)?;
         let up = computer.up_since.take()?;
         computer.down_since = Some(now);
+        let lost = computer.lost_since.take().map_or_else(String::new, |since| {
+            format!(" The path counted as lost for {}.", seconds(now.saturating_sub(since)))
+        });
+        let path = computer.last_path.as_ref().map_or_else(String::new, |path| format!(" The last path was {path}."));
         Some(format!(
-            "{side} connection {} dropped: {}. It was up for {}.{}",
-            computer.number,
+            "{} dropped: {}. It was up for {}.{lost}{path}{}",
+            name(side, computer),
             cause(code),
             seconds(now.saturating_sub(up)),
             stalled(stalled_ms)
@@ -90,6 +148,17 @@ impl Drops {
         let on_host: Vec<&String> = self.sessions.values().collect();
         peers.extend(self.computers.keys().filter(|key| !on_host.contains(key)).cloned());
         peers.iter().filter_map(|peer| self.dropped(peer, code, None, now)).collect()
+    }
+
+    fn computer(&mut self, peer_id: &str) -> (&'static str, &mut Computer) {
+        let (side, key) = self.side_and_key(peer_id);
+        let number = self.computers.len() + 1;
+        (side, self.computers.entry(key).or_insert_with(|| Computer { number, ..Computer::default() }))
+    }
+
+    fn known(&mut self, peer_id: &str) -> Option<&mut Computer> {
+        let (_, key) = self.side_and_key(peer_id);
+        self.computers.get_mut(&key)
     }
 
     fn side_and_key(&self, peer_id: &str) -> (&'static str, String) {
@@ -126,10 +195,51 @@ mod tests {
         drops.connected("peer-1", 0);
         assert_eq!(
             drops.dropped("peer-1", "other-side", None, 5_000).unwrap(),
-            "host connection 2 dropped: the other computer ended it. It was up for 5.0 s."
+            "host connection 2 (phone or web app) dropped: the other computer ended it. It was up for 5.0 s."
         );
         drops.incoming("peer-2", "session");
-        assert_eq!(drops.connected("peer-2", 8_000).unwrap(), "host connection 2 is up again after 3.0 s.");
+        assert_eq!(
+            drops.connected("peer-2", 8_000).unwrap(),
+            "host connection 2 (phone or web app) is up again after 3.0 s."
+        );
+    }
+
+    #[test]
+    fn a_path_line_and_its_drop_line_have_the_same_number_and_relay() {
+        let mut drops = Drops::default();
+        drops.incoming("peer-1", "session-secret");
+        assert_eq!(drops.path("peer-1", true, "relay/udp -> relay/udp"), "host connection 1 uses relay over UDP");
+        drops.connected("peer-1", 1_000);
+        drops.has_input_lane("peer-1");
+        assert_eq!(drops.path("peer-1", true, "relay/tls -> prflx/udp"), "host connection 1 (computer) uses relay over TLS");
+        drops.path_lost("peer-1", 31_200);
+        drops.path_lost("peer-1", 40_000);
+        assert_eq!(
+            drops.dropped("peer-1", "no-path", None, 91_200).unwrap(),
+            "host connection 1 (computer) dropped: the network path did not come back. It was up for 90.2 s. The path \
+             counted as lost for 60.0 s. The last path was relay over TLS."
+        );
+    }
+
+    #[test]
+    fn a_path_that_came_back_does_not_count_as_lost_at_a_later_drop() {
+        let mut drops = Drops::default();
+        drops.connected("a-server", 0);
+        drops.path_lost("a-server", 1_000);
+        drops.path_restored("a-server");
+        assert_eq!(
+            drops.dropped("a-server", "this-side", None, 9_000).unwrap(),
+            "client connection 1 dropped: this computer ended it. It was up for 9.0 s."
+        );
+    }
+
+    #[test]
+    fn a_path_text_has_only_known_words() {
+        assert_eq!(path_text(false, "host/udp -> host/udp"), "p2p");
+        assert_eq!(path_text(true, "relay/tcp -> srflx/udp"), "relay over TCP");
+        assert_eq!(path_text(true, "srflx/udp -> relay/udp"), "relay of the other side");
+        assert_eq!(path_text(true, "relay/secret -> host/udp"), "relay");
+        assert_eq!(path_text(true, "unknown"), "relay");
     }
 
     #[test]
@@ -152,7 +262,7 @@ mod tests {
             lines,
             [
                 "client connection 1 dropped: the connection page stopped. It was up for 1.0 s.",
-                "host connection 2 dropped: the connection page stopped. It was up for 1.0 s.",
+                "host connection 2 (phone or web app) dropped: the connection page stopped. It was up for 1.0 s.",
             ]
         );
         assert!(drops.all_dropped("page-lost", 2_000).is_empty());
