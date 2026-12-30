@@ -342,11 +342,10 @@ pub async fn whatsapp_inbound(message: &WaMessage, context: &InboundContext<'_>)
     let trimmed = js_trim(&text);
     let approve = is_approve(trimmed);
     if !history_only && (approve || is_decline(trimmed)) && files.is_empty() {
-        let menu = quoted_id
-            .as_deref()
-            .filter(|quoted| !quoted.is_empty())
-            .and_then(|quoted| context.chats.menu(quoted).map(|menu| (quoted.to_string(), menu)))
-            .or_else(|| context.chats.latest_menu(&chat_jid, &thread_key));
+        let menu = match quoted_id.as_deref().filter(|quoted| !quoted.is_empty()) {
+            Some(quoted) => context.chats.menu(quoted).map(|menu| (quoted.to_string(), menu)),
+            None => context.chats.latest_menu(&chat_jid, &thread_key),
+        };
         let wanted = if approve { ButtonAction::Accept } else { ButtonAction::Decline };
         if let Some((message_id, menu)) = menu
             && let Some(button) = menu.buttons.iter().find(|button| button.action == wanted)

@@ -139,6 +139,43 @@ fn apply_changes(expected: &mut Value, changes: &Value) {
 }
 
 #[tokio::test]
+async fn an_answer_that_quotes_another_message_does_not_answer_the_latest_menu() {
+    let fixture: Fixture = serde_json::from_str(include_str!("fixtures/app_events.json")).expect("the fixture");
+    let setup = &fixture.setup;
+    let me = WhatsAppIdentity { number: setup.me.number.clone(), lid: setup.me.lid.clone() };
+    let chats = WhatsAppChats::new();
+    for menu in &setup.menus {
+        let post = MenuPost { chat_jid: menu.chat_jid.clone(), thread_key: menu.thread_key.clone(), buttons: menu.buttons.clone() };
+        chats.remember_menu(&menu.message_id, post);
+    }
+    let case = fixture.cases.iter().find(|case| case.name == "a decline quoting the menu").expect("the case");
+    let mut message = decode_journal(&case.journal).expect("the journal entry decodes");
+    let quote = message
+        .message
+        .as_mut()
+        .and_then(|content| content.extended_text_message.as_mut())
+        .and_then(|text| text.context_info.as_mut())
+        .expect("the quote");
+    quote.stanza_id = Some("ANOTHER".to_string());
+    let rules = SenderRules {
+        own_number: case.rules.own_number,
+        contacts: case.rules.contacts.iter().cloned().collect(),
+        groups: case.rules.groups.iter().cloned().collect(),
+        read_only: case.rules.read_only.iter().cloned().collect(),
+    };
+    let context = InboundContext {
+        me: &me,
+        now: setup.now,
+        rules: &rules,
+        chats: &chats,
+        lookups: &Lookups { setup },
+        history_only: false,
+    };
+    let event = whatsapp_inbound(&message, &context).await;
+    assert!(matches!(event, Some(WhatsAppEvent::Message { .. })));
+}
+
+#[tokio::test]
 async fn inbound_messages_match_the_typescript() {
     let fixture: Fixture = serde_json::from_str(include_str!("fixtures/app_events.json")).expect("the fixture");
     let setup = &fixture.setup;
