@@ -449,7 +449,7 @@ export const messages = defineMessages("settings", {
   "settings.mobileConnect.route.private.title": "Private network",
   "settings.mobileConnect.route.private.tailscale": "Tailscale found",
   "settings.mobileConnect.route.private.description":
-    "Tailscale or this Wi-Fi. Devices still sign in with CodeBot. Chats and files never go through CodeBot servers, and devices connect only on that network.",
+    "Works only at home on this Wi-Fi, or with Tailscale on both devices. On other networks, such as a hotel, devices cannot connect without Tailscale. Chats and files never go through CodeBot servers. Devices still sign in with CodeBot.",
   "settings.mobileConnect.route.error.load": "Could not load how devices connect.",
   "settings.mobileConnect.route.error.save": "Could not change how devices connect.",
   "settings.mobileConnect.disconnectInfo.description":
