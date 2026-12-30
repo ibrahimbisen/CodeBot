@@ -43,10 +43,29 @@ export interface ChannelsPort {
   onAttachmentImport?: CodeBotDesktopApi["agent"]["onAttachmentImport"];
 }
 
-export function channelsPort(): ChannelsPort {
+function channelCallsOf(agent: CodeBotDesktopApi["agent"], serverId: string): ChannelsPort["agent"] {
+  return {
+    ...agent,
+    listChannels: () => agent.listChannels(serverId),
+    readChannel: (input) => agent.readChannel(input, serverId),
+    channelCommand: (input) => agent.channelCommand(input, serverId),
+    deleteChannelMessage: (input) => agent.deleteChannelMessage(input, serverId),
+    setChannelImage: (input) => agent.setChannelImage(input, serverId),
+    respondToApproval: (input) => agent.respondToApproval(input, serverId),
+    respondToBrowserSecret: (input) => agent.respondToBrowserSecret(input, serverId),
+    respondToBrowserTakeover: (input) => agent.respondToBrowserTakeover(input, serverId),
+    respondToPrompt: (input) => agent.respondToPrompt(input, serverId),
+    clearChannelContext: (channelId) => agent.clearChannelContext(channelId, serverId),
+    compactChannelContext: (channelId) => agent.compactChannelContext(channelId, serverId),
+    channelCompactAvailability: (channelId) => agent.channelCompactAvailability(channelId, serverId),
+    deleteChannelHistory: (channelId) => agent.deleteChannelHistory(channelId, serverId),
+  };
+}
+
+export function channelsPort(serverId: string): ChannelsPort {
   const api = window.codebot;
   return {
-    agent: api.agent,
+    agent: channelCallsOf(api.agent, serverId),
     browser: api.browser,
     openUrl: (url) => api.openUrl(url),
     fileActions: "native",

@@ -478,7 +478,10 @@ const Turns = createSimpleContext({
         ids[0] === deliveryId
           ? Promise.resolve(true)
           : port
-              .reorderQueue({ agentId: agent.id, deliveryIds: [deliveryId, ...ids.filter((id) => id !== deliveryId)] })
+              .reorderQueue(
+                { agentId: agent.id, deliveryIds: [deliveryId, ...ids.filter((id) => id !== deliveryId)] },
+                serverId,
+              )
               .then(
                 () => true,
                 (error: unknown) => {
@@ -489,7 +492,7 @@ const Turns = createSimpleContext({
       void reorder.then((moved) => {
         if (!moved || activeTurns()[agent.id] !== turnId) return;
         return port
-          .interrupt({ agentId: agent.id, turnId })
+          .interrupt({ agentId: agent.id, turnId }, serverId)
           .then(() => analytics.track("queue_action", { action: "send_now", result: "succeeded" }))
           .catch((error: unknown) => failed(error, currentText().t("app.errorStatus.stop")));
       });
@@ -530,7 +533,7 @@ const Turns = createSimpleContext({
       const serverId = activeServerId();
       const analytics = desktopAnalytics.scope();
       void turnsPort()
-        .agent.reorderQueue({ agentId: agent.id, deliveryIds })
+        .agent.reorderQueue({ agentId: agent.id, deliveryIds }, serverId)
         .then(() => analytics.track("queue_action", { action: "reorder", result: "succeeded" }))
         .catch((error) => {
           analytics.track("queue_action", { action: "reorder", result: "failed", failure_code: "reorder_failed" });
@@ -549,7 +552,7 @@ const Turns = createSimpleContext({
       const serverId = activeServerId();
       const analytics = desktopAnalytics.scope();
       void turnsPort()
-        .agent.interrupt({ agentId: agent.id, turnId })
+        .agent.interrupt({ agentId: agent.id, turnId }, serverId)
         .then(() => analytics.track("queue_action", { action: "interrupt", result: "succeeded" }))
         .catch((error) => {
           analytics.track("queue_action", {

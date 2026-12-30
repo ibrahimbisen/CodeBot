@@ -2019,6 +2019,10 @@ button.chat-action-target:active,
   color: var(--codebot-danger-text);
 }
 
+.pending-send-status[data-state="waiting"] .pending-send-label {
+  color: var(--codebot-text-muted);
+}
+
 .pending-send-label:not(:empty) {
   margin-inline-end: var(--codebot-space-1);
 }

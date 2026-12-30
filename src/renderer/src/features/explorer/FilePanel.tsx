@@ -78,6 +78,8 @@ export interface FilePanelProps {
 
 type Notice = "changed" | "deleted";
 
+type LoadKind = "first" | "reload" | "background";
+
 interface FileState {
   status: "loading" | "ready" | "error";
   error: unknown;
@@ -119,6 +121,7 @@ export function FilePanel(props: FilePanelProps): JSX.Element {
   });
   const [kind, setKind] = createSignal<ExplorerPreviewKind | null>(null);
   let disposed = false;
+  let reads = 0;
   onCleanup(() => {
     disposed = true;
   });
@@ -168,7 +171,16 @@ export function FilePanel(props: FilePanelProps): JSX.Element {
     return true;
   }
 
-  async function load(initial: boolean): Promise<void> {
+  function markChanged(): void {
+    setState((draft) => {
+      draft.notice = "changed";
+    });
+  }
+
+  async function load(reason: LoadKind): Promise<void> {
+    const initial = reason === "first";
+    reads += 1;
+    const read = reads;
     if (initial)
       setState((draft) => {
         draft.status = "loading";
@@ -176,7 +188,8 @@ export function FilePanel(props: FilePanelProps): JSX.Element {
     if (initial && (await restoreDraft())) return;
     try {
       const file = await port.read({ scope: props.scope, path: props.path }, props.serverId);
-      if (disposed) return;
+      if (disposed || read !== reads) return;
+      if (reason === "background" && dirty()) return markChanged();
       const found = explorerPreviewKind(file);
       setKind(found);
       setState((draft) => {
@@ -190,7 +203,12 @@ export function FilePanel(props: FilePanelProps): JSX.Element {
         if (initial) draft.mode = found !== null ? "preview" : "edit";
       });
     } catch (error) {
-      if (disposed) return;
+      if (disposed || read !== reads) return;
+      if (dirty() && !initial) {
+        markChanged();
+        if (reason === "reload") actionToast.error(errorMessage(error, t("explorer.file.loadFailed")));
+        return;
+      }
       setState((draft) => {
         draft.status = "error";
         draft.error = error;
@@ -210,17 +228,15 @@ export function FilePanel(props: FilePanelProps): JSX.Element {
     }
     const known = state.version;
     if (known && known.modifiedAt === entry.modifiedAt && known.size === entry.size) return;
-    if (dirty())
-      setState((draft) => {
-        draft.notice = "changed";
-      });
-    else await load(false);
+    if (dirty()) markChanged();
+    else await load("background");
   }
 
   async function save(overwrite: boolean): Promise<void> {
     const file = state.file;
     const text = file?.text;
-    if (!file || !text || text.readOnly || state.saving) return;
+    if (disposed || !file || !text || text.readOnly || state.saving) return;
+    reads += 1;
     const content = state.draft;
     const keptBefore = draftKey === undefined ? undefined : explorerDrafts.get(draftKey);
     setState((draft) => {
@@ -271,7 +287,7 @@ export function FilePanel(props: FilePanelProps): JSX.Element {
   onSettled(() => {
     session.start();
     void loadExplorerIcons();
-    void load(true);
+    void load("first");
   });
 
   const stopChanges = session.onChange((change) => {
@@ -448,7 +464,7 @@ export function FilePanel(props: FilePanelProps): JSX.Element {
             </AlertContent>
             <AlertActions>
               <Show when={notice() === "changed"}>
-                <Button variant="secondary" size="xs" onClick={() => void load(false)}>
+                <Button variant="secondary" size="xs" onClick={() => void load("reload")}>
                   <RefreshCw aria-hidden="true" />
                   {t("explorer.file.reload")}
                 </Button>
@@ -473,7 +489,7 @@ export function FilePanel(props: FilePanelProps): JSX.Element {
             <div class="explorer-file-state">
               <FileIcon aria-hidden="true" />
               <p>{errorMessage(state.error, t("explorer.file.loadFailed"))}</p>
-              <Button variant="secondary" size="sm" onClick={() => void load(true)}>
+              <Button variant="secondary" size="sm" onClick={() => void load("first")}>
                 {t("common.retry")}
               </Button>
             </div>

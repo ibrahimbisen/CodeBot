@@ -3,9 +3,11 @@
 import type { DraftAttachment } from "@codebot/contracts/ipc";
 import {
   AgentDock,
+  type AgentDockDrafts,
   type AgentDockFiles,
   type AgentDockSeat,
   type AgentDockSendResult,
+  createAgentDockDrafts,
 } from "@codebot/ui/features/agent-dock/AgentDock";
 import { cleanup, render, screen } from "@solidjs/testing-library";
 import { flush } from "solid-js";
@@ -41,6 +43,7 @@ afterEach(() => cleanup());
 async function mount(options: {
   onSend: (text: string, ids: string[]) => Promise<AgentDockSendResult>;
   paste?: AgentDockFiles["paste"];
+  drafts?: AgentDockDrafts;
 }) {
   const files: AgentDockFiles = {
     paste: options.paste ?? (async () => ({ result: undefined, accepted: [picture("d1")] })),
@@ -56,6 +59,7 @@ async function mount(options: {
       onRemove={() => {}}
       onSend={(_seat, text, ids) => options.onSend(text, ids)}
       files={files}
+      drafts={options.drafts}
       onOpenInMain={() => {}}
       agents={[]}
     />
@@ -248,5 +252,17 @@ describe("dock chat send with a pasted picture", () => {
     expect(onSend).toHaveBeenCalledTimes(2);
     expect(onSend.mock.calls[1]?.[1]).toEqual([]);
     expect(dock.removeButtons()).toBe(0);
+  });
+});
+
+describe("dock chat text", () => {
+  it("is still there when the dock comes back", async () => {
+    const drafts = createAgentDockDrafts();
+    const onSend = vi.fn<(text: string, ids: string[]) => Promise<AgentDockSendResult>>();
+    const dock = await mount({ onSend, drafts });
+    await typeText(dock.editor, "half a message");
+    cleanup();
+    const again = await mount({ onSend, drafts });
+    expect(again.editor.textContent).toBe("half a message");
   });
 });

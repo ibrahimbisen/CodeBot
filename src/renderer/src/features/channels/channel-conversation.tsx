@@ -201,7 +201,7 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
     clientMessageId?: string,
   ): Promise<SendMessageResult> {
     if (readOnly()) return { error: t("channel.error.archived") };
-    if (!env.connectionReady()) return { error: t("channel.error.notConnected") };
+    if (channels.current() && !env.connectionReady()) return { error: t("channel.error.notConnected") };
     if (body.length > CHANNEL_MESSAGE_TEXT_LIMIT) return { error: t("channel.error.tooLong") };
     const sequenceBefore = firstSendSequence(sendSequences, clientMessageId, page()?.throughSequence ?? 0);
     const mention = leadingAddress(body).mentions[0];
@@ -216,9 +216,8 @@ export function createChannelConversation(env: ChannelConversationEnvironment) {
         attachmentDraftIds,
         ...(group.isGroup() ? groupSendFields(body) : {}),
       });
-      const messageId = sentChannelMessageId(after, sequenceBefore, body, env.isOwnSender);
-      if (messageId && clientMessageId) sendSequences.delete(clientMessageId);
-      return messageId ? { messageId } : { error: t("channel.error.action") };
+      if (clientMessageId) sendSequences.delete(clientMessageId);
+      return { messageId: after && sentChannelMessageId(after, sequenceBefore, body, env.isOwnSender) };
     } catch (error) {
       const details = errorDetails(error, t("channel.error.action"));
       return { error: details.message, reference: details.reference };

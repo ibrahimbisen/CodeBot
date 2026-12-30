@@ -113,6 +113,7 @@ export interface ClaudeSaveHookInput extends ClaudeSettingsProject {
   previousEvent?: string;
   groupIndex?: number;
   hookIndex?: number;
+  expectedCommand?: string;
 }
 
 export interface ClaudeRemoveHookInput extends ClaudeSettingsProject {
@@ -120,6 +121,7 @@ export interface ClaudeRemoveHookInput extends ClaudeSettingsProject {
   event: string;
   groupIndex: number;
   hookIndex: number;
+  expectedCommand?: string;
 }
 
 export interface ClaudeSetValueInput extends ClaudeSettingsProject {
@@ -279,7 +281,8 @@ export function isClaudeSaveHookInput(value: unknown): value is ClaudeSaveHookIn
     (value.timeout === undefined || value.timeout === null || typeof value.timeout === "number") &&
     (value.previousEvent === undefined || isBoundedString(value.previousEvent, CLAUDE_SETTINGS_LIMITS.event)) &&
     (value.groupIndex === undefined || isIndex(value.groupIndex)) &&
-    (value.hookIndex === undefined || isIndex(value.hookIndex))
+    (value.hookIndex === undefined || isIndex(value.hookIndex)) &&
+    (value.expectedCommand === undefined || isString(value.expectedCommand))
   );
 }
 
@@ -290,7 +293,8 @@ export function isClaudeRemoveHookInput(value: unknown): value is ClaudeRemoveHo
     isScope(value.scope) &&
     isBoundedString(value.event, CLAUDE_SETTINGS_LIMITS.event) &&
     isIndex(value.groupIndex) &&
-    isIndex(value.hookIndex)
+    isIndex(value.hookIndex) &&
+    (value.expectedCommand === undefined || isString(value.expectedCommand))
   );
 }
 

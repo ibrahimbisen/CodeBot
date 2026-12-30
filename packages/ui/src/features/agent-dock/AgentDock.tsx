@@ -237,15 +237,25 @@ export interface AgentDockProps {
   onShelfChange?: ((shown: boolean) => void) | undefined;
   loadChatExtras?: (() => Promise<void>) | undefined;
   voice?: AgentDockVoice | undefined;
+  drafts?: AgentDockDrafts | undefined;
   onShapeChange?: ((parts: readonly AgentDockShapeRect[] | null) => void) | undefined;
+}
+
+interface DockDraftState {
+  texts: Record<string, string>;
+  files: Record<string, DraftAttachment[]>;
+}
+
+export type AgentDockDrafts = ReturnType<typeof createAgentDockDrafts>;
+
+export function createAgentDockDrafts() {
+  return createStore<DockDraftState>({ texts: {}, files: {} });
 }
 
 interface DockState {
   seats: string[];
   open: string | null;
   shown: string | null;
-  drafts: Record<string, string>;
-  files: Record<string, DraftAttachment[]>;
   pending: Record<string, AgentDockPendingMessage[]>;
   errors: Record<string, string | null>;
   sending: Record<string, boolean>;
@@ -332,14 +342,13 @@ export function AgentDock(props: AgentDockProps) {
     seats: [...initialSeats],
     open: null,
     shown: null,
-    drafts: {},
-    files: {},
     pending: {},
     errors: {},
     sending: {},
     focus: 0,
     pinned: false,
   });
+  const [drafts, setDrafts] = untrack(() => props.drafts) ?? createAgentDockDrafts();
   const seatProps = createMemo((previous?: Map<string, AgentDockSeat>) => {
     const next = new Map(previous);
     for (const seat of props.seats) next.set(agentDockSeatKey(seatRef(seat)), seat);
@@ -852,10 +861,10 @@ export function AgentDock(props: AgentDockProps) {
       onStart: () =>
         voice.onStart({
           seatKey: id,
-          draft: () => state.drafts[id] ?? "",
+          draft: () => drafts.texts[id] ?? "",
           setDraft: (text) =>
-            setState((draft) => {
-              draft.drafts[id] = text;
+            setDrafts((draft) => {
+              draft.texts[id] = text;
             }),
           send: (text) => void send(id, text),
           showError: (message) =>
@@ -1122,9 +1131,9 @@ export function AgentDock(props: AgentDockProps) {
     // `state` shows a write only after the next flush, so a second press in the same tick would send the same files again.
     if (!id || sendingNow.has(id) || state.sending[id]) return;
     if (pasting[id]) return;
-    const typed = (draft ?? state.drafts[id] ?? "").trim();
+    const typed = (draft ?? drafts.texts[id] ?? "").trim();
     // A picture that an earlier send used is gone on the host, even when a late paste or a restore brought it back.
-    const files = (state.files[id] ?? []).filter((file) => !used.has(file.id));
+    const files = (drafts.files[id] ?? []).filter((file) => !used.has(file.id));
     const named = attachmentReferenceIds(typed);
     // The pictures always go; another file goes when its name is still in the text (as in the main chat).
     const sent = files.filter((file) => file.kind === "image" || named.has(file.id));
@@ -1135,11 +1144,13 @@ export function AgentDock(props: AgentDockProps) {
     const after = props.chat(seat).messages.at(-1)?.id ?? null;
     const sentIds = new Set(sent.map((file) => file.id));
     sendingNow.add(id);
-    setState((draft) => {
-      draft.drafts[id] = "";
+    setDrafts((draft) => {
+      draft.texts[id] = "";
       const rest = (draft.files[id] ?? []).filter((file) => !sentIds.has(file.id) && !used.has(file.id));
       if (rest.length) draft.files[id] = rest;
       else delete draft.files[id];
+    });
+    setState((draft) => {
       draft.errors[id] = null;
       draft.sending[id] = true;
       draft.pending[id] = [
@@ -1157,6 +1168,18 @@ export function AgentDock(props: AgentDockProps) {
     } finally {
       sendingNow.delete(id);
     }
+    if ("error" in result) {
+      const failure = result.error;
+      const kept = sent.filter((file) => !failure.includes(file.id) && !used.has(file.id));
+      setDrafts((draft) => {
+        const now = draft.texts[id] ?? "";
+        if (!now) draft.texts[id] = typed;
+        else if (!now.includes(typed)) draft.texts[id] = `${typed}\n${now}`;
+        const present = new Set((draft.files[id] ?? []).map((file) => file.id));
+        const back = [...kept.filter((file) => !present.has(file.id)), ...(draft.files[id] ?? [])];
+        if (back.length) draft.files[id] = back;
+      });
+    }
     setState((draft) => {
       draft.sending[id] = false;
       const pending = draft.pending[id] ?? [];
@@ -1168,15 +1191,6 @@ export function AgentDock(props: AgentDockProps) {
         // The text and the files stay, so the user can send again. A picture that the host names as gone (used or
         // cleaned up) cannot be sent again: it is dropped and the text stays.
         const gone = sent.filter((file) => failure.includes(file.id));
-        const goneIds = new Set(gone.map((file) => file.id));
-        // Text that the user typed while the send ran stays too, after the text of the failed message.
-        const now = draft.drafts[id] ?? "";
-        if (!now) draft.drafts[id] = typed;
-        else if (!now.includes(typed)) draft.drafts[id] = `${typed}\n${now}`;
-        const kept = sent.filter((file) => !goneIds.has(file.id) && !used.has(file.id));
-        const present = new Set((draft.files[id] ?? []).map((file) => file.id));
-        const back = [...kept.filter((file) => !present.has(file.id)), ...(draft.files[id] ?? [])];
-        if (back.length) draft.files[id] = back;
         if (gone.length) draft.errors[id] = t("agent.dock.pictureGone");
         return;
       }
@@ -1207,16 +1221,18 @@ export function AgentDock(props: AgentDockProps) {
     try {
       const { result, accepted, error } = await port.paste({
         files,
-        text: () => state.drafts[id] ?? "",
-        attached: () => state.files[id] ?? [],
+        text: () => drafts.texts[id] ?? "",
+        attached: () => drafts.files[id] ?? [],
         selection,
         pastedText,
         key: id,
         setPreviews,
       });
-      setState((draft) => {
-        if (result) draft.drafts[id] = result.value;
+      setDrafts((draft) => {
+        if (result) draft.texts[id] = result.value;
         if (accepted.length) draft.files[id] = [...(draft.files[id] ?? []), ...accepted];
+      });
+      setState((draft) => {
         draft.errors[id] = error ?? null;
       });
       return result;
@@ -1226,11 +1242,11 @@ export function AgentDock(props: AgentDockProps) {
   }
 
   function removeFile(id: string, file: DraftAttachment): void {
-    setState((draft) => {
+    setDrafts((draft) => {
       const rest = (draft.files[id] ?? []).filter((item) => item.id !== file.id);
       if (rest.length) draft.files[id] = rest;
       else delete draft.files[id];
-      draft.drafts[id] = removeReference(draft.drafts[id] ?? "", file.id);
+      draft.texts[id] = removeReference(draft.texts[id] ?? "", file.id);
     });
     props.files?.discard([file]);
   }
@@ -1676,10 +1692,10 @@ export function AgentDock(props: AgentDockProps) {
                       seat={seat()}
                       chat={props.chat(refOfKey(id))}
                       notice={props.notice?.text}
-                      draft={state.drafts[id] ?? ""}
+                      draft={drafts.texts[id] ?? ""}
                       pending={state.pending[id] ?? []}
-                      files={state.files[id] ?? []}
-                      rowFiles={rowFiles(state.drafts[id] ?? "", state.files[id] ?? [])}
+                      files={drafts.files[id] ?? []}
+                      rowFiles={rowFiles(drafts.texts[id] ?? "", drafts.files[id] ?? [])}
                       pendingImages={previews().filter((preview) => preview.draftKey === id)}
                       onPasteFiles={
                         props.files ? (files, selection, text) => pasteFiles(id, files, selection, text) : undefined
@@ -1689,8 +1705,8 @@ export function AgentDock(props: AgentDockProps) {
                       sending={state.sending[id] ?? false}
                       focusRequest={state.focus}
                       onDraftChange={(value) =>
-                        setState((draft) => {
-                          draft.drafts[id] = value;
+                        setDrafts((draft) => {
+                          draft.texts[id] = value;
                         })
                       }
                       onSend={() => void send()}

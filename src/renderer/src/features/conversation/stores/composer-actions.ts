@@ -893,14 +893,14 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     deps.pendingSends.add(
       target,
       { draft, text, retrySafe, voiceRecordingDraftId, queued, channel },
-      async (pending) => {
+      async (pending, sender = send) => {
         rememberAttachmentKinds(pending.draft.attachments);
         deps.pendingSends.showPreviews(
           target,
           pending.clientMessageId,
           await localImagePreviews(pending.draft.attachments.filter((item) => !pending.previewUrls[item.id])),
         );
-        const result = await send(
+        const result = await sender(
           pending.text,
           pending.draft.attachments.map((item) => item.id),
           pending.draft.replyToMessageId,
@@ -912,6 +912,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
           playActionSound("error");
           voice?.onFailed();
         } else {
+          if (result.messageId === null) return result;
           dictatedSent?.(result.messageId);
           if (steer && onScreen()) steerQueued?.(result.messageId);
         }
@@ -922,7 +923,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
 
   function retryPendingSend(clientMessageId: string): void {
     const target = deps.currentTarget();
-    if (target) deps.pendingSends.retry(target, clientMessageId);
+    if (target) deps.pendingSends.retry(target, clientMessageId, deps.props.onSendMessage);
   }
 
   function editPendingSend(clientMessageId: string): void {

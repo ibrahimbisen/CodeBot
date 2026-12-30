@@ -54,8 +54,8 @@ export interface GroupChatApi {
 export function desktopGroupChat(api: CodeBotDesktopApi, serverId: () => string): GroupChatApi {
   return {
     listPeople: () => api.servers.listPeople(serverId()),
-    setPeople: (input) => api.agent.setChannelPeople(input),
-    setTyping: (input) => api.agent.channelTyping(input),
+    setPeople: (input) => api.agent.setChannelPeople(input, serverId()),
+    setTyping: (input) => api.agent.channelTyping(input, serverId()),
     guests: (input) => api.agent.channelGuests(input, serverId()),
     invitations: (input) => api.agent.channelInvitations(input, serverId()),
     visiting: (input) => api.agent.channelVisitingAgents(input, serverId()),

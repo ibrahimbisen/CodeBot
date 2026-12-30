@@ -10,6 +10,7 @@ import {
   explorerScopeKey,
 } from "@codebot/contracts/ipc";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
+import { sourceText } from "@codebot/i18n/source";
 import { createStore, flush } from "solid-js";
 import { type ExplorerPort, explorerPort } from "./explorer-port";
 
@@ -105,6 +106,16 @@ export function explorerGitRepository(status: ExplorerGitStatus | undefined): st
   return status?.repositories?.length && status.repository !== null ? status.repository : undefined;
 }
 
+const MISSING_FOLDER_TEXTS = [
+  sourceText("error.explorer.notFound"),
+  sourceText("error.explorer.notDirectory"),
+  sourceText("error.explorer.outside"),
+];
+
+function isMissingFolder(error: unknown): boolean {
+  return error instanceof Error && MISSING_FOLDER_TEXTS.some((text) => error.message.includes(text));
+}
+
 function emptyDirectory(): ExplorerDirectoryState {
   return { entries: [], total: 0, more: false, loading: false, loaded: false, error: null };
 }
@@ -137,6 +148,8 @@ function createSession(serverId: string, scope: ExplorerScope, port: ExplorerPor
   let gitRunning = false;
   let gitAgain = false;
   let lastFocusRefresh = 0;
+  const directoryRuns = new Map<string, Promise<void>>();
+  const readAgain = new Set<string>();
 
   const expandedPaths = () => Object.keys(state.expanded).filter((path) => state.expanded[path] === true);
 
@@ -180,9 +193,28 @@ function createSession(serverId: string, scope: ExplorerScope, port: ExplorerPor
       .join("/");
   }
 
-  async function loadDirectory(path: string, quiet: boolean): Promise<boolean> {
+  function occupyDirectory(path: string, task: () => Promise<void>): Promise<void> {
+    const run = (async () => {
+      try {
+        await task();
+      } finally {
+        while (!disposed && readAgain.delete(path)) await readDirectory(path, true);
+        directoryRuns.delete(path);
+      }
+    })();
+    directoryRuns.set(path, run);
+    return run;
+  }
+
+  function loadDirectory(path: string, quiet: boolean): Promise<void> {
+    const running = directoryRuns.get(path);
+    if (!running) return occupyDirectory(path, () => readDirectory(path, quiet));
+    if (quiet) readAgain.add(path);
+    return running;
+  }
+
+  async function readDirectory(path: string, quiet: boolean): Promise<void> {
     const known = state.directories[path];
-    if (known?.loading) return true;
     setState((draft) => {
       const directory = draft.directories[path] ?? emptyDirectory();
       directory.loading = true;
@@ -200,21 +232,22 @@ function createSession(serverId: string, scope: ExplorerScope, port: ExplorerPor
         total = page.total;
         more = page.more && page.entries.length > 0;
       }
-      if (disposed) return false;
+      if (disposed) return;
       setState((draft) => {
         draft.directories[path] = { entries, total, more, loading: false, loaded: true, error: null };
       });
-      return true;
     } catch (error) {
-      if (disposed) return false;
+      if (disposed) return;
+      const gone = quiet && isMissingFolder(error);
       setState((draft) => {
-        if (quiet) {
+        const directory = draft.directories[path];
+        if (gone) {
           delete draft.directories[path];
           delete draft.expanded[path];
-        } else draft.directories[path] = { ...emptyDirectory(), loaded: true, error };
+        } else if (quiet && directory?.loaded) directory.loading = false;
+        else draft.directories[path] = { ...emptyDirectory(), loaded: true, error };
       });
-      if (quiet) saveExpanded();
-      return false;
+      if (gone) saveExpanded();
     }
   }
 
@@ -330,7 +363,8 @@ function createSession(serverId: string, scope: ExplorerScope, port: ExplorerPor
   }
 
   function reloadLoaded(paths: readonly string[]): void {
-    for (const path of paths) if (state.directories[path]?.loaded) void loadDirectory(path, true);
+    for (const path of paths)
+      if (state.directories[path]?.loaded || directoryRuns.has(path)) void loadDirectory(path, true);
   }
 
   function handleChange(change: ExplorerChange): void {
@@ -355,7 +389,8 @@ function createSession(serverId: string, scope: ExplorerScope, port: ExplorerPor
       draft.expanded[path] = true;
     });
     saveExpanded();
-    if (!state.directories[path]?.loaded) await loadDirectory(path, false);
+    const known = state.directories[path];
+    if (!known?.loaded || known.error !== null) await loadDirectory(path, false);
     syncWatch();
   }
 
@@ -405,15 +440,18 @@ function createSession(serverId: string, scope: ExplorerScope, port: ExplorerPor
     },
     async loadMore(path) {
       const directory = state.directories[path];
-      if (!directory?.more || directory.loading) return;
-      const page = await port.list({ scope, path, offset: directory.entries.length }, serverId);
-      if (disposed) return;
-      setState((draft) => {
-        const current = draft.directories[path];
-        if (!current) return;
-        current.entries.push(...page.entries);
-        current.total = page.total;
-        current.more = page.more && page.entries.length > 0;
+      if (!directory?.more || directoryRuns.has(path)) return;
+      const offset = directory.entries.length;
+      await occupyDirectory(path, async () => {
+        const page = await port.list({ scope, path, offset }, serverId);
+        if (disposed) return;
+        setState((draft) => {
+          const current = draft.directories[path];
+          if (!current) return;
+          current.entries.push(...page.entries);
+          current.total = page.total;
+          current.more = page.more && page.entries.length > 0;
+        });
       });
     },
     refreshGit,

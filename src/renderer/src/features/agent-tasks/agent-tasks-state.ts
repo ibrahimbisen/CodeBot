@@ -9,7 +9,7 @@ import type {
 import type { AppTextKey } from "@codebot/i18n";
 import { retryOperationIds } from "@codebot/team-client/retry-operation-id";
 import { currentText } from "@codebot/ui/text";
-import { createEffect, createMemo, createStore, untrack } from "solid-js";
+import { createEffect, createMemo, createStore, flush, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { desktopAnalytics } from "../../analytics";
 import { isQuietSteerRefusal } from "../../quiet-steer-refusal";
@@ -437,6 +437,13 @@ export function createAgentTasks(options: AgentTasksOptions) {
     }
   }
 
+  function endLoadingLatest(taskId: string): void {
+    setState((current) => {
+      const entry = current.history[taskId];
+      if (entry) entry.loadingLatest = false;
+    });
+  }
+
   async function loadLatest(agentId: string, taskId: string): Promise<void> {
     const history = state.history[taskId];
     if (!history?.hasNewer || history.loadingLatest) return;
@@ -448,7 +455,13 @@ export function createAgentTasks(options: AgentTasksOptions) {
     });
     try {
       const snapshot = await port().readTask({ agentId, taskId });
-      if (!scopeIsCurrent() || readRequests.get(taskId) !== request) return;
+      if (!scopeIsCurrent()) return;
+      if (readRequests.get(taskId) !== request) {
+        endLoadingLatest(taskId);
+        flush();
+        await loadLatest(agentId, taskId);
+        return;
+      }
       rememberNewest(taskId, snapshot);
       setState((current) => {
         current.conversations[taskId] = snapshot;
@@ -456,11 +469,9 @@ export function createAgentTasks(options: AgentTasksOptions) {
       });
       readHistory(agentId, taskId, snapshot);
     } catch (error) {
-      if (!scopeIsCurrent() || readRequests.get(taskId) !== request) return;
-      setState((current) => {
-        const entry = current.history[taskId];
-        if (entry) entry.loadingLatest = false;
-      });
+      if (!scopeIsCurrent()) return;
+      endLoadingLatest(taskId);
+      if (readRequests.get(taskId) !== request) return;
       const { t, errorMessage } = currentText();
       actionToast.error(errorMessage(error, t("conversation.threads.error.read")));
     }
@@ -786,7 +797,8 @@ export function createAgentTasks(options: AgentTasksOptions) {
       () => port().deleteTask({ agentId, taskId }, serverId),
       "conversation.threads.error.delete",
     );
-    if (done === null || !scopeIsCurrent()) return false;
+    if (done === null) return false;
+    if (!scopeIsCurrent()) return true;
     setState((current) => {
       delete current.conversations[taskId];
       delete current.history[taskId];
@@ -910,8 +922,11 @@ export function createAgentTasks(options: AgentTasksOptions) {
       if (snapshot.tasks.some((task) => task.state === "running")) agentIds.add(snapshot.agentId);
     for (const agentId of agentIds) {
       if (!keepArchivedPages) dropArchivedPages(agentId);
-      void loadTasks(agentId).then((loaded) => {
-        if (!loaded) return;
+      const read = loadTasks(agentId);
+      const request = listRequests.get(agentId);
+      void read.then((loaded) => {
+        const replaced = listRequests.get(agentId) !== request;
+        if (!scopeIsCurrent() || (!loaded && !replaced)) return;
         for (const [taskId, conversation] of Object.entries(state.conversations)) {
           if (conversation.agentId === agentId) openTask(agentId, taskId);
         }
