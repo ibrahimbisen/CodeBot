@@ -195,7 +195,13 @@ impl ClientDriver {
     /// node handler then ends and reports `Closed`.
     pub async fn run(self, cancel: CancellationToken) {
         let ClientDriver { client, nodes, socket } = self;
-        tokio::join!(socket.run(cancel), Arc::clone(&client).run(nodes), client.qr_timer());
+        let (work, queued) = mpsc::unbounded_channel();
+        tokio::join!(
+            socket.run(cancel),
+            client.sort_nodes(nodes, work),
+            Arc::clone(&client).run(queued),
+            client.qr_timer()
+        );
     }
 }
 
@@ -551,6 +557,28 @@ impl Client {
         let _ = self.events.send(event).await;
     }
 
+    async fn sort_nodes(&self, mut nodes: mpsc::UnboundedReceiver<Node>, work: mpsc::UnboundedSender<Node>) {
+        loop {
+            let node = tokio::select! {
+                biased;
+                node = nodes.recv() => node,
+                _ = self.socket.closed() => None,
+            };
+            let Some(node) = node else { return };
+            if node.tag != "ack" {
+                if work.send(node).is_err() {
+                    return;
+                }
+            } else if node.get_attr("class") == Some("message") {
+                self.emit(ClientEvent::MessageAck {
+                    id: node.get_attr("id").unwrap_or_default().to_string(),
+                    error: node.get_attr("error").map(str::to_string),
+                })
+                .await;
+            }
+        }
+    }
+
     async fn run(self: Arc<Self>, mut nodes: mpsc::UnboundedReceiver<Node>) {
         loop {
             let node = tokio::select! {
@@ -599,16 +627,6 @@ impl Client {
             "receipt" => self.on_receipt(&node).await,
             "notification" => self.on_notification(&node).await,
             "call" => self.send_ack(&node, None).await,
-            "ack" => {
-                if node.get_attr("class") == Some("message") {
-                    self.emit(ClientEvent::MessageAck {
-                        id: node.get_attr("id").unwrap_or_default().to_string(),
-                        error: node.get_attr("error").map(str::to_string),
-                    })
-                    .await;
-                }
-                Ok(())
-            }
             _ => Ok(()),
         };
         if let Err(error) = result {
@@ -1120,7 +1138,12 @@ impl Client {
         }
         self.decrypt_into(node, &mut msg, &author, &sender)?;
 
-        if msg.is_ciphertext_stub() && msg.category.as_deref() != Some("peer") {
+        let unreadable = msg.is_ciphertext_stub() && msg.category.as_deref() != Some("peer");
+        if !unreadable {
+            *acked = true;
+            self.emit(ClientEvent::Message(Box::new(msg.clone()))).await;
+        }
+        if unreadable {
             let reason = msg.stub_parameters.first().cloned().unwrap_or_default();
             if reason == MISSING_KEYS_ERROR_TEXT {
                 *acked = true;
@@ -1160,7 +1183,6 @@ impl Client {
             } else if !self.send_active_receipts.load(std::sync::atomic::Ordering::Relaxed) {
                 kind = Some("inactive");
             }
-            *acked = true;
             self.send_receipt(&msg.key.remote_jid, participant.as_deref(), &[msg.key.id.clone()], kind)
                 .await?;
             let history = msg
@@ -1174,10 +1196,11 @@ impl Client {
                 self.send_receipt(&jid, None, &[msg.key.id.clone()], Some("hist_sync")).await?;
             }
         } else {
-            *acked = true;
             self.send_ack(node, None).await?;
         }
-        self.emit(ClientEvent::Message(Box::new(msg))).await;
+        if unreadable {
+            self.emit(ClientEvent::Message(Box::new(msg))).await;
+        }
         Ok(())
     }
 

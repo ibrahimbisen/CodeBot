@@ -241,6 +241,20 @@ struct Inner {
     chat_queues: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
+struct ConnectionEvents {
+    session: Arc<WhatsAppSession>,
+    events: mpsc::Receiver<ClientEvent>,
+}
+
+impl Drop for ConnectionEvents {
+    fn drop(&mut self) {
+        self.events.close();
+        while let Ok(event) = self.events.try_recv() {
+            self.session.on_late_event(event);
+        }
+    }
+}
+
 /// A map that forgets its oldest entries past `CHAT_MEMORY_LIMIT` (`remember`).
 struct Memory<V> {
     map: HashMap<String, V>,
@@ -641,13 +655,12 @@ impl WhatsAppSession {
             Some(fetch) => fetch().await,
             None => None,
         };
-        let version = fetched.or(cached).unwrap_or(DEFAULT_VERSION);
         if let Some(fetched) = fetched {
             let text = serde_json::to_string(&fetched.to_vec()).unwrap_or_default();
             let _ = self.store.set_meta(VERSION_META, &text);
+            self.lock().version = Some(fetched);
         }
-        self.lock().version = Some(version);
-        version
+        fetched.or(cached).unwrap_or(DEFAULT_VERSION)
     }
 
     /// Asks `run` for a new connection attempt after `delay`; a running attempt is cancelled.
@@ -725,9 +738,10 @@ impl WhatsAppSession {
         self: &Arc<Self>,
         generation: u64,
         client: Arc<Client>,
-        mut events: mpsc::Receiver<ClientEvent>,
+        events: mpsc::Receiver<ClientEvent>,
         driver: ClientDriver,
     ) {
+        let mut events = ConnectionEvents { session: Arc::clone(self), events };
         let stop_driver = CancellationToken::new();
         let driver = driver.run(stop_driver.clone());
         tokio::pin!(driver);
@@ -747,10 +761,11 @@ impl WhatsAppSession {
                     }
                     break;
                 }
-                event = events.recv() => event,
+                event = events.events.recv() => event,
             };
             let Some(event) = event else { break };
             if self.lock().generation != generation {
+                self.on_late_event(event);
                 client.close(CloseReason::new(reason::CONNECTION_CLOSED, "Connection Terminated"));
                 break;
             }
@@ -769,20 +784,7 @@ impl WhatsAppSession {
                     }
                 }
                 ClientEvent::PendingNotificationsDone { .. } => {}
-                ClientEvent::Message(message) => {
-                    let mut inner = self.lock();
-                    if inner.pairing && !self.store.linked() {
-                        continue;
-                    }
-                    let append = message.offline;
-                    Self::emit(
-                        &mut inner,
-                        SessionEvent::Messages {
-                            messages: vec![*message],
-                            append,
-                        },
-                    );
-                }
+                ClientEvent::Message(message) => self.on_message(*message),
                 ClientEvent::Receipt(receipt) => Self::emit(&mut self.lock(), SessionEvent::Receipt(receipt)),
                 ClientEvent::MessageAck { id, error } => {
                     if let Some(waiter) = self.lock().acks.remove(&id) {
@@ -799,6 +801,21 @@ impl WhatsAppSession {
         stop_driver.cancel();
         if !driver_done {
             let _ = tokio::time::timeout(Duration::from_secs(2), driver).await;
+        }
+    }
+
+    fn on_message(&self, message: WaMessage) {
+        let mut inner = self.lock();
+        if inner.pairing && !self.store.linked() {
+            return;
+        }
+        let append = message.offline;
+        Self::emit(&mut inner, SessionEvent::Messages { messages: vec![message], append });
+    }
+
+    fn on_late_event(&self, event: ClientEvent) {
+        if let ClientEvent::Message(message) = event {
+            self.on_message(*message);
         }
     }
 
@@ -824,6 +841,9 @@ impl WhatsAppSession {
             let mut inner = self.lock();
             if inner.generation != generation {
                 return;
+            }
+            if code == Some(reason::CLIENT_TOO_OLD) {
+                inner.version = None;
             }
             let decision = close_decision(code, inner.pairing && !self.store.linked(), inner.restarted_once, inner.code_shown);
             if inner.opened_at.is_some_and(|at| at.elapsed() >= self.timings.stable) {
@@ -978,7 +998,8 @@ impl WhatsAppSession {
         let deadline = Instant::now() + self.timings.send_deadline;
         let mut attempt = 1;
         loop {
-            let client = self.open_client(deadline).await?;
+            let unsure = move |error: SendError| if attempt > 1 { SendError::NotConfirmed } else { error };
+            let client = self.open_client(deadline).await.map_err(unsure)?;
             let post_chat = compose::edited_or_deleted_id(&outgoing.message)
                 .and_then(|id| self.lock().post_chats.get(&id).cloned());
             let address = match post_chat {
@@ -1010,7 +1031,7 @@ impl WhatsAppSession {
                 Some(media) => match media_message(&client, media).await {
                     Ok(message) => message,
                     Err(error) => {
-                        return Err(SendError::Other(error));
+                        return Err(unsure(SendError::Other(error)));
                     }
                 },
             };
@@ -1044,10 +1065,10 @@ impl WhatsAppSession {
             // connection that closes before the ack is.
             if let Err(error) = relayed {
                 self.lock().acks.remove(&id);
-                return Err(match error {
+                return Err(unsure(match error {
                     ClientError::Socket(SocketError::Closed(_)) => SendError::NotConnected,
                     other => SendError::Other(other.to_string()),
-                });
+                }));
             }
             let result = match tokio::time::timeout(self.timings.ack_wait, receiver).await {
                 Ok(Ok(result)) => result,
@@ -1060,21 +1081,17 @@ impl WhatsAppSession {
                 inner.acks.is_empty()
             };
             match result {
-                Err("timeout") => {
+                Err(why) => {
                     let same = self.lock().client.as_ref().is_some_and(|c| Arc::ptr_eq(c, &client));
-                    if same && only_waiter {
+                    if why == "timeout" && same && only_waiter {
                         tracing::warn!("A WhatsApp socket stopped delivering messages (post_unconfirmed, reconnect).");
                         self.reconnect();
                     }
-                }
-                Err(_closed) => {
-                    if self.lock().started {
-                        if attempt >= SEND_ATTEMPTS {
-                            return Err(SendError::NotConfirmed);
-                        }
-                        attempt += 1;
-                        continue;
+                    if attempt >= SEND_ATTEMPTS || !self.lock().started {
+                        return Err(SendError::NotConfirmed);
                     }
+                    attempt += 1;
+                    continue;
                 }
                 Ok(Some(error)) => {
                     return Err(if attempt > 1 {

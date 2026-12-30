@@ -222,3 +222,62 @@ async fn read_only_chats_get_nothing_and_messages_wait_for_a_listener() {
     session.stop();
     assert_eq!(session.state(), SessionState::Stopped);
 }
+
+async fn serve_until_post(conn: &mut ServerConn, contact: &FakeDevice, phone: &FakeDevice) -> Node {
+    loop {
+        let node = conn.recv().await.expect("the post");
+        if node.tag == "message" {
+            return node;
+        }
+        if node.tag != "iq" {
+            continue;
+        }
+        let wants_devices = node
+            .child("usync")
+            .and_then(|usync| usync.child("query"))
+            .is_some_and(|query| query.child("devices").is_some());
+        match node.get_attr("xmlns") {
+            Some("usync") if wants_devices => conn.reply(&node, vec![Node::new("usync").children(vec![
+                Node::new("list").children(vec![
+                    device_list("999888777666555@lid", &[0, 7]),
+                    device_list(CONTACT_LID, &[0]),
+                ]),
+            ])]),
+            Some("usync") => conn.reply(&node, vec![Node::new("usync").children(vec![Node::new("list").children(vec![
+                Node::new("user").attr("jid", CONTACT).children(vec![Node::new("lid").attr("val", CONTACT_LID)]),
+            ])])]),
+            Some("encrypt") => conn.reply(&node, vec![Node::new("list").children(vec![
+                phone.bundle_node("999888777666555@lid"),
+                contact.bundle_node(CONTACT_LID),
+            ])]),
+            _ => conn.reply(&node, vec![]),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_post_without_a_confirmation_goes_out_again_with_the_same_id() {
+    let mut server = MockServer::start().await;
+    let Linked { store, client, _dir, .. } = link(&mut server).await;
+    client.close(codebot_whatsapp::socket::CloseReason::new(428, "test done"));
+    drop(client);
+    let session = session(&server, Arc::clone(&store), false);
+    session.start(false);
+    let mut silent = login(&mut server).await;
+
+    let contact = FakeDevice::new(CONTACT);
+    let phone = FakeDevice::new("15550001111@s.whatsapp.net");
+    let send = {
+        let session = Arc::clone(&session);
+        tokio::spawn(async move { session.send(CONTACT, Outgoing::new(compose::text("hello", &[]))).await })
+    };
+    let first = serve_until_post(&mut silent, &contact, &phone).await;
+
+    let mut conn = login(&mut server).await;
+    let second = serve_until_post(&mut conn, &contact, &phone).await;
+    let id = second.get_attr("id").unwrap().to_string();
+    assert_eq!(first.get_attr("id"), Some(id.as_str()));
+    conn.send(Node::new("ack").attr("class", "message").attr("id", id.clone()));
+    assert_eq!(send.await.unwrap().expect("confirmed").id, id);
+    session.stop();
+}
