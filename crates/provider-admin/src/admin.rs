@@ -217,6 +217,10 @@ impl RuntimeHooks for AppHooks {
         })
     }
 
+    fn executables_in_use(&self) -> Vec<PathBuf> {
+        self.services.agents().running_provider_clis()
+    }
+
     fn cli_found(&self, provider: &'static str, bundled: Option<PathBuf>) -> BoxFuture<bool> {
         match self.resolver() {
             Some(resolver) => resolver(provider, bundled),

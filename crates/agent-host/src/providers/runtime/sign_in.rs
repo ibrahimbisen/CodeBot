@@ -1097,7 +1097,7 @@ impl ProviderRuntime {
             .create("codex", cli, self.request_timeout, &*self.context())
             .map_err(ProviderError::Other)?;
         let client = ClientHandle::new(created, Some(self.io.clone()));
-        self.describe(&client);
+        self.describe(&client, cli);
         self.bind_client(&client);
         if let Err(message) = client.start() {
             client.client.stop().await;

@@ -195,6 +195,59 @@ impl<T: Clone + Send + Sync + 'static> Completion<T> {
 
 type StartCompletion = Completion<Result<(), ProviderError>>;
 
+struct PendingStart {
+    runtime: Arc<ProviderRuntime>,
+    completion: StartCompletion,
+    providers: Vec<String>,
+    exit: Option<Result<(), ProviderError>>,
+}
+
+impl PendingStart {
+    fn end(mut self, exit: Result<(), ProviderError>) {
+        self.exit = Some(exit);
+    }
+}
+
+impl Drop for PendingStart {
+    fn drop(&mut self) {
+        {
+            let mut state = self.runtime.state();
+            for provider in &self.providers {
+                if state.provider_starts.get(provider).is_some_and(|start| start.same(&self.completion)) {
+                    state.provider_starts.remove(provider);
+                }
+            }
+        }
+        let first = self.providers.first().map(String::as_str).unwrap_or_default();
+        let exit = self.exit.take().unwrap_or_else(|| Err(ended_early(first)));
+        self.completion.finish(exit);
+    }
+}
+
+struct PendingCommand {
+    runtime: Arc<ProviderRuntime>,
+    completion: StartCompletion,
+    provider: String,
+    exit: Option<Result<(), ProviderError>>,
+}
+
+impl Drop for PendingCommand {
+    fn drop(&mut self) {
+        {
+            let mut state = self.runtime.state();
+            if state.connection_commands.get(&self.provider).is_some_and(|command| command.same(&self.completion)) {
+                state.connection_commands.remove(&self.provider);
+            }
+        }
+        let exit = self.exit.take().unwrap_or_else(|| Err(ended_early(&self.provider)));
+        self.completion.finish(exit);
+    }
+}
+
+fn ended_early(provider: &str) -> ProviderError {
+    ProviderError::Other(with_provider("error.provider.cliNotReady", provider))
+}
+
 /// A `setTimeout` of TS: cleared by [`Timer::clear`].
 struct Timer {
     id: u64,
@@ -710,8 +763,14 @@ impl ProviderRuntime {
     }
 
     /// Adds a new client handle to the registry of [`ProviderRuntime::describe_client`].
-    fn describe(&self, handle: &Arc<ClientHandle>) {
+    fn describe(&self, handle: &Arc<ClientHandle>, cli: &CliInfo) {
+        handle.set_executable(&cli.executable);
         lock(&self.described).push(Arc::downgrade(handle));
+    }
+
+    pub fn running_clis(&self) -> Vec<std::path::PathBuf> {
+        let handles: Vec<Arc<ClientHandle>> = lock(&self.described).iter().filter_map(Weak::upgrade).collect();
+        handles.iter().filter_map(|handle| handle.running_executable()).collect()
     }
 
     /// The model visibility of the host settings (PROV-ADMIN's `ModelVisibility`; default: every model shows).
@@ -1458,7 +1517,17 @@ impl ProviderRuntime {
                 } else {
                     ConnectOptions::default()
                 };
-                self.connect("starting", vec![first.clone()], options).await?;
+                let start = loop {
+                    match self.begin_start(first) {
+                        Ok(start) => break start,
+                        Err(pending) => {
+                            let _ = pending.wait().await;
+                        }
+                    }
+                };
+                let exit = self.connect("starting", vec![first.clone()], options).await;
+                start.end(exit.clone());
+                exit?;
             }
             let list: Vec<String> = {
                 let mut state = self.state();
@@ -1669,14 +1738,31 @@ impl ProviderRuntime {
             }
             Some(Ok(completion)) => completion,
         };
-        let exit = self.refresh_providers_now(automatic).await;
-        completion.finish(exit.clone());
-        let mut state = self.state();
-        if state.provider_refresh.as_ref().is_some_and(|refresh| refresh.same(&completion)) {
-            state.provider_refresh = None;
-        }
-        drop(state);
-        exit
+        self.run_refresh(automatic, completion).await
+    }
+
+    fn run_refresh(
+        &self,
+        automatic: bool,
+        completion: Completion<Result<Value, ProviderError>>,
+    ) -> BoxFuture<Result<Value, ProviderError>> {
+        let runtime = self.arc();
+        Box::pin(async move {
+            let refresh = Arc::clone(&runtime);
+            let task = tokio::spawn(async move { refresh.refresh_providers_now(automatic).await });
+            let end = tokio::spawn(async move {
+                let exit = task.await.unwrap_or_else(|_| Ok(runtime.status()));
+                {
+                    let mut state = runtime.state();
+                    if state.provider_refresh.as_ref().is_some_and(|refresh| refresh.same(&completion)) {
+                        state.provider_refresh = None;
+                    }
+                }
+                completion.finish(exit.clone());
+                exit
+            });
+            end.await.unwrap_or_else(|_| Err(ProviderError::Other(text("error.provider.closing"))))
+        })
     }
 
     /// `#refreshProviders(automatic)`.
@@ -1747,11 +1833,11 @@ impl ProviderRuntime {
         for provider in &starting {
             self.reset_restarts(provider);
         }
-        let completion: StartCompletion = Completion::new();
+        let start = PendingStart { runtime: self.arc(), completion: Completion::new(), providers: starting, exit: None };
         {
             let mut state = self.state();
-            for provider in &starting {
-                state.provider_starts.insert(provider.clone(), completion.clone());
+            for provider in &start.providers {
+                state.provider_starts.insert(provider.clone(), start.completion.clone());
             }
         }
         let exit = self
@@ -1761,15 +1847,7 @@ impl ProviderRuntime {
                 ConnectOptions { preserve_check_errors: true, refresh_runtime_in_background: true, ..Default::default() },
             )
             .await;
-        completion.finish(exit.clone());
-        {
-            let mut state = self.state();
-            for provider in &starting {
-                if state.provider_starts.get(provider).is_some_and(|start| start.same(&completion)) {
-                    state.provider_starts.remove(provider);
-                }
-            }
-        }
+        start.end(exit.clone());
         exit?;
         Ok(self.status())
     }
@@ -1891,45 +1969,47 @@ impl ProviderRuntime {
         let runtime = self.arc();
         let provider = provider.to_string();
         Box::pin(async move {
-            let (pending, completion) = {
-                let mut state = runtime.state();
+            {
+                let state = runtime.state();
                 if state.off.contains(&provider) || (provider == "acp" && state.removing_custom_runtime) {
                     return Ok(());
                 }
-                match state.provider_starts.get(&provider).cloned() {
-                    Some(pending) => (Some(pending), None),
-                    None => {
-                        let completion: StartCompletion = Completion::new();
-                        state.provider_starts.insert(provider.clone(), completion.clone());
-                        (None, Some(completion))
-                    }
-                }
+            }
+            let start = match runtime.begin_start(&provider) {
+                Ok(start) => start,
+                Err(pending) => return pending.wait().await.unwrap_or(Ok(())),
             };
-            if let Some(pending) = pending {
-                return pending.wait().await.unwrap_or(Ok(()));
-            }
-            let Some(completion) = completion else { return Ok(()) };
-            let exit = runtime
-                .connect(
-                    phase,
-                    vec![provider.clone()],
-                    ConnectOptions {
-                        preserve_check_errors: options.preserve_check_errors,
-                        refresh_runtime_in_background: options.refresh_runtime_in_background,
-                        notify_ready: options.notify_ready,
-                        start_timeout: options.start_timeout,
-                        ..Default::default()
-                    },
-                )
-                .await;
-            completion.finish(exit.clone());
-            let mut state = runtime.state();
-            if state.provider_starts.get(&provider).is_some_and(|start| start.same(&completion)) {
-                state.provider_starts.remove(&provider);
-            }
-            drop(state);
-            exit
+            let name = provider.clone();
+            let task = tokio::spawn(async move {
+                let exit = runtime
+                    .connect(
+                        phase,
+                        vec![provider],
+                        ConnectOptions {
+                            preserve_check_errors: options.preserve_check_errors,
+                            refresh_runtime_in_background: options.refresh_runtime_in_background,
+                            notify_ready: options.notify_ready,
+                            start_timeout: options.start_timeout,
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+                start.end(exit.clone());
+                exit
+            });
+            task.await.unwrap_or_else(|_| Err(ended_early(&name)))
         })
+    }
+
+    fn begin_start(&self, provider: &str) -> Result<PendingStart, StartCompletion> {
+        let runtime = self.arc();
+        let completion: StartCompletion = Completion::new();
+        let mut state = self.state();
+        if let Some(pending) = state.provider_starts.get(provider) {
+            return Err(pending.clone());
+        }
+        state.provider_starts.insert(provider.to_string(), completion.clone());
+        Ok(PendingStart { runtime, completion, providers: vec![provider.to_string()], exit: None })
     }
 
     /// `#runProviderConnectionCommand(provider, command, requireOn)`.
@@ -1937,30 +2017,28 @@ impl ProviderRuntime {
         &self,
         provider: &str,
         require_on: bool,
-        command: impl FnOnce() -> BoxFuture<Result<T, ProviderError>> + Send,
+        command: impl FnOnce() -> BoxFuture<Result<T, ProviderError>> + Send + 'static,
     ) -> Result<T, ProviderError> {
         if require_on {
             self.require_provider_on(provider)?;
         }
-        let completion: StartCompletion = Completion::new();
-        let previous = self.state().connection_commands.insert(provider.to_string(), completion.clone());
-        if let Some(previous) = previous {
-            let _ = previous.wait().await;
-        }
-        let exit = async {
-            if require_on {
-                self.require_provider_on(provider)?;
+        let mut pending =
+            PendingCommand { runtime: self.arc(), completion: Completion::new(), provider: provider.to_string(), exit: None };
+        let previous = self.state().connection_commands.insert(provider.to_string(), pending.completion.clone());
+        let task = tokio::spawn(async move {
+            if let Some(previous) = previous {
+                let _ = previous.wait().await;
             }
-            command().await
-        }
-        .await;
-        completion.finish(exit.as_ref().map(|_| ()).map_err(Clone::clone));
-        let mut state = self.state();
-        if state.connection_commands.get(provider).is_some_and(|command| command.same(&completion)) {
-            state.connection_commands.remove(provider);
-        }
-        drop(state);
-        exit
+            let allowed = if require_on { pending.runtime.require_provider_on(&pending.provider) } else { Ok(()) };
+            let exit = match allowed {
+                Ok(()) => command().await,
+                Err(error) => Err(error),
+            };
+            pending.exit = Some(exit.as_ref().map(|_| ()).map_err(Clone::clone));
+            drop(pending);
+            exit
+        });
+        task.await.unwrap_or_else(|_| Err(ended_early(provider)))
     }
 
     /// `#resolveProviderCli(provider, { preferInstalled })`.
@@ -2287,7 +2365,7 @@ impl ProviderRuntime {
                 .create(provider, &resolved, self.request_timeout, &*self.context())
                 .map_err(ProviderError::Other)?;
             let candidate = ClientHandle::new(created, Some(self.io.clone()));
-            self.describe(&candidate);
+            self.describe(&candidate, &resolved);
             client = Some(Arc::clone(&candidate));
             self.bind_client(&candidate);
             candidate.start().map_err(ProviderError::Other)?;
@@ -3691,7 +3769,7 @@ impl ProviderRuntime {
             .create(provider, cli, self.request_timeout, &*context)
             .map_err(|message| self.with_exit_detail(ProviderError::Other(message)))?;
         let client = ClientHandle::new(created, Some(self.io.clone()));
-        self.describe(&client);
+        self.describe(&client, cli);
         let result: Result<Map<String, Value>, ProviderError> = async {
             self.bind_client(&client);
             client.start().map_err(ProviderError::Other)?;

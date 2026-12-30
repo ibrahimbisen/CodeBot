@@ -9,6 +9,7 @@ use codebot_runtime::agent_client::{
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -321,6 +322,7 @@ pub struct ClientHandle {
     closed: AtomicBool,
     shared: SharedClient,
     io: Handle,
+    executable: OnceLock<PathBuf>,
 }
 
 /// What [`ClientHandle::wait_event`] found.
@@ -359,7 +361,16 @@ impl ClientHandle {
             closed: AtomicBool::new(false),
             shared: Arc::new(Mutex::new(Box::new(adapter))),
             io,
+            executable: OnceLock::new(),
         })
+    }
+
+    pub fn set_executable(&self, executable: &str) {
+        let _ = self.executable.set(PathBuf::from(executable));
+    }
+
+    pub fn running_executable(&self) -> Option<PathBuf> {
+        if self.client.running() { self.executable.get().cloned() } else { None }
     }
 
     pub fn provider(&self) -> &str {

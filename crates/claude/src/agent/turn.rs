@@ -949,7 +949,7 @@ fn with_stderr(error: &str, stderr: &str) -> String {
 
 /// Whether the failure means that no chat can start (Claude can't be run at all), not just this chat.
 pub(crate) fn provider_unusable(error: &str) -> bool {
-    let lower = error.to_ascii_lowercase();
+    let lower = error.split(". stderr:").next().unwrap_or_default().to_ascii_lowercase();
     lower.contains("failed to spawn") || lower.contains("no such file or directory") || lower.contains("not found")
 }
 
@@ -2030,5 +2030,7 @@ mod isolation_tests {
         assert!(provider_unusable("Failed to spawn Claude Code process: x"));
         assert!(!provider_unusable("control request timed out"));
         assert!(!provider_unusable("Claude Code process exited with code 1. stderr: No conversation found with session ID: a"));
+        assert!(!provider_unusable("Claude Code process exited with code 1. stderr: hook.sh: No such file or directory"));
+        assert!(!provider_unusable("Claude Code process exited with code 127. stderr: node: command not found"));
     }
 }

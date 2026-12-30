@@ -436,6 +436,10 @@ pub trait AgentService: Send + Sync {
         Ok(())
     }
 
+    fn running_provider_clis(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
     /// `refreshProvider(provider): AgentStatus`: checks one provider again (the Hermes installer after an install).
     async fn refresh_provider(&self, provider: &str) -> Result<Value, ServiceError> {
         not_ready()

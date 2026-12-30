@@ -75,12 +75,20 @@ pub trait RuntimeHooks: Send + Sync + 'static {
         })
     }
 
+    fn executables_in_use(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
     /// `resolvePiCli` / `resolveOpencodeCli({ bundledExecutable })`: a working CLI of the harness is found. The
     /// default finds none.
     fn cli_found(&self, provider: &'static str, bundled: Option<PathBuf>) -> BoxFuture<bool> {
         let _ = (provider, bundled);
         Box::pin(async { false })
     }
+}
+
+fn runs_from(executables: &[PathBuf], folder: &Path) -> bool {
+    executables.iter().any(|executable| executable.starts_with(folder))
 }
 
 /// `configuredCliPath(provider)` of cli.ts.
@@ -809,9 +817,10 @@ impl ProviderRuntimeManager {
             versions.into_iter().filter(|version| Some(version) != current.as_ref() && Self::is_blocked(&state, runtime, version)).collect()
         };
         let mut unused = Vec::new();
+        let in_use = self.hooks().executables_in_use();
         for version in blocked {
             let path = target_root.join(&version);
-            if !self.stamped_by_sibling(&path) {
+            if !runs_from(&in_use, &path) && !self.stamped_by_sibling(&path) {
                 unused.push(path);
             }
         }
@@ -1816,12 +1825,21 @@ impl ProviderRuntimeManager {
     /// `#oldVersionPathsEffect(target, stale, stamp)`.
     async fn old_version_paths(&self, target: Target, stale: f64, stamp: bool) -> Vec<PathBuf> {
         let mut out = Vec::new();
+        let in_use = self.hooks().executables_in_use();
         for runtime in RUNTIMES {
             let spec = self.spec(runtime, target);
             let status = self.status_of(runtime);
             let target_root = self.target_root(runtime, target);
             if stamp && let Some(version) = &status.version {
                 self.stamp_in_use(runtime, &target_root.join(version));
+            }
+            if stamp {
+                for version in files::folder_names(&target_root) {
+                    let folder = target_root.join(version);
+                    if runs_from(&in_use, &folder) {
+                        self.stamp_in_use(runtime, &folder);
+                    }
+                }
             }
             let backup = match &status.version {
                 Some(version) if status.phase != Phase::Ready => working_backup(&target_root, &spec, version),
@@ -1830,7 +1848,7 @@ impl ProviderRuntimeManager {
             if stamp && let Some(backup) = &backup {
                 self.stamp_in_use(runtime, &target_root.join(backup));
             }
-            out.extend(self.old_versions(&spec, backup.as_deref(), stale));
+            out.extend(self.old_versions(&spec, backup.as_deref(), stale).into_iter().filter(|path| !runs_from(&in_use, path)));
         }
         out
     }
@@ -2173,6 +2191,33 @@ mod tests {
         manager.download_and_wait("grok").await.unwrap();
         assert!(executable.exists());
         assert_eq!(downloads(), 3);
+    }
+
+    struct Running(PathBuf);
+
+    impl RuntimeHooks for Running {
+        fn executables_in_use(&self) -> Vec<PathBuf> {
+            vec![self.0.clone()]
+        }
+    }
+
+    #[tokio::test]
+    async fn a_version_that_still_runs_is_not_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("runtimes");
+        let versions = root.join("grok").join("darwin-arm64");
+        for version in ["0.0.1", "0.0.2", "0.0.3"] {
+            std::fs::create_dir_all(versions.join(version)).unwrap();
+        }
+        let hooks = Arc::new(Running(versions.join("0.0.1").join("bin").join("grok")));
+        let mut options = ManagerOptions::new(root, None, hooks);
+        options.platform = "darwin".into();
+        options.architecture = "arm64".into();
+        let manager = ProviderRuntimeManager::new(options);
+        manager.collect_versions(manager.target().unwrap(), -60_000.0).await;
+        let mut left = files::folder_names(&versions);
+        left.sort();
+        assert_eq!(left, ["0.0.1", "0.0.3"]);
     }
 
     struct SeesTheNewCopy(Mutex<Option<ProviderRuntimeManager>>, Arc<Mutex<Option<PathBuf>>>);
