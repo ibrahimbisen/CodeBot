@@ -21,6 +21,8 @@ use crate::values::{js_length, js_order, record, safe_integer};
 pub const AGENT_ACCESS_FILE: &str = "codebot-agent-access-v1.json";
 pub const SERVER_AUDIT_FILE: &str = "codebot-server-audit-v1.json";
 
+const COPY_ENDING: &str = ".copy";
+
 /// `AGENT_ACCESS_LEVELS`, in rank order.
 pub const AGENT_ACCESS_LEVELS: [&str; 4] = ["none", "view", "chat", "manage"];
 /// `AGENT_ACCESS_ROLE_LIMIT`.
@@ -309,9 +311,30 @@ pub enum SetFailure {
 
 type Servers = Vec<(String, State)>;
 
+type Owners = Vec<(String, Map<String, Value>)>;
+
 struct Loaded {
     servers: Servers,
     closed: bool,
+    unreadable: bool,
+    owners: Option<Owners>,
+}
+
+impl Loaded {
+    fn open(servers: Servers) -> Self {
+        Self { servers, closed: false, unreadable: false, owners: None }
+    }
+
+    fn closed(owners: Option<Owners>, unreadable: bool) -> Self {
+        Self { servers: Servers::new(), closed: true, unreadable, owners }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AgentOwner {
+    Server,
+    Member(String),
+    Unknown,
 }
 
 type Listener = Box<dyn Fn(&str, &State) + Send + Sync>;
@@ -327,9 +350,32 @@ pub struct AgentAccessStore {
     listeners: Mutex<Vec<Listener>>,
 }
 
-fn decode_owners(value: Option<&Value>) -> Option<Map<String, Value>> {
-    let owners = value?.as_object()?;
-    Some(owners.iter().filter(|(_, member)| member.is_string()).map(|(agent, member)| (agent.clone(), member.clone())).collect())
+fn decode_owners(value: Option<&Value>) -> Option<Option<Map<String, Value>>> {
+    match value {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::Object(owners)) => owners.values().all(Value::is_string).then(|| Some(owners.clone())),
+        Some(_) => None,
+    }
+}
+
+fn owners_in(parsed: &Value) -> Option<Owners> {
+    let mut owners = Owners::new();
+    for (server_id, state) in record(record(parsed)?.get("servers")?)? {
+        owners.push((server_id.clone(), decode_owners(record(state)?.get("owners"))?.unwrap_or_default()));
+    }
+    Some(owners)
+}
+
+fn copy_path(path: &Path, ending: &str) -> PathBuf {
+    let mut name = path.file_name().map(|name| name.to_os_string()).unwrap_or_default();
+    name.push(ending);
+    path.with_file_name(name)
+}
+
+fn keep_damaged_file(path: &Path) -> Result<(), Failure> {
+    let copy = (0..1000).map(|number| copy_path(path, &format!(".damaged-{number}"))).find(|copy| !copy.exists());
+    let Some(copy) = copy else { return Ok(()) };
+    std::fs::copy(path, &copy).map(drop).map_err(|error| Failure::io(&error, "copy", path))
 }
 
 /// `decodeServers` of the access file: `None` when any server is not valid.
@@ -347,7 +393,7 @@ fn decode_servers(parsed: &Value) -> Option<Servers> {
             change.insert(key.into(), state.get(key).cloned().unwrap_or(Value::Null));
         }
         let change = parse_change(&Value::Object(change)).ok()?;
-        let entry = State { revision: change.revision, everyone: change.everyone, roles: change.roles, owners: decode_owners(state.get("owners")) };
+        let entry = State { revision: change.revision, everyone: change.everyone, roles: change.roles, owners: decode_owners(state.get("owners"))? };
         match servers.iter_mut().find(|(id, _)| id == server_id) {
             Some(known) => known.1 = entry,
             None => servers.push((server_id.clone(), entry)),
@@ -361,18 +407,59 @@ impl AgentAccessStore {
         Self { path: folder.join(AGENT_ACCESS_FILE), loaded: Mutex::new(None), writes: Mutex::new(()), listeners: Mutex::default() }
     }
 
-    /// `load()`: a missing file is open and empty; a file that cannot be read or decoded closes the access (blocking).
+    fn load(&self) -> Loaded {
+        match files::read_text(&self.path) {
+            Text::Missing => Loaded::open(Servers::new()),
+            Text::Failed(failure) => {
+                tracing::error!(error = %failure.message, "The access of the members could not be read. Members have no access until it can be read.");
+                Loaded::closed(self.saved_owners(), true)
+            }
+            Text::Read(text) => {
+                let parsed = parse(&text);
+                if let Some(servers) = parsed.as_ref().and_then(decode_servers) {
+                    self.keep_copy(&text);
+                    return Loaded::open(servers);
+                }
+                tracing::error!("The access of the members is damaged. Members have no access until an owner or admin saves the roles again.");
+                Loaded::closed(parsed.as_ref().and_then(owners_in).or_else(|| self.saved_owners()), false)
+            }
+        }
+    }
+
+    fn saved_owners(&self) -> Option<Owners> {
+        let Text::Read(text) = files::read_text(&copy_path(&self.path, COPY_ENDING)) else { return None };
+        owners_in(&parse(&text)?)
+    }
+
+    fn keep_copy(&self, text: &str) {
+        let path = copy_path(&self.path, COPY_ENDING);
+        if matches!(files::read_text(&path), Text::Read(known) if known == text) {
+            return;
+        }
+        if let Err(failure) = files::write_atomically(&path, text.as_bytes()) {
+            tracing::warn!(error = %failure.message, "The copy of the access of the members was not saved.");
+        }
+    }
+
     fn with_loaded<T>(&self, read: impl FnOnce(&mut Loaded) -> T) -> T {
         let mut slot = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
-        let loaded = slot.get_or_insert_with(|| match files::read_text(&self.path) {
-            Text::Missing => Loaded { servers: Servers::new(), closed: false },
-            Text::Failed(_) => Loaded { servers: Servers::new(), closed: true },
-            Text::Read(text) => match parse(&text).and_then(|parsed| decode_servers(&parsed)) {
-                Some(servers) => Loaded { servers, closed: false },
-                None => Loaded { servers: Servers::new(), closed: true },
-            },
-        });
-        read(loaded)
+        if slot.as_ref().is_none_or(|loaded| loaded.unreadable) {
+            *slot = Some(self.load());
+        }
+        read(slot.get_or_insert_with(|| Loaded::closed(None, true)))
+    }
+
+    pub fn owner(&self, server_id: &str, agent_id: &str) -> AgentOwner {
+        self.with_loaded(|loaded| {
+            let owners = if loaded.closed {
+                let Some(owners) = &loaded.owners else { return AgentOwner::Unknown };
+                owners.iter().find(|(id, _)| id == server_id).map(|(_, owners)| owners)
+            } else {
+                loaded.servers.iter().find(|(id, _)| id == server_id).and_then(|(_, state)| state.owners.as_ref())
+            };
+            let owner = owners.and_then(|owners| owners.get(agent_id)).and_then(Value::as_str).filter(|id| !id.is_empty());
+            owner.map_or(AgentOwner::Server, |id| AgentOwner::Member(id.to_owned()))
+        })
     }
 
     fn current(loaded: &Loaded, server_id: &str) -> State {
@@ -401,11 +488,22 @@ impl AgentAccessStore {
     fn replace(&self, server_id: &str, next: impl FnOnce(&State, bool) -> Replacement) -> Result<State, SetFailure> {
         let _one_at_a_time = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
         let (current, closed, servers) = self.with_loaded(|loaded| {
-            let servers = if loaded.closed { Servers::new() } else { loaded.servers.clone() };
-            (Self::current(loaded, server_id), loaded.closed, servers)
+            if !loaded.closed {
+                return (Self::current(loaded, server_id), None, loaded.servers.clone());
+            }
+            let owners = loaded.owners.clone().filter(|_| !loaded.unreadable);
+            let servers: Servers =
+                owners.iter().flatten().map(|(id, owners)| (id.clone(), State { owners: Some(owners.clone()), ..State::default() })).collect();
+            let current = servers.iter().find(|(id, _)| id == server_id).map(|(_, state)| state.clone()).unwrap_or_default();
+            (current, Some(owners.is_some()), servers)
         });
-        let Some(replacement) = next(&current, closed) else { return Err(SetFailure::Stale) };
+        let Some(replacement) = next(&current, closed.is_some()) else { return Err(SetFailure::Stale) };
         let Some(replacement) = replacement else { return Ok(current) };
+        match closed {
+            Some(false) => return Err(SetFailure::Failed(Failure::text(texts::AGENT_ACCESS_UNREADABLE))),
+            Some(true) => keep_damaged_file(&self.path).map_err(SetFailure::Failed)?,
+            None => {}
+        }
         let saved = State { revision: current.revision + 1, ..replacement };
         let mut servers = servers;
         match servers.iter_mut().find(|(id, _)| id == server_id) {
@@ -413,11 +511,10 @@ impl AgentAccessStore {
             None => servers.push((server_id.to_owned(), saved.clone())),
         }
         let file: Map<String, Value> = servers.iter().map(|(id, state)| (id.clone(), state.value())).collect();
-        files::write_json_atomically(&self.path, &json!({ "version": 1, "servers": file })).map_err(SetFailure::Failed)?;
-        self.with_loaded(|loaded| {
-            loaded.servers = servers;
-            loaded.closed = false;
-        });
+        let text = format!("{}\n", codebot_services::js::stringify(&json!({ "version": 1, "servers": file })));
+        files::write_atomically(&self.path, text.as_bytes()).map_err(SetFailure::Failed)?;
+        self.keep_copy(&text);
+        self.with_loaded(|loaded| *loaded = Loaded::open(servers));
         for listener in self.listeners.lock().unwrap_or_else(PoisonError::into_inner).iter() {
             listener(server_id, &saved);
         }
@@ -486,9 +583,12 @@ impl AgentAccessStore {
     /// `claimAgents(serverId, agentIds, memberId)`: an agent without an owner gets this member (blocking).
     pub fn claim_agents(&self, server_id: &str, agent_ids: &[String], member_id: &str) -> Result<(), SetFailure> {
         self.replace(server_id, |state, closed| {
+            if closed {
+                return None;
+            }
             let owners = state.owners.clone().unwrap_or_default();
             let added: Vec<&String> = agent_ids.iter().filter(|agent| !owners.contains_key(agent.as_str())).collect();
-            if closed || added.is_empty() {
+            if added.is_empty() {
                 return Some(None);
             }
             let mut owners = owners;
@@ -1039,6 +1139,68 @@ mod tests {
         assert_eq!(text, "{\"version\":1,\"servers\":{\"s\":{\"revision\":1,\"everyone\":{\"a\":\"chat\"},\"roles\":[]}}}\n");
         std::fs::write(folder.path().join(AGENT_ACCESS_FILE), "{").unwrap();
         assert_eq!(AgentAccessStore::new(folder.path()).levels("s"), Levels::Closed);
+    }
+
+    fn with_agent_of_a_member(folder: &Path) -> AgentAccessStore {
+        let store = AgentAccessStore::new(folder);
+        store.claim_agents("s", &["mine".to_owned()], "m").unwrap();
+        store
+    }
+
+    fn roles(revision: i64) -> Change {
+        parse_change(&json!({ "revision": revision, "everyone": { "a": "chat" }, "roles": [] })).unwrap()
+    }
+
+    #[test]
+    fn a_damaged_file_keeps_the_owners_of_the_agents_and_the_next_save_too() {
+        let whole = r#"{"version":1,"servers":{"s":{"revision":"x","everyone":{},"roles":[],"owners":{"mine":"m"}}}}"#;
+        for damaged in ["{", "", whole] {
+            let folder = tempfile::tempdir().unwrap();
+            drop(with_agent_of_a_member(folder.path()));
+            let file = folder.path().join(AGENT_ACCESS_FILE);
+            std::fs::write(&file, damaged).unwrap();
+            let store = AgentAccessStore::new(folder.path());
+            assert_eq!(store.levels("s"), Levels::Closed);
+            assert_eq!(store.owner("s", "mine"), AgentOwner::Member("m".into()));
+            assert_eq!(store.owner("s", "a"), AgentOwner::Server);
+            assert_eq!(store.claim_agents("s", &["new".to_owned()], "m"), Err(SetFailure::Stale));
+            let shown = ["a".to_owned()];
+            store.set("s", &roles(0), &shown, &shown).unwrap();
+            assert_eq!(std::fs::read_to_string(copy_path(&file, ".damaged-0")).unwrap(), damaged);
+            for store in [store, AgentAccessStore::new(folder.path())] {
+                assert!(matches!(store.levels("s"), Levels::Open(_)));
+                assert_eq!(store.owner("s", "mine"), AgentOwner::Member("m".into()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_damaged_file_without_a_copy_names_no_owner_and_is_not_replaced() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join(AGENT_ACCESS_FILE);
+        std::fs::write(&file, "{").unwrap();
+        let store = AgentAccessStore::new(folder.path());
+        assert_eq!(store.owner("s", "a"), AgentOwner::Unknown);
+        assert!(matches!(store.set("s", &roles(0), &["a".to_owned()], &["a".to_owned()]), Err(SetFailure::Failed(_))));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_read_again_and_never_replaced() {
+        let folder = tempfile::tempdir().unwrap();
+        drop(with_agent_of_a_member(folder.path()));
+        let file = folder.path().join(AGENT_ACCESS_FILE);
+        let away = folder.path().join("away");
+        std::fs::rename(&file, &away).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let store = AgentAccessStore::new(folder.path());
+        assert_eq!(store.levels("s"), Levels::Closed);
+        assert_eq!(store.owner("s", "mine"), AgentOwner::Member("m".into()));
+        assert!(matches!(store.set("s", &roles(0), &[], &[]), Err(SetFailure::Failed(_))));
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&away, &file).unwrap();
+        assert!(matches!(store.levels("s"), Levels::Open(_)));
+        assert_eq!(store.owner("s", "mine"), AgentOwner::Member("m".into()));
     }
 
     #[test]

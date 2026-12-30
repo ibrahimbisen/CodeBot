@@ -261,6 +261,7 @@
  "error.team.activeQueuesUnsupported": "This connection cannot show the queues of all agents.",
  "error.team.adminRequired": "Administrator access is required.",
  "error.team.agentAccessStale": "Someone changed the roles. Open them again and make your change.",
+ "error.team.agentAccessUnreadable": "CodeBot cannot read who may use the agents of this server, so nothing was saved. Restore the file codebot-agent-access-v1.json from a backup, or restart CodeBot and try again.",
  "error.team.agentAccessUnsupported": "Roles are not supported by this connection.",
  "error.team.agentAnalyticsUnsupported": "Agent analytics is not supported by this client.",
  "error.team.agentColorsUnsupported": "Agent colors are not supported by this connection.",

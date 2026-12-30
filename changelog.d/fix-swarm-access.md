@@ -7,3 +7,5 @@
 - A request of a server member keeps the rights of that member until the work is done, also after a wait, background
   work or a restart, and when another agent takes it over.
 - A server member can ask an agent to make, change, delete or test a routine only when the member may change that agent.
+- If the file with the roles of a server is damaged, the agents of members keep their limits, and CodeBot no longer
+  forgets who made which agent. A copy of the damaged file stays next to it.

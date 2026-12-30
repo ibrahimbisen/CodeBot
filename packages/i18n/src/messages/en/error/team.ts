@@ -171,6 +171,8 @@ export const messages = defineMessages("error.team", {
   "error.team.providerDefaultUnsupported": "The default provider is not supported by this connection.",
   "error.team.agentAccessUnsupported": "Roles are not supported by this connection.",
   "error.team.agentAccessStale": "Someone changed the roles. Open them again and make your change.",
+  "error.team.agentAccessUnreadable":
+    "CodeBot cannot read who may use the agents of this server, so nothing was saved. Restore the file codebot-agent-access-v1.json from a backup, or restart CodeBot and try again.",
   "error.team.serverAuditUnsupported": "The audit log is not supported by this connection.",
   "error.team.agentViewOnly": "You can only view this agent.",
   "error.team.agentManageDenied": "You cannot change this agent.",
