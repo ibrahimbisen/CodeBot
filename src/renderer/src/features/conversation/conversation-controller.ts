@@ -6,12 +6,14 @@ import type {
   BrowserTab,
   MarketplaceSkillDetail,
 } from "@codebot/contracts/ipc";
+import type { AgentDockDrafts } from "@codebot/ui/features/agent-dock/AgentDock";
 import type { AgentActivityLabel } from "@codebot/ui/features/conversation/AgentActivity";
 import { currentText } from "@codebot/ui/text";
 import type { UserErrorDetails } from "@codebot/user-errors";
 import { createEffect, createSignal, createStore, onCleanup, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { readSidePanelWidth } from "../../components/side-panel-width";
+import { createTaskDrafts } from "../tasks/task-drafts";
 import {
   BROWSER_PIP_STORAGE_KEY,
   BROWSER_WINDOW_STORAGE_KEY,
@@ -49,6 +51,7 @@ import type { PastePreview } from "./stores/composer-actions";
 import type { SidePanelsState } from "./stores/panels-store";
 import { createPendingSendStore } from "./stores/pending-send-store";
 import type { SideQuestionState } from "./stores/side-question-store";
+import type { ThreadImports } from "./stores/thread-composer-actions";
 import { createVoiceSessions } from "./stores/voice-session-store";
 import type { VoiceCloudStream } from "./stores/voice-store";
 
@@ -78,6 +81,8 @@ interface ConversationResources {
     }
   >;
   importTargetAgents: Map<string, { agentId: string; serverId: string }>;
+  importOwners: Map<string, object>;
+  threadImports: ThreadImports;
   seenMessageIds: Set<string>;
   typingIdleTimer: ReturnType<typeof setTimeout> | undefined;
   typingAgentId: string | null;
@@ -282,11 +287,14 @@ export function createStableConversationState(
     readStoredBounds(BROWSER_WINDOW_STORAGE_KEY),
   );
   const [sidePanelWidth, setSidePanelWidth] = createSignal(readSidePanelWidth());
+  const [importingDrafts, setImportingDrafts] = createSignal<ReadonlySet<string>>(new Set());
   const resources: ConversationResources = {
     agentActivityLabels: new Map(),
     turnRuntimes: new Map(),
     browserOpenRequests: new Map(),
     importTargetAgents: new Map<string, { agentId: string; serverId: string }>(),
+    importOwners: new Map(),
+    threadImports: new Map(),
     seenMessageIds: new Set<string>(),
     typingIdleTimer: undefined,
     typingAgentId: null,
@@ -438,6 +446,10 @@ export function createStableConversationState(
     setBrowserWindowBounds,
     sidePanelWidth,
     setSidePanelWidth,
+    importingDrafts,
+    setImportingDrafts,
+    taskDrafts: createTaskDrafts(),
+    dockDrafts: new Map<string, AgentDockDrafts>(),
     resources,
   };
 }
@@ -445,7 +457,6 @@ export function createStableConversationState(
 export function createServerConversationState(keepSidePanelFiles = false) {
   const storedSidePanels = keepSidePanelFiles ? readStoredSidePanels() : { shown: false, side: {} };
   const [showComposerActions, setShowComposerActions] = createSignal(false);
-  const [importingDrafts, setImportingDrafts] = createSignal<ReadonlySet<string>>(new Set());
   const [pastePreviews, setPastePreviews] = createSignal<readonly PastePreview[]>([]);
   const [submitting, setSubmitting] = createSignal(false);
   const [markingRead, setMarkingRead] = createSignal(false);
@@ -493,8 +504,6 @@ export function createServerConversationState(keepSidePanelFiles = false) {
   return {
     showComposerActions,
     setShowComposerActions,
-    importingDrafts,
-    setImportingDrafts,
     pastePreviews,
     setPastePreviews,
     submitting,
