@@ -49,6 +49,8 @@ struct Script {
     threads: AtomicU64,
     turns: AtomicU64,
     background: AtomicU64,
+    started: Mutex<Vec<String>>,
+    ignores_stops: AtomicBool,
 }
 
 impl Script {
@@ -123,6 +125,7 @@ impl RuntimeClient for Fake {
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_millis(300));
                     script.note("turn/started", json!({ "threadId": thread, "turn": { "id": id } }));
+                    lock(&script.started).push(id.clone());
                     if hangs {
                         return;
                     }
@@ -133,7 +136,11 @@ impl RuntimeClient for Fake {
                 });
                 json!({ "turn": { "id": turn, "status": "inProgress" } })
             }
+            "turn/interrupt" if script.ignores_stops.load(Ordering::SeqCst) => json!({}),
             "turn/interrupt" => {
+                while !lock(&script.started).iter().any(|turn| params["turnId"] == turn.as_str()) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
                 script.note("turn/completed", json!({ "threadId": params["threadId"], "turn": { "id": params["turnId"], "status": "interrupted" } }));
                 json!({})
             }
@@ -405,6 +412,50 @@ async fn going_back_while_the_agent_works_stops_only_the_main_turn() {
     assert_eq!(script.asked().len(), 3, "the message that waited was taken back");
     let sent = script.asked().last().unwrap().to_string();
     assert!(sent.contains("The logs are clean."), "{sent}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn waiting_messages_stay_when_going_back_fails() {
+    let folder = tempfile::tempdir().unwrap();
+    let (chat, script) = fake_chat(folder.path(), "claude").await;
+    chat.ask("m1", "one", 20).await;
+    chat.send("m2", "hang here").await;
+    chat.until("a running turn", 20, |snapshot| snapshot["activeTurnId"] == "turn-2").await;
+    chat.send("m3", "waits").await;
+    chat.send("m4", "waits too").await;
+    script.ignores_stops.store(true, Ordering::SeqCst);
+    assert_eq!(chat.go_back("hang here").await.unwrap_err(), text("error.backend.chatRewindBusy"));
+    let snapshot = chat.snapshot().await;
+    for words in ["waits", "waits too"] {
+        let message = snapshot["messages"].as_array().unwrap().iter().find(|message| message["text"] == words).cloned();
+        assert_eq!(message.unwrap()["delivery"]["status"], "queued", "{words}");
+    }
+    let turn = json!({ "id": "turn-2", "status": "interrupted" });
+    script.note("turn/completed", json!({ "threadId": "session-1", "turn": turn }));
+    let snapshot = chat.until("both waiting messages", 30, |snapshot| rests(snapshot) && answers(snapshot).len() == 3).await;
+    assert_eq!(answers(&snapshot), ["answer of turn-1", "answer of turn-3", "answer of turn-4"]);
+    assert_eq!(script.asked().len(), 4);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_undo_gives_the_waiting_messages_back_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let (chat, script) = fake_chat(folder.path(), "claude").await;
+    chat.ask("m1", "one", 20).await;
+    chat.send("m2", "hang here").await;
+    chat.until("a running turn", 20, |snapshot| snapshot["activeTurnId"] == "turn-2").await;
+    chat.send("m3", "waits").await;
+    chat.send("m4", "waits too").await;
+    let done = chat.go_back("hang here").await.unwrap();
+    assert_eq!(chat.texts().await, ["one", "answer of turn-1"]);
+    assert_eq!(script.asked().len(), 2);
+
+    chat.undo(done["rewindId"].as_str().unwrap()).await.unwrap();
+    chat.until("both waiting messages", 30, |snapshot| rests(snapshot) && answers(snapshot).len() == 3).await;
+    let asked: Vec<String> = script.asked().iter().map(Value::to_string).collect();
+    assert_eq!(asked.len(), 4, "{asked:?}");
+    assert!(asked[2].contains("waits") && asked[3].contains("waits too"), "{asked:?}");
+    assert!(chat.undo(done["rewindId"].as_str().unwrap()).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

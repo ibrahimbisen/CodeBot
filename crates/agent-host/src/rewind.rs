@@ -101,6 +101,10 @@ fn waits(message: &Value) -> bool {
     message.get("delivery").is_some_and(|delivery| matches!(field(delivery, "status"), Some("queued" | "starting")))
 }
 
+fn delivery_id(message: &Value) -> Option<&str> {
+    message.get("delivery").and_then(|delivery| field(delivery, "id")).or_else(|| field(message, "id"))
+}
+
 fn counts(message: &Value) -> bool {
     matches!(field(message, "author"), Some("user" | "agent")) || crate::conversation::is_answer(message)
 }
@@ -215,15 +219,17 @@ async fn held<T>(host: &Arc<AgentHost>, agent_id: &str, work: impl Future<Output
     done
 }
 
-fn take_back_waiting(host: &Arc<AgentHost>, chat: &Chat, rows: &[RewindRow]) -> AgentResult<()> {
+fn take_back_waiting(host: &Arc<AgentHost>, chat: &Chat, rows: &[RewindRow]) -> Vec<String> {
+    let mut taken = Vec::new();
     for row in rows.iter().filter(|row| row.removed && is_request(&row.message)) {
-        let Some(delivery) = row.message.get("delivery").filter(|delivery| field(delivery, "status") == Some("queued")) else { continue };
-        let id = field(delivery, "id").or_else(|| field(&row.message, "id")).unwrap_or_default();
-        if let Err(error) = crate::mailbox::queue_controls::cancel(host, &chat.agent_id, id) {
-            tracing::info!(?error, "A waiting message was not taken back for a chat rewind.");
+        let queued = row.message.get("delivery").is_some_and(|delivery| field(delivery, "status") == Some("queued"));
+        let Some(id) = delivery_id(&row.message).filter(|_| queued) else { continue };
+        match crate::mailbox::queue_controls::cancel(host, &chat.agent_id, id) {
+            Ok(()) => taken.push(id.to_string()),
+            Err(error) => tracing::info!(?error, "A waiting message was not taken back for a chat rewind."),
         }
     }
-    Ok(())
+    taken
 }
 
 async fn stop_and_leave(host: &Arc<AgentHost>, chat: &Chat) -> AgentResult<i64> {
@@ -320,6 +326,42 @@ fn reload(host: &Arc<AgentHost>, chat: &Chat) -> AgentResult<()> {
     Ok(())
 }
 
+struct Done {
+    rewind_id: String,
+    removed: Vec<String>,
+    pending: Value,
+}
+
+fn remove_rows(host: &Arc<AgentHost>, chat: &Chat, target_id: &str, tasks: i64, taken: &[String]) -> AgentResult<Done> {
+    let mut rows = rows_from(host, chat, target_id)?;
+    let claude = field(&chat.agent, "provider") == Some("claude");
+    let taken_back = |message: &Value| delivery_id(message).is_some_and(|id| taken.iter().any(|taken| taken == id));
+    for row in rows.iter_mut().filter(|row| row.removed) {
+        let stays = waits(&row.message) && !taken_back(&row.message);
+        row.removed = !stays && !(claude && tasks > 0 && subagents_at_work(&row.message) > 0);
+    }
+    let removed: Vec<String> =
+        rows.iter().filter(|row| row.removed).filter_map(|row| field(&row.message, "id").map(str::to_string)).collect();
+    let rewind_id = crate::files::random_uuid();
+    let pending = pending_of(host, chat, &rows, target_id, &rewind_id, tasks > 0)?;
+    let now = now_iso();
+    database(host, |db| {
+        thread_rewinds::rewind(
+            db,
+            &NewRewind {
+                id: &rewind_id,
+                agent_id: &chat.agent_id,
+                thread_id: &chat.thread_id,
+                target_message_id: target_id,
+                message_ids: &removed,
+                detail: json!({ "pending": pending, "takenBack": taken }),
+                now: &now,
+            },
+        )
+    })?;
+    Ok(Done { rewind_id, removed, pending })
+}
+
 pub async fn rewind(host: &Arc<AgentHost>, input: &RewindInput, access: Access<'_>) -> AgentResult<Value> {
     let chat = chat(host, &input.agent_id)?.ok_or_else(|| AgentError::text(NOT_FOUND))?;
     may_rewind(&rows_from(host, &chat, &input.message_id)?, &input.message_id, access)?;
@@ -327,33 +369,17 @@ pub async fn rewind(host: &Arc<AgentHost>, input: &RewindInput, access: Access<'
         crate::goals::note_user_message(host, &chat.agent_id);
         crate::checkers::pause_all(host, &chat.agent_id, codebot_db::schema::now_millis());
         drain::end_plan_continuation(host, &chat.agent_id, None).await?;
-        take_back_waiting(host, &chat, &rows_from(host, &chat, &input.message_id)?)?;
         let tasks = stop_and_leave(host, &chat).await?;
-        let mut rows = rows_from(host, &chat, &input.message_id)?;
+        let rows = rows_from(host, &chat, &input.message_id)?;
         may_rewind(&rows, &input.message_id, access)?;
-        let claude = field(&chat.agent, "provider") == Some("claude");
-        for row in rows.iter_mut().filter(|row| row.removed) {
-            row.removed = !waits(&row.message) && !(claude && tasks > 0 && subagents_at_work(&row.message) > 0);
-        }
-        let removed: Vec<String> =
-            rows.iter().filter(|row| row.removed).filter_map(|row| field(&row.message, "id").map(str::to_string)).collect();
-        let rewind_id = crate::files::random_uuid();
-        let pending = pending_of(host, &chat, &rows, &input.message_id, &rewind_id, tasks > 0)?;
-        let now = now_iso();
-        database(host, |db| {
-            thread_rewinds::rewind(
-                db,
-                &NewRewind {
-                    id: &rewind_id,
-                    agent_id: &chat.agent_id,
-                    thread_id: &chat.thread_id,
-                    target_message_id: &input.message_id,
-                    message_ids: &removed,
-                    detail: json!({ "pending": pending }),
-                    now: &now,
-                },
-            )
-        })?;
+        let taken = take_back_waiting(host, &chat, &rows);
+        let Done { rewind_id, removed, pending } = match remove_rows(host, &chat, &input.message_id, tasks, &taken) {
+            Ok(done) => done,
+            Err(error) => {
+                crate::mailbox::queue_controls::queue_again(host, &chat.agent_id, &taken);
+                return Err(error);
+            }
+        };
         thread_calls::set_pending_rewind(host, &chat.thread_id, &pending).await?;
         let failed = host.turns().failed_turns().into_iter().find(|(agent, _)| *agent == chat.agent_id);
         if let Some((agent, turn)) = failed {
@@ -379,8 +405,12 @@ pub async fn undo(host: &Arc<AgentHost>, input: &UndoInput, access: Access<'_>) 
             thread_rewinds::newest_open(db.connection(), &chat.thread_id)
         })?;
         let pending = previous.map_or(Value::Null, |previous| previous.detail["pending"].clone());
-        thread_calls::set_pending_rewind(host, &chat.thread_id, &pending).await?;
-        reload(host, &chat)
+        let asked = thread_calls::set_pending_rewind(host, &chat.thread_id, &pending).await;
+        let shown = reload(host, &chat);
+        let taken: Vec<String> =
+            rewind.detail["takenBack"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+        crate::mailbox::queue_controls::queue_again(host, &chat.agent_id, &taken);
+        asked.and(shown)
     })
     .await
 }

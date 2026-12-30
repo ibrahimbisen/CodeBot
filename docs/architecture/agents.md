@@ -1021,8 +1021,9 @@ A person can take an agent's own chat back to one of their messages ("Go back to
 and all later ones leave the chat for the screen and for the model. `crates/agent-host/src/rewind.rs`
 owns the steps, and `thread_rewinds` (migration 70) keeps the removed rows for Undo. Nothing is deleted.
 
-1. The queue of the chat is held. Waiting messages of the removed part are taken back, a running Checker
-   pauses and an active goal stops, so that nothing sends by itself.
+1. The queue of the chat is held. A running Checker pauses and an active goal stops, so that nothing sends
+   by itself. Waiting messages of the removed part are taken back only after the turn has stopped, so they
+   stay in the queue when the step back fails.
 2. Only the main turn stops. Claude gets `interrupt` with `spare_background_tasks` (CLI 2.1.358 or later).
 3. The provider session is left, not closed: a Claude process with background helpers goes on
    (`crates/claude/src/agent/rewind.rs`). It takes no new turn, sends each result as
@@ -1033,7 +1034,8 @@ owns the steps, and `thread_rewinds` (migration 70) keeps the removed rows for U
    `lastTurnId`. When there is no copy, and for all other providers, the new session gets the kept
    messages as a handoff, as after a change of provider.
 
-Undo is possible until the next message. It puts the rows back and uses the old session again. An app
+Undo is possible until the next message. It puts the rows back and uses the old session again. The waiting
+messages that were taken back go into the queue again. An app
 restart keeps an open rewind (`rewind::recover`). `/clear` ends it. The confirmation names the number of
 helpers that stop: helpers of a provider other than Claude, a subagent that the main turn waits for, and
 all helpers of an older Claude CLI. Files on disk, sent messages, memories and usage records stay.

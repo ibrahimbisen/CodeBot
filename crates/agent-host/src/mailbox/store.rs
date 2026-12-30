@@ -1073,6 +1073,14 @@ impl MailboxStore {
         self.update_delivery(delivery_id, &["starting"], object(patch))
     }
 
+    pub fn requeue_cancelled(&mut self, agent_id: &str, delivery_id: &str) -> AgentResult<()> {
+        if self.agent_delivery_index(agent_id, delivery_id).is_none() {
+            return Err(AgentError::text("error.backend.queuedMessageNotFound"));
+        }
+        let patch = json!({ "status": "queued", "turnId": null, "error": null });
+        self.update_delivery(delivery_id, &["cancelled"], object(patch))
+    }
+
     /// `requeueRefused(deliveryId, resumeAfterUsageLimit, finished)`.
     pub fn requeue_refused(&mut self, delivery_id: &str, resume: Option<Value>, finished: bool) -> AgentResult<()> {
         let mut patch = object(json!({ "status": "queued", "turnId": null, "error": null }));
