@@ -26,6 +26,13 @@ After a restart the unit starts `codebot --virtual-desktop`. The app starts `Xvf
 usual in it. It does not start while the user has a graphical session. Turning the switch off removes the unit, and
 lingering if CodeBot turned it on. A service that runs keeps running until the next restart.
 
+After an update or a restart in the app, systemd starts the service again: the app ends with exit code 75, and the
+unit has `Restart=on-failure`. The app starts no new process itself there, because systemd ends all processes of the
+unit when the app ends. If the switch was turned off while the service ran, systemd does not start it again.
+
+The virtual desktop has no graphics card. The app keeps the blur and the ambient motion off there, and stops the
+spinners after 30 seconds without input.
+
 ## Threats
 
 | Threat | Answer | What remains |

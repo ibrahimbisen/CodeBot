@@ -2,3 +2,5 @@
 
 - On a Linux computer without a graphics card, CodeBot uses much less of the processor. Working dots, spinners and
   background blur now stop when nobody uses the window. Before, they could keep all processor cores busy.
+- CodeBot on a Linux server that starts without a sign-in starts again after an update or a restart. Before, it
+  stayed off until the next restart of the computer.
