@@ -676,7 +676,10 @@ fn has_runs_too_close(spec: &CronSpec, tz: &Zone) -> Result<bool> {
     let reference = 1_767_225_600_000; // 2026-01-01T00:00:00.000Z
     let mut previous = next_cron_occurrence(spec, tz, reference)?;
     for _ in 0..200 {
-        let next = next_cron_occurrence(spec, tz, previous)?;
+        let next = match next_cron_occurrence(spec, tz, previous) {
+            Err(ScheduleError::NoOccurrence) => return Ok(false),
+            next => next?,
+        };
         if next - previous < MINIMUM_INTERVAL_MS {
             return Ok(true);
         }
@@ -798,10 +801,12 @@ pub fn normalize_schedule(schedule: &Value, now_ms: i64) -> Value {
 /// `collapseMissedOccurrences`: skips every run that is already past; returns the last missed one and the next future one.
 pub fn collapse_missed(schedule: &Value, timezone: &str, from_ms: i64, now_ms: i64) -> Result<(i64, i64)> {
     let mut scheduled_for = from_ms;
-    let mut next_run_at = next_occurrence(schedule, timezone, scheduled_for)?;
+    let parsed = Schedule::from_value(schedule).ok_or(ScheduleError::Invalid)?;
+    validate_stored(&parsed, timezone)?;
+    let mut next_run_at = next_valid_occurrence(&parsed, timezone, scheduled_for)?;
     while next_run_at <= now_ms {
         scheduled_for = next_run_at;
-        next_run_at = next_occurrence(schedule, timezone, scheduled_for)?;
+        next_run_at = next_valid_occurrence(&parsed, timezone, scheduled_for)?;
     }
     Ok((scheduled_for, next_run_at))
 }
@@ -837,6 +842,14 @@ mod tests {
         assert_eq!(to_iso(253_402_300_800_000), "+010000-01-01T00:00:00.000Z");
         assert_eq!(to_iso(-62_198_755_200_000), "-000001-01-01T00:00:00.000Z");
         assert_eq!(to_iso(8_640_000_000_000_000), "+275760-09-13T00:00:00.000Z");
+    }
+
+    #[test]
+    fn a_leap_day_schedule_is_accepted() {
+        let schedule = json!({"kind":"custom","expression":"0 9 29 2 *"});
+        assert_eq!(validate_schedule(&schedule, "UTC"), Ok(()));
+        let after = parse_js_date("2026-12-09T00:00:00Z").unwrap();
+        assert_eq!(to_iso(next_occurrence(&schedule, "UTC", after).unwrap()), "2028-02-29T09:00:00.000Z");
     }
 
     #[test]

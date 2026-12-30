@@ -13,8 +13,8 @@
 //! completes the trigger; any other routine collapses the missed occurrences (`schedule::collapse_missed`),
 //! and either skips them (a live run is open, or the usage limit blocks a `skip` policy) or queues one run
 //! at the newest occurrence and advances the trigger. A run without a delivery is enqueued after the store step.
-//! A store failure ends the pass and is reported as `routine_scheduler_failed`; an enqueue failure is reported as
-//! `routine_delivery_failed` and the pass goes on. Agents whose routines changed get `state_changed` at the end,
+//! A failure to read the due triggers ends the pass; a failure of one routine is reported and the pass goes on. Both are
+//! `routine_scheduler_failed`; an enqueue failure is `routine_delivery_failed`. Agents whose routines changed get `state_changed` at the end,
 //! also after a failure.
 use std::collections::HashSet;
 use std::future::Future;
@@ -161,7 +161,13 @@ async fn pass(
         if hooks.excluded_agents().contains(&due.routine.owner_id) {
             continue;
         }
-        let step = store_step(backend, hooks, now_ms, &due, changed)?;
+        let step = match store_step(backend, hooks, now_ms, &due, changed) {
+            Ok(step) => step,
+            Err(cause) => {
+                hooks.emit_error("routine_scheduler_failed", &cause, Some(&due.routine.owner_id));
+                continue;
+            }
+        };
         if let Step::Queued(run) = step
             && run.handle_id.is_none()
             && let Err(cause) = hooks.enqueue_run(&run).await
@@ -616,6 +622,21 @@ mod tests {
         // The next pass works.
         process_due(&backend, &hooks, at("2026-12-09T10:00:30.000Z"), &quiet).await;
         assert_eq!(backend.runs().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failure_of_one_routine_does_not_stop_the_later_ones() {
+        let backend = MemoryRoutineBackend::new();
+        let mut broken = interval_routine("a", "agent-1", "2026-12-09T09:50:00.000Z");
+        broken.timezone = "No/Such_Zone".into();
+        backend.insert(broken);
+        backend.insert(interval_routine("b", "agent-2", "2026-12-09T10:00:00.000Z"));
+        let hooks = Recorder::default();
+        process_due(&backend, &hooks, at("2026-12-09T10:00:30.000Z"), &quiet).await;
+        assert_eq!(backend.runs().iter().map(|run| run.routine_id.clone()).collect::<Vec<_>>(), vec!["b".to_string()]);
+        let errors = hooks.errors.lock().unwrap();
+        assert_eq!(errors.len(), 1);
+        assert_eq!((errors[0].0.as_str(), errors[0].2.as_deref()), ("routine_scheduler_failed", Some("agent-1")));
     }
 
     #[tokio::test]
