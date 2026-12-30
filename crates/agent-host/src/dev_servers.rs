@@ -944,8 +944,6 @@ impl DevServers {
                 }
             }
         }
-        // Windows has no signal that a console server takes: `taskkill /T /F` stops the tree at once. It also gets each
-        // known member, for a child whose parent ended before it.
         #[cfg(windows)]
         {
             let _ = hard;
@@ -954,7 +952,7 @@ impl DevServers {
             for member in std::iter::once(&pid).chain(tree.iter().filter(|member| **member != pid)) {
                 command.arg("/pid").arg(member.to_string());
             }
-            command.args(["/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
+            command.arg("/F").stdout(Stdio::null()).stderr(Stdio::null());
             let _ = codebot_bridge::process::hide_console(&mut command).status();
         }
     }
@@ -1251,12 +1249,21 @@ async fn process_tree(root: u32) -> Vec<u32> {
         system
             .processes()
             .iter()
-            .filter_map(|(pid, process)| Some((pid.as_u32(), process.parent()?.as_u32(), 0)))
+            .filter_map(|(pid, process)| Some((pid.as_u32(), process.parent()?.as_u32(), process.start_time())))
             .collect::<Vec<_>>()
     })
     .await
     .unwrap_or_default();
-    descendants(root, &rows)
+    descendants(root, &real_children(&rows))
+}
+
+#[cfg(any(windows, test))]
+fn real_children(rows: &[(u32, u32, u64)]) -> Vec<(u32, u32, u32)> {
+    let started: HashMap<u32, u64> = rows.iter().map(|(pid, _, start)| (*pid, *start)).collect();
+    rows.iter()
+        .filter(|(_, parent, start)| started.get(parent).is_some_and(|parent| start >= parent))
+        .map(|(pid, parent, _)| (*pid, *parent, 0))
+        .collect()
 }
 
 #[cfg(not(windows))]
@@ -1353,6 +1360,12 @@ mod tests {
         server.confinement = Some(confinement.clone());
         let saved: SavedServer = serde_json::from_value(serde_json::to_value(&server).unwrap()).unwrap();
         assert_eq!(saved.confinement, Some(confinement));
+    }
+
+    #[test]
+    fn a_program_with_the_reused_number_of_its_parent_is_no_child() {
+        let rows = [(40, 4, 900), (44, 40, 905), (48, 44, 905), (52, 40, 100), (56, 52, 950), (60, 44, 0)];
+        assert_eq!(super::descendants(40, &super::real_children(&rows)), [40, 44, 48]);
     }
 
     #[test]
