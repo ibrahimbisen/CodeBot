@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 
-use super::{core_watch, health, low_memory, renderer_recovery, window_rebuild};
+use super::{core_watch, health, renderer_recovery, window_rebuild};
 
 const PING_EVERY: Duration = Duration::from_secs(5);
 const SLEPT_AFTER: Duration = Duration::from_secs(20);
@@ -223,7 +223,7 @@ fn logs(app: &AppHandle) -> PathBuf {
 async fn low_on_memory() -> bool {
     let memory = codebot_os::machine::read_memory().await;
     memory.is_some_and(|memory| {
-        low_memory::free_percent(memory.available_bytes, memory.total_bytes).is_some_and(|free| free < LOW_FREE_PERCENT)
+        codebot_os::machine::free_memory_percent(&memory).is_some_and(|free| free < LOW_FREE_PERCENT)
             || health::swaps_heavily(memory.total_bytes)
     })
 }
