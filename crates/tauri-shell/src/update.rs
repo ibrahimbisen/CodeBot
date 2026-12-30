@@ -2321,6 +2321,7 @@ pub fn shell_backend(_app: &tauri::AppHandle) -> Option<ShellBackend> {
 #[cfg(feature = "updater")]
 pub mod tauri_backend {
     use super::{Backend, BackendError};
+    use crate::features::lifecycle::Installer;
     use tauri::Runtime;
     use tauri_plugin_updater::{Update, UpdaterExt};
     use tokio::sync::Mutex;
@@ -2328,7 +2329,7 @@ pub mod tauri_backend {
     /// The feed's manifest URL at each check (`features::update_endpoint`).
     pub type Endpoint = Box<dyn Fn() -> Option<url::Url> + Send + Sync>;
     /// The app starts again after the files are replaced (`quitAndInstall(false, true)`).
-    pub type Restart<R> = Box<dyn Fn(&tauri::AppHandle<R>) + Send + Sync>;
+    pub type Restart<R> = Box<dyn Fn(&tauri::AppHandle<R>, Option<Installer>) + Send + Sync>;
 
     /// `tauri-plugin-updater`: checks the feed, downloads (the plugin checks the signature) and installs.
     pub struct TauriBackend<R: Runtime> {
@@ -2354,6 +2355,7 @@ pub mod tauri_backend {
                 .endpoints(vec![feed])
                 .map_err(error)?
                 .pubkey(self.pubkey.clone())
+                .on_before_exit(|| {})
                 .build()
                 .map_err(error)?;
             match updater.check().await {
@@ -2441,14 +2443,19 @@ pub mod tauri_backend {
 
         async fn install(&self) -> Result<(), BackendError> {
             let found = self.found.lock().await;
-            let bytes = self.bytes.lock().await;
-            let (Some(update), Some((_, bytes))) = (found.as_ref(), bytes.as_ref()) else {
+            let mut downloaded = self.bytes.lock().await;
+            let (Some(update), Some((_, bytes))) = (found.as_ref(), downloaded.as_ref()) else {
                 return Err("The update is not downloaded.".into());
             };
-            // macOS and Linux replace the files in place; Windows runs the installer (passive), which ends this
-            // process and starts the new version.
-            update.install(bytes).map_err(error)?;
-            (self.restart)(&self.app);
+            if !cfg!(windows) {
+                update.install(bytes).map_err(error)?;
+                (self.restart)(&self.app, None);
+                return Ok(());
+            }
+            let update = update.clone();
+            if let Some((_, bytes)) = downloaded.take() {
+                (self.restart)(&self.app, Some(Box::new(move || update.install(bytes).map_err(|error| error.to_string()))));
+            }
             Ok(())
         }
     }

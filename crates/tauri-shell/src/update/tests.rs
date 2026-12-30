@@ -1161,7 +1161,7 @@ mod mock_feed {
             app.handle().clone(),
             PUBKEY.to_owned(),
             Box::new(move || Some(feed.clone())),
-            Box::new(|_| panic!("the test never installs")),
+            Box::new(|_, _| panic!("the test never installs")),
         )
     }
 

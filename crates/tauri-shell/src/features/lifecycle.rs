@@ -76,6 +76,8 @@ pub fn relaunch_arguments(own: &[String], second: &[String], options: &deep_link
     arguments
 }
 
+pub type Installer = Box<dyn FnOnce() -> Result<(), String> + Send>;
+
 /// The quit and window flags of the main process (`isQuitting`, `windowsKeptHidden`, `closeConfirmed`, the open
 /// confirmations, `hiddenWhileWorking`, `relaunchRequested`).
 #[derive(Default)]
@@ -86,6 +88,7 @@ pub struct Life {
     close_confirmation_open: AtomicBool,
     quit_confirmation_open: AtomicBool,
     relaunch: Mutex<Option<Vec<String>>>,
+    installer: Mutex<Option<Installer>>,
 }
 
 impl Life {
@@ -114,6 +117,19 @@ impl Life {
 
     fn take_relaunch(&self) -> Option<Vec<String>> {
         self.relaunch.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    fn keep_installer(&self, installer: Installer) {
+        *self.installer.lock().unwrap_or_else(|e| e.into_inner()) = Some(installer);
+    }
+
+    fn installs(&self) -> bool {
+        self.installer.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    fn run_installer(&self) -> Option<Result<(), String>> {
+        let installer = self.installer.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        Some(installer())
     }
 }
 
@@ -245,10 +261,11 @@ pub fn relaunch(app: &AppHandle) {
     quit(app, "quit");
 }
 
-/// After `tauri-plugin-updater` replaced the app's files (macOS, Linux; the Windows installer ends this process
-/// itself): the quit for the update, then the new version starts (`quitAndInstall(false, true)`).
 #[cfg_attr(not(feature = "updater"), allow(dead_code))]
-pub fn relaunch_after_update(app: &AppHandle) {
+pub fn relaunch_after_update(app: &AppHandle, installer: Option<Installer>) {
+    if let (Some(early), Some(installer)) = (life(app), installer) {
+        early.life.keep_installer(installer);
+    }
     request_own_relaunch(app);
     quit(app, "update");
 }
@@ -326,6 +343,9 @@ fn force_exit_after_shutdown_deadline(app: &AppHandle) {
         }
         super::run_marker::quit_timed_out();
         start_relaunch(&app);
+        if INSTALLER_RUNS.load(Ordering::SeqCst) {
+            std::thread::sleep(INSTALLER_DEADLINE);
+        }
         std::process::exit(super::background_at_exit(&app).unwrap_or(0));
     });
     if let Err(error) = started {
@@ -408,9 +428,34 @@ pub fn on_exit(app: &AppHandle) {
     // The end of `prepareForShutdown`: this run ended cleanly.
     super::run_marker::clean();
     super::single_instance::on_exit();
+    if life(app).is_some_and(|early| early.life.installs()) {
+        app.cleanup_before_exit();
+    }
     start_relaunch(app);
     if let Some(code) = super::background_at_exit(app) {
         std::process::exit(code);
+    }
+}
+
+static INSTALLER_RUNS: AtomicBool = AtomicBool::new(false);
+const INSTALLER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn run_installer(life: &Life) -> bool {
+    if !life.installs() {
+        return false;
+    }
+    quit_step("installer");
+    codebot_bridge::runtime::hold_watchdogs();
+    INSTALLER_RUNS.store(true, Ordering::SeqCst);
+    let result = life.run_installer();
+    INSTALLER_RUNS.store(false, Ordering::SeqCst);
+    match result {
+        Some(Ok(())) => true,
+        Some(Err(error)) => {
+            tracing::error!(%error, "the update was not installed: the version that is there starts again");
+            false
+        }
+        None => false,
     }
 }
 
@@ -419,6 +464,9 @@ pub fn on_exit(app: &AppHandle) {
 fn start_relaunch(app: &AppHandle) {
     let Some(arguments) = life(app).and_then(|early| early.life.take_relaunch()) else { return };
     super::single_instance::release();
+    if life(app).is_some_and(|early| run_installer(&early.life)) {
+        return;
+    }
     tracing::info!("the app starts again after the exit");
     match tauri::process::current_binary(&app.env()) {
         Ok(program) => {
@@ -812,6 +860,26 @@ mod tests {
         let gate = crate::velm::ExitGate::default();
         assert!(gate.hold(true, Some(0)));
         assert!(!gate.hold(true, Some(0)));
+    }
+
+    #[test]
+    fn an_installer_waits_for_the_end_of_the_quit_and_runs_once() {
+        let life = Life::default();
+        assert!(!run_installer(&life));
+        let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ran = std::sync::Arc::clone(&runs);
+        life.keep_installer(Box::new(move || {
+            ran.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }));
+        assert!(life.request_relaunch(vec![]));
+        assert_eq!(runs.load(Ordering::SeqCst), 0);
+        assert!(run_installer(&life));
+        assert!(!run_installer(&life));
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        life.keep_installer(Box::new(|| Err("no installer".to_owned())));
+        assert!(!run_installer(&life), "the version that is there starts again");
+        assert_eq!(life.take_relaunch(), Some(vec![]));
     }
 
     #[test]
