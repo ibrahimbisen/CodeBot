@@ -9,3 +9,5 @@
   not installed.
 - The file list on Linux keeps up with changes when many folders are open. Before, CodeBot could use up the file
   watchers of the computer, and dev servers then failed to start.
+- CodeBot from the `.deb` package on Linux can install updates. Before, the download was the wrong file type and the
+  installation failed.
