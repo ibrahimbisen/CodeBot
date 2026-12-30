@@ -69,6 +69,7 @@ import { LIVE_VOICE_ACCOUNT_ROUTES } from "@codebot/contracts/team-protocol/live
 import { LOCAL_SERVERS_ROUTES } from "@codebot/contracts/team-protocol/local-servers-v1";
 import { MACHINE_LOAD_ROUTES } from "@codebot/contracts/team-protocol/machine-load-v1";
 import { MACHINE_RESOURCES_ROUTES } from "@codebot/contracts/team-protocol/machine-resources-v1";
+import { MACHINE_USAGE_ROUTES } from "@codebot/contracts/team-protocol/machine-usage-v1";
 import { MCP_SIGN_IN_ROUTES } from "@codebot/contracts/team-protocol/mcp-sign-in-v1";
 import { MEMORY_REVIEW_ROUTES } from "@codebot/contracts/team-protocol/memory-review-v1";
 import { MESSAGE_PINS_ROUTES } from "@codebot/contracts/team-protocol/message-pins-v1";
@@ -205,6 +206,7 @@ const PASSIVE_ROUTES: ReadonlySet<string> = new Set([
   MACHINE_RESOURCES_ROUTES.metrics,
   MACHINE_RESOURCES_ROUTES.alerts,
   MACHINE_LOAD_ROUTES.load,
+  MACHINE_USAGE_ROUTES.usage,
   BACKGROUND_PROCESSES_ROUTES.list,
   AGENT_WAITS_ROUTES.list,
   PENDING_APPROVAL_ROUTES.read,

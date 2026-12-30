@@ -116,6 +116,7 @@ import { LIVE_VOICE_CODECS } from "./live-voice-v1";
 import { LOCAL_SERVERS_CODECS } from "./local-servers-v1";
 import { MACHINE_LOAD_CODECS } from "./machine-load-v1";
 import { MACHINE_RESOURCES_CODECS } from "./machine-resources-v1";
+import { MACHINE_USAGE_CODECS } from "./machine-usage-v1";
 import { MCP_ACCESS_CODECS } from "./mcp-access-v1";
 import { MCP_SIGN_IN_APP_CODECS } from "./mcp-sign-in-app-v1";
 import { MCP_SIGN_IN_CODECS } from "./mcp-sign-in-v1";
@@ -415,6 +416,7 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...LIVE_VOICE_ACCOUNT_CODECS,
   ...VOICE_TRANSCRIPTION_CODECS,
   ...VOICE_SERVER_CODECS,
+  ...MACHINE_USAGE_CODECS,
   ...CLIENT_BROWSER_CODECS,
   ...BROWSER_PROFILES_CODECS,
   ...WORKFLOWS_CODECS,
