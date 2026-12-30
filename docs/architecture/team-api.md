@@ -424,6 +424,9 @@ needs `manage` on the agent. A client offers no Stop for a host without the capa
 computer gets the running commands in the runtime snapshot (`backgroundProcesses`, with
 `agent-background-work-v1`).
 
+The optional `remote-terminals-v1` and `remote-dev-servers-v1` capabilities (protocol 10) open a terminal
+and use the dev servers of the host. See [Terminals and dev servers of a server](remote-tools.md).
+
 The optional `message-delete-v1` capability (protocol 9 only) adds three POST routes that delete one
 message and return an empty acknowledgement: `/v1/messages/delete` (`agentId`, `messageId`),
 `/v1/messages/delete-task` (`agentId`, `taskId`, `messageId`) and `/v1/channels/messages/delete`

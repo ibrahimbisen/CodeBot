@@ -265,6 +265,21 @@ Your data stays. Turn them on in **Settings > Advanced features**:
 Only an owner or an admin of a server can change the switches of that server. Local skills and the
 embedded browser are always on.
 
+## Terminal and dev servers of another server
+
+When you select a joined server, the terminal and the dev servers of a chat run on that server. The
+buttons are the same as for this computer. Both computers need a version of CodeBot with this feature.
+
+- The terminal stays open when the connection stops for a short time. The missed output shows when the
+  connection is back.
+- **Open** on a dev server shows its page in the browser panel. The browser runs on the server, so the
+  page needs no open port.
+- Only the owner of the server can use them. To let other people use them, open the settings on the
+  server itself, **Remote desktop**, and change **Who can use terminals and dev servers on this computer**.
+
+> **Warning:** A terminal gives full control of the computer. Give access only to people whom you trust
+> with all files and accounts of that computer.
+
 ## Local models
 
 A project or a chat can use a model on a server of your own network, for example Ollama, LM Studio or
