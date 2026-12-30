@@ -284,7 +284,22 @@ pub fn record_exit(reason: &str) {
         return;
     }
     super::start_attempts::quitting();
+    super::restart_guard::quitting();
+    if windows_shuts_down() {
+        super::run_marker::os_shutdown();
+    }
     super::run_marker::quitting(reason);
+}
+
+#[allow(unsafe_code)]
+fn windows_shuts_down() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
+        unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
+    }
+    #[cfg(not(windows))]
+    false
 }
 
 /// `SHUTDOWN_DEADLINE_MS`.
