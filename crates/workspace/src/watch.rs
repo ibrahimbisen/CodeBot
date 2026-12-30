@@ -402,7 +402,7 @@ impl Watchers {
                 if let Some(root) = session.roots.remove(&path) {
                     *watchers = watchers.saturating_sub(usize::from(root.recursive.is_some()) + root.folders.len());
                     graveyard.extend(root.recursive);
-                    graveyard.extend(root.folders.into_values());
+                    graveyard.extend(root.shared);
                 }
                 session.roots_changed = true;
             }

@@ -40,6 +40,9 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
+      - name: Install the Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
       - name: Select the crates
         id: crates
         env:
@@ -47,15 +50,80 @@ jobs:
         run: |
           base="$(git merge-base origin/main HEAD)"
           git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed"
-          packages=""
-          for dir in $(sed -n 's#^crates/\([^/]*\)/.*#\1#p' "$RUNNER_TEMP/changed" | sort -u); do
-            if [ -f "crates/$dir/Cargo.toml" ]; then
-              packages="$packages -p $(sed -n 's/^name = "\(.*\)"/\1/p' "crates/$dir/Cargo.toml" | head -n 1)"
-            fi
-          done
-          if [ "$FULL" = true ]; then packages="--workspace"; fi
-          echo "packages=$packages" >> "$GITHUB_OUTPUT"
-          echo "Cargo packages: ${packages:-none}" >> "$GITHUB_STEP_SUMMARY"
+          cargo metadata --no-deps --locked --format-version 1 > "$RUNNER_TEMP/metadata.json"
+          python3 - <<'PYTHON'
+          import json, os, pathlib, re, sys
+
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          root = pathlib.Path.cwd().resolve()
+          packages = json.loads((temp / "metadata.json").read_text())["packages"]
+          folders = {str(pathlib.Path(p["manifest_path"]).resolve().parent.relative_to(root)) + "/": p["name"] for p in packages}
+          workflow = ".github/workflows/rust-test.yml"
+          changed = [line for line in (temp / "changed").read_text().splitlines() if line and line != workflow]
+
+          def owner(path):
+              return next((name for folder, name in folders.items() if path.startswith(folder)), None)
+
+          # The Rust files that read a file outside their own folder: the paths they name, and their text.
+          outside = re.compile(r'(?:\.\./)+([\w@.-]+(?:/[\w@.-]+)*)|"/?([\w@.-]+(?:/[\w@.-]+)+)/?"')
+          readers = []
+          for file in root.glob("crates/**/*.rs"):
+              text = file.read_text(errors="replace")
+              paths = {re.sub(r"^(\.\./)+", "", a or b) for a, b in outside.findall(text)}
+              if paths:
+                  readers.append((owner(str(file.relative_to(root))), paths, text))
+
+          def reads(paths, text, path):
+              near = [p for p in paths if path in (p, "crates/" + p) or path.startswith((p + "/", "crates/" + p + "/"))]
+              # A short folder such as src/main says too little: the file name must be in the Rust file too.
+              return any(p.count("/") >= 2 or path.rsplit("/", 1)[-1] in text or "read_dir" in text for p in near)
+
+          every, rust, selected = None, False, set()
+          if not changed:
+              every = "the commit is on main"
+          for path in changed:
+              if path in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml") or path.startswith((".cargo/", "vendor/")):
+                  every, rust = path + " changed", True
+                  continue
+              found = {name for name, paths, text in readers if reads(paths, text, path)}
+              if path.startswith("crates/"):
+                  if owner(path):
+                      found.add(owner(path))
+                  else:
+                      every = path + " belongs to no crate"
+                  rust = True
+              rust = rust or bool(found)
+              selected |= found - {None}
+          if os.environ["FULL"] == "true":
+              every = "full is in the name"
+
+          users = {}
+          for package in packages:
+              for dependency in package["dependencies"]:
+                  if dependency.get("path"):
+                      users.setdefault(dependency["name"], set()).add(package["name"])
+          direct = sorted(selected)
+          waiting = list(selected)
+          while waiting:
+              for name in users.get(waiting.pop(), set()) - selected:
+                  selected.add(name)
+                  waiting.append(name)
+
+          arguments = "--workspace" if every else " ".join("-p " + name for name in sorted(selected))
+          if rust and not arguments:
+              sys.exit("::error::Rust inputs changed, but no crate was selected.")
+          if every:
+              summary = "Cargo packages: all, because " + every
+          elif arguments:
+              summary = f"Cargo packages: {len(selected)} of {len(packages)}\n\nChanged: {', '.join(direct)}\n\nThey use a changed crate: {', '.join(sorted(selected - set(direct))) or 'none'}"
+          else:
+              summary = "Nothing to test: no input of the Rust code changed."
+          print(summary)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"packages={arguments}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+              output.write(summary + "\n")
+          PYTHON
 
       - name: Install the Linux libraries
         if: ${{ runner.os == 'Linux' && steps.crates.outputs.packages != '' }}
@@ -66,10 +134,6 @@ jobs:
             pkg-config libx11-dev libxss-dev libdbus-1-dev libssl-dev \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libsoup-3.0-dev \
             xvfb xauth dbus-x11 tzdata-legacy
-
-      - name: Install the Rust toolchain
-        if: ${{ steps.crates.outputs.packages != '' }}
-        run: rustup show active-toolchain || rustup toolchain install
 
       - name: Cache the Rust build
         if: ${{ steps.crates.outputs.packages != '' }}
@@ -100,6 +164,8 @@ jobs:
             grep -E '^test result:' "$RUNNER_TEMP/test.log" | awk '{ passed += $4; failed += $6 } END { print passed + 0, "passed,", failed + 0, "failed" }'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          passed="$(grep -E '^test result:' "$RUNNER_TEMP/test.log" | awk '{ passed += $4 } END { print passed + 0 }' || true)"
+          if [ "$status" = 0 ] && [ "$passed" = 0 ]; then echo "::error::No test ran."; exit 1; fi
           exit "$status"
 
       - name: Clippy on the changed files
