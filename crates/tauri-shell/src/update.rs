@@ -902,7 +902,11 @@ impl<B: Backend> Inner<B> {
             state.history.remove(0);
         }
         state.history.push(event.clone());
-        event
+        let mut line = event;
+        line["currentVersion"] = json!(state.status.current_version);
+        line["availableVersion"] = json!(state.status.available_version);
+        line["autoInstall"] = json!(state.requested.auto_install);
+        line
     }
 
     /// `appendUpdateLog`: `<logs>/update.log` (0600, folder 0700), moved to `update.log.1` at 1 MiB. Failures are
