@@ -2,7 +2,7 @@ import { WEB_PATH_VERSION } from "../signal-protocol/web-path";
 
 export const WEB_PATH_NOISE_PROTOCOL = "Noise_NN_25519_ChaChaPoly_SHA256";
 
-export const WEB_PATH_RTC_CHANNEL = "codebot-web-path-v1";
+const WEB_PATH_LABEL = "codebot-web-path-v1";
 
 export const WEB_PATH_LINK_ID_BYTES = 16;
 
@@ -33,6 +33,7 @@ export interface WebPathFragment {
 export interface WebPathRecord {
   receivedThrough: number;
   fragment: WebPathFragment | null;
+  end: boolean;
 }
 
 const FRAME_TYPES = { "client-hello": 1, "host-hello": 2, resume: 3, record: 4, "unknown-link": 5 } as const;
@@ -60,11 +61,9 @@ export function decodeWebPathFrame(bytes: Uint8Array): WebPathFrame {
   const type = bytes[1];
   if (type === FRAME_TYPES.record) {
     if (bytes.byteLength < RECORD_HEADER_BYTES + RECORD_FIELDS_BYTES + TAG_BYTES) throw invalid();
-    return {
-      type: "record",
-      sequence: readNumber(bytes, HEADER_BYTES),
-      sealed: bytes.subarray(RECORD_HEADER_BYTES),
-    };
+    const sequence = readNumber(bytes, HEADER_BYTES);
+    if (sequence === 0) throw invalid();
+    return { type: "record", sequence, sealed: bytes.subarray(RECORD_HEADER_BYTES) };
   }
   const body = HEADER_BYTES + WEB_PATH_LINK_ID_BYTES;
   const linkId = bytes.slice(HEADER_BYTES, body);
@@ -85,8 +84,8 @@ export function webPathRecordHeader(sequence: number): Uint8Array {
 
 export function encodeWebPathRecord(record: WebPathRecord): Uint8Array {
   const { fragment } = record;
-  if (!fragment) return joined(numberBytes(record.receivedThrough), Uint8Array.of(0, 0));
-  if (fragment.bytes.byteLength > WEB_PATH_FRAGMENT_BYTES) throw invalid();
+  if (!fragment) return joined(numberBytes(record.receivedThrough), Uint8Array.of(0, record.end ? LAST_FLAG : 0));
+  if (record.end || !fragmentFits(fragment.bytes.byteLength, fragment.last)) throw invalid();
   const flags = (fragment.last ? LAST_FLAG : 0) | (fragment.text ? TEXT_FLAG : 0);
   return joined(
     numberBytes(record.receivedThrough),
@@ -101,23 +100,28 @@ export function decodeWebPathRecord(bytes: Uint8Array): WebPathRecord {
   const number = bytes[NUMBER_BYTES];
   const flags = bytes[NUMBER_BYTES + 1] ?? 0;
   const body = bytes.subarray(RECORD_FIELDS_BYTES);
-  if (number === 0 && flags === 0 && body.byteLength === 0) return { receivedThrough, fragment: null };
+  if (number === 0 && flags <= LAST_FLAG && body.byteLength === 0)
+    return { receivedThrough, fragment: null, end: flags === LAST_FLAG };
   const channel = WEB_PATH_CHANNELS.find((name) => CHANNEL_NUMBERS[name] === number);
-  if (!channel || flags > (LAST_FLAG | TEXT_FLAG) || body.byteLength > WEB_PATH_FRAGMENT_BYTES) throw invalid();
+  const last = (flags & LAST_FLAG) !== 0;
+  if (!channel || flags > (LAST_FLAG | TEXT_FLAG) || !fragmentFits(body.byteLength, last)) throw invalid();
   return {
     receivedThrough,
-    fragment: { channel, last: (flags & LAST_FLAG) !== 0, text: (flags & TEXT_FLAG) !== 0, bytes: body },
+    fragment: { channel, last, text: (flags & TEXT_FLAG) !== 0, bytes: body },
+    end: false,
   };
 }
 
+function fragmentFits(byteLength: number, last: boolean): boolean {
+  return last ? byteLength <= WEB_PATH_FRAGMENT_BYTES : byteLength === WEB_PATH_FRAGMENT_BYTES;
+}
+
 export function webPathPrologue(input: { hostId: string; sessionId: string; linkId: Uint8Array }): Uint8Array {
-  return new TextEncoder().encode(
-    JSON.stringify([WEB_PATH_RTC_CHANNEL, input.hostId, input.sessionId, hex(input.linkId)]),
-  );
+  return new TextEncoder().encode(JSON.stringify([WEB_PATH_LABEL, input.hostId, input.sessionId, hex(input.linkId)]));
 }
 
 export function webPathBinding(handshakeHash: Uint8Array): string {
-  return `${WEB_PATH_RTC_CHANNEL} ${hex(handshakeHash)}`;
+  return `${WEB_PATH_LABEL} ${hex(handshakeHash)}`;
 }
 
 function hex(bytes: Uint8Array): string {

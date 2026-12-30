@@ -8,6 +8,10 @@ export const WEB_PATH_VERSION = 1;
 
 export const WEB_PATH_MESSAGE_BYTES_LIMIT = 20 * 1024;
 
+export const WEB_PATH_MESSAGE_BYTES_MINIMUM = 18;
+
+export const WEB_PATH_MESSAGE_OVERHEAD_BYTES = 128;
+
 export const WEB_PATH_WINDOW_BYTES = 256 * 1024;
 
 export const WEB_PATH_KEEPALIVE_MS = 25_000;
@@ -15,6 +19,8 @@ export const WEB_PATH_KEEPALIVE_MS = 25_000;
 export const WEB_PATH_SILENCE_LIMIT_MS = 60_000;
 
 export const WEB_PATH_JOIN_LIMIT_MS = 30_000;
+
+export const WEB_PATH_GREETING_LIMIT_MS = 10_000;
 
 export const WEB_PATH_CLOSE_CODES = {
   other_side_left: 4_410,

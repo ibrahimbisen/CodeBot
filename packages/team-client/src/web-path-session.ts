@@ -1,6 +1,8 @@
 import {
+  WEB_PATH_GREETING_LIMIT_MS,
   WEB_PATH_KEEPALIVE_MS,
   WEB_PATH_MESSAGE_BYTES_LIMIT,
+  WEB_PATH_MESSAGE_OVERHEAD_BYTES,
   WEB_PATH_SILENCE_LIMIT_MS,
   WEB_PATH_WINDOW_BYTES,
 } from "@codebot/contracts/signal-protocol/web-path";
@@ -16,6 +18,7 @@ import {
   type WebPathChannel,
   type WebPathFragment,
   type WebPathFrame,
+  type WebPathRecord,
   webPathBinding,
   webPathPrologue,
   webPathRecordHeader,
@@ -50,13 +53,21 @@ export interface WebPathSessionOptions {
   onOpen: (binding: string) => void;
   onData: (channel: WebPathChannel, data: WebPathData) => void;
   onPipeChanged?: (connected: boolean) => void;
+  onEnded?: () => void;
   onFailed: (reason: WebPathFailure) => void;
 }
 
-export class WebPathError extends Error {
-  readonly reason: WebPathFailure | "queue_full";
+export interface WebPathClientOptions extends WebPathSessionOptions {
+  greetingLimitMs?: number;
+  onAttachFailed?: () => void;
+}
 
-  constructor(reason: WebPathFailure | "queue_full") {
+export type WebPathRefusedSend = WebPathFailure | "queue_full" | "ended";
+
+export class WebPathError extends Error {
+  readonly reason: WebPathRefusedSend;
+
+  constructor(reason: WebPathRefusedSend) {
     super(`The web path stopped: ${reason}.`);
     this.name = "WebPathError";
     this.reason = reason;
@@ -82,6 +93,13 @@ interface PartialPayload {
   bytes: number;
 }
 
+interface Finish {
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (error: WebPathError) => void;
+  sequence: number | null;
+}
+
 type Timer = ReturnType<typeof setTimeout>;
 
 abstract class WebPathSession {
@@ -104,6 +122,8 @@ abstract class WebPathSession {
   #keepaliveTimer: Timer | null = null;
   #sentAt = 0;
   #heardAt = 0;
+  #finish: Finish | null = null;
+  #otherEnded = false;
 
   constructor(options: WebPathSessionOptions) {
     this.options = options;
@@ -119,6 +139,7 @@ abstract class WebPathSession {
 
   send(channel: WebPathChannel, data: WebPathData): Promise<void> {
     if (this.#failure) return Promise.reject(new WebPathError(this.#failure));
+    if (this.#finish) return Promise.reject(new WebPathError("ended"));
     const text = !(data instanceof Uint8Array);
     const bytes = text ? new TextEncoder().encode(data) : data.slice();
     if (bytes.byteLength > WEB_PATH_PAYLOAD_BYTES_LIMIT) return Promise.reject(new WebPathError("payload_too_large"));
@@ -130,14 +151,27 @@ abstract class WebPathSession {
     });
   }
 
+  finish(): Promise<void> {
+    if (this.#failure) return Promise.reject(new WebPathError(this.#failure));
+    if (!this.#finish) {
+      this.#finish = newFinish();
+      this.#pump();
+    }
+    return this.#finish.promise;
+  }
+
   receive(pipe: WebPathPipe, message: Uint8Array): void {
     if (this.#failure) return;
+    if (!this.expects(pipe)) {
+      pipe.close();
+      return;
+    }
     let frame: WebPathFrame;
     try {
       if (message.byteLength > WEB_PATH_MESSAGE_BYTES_LIMIT) throw new Error("The web path message is too large.");
       frame = decodeWebPathFrame(message);
     } catch {
-      this.fail("invalid_frame");
+      this.receiveInvalid(pipe);
       return;
     }
     if (frame.type !== "record") {
@@ -158,6 +192,14 @@ abstract class WebPathSession {
     this.#stop("closed");
   }
 
+  protected expects(pipe: WebPathPipe): boolean {
+    return pipe === this.#pipe;
+  }
+
+  protected receiveInvalid(_pipe: WebPathPipe): void {
+    this.fail("invalid_frame");
+  }
+
   protected abstract receiveGreeting(pipe: WebPathPipe, frame: Exclude<WebPathFrame, { type: "record" }>): void;
 
   protected resumeFrame(linkId: Uint8Array): Uint8Array {
@@ -171,8 +213,11 @@ abstract class WebPathSession {
   }
 
   protected moveTo(pipe: WebPathPipe, otherReceivedThrough: number): void {
-    if (this.#failure) return;
-    if (otherReceivedThrough < this.#confirmedThrough || otherReceivedThrough > this.#sequence) {
+    if (this.#failure) {
+      pipe.close();
+      return;
+    }
+    if (otherReceivedThrough > this.#sequence) {
       pipe.close();
       this.fail("missing_record");
       return;
@@ -206,6 +251,7 @@ abstract class WebPathSession {
     this.onStopped();
     for (const channel of WEB_PATH_CHANNELS)
       for (const queued of this.#queues[channel].splice(0)) queued.reject(new WebPathError(reason));
+    this.#finish?.reject(new WebPathError(reason));
     this.#queuedBytes = 0;
     this.#sent = [];
     this.#sentBytes = 0;
@@ -230,19 +276,24 @@ abstract class WebPathSession {
     }
     this.#receivedThrough = sequence;
     this.#heardAt = Date.now();
-    let fragment: WebPathFragment | null;
+    let record: WebPathRecord;
     try {
-      const record = decodeWebPathRecord(plain);
+      record = decodeWebPathRecord(plain);
       this.#confirm(record.receivedThrough);
-      fragment = record.fragment;
     } catch {
       this.fail("invalid_frame");
       return;
     }
+    const { fragment, end } = record;
+    if (this.#otherEnded && (fragment || end)) {
+      this.fail("invalid_frame");
+      return;
+    }
     if (fragment) {
-      this.#reportLater(sealed.byteLength);
+      this.#reportLater(sealed.byteLength + WEB_PATH_MESSAGE_OVERHEAD_BYTES);
       this.#take(fragment);
     }
+    if (end) this.#takeEnd();
     this.#pump();
   }
 
@@ -274,6 +325,16 @@ abstract class WebPathSession {
     this.options.onData(fragment.channel, data);
   }
 
+  #takeEnd(): void {
+    if (this.#partial.size > 0) {
+      this.fail("invalid_frame");
+      return;
+    }
+    this.#otherEnded = true;
+    this.#sendRecord(null);
+    this.options.onEnded?.();
+  }
+
   #confirm(through: number): void {
     if (through > this.#sequence) throw new Error("The other side confirmed a record that was not sent.");
     if (through <= this.#confirmedThrough) return;
@@ -282,15 +343,20 @@ abstract class WebPathSession {
     for (const record of this.#sent) {
       if (record.sequence > through) break;
       confirmed += 1;
-      this.#sentBytes -= record.message.byteLength;
+      this.#sentBytes -= windowCost(record.message);
     }
     this.#sent.splice(0, confirmed);
+    const end = this.#finish?.sequence ?? null;
+    if (end !== null && through >= end) this.#finish?.resolve();
   }
 
   #pump(): void {
     while (this.#pipe && this.keys && this.#sentBytes < WEB_PATH_WINDOW_BYTES) {
       const channel = this.#nextChannel();
-      if (!channel) return;
+      if (!channel) {
+        if (this.#finish?.sequence === null) this.#finish.sequence = this.#sendRecord(null, true);
+        return;
+      }
       const queued = this.#queues[channel][0];
       if (!queued) return;
       const bytes = queued.bytes.subarray(queued.offset, queued.offset + WEB_PATH_FRAGMENT_BYTES);
@@ -318,19 +384,20 @@ abstract class WebPathSession {
     return rpc.length > 0 ? "rpc" : null;
   }
 
-  #sendRecord(fragment: WebPathFragment | null): void {
-    if (!this.keys || !this.#pipe) return;
+  #sendRecord(fragment: WebPathFragment | null, end = false): number | null {
+    if (!this.keys || !this.#pipe) return null;
     this.#sequence += 1;
     const sequence = this.#sequence;
-    const plain = encodeWebPathRecord({ receivedThrough: this.#receivedThrough, fragment });
+    const plain = encodeWebPathRecord({ receivedThrough: this.#receivedThrough, fragment, end });
     const sealed = sealNoise(this.keys.send, sequence, webPathRecordHeader(sequence), plain);
     const message = encodeWebPathFrame({ type: "record", sequence, sealed });
     this.#sent.push({ sequence, message });
-    this.#sentBytes += message.byteLength;
+    this.#sentBytes += windowCost(message);
     this.#unreportedBytes = 0;
     if (this.#receiptTimer !== null) clearTimeout(this.#receiptTimer);
     this.#receiptTimer = null;
     this.#write(message);
+    return sequence;
   }
 
   #write(message: Uint8Array): void {
@@ -374,19 +441,33 @@ abstract class WebPathSession {
   }
 }
 
+interface PendingLine {
+  pipe: WebPathPipe;
+  noise: NoiseInitiator | null;
+  timer: Timer;
+}
+
 export class WebPathClientSession extends WebPathSession {
+  readonly #greetingLimitMs: number;
+  readonly #onAttachFailed: () => void;
   #linkId: Uint8Array | null = null;
-  #pending: { pipe: WebPathPipe; noise: NoiseInitiator | null } | null = null;
+  #pending: PendingLine | null = null;
+
+  constructor(options: WebPathClientOptions) {
+    super(options);
+    this.#greetingLimitMs = options.greetingLimitMs ?? WEB_PATH_GREETING_LIMIT_MS;
+    this.#onAttachFailed = options.onAttachFailed ?? (() => {});
+  }
 
   attach(pipe: WebPathPipe): void {
     if (this.failure) {
       pipe.close();
       return;
     }
-    const previous = this.#pending?.pipe;
+    const previous = this.#takePending()?.pipe;
     if (previous && previous !== pipe) previous.close();
     if (this.keys && this.#linkId) {
-      this.#pending = { pipe, noise: null };
+      this.#waitForAnswer(pipe, null);
       pipe.send(this.resumeFrame(this.#linkId));
       return;
     }
@@ -396,13 +477,44 @@ export class WebPathClientSession extends WebPathSession {
       ephemeralSecretKey: this.options.randomBytes(EPHEMERAL_KEY_BYTES),
     });
     this.#linkId = linkId;
-    this.#pending = { pipe, noise };
+    this.#waitForAnswer(pipe, noise);
     pipe.send(encodeWebPathFrame({ type: "client-hello", linkId, noise: noise.message }));
   }
 
   override pipeClosed(pipe: WebPathPipe): void {
-    if (this.#pending?.pipe === pipe) this.#pending = null;
+    if (this.#pending?.pipe === pipe) {
+      this.#takePending();
+      this.#onAttachFailed();
+    }
     super.pipeClosed(pipe);
+  }
+
+  protected override expects(pipe: WebPathPipe): boolean {
+    return this.#pending?.pipe === pipe || super.expects(pipe);
+  }
+
+  protected override receiveInvalid(pipe: WebPathPipe): void {
+    if (this.#pending?.pipe === pipe) this.#dropPending();
+    else super.receiveInvalid(pipe);
+  }
+
+  #waitForAnswer(pipe: WebPathPipe, noise: NoiseInitiator | null): void {
+    const timer = setTimeout(() => {
+      if (this.#pending?.timer === timer) this.#dropPending();
+    }, this.#greetingLimitMs);
+    this.#pending = { pipe, noise, timer };
+  }
+
+  #takePending(): PendingLine | null {
+    const pending = this.#pending;
+    if (pending) clearTimeout(pending.timer);
+    this.#pending = null;
+    return pending;
+  }
+
+  #dropPending(): void {
+    this.#takePending()?.pipe.close();
+    this.#onAttachFailed();
   }
 
   protected override receiveGreeting(pipe: WebPathPipe, frame: Exclude<WebPathFrame, { type: "record" }>): void {
@@ -413,7 +525,7 @@ export class WebPathClientSession extends WebPathSession {
       return;
     }
     if (frame.type === "resume" && !pending.noise) {
-      this.#pending = null;
+      this.#takePending();
       this.moveTo(pipe, frame.receivedThrough);
       return;
     }
@@ -425,11 +537,12 @@ export class WebPathClientSession extends WebPathSession {
       this.fail("invalid_frame");
       return;
     }
-    this.#pending = null;
+    this.#takePending();
     let keys: WebPathKeys;
     try {
       ({ keys } = pending.noise.finish(frame.noise));
     } catch {
+      pipe.close();
       this.fail("wrong_key");
       return;
     }
@@ -437,9 +550,7 @@ export class WebPathClientSession extends WebPathSession {
   }
 
   protected override onStopped(): void {
-    const pending = this.#pending;
-    this.#pending = null;
-    pending?.pipe.close();
+    this.#takePending()?.pipe.close();
   }
 }
 
@@ -492,6 +603,7 @@ export class WebPathHostSession extends WebPathSession {
         greeting.noise,
       );
     } catch {
+      pipe.close();
       this.fail("wrong_key");
       return;
     }
@@ -502,6 +614,20 @@ export class WebPathHostSession extends WebPathSession {
   protected override receiveGreeting(): void {
     this.fail("invalid_frame");
   }
+}
+
+function newFinish(): Finish {
+  let resolve = () => {};
+  let reject: Finish["reject"] = () => {};
+  const promise = new Promise<void>((done, failed) => {
+    resolve = done;
+    reject = failed;
+  });
+  return { promise, resolve, reject, sequence: null };
+}
+
+function windowCost(message: Uint8Array): number {
+  return message.byteLength + WEB_PATH_MESSAGE_OVERHEAD_BYTES;
 }
 
 function joinParts(partial: PartialPayload): Uint8Array {
