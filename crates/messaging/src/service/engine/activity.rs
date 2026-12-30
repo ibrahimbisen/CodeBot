@@ -293,9 +293,17 @@ impl MessagingService {
                 self.set_status_post(&key, ended.clone());
                 self.save().await;
                 let Some(live) = live else { return Ok(()) };
-                self.deliver_final(&live, &key, ended).await?;
+                let delivered = self.deliver_final(&live, &key, ended).await;
                 if let Some(files) = files.filter(|files| !files.is_empty()) {
-                    let uploaded = live.adapter.upload(&target, &files).await?;
+                    let uploaded = match live.adapter.upload(&target, &files).await {
+                        Ok(uploaded) => uploaded,
+                        Err(error) => {
+                            if let Err(earlier) = &delivered {
+                                warn_failed(earlier);
+                            }
+                            return Err(error.into());
+                        }
+                    };
                     if !uploaded.skipped.is_empty() {
                         live.adapter
                             .post(
@@ -307,7 +315,7 @@ impl MessagingService {
                             .await?;
                     }
                 }
-                Ok(())
+                delivered
             }
         }
     }
@@ -382,7 +390,19 @@ impl MessagingService {
         };
         if matches!(inner, AdapterError::WhatsAppRefused { .. }) {
             if final_.answer || final_.replaces_answer == Some(true) {
-                self.note_undelivered(key, final_.answer && partly_sent)
+                let text = if final_.answer && partly_sent {
+                    texts::WHATSAPP_PARTLY_DELIVERED
+                } else {
+                    texts::WHATSAPP_NOT_DELIVERED
+                };
+                self.note_undelivered(key, text).await;
+            }
+            self.forget_post(key, &post).await;
+            return Err(error.into());
+        }
+        if matches!(inner, AdapterError::Other(cause) if cause == "not_confirmed") {
+            if final_.answer {
+                self.note_undelivered(key, texts::WHATSAPP_NOT_CONFIRMED)
                     .await;
             }
             self.forget_post(key, &post).await;
@@ -429,13 +449,8 @@ impl MessagingService {
     }
 
     /// `#noteUndelivered`.
-    async fn note_undelivered(&self, key: &str, partly_sent: bool) {
+    async fn note_undelivered(&self, key: &str, text: &str) {
         let link_id = &key[..key.find(':').unwrap_or(key.len())];
-        let text = if partly_sent {
-            texts::WHATSAPP_PARTLY_DELIVERED
-        } else {
-            texts::WHATSAPP_NOT_DELIVERED
-        };
         if let Err(error) = self.0.ports.note_undelivered(link_id, text).await {
             super::warn(
                 &ServiceError::Port(error),
@@ -600,6 +615,9 @@ impl MessagingService {
         }));
         {
             let mut state = self.state();
+            if state.resolved.contains(&approval.request_id) {
+                return Ok(());
+            }
             state.approvals.push((accept, Arc::clone(&pending)));
             state.approvals.push((decline, Arc::clone(&pending)));
         }
@@ -648,7 +666,37 @@ impl MessagingService {
             Err(_) => self.settle_later(&connection_id),
         }
         lock(pending).posting = false;
-        posted.map(|_| ()).map_err(ServiceError::from)
+        let message_id = posted?;
+        let open = self
+            .state()
+            .approvals
+            .iter()
+            .any(|(_, candidate)| Arc::ptr_eq(candidate, pending));
+        if !open && !lock(pending).answered {
+            self.show_answered_on_host(live, pending, &message_id)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn show_answered_on_host(
+        &self,
+        live: &Arc<Live>,
+        pending: &Arc<Mutex<PendingApproval>>,
+        message_id: &str,
+    ) -> ServiceResult<()> {
+        let (target, text) = {
+            let p = lock(pending);
+            (p.target.clone(), p.text.clone())
+        };
+        live.adapter
+            .edit(
+                &target,
+                message_id,
+                &MessageBody::text(format!("{text}\n{}", texts::ANSWERED_ON_HOST)),
+            )
+            .await?;
+        Ok(())
     }
 
     /// An approval answered elsewhere (`agent-input-resolved` of kind `approval`).
@@ -669,20 +717,18 @@ impl MessagingService {
             state
                 .approvals
                 .retain(|(_, pending)| lock(pending).request_id != *request_id);
+            state.resolved.push_back(request_id.clone());
+            if state.resolved.len() > RESOLVED_APPROVALS {
+                state.resolved.pop_front();
+            }
             first
         };
         let Some(pending) = pending else {
             return Ok(());
         };
-        let (answered, connection_id, message_id, target, text) = {
+        let (answered, connection_id, message_id) = {
             let p = lock(&pending);
-            (
-                p.answered,
-                p.connection_id.clone(),
-                p.message_id.clone(),
-                p.target.clone(),
-                p.text.clone(),
-            )
+            (p.answered, p.connection_id.clone(), p.message_id.clone())
         };
         if answered {
             return Ok(());
@@ -690,14 +736,8 @@ impl MessagingService {
         let (Some(message_id), Some(live)) = (message_id, self.live(&connection_id)) else {
             return Ok(());
         };
-        live.adapter
-            .edit(
-                &target,
-                &message_id,
-                &MessageBody::text(format!("{text}\n{}", texts::ANSWERED_ON_HOST)),
-            )
-            .await?;
-        Ok(())
+        self.show_answered_on_host(&live, &pending, &message_id)
+            .await
     }
 
     /// `#action`: a Stop, Approve or Deny button.
