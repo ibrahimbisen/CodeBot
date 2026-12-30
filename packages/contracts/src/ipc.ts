@@ -122,6 +122,7 @@ export * from "./ipc-provider-instances";
 export * from "./ipc-queue";
 export * from "./ipc-remote-desktop-setup";
 export * from "./ipc-remote-sessions";
+export * from "./ipc-remote-tools";
 export * from "./ipc-replies";
 export * from "./ipc-routine-flows";
 export * from "./ipc-routine-results";

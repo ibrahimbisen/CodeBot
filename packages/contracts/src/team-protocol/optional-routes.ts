@@ -165,6 +165,8 @@ import { PROVIDERS_V8_CODECS } from "./providers-v8";
 import { PUSH_NOTIFICATION_THREADS_CODECS } from "./push-notification-threads-v1";
 import { ANDROID_PUSH_NOTIFICATIONS_CODECS } from "./push-notifications-android-v1";
 import { PUSH_NOTIFICATIONS_CODECS } from "./push-notifications-v1";
+import { REMOTE_DEV_SERVERS_CODECS } from "./remote-dev-servers-v1";
+import { REMOTE_TERMINALS_CODECS } from "./remote-terminals-v1";
 import { REPLIES_CODECS } from "./replies-v1";
 import { ROUTINE_FLOW_STOP_CODECS } from "./routine-flow-stop-v1";
 import { ROUTINE_FLOWS_CODECS } from "./routine-flows-v1";
@@ -410,6 +412,8 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...AGENT_CHECKER_CODECS,
   ...CHAT_REWIND_CODECS,
   ...AGENT_BACKGROUND_STOP_CODECS,
+  ...REMOTE_TERMINALS_CODECS,
+  ...REMOTE_DEV_SERVERS_CODECS,
   ...LIVE_VOICE_CODECS,
   ...LIVE_VOICE_ACCOUNT_CODECS,
   ...VOICE_TRANSCRIPTION_CODECS,

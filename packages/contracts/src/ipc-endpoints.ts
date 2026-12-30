@@ -712,6 +712,20 @@ import type {
   RemoteNetworkRouteState,
   RemoteSessionReusePreference,
 } from "./ipc-remote-sessions";
+import type {
+  OpenRemoteDevServerInput,
+  OpenRemoteTerminalInput,
+  ReadRemoteTerminalInput,
+  RemoteDevServerPage,
+  RemoteTerminal,
+  RemoteTerminalInputWritten,
+  RemoteTerminalList,
+  RemoteTerminalOutput,
+  RemoteTerminalRef,
+  RemoteToolsPolicy,
+  ResizeRemoteTerminalInput,
+  WriteRemoteTerminalInput,
+} from "./ipc-remote-tools";
 import type { ReplyRuleSettings, TurnStepDetails, TurnStepDetailsInput } from "./ipc-replies";
 import type {
   ResendRoutineResultInput,
@@ -2502,6 +2516,32 @@ export const IPC_ENDPOINTS = {
     get: request<ProjectScriptsFolder, ProjectScripts>()("project-scripts:get"),
     save: request<SaveProjectScriptsInput, ProjectScripts>()("project-scripts:save"),
   },
+  remoteTools: {
+    getPolicy: request<undefined, RemoteToolsPolicy>()("remote-tools:get-policy"),
+    setPolicy: request<RemoteToolsPolicy, RemoteToolsPolicy>()("remote-tools:set-policy"),
+    openTerminal: scopedRequest<OpenRemoteTerminalInput, RemoteTerminal, "required">()("remote-tools:open-terminal"),
+    listTerminals: scopedQuery<RemoteTerminalList, "required">()("remote-tools:list-terminals"),
+    readTerminal: scopedRequest<ReadRemoteTerminalInput, RemoteTerminalOutput, "required">()(
+      "remote-tools:read-terminal",
+    ),
+    writeTerminal: scopedRequest<WriteRemoteTerminalInput, RemoteTerminalInputWritten, "required">()(
+      "remote-tools:write-terminal",
+    ),
+    resizeTerminal: scopedRequest<ResizeRemoteTerminalInput, void, "required">()("remote-tools:resize-terminal"),
+    closeTerminal: scopedRequest<RemoteTerminalRef, void, "required">()("remote-tools:close-terminal"),
+    listDevServers: scopedQuery<DevServersChanged, "required">()("remote-tools:list-dev-servers"),
+    startDevServer: scopedRequest<StartDevServerInput, DevServer, "required">()("remote-tools:start-dev-server"),
+    stopDevServer: scopedRequest<DevServerRef, DevServer, "required">()("remote-tools:stop-dev-server"),
+    restartDevServer: scopedRequest<DevServerRef, DevServer, "required">()("remote-tools:restart-dev-server"),
+    removeDevServer: scopedRequest<DevServerRef, void, "required">()("remote-tools:remove-dev-server"),
+    devServerLogs: scopedRequest<DevServerRef, DevServerLogs, "required">()("remote-tools:dev-server-logs"),
+    setDevServerPath: scopedRequest<SetDevServerPathInput, DevServer, "required">()("remote-tools:set-dev-server-path"),
+    openDevServer: scopedRequest<OpenRemoteDevServerInput, RemoteDevServerPage, "required">()(
+      "remote-tools:open-dev-server",
+    ),
+    getScripts: scopedRequest<ProjectScriptsFolder, ProjectScripts, "required">()("remote-tools:get-scripts"),
+    saveScripts: scopedRequest<SaveProjectScriptsInput, ProjectScripts, "required">()("remote-tools:save-scripts"),
+  },
   claudeSettings: {
     get: request<ClaudeSettingsProject, ClaudeSettingsOverview>()("claude-settings:get"),
     plugins: request<ClaudeSettingsProject, ClaudePluginsState>()("claude-settings:plugins"),
@@ -2619,6 +2659,7 @@ export const IPC_GROUP_PATHS = {
   terminal: "terminal",
   devServers: "devServers",
   projectScripts: "projectScripts",
+  remoteTools: "remoteTools",
   claudeSettings: "claudeSettings",
   hostBorrow: "hostBorrow",
   memoryUsage: "memoryUsage",

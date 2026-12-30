@@ -147,6 +147,8 @@ fn change(value: Option<&Value>) -> Result<Value> {
         "project-trust" => Some(vec![("kind", kind("project-trust")), ("project", name())]),
         "chat-person-added" => Some(vec![("kind", kind("chat-person-added")), ("channel", name()), ("member", name())]),
         "chat-person-removed" => Some(vec![("kind", kind("chat-person-removed")), ("channel", name()), ("member", name())]),
+        "terminal-opened" => Some(vec![("kind", kind("terminal-opened")), ("member", name())]),
+        "terminal-closed" => Some(vec![("kind", kind("terminal-closed")), ("member", name())]),
         _ => None,
     };
     match spec {

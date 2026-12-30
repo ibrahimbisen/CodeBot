@@ -364,6 +364,8 @@
     "./team-protocol/side-question-v1": "./src/team-protocol/side-question-v1.ts",
     "./team-protocol/chat-rewind-v1": "./src/team-protocol/chat-rewind-v1.ts",
     "./team-protocol/agent-background-stop-v1": "./src/team-protocol/agent-background-stop-v1.ts",
+    "./team-protocol/remote-terminals-v1": "./src/team-protocol/remote-terminals-v1.ts",
+    "./team-protocol/remote-dev-servers-v1": "./src/team-protocol/remote-dev-servers-v1.ts",
     "./team-protocol/agent-checker-v1": "./src/team-protocol/agent-checker-v1.ts",
     "./team-protocol/thread-message-search-v1": "./src/team-protocol/thread-message-search-v1.ts",
     "./team-protocol/agent-waits-v1": "./src/team-protocol/agent-waits-v1.ts",

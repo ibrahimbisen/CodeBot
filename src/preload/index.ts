@@ -435,6 +435,14 @@ import {
   decodeProjectsChangedEvent,
 } from "./project-decoding";
 import { decodeProviderRuntimeSnapshot } from "./provider-runtime";
+import {
+  decodeRemoteDevServerPage,
+  decodeRemoteTerminal,
+  decodeRemoteTerminalInputWritten,
+  decodeRemoteTerminalList,
+  decodeRemoteTerminalOutput,
+  decodeRemoteToolsPolicy,
+} from "./remote-tools-decoding";
 import { decodeReplyRuleFromMain, decodeTurnStepDetailsFromMain, decodeWorkingStyleFromMain } from "./reply-decoding";
 import {
   decodeRoutineResultDeliveries,
@@ -2082,6 +2090,26 @@ const codebotApi: CodeBotDesktopApi = {
   projectScripts: bridgeGroup(IPC_ENDPOINTS.projectScripts, {
     get: decodeProjectScripts,
     save: decodeProjectScripts,
+  }),
+  remoteTools: bridgeGroup(IPC_ENDPOINTS.remoteTools, {
+    getPolicy: decodeRemoteToolsPolicy,
+    setPolicy: decodeRemoteToolsPolicy,
+    openTerminal: decodeRemoteTerminal,
+    listTerminals: decodeRemoteTerminalList,
+    readTerminal: decodeRemoteTerminalOutput,
+    writeTerminal: decodeRemoteTerminalInputWritten,
+    resizeTerminal: decodeVoid,
+    closeTerminal: decodeVoid,
+    listDevServers: decodeDevServersChanged,
+    startDevServer: decodeDevServer,
+    stopDevServer: decodeDevServer,
+    restartDevServer: decodeDevServer,
+    removeDevServer: decodeVoid,
+    devServerLogs: decodeDevServerLogs,
+    setDevServerPath: decodeDevServer,
+    openDevServer: decodeRemoteDevServerPage,
+    getScripts: decodeProjectScripts,
+    saveScripts: decodeProjectScripts,
   }),
   claudeSettings: bridgeGroup(IPC_ENDPOINTS.claudeSettings, {
     get: decodeClaudeSettingsOverview,

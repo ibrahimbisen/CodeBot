@@ -582,6 +582,8 @@ export const messages = defineMessages("server", {
   "server.audit.memberLeft": "{member} left the server",
   "server.audit.memberRemoved": "{member} was removed from the server",
   "server.audit.memberRole": "{member}: {change}",
+  "server.audit.terminalOpened": "{member} opened a terminal on this computer",
+  "server.audit.terminalClosed": "A terminal of {member} on this computer closed",
   "server.audit.roleCreated": "Created the {role} role",
   "server.audit.roleRenamed": "Renamed {change}",
   "server.audit.roleDeleted": "Deleted the {role} role",
@@ -679,6 +681,11 @@ export const messages = defineMessages("server", {
   "server.desktop.stopAll": "Stop all remote control",
   "server.desktop.policyLoadFailed": "Could not load the remote control settings.",
   "server.desktop.policySaveFailed": "Could not save the remote control settings.",
+  "server.tools.accessLabel": "Who can use terminals and dev servers on this computer",
+  "server.tools.accessDescription":
+    "The members who can open a terminal and start dev servers here from another device. A terminal gives full control of this computer.",
+  "server.tools.policyLoadFailed": "Could not load the terminal settings.",
+  "server.tools.policySaveFailed": "Could not save the terminal settings.",
   "server.desktop.stopFailed": "Could not stop remote control.",
   "server.desktop.lockedLabel": "Allow access when this computer is locked",
   "server.desktop.lockedDescriptionWindows":

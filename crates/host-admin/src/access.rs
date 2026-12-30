@@ -554,7 +554,7 @@ fn decode_change(value: Option<&Value>) -> Result<Option<Value>, ()> {
         Some(kind @ "member-joined") if is_name(field("member")) => {
             member_role("role").map(|role| json!({ "kind": kind, "member": copy_name(&change["member"]), "role": role }))
         }
-        Some(kind @ "member-removed") if is_name(field("member")) => Some(json!({ "kind": kind, "member": copy_name(&change["member"]) })),
+        Some(kind @ ("member-removed" | "terminal-opened" | "terminal-closed")) if is_name(field("member")) => Some(json!({ "kind": kind, "member": copy_name(&change["member"]) })),
         Some(kind @ "member-role") if is_name(field("member")) => match (member_role("from"), member_role("to")) {
             (Some(from), Some(to)) => Some(json!({ "kind": kind, "member": copy_name(&change["member"]), "from": from, "to": to })),
             _ => None,
@@ -580,7 +580,7 @@ fn decode_change(value: Option<&Value>) -> Result<Option<Value>, ()> {
         }
         Some(
             "member-joined" | "member-removed" | "member-role" | "role-created" | "role-deleted" | "role-renamed" | "role-member"
-            | "agent-level",
+            | "agent-level" | "terminal-opened" | "terminal-closed",
         ) => None,
         Some(_) => return Ok(None),
         None => None,

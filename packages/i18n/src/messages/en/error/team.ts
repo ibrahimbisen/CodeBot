@@ -217,6 +217,19 @@ export const messages = defineMessages("error.team", {
     "Only the owner or an admin can approve a request of an agent that you did not make. You can refuse it.",
   "error.team.computerUseNotForMembers": "Only the owner or an admin can let an agent use this computer.",
   "error.team.ownerRequired": "Only the owner of this server can do this.",
+  "error.team.remoteTerminalsUnsupported":
+    "This server cannot give terminals to other devices. Update CodeBot on the computer that runs it.",
+  "error.team.remoteDevServersUnsupported":
+    "This server cannot show its dev servers on other devices. Update CodeBot on the computer that runs it.",
+  "error.team.remoteToolsForbidden":
+    "You cannot use the terminals and dev servers of this computer. Its owner can allow it in the server settings.",
+  "error.team.terminalClosed": "This terminal is closed.",
+  "error.team.terminalLimit": "Too many terminals of this computer are open. Close one and try again.",
+  "error.team.terminalInputOrder": "Some typed text did not arrive. Open a new terminal.",
+  "error.team.terminalInputFull": "The program in this terminal does not read its input.",
+  "error.team.terminalFailed": "The terminal could not start.",
+  "error.team.devServerPortUnknown": "This dev server does not use that port.",
+  "error.team.devServerNoBrowser": "CodeBot on this computer has no browser, so it cannot show the page.",
   "error.team.requestTooLarge": "Request body is too large.",
   "error.team.signInRelayUnsupported": "This server cannot relay sign-ins. Update CodeBot on the host.",
   "error.team.connectorsUnsupported":

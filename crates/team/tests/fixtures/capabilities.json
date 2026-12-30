@@ -1759,6 +1759,16 @@
    "name": "agent-background-stop-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "remote-terminals-v1",
+   "since": 10,
+   "bootstrap": false
+  },
+  {
+   "name": "remote-dev-servers-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3477,7 +3487,9 @@
     "chat-rewind-v1",
     "browser-view-files-v1",
     "provider-account-use-v1",
-    "agent-background-stop-v1"
+    "agent-background-stop-v1",
+    "remote-terminals-v1",
+    "remote-dev-servers-v1"
    ]
   },
   {
@@ -3835,7 +3847,9 @@
     "chat-rewind-v1",
     "browser-view-files-v1",
     "provider-account-use-v1",
-    "agent-background-stop-v1"
+    "agent-background-stop-v1",
+    "remote-terminals-v1",
+    "remote-dev-servers-v1"
    ]
   },
   {
@@ -4193,7 +4207,9 @@
     "chat-rewind-v1",
     "browser-view-files-v1",
     "provider-account-use-v1",
-    "agent-background-stop-v1"
+    "agent-background-stop-v1",
+    "remote-terminals-v1",
+    "remote-dev-servers-v1"
    ]
   },
   {
@@ -4551,7 +4567,9 @@
     "chat-rewind-v1",
     "browser-view-files-v1",
     "provider-account-use-v1",
-    "agent-background-stop-v1"
+    "agent-background-stop-v1",
+    "remote-terminals-v1",
+    "remote-dev-servers-v1"
    ]
   }
  ],

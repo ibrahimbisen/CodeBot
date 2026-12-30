@@ -288,6 +288,7 @@ import { createMockOnePasswordConnector } from "./mock-onepassword-connector";
 import { createMockPasswordManagers } from "./mock-password-managers";
 import { createMockProjects, type MockProjectSeed } from "./mock-projects";
 import { createMockProviderRuntimes, type MockProviderRuntimeOptions } from "./mock-provider-runtimes";
+import { createMockRemoteTools } from "./mock-remote-tools";
 import { createMockReplies } from "./mock-replies";
 import { mockRoutineCalendar } from "./mock-routine-calendar";
 import { createMockRoutineFeed } from "./mock-routine-feed";
@@ -4263,6 +4264,7 @@ export function createMockCodeBot(options: MockCodeBotOptions = {}): MockCodeBot
     ...createMockMemoryUsage(),
     ...createMockChatInvitations(),
     ...createMockDevServers(),
+    ...createMockRemoteTools(),
     ...createMockClaudeSettings(),
   };
 
