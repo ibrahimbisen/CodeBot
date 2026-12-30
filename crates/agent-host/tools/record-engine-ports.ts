@@ -31,6 +31,7 @@ const lockPrompt = await import(`${SRC}/lock/lock-prompt`);
 const instructions = await import(`${SRC}/agent/workspace-instructions`);
 const catalog = await import(`${SRC}/agent/tool-catalog`);
 const { browserAllowed } = await import(`${SRC}/agent/browser-gate`);
+const { toolHiddenByAdvancedFeature } = await import(`${SRC}/agent/advanced-feature-gate`);
 const { automationRunCommand, automationRoot } = await import(`${SRC}/automation-command`);
 const { agentReplyRule } = await import(`${SRC}/agent/reply-rule`);
 const { NO_APPROVAL_AUTOMATION } = await import(`${SRC}/agent/approval-automation`);
@@ -124,6 +125,7 @@ function developerContext(agent: any) {
   return {
     platform: process.platform,
     browserAllowed: browserAllowed(),
+    routinesOff: toolHiddenByAdvancedFeature("create_routine"),
     project: null,
     folders,
     excluded: sandbox.workspaceExcludedFolders(agent),

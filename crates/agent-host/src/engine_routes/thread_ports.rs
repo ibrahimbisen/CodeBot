@@ -235,9 +235,11 @@ pub fn developer_context(host: &AgentHost, agent: &Value) -> Result<Value, Strin
     let root = store.automation_root().display().to_string();
     let workspace_path = agent.get("workspacePath").and_then(Value::as_str).unwrap_or_default();
     let skill_path = std::path::Path::new(workspace_path).join(".agents").join("skills").join("<name>").join("SKILL.md");
+    let gate = host.tools().gate();
     let mut context = json!({
         "platform": platform,
-        "browserAllowed": host.tools().gate().browser,
+        "browserAllowed": gate.browser,
+        "routinesOff": codebot_runtime::tool_catalog::tool_hidden("create_routine", &gate),
         // The agent's project: its working directory text and the project's rules (`projectWorkingDirectoryText`,
         // `projectInstructionLines`).
         "project": project.as_ref().map_or(Value::Null, |project| project_prompt(project, workspace_path)),

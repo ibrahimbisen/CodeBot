@@ -357,7 +357,7 @@ jobs:
           body="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
           case "$PLATFORM" in
             windows) marker="Windows:"; note="Windows: the installer is not code-signed yet. If SmartScreen warns, choose More info > Run anyway." ;;
-            linux) marker="Linux:"; note="Linux: AppImage (updates in the app) or .deb." ;;
+            linux) marker="Linux:"; note="Linux: AppImage or .deb. Both update in the app." ;;
           esac
           if ! grep -q "^$marker" <<<"$body"; then
             printf '%s\n\n%s\n' "$body" "$note" > "$RUNNER_TEMP/notes.md"
