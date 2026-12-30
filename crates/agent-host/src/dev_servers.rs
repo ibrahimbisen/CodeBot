@@ -1321,7 +1321,19 @@ async fn listening_ports(root: u32) -> Option<Vec<u16>> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+async fn listening_ports(root: u32) -> Option<Vec<u16>> {
+    let tree = process_tree(root).await;
+    tokio::task::spawn_blocking(move || {
+        let proc = std::path::Path::new(crate::listeners::PROC);
+        let ports: BTreeSet<u16> = tree.into_iter().flat_map(|pid| crate::listeners::ports_of(proc, pid)).collect();
+        ports.into_iter().collect()
+    })
+    .await
+    .ok()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 async fn listening_ports(root: u32) -> Option<Vec<u16>> {
     let tree = process_tree(root).await;
     let pids = tree.iter().map(u32::to_string).collect::<Vec<_>>().join(",");

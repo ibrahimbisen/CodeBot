@@ -5,3 +5,5 @@
 - CodeBot on a Linux server that starts without a sign-in starts again after an update or a restart. Before, it
   stayed off until the next restart of the computer.
 - A frozen CodeBot window on Linux starts again by itself. Before, it stayed frozen.
+- A web server that an agent started on Linux keeps running when the agent is idle, also when the program `lsof` is
+  not installed.
