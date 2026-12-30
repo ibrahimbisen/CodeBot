@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::process::{ExitInfo, ProviderProcess, SpawnSpec, codex_environment, forward_then_exit, spawn_provider};
+use crate::process::{ExitInfo, LAST_OUTPUT_WAIT, ProviderProcess, SpawnSpec, codex_environment, forward_then_exit, spawn_provider};
 use crate::rpc::{Incoming, RpcError, RpcPeer};
 
 pub mod stall;
@@ -149,6 +149,7 @@ struct State {
     interrupted: HashSet<String>,
     open_turns: HashSet<String>,
     live_turns: HashSet<String>,
+    last_ended: HashMap<String, String>,
     stop_watches: HashMap<String, StopWatch>,
     abandoned: HashMap<String, (String, Instant)>,
     subagent_parents: HashMap<String, String>,
@@ -246,7 +247,7 @@ impl CodexClient {
         let spec = SpawnSpec {
             executable: config.executable.clone(),
             args: config.app_server_args(),
-            env: codex_environment(std::env::vars(), &config.extra_env),
+            env: codex_environment(codebot_bridge::process::environment(), &config.extra_env),
             cwd: None,
             prepared: None,
             label: "Codex App Server".into(),
@@ -257,7 +258,7 @@ impl CodexClient {
         let process = Arc::new(spawned.process);
         let (peer, incoming) = RpcPeer::new("Codex", spawned.stdout, spawned.stdin);
         let generation = self.begin_session(peer.clone(), Some(process.clone()));
-        self.pump(generation, incoming);
+        let reading = self.pump(generation, incoming);
         let events = self.inner.events.clone();
         let client = self.clone();
         forward_then_exit(
@@ -266,7 +267,12 @@ impl CodexClient {
             move |message| {
                 let _ = events.send(Event::Diagnostic(message));
             },
-            move |info| client.fail(generation, process_exit_error(&info)),
+            move |info| {
+                tokio::spawn(async move {
+                    let _ = tokio::time::timeout(LAST_OUTPUT_WAIT, reading).await;
+                    client.fail(generation, process_exit_error(&info));
+                });
+            },
         );
         Ok(())
     }
@@ -292,7 +298,7 @@ impl CodexClient {
         generation
     }
 
-    fn pump(&self, generation: u64, mut incoming: mpsc::UnboundedReceiver<Incoming>) {
+    fn pump(&self, generation: u64, mut incoming: mpsc::UnboundedReceiver<Incoming>) -> JoinHandle<()> {
         let client = self.clone();
         tokio::spawn(async move {
             while let Some(message) = incoming.recv().await {
@@ -309,7 +315,7 @@ impl CodexClient {
                     }
                 }
             }
-        });
+        })
     }
 
     fn current_process(&self, generation: u64) -> Option<Arc<ProviderProcess>> {
@@ -358,6 +364,7 @@ impl CodexClient {
         }
         state.interrupted.clear();
         state.open_turns.clear();
+        state.last_ended.clear();
         for (_, watch) in state.stop_watches.drain() {
             watch.timer.abort();
         }
@@ -641,8 +648,12 @@ impl CodexClient {
         let Some(thread_id) = str_at(params, "threadId") else { return };
         if method == "turn/start" {
             let mut state = self.inner.state.lock().unwrap();
+            let turn_id = result.get("turn").and_then(|turn| str_at(turn, "id"));
+            if turn_id.is_some() && state.last_ended.get(thread_id).map(String::as_str) == turn_id {
+                return;
+            }
             state.open_turns.insert(thread_id.to_owned());
-            if let Some(turn_id) = result.get("turn").and_then(|turn| str_at(turn, "id")) {
+            if let Some(turn_id) = turn_id {
                 state.live_turns.insert(turn_key(thread_id, turn_id));
             }
         }
@@ -789,6 +800,7 @@ impl CodexClient {
                 Self::cancel_tools(&mut state, Some((thread, turn)));
                 state.interrupted.remove(&turn_key(thread, turn));
                 state.open_turns.remove(thread);
+                state.last_ended.insert(thread.to_owned(), turn.to_owned());
             }
         }
         let warning = self.sandbox_warning(&method, &params);

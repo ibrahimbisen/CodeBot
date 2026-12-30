@@ -428,7 +428,7 @@ impl OpenCodeAccount {
 
     /// `readRateLimits`: `readOpenCodeGoUsage(context.apiKey("opencode"))` (its own keys come from `process.env`).
     pub fn read_rate_limits(&self) -> Result<Value, String> {
-        let process: Env = std::env::vars().collect();
+        let process: Env = codebot_bridge::process::environment().collect();
         read_opencode_go_usage(self.api_key().as_deref(), &process, &crate::kimi::home_directory(), self.http.as_ref())
     }
 

@@ -129,7 +129,7 @@ pub trait ClaudeHost: Send + Sync {
         None
     }
     fn process_environment(&self) -> Vec<(String, String)> {
-        std::env::vars().collect()
+        codebot_bridge::process::environment().collect()
     }
     fn os_home(&self) -> PathBuf {
         std::env::home_dir().unwrap_or_default()

@@ -74,7 +74,7 @@ fn uuid_v7() -> String {
 }
 
 pub fn spawn_environment(cli: &cli::CliInfo, extra: &[(String, String)], api_key: Option<&str>) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = std::env::vars().collect();
+    let mut env: Vec<(String, String)> = codebot_bridge::process::environment().collect();
     env.extend(cli::cli_path_environment(cli));
     env.extend(extra.iter().cloned());
     env.push(("MUSE_NO_AUTO_UPDATE".into(), "1".into()));

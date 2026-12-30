@@ -173,7 +173,7 @@ fn run_args(plan: &ContainerPlan) -> Vec<String> {
 /// The environment of the container tool: this app's, with the tool's folder first in `PATH` (Docker finds its
 /// credential helpers there).
 fn tool_environment(tool: &str) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = std::env::vars().filter(|(name, _)| name != "PATH").collect();
+    let mut env: Vec<(String, String)> = codebot_bridge::process::environment().filter(|(name, _)| name != "PATH").collect();
     let mut folders: Vec<PathBuf> = Path::new(tool).parent().map(Path::to_path_buf).into_iter().collect();
     if let Some(path) = std::env::var_os("PATH") {
         folders.extend(std::env::split_paths(&path));

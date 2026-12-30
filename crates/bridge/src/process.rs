@@ -45,6 +45,10 @@ pub fn leave_out_own_variables(command: &mut Command) -> &mut Command {
     crate::app_image::leave_out(command)
 }
 
+pub fn environment() -> impl Iterator<Item = (String, String)> {
+    std::env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +61,24 @@ mod tests {
             command.args(["/C", "exit", "0"]);
         }
         let status = hide_console(&mut command).status().expect("start");
+        assert!(status.success());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_variable_that_is_not_text_is_left_out() {
+        use std::os::unix::ffi::OsStrExt;
+        if std::env::var_os("CODEBOT_TEST_NOT_TEXT").is_some() {
+            assert!(environment().any(|(name, value)| name == "CODEBOT_TEST_TEXT" && value == "text"));
+            assert!(environment().all(|(name, _)| name != "CODEBOT_TEST_NOT_TEXT"));
+            return;
+        }
+        let status = Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", "process::tests::a_variable_that_is_not_text_is_left_out"])
+            .env("CODEBOT_TEST_NOT_TEXT", std::ffi::OsStr::from_bytes(b"\xff"))
+            .env("CODEBOT_TEST_TEXT", "text")
+            .status()
+            .expect("start");
         assert!(status.success());
     }
 

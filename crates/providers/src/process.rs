@@ -13,6 +13,7 @@ use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, watch};
 
 pub const STDERR_END_WAIT: Duration = Duration::from_millis(250);
+pub const LAST_OUTPUT_WAIT: Duration = Duration::from_millis(500);
 pub const GROUP_KILL_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

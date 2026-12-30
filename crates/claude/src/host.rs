@@ -148,7 +148,7 @@ fn param_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
 fn env_pairs(value: Option<&Value>) -> Vec<(String, String)> {
     match value.and_then(Value::as_object) {
         Some(o) => o.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect(),
-        None => std::env::vars().collect(),
+        None => codebot_bridge::process::environment().collect(),
     }
 }
 

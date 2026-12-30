@@ -56,7 +56,7 @@ pub struct ProcessRunner {
 
 impl ProcessRunner {
     pub fn from_environment() -> Self {
-        Self { parent_env: std::env::vars().collect() }
+        Self { parent_env: std::env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?))).collect() }
     }
 }
 

@@ -13,10 +13,11 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::codex::ClientError;
-use crate::process::{ProviderProcess, SpawnSpec, SpawnTarget, codex_environment, forward_then_exit, run_command, spawn_provider};
+use crate::process::{LAST_OUTPUT_WAIT, ProviderProcess, SpawnSpec, SpawnTarget, codex_environment, forward_then_exit, run_command, spawn_provider};
 use crate::rpc::{Incoming, RpcError, RpcPeer};
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -171,7 +172,7 @@ impl AcpClient {
         let spec = SpawnSpec {
             executable: config.executable.clone(),
             args: config.args.clone(),
-            env: codex_environment(std::env::vars(), &config.extra_env),
+            env: codex_environment(codebot_bridge::process::environment(), &config.extra_env),
             cwd: None,
             prepared: config.prepared,
             label: config.label.clone(),
@@ -186,7 +187,7 @@ impl AcpClient {
             tokio::spawn(async move { process.stop().await });
             return Err(ClientError::NotRunning("ACP client is not running.".into()));
         };
-        self.pump(generation, incoming, barrier);
+        let reading = self.pump(generation, incoming, barrier);
         let events = self.inner.events.clone();
         let client = self.clone();
         forward_then_exit(
@@ -197,7 +198,10 @@ impl AcpClient {
             },
             move |info| {
                 let detail = if info.signal.is_some() || info.code == Some(0) { None } else { info.detail.clone() };
-                client.fail(generation, RpcError::ProcessExit { message: info.message, detail });
+                tokio::spawn(async move {
+                    let _ = tokio::time::timeout(LAST_OUTPUT_WAIT, reading).await;
+                    client.fail(generation, RpcError::ProcessExit { message: info.message, detail });
+                });
             },
         );
         Ok(old)
@@ -246,7 +250,7 @@ impl AcpClient {
         generation: u64,
         mut incoming: mpsc::UnboundedReceiver<Incoming>,
         mut barrier: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
-    ) {
+    ) -> JoinHandle<()> {
         let client = self.clone();
         tokio::spawn(async move {
             loop {
@@ -269,7 +273,7 @@ impl AcpClient {
                     break;
                 }
             }
-        });
+        })
     }
 
     /// Turns one incoming message into an event; false when the pump must stop.
@@ -446,7 +450,7 @@ impl AcpClient {
     }
 
     pub async fn run(&self, target: &SpawnTarget, timeout: Duration) -> Result<(), String> {
-        let env = codex_environment(std::env::vars(), &self.inner.config.extra_env);
+        let env = codex_environment(codebot_bridge::process::environment(), &self.inner.config.extra_env);
         run_command(target, &env, timeout).await
     }
 

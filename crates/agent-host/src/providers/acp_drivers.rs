@@ -98,7 +98,7 @@ pub fn spec(
             let custom = context.custom_providers("opencode");
             endpoints = custom.len();
             let key = context.api_key("opencode");
-            let mut seen: codebot_providers::kimi::Env = std::env::vars().collect();
+            let mut seen: codebot_providers::kimi::Env = codebot_bridge::process::environment().collect();
             seen.extend(agent_environment.iter().cloned());
             if !profile {
                 env.extend(agent_environment.iter().cloned());

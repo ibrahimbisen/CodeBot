@@ -862,7 +862,7 @@ fn unavailable(tool: &str) -> String {
 }
 
 fn facts_env() -> Vec<(String, String)> {
-    std::env::vars().collect()
+    codebot_bridge::process::environment().collect()
 }
 
 /// `strictReadableFolders(command, [])`: the folders of the CLI and of the app that are in a hidden area.

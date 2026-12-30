@@ -734,7 +734,7 @@ impl PiClient {
     }
 
     fn base_environment(&self) -> Vec<(String, String)> {
-        let mut environment = self.options().base_environment.clone().unwrap_or_else(|| std::env::vars().collect());
+        let mut environment = self.options().base_environment.clone().unwrap_or_else(|| codebot_bridge::process::environment().collect());
         if let Some(path) = &self.options().launch_path {
             set_env(&mut environment, "PATH", path);
         }
