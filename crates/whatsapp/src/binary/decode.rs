@@ -12,6 +12,7 @@ use std::io::Read;
 /// Nodes deeper than this are refused (the TypeScript recursion would overflow its stack much later;
 /// WhatsApp nodes are a few levels deep).
 const MAX_DEPTH: usize = 64;
+const MAX_JID_DEPTH: usize = 8;
 /// Inflated frames larger than this are refused.
 const MAX_INFLATED: u64 = 64 * 1024 * 1024;
 
@@ -33,13 +34,14 @@ pub fn decode_node(frame: &[u8]) -> Result<Node, BinaryError> {
 }
 
 pub fn decode_decompressed(bytes: &[u8]) -> Result<Node, BinaryError> {
-    let mut reader = Reader { bytes, index: 0 };
+    let mut reader = Reader { bytes, index: 0, jid_depth: 0 };
     reader.node(0)
 }
 
 struct Reader<'a> {
     bytes: &'a [u8],
     index: usize,
+    jid_depth: usize,
 }
 
 impl Reader<'_> {
@@ -121,6 +123,21 @@ impl Reader<'_> {
         Ok(format!("{user}@{server}"))
     }
 
+    fn jid(&mut self, tag: u8) -> Result<String, BinaryError> {
+        if self.jid_depth >= MAX_JID_DEPTH {
+            return Err(BinaryError::Invalid("jid nesting too deep".into()));
+        }
+        self.jid_depth += 1;
+        let jid = match tag {
+            JID_PAIR => self.jid_pair(),
+            FB_JID => self.fb_jid(),
+            INTEROP_JID => self.interop_jid(),
+            _ => self.ad_jid(),
+        };
+        self.jid_depth -= 1;
+        jid
+    }
+
     fn ad_jid(&mut self) -> Result<String, BinaryError> {
         let domain_type = self.byte()? as u32;
         let device = self.byte()? as u32;
@@ -189,10 +206,7 @@ impl Reader<'_> {
                 let n = self.int(4)?;
                 self.chars(n)
             }
-            JID_PAIR => self.jid_pair(),
-            FB_JID => self.fb_jid(),
-            INTEROP_JID => self.interop_jid(),
-            AD_JID => self.ad_jid(),
+            JID_PAIR | FB_JID | INTEROP_JID | AD_JID => self.jid(tag),
             HEX_8 | NIBBLE_8 => self.packed8(tag),
             _ => Err(BinaryError::Invalid(format!(
                 "invalid string with tag: {tag}"
@@ -270,5 +284,17 @@ fn unpack(tag: u8, value: u8) -> Result<char, BinaryError> {
             10..=15 => Ok((b'A' + value - 10) as char),
             _ => Err(BinaryError::Invalid(format!("invalid hex: {value}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_nested_without_end_is_refused() {
+        let mut bytes = vec![LIST_8, 1];
+        bytes.extend(std::iter::repeat_n(JID_PAIR, 1_000_000));
+        assert!(matches!(decode_decompressed(&bytes), Err(BinaryError::Invalid(_))));
     }
 }
