@@ -29,3 +29,4 @@
 - A chat no longer shortens its context before the cache expires while a background command of the agent still works.
 - Agents no longer try tools that are switched off or that they may not use. Their instructions and their tool list follow
   the settings of the app and the rights of the agent.
+- The earlier runs of a workflow show a server member only the runs whose agents they see.

@@ -15,6 +15,7 @@ use codebot_host::api_routes::app_calls::TeamAppCalls;
 use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewEvent, ViewOptions};
 use codebot_host::api_routes::live_voice::TeamLiveVoice;
 use codebot_host::api_routes::voice_server::TeamVoiceServer;
+use codebot_host::api_routes::workflows::{TeamWorkflows, WorkflowFailure};
 use codebot_host::api_server::LoopbackTeamApi;
 use codebot_host::browser_view::TeamBrowserControl;
 use codebot_host::ports::{BoxFuture, IdleRemoteScreen, NoBrowser, NoMemberStores, TeamApi};
@@ -1292,4 +1293,69 @@ async fn only_an_owner_or_an_admin_uses_the_voice_server_of_this_computer() {
     assert_eq!(setup.send("owner", "POST", "/v1/voice-server/speak", Some(speak)).await, (200, "RIFF".to_string()));
     assert_eq!(setup.send("owner", "POST", "/v1/voice-server/speak", Some(json!({ "text": " " }))).await.0, 400);
     assert_eq!(*voice.0.lock().unwrap(), ["transcribe 2 tr", "speak Good morning"]);
+}
+
+struct OldRuns;
+
+impl OldRuns {
+    fn run(id: &str, step_agent: Option<&str>) -> Value {
+        json!({ "run": { "id": id, "workflowId": "flow", "error": null },
+            "steps": [{ "id": format!("step-{id}"), "agentId": step_agent, "output": format!("answer of {id}"), "error": null }] })
+    }
+}
+
+#[async_trait]
+impl TeamWorkflows for OldRuns {
+    fn parse(&self, _: &str, payload: &Value) -> Result<Value, WorkflowFailure> {
+        Ok(payload.clone())
+    }
+    async fn call(&self, channel: &str, payload: Value) -> Result<Value, WorkflowFailure> {
+        Ok(match channel {
+            "workflows:get" => json!({ "graph": { "nodes": [], "edges": [], "strokes": [] } }),
+            "workflows:runs" => json!({
+                "runs": [Self::run("now", None), Self::run("graph", None), Self::run("step", Some(CLOSED))],
+                "soloSteps": [{ "id": "solo-open", "agentId": OPEN }, { "id": "solo-closed", "agentId": CLOSED }],
+                "nextBefore": "older",
+            }),
+            "workflows:run" => {
+                let id = payload.as_str().unwrap_or_default();
+                Self::run(id, (id == "step").then_some(CLOSED))
+            }
+            _ => Value::Null,
+        })
+    }
+    async fn list_with_graphs(&self) -> Result<Vec<Value>, WorkflowFailure> {
+        Ok(Vec::new())
+    }
+    async fn workflow_of(&self, run_id: Option<&str>, _: Option<&str>) -> Result<Option<Value>, WorkflowFailure> {
+        let agents = if run_id == Some("graph") { json!([CLOSED]) } else { json!([]) };
+        Ok(run_id.map(|_| json!({ "workflowId": "flow", "agentIds": agents })))
+    }
+    fn has_github(&self) -> bool {
+        false
+    }
+    async fn export_source(&self, _: &Value) -> Option<Result<Value, WorkflowFailure>> {
+        None
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_earlier_runs_of_a_workflow_follow_the_agents_that_the_person_sees() {
+    let setup = setup().await;
+    setup.api.install_routes(|routes| routes.set_workflows(Arc::new(OldRuns)));
+    for who in PEOPLE {
+        let sees_all = who != "outsider";
+        let (status, answer) = setup.send(who, "POST", "/v1/workflows/runs", Some(json!({ "workflowId": "flow", "limit": 10 }))).await;
+        assert_eq!(status, 200, "{who}: {answer}");
+        let page: Value = serde_json::from_str(&answer).expect("a page");
+        let runs: Vec<&str> = page["runs"].as_array().unwrap().iter().filter_map(|run| run["run"]["id"].as_str()).collect();
+        assert_eq!(runs, if sees_all { vec!["now", "graph", "step"] } else { vec!["now"] }, "{who}");
+        assert_eq!(page["soloSteps"].as_array().unwrap().len(), if sees_all { 2 } else { 1 }, "{who}");
+        assert_eq!(page["nextBefore"], "older");
+        for (id, open) in [("now", true), ("graph", sees_all), ("step", sees_all)] {
+            let (status, answer) = setup.send(who, "POST", "/v1/workflows/run", Some(json!({ "runId": id }))).await;
+            assert_eq!(status, if open { 200 } else { 404 }, "{who} {id}: {answer}");
+            assert_eq!(answer.contains("answer of"), open, "{who} {id}");
+        }
+    }
 }
