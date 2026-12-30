@@ -61,7 +61,7 @@ To let GitHub build the releases again, restore the `push` trigger in `release.y
 
 `.github/workflows/platform-builds.yml` starts when the Mac release is published. It builds the Windows x64 installer
 (NSIS, `windows-latest`) and the Linux x64 AppImage and `.deb` (`ubuntu-22.04`) on free runners and adds them to that
-release, each with its entry (`windows-x86_64`, `linux-x86_64`) in `tauri-latest.json`. Rules:
+release, each with its entries (`windows-x86_64`, `linux-x86_64`, `linux-x86_64-deb`) in `tauri-latest.json`. Rules:
 
 - The Mac release never waits for it, and it never removes, unpublishes or fails the Mac release. No required checks.
 - Newest wins: each platform has its own concurrency group with cancel-in-progress. A newer release cancels the older
@@ -140,7 +140,7 @@ newer than `0.79.12`.
 | --- | --- |
 | macOS (Apple silicon) | `CodeBot-<version>-arm64.dmg`, `CodeBot-<version>-arm64.zip`, their `.blockmap` files, `latest-mac.yml` |
 | Windows (x64) | `CodeBot-<version>-x64.exe` (Tauri NSIS installer, per user), its `.sig`, `latest.yml` (download page), entry `windows-x86_64` in `tauri-latest.json` |
-| Linux (x64) | `CodeBot-<version>-x86_64.AppImage` and its `.sig` (Tauri, entry `linux-x86_64`), `CodeBot-<version>-amd64.deb`; `latest-linux.yml` is carried |
+| Linux (x64) | `CodeBot-<version>-x86_64.AppImage` and its `.sig` (Tauri, entry `linux-x86_64`), `CodeBot-<version>-amd64.deb` (entry `linux-x86_64-deb`); `latest-linux.yml` is carried |
 
 Each build contains the remote desktop runtime (Sunshine and Moonlight Web) in
 `resources/remote-desktop-runtime/` when `native-runtime.lock.json` pins one: the programs for that system,

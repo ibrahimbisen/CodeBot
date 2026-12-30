@@ -357,11 +357,11 @@ fn force_exit_after_shutdown_deadline(app: &AppHandle) {
             None => tracing::error!("No quit step started: the exit event of the app did not come."),
         }
         super::run_marker::quit_timed_out();
-        start_relaunch(&app);
+        let service_starts_again = start_relaunch(&app);
         if INSTALLER_RUNS.load(Ordering::SeqCst) {
             std::thread::sleep(INSTALLER_DEADLINE);
         }
-        std::process::exit(super::background_at_exit(&app).unwrap_or(0));
+        std::process::exit(exit_code(service_starts_again, super::background_at_exit(&app)).unwrap_or(0));
     });
     if let Err(error) = started {
         tracing::warn!(%error, "the quit deadline did not start");
@@ -449,8 +449,8 @@ pub fn on_exit(app: &AppHandle) {
     if life(app).is_some_and(|early| early.life.installs()) {
         app.cleanup_before_exit();
     }
-    start_relaunch(app);
-    if let Some(code) = super::background_at_exit(app) {
+    let service_starts_again = start_relaunch(app);
+    if let Some(code) = exit_code(service_starts_again, super::background_at_exit(app)) {
         std::process::exit(code);
     }
 }
@@ -477,13 +477,36 @@ fn run_installer(life: &Life) -> bool {
     }
 }
 
+fn exit_code(service_starts_again: bool, background: Option<i32>) -> Option<i32> {
+    if service_starts_again { Some(super::background::EXIT_START_AGAIN) } else { background }
+}
+
+#[cfg(target_os = "linux")]
+fn runs_in_desktop_service() -> bool {
+    std::fs::read_to_string("/proc/self/cgroup").is_ok_and(|groups| in_service(&groups, codebot_screen_x11::service::UNIT))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn runs_in_desktop_service() -> bool {
+    false
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn in_service(groups: &str, unit: &str) -> bool {
+    groups.lines().any(|line| line.split('/').any(|group| group == unit))
+}
+
 /// Starts the app again when a relaunch was asked (an update, a restart, a second launch during the quit). The single
 /// instance lock is given up first, so the new process takes it. Only the first call starts it.
-fn start_relaunch(app: &AppHandle) {
-    let Some(arguments) = life(app).and_then(|early| early.life.take_relaunch()) else { return };
+fn start_relaunch(app: &AppHandle) -> bool {
+    let Some(arguments) = life(app).and_then(|early| early.life.take_relaunch()) else { return false };
     super::single_instance::release();
     if life(app).is_some_and(|early| run_installer(&early.life)) {
-        return;
+        return false;
+    }
+    if runs_in_desktop_service() {
+        tracing::info!("the service starts the app again after the exit");
+        return true;
     }
     tracing::info!("the app starts again after the exit");
     match tauri::process::current_binary(&app.env()) {
@@ -494,6 +517,7 @@ fn start_relaunch(app: &AppHandle) {
         }
         Err(error) => tracing::error!(%error, "the relaunch has no program path"),
     }
+    false
 }
 
 /// The environment variable that tells the new process that it was started by a relaunch (an update or a restart):
@@ -775,6 +799,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_relaunch_in_the_desktop_service_leaves_the_start_to_the_service() {
+        let unit = "codebot-desktop.service";
+        let service = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/codebot-desktop.service\n";
+        let session = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-codebot-4711.scope\n";
+        assert!(in_service(service, unit));
+        assert!(!in_service(session, unit));
+        assert!(!in_service("", unit));
+        assert_eq!(exit_code(true, None), Some(super::super::background::EXIT_START_AGAIN));
+        assert_eq!(exit_code(false, None), None);
+        assert_eq!(exit_code(false, Some(0)), Some(0));
+    }
 
     #[test]
     fn the_second_launch_follows_electron() {
