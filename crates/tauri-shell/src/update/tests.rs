@@ -579,6 +579,46 @@ async fn a_check_while_ready_takes_a_newer_release() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_hourly_check_keeps_a_fresh_download_and_replaces_an_old_one() {
+    let rig = rig(Preference::default());
+    ready(&rig, "1.1.0").await;
+    let checks = rig.fake.state().check_calls;
+    rig.fake.found(Some("1.2.0"));
+    tokio::time::sleep(Duration::from_secs(11 * 60 * 60)).await;
+    settle().await;
+    assert_eq!(rig.updates.status().available_version.as_deref(), Some("1.1.0"));
+    assert_eq!(rig.fake.state().check_calls, checks);
+    tokio::time::sleep(Duration::from_secs(2 * 60 * 60)).await;
+    wait_until("replaced", || rig.updates.status().available_version.as_deref() == Some("1.2.0")).await;
+    wait_until("ready", || rig.updates.status().phase == Phase::Ready).await;
+}
+
+#[test]
+fn only_the_installers_of_the_updater_are_removed() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = |name: &str, files: &[&str]| {
+        let path = temp.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        for file in files {
+            std::fs::write(path.join(file), b"x").unwrap();
+        }
+        path
+    };
+    let old = folder("CodeBot-0.81.40-updater-aB3xYz", &["CodeBot-0.81.40-installer.exe"]);
+    let kept = [
+        folder("CodeBot-0.81.41-updater-aB3xYz", &["CodeBot-0.81.41-installer.exe", "notes.txt"]),
+        folder("CodeBot-0.81.42-updater-aB3xYz", &["notes.txt"]),
+        folder("CodeBot-notes-updater-aB3xYz", &["CodeBot-notes-installer.exe"]),
+        folder("Other-0.81.40-updater-aB3xYz", &["Other-0.81.40-installer.exe"]),
+        folder("CodeBot-0.81.40", &["CodeBot-0.81.40-installer.exe"]),
+    ];
+    assert_eq!(remove_old_installers(temp.path(), "CodeBot", Duration::from_secs(3_600)), 0);
+    assert_eq!(remove_old_installers(temp.path(), "CodeBot", Duration::ZERO), 1);
+    assert!(!old.exists());
+    assert!(kept.iter().all(|path| path.exists()));
+}
+
+#[tokio::test(start_paused = true)]
 async fn install_needs_a_ready_update_and_hands_over() {
     let rig = rig(manual());
     rig.updates.start(true);

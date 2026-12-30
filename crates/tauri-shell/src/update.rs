@@ -428,6 +428,7 @@ pub struct Timing {
     pub grace: Duration,
     /// `AUTOMATIC_RESTART_SPREAD_MS`.
     pub automatic_spread: Duration,
+    pub keep_ready: Duration,
 }
 
 impl Default for Timing {
@@ -441,6 +442,7 @@ impl Default for Timing {
             poll: Duration::from_millis(5_000),
             grace: Duration::from_millis(1_000),
             automatic_spread: Duration::from_millis(30 * 60 * 1_000),
+            keep_ready: Duration::from_secs(12 * 60 * 60),
         }
     }
 }
@@ -479,6 +481,8 @@ pub const INSTALL_RECORD_FILE: &str = "update-install.json";
 pub const ROUTINE_HOLD_FILE: &str = "routine-hold.json";
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 const MAX_DIAGNOSTIC_EVENTS: usize = 20;
+const WAIT_LOG_INTERVAL: Duration = Duration::from_secs(10 * 60);
+const OLD_INSTALLER_AGE: Duration = Duration::from_secs(60 * 60);
 
 type CheckResult = Result<Option<String>, BackendError>;
 
@@ -491,6 +495,7 @@ struct Schedule {
     mode: RestartMode,
     waiting_for: Vec<String>,
     waiting_since: Option<Instant>,
+    wait_logged_at: Option<Instant>,
 }
 
 impl Schedule {
@@ -529,6 +534,7 @@ struct State {
     feed_configured: bool,
     auto_download: bool,
     downloaded_version: Option<String>,
+    ready_since: Option<tokio::time::Instant>,
     not_installed_version: Option<String>,
     started: bool,
     checks_scheduled: bool,
@@ -650,6 +656,7 @@ impl<B: Backend> Updates<B> {
             feed_configured: false,
             auto_download: preference.auto_download,
             downloaded_version: None,
+            ready_since: None,
             not_installed_version,
             started: false,
             checks_scheduled: false,
@@ -1094,7 +1101,7 @@ impl<B: Backend> Inner<B> {
         };
         let generation = match start {
             Start::Answer(status) => return *status,
-            Start::Superseding => return self.check_superseding().await,
+            Start::Superseding => return self.check_superseding(join).await,
             Start::Check(generation) => generation,
         };
         self.set_status(|status| {
@@ -1157,11 +1164,14 @@ impl<B: Backend> Inner<B> {
     }
 
     /// `#checkSupersedingRelease`: a check while an update is ready downloads a newer release in its place.
-    async fn check_superseding(self: &Arc<Self>) -> Status {
+    async fn check_superseding(self: &Arc<Self>, asked: bool) -> Status {
         let downloaded = {
             let mut state = self.lock();
             self.schedule_check(&mut state, self.options.timing.check_interval);
-            if !state.auto_download || state.check_request.is_some() {
+            let keeps = !asked
+                && state.status.required_version.is_none()
+                && state.ready_since.is_some_and(|since| since.elapsed() < self.options.timing.keep_ready);
+            if keeps || !state.auto_download || state.check_request.is_some() {
                 return state.status.clone();
             }
             state.downloaded_version.clone()
@@ -1253,6 +1263,7 @@ impl<B: Backend> Inner<B> {
         let message = {
             let mut state = self.lock();
             state.downloaded_version = version.clone();
+            state.ready_since = Some(tokio::time::Instant::now());
             version
                 .as_ref()
                 .filter(|version| state.not_installed_version.as_ref() == Some(*version))
@@ -1556,6 +1567,7 @@ impl<B: Backend> Inner<B> {
                     mode: RestartMode::WhenIdle,
                     waiting_for: Vec::new(),
                     waiting_since: None,
+                    wait_logged_at: None,
                 });
                 tracing::info!("Scheduled the automatic restart into {available}.");
                 drop(state);
@@ -1611,6 +1623,9 @@ impl<B: Backend> Inner<B> {
                     let publish = waiting_for != schedule.waiting_for;
                     if publish {
                         schedule.waiting_for = waiting_for.clone();
+                    }
+                    if publish && schedule.wait_logged_at.is_none_or(|at| at.elapsed() >= WAIT_LOG_INTERVAL) {
+                        schedule.wait_logged_at = Some(Instant::now());
                         tracing::info!(
                             "The update restart that {} asked for waits for: {}.",
                             schedule.describe(),
@@ -1754,6 +1769,7 @@ impl<B: Backend> Inner<B> {
                 mode,
                 waiting_for: Vec::new(),
                 waiting_since: None,
+                wait_logged_at: None,
             });
         }
         self.publish_schedule();
@@ -2604,6 +2620,48 @@ pub fn shell_options(app: &tauri::AppHandle, user_data: &Path) -> Options {
         current_uid: current_uid(),
         timing: Timing::default(),
     }
+}
+
+pub fn remove_old_installers(temp: &Path, app_name: &str, age: Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(temp) else { return 0 };
+    entries.flatten().filter(|entry| remove_old_installer(entry, app_name, age).is_some()).count()
+}
+
+fn remove_old_installer(entry: &std::fs::DirEntry, app_name: &str, age: Duration) -> Option<()> {
+    let name = entry.file_name().into_string().ok()?;
+    let (version, random) = name.strip_prefix(app_name)?.strip_prefix('-')?.rsplit_once("-updater-")?;
+    if !crate::features::start_attempts::is_valid_semver(version)
+        || random.is_empty()
+        || !random.chars().all(|c| c.is_ascii_alphanumeric())
+        || !entry.file_type().ok()?.is_dir()
+    {
+        return None;
+    }
+    let folder = entry.path();
+    let files: Vec<_> = std::fs::read_dir(&folder).ok()?.collect::<Result<_, _>>().ok()?;
+    let [file] = files.as_slice() else { return None };
+    let installer = format!("{app_name}-{version}-installer");
+    let file_name = file.file_name().into_string().ok()?;
+    let ours = file_name.strip_prefix(&installer).is_some_and(|end| matches!(end, ".exe" | ".msi"));
+    let metadata = file.metadata().ok()?;
+    if !ours || !metadata.is_file() || metadata.modified().ok()?.elapsed().ok()? < age {
+        return None;
+    }
+    std::fs::remove_file(file.path()).ok()?;
+    std::fs::remove_dir(&folder).ok()
+}
+
+pub fn remove_old_installers_later(app: &tauri::AppHandle) {
+    if !cfg!(windows) || !crate::features::packaged() {
+        return;
+    }
+    let app_name = app.package_info().name.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let removed = remove_old_installers(&std::env::temp_dir(), &app_name, OLD_INSTALLER_AGE);
+        if removed > 0 {
+            tracing::info!("Removed {removed} old update installers from the temp folder.");
+        }
+    });
 }
 
 #[cfg(unix)]
