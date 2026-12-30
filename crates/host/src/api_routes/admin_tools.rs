@@ -494,9 +494,7 @@ pub async fn route_mcp_sign_in_app(
     };
     let access = require_mcp_access(request, owners)?;
     let body = request.body()?;
-    if channel != "servers:mcp:sign-in-app"
-        && let Some(access) = &access
-    {
+    if let Some(access) = &access {
         let servers = rows(&app.call("servers:mcp:list", Value::Null).await.map_err(http)?);
         let id = body.get("mcpServerId").and_then(Value::as_str).unwrap_or_default();
         access.require_own_sign_in(&servers, id)?;

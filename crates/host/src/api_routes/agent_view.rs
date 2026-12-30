@@ -121,6 +121,12 @@ pub struct AgentView {
     port: Option<Arc<dyn TeamAgents>>,
 }
 
+const DEFAULT_ACCOUNT: &str = "default";
+
+fn account_of(choice: &Value) -> String {
+    choice["providerAccountId"].as_str().filter(|account| !account.is_empty()).unwrap_or(DEFAULT_ACCOUNT).to_string()
+}
+
 pub(super) fn role_name(role: TeamRole) -> &'static str {
     match role {
         TeamRole::Owner => "owner",
@@ -227,6 +233,20 @@ impl AgentView {
         self.admin || self.port.as_ref().is_none_or(|port| port.made(&self.member_id, agent_id))
     }
 
+    pub fn require_account_choice(&self, agent_id: &str, runtime: &Value, also: Option<&Value>) -> Result<(), HttpError> {
+        if self.made(agent_id) || runtime.get("providerAccountId").is_none() {
+            return Ok(());
+        }
+        let agent = self.agents.iter().find(|agent| agent["id"].as_str() == Some(agent_id)).unwrap_or(&Value::Null);
+        let account = account_of(runtime);
+        let known = if runtime["provider"] == agent["provider"] {
+            account == account_of(agent) || also.is_some_and(|also| account == account_of(also))
+        } else {
+            account == DEFAULT_ACCOUNT
+        };
+        if known { Ok(()) } else { Err(HttpError::new(403, text("error.team.adminRequired"))) }
+    }
+
     /// `requireAgentLevel(context, agentId, required)`.
     pub fn require_level(&self, agent_id: &str, required: &str) -> Result<(), HttpError> {
         let level = self.level(agent_id);
@@ -258,5 +278,58 @@ impl super::RouteServices {
             Some(port) if port.has_access() => port.level(&member.id, role_name(member.role), agent_id),
             _ => "manage".to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    struct Port(bool);
+
+    #[async_trait]
+    impl TeamAgents for Port {
+        async fn list_agents(&self) -> Vec<Value> {
+            Vec::new()
+        }
+        fn has_access(&self) -> bool {
+            true
+        }
+        fn level(&self, _: &str, _: &str, _: &str) -> String {
+            "manage".into()
+        }
+        fn made(&self, _: &str, _: &str) -> bool {
+            self.0
+        }
+    }
+
+    fn view(admin: bool, made: bool) -> AgentView {
+        AgentView {
+            admin,
+            agents: vec![json!({ "id": "a", "provider": "codex", "providerAccountId": "first" })],
+            listed: HashSet::from(["a".to_string()]),
+            hidden: HashSet::new(),
+            scoped: HashMap::new(),
+            sharing_capability: false,
+            member_id: "m".into(),
+            role: "member".into(),
+            port: Some(Arc::new(Port(made))),
+        }
+    }
+
+    #[test]
+    fn a_member_keeps_the_account_of_an_agent_that_somebody_else_made() {
+        let runtime = |provider: &str, account: &str| json!({ "provider": provider, "model": "m", "reasoningEffort": "high", "providerAccountId": account });
+        let refused = |view: AgentView, runtime: Value, also: Option<Value>| view.require_account_choice("a", &runtime, also.as_ref()).is_err();
+        assert!(refused(view(false, false), runtime("codex", "second"), None));
+        assert!(refused(view(false, false), runtime("codex", "default"), None));
+        assert!(refused(view(false, false), runtime("claude", "first"), None));
+        assert!(!refused(view(false, false), runtime("codex", "first"), None));
+        assert!(!refused(view(false, false), runtime("claude", "default"), None));
+        assert!(!refused(view(false, false), runtime("codex", "second"), Some(runtime("codex", "second"))));
+        assert!(!refused(view(false, false), json!({ "provider": "codex", "model": "m", "reasoningEffort": "high" }), None));
+        assert!(!refused(view(false, true), runtime("codex", "second"), None));
+        assert!(!refused(view(true, false), runtime("codex", "second"), None));
     }
 }

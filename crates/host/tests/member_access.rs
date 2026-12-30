@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use codebot_host::api_routes::ServiceFailure;
+use codebot_host::api_routes::admin_tools::TeamMcpOwners;
 use codebot_host::api_routes::agent_view::TeamAgents;
 use codebot_host::api_routes::agents::{AttachmentOwners, Caller, TeamAgentApi};
 use codebot_host::api_routes::app_calls::TeamAppCalls;
@@ -201,6 +202,26 @@ impl TeamAgentApi for Chat {
     fn accept_with_phone(&self, request_id: Value, _: bool, _: Value) -> Answer<'_, ()> {
         self.accepted.lock().unwrap().push(request_id);
         Box::pin(async { Ok(()) })
+    }
+}
+
+struct McpOwners;
+
+impl TeamMcpOwners for McpOwners {
+    fn level(&self, mcp_server_id: &str, _: &str) -> String {
+        if mcp_server_id == "mcp-own" { "manage" } else { "none" }.into()
+    }
+    fn add<'a>(&'a self, _: &'a str, _: &'a str) -> Answer<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn remove<'a>(&'a self, _: &'a str) -> Answer<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn sign_in_key(&self, url: &str) -> String {
+        url.to_string()
+    }
+    fn public_address<'a>(&'a self, _: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async { true })
     }
 }
 
@@ -432,6 +453,7 @@ async fn setup() -> Setup {
         routes.set_agents(set_agents);
         routes.set_chat_agents(set_chat);
         routes.set_app(set_app);
+        routes.set_mcp_owners(Arc::new(McpOwners));
         routes.set_browser(set_browser);
     });
     let port = api.start().await.expect("start").expect("a port");
@@ -1093,6 +1115,15 @@ async fn the_searches_and_the_usage_report_ask_only_for_the_agents_that_the_pers
         let (status, _) = setup.send(who, "GET", &format!("/v1/analytics?agentId={CLOSED}&{range}"), None).await;
         assert_eq!(status == 404, who == "outsider", "{who}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_reads_the_sign_in_app_only_of_an_own_mcp_server() {
+    let setup = setup().await;
+    let refused = |statuses: [u16; 5]| statuses.map(|status| status == 403);
+    let read = |id: &str| setup.statuses("POST", "/v1/admin/mcp-servers/sign-in-app", Some(json!({ "mcpServerId": id })));
+    assert_eq!(refused(read("mcp-other").await), [false, false, true, true, true]);
+    assert_eq!(refused(read("mcp-own").await), [false; 5]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

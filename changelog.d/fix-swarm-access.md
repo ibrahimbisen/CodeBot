@@ -16,3 +16,5 @@
   channel, and only an owner or admin adds an agent to a channel that has folders.
 - The usage report of a server member counts only the agents that they see.
 - The number of results and the pages of a search count only the chats and files of agents that the person sees.
+- A server member can change the provider account only of an agent that they made. The sign-in app of an MCP server shows
+  only for the member's own servers.
