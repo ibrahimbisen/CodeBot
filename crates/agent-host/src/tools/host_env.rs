@@ -126,6 +126,10 @@ impl ToolEnv for HostEnv {
         self.host.tools().gate()
     }
 
+    fn gate_for(&self, agent_id: &str) -> Gate {
+        self.host.tools().gate_for(&self.host, agent_id)
+    }
+
     fn member_tool_check(&self, agent_id: &str, params: &Value) -> Res<Value> {
         super::member_tools::check(self, agent_id, params)
     }

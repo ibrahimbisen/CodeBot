@@ -56,6 +56,9 @@ pub trait ToolEnv {
     fn random_uuid(&self) -> String;
     /// The advanced-feature switches (`toolHiddenByAdvancedFeature`, the tool catalog).
     fn gate(&self) -> Gate;
+    fn gate_for(&self, _agent_id: &str) -> Gate {
+        self.gate()
+    }
     /// `browserAllowed()`.
     fn browser_allowed(&self) -> bool {
         false

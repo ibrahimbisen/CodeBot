@@ -77,7 +77,7 @@ pub async fn discover(cx: &Cx<'_>, request: &ToolRequest, params: &Value) -> Res
     };
     let provider = cx.client.provider();
     let found = match require_agent(cx, &agent_id) {
-        Ok(_) => discover_tools(params, &provider, &cx.env.gate()).map_err(Some),
+        Ok(_) => discover_tools(params, &provider, &cx.env.gate_for(&agent_id)).map_err(Some),
         Err(_) => Err(None),
     };
     let result = match found {

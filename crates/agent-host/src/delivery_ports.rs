@@ -262,6 +262,8 @@ fn resolved_pieces(host: &Arc<AgentHost>, redactor: &Redactor, context: &Value, 
     );
     let mut resolved = Map::new();
     resolved.insert("displayText".into(), json!(display_text));
+    let gate = host.tools().gate_for(host, &recipient);
+    resolved.insert("missingTools".into(), json!(codebot_runtime::tool_catalog::missing_tools(&gate)));
     let reply_to = text(delivery, "replyToMessageId").filter(|id| !id.is_empty());
     if sender_kind == "user"
         && let Some(reply_to) = &reply_to

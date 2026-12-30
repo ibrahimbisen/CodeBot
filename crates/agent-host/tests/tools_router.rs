@@ -544,7 +544,7 @@ impl ToolEnv for GatedEnv {
         "00000000-0000-4000-8000-000000000000".to_string()
     }
     fn gate(&self) -> Gate {
-        Gate { features: FEATURES.iter().map(|feature| ((*feature).to_string(), true)).collect(), browser: true }
+        Gate { features: FEATURES.iter().map(|feature| ((*feature).to_string(), true)).collect(), browser: true, ..Gate::default() }
     }
     fn emit_error(&self, code: &str, error: &ToolError, _agent_id: Option<&str>) {
         self.errors.borrow_mut().push(json!([code, error.message()]));
@@ -868,7 +868,7 @@ mod sharing {
             Ok((child_thread_id == "sub-1").then(|| json!({ "threadId": "g1-t1", "agentId": "g1", "turnId": "turn" })))
         }
         fn gate(&self) -> Gate {
-            Gate { features: FEATURES.iter().map(|feature| ((*feature).to_string(), true)).collect(), browser: true }
+            Gate { features: FEATURES.iter().map(|feature| ((*feature).to_string(), true)).collect(), browser: true, ..Gate::default() }
         }
         fn emit_error(&self, _code: &str, _error: &ToolError, _agent_id: Option<&str>) {}
         fn redact_text(&self, text: &str) -> String {

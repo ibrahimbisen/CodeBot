@@ -27,3 +27,5 @@
 - While CodeBot has not read the projects yet, an agent of a project stays in its own folder. If the projects cannot be
   read, the agent tells you.
 - A chat no longer shortens its context before the cache expires while a background command of the agent still works.
+- Agents no longer try tools that are switched off or that they may not use. Their instructions and their tool list follow
+  the settings of the app and the rights of the agent.

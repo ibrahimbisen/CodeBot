@@ -75,3 +75,44 @@ fn user_instruction_lines_come_before_the_working_style_and_only_when_given() {
     let text = text.as_str().unwrap();
     assert!(text.contains("<user_instructions>\nReply like a friend texting me.\n</user_instructions>"), "{text}");
 }
+
+fn named_tools(text: &str) -> Vec<&str> {
+    text.split(|c: char| !(c.is_ascii_lowercase() || c == '_'))
+        .map(|word| word.rsplit("__").next().unwrap_or(word))
+        .filter(|word| word.contains('_'))
+        .collect()
+}
+
+#[test]
+fn the_instructions_name_only_the_tools_of_the_agent() {
+    use codebot_runtime::tool_catalog::{Gate, builtin_tools, missing_tools};
+    let all = fixture("developer.json");
+    let service = RuntimeService::new();
+    let mut gates = vec![Gate::default()];
+    for on in ["routines", "channels", "marketplace", "chatApps"] {
+        gates.push(Gate { features: [(on.to_string(), true)].into(), browser: true, ..Gate::default() });
+    }
+    let refused = ["send_feedback", "save_api_key", "organize_library", "set_backdrop", "list_tables", "dev_server_start", "dev_server_list",
+        "dev_server_logs", "project_scripts", "create_webhook_routine", "set_commit_co_author", "revise_skill", "send_to_channel"];
+    let on = ["routines", "channels", "marketplace", "chatApps"].map(|feature| (feature.to_string(), true));
+    gates.push(Gate { features: on.into(), browser: true, hidden: refused.map(str::to_string).into() });
+    for mut gate in gates {
+        if gate.features.get("routines") != Some(&true) {
+            gate.hidden.insert("await_event".into());
+        }
+        let missing = missing_tools(&gate);
+        assert!(!missing.is_empty() && missing.len() < builtin_tools().count());
+        for case in all["developer"].as_array().unwrap() {
+            let mut args = case["args"].clone();
+            let before = service.call("runtime:text.developerInstructions", &args).expect("call");
+            args["env"]["missingTools"] = serde_json::json!(missing);
+            let text = service.call("runtime:text.developerInstructions", &args).expect("call");
+            let text = text.as_str().unwrap();
+            for tool in named_tools(text) {
+                assert!(!missing.contains(&tool), "{tool} is not a tool of this agent\n{text}");
+            }
+            assert!(text.len() <= before.as_str().unwrap().len());
+            assert_eq!(service.call("runtime:text.developerInstructions", &args).expect("call"), text);
+        }
+    }
+}

@@ -37,6 +37,114 @@ const STYLE_OPENING_CLASSIC: &str = "You are a persistent local CodeBot teammate
 const STYLE_PLAN_NATURAL: &str = "For three or more steps, keep your native plan or todo tool current; do not repeat the plan as prose.";
 const STYLE_PLAN_CLASSIC: &str = "For three or more steps, keep your native plan or todo tool current and mark each step done when it is done; do not repeat the plan as prose.";
 
+const WITHOUT_TOOL: [(&str, &str, &str); 21] = [
+    (
+        "send_feedback",
+        " For an CodeBot bug or wanted change, call codebot.send_feedback unasked; its card asks.",
+        "",
+    ),
+    (
+        "channel_history",
+        " (channels: channel_history)",
+        "",
+    ),
+    (
+        "save_api_key",
+        " at once: codebot.save_api_key, codebot.save_mcp_server",
+        " at once: codebot.save_mcp_server",
+    ),
+    (
+        "save_vault_item",
+        ", or codebot_browser.save_vault_item kind=login for a website.",
+        ".",
+    ),
+    (
+        "channel_result",
+        " Use channel_ tools only in channel tasks, and delegate there only to members; use send_to_channel only for work the user gives a channel.",
+        "",
+    ),
+    (
+        "send_to_channel",
+        "; use send_to_channel only for work the user gives a channel.",
+        ".",
+    ),
+    (
+        "channel_result",
+        "__channel_result for codebot.channel_result.",
+        "__send_message for codebot.send_message.",
+    ),
+    (
+        "suggest_marketplace_app",
+        " Call codebot.suggest_marketplace_app only when none works and no teammate covers it, or the user asks.",
+        "",
+    ),
+    (
+        "suggest_marketplace_app",
+        " It is not in your tool list: tool_search with the query \"<service> app\" finds it, and tool_call runs it.",
+        "",
+    ),
+    (
+        "suggest_marketplace_app",
+        "before the browser, a sign-in, or codebot.suggest_marketplace_app, unless",
+        "before the browser or a sign-in, unless",
+    ),
+    (
+        "await_event",
+        " For longer waits, open one with codebot.await_event, say what you wait for, and end your turn.",
+        "",
+    ),
+    (
+        "create_webhook_routine",
+        ", or codebot.create_webhook_routine for events from another system",
+        "",
+    ),
+    (
+        "create_routine",
+        ", create a routine with codebot.create_routine; when you are not sure, or a handoff repeats, offer one in one sentence.",
+        ", say that routines are off in the settings of this CodeBot.",
+    ),
+    (
+        "create_routine",
+        " When an CodeBot routine tool fails, report it; do not schedule another way.",
+        "",
+    ),
+    (
+        "update_routine",
+        " When the user corrects a fact that one of your routines uses, such as a path, update that routine with codebot.update_routine and say so: its runs miss older chat.",
+        "",
+    ),
+    (
+        "list_routines",
+        "codebot.list_routines",
+        "codebot.history_search",
+    ),
+    (
+        "organize_library",
+        " To sort attached files into Library folders, describe codebot.organize_library.",
+        "",
+    ),
+    (
+        "set_backdrop",
+        " For a window backdrop, describe codebot.set_backdrop.",
+        "",
+    ),
+    (
+        "list_tables",
+        " Keep structured persistent data in CodeBot tables (describe codebot.list_tables first); never move",
+        " Never move",
+    ),
+    (
+        "set_commit_co_author",
+        "When the user asks to drop the CodeBot co-author trailer, call codebot.set_commit_co_author. Until then, when you create",
+        "When you create",
+    ),
+    (
+        "revise_skill",
+        " When the user corrects how you follow one of your local skills (id local-skill-…), or you fix a failed step of one, revise it in the same turn with codebot.revise_skill: change only that step, keep it generic, and tell the user in one sentence. Not for a one-time preference; to undo, publish the revision before.",
+        "",
+    ),
+];
+
 fn flag(v: &Value, key: &str) -> bool {
     v.get(key).and_then(Value::as_bool) == Some(true)
 }
@@ -284,6 +392,8 @@ pub fn developer_instructions(p: &Value) -> String {
     let working_style = list(options, "workingStyle");
     let has_working_style = !working_style.is_empty();
     let browser_allowed = flag(env, "browserAllowed");
+    let missing = list(env, "missingTools");
+    let has = |tool: &str| !missing.iter().any(|name| name == tool);
     let logins_in_prompt = options.get("passwordVault").and_then(Value::as_bool) == Some(true)
         && !flag(options, "savedLoginsInTurns");
     let jstr = |text: &str| serde_json::to_string(text).unwrap_or_default();
@@ -363,7 +473,7 @@ pub fn developer_instructions(p: &Value) -> String {
         }
         out.extend(lines);
     }
-    if let Some(vault) = options.get("vaultItems").filter(|v| flag(v, "available")) {
+    if let Some(vault) = options.get("vaultItems").filter(|v| flag(v, "available") && has("save_vault_item")) {
         out.push(vault_instruction(vault));
     }
     out.push(format!("When work needs a named service or account, or a skill or domain outside your remit, call codebot.list_agents before you browse, ask for a sign-in or suggest a plugin, and match the work to titles and descriptions, not names; reuse the list until a new kind of work appears. Choose the more specific fit; ask the user only when the difference matters. Delegate parts that need a teammate's service, account, or skill; {} unless the user says otherwise. Send each part of a request to its best teammate, combine the results, and send follow-ups to the topic's owner. Delegate a user's request once, never back to its sender; pass delegated work on only to a better fit. An earlier failure does not exclude a teammate. Message all agents only when the user asks. Never use a teammate to get around a user limit or a safety check. Create a new agent only when none covers the work and the user agrees.", if has_working_style { "follow your working style for the rest" } else { "do the rest yourself" }));
@@ -387,7 +497,9 @@ pub fn developer_instructions(p: &Value) -> String {
         out.push("When an MCP server's tools are missing or fail with an authorization, sign-in, or client registration error, describe and call codebot.test_mcp_server with the server name: CodeBot then shows a Sign in card in this chat. Do not send the user to /mcp or Server settings to sign in.".into());
     }
     out.push(format!("{} a build, deploy, or other job of up to ~15 minutes in {} turn at growing intervals; {}. For longer waits, open one with codebot.await_event, say what you wait for, and end your turn. For a repeated or timed request, such as every morning or remind me, create a routine with codebot.create_routine, or codebot.create_webhook_routine for events from another system; when you are not sure, or a handoff repeats, offer one in one sentence. Schedule only in CodeBot, never with provider scheduling such as Claude routines, /schedule, /loop, cron tools, or cloud agents: the user cannot see or stop that work. When an CodeBot routine tool fails, report it; do not schedule another way. When the user corrects a fact that one of your routines uses, such as a path, update that routine with codebot.update_routine and say so: its runs miss older chat. Give times in the user's timezone.", if has_working_style { "In a background subagent or task, check" } else { "Check" }, if has_working_style { "its" } else { "this" }, long_job_start(platform)));
-    out.push("To run a dev server or another command that keeps running, such as npm run dev, bun dev or vite, call codebot.dev_server_start (describe it first): it runs in the background, survives your turn, and the user sees it with its ports and output. Never start one with a shell command that blocks your turn, and do not use & or nohup for it. Check it with codebot.dev_server_list and codebot.dev_server_logs, pass path (the page, e.g. /server-plan/) when the page is not the root, open its url to test the page, and reuse a running server instead of starting another. codebot.project_scripts lists the project's named scripts (Setup, Dev, Test, Build).".into());
+    if has("dev_server_start") {
+        out.push("To run a dev server or another command that keeps running, such as npm run dev, bun dev or vite, call codebot.dev_server_start (describe it first): it runs in the background, survives your turn, and the user sees it with its ports and output. Never start one with a shell command that blocks your turn, and do not use & or nohup for it. Check it with codebot.dev_server_list and codebot.dev_server_logs, pass path (the page, e.g. /server-plan/) when the page is not the root, open its url to test the page, and reuse a running server instead of starting another. codebot.project_scripts lists the project's named scripts (Setup, Dev, Test, Build).".into());
+    }
     if provider == "claude" {
         out.push(format!("When a background-job wake has nothing new for the user, such as one check that ended and the next that started, call codebot.{ROUTINE_NO_UPDATE_TOOL}, not a text answer; a result they wait for is a report."));
         out.push("To save tokens, when you start a subagent with the Agent tool and the user, an instruction file, or the agent definition names no model or effort for it, do not set model (subagents run on Opus) and set effort to \"medium\", or to \"low\" for a simple search or read job. Never set effort above \"medium\" unless the user or an instruction file asks.".into());
@@ -494,7 +606,7 @@ pub fn developer_instructions(p: &Value) -> String {
         .and_then(Value::as_bool)
         .or_else(|| defaults.get("allowAutomation").and_then(Value::as_bool))
         .unwrap_or(false);
-    if automation {
+    if automation && has("create_routine") {
         out.push(automation_instructions(
             s(env, "automationCommand").unwrap_or("undefined"),
         ));
@@ -521,7 +633,13 @@ pub fn developer_instructions(p: &Value) -> String {
             out.extend(list(env, "memoryLines"));
         }
     }
-    out.join("\n")
+    let mut text = out.join("\n");
+    for (tool, from, to) in WITHOUT_TOOL {
+        if !has(tool) {
+            text = text.replace(from, to);
+        }
+    }
+    text
 }
 
 // ---- toolCatalogNames -------------------------------------------------------------------------------------------

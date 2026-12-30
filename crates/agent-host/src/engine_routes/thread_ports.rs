@@ -235,9 +235,11 @@ pub fn developer_context(host: &AgentHost, agent: &Value) -> Result<Value, Strin
     let root = store.automation_root().display().to_string();
     let workspace_path = agent.get("workspacePath").and_then(Value::as_str).unwrap_or_default();
     let skill_path = std::path::Path::new(workspace_path).join(".agents").join("skills").join("<name>").join("SKILL.md");
+    let gate = host.tools().gate_for(host, agent_id);
     let mut context = json!({
         "platform": platform,
-        "browserAllowed": host.tools().gate().browser,
+        "browserAllowed": gate.browser,
+        "missingTools": codebot_runtime::tool_catalog::missing_tools(&gate),
         // The agent's project: its working directory text and the project's rules (`projectWorkingDirectoryText`,
         // `projectInstructionLines`).
         "project": project.as_ref().map_or(Value::Null, |project| project_prompt(project, workspace_path)),
@@ -369,10 +371,10 @@ pub(super) fn register_ports(host: &Arc<AgentHost>) {
 
     // ---- module functions ----
     ports.answer(scope, "toolCatalog.visibleDynamicTools", port_now(&weak, move |host, request| {
-        Ok(json!(codebot_runtime::tool_catalog::visible_dynamic_tools(&arg_text(request, 0), &host.tools().gate())))
+        Ok(json!(codebot_runtime::tool_catalog::visible_dynamic_tools(&arg_text(request, 0), &host.tools().gate_for(host, &arg_text(request, 1)))))
     }));
     ports.answer(scope, "toolCatalog.toolCatalogNames", port_now(&weak, move |host, request| {
-        Ok(json!(codebot_runtime::tool_catalog::tool_catalog_names(&arg_text(request, 0), &host.tools().gate())))
+        Ok(json!(codebot_runtime::tool_catalog::tool_catalog_names(&arg_text(request, 0), &host.tools().gate_for(host, &arg_text(request, 1)))))
     }));
     ports.answer(scope, "developer.context", port_now(&weak, |host, request| developer_context(host, request.arg(0))));
     // `workspace-instructions.ts` (RT-WIRE3's `instructions` functions), off the agent thread.

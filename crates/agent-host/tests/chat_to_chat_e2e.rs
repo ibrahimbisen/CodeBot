@@ -556,6 +556,14 @@ async fn main_is_idle(client: &mut Client) {
 
 /// Each save of a chat writes its new messages, not all messages of the chat again. The copies that older versions
 /// saved go while the app runs.
+fn with_routines(host: &AgentHost) {
+    host.tools().set_gate(Arc::new(|| {
+        let mut gate = codebot_agent_host::tools::default_gate();
+        gate.features.insert("routines".into(), true);
+        gate
+    }));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_saves_only_the_messages_that_changed() {
     let folder = tempfile::tempdir().expect("a temp folder");
@@ -803,6 +811,7 @@ async fn a_channel_result_returns_to_the_agent_that_asked_for_it() {
 async fn an_agent_waits_for_a_webhook_and_the_event_wakes_it() {
     let folder = tempfile::tempdir().expect("a temp folder");
     let (host, factory) = open(folder.path());
+    with_routines(&host);
     let services = host.services().clone();
     services.install_agents(host.clone());
     let agents = services.agents();
@@ -1395,6 +1404,7 @@ async fn a_delete_that_waited_for_the_folder_of_the_agent_runs_when_the_folder_i
 async fn an_event_that_the_user_sends_into_a_running_turn_brings_its_waits() {
     let folder = tempfile::tempdir().expect("a temp folder");
     let (host, factory) = open(folder.path());
+    with_routines(&host);
     let services = host.services().clone();
     services.install_agents(host.clone());
     let agents = services.agents();
@@ -2161,11 +2171,7 @@ async fn an_agent_sees_the_accounts_of_a_provider_and_takes_one_as_its_backup() 
 async fn a_routine_takes_the_time_zone_of_the_person_who_asks_for_it() {
     let folder = tempfile::tempdir().expect("a temp folder");
     let (host, factory) = open(folder.path());
-    host.tools().set_gate(Arc::new(|| {
-        let mut gate = codebot_agent_host::tools::default_gate();
-        gate.features.insert("routines".into(), true);
-        gate
-    }));
+    with_routines(&host);
     let mut registry = Registry::new();
     codebot_agent_host::register(&mut registry, &host);
     let mut client = Client::start(registry);

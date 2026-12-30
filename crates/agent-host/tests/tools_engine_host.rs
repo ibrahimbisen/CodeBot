@@ -415,6 +415,20 @@ async fn the_agent_of_a_member_has_no_tool_that_runs_outside_its_lock() {
     assert!(other.contains("cannot change this agent"), "{other}");
 }
 
+#[tokio::test]
+async fn the_tool_list_of_an_agent_follows_the_switches_and_its_owner() {
+    let world = world();
+    world.host.set_member_rules(Arc::new(OneMember));
+    let hidden = |agent: &str, tool: &str| codebot_runtime::tool_catalog::tool_hidden(tool, &world.host.tools().gate_for(&world.host, agent));
+    for tool in ["create_routine", "await_event", "suggest_marketplace_app"] {
+        assert!(hidden("a1", tool) && hidden("agent-alice", tool), "{tool}");
+    }
+    for tool in ["save_api_key", "dev_server_start", "organize_library"] {
+        assert!(hidden("a1", tool) && !hidden("agent-alice", tool), "{tool}");
+    }
+    assert!(!hidden("a1", "send_message") && !hidden("a1", "close_wait"));
+}
+
 #[test]
 fn the_agent_of_a_member_always_has_a_strict_folder_lock() {
     let world = world();
