@@ -358,6 +358,14 @@ pub(crate) fn run_event(app: &AppHandle, event: Event) {
     }
 }
 
+pub fn open_again(app: &AppHandle) {
+    let Some(overlays) = app.try_state::<Arc<Overlays>>() else { return };
+    Arc::clone(overlays.inner()).run(Box::new(|controllers, host| {
+        controllers.island.reconcile(host);
+        controllers.dock.reconcile(host);
+    }));
+}
+
 pub fn cloak(app: &AppHandle, windows: Vec<String>) {
     let Some(overlays) = app.try_state::<Arc<Overlays>>() else { return };
     Arc::clone(overlays.inner()).run(Box::new(move |_, host| host.cloak(&windows)));

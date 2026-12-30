@@ -401,6 +401,9 @@ pub fn exit_request(code: Option<i32>, macos: bool, quitting: bool) -> ExitReque
 /// `RunEvent::ExitRequested`: true when the exit must not happen. Without a code the last window has closed: macOS
 /// keeps running (`window-all-closed` quits only elsewhere). Any other exit is the quit.
 pub fn on_exit_requested(app: &AppHandle, code: Option<i32>) -> bool {
+    if code.is_none() && !quitting(app) && super::window_rebuild::runs() {
+        return true;
+    }
     let decision = exit_request(code, cfg!(target_os = "macos"), quitting(app));
     if decision == ExitRequest::Stay {
         return true;
@@ -619,7 +622,7 @@ pub fn on_main_window_event(window: &WebviewWindow, event: &WindowEvent) {
                 }
             }
             // `attachQuitOnMainWindowClose`: off macOS the app quits with its main window.
-            if !cfg!(target_os = "macos") && !quitting(app) {
+            if !cfg!(target_os = "macos") && !quitting(app) && !super::window_rebuild::runs() {
                 quit(app, "main_window_closed");
             }
         }
