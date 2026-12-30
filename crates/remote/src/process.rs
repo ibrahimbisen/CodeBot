@@ -59,8 +59,9 @@ pub struct Supervised {
 }
 
 async fn forward<R: AsyncRead + Unpin>(name: String, reader: R, events: mpsc::Sender<ProcEvent>) {
-    let mut lines = BufReader::new(reader).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
+    let mut lines = BufReader::new(reader).split(b'\n');
+    while let Ok(Some(line)) = lines.next_segment().await {
+        let line = String::from_utf8_lossy(&line).trim_end_matches('\r').to_string();
         if events.send(ProcEvent::Output { name: name.clone(), line }).await.is_err() {
             break;
         }

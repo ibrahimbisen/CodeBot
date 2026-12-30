@@ -337,10 +337,9 @@ async fn read_stderr(
     state: Arc<Mutex<StderrState>>,
     cause_line: Option<fn(&str) -> bool>,
 ) {
-    let mut lines = BufReader::new(stderr).lines();
-    // A line longer than the pipe buffer is still one record; invalid UTF-8 is replaced.
-    while let Ok(Some(line)) = lines.next_line().await {
-        let message = redact_diagnostic(strip_ansi(&line).trim());
+    let mut lines = BufReader::new(stderr).split(b'\n');
+    while let Ok(Some(line)) = lines.next_segment().await {
+        let message = redact_diagnostic(strip_ansi(&String::from_utf8_lossy(&line)).trim());
         if message.is_empty() {
             continue;
         }
@@ -482,6 +481,19 @@ mod tests {
         let loud = run_command(&shell("head -c 70000 /dev/zero"), &env, Duration::from_secs(5)).await.unwrap_err();
         assert!(loud.contains("maxBuffer"), "{loud}");
         assert_eq!(run_command(&shell("head -c 60000 /dev/zero"), &env, Duration::from_secs(5)).await, Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_error_output_goes_on_after_text_that_is_not_utf8() {
+        let mut child = Command::new("/bin/sh").args(["-c", r"printf 'bad \377 text\nthe real cause\n' >&2"]).stderr(Stdio::piped()).spawn().unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let state = Arc::new(Mutex::new(StderrState::default()));
+        read_stderr(child.stderr.take().unwrap(), tx, state.clone(), None).await;
+        child.wait().await.unwrap();
+        assert_eq!(rx.recv().await.as_deref(), Some("bad \u{fffd} text"));
+        assert_eq!(rx.recv().await.as_deref(), Some("the real cause"));
+        assert_eq!(state.lock().unwrap().last.as_deref(), Some("the real cause"));
     }
 
     #[test]
