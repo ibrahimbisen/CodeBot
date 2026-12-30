@@ -60,7 +60,7 @@ pub struct ServicesConfig {
     /// app's preference files itself (`app_prefs`). `None` for the sidecar of the Electron app.
     pub user_data: Option<PathBuf>,
     /// The app's version (`package.json`), for the name of the backup made before a database upgrade
-    /// (`codebot.db.pre-rust-<version>`). `None`: the version of this crate.
+    /// (`codebot.db.before-update-<version>`). `None`: the version of this crate.
     pub app_version: Option<String>,
     /// Where the app events of the channel groups go outside of a call (`channels::Context::emit`): the Tauri shell's
     /// renderer windows. `None`: they are dropped.

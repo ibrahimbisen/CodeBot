@@ -90,10 +90,13 @@ impl CodeBotDb {
         Self::open_with(user_data_path, &MigrationOptions::default())
     }
 
-    /// The app's entry point: back up first (see `backup::backup_before_upgrade`), then `open`.
     pub fn open_for_app(user_data_path: &Path, app_version: &str) -> Result<CodeBotDb> {
-        crate::backup::backup_before_upgrade(user_data_path, app_version)?;
-        Self::open(user_data_path)
+        let copy = crate::backup::backup_before_upgrade(user_data_path, app_version)?;
+        let db = Self::open(user_data_path)?;
+        if let Some(copy) = copy {
+            crate::backup::remove_older_copies(user_data_path, &copy);
+        }
+        Ok(db)
     }
 
     pub fn open_with(user_data_path: &Path, options: &MigrationOptions) -> Result<CodeBotDb> {

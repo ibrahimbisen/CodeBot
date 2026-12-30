@@ -30,8 +30,8 @@ async fn the_backup_before_an_upgrade_has_the_apps_version() {
         old.execute_batch("CREATE TABLE legacy (id INTEGER PRIMARY KEY); INSERT INTO legacy DEFAULT VALUES;").unwrap();
     }
     let services = app_core(data.path(), "9.9.9-test");
-    assert!(data.path().join("codebot.db.pre-rust-9.9.9-test").is_file());
-    let crate_version = format!("codebot.db.pre-rust-{}", env!("CARGO_PKG_VERSION"));
+    assert!(data.path().join("codebot.db.before-update-9.9.9-test").is_file());
+    let crate_version = format!("codebot.db.before-update-{}", env!("CARGO_PKG_VERSION"));
     assert!(!data.path().join(crate_version).exists());
     services.background.shutdown().await;
 }
