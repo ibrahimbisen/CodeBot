@@ -104,6 +104,21 @@ fn is_latest_answer(message: &Value) -> bool {
     true
 }
 
+struct LiveChat {
+    active_turn_id: Option<Value>,
+    latest_answer: Option<Value>,
+}
+
+impl LiveChat {
+    fn of(snapshot: &Value) -> Self {
+        let messages = snapshot.get("messages").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        Self {
+            active_turn_id: snapshot.get("activeTurnId").cloned(),
+            latest_answer: messages.iter().rev().find(|message| is_latest_answer(message)).cloned(),
+        }
+    }
+}
+
 /// `getRuntimeSnapshot()` (`buildRuntimeSnapshot`). Runs on the agent thread.
 pub fn runtime_snapshot(host: &Arc<AgentHost>) -> AgentResult<Value> {
     let agents = crate::lifecycle::list_agents(host)?;
@@ -125,9 +140,9 @@ pub fn runtime_snapshot(host: &Arc<AgentHost>) -> AgentResult<Value> {
             Value::Object(out)
         })
         .collect();
-    let live: Vec<Option<Value>> = host
+    let live: Vec<Option<LiveChat>> = host
         .conversation()
-        .with(host, |runtime| ids.iter().map(|id| runtime.loaded_snapshot(id).cloned()).collect())
+        .with(host, |runtime| ids.iter().map(|id| runtime.loaded_snapshot(id).map(LiveChat::of)).collect())
         .map_err(AgentError::new)?;
     let store = host.store()?;
     let mut active_turns = Vec::new();
@@ -135,20 +150,17 @@ pub fn runtime_snapshot(host: &Arc<AgentHost>) -> AgentResult<Value> {
     for (agent, live) in agents.iter().zip(live) {
         let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
         let thread_id = agent.get("threadId").and_then(Value::as_str);
-        let live_latest = live
-            .as_ref()
-            .and_then(|snapshot| snapshot.get("messages"))
-            .and_then(Value::as_array)
-            .and_then(|messages| messages.iter().rev().find(|message| is_latest_answer(message)).cloned());
-        let persisted = if live.is_none() || live_latest.is_none() {
+        let (live_turn, live_latest) = live.map(|chat| (chat.active_turn_id, chat.latest_answer)).unzip();
+        let live_latest = live_latest.flatten();
+        let persisted = if live_latest.is_none() {
             store.database().with(|db| {
                 codebot_db::conversation_queries::read_conversation_runtime(db.connection(), agent_id, thread_id)
             })?
         } else {
             json!({ "activeTurnId": null, "latestMessage": null })
         };
-        let active_turn_id = match &live {
-            Some(snapshot) => snapshot.get("activeTurnId").cloned(),
+        let active_turn_id = match live_turn {
+            Some(turn) => turn,
             None => persisted.get("activeTurnId").cloned(),
         };
         if truthy(active_turn_id.as_ref())

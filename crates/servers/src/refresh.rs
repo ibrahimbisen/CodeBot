@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 const FALLBACK_CONVERSATION_LIMIT: i64 = 1;
 /// The agents whose conversation and queue `refresh_agent_state` reads at the same time.
@@ -33,6 +34,8 @@ const AGENT_USAGE_LIMIT_CAPABILITY: &str = "agent-usage-limit-v1";
 const PROVIDER_MODEL_SOURCE_CAPABILITY: &str = "provider-model-source-v1";
 /// `AGENT_WAITS_CAPABILITY`.
 const AGENT_WAITS_CAPABILITY: &str = "agent-waits-v1";
+const USAGE_LIMIT_READ_DELAY: Duration = Duration::from_secs(30);
+const TOKEN_COUNT_FIELDS: [&str; 2] = ["contextStates", "threadContextStates"];
 const COLOR_READS: [(&str, &str); 2] = [("agent-colors-v1", "/v1/agent-colors"), ("chat-colors-v1", "/v1/chat-colors")];
 
 /// A pending conversation read (`ConversationRefresh`).
@@ -62,6 +65,7 @@ pub(crate) struct RefreshState {
     runtime_snapshots: HashMap<String, Value>,
     usage_limits: HashMap<String, Value>,
     usage_limit_reads: HashMap<String, Arc<AtomicBool>>,
+    usage_limit_waits: HashSet<String>,
     statuses: HashMap<String, Value>,
     model_sources: HashMap<String, Value>,
     model_source_reads: HashMap<String, Arc<AtomicBool>>,
@@ -90,6 +94,13 @@ fn mark_large_conversation(event: &mut Value) {
     if short && stringify(snapshot).len() > LARGE_CONVERSATION_BYTES {
         snapshot["hasOlder"] = json!(true);
     }
+}
+
+fn only_token_counts_changed(previous: &Value, next: &Value) -> bool {
+    let (Some(previous), Some(next)) = (previous.as_object(), next.as_object()) else { return false };
+    let differs = |field: &str| previous.get(field) != next.get(field);
+    TOKEN_COUNT_FIELDS.iter().any(|field| differs(field))
+        && previous.keys().chain(next.keys()).all(|field| TOKEN_COUNT_FIELDS.contains(&field.as_str()) || !differs(field))
 }
 
 fn color_of<'a>(colors: &'a [(String, Value)], id: &str) -> Option<&'a Value> {
@@ -535,11 +546,14 @@ impl Inner {
                 self.refresh_model_sources(server_id).await;
             }
             "runtime-snapshot" if self.supports_capability(server_id, AGENT_USAGE_LIMIT_CAPABILITY) => {
-                self.refresh()
-                    .runtime_snapshots
-                    .insert(server_id.to_string(), event.get("snapshot").cloned().unwrap_or(Value::Null));
+                let snapshot = event.get("snapshot").cloned().unwrap_or(Value::Null);
+                let previous = self.refresh().runtime_snapshots.insert(server_id.to_string(), snapshot.clone());
                 self.emit_runtime_snapshot(server_id, buffered_live);
-                self.refresh_usage_limits(server_id).await;
+                if previous.is_some_and(|previous| only_token_counts_changed(&previous, &snapshot)) {
+                    self.refresh_usage_limits_later(server_id);
+                } else {
+                    self.refresh_usage_limits(server_id).await;
+                }
             }
             _ => {
                 let mut remote = if kind == "browser-changed" {
@@ -649,6 +663,23 @@ impl Inner {
         if state.model_source_reads.get(server_id).is_some_and(|current| Arc::ptr_eq(current, &read)) {
             state.model_source_reads.remove(server_id);
         }
+    }
+
+    fn refresh_usage_limits_later(self: &Arc<Self>, server_id: &str) {
+        if !self.refresh().usage_limit_waits.insert(server_id.to_string()) {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        let server_id = server_id.to_string();
+        self.spawn_task(async move {
+            tokio::time::sleep(USAGE_LIMIT_READ_DELAY).await;
+            let Some(this) = weak.upgrade() else { return };
+            let waited = this.refresh().usage_limit_waits.remove(&server_id);
+            let online = lock(&this.connections).status_for(&server_id).state == "online";
+            if waited && online {
+                this.refresh_usage_limits(&server_id).await;
+            }
+        });
     }
 
     /// `#refreshUsageLimits(serverId)`.
@@ -820,6 +851,7 @@ impl Inner {
         state.runtime_snapshots.remove(server_id);
         state.usage_limits.remove(server_id);
         state.usage_limit_reads.remove(server_id);
+        state.usage_limit_waits.remove(server_id);
         state.statuses.remove(server_id);
         state.model_sources.remove(server_id);
         state.model_source_reads.remove(server_id);
@@ -907,6 +939,23 @@ mod tests {
         assert!(marked(40, 100_000));
         assert!(!marked(40, 1_000), "a short chat is whole");
         assert!(!marked(100, 100_000), "a window knows the limit of the messages");
+    }
+
+    #[test]
+    fn a_new_token_count_is_told_apart_from_other_status_changes() {
+        let status = json!({ "agents": [], "activeTurns": [], "contextStates": [{ "agentId": "a", "usedTokens": 1 }] });
+        let with = |field: &str, value: Value| {
+            let mut next = status.clone();
+            next[field] = value;
+            next
+        };
+        assert!(only_token_counts_changed(&status, &with("contextStates", json!([{ "agentId": "a", "usedTokens": 2 }]))));
+        assert!(only_token_counts_changed(&status, &with("threadContextStates", json!([{ "threadId": "t" }]))));
+        assert!(!only_token_counts_changed(&status, &status), "a change that the status does not show can be a usage limit");
+        let mut turn = with("contextStates", json!([]));
+        turn["activeTurns"] = json!([{ "agentId": "a" }]);
+        assert!(!only_token_counts_changed(&status, &turn));
+        assert!(!only_token_counts_changed(&Value::Null, &status));
     }
 
     #[test]
