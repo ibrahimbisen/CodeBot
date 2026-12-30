@@ -71,6 +71,7 @@ const MINIMUM_PI_VERSION: [u64; 3] = [1, 1, 0];
 const CLI_VERSION_TIMEOUT: Duration = Duration::from_millis(10_000);
 const SLOW_CLI_VERSION_TIMEOUT: Duration = Duration::from_millis(120_000);
 const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_millis(5_000);
+const LOGIN_SHELL_LAST_OUTPUT: Duration = Duration::from_millis(200);
 const LOGIN_SHELL_MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const LOGIN_PATH_TTL: Duration = Duration::from_millis(60_000);
 const VERSION_OUTPUT_LIMIT: usize = 64 * 1024;
@@ -352,11 +353,15 @@ fn login_shell_command() -> (String, Vec<&'static str>) {
 }
 
 async fn run_in_login_shell(script: &str) -> Result<String, String> {
-    use tokio::io::AsyncReadExt;
     let (command, args) = login_shell_command();
-    let mut login = tokio::process::Command::new(&command);
+    run_in_shell(&command, &args, script).await
+}
+
+async fn run_in_shell(command: &str, args: &[&str], script: &str) -> Result<String, String> {
+    use tokio::io::AsyncReadExt;
+    let mut login = tokio::process::Command::new(command);
     login
-        .args(&args)
+        .args(args)
         .arg(script)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -367,13 +372,25 @@ async fn run_in_login_shell(script: &str) -> Result<String, String> {
     login.process_group(0);
     codebot_bridge::process::hide_console(login.as_std_mut());
     let mut child = login.spawn().map_err(|error| error.to_string())?;
+    let pid = child.id();
     let mut stdout = child.stdout.take().ok_or("no output")?;
+    let mut held_open = true;
     let read = async {
         let mut output = Vec::new();
         let mut chunk = [0u8; 8192];
+        let mut ended = None;
         loop {
-            let count = stdout.read(&mut chunk).await.map_err(|error| error.to_string())?;
+            let count = tokio::select! {
+                biased;
+                count = stdout.read(&mut chunk) => count.map_err(|error| error.to_string())?,
+                status = child.wait(), if ended.is_none() => {
+                    ended = Some(status.map_err(|error| error.to_string())?);
+                    continue;
+                }
+                () = tokio::time::sleep(LOGIN_SHELL_LAST_OUTPUT), if ended.is_some() => break,
+            };
             if count == 0 {
+                held_open = false;
                 break;
             }
             output.extend_from_slice(&chunk[..count]);
@@ -381,17 +398,26 @@ async fn run_in_login_shell(script: &str) -> Result<String, String> {
                 return Err("The login shell printed too much output.".to_string());
             }
         }
-        let status = child.wait().await.map_err(|error| error.to_string())?;
+        let status = match ended {
+            Some(status) => status,
+            None => child.wait().await.map_err(|error| error.to_string())?,
+        };
         if status.success() {
             Ok(String::from_utf8_lossy(&output).into_owned())
         } else {
             Err(format!("The login shell exited with code {}.", status.code().unwrap_or(-1)))
         }
     };
-    match tokio::time::timeout(LOGIN_SHELL_TIMEOUT, read).await {
-        Ok(result) => result,
-        Err(_) => Err(format!("The login shell did not finish in {} seconds.", LOGIN_SHELL_TIMEOUT.as_secs())),
+    let result = tokio::time::timeout(LOGIN_SHELL_TIMEOUT, read)
+        .await
+        .unwrap_or_else(|_| Err(format!("The login shell did not finish in {} seconds.", LOGIN_SHELL_TIMEOUT.as_secs())));
+    if cfg!(unix)
+        && held_open
+        && let Some(pid) = pid
+    {
+        super::runtime::sign_in::signal_group(pid, "TERM").await;
     }
+    result
 }
 
 /// `loginSearchPath()`: the login shell's `PATH` and the app's own `PATH`, without repeats, kept for 60 seconds.
@@ -936,6 +962,26 @@ mod tests {
         assert_eq!(parse_version("antigravity", "1.2.3\n").unwrap(), "1.2.3");
         let missing = resolve_cli("antigravity", Some(&[]), None).await.unwrap_err();
         assert_eq!((missing.message, missing.code), (text("error.provider.antigravityMissing"), "missing"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_program_that_the_shell_starts_does_not_hold_the_search_path() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("pid");
+        let started = Instant::now();
+        let script = format!("sleep 60 & echo $! > '{}'; printf %s /tools/bin", file.display());
+        assert_eq!(run_in_shell("/bin/sh", &["-c"], &script).await.unwrap(), "/tools/bin");
+        assert!(started.elapsed() < Duration::from_secs(4));
+        let pid = std::fs::read_to_string(&file).unwrap();
+        let alive = || std::process::Command::new("kill").args(["-0", pid.trim()]).status().unwrap().success();
+        for _ in 0..100 {
+            if !alive() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the program of the shell still runs");
     }
 
     #[cfg(unix)]

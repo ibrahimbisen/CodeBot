@@ -106,6 +106,17 @@ async fn a_process_that_ends_without_an_error_ends_only_its_chat() {
     assert_eq!(world.notified("turn/completed").await["turn"]["status"], "completed");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_connection_is_an_error_and_not_a_stop() {
+    let mut world = World::new();
+    let thread = world.start(json!({})).await;
+    let failed = json!({"subtype": "error_during_execution", "is_error": true, "errors": ["The request was aborted: connection lost"]});
+    world.play(&thread, json!([{"end": failed}])).await;
+    let error = world.notified("error").await;
+    assert!(error["message"].as_str().is_some_and(|text| text.contains("connection lost")), "{error}");
+    assert_eq!(world.notified("turn/completed").await["turn"]["status"], "failed");
+}
+
 /// Claude stopped its own wait for an app tool (its time limit): the CLI tells it with an MCP notification.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_app_tool_that_claude_gave_up_is_cancelled() {

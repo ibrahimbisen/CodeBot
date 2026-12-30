@@ -204,7 +204,7 @@ impl LoginChild {
 }
 
 #[cfg(unix)]
-async fn signal_group(leader: u32, signal: &str) {
+pub(crate) async fn signal_group(leader: u32, signal: &str) {
     let _ = tokio::process::Command::new("kill")
         .args([format!("-{signal}"), "--".into(), format!("-{leader}")])
         .stdout(std::process::Stdio::null())
@@ -214,7 +214,7 @@ async fn signal_group(leader: u32, signal: &str) {
 }
 
 #[cfg(not(unix))]
-async fn signal_group(leader: u32, _signal: &str) {
+pub(crate) async fn signal_group(leader: u32, _signal: &str) {
     let mut command = tokio::process::Command::new("taskkill");
     codebot_bridge::process::hide_console(command.as_std_mut());
     let _ = command

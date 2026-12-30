@@ -171,3 +171,21 @@ async fn an_optional_file_is_skipped_named_once_and_used_after_its_download() {
     assert!(setup.turn(&thread).await.is_empty());
     setup.client.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_goes_on_after_its_new_settings_could_not_start_once() {
+    let mut setup = Setup::new("none");
+    let thread = setup.start().await.unwrap();
+    setup.turn(&thread).await;
+
+    let needed = setup.folder.path().join("project/.claude/settings.json");
+    setup.cloud.online_only.lock().unwrap().insert(needed);
+    let project = setup.folder.path().join("project");
+    let params = json!({"threadId": thread, "cwd": project, "model": "haiku", "codebotAgentId": AGENT, "developerInstructions": "Be short."});
+    let text = setup.client.request("thread/resume", params, None).await.unwrap_err().to_string();
+    assert!(text.starts_with("Claude needs 1 setup file"), "{text}");
+
+    setup.download_all();
+    setup.turn(&thread).await;
+    setup.client.stop().await;
+}

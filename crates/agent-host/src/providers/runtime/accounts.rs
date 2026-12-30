@@ -1091,6 +1091,15 @@ impl ProviderRuntime {
         Ok(())
     }
 
+    async fn sign_in_not_started(&self, account: &StoredAccount, added: bool, error: &ProviderError) {
+        if added {
+            self.discard_added(account).await;
+        } else {
+            self.accounts.set_state(&account.id, "error", Some(self.account_message(&account.provider, error)));
+            self.touch_status();
+        }
+    }
+
     async fn discard_added(&self, account: &StoredAccount) {
         self.run_account_sign_out(account).await;
         if key_support(&account.provider).is_some() {
@@ -1210,7 +1219,14 @@ impl ProviderRuntime {
             }
             return Err(error);
         }
-        let (cli, env) = (self.account_cli(&account, cli), self.account_environment(&account)?);
+        let env = match self.account_environment(&account) {
+            Ok(env) => env,
+            Err(error) => {
+                self.sign_in_not_started(&account, added, &error).await;
+                return Err(error);
+            }
+        };
+        let cli = self.account_cli(&account, cli);
         let spawned = if acp {
             // `startAcpAuthentication(...)` with the account's folder; an account that signs in again signs out first.
             let page = (provider == "antigravity" && si::google_sign_in_by_codebot(cfg!(windows), on_host)).then_some(open);
@@ -1222,12 +1238,7 @@ impl ProviderRuntime {
         let process = match spawned {
             Ok(process) => process,
             Err(error) => {
-                if added {
-                    self.discard_added(&account).await;
-                } else {
-                    self.accounts.set_state(&account.id, "error", Some(self.account_message(provider, &error)));
-                    self.touch_status();
-                }
+                self.sign_in_not_started(&account, added, &error).await;
                 return Err(error);
             }
         };
@@ -1352,17 +1363,19 @@ impl ProviderRuntime {
             }
             return Err(error);
         }
-        let (cli, env) = (self.account_cli(&account, cli), self.account_environment(&account)?);
+        let env = match self.account_environment(&account) {
+            Ok(env) => env,
+            Err(error) => {
+                self.sign_in_not_started(&account, added, &error).await;
+                return Err(error);
+            }
+        };
+        let cli = self.account_cli(&account, cli);
         let started = si::start_cli_code_login(&self.io, provider, &cli, flow, piped, false, &env).await;
         let mut process = match started {
             Ok(process) => process,
             Err(error) => {
-                if added {
-                    self.discard_added(&account).await;
-                } else {
-                    self.accounts.set_state(&account.id, "error", Some(self.account_message(provider, &error)));
-                    self.touch_status();
-                }
+                self.sign_in_not_started(&account, added, &error).await;
                 return Err(error);
             }
         };
@@ -1596,6 +1609,8 @@ impl ProviderRuntime {
 
     async fn check_account(&self, account: &StoredAccount, after_sign_in: bool) -> Result<(), ProviderError> {
         let provider = account.provider.as_str();
+        let generation = self.accounts.generation(&account.id);
+        let replaced = || self.accounts.generation(&account.id) != generation;
         let cli = self.require_account_cli(provider)?;
         if self.accounts.state_of(&account.id).map(|known| known.state) != Some("connecting") {
             self.accounts.set_state(&account.id, "checking", None);
@@ -1613,6 +1628,10 @@ impl ProviderRuntime {
         }
         let wait = self.long_start_wait(provider);
         let (client, signed_in) = self.authenticate_account_client(account, &cli, Some(wait)).await?;
+        if replaced() {
+            client.client.stop().await;
+            return Ok(());
+        }
         let email = signed_in.get("email").and_then(Value::as_str).map(str::to_string);
         let organization = signed_in.get("organization").and_then(Value::as_str).map(str::to_string);
         if after_sign_in && let Some(email) = &email && self.login_taken(provider, &account.id, email, organization.as_deref()) {
@@ -1623,6 +1642,7 @@ impl ProviderRuntime {
         if !is_key_account(account)
             && drivers::reports_usage(provider)
             && let Ok(Some((limit, credits))) = read_client_limit(&client, provider).await
+            && !replaced()
         {
             self.keep_account_usage(account, limit);
             self.keep_reset_credits(&account.id, credits);
@@ -1632,6 +1652,9 @@ impl ProviderRuntime {
             .ok()
             .map(|read| read.models.iter().map(|model| serde_json::to_value(model).unwrap_or(Value::Null)).collect::<Vec<_>>());
         client.client.stop().await;
+        if replaced() {
+            return Ok(());
+        }
         let models_listed = listed.is_some();
         if let Some(listed) = listed {
             lock(&self.accounts.models).insert(account.id.clone(), listed);
