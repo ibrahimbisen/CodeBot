@@ -290,20 +290,20 @@ impl Host {
         }
         self.tabs.lock().await.remove(&id);
         self.challenges.lock().await.remove(&id);
-        let private_context = {
-            let mut limits = self.limits.lock().unwrap_or_else(|e| e.into_inner());
-            let context = limits.get(&id).and_then(|m| m.private_context.clone());
-            limits.remove(&id);
-            context
-        };
+        let private_context = self.limits.lock().unwrap_or_else(|e| e.into_inner()).remove_with_context(&id);
         let closed = t.close().await;
-        if let Some(context) = private_context
-            && let Ok(browser) = self.browser().await
-            && let Err(e) = browser.dispose_context(&context).await
+        if let Some(context) = private_context {
+            self.end_private_context(&context).await;
+        }
+        closed
+    }
+
+    async fn end_private_context(&self, context: &str) {
+        if let Ok(browser) = self.browser().await
+            && let Err(e) = browser.dispose_context(context).await
         {
             eprintln!("browser: unable to close a private context: {e}");
         }
-        closed
     }
 
     /// Close tabs the limits chose; one that fails to close is logged and skipped (TS: `Effect.ignore`).
@@ -611,11 +611,16 @@ impl Host {
                         }
                     }
                     BrowserEvent::TabClosed { target_id } | BrowserEvent::TabCrashed { target_id } => {
-                        let mut l = limits.lock().unwrap_or_else(|e| e.into_inner());
-                        if matches!(e, BrowserEvent::TabClosed { .. }) {
-                            l.note_page_closed(target_id);
+                        let private_context = {
+                            let mut l = limits.lock().unwrap_or_else(|e| e.into_inner());
+                            if matches!(e, BrowserEvent::TabClosed { .. }) {
+                                l.note_page_closed(target_id);
+                            }
+                            l.remove_with_context(target_id)
+                        };
+                        if let (Some(context), Some(h)) = (private_context, host.upgrade()) {
+                            tokio::spawn(async move { h.end_private_context(&context).await });
                         }
-                        l.remove(target_id);
                     }
                     _ => {}
                 }
