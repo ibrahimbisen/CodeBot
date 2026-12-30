@@ -6,10 +6,20 @@ use std::sync::Arc;
 
 pub const UNKNOWN_OWNER: &str = "unknown-owner:";
 
+const SIGNED_OUT_PERSON: &str = "local";
+const PERSON_AT_THIS_APP: &str = "local-user:";
+
+pub fn is_person_at_this_app(person_id: &str) -> bool {
+    person_id == SIGNED_OUT_PERSON || person_id.starts_with(PERSON_AT_THIS_APP)
+}
+
 pub trait MemberRules: Send + Sync {
     fn member_of_agent(&self, agent_id: &str) -> Option<String>;
     fn member_of_mcp_server(&self, mcp_server_id: &str) -> Option<String>;
     fn is_member(&self, person_id: &str) -> bool;
+    fn is_current_member(&self, person_id: &str) -> bool {
+        self.is_member(person_id)
+    }
     fn mcp_server_lists_agent(&self, mcp_server_id: &str, agent_id: &str) -> bool;
     fn claim_agent(&self, agent_id: &str, member_id: &str) -> Result<(), String>;
 }
@@ -24,7 +34,30 @@ impl AgentHost {
     }
 
     pub fn is_member(&self, person_id: &str) -> bool {
-        self.member_rules().is_some_and(|rules| rules.is_member(person_id))
+        !is_person_at_this_app(person_id) && self.member_rules().is_some_and(|rules| rules.is_member(person_id))
+    }
+
+    pub fn is_current_member(&self, person_id: &str) -> bool {
+        if person_id.starts_with(UNKNOWN_OWNER) {
+            return true;
+        }
+        self.is_member(person_id) && self.member_rules().is_some_and(|rules| rules.is_current_member(person_id))
+    }
+
+    pub fn has_smaller_rights(&self, person_id: &str) -> bool {
+        if is_person_at_this_app(person_id) {
+            return false;
+        }
+        if let Some(agent_id) = person_id.strip_prefix(UNKNOWN_OWNER) {
+            return self.member_of_agent(agent_id).is_some();
+        }
+        match self.member_rules() {
+            Some(rules) => rules.is_member(person_id),
+            None => {
+                let host = self.services().host();
+                host.channel_person_is_remote(person_id) && !host.person_can_administer(person_id)
+            }
+        }
     }
 
     pub fn claim_agent_for_member(&self, agent_id: &str, member_id: &str) -> Result<(), String> {
@@ -60,7 +93,11 @@ pub(crate) fn people_behind_deliveries(host: &Arc<AgentHost>, env: &dyn ToolEnv,
     for context in deliveries {
         let text = |path: &str| context.pointer(path).and_then(Value::as_str).unwrap_or_default();
         let sender_agent = Some(text("/delivery/sender/agentId")).filter(|_| text("/delivery/sender/kind") == "agent");
-        let mut people = people_behind_message(host, env, text("/delivery/messageId"), sender_agent)?;
+        let mut people = if text("/delivery/sender/kind") == "routine" {
+            env.requester_ids(text("/delivery/messageId"))?
+        } else {
+            people_behind_message(host, env, text("/delivery/messageId"), sender_agent)?
+        };
         if people.is_empty() {
             people = crate::channels::askers::askers(host, text("/delivery/id")).map_err(|error| ToolError::Failed(error.message))?;
         }

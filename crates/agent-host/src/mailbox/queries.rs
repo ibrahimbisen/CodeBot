@@ -27,6 +27,12 @@ const MAX_RUNS: u32 = 16;
 /// `#requestHolders()`: `<agentId>:<requestId>` -> the tasks that hold the request (in insertion order).
 pub type Holders = HashMap<String, Vec<String>>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Chat {
+    Lane(Option<String>),
+    AnyChannel,
+}
+
 /// A request that a task waits for (`awaitedThreadRequests`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AwaitedRequest {
@@ -1513,6 +1519,21 @@ impl MailboxStore {
         let found: Vec<&Value> =
             self.state.deliveries.iter().filter(|d| s(d, "recipientAgentId") == agent_id && of_turn(d)).collect();
         self.contexts(&found)
+    }
+
+    pub fn last_turn_in(&self, agent_id: &str, chat: &Chat, not_turn: &str) -> Option<String> {
+        let messages = self.msgs();
+        let in_chat = |delivery: &Value| {
+            let Some(message) = messages.get(s(delivery, "messageId")) else { return false };
+            match chat {
+                Chat::Lane(lane) => self.lane_of(delivery, Some(&messages)) == *lane,
+                Chat::AnyChannel => truthy(message, "channelId"),
+            }
+        };
+        self.state.deliveries.iter().rev().filter(|delivery| s(delivery, "recipientAgentId") == agent_id).find_map(|delivery| {
+            let turn = str_of(delivery, "turnId").filter(|turn| !turn.is_empty() && *turn != not_turn)?;
+            in_chat(delivery).then(|| turn.to_string())
+        })
     }
 
     pub fn a_delivery_of_each_asker(&self, agent_id: &str) -> AgentResult<Vec<Value>> {

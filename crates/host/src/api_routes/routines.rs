@@ -16,7 +16,7 @@ use codebot_team::host::string_field;
 use serde_json::{Map, Value, json};
 
 use super::agent_view::{AgentView, require_admin};
-use super::agents::{TeamAgentApi, require_listed};
+use super::agents::{Caller, TeamAgentApi, require_listed};
 use super::app_calls::TeamAppCalls;
 use super::{RouteAnswer, RouteRequest, ServiceFailure};
 use crate::events::remote::{
@@ -350,6 +350,11 @@ async fn once(
     } else {
         input.insert("routineId".into(), routine_id.unwrap_or(Value::Null));
     }
-    let routine = app.call(channel, Value::Object(input)).await.map_err(http)?;
+    let input = Value::Object(input);
+    let routine = match agents {
+        Some(agents) => agents.call_as(channel, input, &Caller::of(request.member)).await,
+        None => app.call(channel, input).await,
+    }
+    .map_err(http)?;
     Ok(RouteAnswer::Json(if action == "create" { 201 } else { 200 }, json!({ "routine": routine })))
 }

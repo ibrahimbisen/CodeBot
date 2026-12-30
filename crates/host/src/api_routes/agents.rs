@@ -1081,7 +1081,7 @@ async fn agent_admin(
             let mut body = request.body()?;
             body.insert("agentId".into(), json!(agent_id));
             require_released_schedule(&body)?;
-            RouteAnswer::Json(201, call("agent:create-routine", Value::Object(body)).await?)
+            RouteAnswer::Json(201, agents.call_as("agent:create-routine", Value::Object(body), caller).await.map_err(http)?)
         }
         _ => {
             if let Some(memory_id) = memory_target(method, action) {
@@ -1110,7 +1110,7 @@ async fn agent_admin(
                     body.insert("agentId".into(), json!(agent_id));
                     body.insert("routineId".into(), json!(routine_id));
                     require_released_schedule(&body)?;
-                    RouteAnswer::Json(200, call("agent:update-routine", Value::Object(body)).await?)
+                    RouteAnswer::Json(200, agents.call_as("agent:update-routine", Value::Object(body), caller).await.map_err(http)?)
                 }
                 ("DELETE", "") => {
                     call("agent:delete-routine", json!({ "agentId": agent_id, "routineId": routine_id })).await?;

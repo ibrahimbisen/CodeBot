@@ -507,7 +507,7 @@ impl ToolEnv for HostEnv {
     }
 
     fn asking_deliveries(&self, agent_id: &str, turn_id: &str) -> Res<Vec<Value>> {
-        crate::turn_origins::asked_or_every_asker(&self.host, agent_id, turn_id).map_err(failed)
+        crate::turn_origins::asked_or_last_askers(&self.host, agent_id, turn_id).map_err(failed)
     }
 
     fn sender_member(&self, message_id: &str) -> Res<Option<Value>> {
@@ -655,6 +655,10 @@ impl ToolEnv for HostEnv {
     /// `channels.hooks.remotePerson`: `HostService.channelPersonIsRemote` (SRV2).
     fn remote_person(&self, person_id: &str) -> Res<bool> {
         Ok(self.host.services().host().channel_person_is_remote(person_id))
+    }
+
+    fn limited_person(&self, person_id: &str) -> Res<bool> {
+        Ok(self.host.has_smaller_rights(person_id))
     }
 
     /// `channels.hooks.personAgentLevel`: `HostService.channelPersonAgentLevel`.

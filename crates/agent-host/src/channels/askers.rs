@@ -4,6 +4,8 @@ use crate::host::AgentHost;
 use serde_json::Value;
 use std::collections::HashSet;
 
+const ROUTINE_AUTHOR: &str = "routine:";
+
 fn texts(value: &Value) -> impl Iterator<Item = &str> {
     value.as_array().into_iter().flatten().filter_map(Value::as_str)
 }
@@ -22,11 +24,18 @@ pub fn askers(host: &AgentHost, delivery_id: &str) -> AgentResult<Vec<String>> {
                 continue;
             }
             let Some(message) = channels.message(channel_id, &message_id)? else { continue };
-            if let Some(id) = super::dispatch::request_person(Some(&message)).and_then(|person| person["id"].as_str().map(str::to_string)) {
-                if !people.contains(&id) {
-                    people.push(id);
+            let author = message["author"]["id"].as_str().unwrap_or_default();
+            let found: Vec<String> = match (super::dispatch::request_person(Some(&message)), author.strip_prefix(ROUTINE_AUTHOR)) {
+                (Some(person), _) => person["id"].as_str().map(str::to_string).into_iter().collect(),
+                (None, Some(routine_id)) => crate::channel_routines::askers(host, routine_id)?,
+                (None, None) => Vec::new(),
+            };
+            for id in &found {
+                if !people.contains(id) {
+                    people.push(id.clone());
                 }
-            } else {
+            }
+            if found.is_empty() {
                 tasks.extend(message["taskId"].as_str().map(str::to_string));
             }
         }

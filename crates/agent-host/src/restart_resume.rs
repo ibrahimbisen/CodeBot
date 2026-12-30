@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
+use crate::mailbox::queries::Chat;
 use crate::mailbox::{EnqueueInput, Io};
-use crate::tools::env::ToolEnv;
 use crate::tools::host_env::HostEnv;
 
 pub use codebot_runtime::delivery::AUTOMATIC_RESTART_PREFIX as MESSAGE_PREFIX;
@@ -61,13 +61,11 @@ fn people_of(host: &Arc<AgentHost>, agent_id: &str, turn_id: Option<&str>, deliv
     if !asked.complete {
         return None;
     }
-    limiting_people(host, &asked.deliveries)
+    all_people(host, &asked.deliveries)
 }
 
-fn limiting_people(host: &Arc<AgentHost>, deliveries: &[Value]) -> Option<Vec<String>> {
-    let env = HostEnv::detached(host);
-    let mut people = crate::member_rules::people_behind_deliveries(host, &env, deliveries).ok()?;
-    people.retain(|person| host.is_member(person) || env.remote_person(person).unwrap_or(true));
+fn all_people(host: &Arc<AgentHost>, deliveries: &[Value]) -> Option<Vec<String>> {
+    let mut people = crate::member_rules::people_behind_deliveries(host, &HostEnv::detached(host), deliveries).ok()?;
     people.sort();
     Some(people)
 }
@@ -265,13 +263,18 @@ async fn send(host: &Arc<AgentHost>, item: &Item) -> AgentResult<bool> {
         Ok(Err(error)) => tracing::warn!(provider, error = %error.message(), "The provider of an agent did not start."),
         Err(_) => tracing::warn!(provider, "The provider of an agent is slow to start."),
     }
-    let people = match &item.unit.people {
+    let mut people = match &item.unit.people {
         Some(people) => people.clone(),
         None => {
-            let deliveries = host.mailbox().with(|mailbox| mailbox.a_delivery_of_each_asker(&agent_id))?;
-            limiting_people(host, &deliveries).ok_or_else(|| AgentError::new("The people of the stopped work could not be read."))?
+            let chat = match &item.unit.task_id {
+                None if item.unit.channel => Chat::AnyChannel,
+                task_id => Chat::Lane(task_id.clone()),
+            };
+            let deliveries = crate::turn_origins::last_known_askers(host, &agent_id, Some(&chat), "")?;
+            all_people(host, &deliveries).ok_or_else(|| AgentError::new("The people of the stopped work could not be read."))?
         }
     };
+    people.retain(|person| host.has_smaller_rights(person));
     host.mailbox()
         .enqueue(
             EnqueueInput {

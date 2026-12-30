@@ -107,6 +107,11 @@ impl MemberRules for AppMemberRules {
         !members.iter().any(|member| member.id == person_id && !member.disabled && can_administer_server(Some(member.role)))
     }
 
+    fn is_current_member(&self, person_id: &str) -> bool {
+        let Ok(members) = self.parts().team.lock().list_members() else { return true };
+        members.iter().any(|member| member.id == person_id && !member.disabled && !can_administer_server(Some(member.role)))
+    }
+
     fn mcp_server_lists_agent(&self, mcp_server_id: &str, agent_id: &str) -> bool {
         let agents = self.parts().mcp_access.get(mcp_server_id).agents;
         agents.is_some_and(|agents| agents.iter().any(|agent| agent == agent_id))

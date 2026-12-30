@@ -256,6 +256,9 @@ async fn a_person_of_another_computer_imports_in_their_own_name() {
     let log = world.log.lock().unwrap().clone();
     let calls = |name: &str| -> Vec<&Value> { log.iter().filter(|call| call[0] == name).collect() };
     assert_eq!(calls("createAgentProfile")[0][1]["memberId"], "ann", "the agent belongs to the member before it gets its files and routines");
+    let first = |name: &str| log.iter().position(|call| call[0] == name).expect("a call");
+    assert!(first("createAgentProfile") < first("createRoutine"));
+    assert!(calls("createRoutine").iter().all(|call| call[2]["requesterIds"] == json!(["ann"])));
     assert_eq!(calls("channelCommand")[0][2], json!({ "id": "ann", "name": "Ann" }));
     assert_eq!(calls("createRoutine")[1][1]["timezone"], "America/Lima", "a routine without a time zone of its own");
     let kept = json!({ "agentId": "agent-1", "skillId": "skill-7", "revision": 4 });

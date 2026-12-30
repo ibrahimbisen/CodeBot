@@ -825,6 +825,10 @@ impl AgentImportService {
             let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(cleanup)).await;
             staged_skill.map_err(failed)?;
         }
+        let mut options = json!({ "recordConversationEvent": false });
+        if let Some(member_id) = &context.member_id {
+            options["requesterIds"] = json!([member_id]);
+        }
         for routine in &source.routines {
             let input = json!({
                 "agentId": agent_id,
@@ -834,7 +838,7 @@ impl AgentImportService {
                 "timezone": routine_timezone(routine, &context.timezone),
                 "schedule": routine.schedule,
             });
-            if let Err(error) = agents.create_routine(input, json!({ "recordConversationEvent": false })).await {
+            if let Err(error) = agents.create_routine(input, options.clone()).await {
                 let reason = message(&service_error(error));
                 warnings.push(source_text(
                     "error.import.routineSkipped",

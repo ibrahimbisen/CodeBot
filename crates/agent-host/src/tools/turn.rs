@@ -92,16 +92,20 @@ pub fn member_requesters_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) ->
     };
     for context in env.asking_deliveries(agent_id, turn_id)? {
         let message_id = delivery_text(&context, "messageId");
-        if sender_kind(&context) == "agent" {
+        if matches!(sender_kind(&context), "agent" | "routine") {
             for id in env.requester_ids(message_id)? {
-                add(id);
+                if env.limited_person(&id)? {
+                    add(id);
+                }
             }
             continue;
         }
         if let Some(member) = env.sender_member(message_id)?
+            && let id = member.get("id").and_then(Value::as_str).unwrap_or_default()
+            && !crate::member_rules::is_person_at_this_app(id)
             && remote_member_in(env, message_id)?
         {
-            add(member.get("id").and_then(Value::as_str).unwrap_or_default().to_string());
+            add(id.to_string());
         }
     }
     Ok(ids)

@@ -362,6 +362,29 @@ async fn the_bindings_reach_the_host_parts() {
 
 struct OneMember;
 
+struct AfterMemberLeft;
+
+impl MemberRules for AfterMemberLeft {
+    fn member_of_agent(&self, _agent_id: &str) -> Option<String> {
+        None
+    }
+    fn member_of_mcp_server(&self, _mcp_server_id: &str) -> Option<String> {
+        None
+    }
+    fn is_member(&self, person_id: &str) -> bool {
+        person_id != "owner-1"
+    }
+    fn is_current_member(&self, _person_id: &str) -> bool {
+        false
+    }
+    fn mcp_server_lists_agent(&self, _mcp_server_id: &str, _agent_id: &str) -> bool {
+        false
+    }
+    fn claim_agent(&self, _agent_id: &str, _member_id: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 impl MemberRules for OneMember {
     fn member_of_agent(&self, agent_id: &str) -> Option<String> {
         (agent_id == "a1").then(|| "member-1".to_string())
@@ -493,9 +516,13 @@ impl HostService for Levels {
 }
 
 fn world_with_level(level: &'static str) -> World {
+    world_with_rules(level, Arc::new(OneMember))
+}
+
+fn world_with_rules(level: &'static str, rules: Arc<dyn MemberRules>) -> World {
     let world = world();
     world.host.services().install_host(Arc::new(Levels(level)));
-    world.host.set_member_rules(Arc::new(OneMember));
+    world.host.set_member_rules(rules);
     world.host.tools().set_gate(Arc::new(|| {
         let mut gate = tools::default_gate();
         gate.features.values_mut().for_each(|on| *on = true);
@@ -613,10 +640,70 @@ async fn work_of_an_unknown_start_has_the_smaller_rights_only_when_a_member_aske
     assert!(!answer.contains(NOT_FOR_MEMBERS), "{answer}");
     let asked = ask(&world, from_person("member-1"), "turn-m").await;
     ends(&world, &asked);
-    for (id, turn) in [(2, "wake-1"), (3, "never-seen")] {
+    wakes(&world, "wake-2", &[]);
+    for (id, turn) in [(2, "wake-2"), (3, "never-seen")] {
         let answer = alice(&world, id, turn, "create_agent", json!({ "name": "New" })).await;
         assert!(answer.contains(NOT_FOR_MEMBERS), "{turn}: {answer}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_of_an_unknown_start_follows_the_last_turn_of_its_chat() {
+    let world = world_with_level("chat");
+    for (index, (person, limited)) in [("member-1", true), ("owner-1", false), ("local-user:old", false)].into_iter().enumerate() {
+        let asked = ask(&world, from_person(person), &format!("asks-{person}")).await;
+        ends(&world, &asked);
+        let wake = format!("wake-{index}");
+        wakes(&world, &wake, &[]);
+        assert_eq!(members_of(&world, &wake).is_empty(), !limited, "{person}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_who_left_does_not_limit_work_of_an_unknown_start() {
+    let cases: [(Arc<dyn MemberRules>, bool); 2] = [(Arc::new(AfterMemberLeft), false), (Arc::new(OneMember), true)];
+    for (rules, limited) in cases {
+        let world = world_with_rules("chat", rules);
+        for person in ["member-1", "old-owner-id"] {
+            let asked = ask(&world, from_person(person), &format!("asks-{person}")).await;
+            ends(&world, &asked);
+        }
+        assert_eq!(members_of(&world, "never-seen").contains(&"member-1".to_string()), limited);
+        let answer = alice(&world, 1, "never-seen", "create_agent", json!({ "name": "New" })).await;
+        assert_eq!(answer.contains(NOT_FOR_MEMBERS), limited, "{answer}");
+    }
+}
+
+struct AccountLoads;
+
+impl HostService for AccountLoads {
+    fn channel_person_is_remote(&self, _person_id: &str) -> bool {
+        true
+    }
+    fn person_can_administer(&self, person_id: &str) -> bool {
+        person_id == "owner-1"
+    }
+    fn channel_person_agent_level(&self, _person_id: &str, _agent_id: &str) -> String {
+        "manage".to_owned()
+    }
+}
+
+fn carried(people: &[&str]) -> EnqueueInput {
+    EnqueueInput {
+        sender: json!({ "kind": "agent", "agentId": "agent-alice" }),
+        requester_ids: Some(people.iter().map(|person| (*person).to_string()).collect()),
+        ..EnqueueInput::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn passed_on_work_of_the_owner_has_no_limit_while_the_account_loads() {
+    let world = world();
+    world.host.services().install_host(Arc::new(AccountLoads));
+    ask(&world, carried(&["owner-1", "local-user:u1", "local"]), "turn-o").await;
+    assert_eq!(members_of(&world, "turn-o"), Vec::<String>::new());
+    ask(&world, carried(&["owner-1", "member-1"]), "turn-m").await;
+    assert_eq!(members_of(&world, "turn-m"), ["member-1"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

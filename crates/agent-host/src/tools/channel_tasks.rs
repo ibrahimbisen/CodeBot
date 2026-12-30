@@ -534,7 +534,9 @@ fn require_free_name(routines: &[Value], name: &str) -> T<()> {
 }
 
 /// `channelRoutineTool(routines, channelId, tool, args, remotePerson)`: the result and the note text of a change.
-fn routine_tool(host: &Arc<AgentHost>, channel_id: &str, tool: &str, value: &Value, remote: bool, agent: &str, person: &str) -> T<(Value, Option<String>)> {
+fn routine_tool(host: &Arc<AgentHost>, channel_id: &str, tool: &str, value: &Value, remote: bool, agent: &str, asker: &Value) -> T<(Value, Option<String>)> {
+    let person = s(asker, "name");
+    let options = crate::routine_crud::options_for(host, Value::Null, vec![s(asker, "id").to_string()]);
     let all = crate::channel_routines::list(host, channel_id)?;
     let released = |routine: &Value| codebot_catalog::agents::is_released_routine_schedule(routine.pointer("/trigger/schedule").unwrap_or(&Value::Null));
     let visible: Vec<Value> = if remote { all.iter().filter(|routine| released(routine)).cloned().collect() } else { all.clone() };
@@ -573,7 +575,7 @@ fn routine_tool(host: &Arc<AgentHost>, channel_id: &str, tool: &str, value: &Val
         for (key, value) in policies(args)? {
             create[key] = value;
         }
-        let routine = crate::channel_routines::create(host, &create)?;
+        let routine = crate::channel_routines::create(host, &create, &options)?;
         let note = status_text("status.agent.channelRoutineCreated", &[("agent", agent), ("routine", s(&routine, "name")), ("person", person)]);
         return Ok((routine, Some(note)));
     }
@@ -623,7 +625,7 @@ fn routine_tool(host: &Arc<AgentHost>, channel_id: &str, tool: &str, value: &Val
     if update.len() == 2 {
         return input("At least one routine update is required.");
     }
-    let routine = crate::channel_routines::update(host, &Value::Object(update))?;
+    let routine = crate::channel_routines::update(host, &Value::Object(update), &options)?;
     let note = status_text("status.agent.channelRoutineUpdated", &[("agent", agent), ("routine", s(&routine, "name")), ("person", person)]);
     Ok((routine, Some(note)))
 }
@@ -638,11 +640,11 @@ async fn manage(env: &HostEnv, channel_id: &str, task_id: &str, agent_id: &str, 
     }
     if ROUTINE_TOOLS.contains(&tool) {
         let remote = env.remote_person(s(person, "id"))?;
-        let (channel, task, tool_name, value, agent_value, person_name) =
-            (channel_id.to_string(), task_id.to_string(), tool.to_string(), args.clone(), agent.clone(), s(person, "name").to_string());
+        let (channel, task, tool_name, value, agent_value, asker) =
+            (channel_id.to_string(), task_id.to_string(), tool.to_string(), args.clone(), agent.clone(), person.clone());
         let outcome = serialize(host, channel_id, move |host| async move {
             open_channel(&host, &channel)?;
-            let (result, note) = match routine_tool(&host, &channel, &tool_name, &value, remote, s(&agent_value, "name"), &person_name) {
+            let (result, note) = match routine_tool(&host, &channel, &tool_name, &value, remote, s(&agent_value, "name"), &asker) {
                 Ok(done) => done,
                 Err(Input(message)) => return Ok(Err(message)),
             };

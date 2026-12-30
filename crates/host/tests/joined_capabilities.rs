@@ -87,6 +87,7 @@ impl TeamAgentApi for Chat {
                 json!([skill("works"), broken])
             }
             "agent:send-message" => json!({ "messageId": "m-1", "deliveries": [] }),
+            "agent:create-routine" | "agent:update-routine" | "agent:channel-routines:create" | "agent:channel-routines:update" => routine("later", once()),
             _ => Value::Null,
         };
         Box::pin(async move { Ok(answer) })

@@ -1442,11 +1442,11 @@ impl AgentService for AgentHost {
     }
 
     async fn create_channel_routine(&self, input: Value) -> Result<Value, ServiceError> {
-        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::create(&host, &input) }).await?)
+        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::create(&host, &input, &Value::Null) }).await?)
     }
 
     async fn update_channel_routine(&self, input: Value) -> Result<Value, ServiceError> {
-        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::update(&host, &input) }).await?)
+        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::update(&host, &input, &Value::Null) }).await?)
     }
 
     async fn delete_channel_routine(&self, input: Value) -> Result<(), ServiceError> {
