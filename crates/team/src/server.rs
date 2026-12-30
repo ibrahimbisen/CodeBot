@@ -12,6 +12,7 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::Router;
@@ -20,7 +21,7 @@ use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderName, HeaderValue, Request, Response, StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
@@ -37,6 +38,8 @@ const RECORDING_LIMIT: usize = 20 * 1024 * 1024;
 pub const PART_LIMIT: usize = 8 * 1024 * 1024;
 /// `EVENT_PAYLOAD_LIMIT`: the largest frame a client may send on a socket.
 pub const SOCKET_PAYLOAD_LIMIT: usize = 256 * 1024;
+pub const TEXT_BACKLOG_LIMIT: usize = 32 * 1024 * 1024;
+const TEXT_FRAME_COST: usize = 1024;
 /// How long `stop` waits for the requests in flight before it drops their connections.
 const STOP_GRACE: Duration = Duration::from_secs(5);
 
@@ -113,22 +116,47 @@ enum Outgoing {
     Close(u16, String),
 }
 
+#[derive(Default)]
+struct TextBacklog {
+    size: AtomicUsize,
+    full: AtomicBool,
+    filled: Notify,
+}
+
+impl TextBacklog {
+    fn cost(text: &str) -> usize {
+        text.len() + TEXT_FRAME_COST
+    }
+
+    fn add(&self, text: &str) -> bool {
+        let cost = Self::cost(text);
+        let before = self.size.fetch_add(cost, Ordering::SeqCst);
+        if before > 0 && before + cost > TEXT_BACKLOG_LIMIT && !self.full.swap(true, Ordering::SeqCst) {
+            self.filled.notify_one();
+        }
+        !self.full.load(Ordering::SeqCst)
+    }
+
+    fn remove(&self, cost: usize) {
+        self.size.fetch_sub(cost, Ordering::SeqCst);
+    }
+}
+
 /// What the server writes to an open socket (cheap to clone; a send after the close is dropped).
 #[derive(Clone)]
-pub struct SocketSender(mpsc::UnboundedSender<Outgoing>, Arc<std::sync::atomic::AtomicUsize>);
+pub struct SocketSender(mpsc::UnboundedSender<Outgoing>, Arc<AtomicUsize>, Arc<TextBacklog>);
 
 impl SocketSender {
-    /// `client.send(text)`. False when the socket is closed.
     pub fn send_text(&self, text: String) -> bool {
-        self.0.send(Outgoing::Text(text)).is_ok()
+        self.is_open() && self.2.add(&text) && self.0.send(Outgoing::Text(text)).is_ok()
     }
 
     /// `client.send(bytes, { binary: true })`. False when the socket is closed.
     pub fn send_binary(&self, bytes: Vec<u8>) -> bool {
         let size = bytes.len();
-        self.1.fetch_add(size, std::sync::atomic::Ordering::SeqCst);
+        self.1.fetch_add(size, Ordering::SeqCst);
         if self.0.send(Outgoing::Binary(bytes)).is_err() {
-            self.1.fetch_sub(size, std::sync::atomic::Ordering::SeqCst);
+            self.1.fetch_sub(size, Ordering::SeqCst);
             return false;
         }
         true
@@ -136,7 +164,7 @@ impl SocketSender {
 
     /// `client.bufferedAmount` for binary frames: the bytes queued and not yet written.
     pub fn buffered(&self) -> usize {
-        self.1.load(std::sync::atomic::Ordering::SeqCst)
+        self.1.load(Ordering::SeqCst)
     }
 
     /// `client.ping()` (the heartbeat).
@@ -151,7 +179,7 @@ impl SocketSender {
 
     /// The socket is still open (`readyState === OPEN`, as far as the server knows).
     pub fn is_open(&self) -> bool {
-        !self.0.is_closed()
+        !self.0.is_closed() && !self.2.full.load(Ordering::SeqCst)
     }
 }
 
@@ -354,11 +382,14 @@ where
 {
     let (incoming_tx, incoming) = mpsc::unbounded_channel();
     let (outgoing_tx, mut outgoing) = mpsc::unbounded_channel();
-    let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    on_open(EventSocket { incoming, sender: SocketSender(outgoing_tx, Arc::clone(&queued)) });
+    let queued = Arc::new(AtomicUsize::new(0));
+    let backlog = Arc::new(TextBacklog::default());
+    let sender = SocketSender(outgoing_tx, Arc::clone(&queued), Arc::clone(&backlog));
+    on_open(EventSocket { incoming, sender });
     let (mut sink, mut stream) = socket.split();
     loop {
         tokio::select! {
+            () = backlog.filled.notified() => break,
             frame = stream.next() => match frame {
                 Some(Ok(Message::Text(text))) => {
                     let _ = incoming_tx.send(SocketMessage::Text(text.as_str().to_string()));
@@ -377,14 +408,20 @@ where
             },
             command = outgoing.recv() => match command {
                 Some(Outgoing::Text(text)) => {
-                    if sink.send(Message::text(text)).await.is_err() {
+                    let cost = TextBacklog::cost(&text);
+                    let sent = tokio::select! {
+                        sent = sink.send(Message::text(text)) => sent.is_ok(),
+                        () = backlog.filled.notified() => false,
+                    };
+                    if !sent {
                         break;
                     }
+                    backlog.remove(cost);
                 }
                 Some(Outgoing::Binary(bytes)) => {
                     let size = bytes.len();
                     let sent = sink.send(Message::binary(bytes)).await;
-                    queued.fetch_sub(size, std::sync::atomic::Ordering::SeqCst);
+                    queued.fetch_sub(size, Ordering::SeqCst);
                     if sent.is_err() {
                         break;
                     }
@@ -417,4 +454,46 @@ where
         }
     }
     // Dropping `incoming_tx` ends the handler's receiver: the socket is closed.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn open_pair() -> (WebSocketStream<tokio::io::DuplexStream>, EventSocket) {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let server = WebSocketStream::from_raw_socket(server, Role::Server, None).await;
+        let client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let (opened, socket) = mpsc::unbounded_channel();
+        let on_open = Arc::new(move |socket: EventSocket| {
+            let _ = opened.send(socket);
+        });
+        tokio::spawn(pump(server, on_open));
+        let mut socket = socket;
+        (client, socket.recv().await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_client_that_does_not_read_is_disconnected_before_the_memory_grows() {
+        let (client, mut socket) = open_pair().await;
+        let text = "x".repeat(1024 * 1024);
+        let sent = (0..100).take_while(|_| socket.sender.send_text(text.clone())).count();
+        assert_eq!(sent, 31);
+        assert!(!socket.sender.is_open());
+        let ended = tokio::time::timeout(Duration::from_secs(5), socket.incoming.recv()).await;
+        assert_eq!(ended.unwrap(), None);
+        drop(client);
+    }
+
+    #[tokio::test]
+    async fn a_client_that_reads_gets_every_message() {
+        let (mut client, socket) = open_pair().await;
+        let text = "x".repeat(1024 * 1024);
+        for _ in 0..80 {
+            assert!(socket.sender.send_text(text.clone()));
+            let message = client.next().await.unwrap().unwrap();
+            assert_eq!(message.into_text().unwrap().len(), text.len());
+        }
+        assert!(socket.sender.is_open());
+    }
 }
