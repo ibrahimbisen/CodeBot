@@ -3,7 +3,7 @@ use super::usage::{limit_for_model, names_models, no_limits, read_rate_limits, u
 use super::*;
 use crate::providers::account_store::{AccountPool, AccountStore, AccountUse, DEFAULT_ACCOUNT, MAX_PROVIDER_ACCOUNTS, PoolOrder, StoredAccount};
 use crate::providers::failover::CLAUDE_API_KEY_ACCOUNT_ID;
-use crate::providers::person_accounts::owned_by_person;
+use crate::providers::person_accounts::{account_allowed, owned_by_person};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -539,8 +539,10 @@ impl ProviderRuntime {
             .and_then(|agent| agent.get("providerAccountId").and_then(Value::as_str))
             .map(str::to_owned);
         let own_account = agent_account.clone().filter(|account| account != DEFAULT_ACCOUNT);
-        let plan_account = self.codex_plan_account_in_place_of_key();
-        let chosen = self.live_voice_account();
+        let agent_id = agent.and_then(|agent| agent.get("id").and_then(Value::as_str));
+        let allowed = |account: &String| account_allowed(agent_id, Some(account));
+        let plan_account = self.codex_plan_account_in_place_of_key().filter(allowed);
+        let chosen = self.live_voice_account().filter(allowed);
         let usable = if plan_account.is_some() && chosen.as_deref() == Some(DEFAULT_ACCOUNT) { None } else { chosen };
         usable.or(own_account).or(plan_account).or(agent_account)
     }
@@ -552,7 +554,7 @@ impl ProviderRuntime {
         if !own_key {
             return None;
         }
-        self.plan_accounts("codex").into_iter().next()
+        self.plan_accounts("codex").into_iter().find(|account| !owned_by_person(account))
     }
 
     pub fn other_codex_accounts(&self, in_use: &str) -> bool {
@@ -563,7 +565,7 @@ impl ProviderRuntime {
         if own_sign_in {
             accounts.push(DEFAULT_ACCOUNT.to_string());
         }
-        accounts.extend(self.plan_accounts("codex"));
+        accounts.extend(self.plan_accounts("codex").into_iter().filter(|account| !owned_by_person(account)));
         accounts.iter().any(|account| account != in_use)
     }
 

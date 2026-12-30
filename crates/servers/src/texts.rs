@@ -37,6 +37,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("error.attachment.namedFileTooLarge", "{name} is larger than the 100 MB limit."),
     ("error.attachment.previewTooLarge", "The file exceeds the 100 MB limit."),
     ("error.attachment.tooMany", "Choose at most {limit} files."),
+    ("error.host.borrowOwnersUnknown", "CodeBot cannot read the file codebot-host-borrow-v1.json in its data folder. This file keeps the owner of each added account, so CodeBot does not use the added accounts now. Put the file back from a backup, or move it away if no other person uses this computer. Then start CodeBot again."),
     ("error.host.borrowAccountNotYours", "This account is not yours, so you cannot remove it."),
     ("error.host.borrowUnsupported", "This server cannot share its computer yet. Update the server."),
     ("error.host.memberNotFound", "The remote member does not exist."),

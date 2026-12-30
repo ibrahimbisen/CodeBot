@@ -289,6 +289,9 @@ impl AccountStore {
     /// person's own accounts.
     fn add(&self, provider: &str, account_id: &str, claim: bool) -> Result<Option<StoredAccount>, String> {
         let root = self.root.clone();
+        if claim && !super::person_accounts::owners_known() {
+            return Err(crate::texts::text("error.host.borrowOwnersUnknown"));
+        }
         let owner = if claim { super::person_accounts::pending_owner(provider) } else { None };
         let added = self.change(|file| {
             if let Some(existing) = file.accounts.iter().find(|account| account.id == account_id && account.provider == provider) {
@@ -304,7 +307,7 @@ impl AccountStore {
             }
             let account = StoredAccount { id: account_id.to_string(), provider: provider.to_string(), label: None };
             create_private_folder(&root, true)?;
-            create_private_folder(&root.join(&account.id), false)?;
+            create_private_folder(&root.join(&account.id), !claim)?;
             file.accounts.push(account.clone());
             Ok(Some(account))
         })?;
@@ -403,6 +406,16 @@ mod tests {
         again.no_longer_paid("codex", DEFAULT_ACCOUNT).unwrap();
         assert_eq!(AccountStore::load(&folder).pool("codex").unwrap().paid_in, Some(Vec::new()));
         assert!(again.list(None).is_empty());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_account_of_a_saved_key_takes_the_folder_that_stayed() {
+        let folder = std::env::temp_dir().join(format!("codebot-kept-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(folder.join(HOMES_FOLDER).join("a0000000000000001")).unwrap();
+        let store = AccountStore::load(&folder);
+        assert!(store.ensure("claude", "a0000000000000001").unwrap().is_some());
+        assert_eq!(store.list(None).len(), 1);
         let _ = std::fs::remove_dir_all(&folder);
     }
 

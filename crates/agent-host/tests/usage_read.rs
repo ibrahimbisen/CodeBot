@@ -7,6 +7,7 @@ use codebot_agent_host::providers::account_store::{AccountPool, AccountStore};
 use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
 use codebot_agent_host::providers::failover::CLAUDE_API_KEY_ACCOUNT_ID;
+use codebot_agent_host::providers::person_accounts::{PersonAccountsSource, PersonPoolRule, account_block, set_person_accounts_source};
 use codebot_agent_host::providers::runtime::{
     CliLookup, OwnUsageReads, OwnUsageRequest, UsageScope, normalize_account_usage,
 };
@@ -495,6 +496,65 @@ async fn the_pool_has_only_plan_accounts_and_counts_the_limit_of_the_model() {
     assert_eq!(used("claude-fable-5-2"), members(99));
     let scoped = usage(&world.host, claude_scope("claude-fable-5-2", Some(&added)), None).await;
     assert_eq!(scoped["limits"][0]["secondary"]["usedPercent"], 99, "{scoped}");
+    let _ = std::fs::remove_dir_all(&world.folder);
+}
+
+struct OneMember {
+    account: String,
+}
+
+impl PersonAccountsSource for OneMember {
+    fn owner_of(&self, account_id: &str) -> Option<String> {
+        (account_id == self.account).then(|| "member-1".to_string())
+    }
+    fn pending_owner(&self, _provider: &str) -> Option<String> {
+        None
+    }
+    fn claim_new(&self, _provider: &str, _account_id: &str, _owner: &str) {}
+    fn person_of(&self, agent_id: &str) -> Option<String> {
+        (agent_id == "agent-of-member").then(|| "member-1".to_string())
+    }
+    fn fallback(&self, _member_id: &str) -> bool {
+        false
+    }
+    fn has_own_account(&self, _member_id: &str, _provider: &str) -> bool {
+        false
+    }
+    fn pool_on(&self, _member_id: &str, _provider: &str) -> bool {
+        false
+    }
+    fn rule(&self, _person: Option<&str>, _provider: &str) -> Option<PersonPoolRule> {
+        None
+    }
+    fn may_start(&self, _agent_id: &str) -> bool {
+        true
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_web_search_and_a_voice_call_use_only_an_account_that_the_agent_may_use() {
+    let folder = tempfile::tempdir().expect("folder").keep();
+    let store = AccountStore::load(&folder.join("userData"));
+    let of_host = store.create("codex").expect("saved").expect("an account").id;
+    let of_member = store.create("codex").expect("saved").expect("an account").id;
+    set_person_accounts_source(Some(Arc::new(OneMember { account: of_member.clone() })));
+    let world = open_in(folder);
+    let providers = world.host.providers();
+    providers.set_accounts_folder(&world.folder.join("userData"));
+    start(&world.host, "codex").await;
+    let used = |id: &str, account: &str| {
+        let agent = json!({ "id": id, "provider": "codex", "providerAccountId": account });
+        let account = providers.live_voice_account_id(Some(&agent));
+        let refused = account_block(id, "codex", account.as_deref()).is_some();
+        (account.unwrap_or_default(), refused)
+    };
+    providers.set_live_voice_account(Some(&of_host)).expect("saved");
+    assert_eq!(used("agent-of-host", "default"), (of_host.clone(), false));
+    assert_eq!(used("agent-of-member", &of_member), (of_member.clone(), false));
+    assert!(used("agent-of-member", "default").1);
+    providers.set_live_voice_account(Some(&of_member)).expect("saved");
+    assert_eq!(used("agent-of-host", "default"), ("default".to_string(), false));
+    set_person_accounts_source(None);
     let _ = std::fs::remove_dir_all(&world.folder);
 }
 

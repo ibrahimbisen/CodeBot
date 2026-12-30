@@ -6,6 +6,7 @@ use crate::error::{Failure, Outcome};
 use crate::js;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 /// `HOST_BORROW_PREFERENCE_FILE`.
@@ -129,30 +130,40 @@ pub struct Store {
     path: PathBuf,
     value: Mutex<HostBorrowFile>,
     writes: tokio::sync::Mutex<()>,
+    unreadable: AtomicBool,
 }
 
 impl Store {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, value: Mutex::new(HostBorrowFile::default()), writes: tokio::sync::Mutex::new(()) }
+        Self { path, value: Mutex::new(HostBorrowFile::default()), writes: tokio::sync::Mutex::new(()), unreadable: AtomicBool::new(false) }
     }
 
     pub fn path(&self) -> &PathBuf {
         &self.path
     }
 
-    /// `load()`: a missing file and text that is not JSON keep the default; a file of another version too
-    /// (`decode` gives `null`); any other read failure fails.
+    pub fn readable(&self) -> bool {
+        !self.unreadable.load(Ordering::SeqCst)
+    }
+
     pub fn load(&self) -> Outcome<()> {
+        self.unreadable.store(false, Ordering::SeqCst);
         let bytes = match std::fs::read(&self.path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(crate::store::io_failure(&error)),
+            Err(error) => {
+                self.unreadable.store(true, Ordering::SeqCst);
+                return Err(crate::store::io_failure(&error));
+            }
         };
         // `readFile(path, "utf8")` puts U+FFFD for bytes that are not UTF-8.
         let text = String::from_utf8_lossy(&bytes);
-        let Some(parsed) = js::parse(&text) else { return Ok(()) };
-        if let Some(file) = decode_file(&parsed) {
-            *self.value.lock().unwrap_or_else(PoisonError::into_inner) = file;
+        match js::parse(&text).and_then(|parsed| decode_file(&parsed)) {
+            Some(file) => *self.value.lock().unwrap_or_else(PoisonError::into_inner) = file,
+            None => {
+                self.unreadable.store(true, Ordering::SeqCst);
+                tracing::error!("The sharing file of this computer is damaged. It stays as it is.");
+            }
         }
         Ok(())
     }
@@ -166,6 +177,9 @@ impl Store {
     /// only when the file was written. Gives the new value.
     pub async fn update(&self, change: impl FnOnce(HostBorrowFile) -> HostBorrowFile) -> Outcome<HostBorrowFile> {
         let _permit = self.writes.lock().await;
+        if !self.readable() {
+            return Err(Failure::plain(crate::texts::text("error.host.borrowOwnersUnknown")));
+        }
         let next = change(self.get());
         let path = self.path.clone();
         let text = next.text();
@@ -181,6 +195,24 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_file_that_cannot_be_read_stays_as_it_is() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(HOST_BORROW_PREFERENCE_FILE);
+        for damaged in ["{\"version\":1,\"owners\":{", "{\"version\":2}", ""] {
+            std::fs::write(&path, damaged).unwrap();
+            let store = Store::new(path.clone());
+            store.load().unwrap();
+            assert!(!store.readable());
+            assert!(store.update(|file| file).await.is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged);
+        }
+        std::fs::remove_file(&path).unwrap();
+        let store = Store::new(path.clone());
+        store.load().unwrap();
+        assert!(store.readable() && store.update(|file| file).await.is_ok());
+    }
 
     #[test]
     fn a_file_keeps_only_valid_entries_in_javascript_key_order() {

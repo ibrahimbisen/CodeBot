@@ -42,6 +42,9 @@ pub async fn search(host: &Arc<AgentHost>, agent_id: &str, query: &str) -> Res<S
     };
     let agent = host.store().ok().and_then(|store| store.get(agent_id)).map(Value::Object);
     let account = providers.live_voice_account_id(agent.as_ref());
+    if let Some(reason) = crate::providers::person_accounts::account_block(agent_id, "codex", account.as_deref()) {
+        return Err(ToolError::Failed(reason));
+    }
     let client = providers.create_profile_client("codex", account.as_deref()).map_err(|_| failed("error.agent.webSearchSignIn"))?;
     let run = providers.profile_clients().begin("codex");
     let model_id = model.get("id").and_then(Value::as_str).unwrap_or_default();

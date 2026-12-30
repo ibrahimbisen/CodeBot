@@ -3,6 +3,7 @@ use super::host_hooks::LiveVoiceSeams;
 use crate::host::AgentHost;
 use crate::profile::generation::{GENERATION_TIMEOUT, generate_text_observed};
 use crate::providers::account_store::DEFAULT_ACCOUNT;
+use crate::providers::person_accounts::account_block;
 use crate::providers::client::{ClientFailure, ClientHandle, RuntimeClient, RuntimeEvent};
 use crate::texts::text;
 use async_trait::async_trait;
@@ -72,6 +73,10 @@ impl LiveVoiceSeams for CodexSeams {
             return Err(text("error.provider.noModel"));
         };
         let account = providers.live_voice_account_id(Some(agent));
+        let agent_id = agent.get("id").and_then(Value::as_str).unwrap_or_default();
+        if let Some(reason) = account_block(agent_id, "codex", account.as_deref()) {
+            return Err(reason);
+        }
         let client =
             providers.create_profile_client("codex", account.as_deref()).map_err(|error| codex_failure(host, error.message()))?;
         Ok(LiveVoiceRelay {
@@ -96,6 +101,9 @@ impl LiveVoiceSeams for CodexSeams {
         };
         let agent = agent_value(host, agent_id);
         let account = providers.live_voice_account_id(agent.as_ref());
+        if let Some(reason) = account_block(agent_id, "codex", account.as_deref()) {
+            return Err(reason);
+        }
         let client = providers.create_profile_client("codex", account.as_deref()).map_err(|error| error.message())?;
         let run = providers.profile_clients().begin("codex");
         let model_id = model.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();

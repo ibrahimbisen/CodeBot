@@ -886,6 +886,7 @@
  "error.host.borrowMemberFullAccess": "Members cannot give an agent full access to this computer.",
  "error.host.borrowNoOwnAccount": "Your agents on this computer need your own {provider} account. Sign in to it in Server settings > Sharing. The owner did not let your agents use their accounts.",
  "error.host.borrowOtherPersonAccount": "This {provider} account belongs to another person on this computer. Only their agents can use it.",
+ "error.host.borrowOwnersUnknown": "CodeBot cannot read the file codebot-host-borrow-v1.json in its data folder. This file keeps the owner of each added account, so CodeBot does not use the added accounts now. Put the file back from a backup, or move it away if no other person uses this computer. Then start CodeBot again.",
  "error.host.borrowUnsupported": "This server cannot share its computer yet. Update the server.",
  "error.host.borrowUseOwnAccount": "This agent uses an account of the owner of this computer. Pick your own {provider} account for it in the agent settings.",
  "error.host.iceServersMissing": "Remote Signal has not supplied ICE servers.",
