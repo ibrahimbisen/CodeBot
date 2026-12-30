@@ -24,6 +24,11 @@ fn column(bytes: Option<u64>) -> String {
     bytes.map_or_else(|| "-".to_string(), megabytes)
 }
 
+pub fn reported_provider<'a>(reading: &'a Reading, agent: &str) -> Option<&'a str> {
+    let provider = reading.providers.get(agent).map(String::as_str);
+    provider.map(|id| if KNOWN_PROVIDERS.contains(&id) { id } else { "custom" })
+}
+
 fn part_name(part: &Part, number: usize, reading: &Reading) -> String {
     match part {
         Part::App => "Main app and server".into(),
@@ -31,8 +36,7 @@ fn part_name(part: &Part, number: usize, reading: &Reading) -> String {
         Part::Graphics => "Graphics".into(),
         Part::Browser => "Browser".into(),
         Part::Agent(agent) => {
-            let provider = reading.providers.get(agent).map(String::as_str);
-            let provider = provider.map(|id| if KNOWN_PROVIDERS.contains(&id) { id } else { "custom" });
+            let provider = reported_provider(reading, agent);
             format!("Agent {number} ({})", provider.unwrap_or("no chat process"))
         }
         Part::SharedAgents => "Shared and unassigned agent processes".into(),
@@ -124,6 +128,7 @@ mod tests {
             programs: BTreeMap::from([(program.to_string(), amount)]),
             agents: BTreeSet::new(),
             largest: megabytes * 1_024 * 1_024,
+            largest_role: Some(Role::Main),
         }
     }
 

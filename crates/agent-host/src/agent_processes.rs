@@ -67,6 +67,12 @@ pub fn working_agent_ids(host: &Arc<AgentHost>) -> HashSet<String> {
     host.turns().working_agent_ids()
 }
 
+pub fn busy_agent_ids(host: &Arc<AgentHost>) -> HashSet<String> {
+    let mut agents = working_agent_ids(host);
+    agents.extend(host.turns().background_agent_ids());
+    agents
+}
+
 pub fn agent_names(host: &Arc<AgentHost>) -> Vec<(String, String)> {
     let Ok(store) = host.store() else { return Vec::new() };
     let text = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_string);

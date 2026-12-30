@@ -105,11 +105,13 @@ pub struct PartUsage {
     pub programs: BTreeMap<String, Amount>,
     pub agents: BTreeSet<String>,
     pub largest: u64,
+    pub largest_role: Option<Role>,
 }
 
 impl PartUsage {
-    pub fn bytes_without_tools(&self) -> u64 {
-        self.total.bytes - self.roles.get(&Role::Tools).map_or(0, |tools| tools.bytes)
+    pub fn own_bytes(&self) -> u64 {
+        let started = [Role::Tools, Role::DevServer].iter().filter_map(|role| self.roles.get(role));
+        self.total.bytes - started.map(|amount| amount.bytes).sum::<u64>()
     }
 }
 
@@ -251,8 +253,8 @@ pub fn split(processes: &[ProcessMemory], facts: &Facts, previous: &Places) -> (
         let (part, role) = places.place(process.pid);
         let entry = usage.entry(part.clone()).or_default();
         entry.total.add(process.bytes);
-        if role != Role::Tools {
-            entry.largest = entry.largest.max(process.bytes);
+        if role != Role::Tools && process.bytes > entry.largest {
+            (entry.largest, entry.largest_role) = (process.bytes, Some(role));
         }
         entry.roles.entry(role).or_default().add(process.bytes);
         entry.programs.entry(process.name.clone()).or_default().add(process.bytes);
@@ -323,7 +325,8 @@ mod tests {
         assert_eq!(own.roles[&Role::Main].bytes, 32);
         assert_eq!(own.roles[&Role::Tools].bytes, 64 + 128);
         assert_eq!(own.roles[&Role::DevServer].bytes, 256 + 512);
-        assert_eq!(own.bytes_without_tools(), 32 + 256 + 512);
+        assert_eq!(own.own_bytes(), 32, "a dev server that grows is not the agent that grows");
+        assert_eq!((own.largest, own.largest_role), (512, Some(Role::DevServer)));
         assert_eq!(usage[&Part::SharedAgents].agents.len(), 2);
         let total: u64 = usage.values().map(|part| part.total.bytes).sum();
         assert_eq!(total, processes.iter().map(|process| process.bytes).sum::<u64>());

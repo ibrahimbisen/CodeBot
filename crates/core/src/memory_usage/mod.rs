@@ -127,7 +127,7 @@ impl MemoryUsage {
     }
 
     pub async fn sample(&self) {
-        let working = agent_processes::working_agent_ids(&self.host);
+        let working = agent_processes::busy_agent_ids(&self.host);
         let user_away = codebot_os::idle::idle_seconds().is_ok_and(|seconds| seconds >= USER_AWAY_SECONDS);
         let sampled = self.read_with(move |state, reading| {
             let sizes: Vec<(String, u32)> =
@@ -136,7 +136,7 @@ impl MemoryUsage {
                 .usage
                 .iter()
                 .map(|(part, usage)| {
-                    let sizes = Sizes { kib: kib(usage.bytes_without_tools()), largest_process_kib: kib(usage.largest) };
+                    let sizes = Sizes { kib: kib(usage.own_bytes()), largest_process_kib: kib(usage.largest) };
                     (part.clone(), sizes)
                 })
                 .collect();
@@ -144,9 +144,23 @@ impl MemoryUsage {
             state.leaks.observe(reading.at, &watched, Activity { working_agents: &working, user_away });
             for ((part, _), known) in watched.iter().zip(before) {
                 if let Some(leak) = state.leaks.leak(part).filter(|_| !known) {
+                    let usage = reading.usage.get(part);
+                    let role = usage.and_then(|usage| usage.largest_role).map(|role| role.kind());
+                    let provider = match part {
+                        Part::Agent(agent) => report::reported_provider(&reading, agent),
+                        _ => None,
+                    };
                     let (part, growth_mb) = (part.kind(), leak.growth_kib / 1_024);
                     let (minutes, while_idle) = (leak.minutes, leak.while_idle);
-                    tracing::warn!(part, growth_mb, minutes, while_idle, "A part of the app keeps growing.");
+                    tracing::warn!(
+                        part,
+                        provider,
+                        role,
+                        growth_mb,
+                        minutes,
+                        while_idle,
+                        "A part of the app keeps growing."
+                    );
                 }
             }
             if let Some(history) = &mut state.history {
