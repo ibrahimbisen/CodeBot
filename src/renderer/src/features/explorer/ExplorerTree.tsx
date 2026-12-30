@@ -487,6 +487,7 @@ function ExplorerTreeView(props: ExplorerTreeProps): JSX.Element {
           onInput={(event) => setName(event.currentTarget.value)}
           onKeyDown={(event) => {
             event.stopPropagation();
+            if (event.isComposing || event.keyCode === 229) return;
             if (event.key === "Enter") {
               event.preventDefault();
               void commitEdit(event.currentTarget.value);
