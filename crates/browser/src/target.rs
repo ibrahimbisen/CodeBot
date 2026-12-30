@@ -109,6 +109,11 @@ pub struct ResolveOpts {
 tokio::task_local! {
     /// The deadline of the action being run (TS passes `deadline` down to `#resolveTargetEffect`).
     static ACTION_DEADLINE: Option<Instant>;
+    static CHECKED_TARGET: ();
+}
+
+pub async fn with_checked_target<F: std::future::Future>(checked: bool, f: F) -> F::Output {
+    if checked { CHECKED_TARGET.scope((), f).await } else { f.await }
 }
 
 /// Run an action with the TS operation deadline (`Date.now() + timeoutMs`, 10 s by default). Every target lookup,
@@ -211,12 +216,13 @@ fn skip_gone<T>(child: bool, r: Res<T>, fallback: T) -> Res<T> {
 impl Tab {
     /// TS `#resolveTargetEffect`.
     pub async fn resolve_target(&self, target: &Target, o: &ResolveOpts) -> Res<Resolved> {
+        let _ = self.note_secrets().await;
         {
             let scrub = self.scrub();
             let names = match target {
                 Target::Role { name: Some(n), .. } => scrub.reveals(n),
                 Target::Text { text, .. } => scrub.reveals(text),
-                Target::Css { selector, .. } => scrub.reveals(selector),
+                Target::Css { selector, .. } => scrub.reveals(selector) || (CHECKED_TARGET.try_with(|()| ()).is_err() && scrub.refuses_selector(selector)),
                 _ => false,
             };
             if names {

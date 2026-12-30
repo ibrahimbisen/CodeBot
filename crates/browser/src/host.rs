@@ -11,6 +11,7 @@ use crate::{
     screencast::{Frame, Screencast, ScreencastOpts},
     snapshot,
     target::{ResolveOpts, Target},
+    text::slice16,
     challenge::{self, TabChallenge},
     tablimits::{self, ControlSession, TabLimits, TabMeta},
     tab::{
@@ -710,6 +711,11 @@ impl Host {
     /// Every host call. Actions that take a target run with the TS operation deadline (`timeoutMs`, 10 s like
     /// `runTabAction`): refs are re-checked against the page and pre-dispatch checks time out with the TS texts.
     pub async fn handle(self: &Arc<Self>, method: &str, p: Value) -> Res<Value> {
+        let checked = p["checkedTarget"] == json!(true);
+        crate::target::with_checked_target(checked, self.handle_action(method, p)).await
+    }
+
+    async fn handle_action(self: &Arc<Self>, method: &str, p: Value) -> Res<Value> {
         const ACTIONS: [&str; 10] = ["click", "hover", "setChecked", "type", "press", "scroll", "select", "drag", "uploadFiles", "screenshot"];
         if ACTIONS.contains(&method) {
             let deadline = std::time::Instant::now() + Duration::from_millis(p["timeoutMs"].as_u64().unwrap_or(10_000));
@@ -992,8 +998,8 @@ impl Host {
             "pageStatus" => arm(move || async move { {
                 let t = self.tab(&p).await?;
                 let (title, url) = (t.title().await?, t.url().await?);
-                let title: String = title.chars().take(500).collect();
-                Ok(json!({"title": t.scrub().text(&title), "url": t.scrub().text(&url), "revision": t.last_revision()}))
+                let _ = t.note_secrets().await;
+                Ok(json!({"title": slice16(&t.scrub().text(&title), 500), "url": t.scrub().text(&url), "revision": t.last_revision()}))
             } }).await,
             "eval" => arm(move || async move { Ok(json!({"value": self.tab(&p).await?.eval(need(&p, "expression")?).await?})) }).await,
             // TS `evaluate`: options `awaitPromise`, `timeoutMs`, `undefinedAsNull`, `maxBytes`, `overflowNote`; TS failure texts.
@@ -1010,6 +1016,7 @@ impl Host {
                     t.snapshot(include).await?
                 };
                 // Card numbers, security codes and typed secrets never leave the host (TS: cardScrub).
+                t.note_secrets().await?;
                 let mut sn = t.scrub().snapshot(&sn)?;
                 snapshot::bound_serialized(&mut sn)?;
                 let mut out = sn.to_json();
@@ -1017,7 +1024,7 @@ impl Host {
                 // TS `pageStatus` next to the snapshot, so the caller needs no second call.
                 let (url, title) = (t.url().await.unwrap_or_default(), t.title().await.unwrap_or_default());
                 out["url"] = json!(t.scrub().text(&url));
-                out["title"] = json!(t.scrub().text(&title.chars().take(500).collect::<String>()));
+                out["title"] = json!(slice16(&t.scrub().text(&title), 500));
                 out["loading"] = json!(t.eval("document.readyState !== 'complete'").await.map(|v| v == json!(true)).unwrap_or(false));
                 out["focus"] = self.focus_of(&t).await.unwrap_or(Value::Null);
                 Ok(out)
@@ -1080,10 +1087,16 @@ impl Host {
                 self.browser().await?.cancel_download(need(&p, "guid")?).await?;
                 Ok(json!({"ok": true}))
             } }).await,
-            "scrubText" => arm(move || async move { Ok(json!({"text": self.tab(&p).await?.scrub().text(need(&p, "text")?)})) }).await,
+            "scrubText" => arm(move || async move { {
+                let t = self.tab(&p).await?;
+                let _ = t.note_secrets().await;
+                Ok(json!({"text": t.scrub().text(p["text"].as_str().unwrap_or(""))}))
+            } }).await,
             "scrubTexts" => arm(move || async move { {
                 let mut texts = p["texts"].clone();
-                self.tab(&p).await?.scrub().value(&mut texts);
+                let t = self.tab(&p).await?;
+                let _ = t.note_secrets().await;
+                t.scrub().value(&mut texts);
                 Ok(json!({"texts": texts}))
             } }).await,
             "paneInput" => arm(move || async move { {
@@ -1218,6 +1231,7 @@ impl Host {
                 let fmt = if p["format"] == "png" { ImageFormat::Png } else { ImageFormat::Jpeg(p["quality"].as_u64().unwrap_or(70).clamp(1, 100) as u8) };
                 let t = self.tab(&p).await?;
                 let bytes = match Target::from_params(&p, "target")? {
+                    target if p["cover"] == json!(true) => t.covered_screenshot(target.as_ref()).await?,
                     target if p["fit"] == json!(true) => t.screenshot_fit(target.as_ref()).await?,
                     Some(tg) => t.screenshot_target(fmt, &tg).await?,
                     None => t.screenshot(fmt, p["fullPage"] == json!(true)).await?,
@@ -1256,6 +1270,10 @@ impl Host {
                 let rec = self.recorder().await?;
                 if rec.is_recording(&id) {
                     return err("This browser tab already has a recording.");
+                }
+                t.note_secrets().await?;
+                if t.scrub().page_shown() {
+                    return err("Recording is not available while the page shows a password, a card number or a code.");
                 }
                 let frame_size = recorder::recording_frame_size(p["viewportMode"].as_str().unwrap_or("fill"), p["width"].as_f64().unwrap_or(0.0), p["height"].as_f64().unwrap_or(0.0), p["scale"].as_f64().unwrap_or(1.0));
                 let shared = self.feeds.lock().await.contains_key(&id);

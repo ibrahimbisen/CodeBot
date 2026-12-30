@@ -8,6 +8,7 @@ const KEPT_ENTRIES: usize = 100;
 const SNAPSHOT_ENTRIES: usize = 20;
 const STATUS_ERRORS: usize = 5;
 const ENTRY_TEXT: usize = 500;
+const KEPT_TEXT: usize = ENTRY_TEXT + 500;
 const ENTRY_URL: usize = 2_048;
 const TELL_COUNT_AFTER: Duration = Duration::from_millis(300);
 
@@ -127,6 +128,10 @@ fn is_missing_site_icon(message: &PageMessage) -> bool {
     message.kind == "network" && url.is_some_and(|url| url.path() == "/favicon.ico")
 }
 
+fn shown_text(text: &str) -> String {
+    if js_len(text) > ENTRY_TEXT { format!("{}\u{2026}", js_slice(text, ENTRY_TEXT)) } else { text.to_string() }
+}
+
 fn plain_url(url: &str) -> Option<String> {
     let mut url = url::Url::parse(url).ok()?;
     let _ = url.set_username("");
@@ -149,7 +154,7 @@ impl BrowserApp {
 
     pub(super) fn note_page(&self, tab_id: &str, message: PageMessage) {
         let text = self.shell.redact(&message.text);
-        let text = if js_len(&text) > ENTRY_TEXT { format!("{}\u{2026}", js_slice(&text, ENTRY_TEXT)) } else { text };
+        let text = if js_len(&text) > KEPT_TEXT { js_slice(&text, KEPT_TEXT) } else { text };
         let mut entry = json!({
             "kind": message.kind,
             "level": message.level,
@@ -185,7 +190,7 @@ impl BrowserApp {
         let texts: Vec<Value> = entries.iter().flat_map(|entry| [entry["message"].clone(), entry["url"].clone()]).collect();
         let Ok(scrubbed) = self.host_call("scrubTexts", json!({ "tabId": host_id, "texts": texts })).await else { return vec![] };
         for (index, entry) in entries.iter_mut().enumerate() {
-            entry["message"] = scrubbed["texts"][index * 2].clone();
+            entry["message"] = json!(shown_text(scrubbed["texts"][index * 2].as_str().unwrap_or_default()));
             if entry.get("url").is_some() {
                 entry["url"] = scrubbed["texts"][index * 2 + 1].clone();
             }
@@ -216,6 +221,16 @@ mod tests {
         log.add(entry("error", "three"));
         assert_eq!(log.for_snapshot().0, vec![entry("error", "three")]);
         assert_eq!(log.errors(), 2);
+    }
+
+    #[test]
+    fn a_long_message_is_masked_before_it_is_cut() {
+        let mut scrub = crate::scrub::CardValueScrub::new();
+        scrub.note_page_values(&["5555 5555 5555 4444".to_string()], false);
+        let text = format!("{} 5555 5555 5555 4444 end", "x".repeat(ENTRY_TEXT - 10));
+        let shown = shown_text(&scrub.text(&text));
+        assert!(!shown.contains("5555") && shown.contains("•••"), "{shown}");
+        assert_eq!(js_len(&shown_text(&"x".repeat(ENTRY_TEXT + 1))), ENTRY_TEXT + 1);
     }
 
     #[test]

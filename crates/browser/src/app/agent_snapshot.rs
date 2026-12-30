@@ -185,7 +185,7 @@ impl BrowserApp {
 
     async fn capture_image(&self, tab_id: &str, host_id: &str, target: Option<Value>) -> AppResult<String> {
         let whole = target.is_none();
-        let mut params = json!({ "tabId": host_id, "format": "png", "fit": true });
+        let mut params = json!({ "tabId": host_id, "format": "png", "fit": true, "cover": true });
         if let Some(target) = target {
             params["target"] = target;
         }

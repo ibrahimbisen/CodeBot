@@ -654,6 +654,13 @@ async fn a_saved_card_is_filled_after_the_owner_agreed_and_stays_hidden() {
     assert_eq!(paid["title"], "Paid", "{paid}");
     assert_eq!(agent.site.requests("POST /pay number=4242+4242+4242+4242&code=987&owner=Ada+Lovelace&month=4&year=31"), 1, "{:?}", agent.site.seen.lock().unwrap());
     assert!(agent.call("screenshot", json!({ "tabId": tab })).await.0);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while agent.listed(&tab)["canGoBack"] != json!(false) {
+        assert!(Instant::now() < deadline, "{}", agent.listed(&tab));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let _ = agent.call("navigate", json!({ "tabId": tab, "direction": "back" })).await;
+    assert_eq!(agent.ok("snapshot", json!({ "tabId": tab })).await["title"], "Paid");
 
     agent.ok("navigate", json!({ "tabId": tab, "url": agent.site.url("/pay") })).await;
     agent.value(&tab, "1").await;
@@ -662,6 +669,46 @@ async fn a_saved_card_is_filled_after_the_owner_agreed_and_stays_hidden() {
     agent.ok("navigate", json!({ "tabId": tab, "direction": "reload" })).await;
     let again = agent.ok("fill_card", json!({ "tabId": tab, "cardId": "card", "targets": { "number": css("#number") } })).await;
     assert_eq!((again["filled"].clone(), agent.cards.asked.lock().unwrap().len()), (json!(["number"]), 1), "{again}");
+    agent.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_values_of_secret_fields_stay_hidden_and_other_fields_are_readable() {
+    let Some(agent) = Agent::start("agent-secret-fields").await else { return };
+    let (tab, _) = agent.open("/pay").await;
+    for (field, text) in [("#number", "5555555555554444"), ("#code", "314"), ("#owner", "Grace")] {
+        agent.ok("type", json!({ "tabId": tab, "target": css(field), "text": text })).await;
+    }
+    let page = agent.ok("snapshot", json!({ "tabId": tab })).await;
+    let shown = format!("{}{}", page["text"], page["elements"]);
+    assert!(!shown.contains("5555 5555") && !shown.contains("55555") && !shown.contains("314"), "{page}");
+    assert!(shown.contains("Grace") && shown.contains("•••"), "{page}");
+    let read = agent.value(&tab, "[number.value, code.value, owner.value].join('|')").await;
+    assert_eq!(read, "•••|•••|Grace");
+    assert!(!agent.call("click", json!({ "tabId": tab, "target": css("#code[value^='3']") })).await.0);
+    assert!(!agent.call("recording_start", json!({ "tabId": tab })).await.0);
+    assert!(agent.call("screenshot", json!({ "tabId": tab })).await.0);
+    assert_eq!(agent.value(&tab, "number.style.webkitTextSecurity").await, "");
+
+    agent.ok("navigate", json!({ "tabId": tab, "url": agent.site.url("/login") })).await;
+    agent.ok("type", json!({ "tabId": tab, "target": css("#password"), "text": "sun-flower 9" })).await;
+    agent.value(&tab, "void (password.type = 'text')").await;
+    let page = agent.ok("snapshot", json!({ "tabId": tab })).await;
+    assert!(!page.to_string().contains("sun-flower"), "{page}");
+    agent.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_saved_password_is_not_filled_after_a_later_script() {
+    let Some(agent) = Agent::start("agent-later-script").await else { return };
+    let (tab, _) = agent.open("/login").await;
+    let args = json!({ "tabId": tab, "method": "password", "targets": [css("#password")], "submission": "enter", "digits": 6 });
+    let prepared = agent.app.prepare_agent_secret("thread", Some("agent"), &args).await.map_err(|error| error.message).unwrap();
+    assert!(!prepared.agent_scripted_origin);
+    agent.value(&tab, "1").await;
+    assert!(agent.app.submit_agent_secret(&prepared.handle, "correct horse", true, None).await.is_err());
+    assert_eq!(agent.value(&tab, "password.value").await, "");
+    assert_eq!(agent.site.requests("POST /login"), 0);
     agent.end().await;
 }
 

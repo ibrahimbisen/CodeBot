@@ -12,6 +12,7 @@ use crate::{
     Res,
     cdp::Cdp,
     err,
+    scrub::HIDDEN_VALUE,
     text::{collapse, slice16, utf16_len},
 };
 use futures_util::future::join_all;
@@ -24,8 +25,11 @@ const MAX_SCANNED_TEXT: usize = 100_000;
 pub const MAX_TEXT: usize = 20_000;
 pub const MAX_SCANNED_NODES: usize = 10_000;
 pub const MAX_TARGET_CANDIDATES: usize = 5;
-const MAX_VALUE: usize = 2_000;
+pub(crate) const MAX_NAME: usize = 500;
+pub(crate) const MAX_VALUE: usize = 2_000;
 const MAX_FRAME_DOCUMENTS: usize = 12;
+const MAX_SECRET_DOCUMENTS: usize = 64;
+const SECRET_FIELDS_SCRIPT: &str = include_str!("secret_fields.js");
 pub const MAX_SERIALIZED_BYTES: usize = 128 * 1024;
 const BROWSER_URL_LIMIT: usize = 8_192;
 pub(crate) const WORLD: &str = "codebot-browser-automation";
@@ -472,6 +476,22 @@ async fn frame_document_contexts(cdp: &Cdp, sess: Option<&str>, limit: usize) ->
     Ok(ctxs)
 }
 
+pub(crate) async fn secret_contexts(cdp: &Cdp, sess: Option<&str>) -> Res<Vec<i64>> {
+    let mut contexts = vec![automation_context(cdp, sess).await?];
+    contexts.extend(frame_document_contexts(cdp, sess, MAX_SECRET_DOCUMENTS).await?);
+    Ok(contexts)
+}
+
+pub(crate) async fn secret_values(cdp: &Cdp, sess: Option<&str>, ctx: i64) -> Res<(Vec<String>, bool)> {
+    let read = cdp.send("Runtime.evaluate", json!({"expression": SECRET_FIELDS_SCRIPT, "contextId": ctx, "returnByValue": true}), sess).await?;
+    if let Some(ex) = read.get("exceptionDetails") {
+        return err(exception_text(ex));
+    }
+    let found = &read["result"]["value"];
+    let values = found["values"].as_array().ok_or("The secret fields of the page could not be read.")?;
+    Ok((values.iter().filter_map(|value| value.as_str().map(String::from)).collect(), found["shown"] == json!(true)))
+}
+
 struct Summary {
     text: String,
     truncated: bool,
@@ -505,6 +525,7 @@ async fn page_summary(
 }
 
 struct Candidate {
+    secret: Option<bool>,
     backend_node_id: i64,
     node: Value,
     ax: Value,
@@ -563,6 +584,7 @@ async fn collect_actionable(
         Some(c) => c,
         None => automation_context(cdp, sess).await?,
     };
+    secret_values(cdp, sess, ctx).await?;
     let coll = cdp
         .send("Runtime.evaluate", json!({"expression": actionable_expression(MAX_CANDIDATES, if drawn_only { Rule::DrawnUsable } else { Rule::Strict }), "contextId": ctx, "returnByValue": false}), sess)
         .await?;
@@ -592,7 +614,7 @@ async fn collect_actionable(
                 cdp.send(
                     "Runtime.callFunctionOn",
                     json!({"objectId": oid, "returnByValue": true,
-                      "functionDeclaration": "function() { return String(this.innerText ?? this.textContent ?? '').replace(/\\s+/g, ' ').trim().slice(0, 500); }"}),
+                      "functionDeclaration": "function() { const secrets = globalThis.__codebotSecrets; return { text: String(this.innerText ?? this.textContent ?? '').replace(/\\s+/g, ' ').trim().slice(0, 500), secret: secrets.isSecret(this) ? secrets.filled(this) : null }; }"}),
                     sess
                 )
             );
@@ -618,12 +640,17 @@ async fn collect_actionable(
             if !drawn_only && ax.as_ref().is_none_or(|x| x["ignored"] == json!(true)) {
                 continue;
             }
-            let visible = s(&t["result"]["value"]);
+            let own = &t["result"]["value"];
+            if !own.is_object() {
+                continue;
+            }
+            let visible = s(&own["text"]);
             let (role, name) = control_identity(&node, ax.as_ref(), &visible);
             if !ACTIONABLE_ROLES.contains(&role.as_str()) {
                 continue;
             }
             out.push(Candidate {
+                secret: own["secret"].as_bool(),
                 backend_node_id: bid,
                 node,
                 ax: ax.unwrap_or_else(|| json!({})),
@@ -745,7 +772,11 @@ async fn collect_pass(
                 }
             }
             .to_lowercase();
-            let value = slice16(&ax_value(&cand.ax["value"]), MAX_VALUE);
+            let value = match cand.secret {
+                Some(true) => HIDDEN_VALUE.to_string(),
+                Some(false) => String::new(),
+                None => slice16(&ax_value(&cand.ax["value"]), MAX_VALUE),
+            };
             let disabled = states.iter().any(|x| x == "disabled:true");
             elements.push(json!({
                 "ref": rf, "role": cand.role, "name": cand.name,

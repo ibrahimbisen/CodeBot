@@ -133,6 +133,7 @@ const BROWSER_PAGE_CRASH_RELOADED: &str = "The page crashed and CodeBot loaded i
 const BROWSER_PAGE_CRASH_KEPT: &str = "The page crashed. CodeBot did not reload it.";
 const CRASH_WINDOW_MS: u64 = 60_000;
 const CRASH_RELOADS: usize = 3;
+const HISTORY_CLEAR_LIMIT: Duration = Duration::from_secs(2);
 const PAGE_POLL: Duration = Duration::from_millis(50);
 const QUEUE_WAITS: &str = "An earlier action on this tab did not finish, so this call did not run. Open the page in a new tab, or try again later.";
 /// `TOOL_QUEUE_WAIT_MS`: how long an agent tool waits for the actions before it on the same tab.
@@ -2141,6 +2142,12 @@ impl BrowserApp {
                 }
             }
             "tab.navigated" => {
+                let held_secret = lock(&self.state).by_host(&host_id).filter(|tab| tab.filled_card || tab.secret_document).map(|tab| tab.id.clone());
+                if let Some(id) = held_secret {
+                    let clear = self.hosts.handle("historyClear", json!({"tabId": host_id}));
+                    let _ = tokio::time::timeout(HISTORY_CLEAR_LIMIT, clear).await;
+                    let _ = tokio::time::timeout(HISTORY_CLEAR_LIMIT, self.refresh_history(&id)).await;
+                }
                 let found = {
                     let mut s = lock(&self.state);
                     let id = s.by_host_mut(&host_id).map(|t| {

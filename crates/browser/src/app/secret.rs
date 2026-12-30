@@ -159,6 +159,8 @@ impl SecretEntry {
 struct SecretRun {
     app: Weak<BrowserApp>,
     tab_id: String,
+    documents: u64,
+    ended: bool,
 }
 
 impl Drop for SecretRun {
@@ -166,6 +168,10 @@ impl Drop for SecretRun {
         let Some(app) = self.app.upgrade() else { return };
         if let Some(tab) = lock(&app.state).tab_mut(&self.tab_id) {
             tab.secret_running = false;
+            if !self.ended && tab.documents == self.documents {
+                tab.secret_document = true;
+                tab.secret_shown = true;
+            }
             tab.log.clear();
         }
         app.emit_changed();
@@ -204,7 +210,7 @@ fn target_list(args: &Value) -> Vec<Value> {
 
 impl BrowserApp {
     async fn secret_call(&self, host_id: &str, target: &Value, declaration: &str, args: Value, extra: Value) -> AppResult<Value> {
-        let mut params = json!({ "tabId": host_id, "target": target, "function": declaration, "args": args, "frameWorld": true });
+        let mut params = json!({ "tabId": host_id, "target": target, "function": declaration, "args": args, "frameWorld": true, "checkedTarget": true });
         if let (Some(params), Value::Object(extra)) = (params.as_object_mut(), extra) {
             params.extend(extra);
         }
@@ -377,7 +383,7 @@ impl BrowserApp {
 
     /// `secret.submit(secret, vault, code)`: `"submitted"`, or `"takeover"` when the person must look at the page.
     pub async fn submit_agent_secret(&self, handle: &str, secret: &str, vault: bool, code: Option<&str>) -> Result<&'static str, String> {
-        let entry = lock(&self.secrets).remove(handle).ok_or_else(|| EXPIRED.to_string())?;
+        let tab_id = lock(&self.secrets).get(handle).map(|entry| entry.tab_id.clone()).ok_or_else(|| EXPIRED.to_string())?;
         // The reason that the agent may read: a known step of the secure input, never the secret or the page text.
         const REASONS: [&str; 7] = [
             PAGE_CHANGED,
@@ -388,29 +394,38 @@ impl BrowserApp {
             RELOAD_TIMED_OUT,
             CONNECTED_SAME_SITE,
         ];
-        self.enter_secret(&entry, secret, vault, code).await.map_err(|error| {
+        let entered = self.enter_secret(handle, &tab_id, secret, vault, code).await;
+        lock(&self.secrets).remove(handle);
+        entered.map_err(|error| {
             REASONS.iter().find(|reason| error.message.contains(**reason)).map(|reason| (*reason).to_string()).unwrap_or_default()
         })
     }
 
-    async fn enter_secret(&self, entry: &SecretEntry, secret: &str, vault: bool, code: Option<&str>) -> AppResult<&'static str> {
-        let values = entry.values(secret, vault, code)?;
-        let mut secrets = vec![secret.to_string()];
-        secrets.extend(code.filter(|_| entry.with_code).map(str::to_string));
-        let (values, secrets) = (&values, &secrets);
-        self.enqueue(&entry.tab_id, |host_id| async move {
+    async fn enter_secret(&self, handle: &str, tab_id: &str, secret: &str, vault: bool, code: Option<&str>) -> AppResult<&'static str> {
+        self.enqueue(tab_id, |host_id| async move {
+            let prepared = lock(&self.secrets).remove(handle).ok_or_else(|| AppError::new(EXPIRED))?;
+            let entry = &prepared;
+            let values = entry.values(secret, vault, code)?;
+            let mut secrets = vec![secret.to_string()];
+            secrets.extend(code.filter(|_| entry.with_code).map(str::to_string));
+            let (values, secrets) = (&values, &secrets);
             self.require_isolated(&entry.tab_id, &entry.form.origin)?;
-            let _run = {
+            if vault && self.agent_code_reaches(&entry.tab_id, std::slice::from_ref(&entry.form.origin)) {
+                return Err(AppError::new(PAGE_CHANGED));
+            }
+            let mut run = {
                 let mut s = lock(&self.state);
                 let tab = s.tab_mut(&entry.tab_id).filter(|tab| tab.documents == entry.documents).ok_or_else(|| AppError::new(EXPIRED))?;
                 tab.secret_running = true;
                 tab.secret_blocked = false;
                 tab.preview = None;
-                SecretRun { app: self.me.clone(), tab_id: entry.tab_id.clone() }
+                SecretRun { app: self.me.clone(), tab_id: entry.tab_id.clone(), documents: entry.documents, ended: false }
             };
             self.end_remote_views(&host_id, VIEW_CHANGED);
-            if vault {
-                self.host_call("secretGuardStart", json!({ "tabId": host_id, "secrets": secrets })).await?;
+            if vault && let Err(error) = self.host_call("secretGuardStart", json!({ "tabId": host_id, "secrets": secrets })).await {
+                let _ = self.host_call("secretGuardEnd", json!({ "tabId": host_id })).await;
+                run.ended = true;
+                return Err(error);
             }
             let entered = self.enter_and_clear(entry, &host_id, values, secrets, vault).await;
             let mut leaked = self.secret_was_blocked(entry);
@@ -421,6 +436,7 @@ impl BrowserApp {
                 let _ = self.host_call("historyClear", json!({ "tabId": host_id })).await;
                 self.refresh_history(&entry.tab_id).await;
             }
+            run.ended = true;
             self.refresh_info(&entry.tab_id, &host_id).await;
             entered?;
             Ok(if leaked { "takeover" } else { "submitted" })
@@ -500,7 +516,7 @@ impl BrowserApp {
             self.secret_call(host_id, &button.target, BUTTON_READY, json!([form.origin, button.fingerprint]), json!({})).await?;
             same_page()?;
             sent.store(true, Ordering::Relaxed);
-            self.host_call("click", json!({ "tabId": host_id, "target": button.target })).await?;
+            self.host_call("click", json!({ "tabId": host_id, "target": button.target, "checkedTarget": true })).await?;
             return Ok(());
         }
         let last = form.inputs.last().ok_or_else(changed)?;
