@@ -50,9 +50,10 @@ first attempt connects. A move to another kind of network, such as Wi-Fi to mobi
 makes a new one on the same session at once (`networkMoved`); the WebView's `online` event does not
 fire for such a move. In support logs, an ICE restart after a network move did not bring the path
 back within 6 s, and a new connection was up in 1.5–3 s. In other cases, a probe of the path waits up
-to 6 s after the start of an ICE restart (`ICE_RESTART_PROBE_MS`) before it judges the path dead. The desktop host closes a connection
+to 6 s after the start of an ICE restart (`ICE_RESTART_PROBE_MS`) before it judges the path dead. An older desktop host closes a connection
 at its 11th ICE restart, so the peer counts its restart offers and, after 10, makes a new connection
-on the same session instead of an 11th. A new connection to a known host opens its Signal socket while the ticket request runs,
+on the same session instead of an 11th. A current host permits 20 restarts since the last stable minute
+and, because Chromium keeps the sockets of each earlier restart, 30 in all on one connection. A new connection to a known host opens its Signal socket while the ticket request runs,
 and, with ICE servers less than 30 minutes old, gathers candidates before `ready`; its first offer
 holds the candidates gathered so far. A server that was
 Online when the app left keeps its Online look during the first attempt after the return, for up to
@@ -263,6 +264,17 @@ Mobile sign-out keeps the encrypted credential and local session until the accou
 revocation. If the DELETE response fails, mobile validates that same token: a 401 confirms it is no
 longer active and completes sign-out immediately. A successful session check or an inconclusive
 network/service error keeps the credential for retry; a late result cannot clear a newer login.
+A desktop client repairs a lost path on the same connection (`team-webrtc.ts`, and `repair.rs` on Linux). It
+offers an ICE restart about 1.5, 6.5, 14.5, 26.5 and 41.5 s after the loss and ends the connection after 60 s
+(`REPAIR_LIMIT_MS`). It makes a new connection sooner when the host answered 2 offers and the path is still
+dead, because a new connection then works faster. A wake or a network change starts the 60 s again. During a
+repair, `crates/servers` does not judge the silence of the host. Without a repair, a host that gives no sign of
+life for 30 s loses its connection; each frame of a large answer is a sign of life. The interface shows a break
+after 5 s as `connecting` and after 60 s as `offline` (`BREAK_SHOWN_AFTER`, `BREAK_OFFLINE_AFTER`). A path that
+comes back keeps its connection sequence, so the workspace does not load again.
+A message to an agent that the break interrupted is sent again one time with the same `clientMessageId` after
+the next connection, when the host has the `message-client-id-v1` capability. The host stores that ID together
+with the message, so it gives the first receipt and does not add a second message.
 The desktop keeps remote connection errors visible in the workspace during retries. A successful
 connection clears the error. A new connection sequence or a return to online reloads the active
 workspace without remounting its providers, so failed refreshes retain cached data. Server switches
