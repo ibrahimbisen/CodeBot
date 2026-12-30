@@ -555,6 +555,8 @@ pub(super) fn permission_levels(env: &HostEnv, agent: &Value) -> (&'static str, 
     (level, if all { vec!["workspace", "ask", "full"] } else { vec!["workspace", "full"] })
 }
 
+const COMPUTER_USE_IS_OFF: &str = "Computer Use is off for the whole server, so no agent can use it. The user can turn it on in Server settings > Advanced features.";
+
 async fn read_agent(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
     let args = parse(&read_agent_schema(), params, false)?;
     let hooks = Hooks { env };
@@ -584,6 +586,9 @@ async fn read_agent(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
     out.insert("computerUse".into(), json!(computer_use));
     if computer_use {
         out.insert("computerUseReady".into(), json!(computer_use_ready));
+        if !computer_use_ready && host.tools().gate().features.get("computerUse") == Some(&false) {
+            out.insert("computerUseOff".into(), json!(COMPUTER_USE_IS_OFF));
+        }
         let missing = if computer_use_ready { Vec::new() } else { host.tools().missing_permissions() };
         if !missing.is_empty() {
             out.insert("computerUseMissingPermissions".into(), json!(missing));
