@@ -99,6 +99,7 @@ import { createVoiceStore } from "./stores/voice-store";
 import { claimVoiceLanguageNotice } from "./voice-language-notice";
 
 const READER_INPUT_WINDOW_MS = 250;
+const SENT_BEFORE_PAGE_MS = 60_000;
 
 const handledSettingsRequests = new WeakSet<AgentSettingsRequest>();
 
@@ -846,9 +847,27 @@ export function createConversationViewScope(props: ConversationProps) {
   });
   const pendingMessages = createMemo(() => {
     const queuedIds = queuedSendIds();
+  const settledSendIds = createMemo((): ReadonlySet<string> => {
+    const sent = currentPendingSends().filter((send) => send.state === "sent");
+    if (sent.length === 0) return new Set();
+    const oldest = props.hasOlder ? props.messages.find((message) => message.createdAt)?.createdAt : undefined;
+    const pageStart = oldest ? Date.parse(oldest) - SENT_BEFORE_PAGE_MS : Number.NEGATIVE_INFINITY;
+    const ownTexts = new Set(
+      channel && sent.some((send) => sentMessageId(send) === null)
+        ? props.messages.filter((message) => channel.ownMessage(message)).map((message) => message.body.trim())
+        : [],
+    );
+    const settled = sent.filter((send) => {
+      const messageId = sentMessageId(send);
+      const drawn = messageId === null ? ownTexts.has(send.text.trim()) : drawnHostIds().has(messageId);
+      return drawn || Date.parse(send.createdAt) < pageStart;
+    });
+    return new Set(settled.map((send) => send.clientMessageId));
+  });
     return currentPendingSends()
       .filter((send) => {
         const messageId = sentMessageId(send);
+      .filter((send) => !settledSendIds().has(send.clientMessageId))
         return !(messageId && drawnHostIds().has(messageId));
       })
       .filter((send) => !send.queued || send.state === "failed" || (send.late && !queuedIds.has(send.clientMessageId)))
@@ -872,11 +891,10 @@ export function createConversationViewScope(props: ConversationProps) {
   createEffect(
     () => ({
       target: currentTarget(),
-      sent: currentPendingSends().some((send) => send.state === "sent"),
-      drawnIds: drawnHostIds(),
+      settled: settledSendIds(),
     }),
-    ({ target, sent, drawnIds }) => {
-      if (target && sent) pendingSends.settle(target, drawnIds);
+    ({ target, settled }) => {
+      if (target && settled.size > 0) pendingSends.settle(target, settled);
     },
   );
   let clearScreen: ClearScreen | undefined;

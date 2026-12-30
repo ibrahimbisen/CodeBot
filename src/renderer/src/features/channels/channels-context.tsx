@@ -55,10 +55,10 @@ export function ChannelsProvider(props: ParentProps) {
     return auth.status === "signed_in" ? auth.user.id : auth.status;
   };
   const port = (): ChannelsPort => {
-    const base = channelsPort();
+    const base = channelsPort(selectionServerId);
     return {
       ...base,
-      groupChat: desktopGroupChat(window.codebot, activeServerId),
+      groupChat: desktopGroupChat(window.codebot, () => selectionServerId),
       agent: {
         ...base.agent,
         channelCommand: (command) => {

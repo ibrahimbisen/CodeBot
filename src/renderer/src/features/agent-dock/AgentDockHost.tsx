@@ -786,7 +786,11 @@ function createServerDock(serverId: string, options: { readWhenHidden: boolean }
         return started ? { messageId: crypto.randomUUID() } : { error: t("conversation.threads.error.start") };
       }
       const thread = openThread(agentId);
-      if (!thread) return sendMessage(text, attachmentDraftIds, null, { agentId, serverId });
+      if (!thread) {
+        const sent = await sendMessage(text, attachmentDraftIds, null, { agentId, serverId });
+        if ("error" in sent) return sent;
+        return sent.messageId === null ? { done: true } : { messageId: sent.messageId };
+      }
       const message = threadSendIds([agentId, thread.id, text]);
       void agentTasks.loadLatest(agentId, thread.id);
       try {
@@ -904,11 +908,11 @@ function createServerDock(serverId: string, options: { readWhenHidden: boolean }
           attachmentDraftIds,
         });
         if (!disposed && openChannelId() === channelId && channels.state.page?.channel.id !== channelId)
+        failedSend = null;
+        if (!after) return { done: true };
           setReadPage(after);
         const messageId = sentChannelMessageId(after, sequenceBefore, text, isOwnSender);
-        if (!messageId) return { error: t("channel.error.action") };
-        failedSend = null;
-        return { messageId };
+        return messageId ? { messageId } : { done: true };
       } catch (error) {
         return { error: errorMessage(error, t("channel.error.action")) };
       }
