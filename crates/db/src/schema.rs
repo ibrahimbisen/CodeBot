@@ -10,6 +10,16 @@ pub const BASELINE_SCHEMA_VERSION: i64 = 8;
 pub const PROJECT_SCHEMA_VERSION_TABLE: &str = "cb_schema_migrations";
 /// English text of `error.backend.databaseIntegrity`.
 pub const INTEGRITY_MESSAGE: &str = "CodeBot database failed its integrity check.";
+pub const NO_ROOM_FOR_COPY_MESSAGE: &str = "Before this update changes your data, CodeBot makes a safety copy of it. The copy needs {needed} of free disk space, and your disk has less. Free some disk space, then try again.";
+
+fn disk_size_text(bytes: u64) -> String {
+    let megabytes = bytes.div_ceil(1_000_000);
+    if megabytes < 1_000 {
+        return format!("{megabytes} MB");
+    }
+    let tenths = megabytes.div_ceil(100);
+    format!("{}.{} GB", tenths / 10, tenths % 10)
+}
 
 #[derive(Debug)]
 pub enum DbError {
@@ -21,6 +31,7 @@ pub enum DbError {
     /// A migration failed: message `CodeBot database migration to version N failed.` plus the cause.
     MigrationFailed { version: i64, project: bool, cause: Box<DbError> },
     Io(std::io::Error),
+    NoRoomForCopy { needed: u64 },
     /// A memory selection error: `code` is budget, conflict, user-controlled, query or missing.
     Memory { code: &'static str, message: String },
 }
@@ -45,6 +56,9 @@ impl fmt::Display for DbError {
                 write!(f, "CodeBot project table migration to version {version} failed.")
             }
             DbError::Io(error) => write!(f, "{error}"),
+            DbError::NoRoomForCopy { needed } => {
+                f.write_str(&NO_ROOM_FOR_COPY_MESSAGE.replace("{needed}", &disk_size_text(*needed)))
+            }
             DbError::Memory { message, .. } => f.write_str(message),
         }
     }
@@ -192,7 +206,11 @@ pub fn needs_migration(db: &Connection) -> Result<bool> {
         return Ok(true);
     }
     let current = latest_applied_version(&read_applied_versions(db)?);
-    Ok(migrations::registry().iter().any(|m| m.version > current))
+    if migrations::registry().iter().any(|m| m.version > current) {
+        return Ok(true);
+    }
+    let project = read_versions(db, PROJECT_SCHEMA_VERSION_TABLE)?.last().copied().unwrap_or(0);
+    Ok(PROJECT_MIGRATIONS.iter().any(|m| m.version > project))
 }
 
 fn validate_registry(registry: &[&Migration]) -> Result<()> {
@@ -223,26 +241,42 @@ fn validate_applied_versions(versions: &[i64], latest: i64) -> Result<()> {
     Ok(())
 }
 
-/// `withTransaction`: BEGIN IMMEDIATE, or a savepoint inside an open transaction.
-pub fn with_transaction<T>(db: &Connection, work: impl FnOnce() -> Result<T>) -> Result<T> {
-    let nested = !db.is_autocommit();
-    db.execute_batch(if nested { "SAVEPOINT codebot_savepoint" } else { "BEGIN IMMEDIATE" })?;
-    match work() {
-        Ok(value) => {
-            db.execute_batch(if nested { "RELEASE codebot_savepoint" } else { "COMMIT" })?;
-            Ok(value)
-        }
-        Err(error) => {
-            if !db.is_autocommit() {
-                let _ = db.execute_batch(if nested {
-                    "ROLLBACK TO codebot_savepoint; RELEASE codebot_savepoint"
-                } else {
-                    "ROLLBACK"
-                });
-            }
-            Err(error)
+pub struct OpenTransaction<'a> {
+    db: &'a Connection,
+    nested: bool,
+}
+
+impl<'a> OpenTransaction<'a> {
+    pub fn begin(db: &'a Connection) -> rusqlite::Result<Self> {
+        let nested = !db.is_autocommit();
+        db.execute_batch(if nested { "SAVEPOINT codebot_savepoint" } else { "BEGIN IMMEDIATE" })?;
+        Ok(Self { db, nested })
+    }
+
+    pub fn commit(self) -> rusqlite::Result<()> {
+        self.db.execute_batch(if self.nested { "RELEASE codebot_savepoint" } else { "COMMIT" })?;
+        std::mem::forget(self);
+        Ok(())
+    }
+}
+
+impl Drop for OpenTransaction<'_> {
+    fn drop(&mut self) {
+        if !self.db.is_autocommit() {
+            let _ = self.db.execute_batch(if self.nested {
+                "ROLLBACK TO codebot_savepoint; RELEASE codebot_savepoint"
+            } else {
+                "ROLLBACK"
+            });
         }
     }
+}
+
+pub fn with_transaction<T>(db: &Connection, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    let open = OpenTransaction::begin(db)?;
+    let value = work()?;
+    open.commit()?;
+    Ok(value)
 }
 
 fn foreign_key_violations(db: &Connection) -> Result<BTreeMap<String, i64>> {
@@ -297,7 +331,7 @@ fn run_migration(
     result
 }
 
-fn quick_check(db: &Connection) -> Result<()> {
+pub(crate) fn quick_check(db: &Connection) -> Result<()> {
     let mut statement = db.prepare("PRAGMA quick_check(20)")?;
     let problems: Vec<String> =
         statement.query_map([], |row| row.get::<_, String>(0))?.collect::<std::result::Result<_, _>>()?;

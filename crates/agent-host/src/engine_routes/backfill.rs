@@ -1,6 +1,6 @@
 //! `BootRecovery.backfillProviderHistory()` and `BootRecovery.compactThreadEvents()` of
 //! `src/backend/agent/boot-recovery.ts`, which `AgentService.onProvidersReady` forks after the boot reconcile.
-//! [`start_event_compaction`] starts the second one. Nothing starts [`backfill_provider_history`]: it reads the whole
+//! [`start_event_compaction`] starts the second one, after it compacted the history that was imported before. Nothing starts [`backfill_provider_history`]: it reads the whole
 //! history of every session from its provider again.
 //!
 //! They run on the agent thread outside the boot engine. TypeScript forks them and the drains go on while they wait
@@ -29,8 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-/// `COMPACTION_PAUSE` of `provider-history-import.ts`.
-const COMPACTION_PAUSE: Duration = Duration::from_millis(5);
+const COMPACTION_PAUSE: Duration = Duration::from_millis(20);
 /// The pause between two batches of thread events, and the wait before the first one. TypeScript paused 5 ms and
 /// started at once; a database that was not compacted for months has many batches, and chats go on between them.
 const EVENT_COMPACTION_PAUSE: Duration = Duration::from_millis(50);
@@ -512,35 +511,38 @@ fn chrono_now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |elapsed| elapsed.as_millis() as f64)
 }
 
-/// The end of `backfillProviderHistory()`: `compactImportedProviderHistory(database)` once per run of the app (again
-/// after a failure).
 async fn compact_imported_provider_history(host: &Arc<AgentHost>) {
     let state = host.engine_routes().history();
     if state.history_compacted.swap(true, Ordering::SeqCst) {
         return;
     }
-    let (mut rows, mut bytes, mut batches, mut after) = (0_i64, 0_i64, 0_i64, 0_i64);
+    let (mut rows, mut bytes, mut after) = (0_i64, 0_i64, 0_i64);
     loop {
-        let batch = database(host, |db| provider_history::compact_imported_items(db, &json!({ "afterRowId": after })));
-        let batch = match batch {
-            Ok(batch) => batch,
+        match database(host, |db| provider_history::compact_next_imported_rows(db, after)) {
+            Ok(Some(batch)) => {
+                rows += batch.rows;
+                bytes += batch.bytes;
+                after = batch.through;
+            }
+            Ok(None) => {
+                if rows > 0 {
+                    tracing::info!(target: "boot-recovery", rows, bytes, "Compacted imported provider history.");
+                }
+                return;
+            }
             Err(error) => {
                 state.history_compacted.store(false, Ordering::SeqCst);
                 tracing::warn!(target: "boot-recovery", error = %error, "Could not compact imported provider history.");
                 return;
             }
-        };
-        let Some(last) = batch.get("lastRowId").and_then(Value::as_i64) else {
-            if rows > 0 {
-                tracing::info!(target: "boot-recovery", rows, bytes, batches, "Compacted imported provider history.");
-            }
-            return;
-        };
-        rows += number(&batch, "rows");
-        bytes += number(&batch, "bytes");
-        batches += 1;
-        after = last;
+        }
         tokio::time::sleep(COMPACTION_PAUSE).await;
+    }
+}
+
+fn log_database_size(host: &Arc<AgentHost>) {
+    if let Ok(size) = database(host, |db| db.size()) {
+        tracing::info!(target: "thread-event-compaction", bytes = size.bytes, free_bytes = size.free_bytes, "The size of the app database.");
     }
 }
 
@@ -562,7 +564,9 @@ pub fn start_event_compaction(host: &Arc<AgentHost>) {
 async fn compact_thread_events(host: Weak<AgentHost>) {
     loop {
         let Some(strong) = host.upgrade() else { return };
+        compact_imported_provider_history(&strong).await;
         compact_thread_events_once(&strong).await;
+        log_database_size(&strong);
         drop(strong);
         tokio::time::sleep(THREAD_EVENT_COMPACTION_INTERVAL).await;
     }

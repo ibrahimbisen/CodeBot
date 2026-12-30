@@ -118,6 +118,18 @@ pub(super) fn tool_schedule(value: Option<&Value>) -> T<Value> {
         };
         minutes < MINIMUM_INTERVAL_MINUTES
     };
+    let too_long = |amount: i64, unit: IntervalUnit| match unit {
+        IntervalUnit::Minutes => amount > 59,
+        IntervalUnit::Hours => amount > 23,
+        IntervalUnit::Days => false,
+    };
+    if let Schedule::Advanced { time: TimeSelection::Every { amount, unit }, .. } = schedule
+        && too_long(amount, unit)
+    {
+        return input(
+            "In an advanced schedule, time.amount can be 59 minutes or 23 hours at most. For a longer step, use the interval kind with amount, unit and anchorAt.",
+        );
+    }
     let instead = match schedule {
         Schedule::Interval { amount, unit, .. } if too_short(amount, unit) => "a daily, weekly, or cron schedule",
         Schedule::Advanced { time: TimeSelection::Every { amount, unit }, .. } if too_short(amount, unit) => "a fixed time",

@@ -869,6 +869,7 @@ fn compact_batch(conn: &Connection, progress: &mut Progress, now: &str, keep_cur
     }
     batch.rewritten = rewrites.len() as i64;
     let mut command_ids: Vec<String> = Vec::new();
+    let mut removed: Vec<i64> = Vec::new();
     for sequence in &superseded {
         let command: Option<String> = conn
             .query_row(
@@ -881,9 +882,15 @@ fn compact_batch(conn: &Connection, progress: &mut Progress, now: &str, keep_cur
             .optional()?;
         let Some(command) = command else { continue };
         command_ids.push(command);
-        conn.execute("DELETE FROM projection_thread_activities WHERE thread_id = ? AND last_event_sequence = ?", params![progress.thread_id, sequence])?;
+        removed.push(*sequence);
         progress.count -= 1;
         progress.sequence_sum -= *sequence as f64;
+    }
+    if !removed.is_empty() {
+        conn.execute(
+            "DELETE FROM projection_thread_activities WHERE thread_id = ? AND last_event_sequence IN (SELECT value FROM json_each(?))",
+            params![progress.thread_id, json!(removed).to_string()],
+        )?;
     }
     delete_receipts_of(conn, &command_ids)?;
     batch.deleted = command_ids.len() as i64;

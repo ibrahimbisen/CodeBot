@@ -428,7 +428,10 @@ impl Conversation {
                 }
             };
             runtime.set_now(now_ms());
-            let result = work(runtime);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(runtime))).unwrap_or_else(|panic| {
+                runtime.roll_back_open_transactions();
+                std::panic::resume_unwind(panic)
+            });
             (result, runtime.take_events())
         };
         for event in events {

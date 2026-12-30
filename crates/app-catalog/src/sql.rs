@@ -120,23 +120,11 @@ pub fn checked<E>(row: &Row, key: &str, values: &[&str]) -> Result<String, Fail<
     }
 }
 
-/// `withTransaction(db, work)`: `BEGIN IMMEDIATE`, or a savepoint inside an open transaction; a failed `work` (or
-/// commit) rolls back and gives its error again.
 pub fn with_transaction<T, E>(db: &Connection, work: impl FnOnce() -> Result<T, Fail<E>>) -> Result<T, Fail<E>> {
-    let nested = !db.is_autocommit();
-    db.execute_batch(if nested { "SAVEPOINT codebot_savepoint" } else { "BEGIN IMMEDIATE" })?;
-    let result = work().and_then(|value| {
-        db.execute_batch(if nested { "RELEASE codebot_savepoint" } else { "COMMIT" })?;
-        Ok(value)
-    });
-    if result.is_err() && !db.is_autocommit() {
-        let _ = db.execute_batch(if nested {
-            "ROLLBACK TO codebot_savepoint; RELEASE codebot_savepoint"
-        } else {
-            "ROLLBACK"
-        });
-    }
-    result
+    let open = codebot_db::schema::OpenTransaction::begin(db)?;
+    let value = work()?;
+    open.commit()?;
+    Ok(value)
 }
 
 /// `JSON.parse(text)` with the key order of a JS object and JS numbers.

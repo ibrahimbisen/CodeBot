@@ -60,7 +60,7 @@ pub struct ServicesConfig {
     /// app's preference files itself (`app_prefs`). `None` for the sidecar of the Electron app.
     pub user_data: Option<PathBuf>,
     /// The app's version (`package.json`), for the name of the backup made before a database upgrade
-    /// (`codebot.db.pre-rust-<version>`). `None`: the version of this crate.
+    /// (`codebot.db.before-update-<version>`). `None`: the version of this crate.
     pub app_version: Option<String>,
     /// Where the app events of the channel groups go outside of a call (`channels::Context::emit`): the Tauri shell's
     /// renderer windows. `None`: they are dropped.
@@ -207,9 +207,14 @@ pub struct Background {
     pub services: codebot_app_services::AppServices,
     /// The stop steps of the channel groups (`channels::Context::on_shutdown`), run first at the shutdown.
     pub teardown: channels::Teardown,
+    pub database: Arc<codebot_db::endpoints::MainDb>,
 }
 
 impl Background {
+    pub fn close_database(&self, limit: std::time::Duration) -> bool {
+        self.database.close(limit)
+    }
+
     /// Stops what runs in the background: the routine timer, the direct-mode messaging connections and the WhatsApp
     /// sessions (side by side), the egress links and their sockets, the workspace (watchers, local servers), and velmd.
     /// Each part has its own time limits.
@@ -219,7 +224,7 @@ impl Background {
     /// and it watches the parent process). The app normally stopped it before, with `velm:stop` (the page pushes its
     /// edits first); then this returns at once.
     pub async fn shutdown(self) {
-        let Self { workspace, routines, messaging, whatsapp, egress, velm, app, services: _, teardown } = self;
+        let Self { workspace, routines, messaging, whatsapp, egress, velm, app, services: _, teardown, database: _ } = self;
         teardown.run().await;
         if let Some(app) = app {
             app.stop();
@@ -271,7 +276,7 @@ impl Services {
         let egress = egress_endpoints::EgressChannels::new();
         egress_endpoints::register_egress(&mut registry, Arc::clone(&egress));
         messaging_endpoints::register_messaging(&mut registry);
-        let history = messaging_endpoints::app_history();
+        let history = messaging_endpoints::app_history(&main_db);
         let (messaging, messaging_events) = messaging_endpoints::app_messaging_host(history.clone());
         messaging_endpoints::register_messaging_host(&mut registry, Arc::clone(&messaging), messaging_events);
         let (whatsapp, whatsapp_events) = codebot_whatsapp::host::app_host(history);
@@ -308,7 +313,7 @@ impl Services {
         // The agent data channels (`agent_groups`) are the channel groups `agentMemories`, `channelMemories` and
         // `sharedTables` (`channels::agent_memories::agent_data` opens `codebot.db` at the start, as before).
         let teardown = channels::Teardown::default();
-        let background = Background { workspace, routines, messaging, whatsapp, egress, velm, app, services, teardown };
+        let background = Background { workspace, routines, messaging, whatsapp, egress, velm, app, services, teardown, database: Arc::clone(&main_db) };
         save_turn_checkpoints(&background);
         // The renderer's app channels of the groups (`channels`, one module per contract group), for an app without a
         // TypeScript main process.

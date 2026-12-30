@@ -1,5 +1,6 @@
 use crate::dav::{Failure, Head, List, LiveFile};
 use crate::live::file::Storage;
+use crate::live::unsaved::Rest;
 use async_trait::async_trait;
 use std::sync::Arc;
 
@@ -54,6 +55,8 @@ pub trait DocPage: Send + Sync {
 pub trait Session: Send + Sync {
     async fn start(&self);
     async fn flush(&self);
+    async fn rest(&self) -> Rest;
+    fn restored(&self) -> bool;
     async fn dispose(&self);
 }
 
