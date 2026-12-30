@@ -57,13 +57,14 @@ impl OrderedSet {
 
 struct Handle {
     id: u64,
-    _watcher: RecommendedWatcher,
+    watcher: RecommendedWatcher,
 }
 
 struct WatchedRoot {
     path: String,
     recursive: Option<Handle>,
-    folders: HashMap<String, Handle>,
+    shared: Option<Handle>,
+    folders: HashSet<String>,
 }
 
 struct Session {
@@ -209,7 +210,7 @@ impl Watchers {
             state.graveyard.push(handle);
         }
         state.watchers = state.watchers.saturating_sub(root.folders.len());
-        state.graveyard.extend(root.folders.drain().map(|(_, handle)| handle));
+        state.graveyard.extend(root.shared.take());
     }
 
     fn sync_roots(&self, state: &mut State, key: &str, session: &mut Session, roots: &[String]) {
@@ -221,8 +222,8 @@ impl Watchers {
         }
         for path in roots {
             if !session.roots.contains_key(path) {
-                let recursive = if self.recursive { self.start(state, key, path, path, true) } else { None };
-                session.roots.insert(path.clone(), WatchedRoot { path: path.clone(), recursive, folders: HashMap::new() });
+                let recursive = if self.recursive { self.start_recursive(state, key, path) } else { None };
+                session.roots.insert(path.clone(), WatchedRoot { path: path.clone(), recursive, shared: None, folders: HashSet::new() });
             }
             let mut root = session.roots.remove(path).expect("present");
             self.sync_folders(state, key, &session.expanded, &mut root);
@@ -242,75 +243,86 @@ impl Watchers {
             }
         }
         wanted.truncate(limits::EXPANDED_DIRECTORIES + 2);
-        let stale: Vec<String> = root.folders.keys().filter(|f| !wanted.contains(f)).cloned().collect();
+        if root.shared.is_none() {
+            root.shared = self.start_shared(state, key, &root.path);
+        }
+        let Some(shared) = root.shared.as_mut() else { return };
+        let stale: Vec<String> = root.folders.iter().filter(|f| !wanted.contains(f)).cloned().collect();
         for folder in stale {
-            if let Some(handle) = root.folders.remove(&folder) {
-                state.graveyard.push(handle);
-            }
+            let _ = shared.watcher.unwatch(Path::new(&folder));
+            root.folders.remove(&folder);
             state.watchers = state.watchers.saturating_sub(1);
         }
         for folder in wanted {
-            if root.folders.contains_key(&folder) {
+            if root.folders.contains(&folder) {
                 continue;
             }
-            if let Some(handle) = self.start(state, key, &root.path, &folder, false) {
-                root.folders.insert(folder, handle);
+            if shared.watcher.watch(Path::new(&folder), RecursiveMode::NonRecursive).is_ok() {
+                root.folders.insert(folder);
+                state.watchers += 1;
             }
         }
     }
 
-    fn start(&self, state: &mut State, key: &str, root: &str, folder: &str, recursive: bool) -> Option<Handle> {
+    fn start_recursive(&self, state: &mut State, key: &str, root: &str) -> Option<Handle> {
         state.next_id += 1;
         let id = state.next_id;
         let this = self.clone();
-        let (key, root_path, folder_path) = (key.to_owned(), root.to_owned(), folder.to_owned());
+        let (key, root_path) = (key.to_owned(), root.to_owned());
         let callback = move |result: notify::Result<Event>| match result {
             Ok(event) => this.record_event(&key, &root_path, &event),
-            Err(_) => this.failed(&key, &root_path, &folder_path, id),
+            Err(_) => this.failed(&key, &root_path, id),
         };
         let mut watcher = notify::recommended_watcher(callback).ok()?;
-        let mode = if recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
-        watcher.watch(Path::new(folder), mode).ok()?;
+        watcher.watch(Path::new(root), RecursiveMode::Recursive).ok()?;
         state.watchers += 1;
-        Some(Handle { id, _watcher: watcher })
+        Some(Handle { id, watcher })
     }
 
-    fn drop_off_thread(&self, handle: Handle) {
-        // Dropping a watcher can join its thread: never do it inside a watcher callback.
-        drop(self.runtime.spawn_blocking(move || drop(handle)));
+    fn start_shared(&self, state: &mut State, key: &str, root: &str) -> Option<Handle> {
+        state.next_id += 1;
+        let id = state.next_id;
+        let (sender, mut results) = mpsc::unbounded_channel::<notify::Result<Event>>();
+        let watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
+            let _ = sender.send(result);
+        })
+        .ok()?;
+        let this = self.clone();
+        let (key, root_path) = (key.to_owned(), root.to_owned());
+        self.runtime.spawn(async move {
+            while let Some(result) = results.recv().await {
+                match result {
+                    Ok(event) => this.record_event(&key, &root_path, &event),
+                    Err(_) => this.failed(&key, &root_path, id),
+                }
+            }
+        });
+        Some(Handle { id, watcher })
     }
 
-    fn failed(&self, key: &str, root_path: &str, folder: &str, id: u64) {
+    fn failed(&self, key: &str, root_path: &str, id: u64) {
         let mut state = self.state.lock().unwrap();
         let State { sessions, watchers, graveyard, .. } = &mut *state;
         let Some(session) = sessions.get_mut(key) else { return };
         let Some(root) = session.roots.get_mut(root_path) else { return };
-        if root.recursive.as_ref().is_some_and(|h| h.id == id) {
-            let handle = root.recursive.take().expect("checked");
+        let failed = if root.recursive.as_ref().is_some_and(|h| h.id == id) {
             *watchers = watchers.saturating_sub(1);
-            self.drop_off_thread(handle);
-            if !is_directory(root_path) {
-                let root = session.roots.remove(root_path).expect("present");
-                *watchers = watchers.saturating_sub(root.folders.len());
-                graveyard.extend(root.folders.into_values());
-                session.roots_changed = true;
-            }
-            session.overflow = true;
-        } else if root.folders.get(folder).is_some_and(|h| h.id == id) {
-            let handle = root.folders.remove(folder).expect("checked");
-            *watchers = watchers.saturating_sub(1);
-            self.drop_off_thread(handle);
-            if folder == root_path && !is_directory(root_path) {
-                let root = session.roots.remove(root_path).expect("present");
-                *watchers = watchers.saturating_sub(root.folders.len());
-                graveyard.extend(root.folders.into_values());
-                session.roots_changed = true;
-            } else {
-                session.directories.add(if folder == root_path { folder.to_owned() } else { parent_of(folder) });
-            }
+            root.recursive.take()
+        } else if root.shared.as_ref().is_some_and(|h| h.id == id) {
+            *watchers = watchers.saturating_sub(root.folders.len());
+            root.folders.clear();
+            root.shared.take()
         } else {
             return;
+        };
+        graveyard.extend(failed);
+        if !is_directory(root_path) {
+            let root = session.roots.remove(root_path).expect("present");
+            *watchers = watchers.saturating_sub(root.folders.len());
+            graveyard.extend(root.shared);
+            session.roots_changed = true;
         }
+        session.overflow = true;
         self.schedule(key, session);
         let graveyard = std::mem::take(&mut state.graveyard);
         drop(state);
@@ -390,7 +402,7 @@ impl Watchers {
                 if let Some(root) = session.roots.remove(&path) {
                     *watchers = watchers.saturating_sub(usize::from(root.recursive.is_some()) + root.folders.len());
                     graveyard.extend(root.recursive);
-                    graveyard.extend(root.folders.into_values());
+                    graveyard.extend(root.shared);
                 }
                 session.roots_changed = true;
             }

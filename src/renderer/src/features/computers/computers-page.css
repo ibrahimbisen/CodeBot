@@ -216,6 +216,7 @@
 
 .computers-page-stats[data-loading] {
   animation: computers-page-stats-loading 1.4s ease-in-out infinite;
+  animation-play-state: var(--codebot-progress-play-state);
 }
 
 @keyframes computers-page-stats-loading {
