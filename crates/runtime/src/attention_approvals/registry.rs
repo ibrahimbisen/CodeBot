@@ -7,15 +7,17 @@
 //! are due times, and [`AttentionRegistry::advance_to`] fires them in due order, then creation order (a fake
 //! `setTimeout`). `Date.now()` is the registry clock.
 //!
-//! Async in the TS, synchronous here: the Vault and API-key saves, the browser host calls and the password manager
-//! reads are port calls that return at once (a real port may block; the caller runs the registry off the async
-//! threads). So the TS guards against a second answer while a save runs (`saving`) never trigger here; they stay in the
+//! Async in the TS, synchronous here: the Vault and API-key saves are port calls that return at once (a real port may
+//! block; the caller runs the registry off the async threads). The secure input of the browser and the password manager
+//! reads of a takeover are too, unless [`AttentionPorts::defers_secret_work`] is true: then the caller runs them outside
+//! the step and gives the result to [`AttentionRegistry::finish_secret_work`]. So the TS guards against a second answer while a save runs (`saving`) never trigger here; they stay in the
 //! code for the state they leave. A browser takeover waits for the user: [`TakeoverAnswer::Waiting`] names the call,
 //! and its result comes from [`AttentionRegistry::take_takeover_results`]. The TS `ensuring` step of a takeover call runs
 //! after the operation that ended the call ([`AttentionRegistry`] drains them before it returns).
 //!
 //! Not ported: the log lines (`logger.warn`/`info`), and `cardVault().secret`/`.approved` (plain Vault calls the
 //! caller makes itself).
+use super::takeovers::{AfterSecret, SecretWork};
 use super::{
     ApprovalFailure, ApprovalPorts, ApprovalRegistry, AttentionFailure, AwaitOptions, Decision,
     Responder, ToolAnswer,
@@ -209,6 +211,9 @@ pub trait AttentionPorts: ApprovalPorts {
         vault: bool,
         code: Option<&str>,
     ) -> Result<String, String>;
+    fn defers_secret_work(&mut self) -> bool {
+        false
+    }
     /// `parseBrowserToolCall(tool, args)`: `{ tool, args }`; an error is the message of the throw.
     fn parse_browser_tool_call(&mut self, tool: &str, args: &Value) -> Result<Value, String>;
     /// `repairBrowserToolInput(tool, args).value`.
@@ -385,6 +390,8 @@ pub struct AttentionRegistry {
     pub(super) calls: Vec<TakeoverCall>,
     pub(super) results: Vec<(u64, Value)>,
     pub(super) finalizers: Vec<u64>,
+    pub(super) secret_work: Vec<(u64, SecretWork)>,
+    pub(super) secret_waits: Vec<(u64, AfterSecret)>,
     pub(super) next_id: u64,
     pub(super) now_ms: f64,
 }
@@ -519,6 +526,8 @@ impl AttentionRegistry {
             calls: Vec::new(),
             results: Vec::new(),
             finalizers: Vec::new(),
+            secret_work: Vec::new(),
+            secret_waits: Vec::new(),
             next_id: 0,
             now_ms: 0.0,
         }

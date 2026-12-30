@@ -7,8 +7,8 @@
 use super::ApprovalFailure;
 use super::AttentionFailure;
 use super::registry::{
-    AttentionPorts, AttentionRegistry, HeldTakeoverResult, PendingTakeover, Resolver,
-    TakeoverAnswer, TakeoverCall, TimerKind, str_of,
+    AttentionPorts, AttentionRegistry, HeldTakeoverResult, PendingTakeover, PortError,
+    PreparedSecret, Resolver, TakeoverAnswer, TakeoverCall, TimerKind, str_of,
 };
 use super::vault::website_url;
 use crate::attention_prompts::{
@@ -61,8 +61,67 @@ pub struct SecretResponse {
     pub save_to_vault: bool,
 }
 
+pub trait SecretPorts {
+    fn prepare_secret(&mut self, params: &Value) -> Result<PreparedSecret, Option<String>>;
+    fn secret_submit(
+        &mut self,
+        handle: &str,
+        secret: &str,
+        vault: bool,
+        code: Option<&str>,
+    ) -> Result<String, String>;
+    fn logins_for(
+        &mut self,
+        origin: &str,
+        agent_id: Option<&str>,
+    ) -> Result<Option<Vec<Value>>, PortError>;
+    fn secret_for(
+        &mut self,
+        login_id: &str,
+        origin: &str,
+        kind: &str,
+        agent_id: Option<&str>,
+    ) -> Result<Option<String>, PortError>;
+}
+
+struct StepPorts<'a>(&'a mut dyn AttentionPorts);
+
+impl SecretPorts for StepPorts<'_> {
+    fn prepare_secret(&mut self, params: &Value) -> Result<PreparedSecret, Option<String>> {
+        self.0.prepare_secret(params)
+    }
+
+    fn secret_submit(
+        &mut self,
+        handle: &str,
+        secret: &str,
+        vault: bool,
+        code: Option<&str>,
+    ) -> Result<String, String> {
+        self.0.secret_submit(handle, secret, vault, code)
+    }
+
+    fn logins_for(
+        &mut self,
+        origin: &str,
+        agent_id: Option<&str>,
+    ) -> Result<Option<Vec<Value>>, PortError> {
+        self.0.logins_for(origin, agent_id)
+    }
+
+    fn secret_for(
+        &mut self,
+        login_id: &str,
+        origin: &str,
+        kind: &str,
+        agent_id: Option<&str>,
+    ) -> Result<Option<String>, PortError> {
+        self.0.secret_for(login_id, origin, kind, agent_id)
+    }
+}
+
 /// What `#fillFromVault` found in the password manager.
-struct Found {
+pub struct Found {
     chosen: Option<String>,
     several: bool,
     other_account: bool,
@@ -71,6 +130,160 @@ struct Found {
     unknown: bool,
     list_unread: bool,
     other_logins: bool,
+}
+
+#[derive(Clone)]
+pub struct FillPlan {
+    origin: String,
+    agent_id: String,
+    kind: &'static str,
+    with_code: bool,
+    parsed: bool,
+    login_id: Option<String>,
+    username: Option<String>,
+}
+
+impl FillPlan {
+    fn fits(&self, login: &Value) -> bool {
+        self.kind == "password" || login.get("hasOneTimePassword") == Some(&json!(true))
+    }
+
+    fn find(&self, ports: &mut dyn SecretPorts) -> Option<Found> {
+        if !self.parsed {
+            return None;
+        }
+        let agent = Some(self.agent_id.as_str());
+        let named_login = self.login_id.as_deref().is_some_and(|l| !l.is_empty());
+        let candidates: Vec<Value> = if named_login {
+            Vec::new()
+        } else {
+            ports
+                .logins_for(&self.origin, agent)
+                .ok()?
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|l| self.fits(l))
+                .collect()
+        };
+        let account =
+            |name: Option<&str>| name.map(|n| js_trim(n).to_lowercase()).unwrap_or_default();
+        let wanted = account(self.username.as_deref());
+        let only = (candidates.len() == 1).then(|| &candidates[0]);
+        let saved = account(only.and_then(|o| get_string(o, "username")));
+        if only.is_some() && !wanted.is_empty() && !saved.is_empty() && saved != wanted {
+            return Some(Found::not_chosen(false, true));
+        }
+        let chosen = self
+            .login_id
+            .clone()
+            .or_else(|| only.and_then(|o| o.get("id")).map(super::registry::id_text))
+            .filter(|c| !c.is_empty());
+        let Some(chosen) = chosen else {
+            return Some(Found::not_chosen(candidates.len() > 1, false));
+        };
+        let secret = ports
+            .secret_for(&chosen, &self.origin, self.kind, agent)
+            .ok()?;
+        let has_secret = secret.as_deref().is_some_and(|s| !s.is_empty());
+        let listed = if has_secret || !named_login {
+            None
+        } else {
+            Some(ports.logins_for(&self.origin, agent))
+        };
+        let sites_logins: Option<Vec<Value>> = match &listed {
+            Some(Ok(list)) => Some(list.clone().unwrap_or_default()),
+            _ => None,
+        };
+        let unknown = sites_logins.as_ref().is_some_and(|list| {
+            !list
+                .iter()
+                .any(|c| c.get("id").map(super::registry::id_text) == self.login_id)
+        });
+        let code = if self.with_code && has_secret {
+            ports
+                .secret_for(&chosen, &self.origin, "totp", agent)
+                .ok()?
+        } else {
+            None
+        };
+        Some(Found {
+            chosen: Some(chosen),
+            several: false,
+            other_account: false,
+            secret,
+            code,
+            unknown,
+            list_unread: matches!(listed, Some(Err(_))),
+            other_logins: sites_logins.is_some_and(|list| list.iter().any(|l| self.fits(l))),
+        })
+    }
+}
+
+pub enum SecretWork {
+    Prepare {
+        params: Value,
+    },
+    Find(FillPlan),
+    Submit {
+        handle: String,
+        secret: String,
+        vault: bool,
+        code: Option<String>,
+    },
+}
+
+pub enum SecretDone {
+    Prepared(Result<PreparedSecret, Option<String>>),
+    Found(Option<Found>),
+    Submitted(Result<String, String>),
+}
+
+impl SecretWork {
+    pub fn run(self, ports: &mut dyn SecretPorts) -> SecretDone {
+        match self {
+            Self::Prepare { params } => SecretDone::Prepared(ports.prepare_secret(&params)),
+            Self::Find(plan) => SecretDone::Found(plan.find(ports)),
+            Self::Submit {
+                handle,
+                secret,
+                vault,
+                code,
+            } => {
+                SecretDone::Submitted(ports.secret_submit(&handle, &secret, vault, code.as_deref()))
+            }
+        }
+    }
+}
+
+pub(super) enum AfterSecret {
+    Prepared {
+        request_id: Value,
+        oid: u64,
+        show: Show,
+    },
+    Found {
+        request_id: Value,
+        oid: u64,
+        show: Show,
+        plan: FillPlan,
+    },
+    Submitted {
+        oid: u64,
+        input: SecretResponse,
+        secret: PreparedSecret,
+        vault_login: Option<String>,
+        fill: bool,
+    },
+}
+
+impl AfterSecret {
+    fn unanswered(&self) -> SecretDone {
+        match self {
+            Self::Prepared { .. } => SecretDone::Prepared(Err(None)),
+            Self::Found { .. } => SecretDone::Found(None),
+            Self::Submitted { .. } => SecretDone::Submitted(Err(String::new())),
+        }
+    }
 }
 
 impl AttentionRegistry {
@@ -446,112 +659,166 @@ impl AttentionRegistry {
         oid: u64,
         show: Show,
     ) {
-        let prepared: Result<(), Option<String>> = if show.tool == "submit_secret" {
-            if !self.options.can_prepare_secret {
-                Err(Some(source_text("error.backend.secureAuthUnavailable")))
-            } else {
-                match ports.prepare_secret(&show.scoped) {
-                    Err(error) => Err(error),
-                    Ok(secret) => {
-                        if !self.is_current(request_id, oid) {
-                            ports.secret_cancel(&secret.handle);
-                        } else {
-                            let http = website_url(str_of(&secret.request, "origin"))
-                                .is_some_and(|url| url.scheme() == "http");
-                            let request = secret.request.clone();
-                            if let Some(pending) = self.takeover_mut(oid) {
-                                pending.secret = Some(secret);
-                                if !http {
-                                    pending.request["secret"] = request;
-                                }
-                            }
-                        }
-                        Ok(())
-                    }
-                }
-            }
-        } else {
+        if show.tool != "submit_secret" {
             let tab = self
                 .takeover_by_oid(oid)
                 .map(|t| str_of(&t.request, "tabId").to_string())
                 .unwrap_or_default();
-            ports.begin_takeover(&tab)
+            let begun = ports.begin_takeover(&tab);
+            self.takeover_prepared(ports, request_id, oid, show, begun);
+        } else if !self.options.can_prepare_secret {
+            let unavailable = Some(source_text("error.backend.secureAuthUnavailable"));
+            self.takeover_prepared(ports, request_id, oid, show, Err(unavailable));
+        } else {
+            let work = SecretWork::Prepare {
+                params: show.scoped.clone(),
+            };
+            let after = AfterSecret::Prepared {
+                request_id: request_id.clone(),
+                oid,
+                show,
+            };
+            let _ = self.start_secret_work(ports, work, after);
+        }
+    }
+
+    fn start_secret_work(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        work: SecretWork,
+        after: AfterSecret,
+    ) -> Result<Option<u64>, AttentionFailure> {
+        if ports.defers_secret_work() {
+            let id = self.next();
+            self.secret_work.push((id, work));
+            self.secret_waits.push((id, after));
+            return Ok(Some(id));
+        }
+        let done = work.run(&mut StepPorts(ports));
+        self.continue_secret_work(ports, after, done).map(|()| None)
+    }
+
+    pub fn take_secret_work(&mut self) -> Vec<(u64, SecretWork)> {
+        std::mem::take(&mut self.secret_work)
+    }
+
+    pub fn finish_secret_work(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        id: u64,
+        done: Option<SecretDone>,
+    ) -> Result<(), AttentionFailure> {
+        let Some(index) = self.secret_waits.iter().position(|(wait, _)| *wait == id) else {
+            return Ok(());
         };
+        let (_, after) = self.secret_waits.remove(index);
+        let done = done.unwrap_or_else(|| after.unanswered());
+        let result = self.continue_secret_work(ports, after, done);
+        self.run_finalizers(ports);
+        result
+    }
+
+    fn continue_secret_work(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        after: AfterSecret,
+        done: SecretDone,
+    ) -> Result<(), AttentionFailure> {
+        match (after, done) {
+            (
+                AfterSecret::Prepared {
+                    request_id,
+                    oid,
+                    show,
+                },
+                SecretDone::Prepared(prepared),
+            ) => {
+                let prepared =
+                    prepared.map(|secret| self.keep_prepared(ports, &request_id, oid, secret));
+                self.takeover_prepared(ports, &request_id, oid, show, prepared);
+                Ok(())
+            }
+            (
+                AfterSecret::Found {
+                    request_id,
+                    oid,
+                    show,
+                    plan,
+                },
+                SecretDone::Found(found),
+            ) => {
+                self.fill_found(ports, &request_id, oid, show, &plan, found);
+                Ok(())
+            }
+            (
+                AfterSecret::Submitted {
+                    oid,
+                    input,
+                    secret,
+                    vault_login,
+                    fill,
+                },
+                SecretDone::Submitted(outcome),
+            ) => {
+                let answered =
+                    self.secret_submitted(ports, oid, &input, &secret, vault_login, outcome);
+                if !fill {
+                    return answered;
+                }
+                self.fill_ended(ports, &input.request_id, oid, answered.is_ok());
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn keep_prepared(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        request_id: &Value,
+        oid: u64,
+        secret: PreparedSecret,
+    ) {
+        if !self.is_current(request_id, oid) {
+            ports.secret_cancel(&secret.handle);
+            return;
+        }
+        let http = website_url(str_of(&secret.request, "origin"))
+            .is_some_and(|url| url.scheme() == "http");
+        let request = secret.request.clone();
+        if let Some(pending) = self.takeover_mut(oid) {
+            pending.secret = Some(secret);
+            if !http {
+                pending.request["secret"] = request;
+            }
+        }
+    }
+
+    fn takeover_prepared(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        request_id: &Value,
+        oid: u64,
+        show: Show,
+        prepared: Result<(), Option<String>>,
+    ) {
         match prepared {
             Ok(()) => {
                 if !self.is_current(request_id, oid) {
                     return;
                 }
-                if self.fill_from_vault(ports, request_id, oid) || !self.is_current(request_id, oid)
-                {
+                let Some(plan) = self.plan_fill(ports, oid) else {
+                    self.show_card(ports, request_id, oid, &show);
                     return;
-                }
-                let refuse = |registry: &mut Self, ports: &mut dyn AttentionPorts, text: String| {
-                    registry.resolve_pending(oid, browser_takeover_error(Some(&text)));
-                    registry.resolve_browser_takeover(ports, request_id, oid, "cancel", None);
                 };
-                let skipped = self
-                    .takeover_by_oid(oid)
-                    .and_then(|t| t.vault_skipped.clone());
-                let skipped_or_none = skipped
-                    .clone()
-                    .unwrap_or_else(|| NO_PASSWORD_MANAGER.to_string());
-                if ports.messaging_request_turn(&show.agent_id, &show.turn_id) {
-                    refuse(
-                        self,
-                        ports,
-                        super::registry::MESSAGING_REQUEST_CARD_REFUSED.to_string(),
-                    );
-                    return;
-                }
-                if get_string(&show.args, "loginId").is_some_and(|l| !l.is_empty())
-                    && ports.runs_turn(&show.turn_id)
-                {
-                    refuse(
-                        self,
-                        ports,
-                        format!("{skipped_or_none} {ROUTINE_SAVED_LOGIN_NOT_FILLED}"),
-                    );
-                    return;
-                }
-                let pending = self.takeover_by_oid(oid).expect("takeover");
-                let with_code = pending.secret.as_ref().is_some_and(|s| s.with_code);
-                let http = pending.secret.as_ref().is_some_and(|s| {
-                    website_url(str_of(&s.request, "origin"))
-                        .is_some_and(|url| url.scheme() == "http")
-                });
-                let agent_script = str_of(&pending.request, "vaultSkip") == "agent-script";
-                if with_code {
-                    refuse(
-                        self,
-                        ports,
-                        format!(
-                            "{skipped_or_none} Correct the call, or use request_takeover so that the user signs in."
-                        ),
-                    );
-                } else if http {
-                    refuse(
-                        self,
-                        ports,
-                        format!(
-                            "{skipped_or_none} On an HTTP page, CodeBot fills only a saved login. Use request_takeover so that the user signs in."
-                        ),
-                    );
-                } else if agent_script {
-                    let skipped = skipped.unwrap_or_else(|| "undefined".to_string());
-                    refuse(
-                        self,
-                        ports,
-                        format!(
-                            "{skipped} When CodeBot still does not fill the saved login, call submit_secret without loginId so that the user types the password, or use request_takeover."
-                        ),
-                    );
-                } else {
-                    ports.mark_needs_attention(&show.turn_id);
-                    let request = self.takeover_by_oid(oid).expect("takeover").request.clone();
-                    ports
-                        .emit(&json!({ "type": "browser-takeover-requested", "request": request }));
-                }
+                let work = SecretWork::Find(plan.clone());
+                let after = AfterSecret::Found {
+                    request_id: request_id.clone(),
+                    oid,
+                    show,
+                    plan,
+                };
+                let _ = self.start_secret_work(ports, work, after);
             }
             Err(message) => {
                 if !self.is_current(request_id, oid) {
@@ -568,6 +835,79 @@ impl AttentionRegistry {
                 self.apply_resolver(oid, pending.resolve, result);
                 ports.emit_runtime_snapshot();
             }
+        }
+    }
+
+    fn show_card(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        request_id: &Value,
+        oid: u64,
+        show: &Show,
+    ) {
+        let refuse = |registry: &mut Self, ports: &mut dyn AttentionPorts, text: String| {
+            registry.resolve_pending(oid, browser_takeover_error(Some(&text)));
+            registry.resolve_browser_takeover(ports, request_id, oid, "cancel", None);
+        };
+        let skipped = self
+            .takeover_by_oid(oid)
+            .and_then(|t| t.vault_skipped.clone());
+        let skipped_or_none = skipped
+            .clone()
+            .unwrap_or_else(|| NO_PASSWORD_MANAGER.to_string());
+        if ports.messaging_request_turn(&show.agent_id, &show.turn_id) {
+            refuse(
+                self,
+                ports,
+                super::registry::MESSAGING_REQUEST_CARD_REFUSED.to_string(),
+            );
+            return;
+        }
+        if get_string(&show.args, "loginId").is_some_and(|l| !l.is_empty())
+            && ports.runs_turn(&show.turn_id)
+        {
+            refuse(
+                self,
+                ports,
+                format!("{skipped_or_none} {ROUTINE_SAVED_LOGIN_NOT_FILLED}"),
+            );
+            return;
+        }
+        let pending = self.takeover_by_oid(oid).expect("takeover");
+        let with_code = pending.secret.as_ref().is_some_and(|s| s.with_code);
+        let http = pending.secret.as_ref().is_some_and(|s| {
+            website_url(str_of(&s.request, "origin")).is_some_and(|url| url.scheme() == "http")
+        });
+        let agent_script = str_of(&pending.request, "vaultSkip") == "agent-script";
+        if with_code {
+            refuse(
+                self,
+                ports,
+                format!(
+                    "{skipped_or_none} Correct the call, or use request_takeover so that the user signs in."
+                ),
+            );
+        } else if http {
+            refuse(
+                self,
+                ports,
+                format!(
+                    "{skipped_or_none} On an HTTP page, CodeBot fills only a saved login. Use request_takeover so that the user signs in."
+                ),
+            );
+        } else if agent_script {
+            let skipped = skipped.unwrap_or_else(|| "undefined".to_string());
+            refuse(
+                self,
+                ports,
+                format!(
+                    "{skipped} When CodeBot still does not fill the saved login, call submit_secret without loginId so that the user types the password, or use request_takeover."
+                ),
+            );
+        } else {
+            ports.mark_needs_attention(&show.turn_id);
+            let request = self.takeover_by_oid(oid).expect("takeover").request.clone();
+            ports.emit(&json!({ "type": "browser-takeover-requested", "request": request }));
         }
     }
 
@@ -698,17 +1038,28 @@ impl AttentionRegistry {
         input: &SecretResponse,
         vault_code: Option<&str>,
     ) -> Result<(), AttentionFailure> {
-        let result = self.respond_to_browser_secret_inner(ports, input, vault_code);
-        self.run_finalizers(ports);
-        result
+        self.start_browser_secret_answer(ports, input, vault_code)
+            .map(drop)
     }
 
-    fn respond_to_browser_secret_inner(
+    pub fn start_browser_secret_answer(
         &mut self,
         ports: &mut dyn AttentionPorts,
         input: &SecretResponse,
         vault_code: Option<&str>,
-    ) -> Result<(), AttentionFailure> {
+    ) -> Result<Option<u64>, AttentionFailure> {
+        let result = self.begin_secret_answer(ports, input, vault_code, false);
+        self.run_finalizers(ports);
+        result
+    }
+
+    fn begin_secret_answer(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        input: &SecretResponse,
+        vault_code: Option<&str>,
+        fill: bool,
+    ) -> Result<Option<u64>, AttentionFailure> {
         let request_id = &input.request_id;
         let found = self.takeover_index(request_id).and_then(|i| {
             let pending = &self.takeovers[i].1;
@@ -731,84 +1082,118 @@ impl AttentionRegistry {
                 pending.person_cancelled = true;
             }
             self.resolve_browser_takeover(ports, request_id, oid, "cancel", None);
-            return Ok(());
+            return Ok(None);
         }
-        let method = str_of(&secret.request, "method").to_string();
         if input.decision == "takeover" {
             ports.secret_cancel(&secret.handle);
-        } else {
-            let vault_login = self
-                .takeover_by_oid(oid)
-                .and_then(|t| t.vault_login_id.clone());
-            if let Some(pending) = self.takeover_mut(oid) {
-                pending.submitting = true;
-            }
-            let outcome = match ports.secret_submit(
-                &secret.handle,
-                &input.secret,
-                vault_login.is_some(),
-                vault_code,
-            ) {
-                Ok(outcome) => outcome,
-                Err(reason) => {
-                    if let Some(pending) = self.takeover_mut(oid) {
-                        pending.secure_input_failed = Some(reason);
-                    }
-                    "takeover".to_string()
+            return self
+                .hand_to_person(ports, oid, input, &secret)
+                .map(|()| None);
+        }
+        let vault_login = self
+            .takeover_by_oid(oid)
+            .and_then(|t| t.vault_login_id.clone());
+        if let Some(pending) = self.takeover_mut(oid) {
+            pending.submitting = true;
+        }
+        let work = SecretWork::Submit {
+            handle: secret.handle.clone(),
+            secret: input.secret.clone(),
+            vault: vault_login.is_some(),
+            code: vault_code.map(str::to_string),
+        };
+        let after = AfterSecret::Submitted {
+            oid,
+            input: input.clone(),
+            secret,
+            vault_login,
+            fill,
+        };
+        self.start_secret_work(ports, work, after)
+    }
+
+    fn secret_submitted(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        oid: u64,
+        input: &SecretResponse,
+        secret: &PreparedSecret,
+        vault_login: Option<String>,
+        outcome: Result<String, String>,
+    ) -> Result<(), AttentionFailure> {
+        let request_id = &input.request_id;
+        let method = str_of(&secret.request, "method").to_string();
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(reason) => {
+                if let Some(pending) = self.takeover_mut(oid) {
+                    pending.secure_input_failed = Some(reason);
                 }
-            };
-            if let Some(pending) = self.takeover_mut(oid) {
-                pending.submitting = false;
+                "takeover".to_string()
             }
+        };
+        if let Some(pending) = self.takeover_mut(oid) {
+            pending.submitting = false;
+        }
+        if !self.is_current(request_id, oid) {
+            return Ok(());
+        }
+        if outcome == "submitted" {
+            let vault = match &vault_login {
+                Some(login) => Some(format!(
+                    "CodeBot filled saved login {login}; the user did not type it."
+                )),
+                None if input.save_to_vault && method == "password" => {
+                    Some(self.save_typed_password(
+                        ports,
+                        oid,
+                        str_of(&secret.request, "origin"),
+                        &input.secret,
+                    ))
+                }
+                None => None,
+            };
             if !self.is_current(request_id, oid) {
                 return Ok(());
             }
-            if outcome == "submitted" {
-                let vault = match &vault_login {
-                    Some(login) => Some(format!(
-                        "CodeBot filled saved login {login}; the user did not type it."
-                    )),
-                    None if input.save_to_vault && method == "password" => {
-                        Some(self.save_typed_password(
-                            ports,
-                            oid,
-                            str_of(&secret.request, "origin"),
-                            &input.secret,
-                        ))
-                    }
-                    None => None,
-                };
-                if !self.is_current(request_id, oid) {
-                    return Ok(());
-                }
-                self.resolve_browser_takeover(ports, request_id, oid, "complete", vault.as_deref());
-                return Ok(());
-            }
-            let turn = self
-                .takeover_by_oid(oid)
-                .map(|t| str_of(&t.request, "turnId").to_string())
-                .unwrap_or_default();
-            if let Some(login) = &vault_login
-                && ports.runs_turn(&turn)
-            {
-                let failed = self
-                    .takeover_by_oid(oid)
-                    .and_then(|t| t.secure_input_failed.clone());
-                let reason = match failed.as_deref() {
-                    Some(text) if !text.is_empty() => format!(" {text}"),
-                    _ => String::new(),
-                };
-                self.resolve_pending(
-                    oid,
-                    browser_takeover_error(Some(&format!(
-                        "CodeBot could not finish filling saved login {login}.{reason} {ROUTINE_SAVED_LOGIN_NOT_FILLED}"
-                    ))),
-                );
-                self.resolve_browser_takeover(ports, request_id, oid, "cancel", None);
-                return Ok(());
-            }
+            self.resolve_browser_takeover(ports, request_id, oid, "complete", vault.as_deref());
+            return Ok(());
         }
+        let turn = self
+            .takeover_by_oid(oid)
+            .map(|t| str_of(&t.request, "turnId").to_string())
+            .unwrap_or_default();
+        if let Some(login) = &vault_login
+            && ports.runs_turn(&turn)
+        {
+            let failed = self
+                .takeover_by_oid(oid)
+                .and_then(|t| t.secure_input_failed.clone());
+            let reason = match failed.as_deref() {
+                Some(text) if !text.is_empty() => format!(" {text}"),
+                _ => String::new(),
+            };
+            self.resolve_pending(
+                oid,
+                browser_takeover_error(Some(&format!(
+                    "CodeBot could not finish filling saved login {login}.{reason} {ROUTINE_SAVED_LOGIN_NOT_FILLED}"
+                ))),
+            );
+            self.resolve_browser_takeover(ports, request_id, oid, "cancel", None);
+            return Ok(());
+        }
+        self.hand_to_person(ports, oid, input, secret)
+    }
+
+    fn hand_to_person(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        oid: u64,
+        input: &SecretResponse,
+        secret: &PreparedSecret,
+    ) -> Result<(), AttentionFailure> {
         ports.secret_cancel(&secret.handle);
+        let method = str_of(&secret.request, "method");
         let submit = input.decision == "submit";
         let tab = {
             let pending = self.takeover_mut(oid).expect("takeover");
@@ -923,26 +1308,15 @@ impl AttentionRegistry {
         )
     }
 
-    /// `#fillFromVault(requestId, pending)`: fills a saved login of the shared password manager; true when it did
-    /// (or tried and ended the takeover).
-    fn fill_from_vault(
-        &mut self,
-        ports: &mut dyn AttentionPorts,
-        request_id: &Value,
-        oid: u64,
-    ) -> bool {
+    fn plan_fill(&mut self, ports: &mut dyn AttentionPorts, oid: u64) -> Option<FillPlan> {
         if !self.options.has_password_vault || !ports.password_vault_connected() {
-            return false;
+            return None;
         }
-        let Some(pending) = self.takeover_by_oid(oid) else {
-            return false;
-        };
-        let Some(secret) = pending.secret.clone() else {
-            return false;
-        };
+        let pending = self.takeover_by_oid(oid)?;
+        let secret = pending.secret.clone()?;
         let method = str_of(&secret.request, "method").to_string();
         if method == "otp" {
-            return false;
+            return None;
         }
         let kind = if method == "password" {
             "password"
@@ -968,7 +1342,8 @@ impl AttentionRegistry {
                 .map(|_| card.to_string())
         };
         if secret.agent_scripted_origin {
-            return self.skip_fill(oid, AGENT_SCRIPTED_ORIGIN, named("agent-script"));
+            self.skip_fill(oid, AGENT_SCRIPTED_ORIGIN, named("agent-script"));
+            return None;
         }
         let with_code = secret.with_code;
         if !secret.vault_fillable {
@@ -981,173 +1356,156 @@ impl AttentionRegistry {
             } else {
                 format!("the field targets are not code fields. {CODE_FIELDS}")
             };
-            return self.skip_fill(oid, &note, named("field-kind"));
+            self.skip_fill(oid, &note, named("field-kind"));
+            return None;
         }
-        let fits = |login: &Value| {
-            kind == "password" || login.get("hasOneTimePassword") == Some(&json!(true))
-        };
-        let found = (|| -> Result<Found, ()> {
-            if parsed.is_err() {
-                return Err(());
-            }
-            let named_login = login_id.as_deref().is_some_and(|l| !l.is_empty());
-            let candidates: Vec<Value> = if named_login {
-                Vec::new()
-            } else {
-                ports
-                    .logins_for(&origin, Some(&agent_id))
-                    .map_err(|_| ())?
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|l| fits(l))
-                    .collect()
-            };
-            let account =
-                |name: Option<&str>| name.map(|n| js_trim(n).to_lowercase()).unwrap_or_default();
-            let wanted = account(args.as_ref().and_then(|a| get_string(a, "username")));
-            let only = (candidates.len() == 1).then(|| &candidates[0]);
-            let saved = account(only.and_then(|o| get_string(o, "username")));
-            if only.is_some() && !wanted.is_empty() && !saved.is_empty() && saved != wanted {
-                return Ok(Found::not_chosen(false, true));
-            }
-            let chosen = login_id
-                .clone()
-                .or_else(|| only.and_then(|o| o.get("id")).map(super::registry::id_text))
-                .filter(|c| !c.is_empty());
-            let Some(chosen) = chosen else {
-                return Ok(Found::not_chosen(candidates.len() > 1, false));
-            };
-            let secret_value = ports
-                .secret_for(&chosen, &origin, kind, Some(&agent_id))
-                .map_err(|_| ())?;
-            let has_secret = secret_value.as_deref().is_some_and(|s| !s.is_empty());
-            let listed = if has_secret || !named_login {
-                None
-            } else {
-                Some(ports.logins_for(&origin, Some(&agent_id)))
-            };
-            let sites_logins: Option<Vec<Value>> = match &listed {
-                Some(Ok(list)) => Some(list.clone().unwrap_or_default()),
-                _ => None,
-            };
-            let unknown = sites_logins.as_ref().is_some_and(|list| {
-                !list
-                    .iter()
-                    .any(|c| c.get("id").map(super::registry::id_text) == login_id)
-            });
-            let code = if with_code && has_secret {
-                ports
-                    .secret_for(&chosen, &origin, "totp", Some(&agent_id))
-                    .map_err(|_| ())?
-            } else {
-                None
-            };
-            Ok(Found {
-                chosen: Some(chosen),
-                several: false,
-                other_account: false,
-                secret: secret_value,
-                code,
-                unknown,
-                list_unread: matches!(listed, Some(Err(_))),
-                other_logins: sites_logins.is_some_and(|list| list.iter().any(fits)),
-            })
-        })();
-        let Ok(login) = found else {
+        Some(FillPlan {
+            origin,
+            agent_id,
+            kind,
+            with_code,
+            parsed: parsed.is_ok(),
+            username: args
+                .as_ref()
+                .and_then(|a| get_string(a, "username"))
+                .map(str::to_string),
+            login_id,
+        })
+    }
+
+    fn chosen_login(
+        &mut self,
+        oid: u64,
+        plan: &FillPlan,
+        found: Option<Found>,
+    ) -> Option<(String, String, Option<String>)> {
+        let Some(login) = found else {
             if let Some(pending) = self.takeover_mut(oid) {
                 pending.vault_skipped = Some(
                     "CodeBot did not fill a saved login: the password manager could not be read."
                         .to_string(),
                 );
-                if parsed.is_ok() {
+                if plan.parsed {
                     pending.request["vaultSkip"] = json!("vault-unreadable");
                 }
             }
-            return false;
+            return None;
         };
-        if !self.is_current(request_id, oid) {
-            return false;
-        }
         let Some(chosen) = login.chosen.clone() else {
             if login.other_account {
-                return self.skip_fill(
+                self.skip_fill(
                     oid,
                     "the only saved login for this site has another username than this sign-in, so the user types the password. When the sign-in is for that saved account, call list_logins and use its loginId.",
                     None,
                 );
+                return None;
             }
-            return self.skip_fill(
+            self.skip_fill(
                 oid,
                 "no saved login matches this site, or several match and the call has no loginId from list_logins.",
                 login.several.then(|| "login-choice".to_string()),
             );
+            return None;
         };
         if login.unknown {
-            return self.skip_fill(
+            self.skip_fill(
                 oid,
                 &format!("no saved login for this site has the id {chosen}. Call list_logins and give the id of a login exactly as list_logins shows it, with its prefix, for example codebot:."),
                 login.other_logins.then(|| "login-choice".to_string()),
             );
+            return None;
         }
         let Some(secret_value) = login.secret.clone().filter(|s| !s.is_empty()) else {
-            let what = if kind == "password" {
+            let what = if plan.kind == "password" {
                 "password"
             } else {
                 "authenticator key"
             };
-            return self.skip_fill(
+            self.skip_fill(
                 oid,
                 &format!("saved login {chosen} has no {what} for this site."),
                 (!login.list_unread).then(|| "no-secret".to_string()),
             );
+            return None;
         };
         let code = login.code.clone().filter(|c| !c.is_empty());
-        if with_code && code.is_none() {
-            return self.skip_fill(
+        if plan.with_code && code.is_none() {
+            self.skip_fill(
                 oid,
                 &format!("saved login {chosen} has no authenticator key for this site."),
                 None,
             );
+            return None;
         }
+        Some((chosen, secret_value, login.code))
+    }
+
+    fn fill_found(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        request_id: &Value,
+        oid: u64,
+        show: Show,
+        plan: &FillPlan,
+        found: Option<Found>,
+    ) {
+        let open = self
+            .takeover_by_oid(oid)
+            .is_some_and(|t| t.secret.is_some() && !t.submitting);
+        if !open || !self.is_current(request_id, oid) {
+            return;
+        }
+        let Some((login, secret, code)) = self.chosen_login(oid, plan, found) else {
+            self.show_card(ports, request_id, oid, &show);
+            return;
+        };
         if let Some(pending) = self.takeover_mut(oid) {
-            pending.vault_login_id = Some(chosen);
+            pending.vault_login_id = Some(login);
         }
         let response = SecretResponse {
             request_id: request_id.clone(),
-            agent_id: agent_id.clone(),
+            agent_id: plan.agent_id.clone(),
             decision: "submit".to_string(),
-            secret: secret_value,
+            secret,
             save_to_vault: false,
         };
-        let code_arg = login.code.clone();
         if self
-            .respond_to_browser_secret_inner(ports, &response, code_arg.as_deref())
+            .begin_secret_answer(ports, &response, code.as_deref(), true)
             .is_err()
         {
-            if self.is_current(request_id, oid) {
-                self.resolve_browser_takeover(ports, request_id, oid, "cancel", None);
-            }
-            return true;
+            self.fill_ended(ports, request_id, oid, false);
         }
-        if self.is_current(request_id, oid) {
-            let turn = self
-                .takeover_by_oid(oid)
-                .map(|t| str_of(&t.request, "turnId").to_string())
-                .unwrap_or_default();
-            ports.mark_needs_attention(&turn);
+    }
+
+    fn fill_ended(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        request_id: &Value,
+        oid: u64,
+        answered: bool,
+    ) {
+        if !self.is_current(request_id, oid) {
+            return;
         }
-        true
+        if !answered {
+            self.resolve_browser_takeover(ports, request_id, oid, "cancel", None);
+            return;
+        }
+        let turn = self
+            .takeover_by_oid(oid)
+            .map(|t| str_of(&t.request, "turnId").to_string())
+            .unwrap_or_default();
+        ports.mark_needs_attention(&turn);
     }
 
     /// `skip(reason, note, { card })` of `#fillFromVault`.
-    fn skip_fill(&mut self, oid: u64, note: &str, card: Option<String>) -> bool {
+    fn skip_fill(&mut self, oid: u64, note: &str, card: Option<String>) {
         if let Some(pending) = self.takeover_mut(oid) {
             pending.vault_skipped = Some(format!("CodeBot did not fill a saved login: {note}"));
             if let Some(card) = card {
                 pending.request["vaultSkip"] = json!(card);
             }
         }
-        false
     }
 
     /// `#resolveBrowserTakeover(requestId, pending, decision, vault?)`.
@@ -1290,7 +1648,7 @@ impl Found {
 }
 
 /// What the `show` step of `surfaceBrowserTakeover` needs.
-struct Show {
+pub(super) struct Show {
     agent_id: String,
     turn_id: String,
     tool: String,

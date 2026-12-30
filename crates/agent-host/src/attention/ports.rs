@@ -16,8 +16,10 @@
 //! of the TypeScript app when that part has nothing (listed in `69bec9a41:docs/rust-migration/status/agent-host.md`).
 use crate::host::AgentHost;
 use crate::ports::snapshots::merge_snapshot;
+use codebot_app_services::browser::AgentBrowser;
 use codebot_runtime::agent_client::RequestId;
 use codebot_runtime::attention_approvals::registry::{AttentionPorts, PortError, PreparedSecret};
+use codebot_runtime::attention_approvals::takeovers::SecretPorts;
 use codebot_runtime::attention_approvals::{ApprovalPorts, Decision};
 use codebot_runtime::conversation_runtime::{ConversationRuntime, Target};
 use codebot_runtime::tools::net::browser::attention::CardFills;
@@ -61,11 +63,58 @@ pub struct HostPorts<'a> {
     effects: &'a mut Effects,
     /// The chats that the registry read or changed in this step, by agent and thread.
     chats: HashMap<(String, String), Value>,
+    secret_work_deferred: bool,
 }
 
 impl<'a> HostPorts<'a> {
     pub fn new(host: &'a Arc<AgentHost>, fills: &'a CardFills, effects: &'a mut Effects) -> Self {
-        Self { host, fills, effects, chats: HashMap::new() }
+        Self { host, fills, effects, chats: HashMap::new(), secret_work_deferred: false }
+    }
+
+    pub fn defer_secret_work(&mut self, deferred: bool) {
+        self.secret_work_deferred = deferred;
+    }
+}
+
+pub struct SecretWorker {
+    browser: Arc<dyn AgentBrowser>,
+    vault: Option<Arc<dyn crate::attention::vault::AgentVault>>,
+}
+
+impl SecretWorker {
+    pub fn new(host: &Arc<AgentHost>) -> Self {
+        Self { browser: host.services().browser(), vault: host.attention().vault() }
+    }
+}
+
+impl SecretPorts for SecretWorker {
+    fn prepare_secret(&mut self, params: &Value) -> Result<PreparedSecret, Option<String>> {
+        let tool = "submit_secret";
+        let arguments = repair_browser_tool_input_json(tool, params.get("arguments").unwrap_or(&Value::Null));
+        let call = parse_browser_tool_call_json(tool, &arguments).map_err(Some)?;
+        let args = call.get("args").cloned().unwrap_or(Value::Null);
+        let thread_id = params.get("threadId").and_then(Value::as_str).unwrap_or_default();
+        let owner = params.get("ownerAgentId").and_then(Value::as_str);
+        let prepared = self.browser.prepare_secret(thread_id, owner, &args)?;
+        Ok(PreparedSecret {
+            handle: prepared.handle,
+            request: json!({ "method": prepared.method, "origin": prepared.origin, "digits": prepared.digits }),
+            agent_scripted_origin: prepared.agent_scripted_origin,
+            vault_fillable: prepared.vault_fillable,
+            with_code: prepared.with_code,
+        })
+    }
+
+    fn secret_submit(&mut self, handle: &str, secret: &str, vault: bool, code: Option<&str>) -> Result<String, String> {
+        self.browser.submit_secret(handle, secret, vault, code)
+    }
+
+    fn logins_for(&mut self, origin: &str, agent_id: Option<&str>) -> Result<Option<Vec<Value>>, PortError> {
+        self.vault.as_ref().map_or(Ok(None), |vault| vault.logins_for(origin, agent_id))
+    }
+
+    fn secret_for(&mut self, login_id: &str, origin: &str, kind: &str, agent_id: Option<&str>) -> Result<Option<String>, PortError> {
+        self.vault.as_ref().map_or(Ok(None), |vault| vault.secret_for(login_id, origin, kind, agent_id))
     }
 }
 
@@ -319,11 +368,12 @@ impl AttentionPorts for HostPorts<'_> {
         self.host.attention().vault().is_some_and(|vault| vault.password_connected())
     }
 
+    fn defers_secret_work(&mut self) -> bool {
+        self.secret_work_deferred
+    }
+
     fn logins_for(&mut self, origin: &str, agent_id: Option<&str>) -> Result<Option<Vec<Value>>, PortError> {
-        match self.host.attention().vault() {
-            Some(vault) => vault.logins_for(origin, agent_id),
-            None => Ok(None),
-        }
+        SecretWorker::new(self.host).logins_for(origin, agent_id)
     }
 
     fn secret_for(
@@ -333,10 +383,7 @@ impl AttentionPorts for HostPorts<'_> {
         kind: &str,
         agent_id: Option<&str>,
     ) -> Result<Option<String>, PortError> {
-        match self.host.attention().vault() {
-            Some(vault) => vault.secret_for(login_id, origin, kind, agent_id),
-            None => Ok(None),
-        }
+        SecretWorker::new(self.host).secret_for(login_id, origin, kind, agent_id)
     }
 
     fn list_tabs(&mut self) -> Vec<Value> {
@@ -360,20 +407,7 @@ impl AttentionPorts for HostPorts<'_> {
     }
 
     fn prepare_secret(&mut self, params: &Value) -> Result<PreparedSecret, Option<String>> {
-        let tool = "submit_secret";
-        let arguments = repair_browser_tool_input_json(tool, params.get("arguments").unwrap_or(&Value::Null));
-        let call = parse_browser_tool_call_json(tool, &arguments).map_err(Some)?;
-        let args = call.get("args").cloned().unwrap_or(Value::Null);
-        let thread_id = params.get("threadId").and_then(Value::as_str).unwrap_or_default();
-        let owner = params.get("ownerAgentId").and_then(Value::as_str);
-        let prepared = self.host.services().browser().prepare_secret(thread_id, owner, &args)?;
-        Ok(PreparedSecret {
-            handle: prepared.handle,
-            request: json!({ "method": prepared.method, "origin": prepared.origin, "digits": prepared.digits }),
-            agent_scripted_origin: prepared.agent_scripted_origin,
-            vault_fillable: prepared.vault_fillable,
-            with_code: prepared.with_code,
-        })
+        SecretWorker::new(self.host).prepare_secret(params)
     }
 
     fn secret_cancel(&mut self, handle: &str) {
@@ -381,7 +415,7 @@ impl AttentionPorts for HostPorts<'_> {
     }
 
     fn secret_submit(&mut self, handle: &str, secret: &str, vault: bool, code: Option<&str>) -> Result<String, String> {
-        self.host.services().browser().submit_secret(handle, secret, vault, code)
+        SecretWorker::new(self.host).secret_submit(handle, secret, vault, code)
     }
 
     fn parse_browser_tool_call(&mut self, tool: &str, args: &Value) -> Result<Value, String> {

@@ -2,6 +2,7 @@
 //! [`AgentBrowser`] of the app services, installed at the start of the browser. Each call runs as its own task on the
 //! app's runtime, as the renderer's browser calls do (see [`super::call`]).
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use codebot_app_services::{AgentBrowser, AgentBrowserCall, AgentCards, AgentSecretPrepared, ServiceError};
@@ -11,6 +12,8 @@ use codebot_browser::app::forms::{CardSecret, CardVault};
 use serde_json::Value;
 
 use super::service::Service;
+
+const SECRET_LIMIT: Duration = Duration::from_secs(60);
 
 pub(super) struct AgentPort(pub(super) Arc<Service>);
 
@@ -170,20 +173,23 @@ impl AgentBrowser for AgentPort {
     }
 }
 
-/// Runs the future on the app's runtime and waits for it on this thread (the attention ports are not async). The wait
-/// ends after 60 s.
+/// Runs the future on the app's runtime and waits for it on this thread (the attention ports are not async). The work
+/// and the wait end after 60 s.
 fn blocking<T: Send + 'static>(work: impl std::future::Future<Output = T> + Send + 'static) -> Result<T, Option<String>> {
+    blocking_for(SECRET_LIMIT, work)
+}
+
+fn blocking_for<T: Send + 'static>(limit: Duration, work: impl std::future::Future<Output = T> + Send + 'static) -> Result<T, Option<String>> {
     let (sender, receiver) = std::sync::mpsc::channel();
     tauri::async_runtime::spawn(async move {
-        let _ = sender.send(work.await);
+        let _ = sender.send(tokio::time::timeout(limit, work).await);
     });
-    receiver.recv_timeout(std::time::Duration::from_secs(60)).map_err(|_| Some("The browser did not answer.".to_string()))
+    receiver.recv().ok().and_then(Result::ok).ok_or_else(|| Some("The browser did not answer.".to_string()))
 }
 
 #[cfg(test)]
 mod tests {
     use std::future::pending;
-    use std::time::Duration;
 
     use super::*;
 
@@ -209,5 +215,21 @@ mod tests {
         start.await.unwrap();
         call.abort();
         tokio::time::timeout(Duration::from_secs(10), ended).await.expect("the work goes on after the stop").unwrap();
+    }
+
+    #[tokio::test]
+    async fn work_that_reaches_its_limit_ends() {
+        let (sender, ended) = tokio::sync::oneshot::channel();
+        let guard = Ended(Some(sender));
+        let waited = tokio::task::spawn_blocking(move || {
+            blocking_for(Duration::from_millis(50), async move {
+                let _guard = guard;
+                pending::<()>().await;
+            })
+        });
+        assert_eq!(waited.await.unwrap(), Err(Some("The browser did not answer.".to_string())));
+        tokio::time::timeout(Duration::from_secs(10), ended).await.expect("the work goes on after the limit").unwrap();
+        let answered = tokio::task::spawn_blocking(|| blocking_for(Duration::from_secs(10), async { 7 }));
+        assert_eq!(answered.await.unwrap(), Ok(7));
     }
 }

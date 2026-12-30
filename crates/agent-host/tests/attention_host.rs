@@ -14,7 +14,7 @@ use codebot_agent_host::request::scoped_payload;
 use codebot_agent_host::{AgentHost, AgentHostConfig};
 use codebot_app_services::AppServices;
 use codebot_app_services::agents::AgentService;
-use codebot_app_services::browser::AgentBrowser;
+use codebot_app_services::browser::{AgentBrowser, AgentSecretPrepared};
 use codebot_db::endpoints::MainDb;
 use codebot_runtime::agent_client::{
     AgentClient, Capabilities, ClientError, ClientEvent, RequestId, RpcError, ServerRequest,
@@ -313,7 +313,7 @@ async fn the_scripted_flows_match_electron() {
                 }
                 "respondToBrowserSecret" => {
                     let parsed = attention::parse_local_browser_secret_response(&step["payload"]).unwrap();
-                    match attention::respond_to_browser_secret(&host, &parsed) {
+                    match attention::respond_to_browser_secret(&host, &parsed).await {
                         Ok(()) => json!({ "result": null }),
                         Err(error) => json!({ "error": error_json(&error) }),
                     }
@@ -478,4 +478,139 @@ async fn the_agent_hears_that_no_sign_in_came_from_another_computer() {
 #[allow(dead_code)]
 fn browser_attention_is_the_router_trait(host: &Arc<AgentHost>) -> Arc<dyn BrowserAttention> {
     attention::browser(host)
+}
+
+type Gate = (std::sync::mpsc::Sender<()>, Mutex<std::sync::mpsc::Receiver<()>>);
+
+fn gate() -> Gate {
+    let (open, wait) = std::sync::mpsc::channel();
+    (open, Mutex::new(wait))
+}
+
+fn wait_for_gate(gate: &Gate) {
+    let _ = gate.1.lock().unwrap().recv_timeout(std::time::Duration::from_secs(20));
+}
+
+struct SlowBrowser {
+    prepare: Gate,
+    submit: Gate,
+    typed: Mutex<Vec<String>>,
+    cancelled: Mutex<Vec<String>>,
+}
+
+impl AgentBrowser for SlowBrowser {
+    fn list_tabs(&self) -> Vec<Value> {
+        vec![json!({ "id": "tab-1", "url": "https://example.com/", "ownerAgentId": "a1" })]
+    }
+    fn tool_can_use_tab(&self, _thread_id: &str, _owner_agent_id: Option<&str>, _tab_id: &str) -> bool {
+        true
+    }
+    fn prepare_secret(&self, _thread_id: &str, _owner_agent_id: Option<&str>, _args: &Value) -> Result<AgentSecretPrepared, Option<String>> {
+        wait_for_gate(&self.prepare);
+        Ok(AgentSecretPrepared {
+            handle: "secret-1".into(),
+            method: "password".into(),
+            origin: "https://example.com".into(),
+            digits: 6,
+            agent_scripted_origin: false,
+            vault_fillable: true,
+            with_code: false,
+        })
+    }
+    fn cancel_secret(&self, handle: &str) {
+        self.cancelled.lock().unwrap().push(handle.to_string());
+    }
+    fn submit_secret(&self, _handle: &str, secret: &str, _vault: bool, _code: Option<&str>) -> Result<String, String> {
+        wait_for_gate(&self.submit);
+        self.typed.lock().unwrap().push(secret.to_string());
+        Ok("submitted".into())
+    }
+}
+
+fn asked_for_a_password(folder: &std::path::Path) -> (Arc<AgentHost>, Arc<SlowBrowser>, tokio::task::JoinHandle<Value>, tokio::sync::mpsc::UnboundedReceiver<Value>) {
+    let services = AppServices::not_ready();
+    let slow = Arc::new(SlowBrowser { prepare: gate(), submit: gate(), typed: Mutex::default(), cancelled: Mutex::default() });
+    services.install_browser(slow.clone());
+    let host = AgentHost::new(AgentHostConfig {
+        user_data: folder.to_path_buf(),
+        home: folder.to_path_buf(),
+        app_version: "0.0.0".into(),
+        db: Arc::new(MainDb::new(None)),
+        services: services.clone(),
+    });
+    host.conversation().set_identity(Arc::new(Identity));
+    host.conversation().with(&host, |runtime| runtime.registry.bind_thread("t1", "a1", Some("pub-t1"))).unwrap();
+    let (seen, events) = tokio::sync::mpsc::unbounded_channel();
+    let subscription = services.agent_events().subscribe(move |name, args| {
+        if name == "event" && args[0]["type"] == "browser-takeover-requested" {
+            let _ = seen.send(args[0]["request"].clone());
+        }
+    });
+    let world = Arc::new(Mutex::new(World { running: true, ..World::default() }));
+    let capabilities = Capabilities { provider: "codex".into(), ..Capabilities::default() };
+    let client: SharedClient = Arc::new(Mutex::new(Box::new(FakeClient { label: "c1", capabilities, world })));
+    let client = attention::client_id(&host, &client);
+    let browser = attention::browser(&host);
+    let request = json!({ "id": 21, "method": "item/tool/call", "params": {
+        "threadId": "t1", "turnId": "turn-1", "callId": "call-s", "namespace": "codebot_browser", "tool": "submit_secret",
+        "arguments": { "tabId": "tab-1", "method": "password", "targets": [{ "kind": "css", "selector": "#password" }], "submission": "enter" },
+    } });
+    let call = tokio::spawn(async move {
+        let _subscription = subscription;
+        browser.surface_browser_takeover(&client, &request).await
+    });
+    (host, slow, call, events)
+}
+
+async fn other_chats_go_on(host: &Arc<AgentHost>) {
+    let listed = host.run(|host| async move { attention::list_pending_prompts(&host).unwrap() });
+    assert_eq!(tokio::time::timeout(std::time::Duration::from_secs(5), listed).await.expect("the other chats wait").unwrap(), json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_does_not_stop_the_other_chats() {
+    let folder = tempfile::tempdir().unwrap();
+    let (host, slow, call, mut events) = asked_for_a_password(folder.path());
+    other_chats_go_on(&host).await;
+    slow.prepare.0.send(()).unwrap();
+    let request = events.recv().await.unwrap();
+    let response = attention::parse_local_browser_secret_response(
+        &json!({ "requestId": request["requestId"], "agentId": "a1", "decision": "submit", "secret": "correct horse" }),
+    )
+    .unwrap();
+    let answering = host.clone();
+    let answer = tokio::spawn(async move {
+        answering.run(move |host| async move { attention::respond_to_browser_secret(&host, &response).await.map_err(|error| error.message) }).await.unwrap()
+    });
+    other_chats_go_on(&host).await;
+    assert!(slow.typed.lock().unwrap().is_empty());
+    slow.submit.0.send(()).unwrap();
+    assert_eq!(answer.await.unwrap(), Ok(()));
+    let result = call.await.unwrap();
+    assert_eq!(result["success"], true, "{result}");
+    assert_eq!(*slow.typed.lock().unwrap(), ["correct horse"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_that_ends_early_shows_no_card() {
+    let folder = tempfile::tempdir().unwrap();
+    let (host, slow, call, mut events) = asked_for_a_password(folder.path());
+    other_chats_go_on(&host).await;
+    let waits = async {
+        while !attention::step(&host, |registry, _| registry.has_attention_for("a1")).unwrap() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), waits).await.unwrap();
+    attention::step(&host, |registry, ports| registry.clear_browser_takeovers(ports, None)).unwrap();
+    call.await.unwrap();
+    slow.prepare.0.send(()).unwrap();
+    let cancelled = async {
+        while slow.cancelled.lock().unwrap().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), cancelled).await.expect("the prepared fields stay");
+    assert!(events.try_recv().is_err());
+    assert!(slow.typed.lock().unwrap().is_empty());
 }
