@@ -433,12 +433,15 @@ fn decode_stored(parsed: &Value) -> Stored {
     }
 }
 
-/// `readAppearancePreference`: never fails.
-fn read_stored(path: &Path) -> Stored {
+fn is_preference(parsed: &Value) -> bool {
+    app_prefs::versioned(parsed, 1.0).is_some_and(|fields| app_prefs::one_of(&APP_APPEARANCES, fields.get("appearance")).is_some())
+}
+
+fn read_stored(path: &Path) -> (Stored, bool) {
     match app_prefs::read(path) {
-        Read::Missing => Stored::default(false),
-        Read::Parsed(parsed) => decode_stored(&parsed),
-        Read::NotJson | Read::Failed(_) => Stored::default(true),
+        Read::Missing => (Stored::default(false), true),
+        Read::Parsed(parsed) => (decode_stored(&parsed), is_preference(&parsed)),
+        Read::NotJson | Read::Failed(_) => (Stored::default(true), false),
     }
 }
 
@@ -491,6 +494,7 @@ pub fn parse_change(input: &Value) -> Result<Map<String, Value>, String> {
 
 struct State {
     stored: Stored,
+    unread: bool,
     palettes: Vec<Palette>,
 }
 
@@ -535,7 +539,7 @@ impl Appearance {
             path: folder.join(APPEARANCE_FILE),
             palette_folder: folder.join(THEME_PALETTE_DIRECTORY),
             supports_transparent_window,
-            state: Mutex::new(State { stored: Stored::default(false), palettes: Vec::new() }),
+            state: Mutex::new(State { stored: Stored::default(false), unread: false, palettes: Vec::new() }),
             loaded: OnceCell::new(),
             writes: Mutex::new(()),
             palette_reads: Mutex::new(()),
@@ -550,11 +554,11 @@ impl Appearance {
 
     /// `load`: the preference file, the seeding of the built-in palettes, the palettes. Blocking.
     fn load_blocking(&self) -> Value {
-        let stored = read_stored(&self.path);
+        let (stored, read) = read_stored(&self.path);
         seed_palettes(&self.palette_folder);
         let palettes = read_palettes(&self.palette_folder);
         let mut state = self.state();
-        *state = State { stored, palettes };
+        *state = State { stored, unread: !read, palettes };
         state.show_first_palette();
         self.preference_of(&state)
     }
@@ -593,11 +597,27 @@ impl Appearance {
         self.preference_of(&self.state())
     }
 
+    fn stored_before_a_write(&self) -> Result<Stored, String> {
+        let mut state = self.state();
+        if state.unread {
+            match app_prefs::read(&self.path) {
+                Read::Missing => {}
+                Read::Failed(error) => return Err(app_prefs::read_failure(&self.path, &error)),
+                Read::Parsed(parsed) if is_preference(&parsed) => state.stored = decode_stored(&parsed),
+                Read::Parsed(_) | Read::NotJson => {
+                    crate::prefs::files::keep_damaged_file(&self.path).map_err(|failure| failure.message)?;
+                }
+            }
+            state.unread = false;
+        }
+        Ok(state.stored.clone())
+    }
+
     /// `#write` (blocking): the whole preference with the theme marked as chosen when the change has an appearance or
     /// a palette. The kept preference changes only after the write.
     fn set_blocking(&self, change: &Map<String, Value>) -> Result<Value, String> {
         let _one_at_a_time = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
-        let current = self.state().stored.clone();
+        let current = self.stored_before_a_write()?;
         let mut next = current.changed(change);
         next.theme_chosen = current.theme_chosen || change.contains_key("appearance") || change.contains_key("palette");
         codebot_services::fsutil::write_atomically(&self.path, &app_prefs::file_text(1, &next.fields()), false)
@@ -705,6 +725,21 @@ mod tests {
         assert!(changes_a_palette(&event(notify::EventKind::Create(CreateKind::File))));
         assert!(changes_a_palette(&event(notify::EventKind::Modify(ModifyKind::Data(DataChange::Any)))));
         assert!(changes_a_palette(&Err(notify::Error::generic("gone"))));
+    }
+
+    #[test]
+    fn look_settings_that_did_not_read_at_the_start_are_not_lost_at_the_next_change() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(APPEARANCE_FILE);
+        std::fs::create_dir(&path).unwrap();
+        let service = Appearance::new(folder.path(), true);
+        service.load_blocking();
+        let change = parse_change(&json!({ "agentRowSize": "small" })).unwrap();
+        assert!(service.set_blocking(&change).is_err());
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, r#"{"version":1,"appearance":"light","codeFont":"Menlo"}"#).unwrap();
+        let saved = service.set_blocking(&change).unwrap();
+        assert_eq!((&saved["appearance"], &saved["codeFont"], &saved["agentRowSize"]), (&json!("light"), &json!("Menlo"), &json!("small")));
     }
 
     fn fixture() -> Value {
