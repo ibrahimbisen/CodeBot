@@ -18,6 +18,7 @@ use codebot_messaging::service::status_posts::StatusPosts;
 use codebot_messaging::store::{AllowedRole, ConnectionChanges, ConnectionRecord, Link, MessagingStore, Ping, PingInput};
 use codebot_messaging::types::{ConnectionState, IngressAnswer, IngressState, Platform};
 use codebot_runtime::redaction::Redactor;
+use codebot_whatsapp::app::number::WHATSAPP_HISTORY_KEEP_MS;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -29,6 +30,7 @@ use crate::connect::{PendingInstalls, RelayedInstalls};
 use crate::credentials::{CREDENTIAL_FILE, CredentialState, CredentialStore, SecretSink, SharedCipher};
 use crate::direct::{DirectPort, HostDirect};
 use crate::error::{AppError, AppResult};
+use crate::flows::store_error;
 use crate::github::GitHubRelay;
 use crate::grant::{DISCORD_GUILD, SLACK_WORKSPACE};
 use crate::ports::AppPorts;
@@ -44,8 +46,7 @@ pub const SERVICE_STATUS_FILE: &str = "codebot-messaging-status-v1.json";
 pub const DOWNLOADS_FOLDER: &str = "messaging-downloads";
 /// `HISTORY_PRUNE_INTERVAL`.
 const HISTORY_PRUNE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60 * 60);
-/// `WHATSAPP_HISTORY_KEEP_MS` (whatsapp-number.ts): 30 days.
-pub const WHATSAPP_HISTORY_KEEP_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+const START_RETRY: std::time::Duration = std::time::Duration::from_secs(15);
 /// The credentials of a direct connection hold no secret: `{ mode: "direct", connectionId, ... }`.
 pub(crate) const DIRECT_MODE: &str = "direct";
 /// What the app gives the messaging service.
@@ -302,16 +303,47 @@ impl MessagingApp {
             run.stop = Some(stop.clone());
             stop
         };
-        self.spawn_history_pruning(stop);
-        let records = self.store.connections();
+        self.spawn_history_pruning(stop.clone());
+        match self.store.try_connections() {
+            Ok(records) => self.start_connections(records).await,
+            Err(error) => {
+                tracing::warn!(%error, "The messaging connections could not be read; CodeBot tries again.");
+                self.start_later(stop);
+            }
+        }
+    }
+
+    fn start_later(&self, stop: CancellationToken) {
+        let me = self.me.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    () = stop.cancelled() => return,
+                    () = tokio::time::sleep(START_RETRY) => {}
+                }
+                let Some(app) = me.upgrade() else { return };
+                let Ok(records) = app.store.try_connections() else { continue };
+                if app.run().started && !stop.is_cancelled() {
+                    app.start_connections(records).await;
+                }
+                return;
+            }
+        });
+    }
+
+    async fn start_connections(&self, records: Vec<ConnectionRecord>) {
         let ids: Vec<String> = records.iter().map(|record| record.connection_id.clone()).collect();
         self.engine.start(&ids).await;
         self.drop_imported_status_posts(&ids).await;
         self.subscribe();
         self.handle_relay(true);
-        let kept: HashSet<String> = ids.iter().cloned().collect();
-        if let Err(error) = self.credentials.retain(&kept).await {
-            tracing::warn!(%error, "The messaging token file could not be cleaned up.");
+        match self.store.try_connection_ids() {
+            Ok(kept) => {
+                if let Err(error) = self.credentials.retain(&kept).await {
+                    tracing::warn!(%error, "The messaging token file could not be cleaned up.");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "The messaging token file was not cleaned up."),
         }
         let starts = records.into_iter().filter(|record| record.enabled).map(|record| self.start_connection(record));
         futures_util::future::join_all(starts).await;
@@ -323,7 +355,7 @@ impl MessagingApp {
     async fn drop_imported_status_posts(&self, loop_ids: &[String]) {
         let path = self.user_data.join(SERVICE_STATUS_FILE);
         let loop_ids: HashSet<String> = loop_ids.iter().cloned().collect();
-        let all: HashSet<String> = self.store.connections().into_iter().map(|record| record.connection_id).collect();
+        let Ok(all) = self.store.try_connection_ids() else { return };
         let done = tokio::task::spawn_blocking(move || {
             if !path.exists() {
                 return;
@@ -360,7 +392,6 @@ impl MessagingApp {
         });
     }
 
-    /// `#pruneHistory`: the history older than 30 days, and the WhatsApp files it named.
     pub(crate) async fn prune_history(&self) {
         let cutoff = codebot_messaging::js::now_ms() - WHATSAPP_HISTORY_KEEP_MS;
         let history = Arc::clone(&self.history);
@@ -610,8 +641,8 @@ impl MessagingApp {
 
     /// `#orchestrator`: the connection's orchestrator, when that agent still exists.
     pub(crate) async fn orchestrator_of(&self, record: &ConnectionRecord) -> AppResult<Option<String>> {
-        let Some(id) = self.store.connection(&record.connection_id).and_then(|record| record.orchestrator_agent_id)
-        else {
+        let stored = self.store.try_connection(&record.connection_id).map_err(store_error)?;
+        let Some(id) = stored.and_then(|record| record.orchestrator_agent_id) else {
             return Ok(None);
         };
         Ok(self.bindings.agent_ids().await?.contains(&id).then_some(id))
@@ -620,7 +651,7 @@ impl MessagingApp {
     /// `#platformOrchestrator`: the orchestrator of another connection of the platform, when it still exists.
     pub(crate) async fn platform_orchestrator(&self, platform: Platform) -> AppResult<Option<String>> {
         let agents = self.bindings.agent_ids().await?;
-        Ok(self.store.connections().into_iter().find_map(|record| {
+        Ok(self.store.try_connections().map_err(store_error)?.into_iter().find_map(|record| {
             (record.platform == platform).then_some(record.orchestrator_agent_id?).filter(|id| agents.contains(id))
         }))
     }
@@ -640,7 +671,7 @@ impl MessagingApp {
         let Some(agent_id) = self.orchestrator_of(record).await? else {
             return Ok(None);
         };
-        let shared = self.store.connections().iter().any(|other| {
+        let shared = self.store.try_connections().map_err(store_error)?.iter().any(|other| {
             other.connection_id != record.connection_id
                 && other.orchestrator_agent_id.as_deref() == Some(agent_id.as_str())
                 && self.credentials.status(&other.connection_id) != CredentialState::Missing
