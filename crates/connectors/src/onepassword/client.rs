@@ -50,7 +50,8 @@ pub struct OpClient {
     parent: ParentEnv,
 }
 
-const ANYWHERE: &str = "AnywhereOnWebsite";
+const EXACT: &str = "ExactDomain";
+const NEVER: &str = "Never";
 
 fn category(value: &str) -> String {
     match value {
@@ -59,11 +60,18 @@ fn category(value: &str) -> String {
     }
 }
 
+fn fill_rule(url: &Value) -> &'static str {
+    match url.get("autofill").and_then(Value::as_str) {
+        Some(rule) if rule.eq_ignore_ascii_case("never") => NEVER,
+        _ => EXACT,
+    }
+}
+
 fn websites(value: &Value) -> Vec<(String, String)> {
     value
         .get("urls")
         .and_then(Value::as_array)
-        .map(|urls| urls.iter().filter_map(|url| url.get("href").and_then(Value::as_str)).map(|href| (href.to_owned(), ANYWHERE.to_owned())).collect())
+        .map(|urls| urls.iter().filter_map(|url| url.get("href").and_then(Value::as_str).map(|href| (href.to_owned(), fill_rule(url).to_owned()))).collect())
         .unwrap_or_default()
 }
 
@@ -154,5 +162,28 @@ impl OpClient {
         let value = self.call(&["item", "get", item_id, "--vault", vault_id, "--format", "json"]).await?;
         let fields = value.get("fields").and_then(Value::as_array).map(|fields| fields.iter().map(sdk_field).collect()).unwrap_or_default();
         Ok(Item { fields, websites: websites(&value) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::websites;
+    use codebot_catalog::password::website_matches_origin;
+
+    fn fills(url: serde_json::Value, origin: &str) -> bool {
+        super::super::vault_websites(&websites(&serde_json::json!({ "urls": [url] }))).iter().any(|site| website_matches_origin(site, origin))
+    }
+
+    #[test]
+    fn a_login_is_for_the_saved_host_only() {
+        let saved = serde_json::json!({ "href": "https://login.example.com/start", "primary": true });
+        assert!(fills(saved.clone(), "https://login.example.com"));
+        assert!(!fills(saved.clone(), "https://pages.example.com"));
+        assert!(!fills(saved, "https://example.com"));
+    }
+
+    #[test]
+    fn a_website_that_must_not_be_filled_is_left_out() {
+        assert!(!fills(serde_json::json!({ "href": "https://example.com", "autofill": "never" }), "https://example.com"));
     }
 }
