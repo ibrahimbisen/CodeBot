@@ -92,6 +92,7 @@ struct Chat {
     browser_choice: Mutex<Value>,
     /// The drafts of the saves that reached the channel service.
     saved: Mutex<Vec<Value>>,
+    commands: Mutex<Vec<Value>>,
 }
 
 fn channel(browser: &Value) -> Value {
@@ -139,13 +140,17 @@ impl TeamAgentApi for Chat {
         let answer = match (op, payload.as_str()) {
             ("get", Some("channel-open")) => members(&[OPEN, CLOSED]),
             ("get", Some("channel-closed")) => members(&[CLOSED]),
+            ("get", Some("channel-folders")) => json!({ "members": [{ "agentId": OPEN }], "folders": ["/w/shared"] }),
             ("get", Some("channel-browser")) => channel(&self.browser_choice.lock().unwrap()),
             ("list", _) => json!([channel(&self.browser_choice.lock().unwrap())]),
             ("command", _) => {
+                self.commands.lock().unwrap().push(payload.clone());
                 let draft = payload["draft"].clone();
                 let stored = self.browser_choice.lock().unwrap().clone();
                 let mut changed = channel(draft.get("browser").unwrap_or(&stored));
-                changed["members"] = draft["members"].clone();
+                if draft["members"].is_array() {
+                    changed["members"] = draft["members"].clone();
+                }
                 if let Some(isolated) = draft.get("isolated") {
                     changed["isolated"] = isolated.clone();
                 }
@@ -411,6 +416,7 @@ async fn setup() -> Setup {
         accepted: Mutex::default(),
         browser_choice: Mutex::new(json!({ "kind": "members" })),
         saved: Mutex::default(),
+        commands: Mutex::default(),
     });
     let app = Arc::new(App::default());
     let browser = Arc::new(Browser::default());
@@ -571,6 +577,65 @@ async fn the_browser_of_a_channel_goes_only_to_an_agent_with_the_chat_level() {
     let mut new_channel = save(&both, member(CLOSED));
     new_channel["channelId"] = json!("channel-new");
     assert_eq!(command(new_channel).await, [200, 200, 200, 403, 404]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_with_folders_takes_new_agents_only_from_an_admin() {
+    let setup = setup().await;
+    let command = |channel: &str, members: &[&str]| {
+        let mut body = save(members, Value::Null);
+        body["channelId"] = json!(channel);
+        body
+    };
+    let (status, answer) = setup.send("chatter", "POST", "/v1/channels/commands", Some(command("channel-folders", &[OPEN, CLOSED]))).await;
+    assert_eq!(status, 403, "{answer}");
+    assert!(setup.chat.saved.lock().unwrap().is_empty());
+    for who in ["owner", "admin"] {
+        let (status, answer) = setup.send(who, "POST", "/v1/channels/commands", Some(command("channel-folders", &[OPEN, CLOSED]))).await;
+        assert_eq!(status, 200, "{who}: {answer}");
+    }
+    assert_eq!(setup.statuses("POST", "/v1/channels/commands", Some(command("channel-folders", &[OPEN]))).await, [200; 5]);
+    let (status, answer) = setup.send("chatter", "POST", "/v1/channels/commands", Some(command("channel-new", &[OPEN, CLOSED]))).await;
+    assert_eq!(status, 200, "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_change_needs_the_level_of_its_agents() {
+    let setup = setup().await;
+    let task = |kind: &str| json!({ "type": kind, "operationId": "op", "channelId": "channel-closed", "taskId": "t", "recipientAgentId": null });
+    let mut rename = save(&[CLOSED], Value::Null);
+    rename["channelId"] = json!("channel-closed");
+    let send = json!({ "type": "send", "operationId": "op", "channelId": "channel-closed", "text": "Hello", "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [] });
+    for body in [send, rename, task("stop"), task("resume"), task("cancel")] {
+        assert_eq!(setup.statuses("POST", "/v1/channels/commands", Some(body.clone())).await, [200, 200, 200, 403, 404], "{body}");
+    }
+    let statuses = |path: &'static str, channel: &str| {
+        let body = json!({ "channelId": channel, "memoryId": "m", "text": "x", "routineId": "r", "name": "x", "instruction": "x", "active": true, "timezone": "UTC", "schedule": { "kind": "daily", "time": "09:00" } });
+        setup.statuses("POST", path, Some(body))
+    };
+    for path in ["/v1/channels/memories/create", "/v1/channels/memories/update", "/v1/channels/memories/delete", "/v1/channels/memories/clear"] {
+        assert_eq!(statuses(path, "channel-closed").await[3..], [403, 404], "{path}");
+        assert_eq!(statuses(path, "channel-open").await[3..].iter().filter(|status| matches!(status, 403 | 404)).count(), 0, "{path}");
+    }
+    for path in ["/v1/channels/routines/create", "/v1/channels/routines/update", "/v1/channels/routines/delete", "/v1/channels/routines/test"] {
+        let got = statuses(path, "channel-open").await;
+        assert_eq!(got[2..], [403, 403, 403], "{path}");
+        assert!(got[..2].iter().all(|status| *status != 403), "{path}: {got:?}");
+        assert!(statuses(path, "channel-folders").await.iter().all(|status| *status != 403), "{path}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_agents_that_a_member_may_not_chat_with_stay_closed_in_a_channel() {
+    let setup = setup().await;
+    let send = json!({ "type": "send", "operationId": "op", "channelId": "channel-open", "text": "Hello", "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [], "closedAgentIds": [OPEN] });
+    for (who, closed) in [("owner", Value::Null), ("admin", Value::Null), ("chatter", Value::Null), ("viewer", json!([CLOSED])), ("outsider", json!([CLOSED]))] {
+        setup.chat.commands.lock().unwrap().clear();
+        let (status, answer) = setup.send(who, "POST", "/v1/channels/commands", Some(send.clone())).await;
+        assert_eq!(status, 200, "{who}: {answer}");
+        let command = setup.chat.commands.lock().unwrap().pop().expect("a command");
+        assert_eq!(command["closedAgentIds"], closed, "{who}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

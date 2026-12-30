@@ -11,3 +11,6 @@
   forgets who made which agent. A copy of the damaged file stays next to it.
 - An agent that a server member imports or copies belongs to that member from the first moment, with the limits of a
   member's agent. A copy does not take the extra folders of an agent of the owner.
+- In a channel, a server member can send, change settings and control tasks only when they may chat with one of its
+  agents. The other agents take no work from them. A channel routine needs the right to change all agents of the
+  channel, and only an owner or admin adds an agent to a channel that has folders.

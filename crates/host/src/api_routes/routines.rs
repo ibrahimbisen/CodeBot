@@ -321,7 +321,11 @@ async fn once(
         if agents.is_none() || !request.has(CHANNEL_CHATS_CAPABILITY) {
             return Err(HttpError::new(400, text("error.team.channelsUnsupported")));
         }
-        super::channels::require_visible_channel(request, agents, view, &owner_id).await?;
+        if action == "list" {
+            super::channels::require_visible_channel(request, agents, view, &owner_id).await?;
+        } else {
+            super::channels::require_managed_channel(request, agents, view, &owner_id).await?;
+        }
     }
     let channel = match (agent, action) {
         (true, "list") => "agent:list-routines",
