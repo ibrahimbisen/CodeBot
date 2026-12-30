@@ -15,7 +15,7 @@ use codebot_team::error::HttpError;
 use codebot_team::ipc::AGENT_PROVIDERS;
 use codebot_team::v4_adapter::ResponseOptions;
 use codebot_team::webrtc_adapter::{HttpCodecOptions, team_http_codec};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use super::RouteRequest;
 use crate::texts::text;
@@ -247,6 +247,22 @@ impl AgentView {
         if known { Ok(()) } else { Err(HttpError::new(403, text("error.team.adminRequired"))) }
     }
 
+    pub fn require_update_accounts(&self, agent_id: &str, body: &Map<String, Value>) -> Result<(), HttpError> {
+        let agent = self.agents.iter().find(|agent| agent["id"].as_str() == Some(agent_id)).unwrap_or(&Value::Null);
+        if let Some(account) = body.get("providerAccountId") {
+            let provider = body.get("provider").unwrap_or(&agent["provider"]);
+            self.require_account_choice(agent_id, &json!({ "provider": provider, "providerAccountId": account }), None)?;
+        }
+        let stored = agent["backupModels"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let same = |backup: &Value, kept: &Value| kept["provider"] == backup["provider"] && account_of(kept) == account_of(backup);
+        for backup in body.get("backupModels").and_then(Value::as_array).into_iter().flatten() {
+            if !stored.iter().any(|kept| same(backup, kept)) {
+                self.require_account_choice(agent_id, backup, None)?;
+            }
+        }
+        Ok(())
+    }
+
     /// `requireAgentLevel(context, agentId, required)`.
     pub fn require_level(&self, agent_id: &str, required: &str) -> Result<(), HttpError> {
         let level = self.level(agent_id);
@@ -284,7 +300,6 @@ impl super::RouteServices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     struct Port(bool);
 
@@ -331,5 +346,27 @@ mod tests {
         assert!(!refused(view(false, false), json!({ "provider": "codex", "model": "m", "reasoningEffort": "high" }), None));
         assert!(!refused(view(false, true), runtime("codex", "second"), None));
         assert!(!refused(view(true, false), runtime("codex", "second"), None));
+    }
+
+    #[test]
+    fn a_change_of_an_agent_that_somebody_else_made_keeps_its_accounts() {
+        let refused = |made: bool, body: Value| {
+            let mut view = view(false, made);
+            view.agents[0]["backupModels"] = json!([{ "provider": "claude", "model": "m", "providerAccountId": "backup" }]);
+            view.require_update_accounts("a", body.as_object().unwrap()).is_err()
+        };
+        for (body, expected) in [
+            (json!({ "name": "New" }), false),
+            (json!({ "providerAccountId": "first" }), false),
+            (json!({ "providerAccountId": "second" }), true),
+            (json!({ "provider": "claude", "providerAccountId": "first" }), true),
+            (json!({ "backupModels": [] }), false),
+            (json!({ "backupModels": [{ "provider": "claude", "model": "other", "providerAccountId": "backup" }] }), false),
+            (json!({ "backupModels": [{ "provider": "claude", "model": "m", "providerAccountId": "second" }] }), true),
+            (json!({ "backupModels": [{ "provider": "claude", "model": "m", "providerAccountId": null }] }), false),
+        ] {
+            assert_eq!(refused(false, body.clone()), expected, "{body}");
+            assert!(!refused(true, body.clone()), "{body}");
+        }
     }
 }

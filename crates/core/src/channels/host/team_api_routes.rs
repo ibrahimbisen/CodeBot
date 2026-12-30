@@ -1419,6 +1419,12 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         .run(move |host| async move { service::page_as(&host, &read.channel_id, read.before_sequence, Some(&member_id)) })
                         .await
                 }
+                "made" => {
+                    let channel_id = payload.as_str().unwrap_or_default().to_string();
+                    self.host
+                        .run(move |host| async move { store::store(&host).made_by(&channel_id, &member_id).map(Value::Bool) })
+                        .await
+                }
                 "message-authors" => {
                     let channel_id = payload.as_str().unwrap_or_default().to_string();
                     self.host

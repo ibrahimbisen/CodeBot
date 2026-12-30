@@ -756,6 +756,7 @@ pub async fn route_agents(
             if body.get("computerUse") == Some(&json!(true)) && !can_administer_server(Some(request.member.role)) {
                 return Err(HttpError::new(403, text("error.team.computerUseNotForMembers")));
             }
+            view.require_update_accounts(&agent_id, &body)?;
             body.insert("agentId".into(), json!(agent_id));
             RouteAnswer::Json(200, call("agent:update", Value::Object(body)).await?)
         }

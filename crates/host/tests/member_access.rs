@@ -96,6 +96,7 @@ struct Chat {
     saved: Mutex<Vec<Value>>,
     commands: Mutex<Vec<Value>>,
     calls: Mutex<Vec<(String, Value)>>,
+    maker: String,
 }
 
 fn channel(browser: &Value) -> Value {
@@ -141,11 +142,13 @@ impl TeamAgentApi for Chat {
     fn call_as<'a>(&'a self, _: &'a str, _: Value, _: &'a Caller) -> Answer<'a, Value> {
         Box::pin(async { Ok(Value::Null) })
     }
-    fn channels<'a>(&'a self, op: &'a str, payload: Value, _: &'a Caller) -> Answer<'a, Value> {
+    fn channels<'a>(&'a self, op: &'a str, payload: Value, caller: &'a Caller) -> Answer<'a, Value> {
         let members = |ids: &[&str]| json!({ "members": ids.iter().map(|id| json!({ "agentId": id })).collect::<Vec<_>>() });
         let answer = match (op, payload.as_str()) {
             ("get", Some("channel-open")) => members(&[OPEN, CLOSED]),
             ("get", Some("channel-closed")) => members(&[CLOSED]),
+            ("get", Some("channel-empty")) => json!({ "members": [], "instructions": "Old" }),
+            ("made", Some("channel-empty")) => json!(caller.id == self.maker),
             ("get", Some("channel-folders")) => json!({ "members": [{ "agentId": OPEN }], "folders": ["/w/shared"] }),
             ("get", Some("channel-browser")) => channel(&self.browser_choice.lock().unwrap()),
             ("list", _) => json!([channel(&self.browser_choice.lock().unwrap())]),
@@ -444,6 +447,7 @@ async fn setup() -> Setup {
         saved: Mutex::default(),
         commands: Mutex::default(),
         calls: Mutex::default(),
+        maker: ids["viewer"].clone(),
     });
     let app = Arc::new(App::default());
     let browser = Arc::new(Browser::default());
@@ -642,14 +646,43 @@ async fn a_channel_change_needs_the_level_of_its_agents() {
         setup.statuses("POST", path, Some(body))
     };
     for path in ["/v1/channels/memories/create", "/v1/channels/memories/update", "/v1/channels/memories/delete", "/v1/channels/memories/clear"] {
-        assert_eq!(statuses(path, "channel-closed").await[3..], [403, 404], "{path}");
-        assert_eq!(statuses(path, "channel-open").await[3..].iter().filter(|status| matches!(status, 403 | 404)).count(), 0, "{path}");
+        assert_eq!(statuses(path, "channel-closed").await[2..], [403, 403, 404], "{path}");
+        for (channel, may) in [
+            ("channel-open", [true, true, false, false, false]),
+            ("channel-folders", [true; 5]),
+            ("channel-empty", [true, true, false, true, false]),
+        ] {
+            let got = statuses(path, channel).await;
+            assert_eq!(got.map(|status| status != 403), may, "{path} {channel}: {got:?}");
+        }
     }
     for path in ["/v1/channels/routines/create", "/v1/channels/routines/update", "/v1/channels/routines/delete", "/v1/channels/routines/test"] {
         let got = statuses(path, "channel-open").await;
         assert_eq!(got[2..], [403, 403, 403], "{path}");
         assert!(got[..2].iter().all(|status| *status != 403), "{path}: {got:?}");
         assert!(statuses(path, "channel-folders").await.iter().all(|status| *status != 403), "{path}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_instructions_of_a_channel_need_the_right_to_change_all_of_its_agents() {
+    let setup = setup().await;
+    let change = |channel: &str, members: &[&str], instructions: &str| {
+        let mut body = save(members, Value::Null);
+        body["channelId"] = json!(channel);
+        body["draft"]["instructions"] = json!(instructions);
+        body
+    };
+    for (channel, members, instructions, may) in [
+        ("channel-browser", &[OPEN, CLOSED][..], "New", [200, 200, 403, 403, 403]),
+        ("channel-browser", &[OPEN, CLOSED][..], "", [200; 5]),
+        ("channel-folders", &[OPEN][..], "New", [200; 5]),
+        ("channel-empty", &[][..], "New", [200, 200, 403, 200, 403]),
+        ("channel-empty", &[][..], "Old", [200, 200, 403, 200, 403]),
+        ("channel-new", &[OPEN][..], "New", [200; 5]),
+    ] {
+        let got = setup.statuses("POST", "/v1/channels/commands", Some(change(channel, members, instructions))).await;
+        assert_eq!(got, may, "{channel} {instructions}");
     }
 }
 

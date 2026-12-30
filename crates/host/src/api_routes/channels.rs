@@ -109,21 +109,13 @@ fn may_chat(view: &AgentView, agent_id: &str) -> bool {
     !view.hidden.contains(agent_id) && view.require_level(agent_id, "chat").is_ok()
 }
 
-fn require_channel_chat(view: &AgentView, channel: &Value) -> Result<(), HttpError> {
-    let ids = members(channel);
-    let of_people = !super::channel_people::person_ids(channel).is_empty();
-    if view.admin || of_people || ids.is_empty() || ids.iter().any(|id| may_chat(view, id)) {
-        return Ok(());
-    }
-    Err(HttpError::new(403, text("error.team.agentViewOnly")))
+fn may_manage(view: &AgentView, agent_id: &str) -> bool {
+    !view.hidden.contains(agent_id) && view.require_level(agent_id, "manage").is_ok()
 }
 
-fn require_channel_manage(view: &AgentView, channel: &Value) -> Result<(), HttpError> {
-    let managed = |id: &String| !view.hidden.contains(id) && view.require_level(id, "manage").is_ok();
-    if view.admin || members(channel).iter().all(managed) {
-        return Ok(());
-    }
-    Err(HttpError::new(403, text("error.team.agentManageDenied")))
+fn draft_changes_instructions(body: &Map<String, Value>, stored: &Value) -> bool {
+    let instructions = |channel: &Value| channel.get("instructions").and_then(Value::as_str).unwrap_or_default().to_string();
+    body.get("draft").is_some_and(|draft| instructions(draft) != instructions(stored))
 }
 
 fn has_folders(channel: &Value) -> bool {
@@ -156,6 +148,39 @@ impl Channels<'_> {
             return Err(HttpError::new(404, text("error.backend.channelNotFound")));
         }
         Ok(stored)
+    }
+
+    async fn made_by_caller(&self, channel_id: &str) -> Result<bool, HttpError> {
+        Ok(self.op("made", json!(channel_id)).await? == Value::Bool(true))
+    }
+
+    async fn require_chat(&self, view: &AgentView, channel: &Value, channel_id: &str) -> Result<(), HttpError> {
+        if view.admin || !super::channel_people::person_ids(channel).is_empty() {
+            return Ok(());
+        }
+        let ids = members(channel);
+        let allowed = if ids.is_empty() { self.made_by_caller(channel_id).await? } else { ids.iter().any(|id| may_chat(view, id)) };
+        if allowed {
+            return Ok(());
+        }
+        Err(HttpError::new(403, text("error.team.agentViewOnly")))
+    }
+
+    async fn require_manage(&self, view: &AgentView, channel: &Value, channel_id: &str) -> Result<(), HttpError> {
+        if view.admin {
+            return Ok(());
+        }
+        let ids = members(channel);
+        let of_people = !super::channel_people::person_ids(channel).is_empty();
+        let allowed = if ids.is_empty() {
+            of_people || self.made_by_caller(channel_id).await?
+        } else {
+            ids.iter().all(|id| may_manage(view, id))
+        };
+        if allowed {
+            return Ok(());
+        }
+        Err(HttpError::new(403, text("error.team.agentManageDenied")))
     }
 }
 
@@ -191,7 +216,8 @@ pub async fn require_usable_channel(
     channel_id: &str,
 ) -> Result<(), HttpError> {
     let stored = visible_channel(request, agents, view, channel_id).await?;
-    stored.as_ref().map_or(Ok(()), |channel| require_channel_chat(view, channel))
+    let (Some(agents), Some(channel)) = (agents, stored) else { return Ok(()) };
+    Channels { agents, caller: Caller::of(request.member) }.require_chat(view, &channel, channel_id).await
 }
 
 pub async fn require_managed_channel(
@@ -201,7 +227,8 @@ pub async fn require_managed_channel(
     channel_id: &str,
 ) -> Result<(), HttpError> {
     let stored = visible_channel(request, agents, view, channel_id).await?;
-    stored.as_ref().map_or(Ok(()), |channel| require_channel_manage(view, channel))
+    let (Some(agents), Some(channel)) = (agents, stored) else { return Ok(()) };
+    Channels { agents, caller: Caller::of(request.member) }.require_manage(view, &channel, channel_id).await
 }
 
 /// `routeChannels`; `None` when no route matches.
@@ -270,11 +297,10 @@ pub async fn route_channels(
         if let Some(stored) = channels.require_visible(&channel_id, channel_hidden).await? {
             match path {
                 "/v1/channels/memories" | "/v1/channels/routines" | "/v1/channels/routines/runs" => {}
-                _ if path.starts_with("/v1/channels/routines/") => require_channel_manage(view, &stored)?,
-                _ => require_channel_chat(view, &stored)?,
+                _ => channels.require_manage(view, &stored, &channel_id).await?,
             }
         }
-        return route_settings(agents, path, body, &channel_id).await.map(Some);
+        return route_settings(agents, &channels.caller, path, body, &channel_id).await.map(Some);
     }
     let mut body = request.body()?;
     let channel_id = string_field(&body, "channelId", false, 128)?;
@@ -289,7 +315,7 @@ pub async fn route_channels(
     if kind != "read"
         && let Some(stored) = &stored
     {
-        require_channel_chat(view, stored)?;
+        channels.require_chat(view, stored, &channel_id).await?;
     }
     if kind == "cancel" && !request.has(TASK_CANCEL_CAPABILITY) {
         return Err(HttpError::new(400, text("error.team.channelTaskCancelUnsupported")));
@@ -345,6 +371,9 @@ pub async fn route_channels(
         if let Some(stored) = &stored {
             keep_hidden_members(&mut body, stored, &view.hidden);
             keep_long_instructions(&mut body, stored);
+            if draft_changes_instructions(&body, stored) {
+                channels.require_manage(view, stored, &channel_id).await?;
+            }
         }
     }
     let changed = channels.op("command", Value::Object(body)).await?;
@@ -397,12 +426,14 @@ fn keep_hidden_members(body: &mut Map<String, Value>, stored: &Value, hidden: &H
 /// `routeChannelSettings`: the channel memories and routines.
 async fn route_settings(
     agents: &Arc<dyn TeamAgentApi>,
+    caller: &Caller,
     path: &str,
     body: Map<String, Value>,
     channel_id: &str,
 ) -> Result<RouteAnswer, HttpError> {
     let channel = settings_channel(path).unwrap_or_default();
     let call = |payload: Value| async move { agents.call(channel, payload).await.map_err(http) };
+    let call_as = |payload: Value| async move { agents.call_as(channel, payload, caller).await.map_err(http) };
     let once = |body: &Map<String, Value>| body.get("schedule").and_then(|schedule| schedule.get("kind")).and_then(Value::as_str) == Some("once");
     Ok(match path {
         "/v1/channels/memories" => RouteAnswer::Json(200, call(json!(channel_id)).await?),
@@ -425,7 +456,7 @@ async fn route_settings(
             if once(&body) {
                 return Err(HttpError::new(400, text("error.backend.routineScheduleInvalid")));
             }
-            RouteAnswer::Json(201, call(Value::Object(body)).await?)
+            RouteAnswer::Json(201, call_as(Value::Object(body)).await?)
         }
         "/v1/channels/routines/update" => {
             if once(&body) {
@@ -439,7 +470,7 @@ async fn route_settings(
             if unreleased {
                 return Err(HttpError::new(404, text("error.backend.routineGone")));
             }
-            RouteAnswer::Json(200, call(Value::Object(body)).await?)
+            RouteAnswer::Json(200, call_as(Value::Object(body)).await?)
         }
         "/v1/channels/routines/delete" => {
             call(Value::Object(body)).await?;
@@ -465,7 +496,7 @@ async fn route_image(
         return Err(HttpError::new(404, text("error.backend.channelNotFound")));
     };
     if request.method != "GET" {
-        require_channel_chat(view, &stored)?;
+        channels.require_chat(view, &stored, &id).await?;
     }
     match request.method {
         "GET" => {

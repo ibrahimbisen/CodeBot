@@ -49,6 +49,8 @@ const HISTORY_HEAD_SHARE: f64 = 0.75;
 pub(crate) const LANGUAGE_RULE: &str = "Write each line for the people in this channel in the language of their messages, not in the language of CodeBot notes, tool results or other members. When the channel instructions or your instructions name a language, use that language.";
 const PERSON_REQUEST_REQUIRED: &str = "Only a person's request in this channel can change its members, instructions or routines. This task started from a routine run or from an agent.";
 const PERSON_CANCEL_REQUIRED: &str = "Only a person's request in this channel can cancel a run. This task started from a routine run or from an agent.";
+const MANAGE_REQUIRED: &str = "All agents of this channel read its instructions and memories, so only a person who can manage each of them can change these. The person who asked cannot. Tell the person to ask the owner or an admin of this server.";
+const READ_BY_ALL_AGENTS: [&str; 3] = ["channel_set_instructions", "channel_remember", "channel_forget_memory"];
 const ROUTINE_TOOLS: [&str; 4] = ["channel_list_routines", "channel_create_routine", "channel_update_routine", "channel_delete_routine"];
 const MANAGEMENT_TOOLS: [&str; 3] = ["channel_add_member", "channel_remove_member", "channel_set_instructions"];
 const OWN_LABEL_WORDS: [&str; 10] = ["answer", "check", "here", "item", "note", "reply", "report", "result", "summary", "update"];
@@ -416,6 +418,17 @@ fn person_agent_level(env: &HostEnv, person_id: &str, agent_id: &str) -> Res<Str
     env.person_agent_level(person_id, agent_id)
 }
 
+fn manages_each_agent(channel: &Value, people: &[String], level: &dyn Fn(&str, &str) -> Res<String>) -> Res<bool> {
+    for person in people {
+        for member in channel["members"].as_array().into_iter().flatten() {
+            if access_rank(&level(person, s(member, "agentId"))?) < access_rank("manage") {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 fn access_rank(level: &str) -> usize {
     ["none", "view", "chat", "manage"].iter().position(|item| *item == level).unwrap_or(0)
 }
@@ -763,6 +776,14 @@ pub async fn tool(env: &HostEnv, channel_id: &str, agent_id: &str, turn_id: &str
         let Some(person) = requester()? else { return Err(failed(PERSON_CANCEL_REQUIRED)) };
         return cancel_own_run(host, channel_id, &task, agent_id, &operation_id, &person, args).await;
     }
+    if READ_BY_ALL_AGENTS.contains(&tool) {
+        let mut people = crate::channels::askers::askers(host, s(&assignment, "deliveryId")).map_err(agent_failed)?;
+        people.extend(requester()?.map(|person| s(&person, "id").to_string()));
+        people.retain(|person| host.has_smaller_rights(person));
+        if !manages_each_agent(&channel, &people, &|person, agent| person_agent_level(env, person, agent))? {
+            return Ok(refusal(MANAGE_REQUIRED));
+        }
+    }
     if MANAGEMENT_TOOLS.contains(&tool) || ROUTINE_TOOLS.contains(&tool) {
         let Some(person) = requester()? else { return Err(failed(PERSON_REQUEST_REQUIRED)) };
         return manage(env, channel_id, s(&task, "id"), agent_id, &operation_id, &person, tool, args).await;
@@ -1072,4 +1093,23 @@ async fn handoff(host: &Arc<AgentHost>, channel_id: &str, agent_id: &str, tool: 
         "The assigned member will return a result in this chat. End your turn while waiting for required results."
     };
     Ok(json!({ "accepted": true, "taskId": next["id"], "instruction": format!("{first} {LANGUAGE_RULE}") }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_all_agents_read_needs_the_right_to_change_each_of_them() {
+        let channel = json!({ "members": [{ "agentId": "own" }, { "agentId": "shared" }] });
+        let level = |person: &str, agent: &str| Ok(if person == "manager" || agent == "own" { "manage" } else { "chat" }.to_string());
+        let may = |people: &[&str]| {
+            let people: Vec<String> = people.iter().map(|person| (*person).to_string()).collect();
+            manages_each_agent(&channel, &people, &level).unwrap()
+        };
+        assert!(may(&[]));
+        assert!(may(&["manager"]));
+        assert!(!may(&["member"]));
+        assert!(!may(&["manager", "member"]));
+    }
 }
